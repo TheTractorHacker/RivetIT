@@ -172,3 +172,95 @@ FROM (
 ) y
 WHERE NOT EXISTS (SELECT 1 FROM mail_log m WHERE m.mail_log_from_email = y.from_email AND m.mail_log_subject = y.subject)
 ORDER BY y.created_at ASC;
+
+
+-- =====================================================================================================
+-- Guide 80-83 additions: more roles, agents in every posture, department logins with roles.
+-- Accounts carry a placeholder password hash that can never verify: nobody can sign in as them.
+-- =====================================================================================================
+
+-- ---- Role: Training Manager (module-only: holds none of Departments / Tickets / Assets) --------------
+INSERT INTO user_roles (role_name, role_description, role_is_admin)
+SELECT 'Training Manager', 'Runs Training for every department', 0
+WHERE NOT EXISTS (SELECT 1 FROM user_roles WHERE role_name = 'Training Manager');
+
+INSERT INTO user_role_permissions (user_role_id, module_id, user_role_permission_level)
+SELECT r.role_id, m.module_id, p.lvl
+FROM (SELECT 'module_training' AS mod_name, 3 AS lvl
+      UNION ALL SELECT 'module_training_kiosk', 3
+      UNION ALL SELECT 'module_kb', 2) p
+JOIN modules m    ON m.module_name = p.mod_name
+JOIN user_roles r ON r.role_name = 'Training Manager'
+WHERE NOT EXISTS (SELECT 1 FROM user_role_permissions x WHERE x.user_role_id = r.role_id AND x.module_id = m.module_id);
+
+-- ---- Agents ---------------------------------------------------------------------------------------------
+-- Jordan Ellis: Help Desk Lead, MFA on (placeholder seed), one trusted device. Casey Brooks: module-only, never signed in, MFA required.
+-- Sam Rivera: technician, disabled. Taylor Quinn: left the company, archived.
+INSERT INTO users (user_name, user_title, user_email, user_password, user_type, user_status, user_token, user_role_id, user_created_at, user_archived_at)
+SELECT x.n, x.t, x.e, '!demo-account-cannot-sign-in', 1, x.st, x.tok, (SELECT role_id FROM user_roles WHERE role_name = x.r LIMIT 1), NOW() - INTERVAL x.age DAY, x.arch
+FROM (
+  SELECT 'Jordan Ellis' AS n, 'Help Desk Lead' AS t, 'jordan.ellis@summitridge.example' AS e, 1 AS st, 'demo-placeholder-seed' AS tok, 'Help Desk Lead' AS r, 120 AS age, NULL AS arch
+  UNION ALL SELECT 'Casey Brooks', 'Training Coordinator', 'casey.brooks@summitridge.example', 1, NULL, 'Training Manager', 6, NULL
+  UNION ALL SELECT 'Sam Rivera', 'Field Technician', 'sam.rivera@summitridge.example', 0, NULL, 'Technician', 200, NULL
+  UNION ALL SELECT 'Taylor Quinn (archived)', 'Former technician', 'taylor.quinn@summitridge.example', 0, NULL, 'Technician', 400, NOW() - INTERVAL 60 DAY
+) x
+WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.user_email = x.e);
+
+INSERT INTO user_settings (user_id, user_config_force_mfa)
+SELECT u.user_id, IF(u.user_email = 'casey.brooks@summitridge.example', 1, 0)
+FROM users u
+WHERE u.user_email IN ('jordan.ellis@summitridge.example','casey.brooks@summitridge.example','sam.rivera@summitridge.example','taylor.quinn@summitridge.example')
+  AND NOT EXISTS (SELECT 1 FROM user_settings s WHERE s.user_id = u.user_id);
+
+-- Casey is limited to two departments (Training Read/Modify would then see only those people).
+INSERT INTO user_client_permissions (user_id, client_id)
+SELECT u.user_id, c.client_id FROM users u JOIN clients c ON c.client_name IN ('Production', 'Warehouse & Logistics')
+WHERE u.user_email = 'casey.brooks@summitridge.example'
+  AND NOT EXISTS (SELECT 1 FROM user_client_permissions x WHERE x.user_id = u.user_id AND x.client_id = c.client_id);
+
+INSERT INTO remember_tokens (remember_token_token, remember_token_user_id, remember_token_created_at)
+SELECT SHA2('demo-remember-token-jordan', 256), u.user_id, NOW() - INTERVAL 9 DAY FROM users u
+WHERE u.user_email = 'jordan.ellis@summitridge.example'
+  AND NOT EXISTS (SELECT 1 FROM remember_tokens t WHERE t.remember_token_user_id = u.user_id);
+
+-- Sign-in history for the Last Login column
+INSERT INTO logs (log_type, log_action, log_description, log_ip, log_user_agent, log_created_at, log_client_id, log_user_id, log_entity_id)
+SELECT 'Login', 'Success', CONCAT(u.user_name, ' successfully logged in'), x.ip, x.ua, NOW() - INTERVAL x.ago HOUR, 0, u.user_id, 0
+FROM (
+  SELECT 'jordan.ellis@summitridge.example' AS e, '192.168.10.58' AS ip, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36' AS ua, 5 AS ago
+  UNION ALL SELECT 'sam.rivera@summitridge.example', '192.168.10.72', 'Mozilla/5.0 (X11; Linux x86_64; rv:127.0) Gecko/20100101 Firefox/127.0', 24*30
+  UNION ALL SELECT 'taylor.quinn@summitridge.example', '192.168.10.73', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15', 24*75
+) x JOIN users u ON u.user_email = x.e
+WHERE NOT EXISTS (SELECT 1 FROM logs l WHERE l.log_user_id = u.user_id AND l.log_type = 'Login');
+
+-- ---- Department logins with roles --------------------------------------------------------------------------
+-- Raj Patel (manager, 2FA on), Frank Delgado (supervisor, also holds the Training Manager agent role),
+-- Ivan Petrov (supervisor, signs in with company SSO). Contacts are found by e-mail.
+INSERT INTO users (user_name, user_email, user_password, user_type, user_status, user_auth_method, user_token, user_role_id, user_created_at)
+SELECT c.contact_name, c.contact_email, '!demo-account-cannot-sign-in', 2, 1, x.method, x.tok,
+       COALESCE((SELECT role_id FROM user_roles WHERE role_name = x.agent LIMIT 1), 0), NOW() - INTERVAL 40 DAY
+FROM (
+  SELECT 'raj.patel@summitridge.example' AS e, 'local' AS method, 'demo-placeholder-seed' AS tok, NULL AS agent
+  UNION ALL SELECT 'frank.delgado@summitridge.example', 'local', NULL, 'Training Manager'
+  UNION ALL SELECT 'ivan.petrov@summitridge.example', 'oidc', NULL, NULL
+) x JOIN contacts c ON c.contact_email = x.e
+WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.user_email = x.e);
+
+UPDATE contacts c JOIN users u ON u.user_email = c.contact_email AND u.user_type = 2
+SET c.contact_user_id = u.user_id,
+    c.contact_portal_role = CASE c.contact_email WHEN 'raj.patel@summitridge.example' THEN 'manager' ELSE 'supervisor' END
+WHERE c.contact_email IN ('raj.patel@summitridge.example','frank.delgado@summitridge.example','ivan.petrov@summitridge.example')
+  AND c.contact_portal_role = 'none';
+
+INSERT INTO user_settings (user_id, user_config_force_mfa)
+SELECT u.user_id, IF(u.user_email = 'raj.patel@summitridge.example', 1, 0) FROM users u
+WHERE u.user_email IN ('raj.patel@summitridge.example','frank.delgado@summitridge.example','ivan.petrov@summitridge.example')
+  AND NOT EXISTS (SELECT 1 FROM user_settings s WHERE s.user_id = u.user_id);
+
+INSERT INTO logs (log_type, log_action, log_description, log_ip, log_user_agent, log_created_at, log_client_id, log_user_id, log_entity_id)
+SELECT 'Department Login', 'Success', CONCAT('Department contact ', u.user_email, ' successfully logged in locally'), '192.168.10.64',
+       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+       NOW() - INTERVAL x.ago HOUR, c.contact_client_id, u.user_id, u.user_id
+FROM (SELECT 'raj.patel@summitridge.example' AS e, 30 AS ago UNION ALL SELECT 'frank.delgado@summitridge.example', 52) x
+JOIN users u ON u.user_email = x.e JOIN contacts c ON c.contact_user_id = u.user_id
+WHERE NOT EXISTS (SELECT 1 FROM logs l WHERE l.log_user_id = u.user_id AND l.log_type = 'Department Login');

@@ -1,6 +1,6 @@
-// Screenshots for docs/user-guide/06-assets.md, 06b-locations-vendors-licenses-domains-certificates.md
-// and 06c-networks-racks-services-contracts-files.md (group "infrastructure").
-// Needs seed/00-core.sql and seed/10-infrastructure.sql applied.
+// Screenshots for docs/user-guide/32-assets.md, 33-locations-vendors-licenses-domains-certificates.md and 34-networks-racks-services-contracts-files.md (group "infrastructure").
+// Needs seed/00-core.sql, 10-infrastructure.sql, 20-knowledge.php and 29-relationships.sql applied.
+// ONLY=assets|orgs|net runs one section (assets: images 01-29, orgs: 31-59, net: 61-89).
 //
 //   cd /home/user/RivetIT && NODE_PATH=$(npm root -g) node docs/user-guide/tools/capture/infrastructure.cjs
 //
@@ -114,17 +114,25 @@ async function assetId(page, name) {
   }
   return id;
 }
-async function rowLinkId(page, url, text, param) {
+async function rowLinkHref(page, url, text) {
   await goto(page, url);
   const href = await page.evaluate((t) => {
-    const a = [...document.querySelectorAll('tbody tr a')].find((x) => x.textContent.includes(t) && /details\.php/.test(x.getAttribute('href') || ''));
+    const a = [...document.querySelectorAll('tbody tr a')].find((x) => x.textContent.trim().split('\n')[0].trim() === t && /details\.php/.test(x.getAttribute('href') || ''));
     return a ? a.getAttribute('href') : null;
   }, text);
   if (!href) fail(`row link for ${text} not found on ${url}`);
-  return new RegExp(param + '=(\\d+)').exec(href)[1];
+  return href.startsWith('/') ? href : `/agent/${href}`;
 }
 
 // ------------------------------------------------------------------- main ----
+// Sections: assets (32-assets.md, images 01-29), orgs (33-..., images 31-59), net (34-..., images 61-89).
+// ONLY=assets|orgs|net runs a single section.
+let N = 0;
+const nx = (slug) => `${String(++N).padStart(2, '0')}-${slug}`;
+const only = (process.env.ONLY || '').split(',').filter(Boolean);
+const want = (k) => only.length === 0 || only.includes(k);
+const WIDE = 1700;
+
 (async () => {
   const { browser, page } = await launch({ width: W, height: H });
   await login(page, 'admin');
@@ -136,342 +144,456 @@ async function rowLinkId(page, url, text, param) {
   const srvId = await assetId(page, 'SRV-FILE-01');
   const finLaptopId = await assetId(page, 'LT-FIN-02');
 
-  // =================================================== 06-assets.md ===========
-  // 01 - the list, with numbered call-outs
-  await goto(page, '/agent/assets.php?type=workstation');
-  await check(page, { rows: 5, text: ['LT-EXEC-01', 'Workstations'] });
-  const cTabs = await mark(page.locator('.btn-toolbar .btn-group'), 'tabs');
-  const cSearch = await mark(page.locator('input[name=q]').locator('xpath=..'), 'search');
-  const cNew = await mark(page.locator('.card-tools .btn-group').first(), 'new');
-  const cCell = await mark(page.locator('tr[data-asset-id] td[data-field=status]'), 'cell');
-  const cArch = await mark(page.locator('a:has-text("Archived")').first(), 'arch');
-  await callout(page, [
-    { selector: cTabs, n: 1 }, { selector: cSearch, n: 2 }, { selector: cNew, n: 3, side: 'tr' },
-    { selector: cCell, n: 4, side: 'tr' }, { selector: cArch, n: 5, side: 'tr' },
-  ]);
-  await shot(page, `${G}/01-assets-list`);
-  await clearCallouts(page);
+  // =================================================== 32-assets.md ===========
+  if (want('assets')) {
+    N = 0;
+    // 01 - the list, wide window so every column is visible
+    await page.setViewportSize({ width: WIDE, height: 1000 });
+    await goto(page, '/agent/assets.php?type=workstation');
+    await check(page, { rows: 5, text: ['Workstations', 'Needs attention'] });
+    await callout(page, [
+      { selector: await mark(page.locator('.btn-toolbar .btn-group').first(), 'tabs'), n: 1 },
+      { selector: await mark(page.locator('.asset-attention'), 'att'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('input[name=q]').locator('xpath=..'), 'search'), n: 3 },
+      { selector: await mark(page.locator('.card-tools .btn-group').first(), 'new'), n: 4, side: 'tr' },
+      { selector: await mark(page.locator('#assetMoreFilters'), 'filters'), n: 5, side: 'tr' },
+      { selector: await mark(page.locator('tr[data-asset-id] td[data-field=status]').first(), 'cell'), n: 6, side: 'tr' },
+      { selector: await mark(page.locator('a:has-text("Archived")').first(), 'arch'), n: 7, side: 'tr' },
+    ]);
+    await shot(page, `${G}/${nx('assets-list')}`);
+    await clearCallouts(page);
 
-  // 02 - optional columns: purchase date and warranty expiry
-  await goto(page, '/agent/assets.php?type=workstation&show_column[]=Purchase_Date&show_column[]=Warranty_Expire');
-  await check(page, { rows: 5, text: ['Purchase Date', 'Warranty Expire'] });
-  await shot(page, `${G}/02-assets-columns`);
+    // 02 - active filters become chips with a count and Clear all
+    await goto(page, '/agent/assets.php?atype[]=Laptop&status[]=Deployed&managed=none');
+    await check(page, { text: ['Clear all'] });
+    await callout(page, [
+      { selector: await mark(page.locator('#assetMoreFilters'), 'f2'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('.filter-summary'), 'chips'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('.filter-summary a:has-text("Clear all")'), 'clr'), n: 3, side: 'tr' },
+    ]);
+    await shot(page, `${G}/${nx('assets-filters')}`);
+    await clearCallouts(page);
 
-  // 03 - inline status change (open only)
-  await goto(page, '/agent/assets.php?type=workstation');
-  await page.locator('tr[data-asset-id] td[data-field=status] .asset-inline-trigger').first().click();
-  await page.locator('.ts-dropdown:visible').first().waitFor();
-  await settle(page, 500);
-  const stRow = page.locator('tr[data-asset-id]').first();
-  let bb = await stRow.boundingBox();
-  await shotClip(page, '03-inline-status', { x: 280, y: Math.max(0, bb.y - 60), width: 1140, height: 330 });
-  await page.keyboard.press('Escape');
+    // 03 - optional columns: purchase date and warranty expiry (department workspace)
+    await goto(page, `/agent/assets.php?client_id=${eng}&type=workstation&show_column[]=Purchase_Date&show_column[]=Warranty_Expire`);
+    await check(page, { rows: 3, text: ['Purchase Date', 'Warranty Expire'] });
+    await shot(page, `${G}/${nx('assets-columns')}`);
 
-  // 04 - inline "Assigned To" search (typed text only, never saved)
-  await goto(page, '/agent/assets.php?type=workstation');
-  await page.locator('tr[data-asset-id] td[data-field=contact] .asset-inline-trigger').first().click();
-  await page.locator('.ts-control input:visible').first().waitFor();
-  await page.keyboard.type('Ma', { delay: 80 });
-  await page.waitForTimeout(1200);
-  bb = await page.locator('tr[data-asset-id]').first().boundingBox();
-  await shotClip(page, '04-inline-assign', { x: 280, y: Math.max(0, bb.y - 60), width: 1140, height: 360 });
-  await page.keyboard.press('Escape');
+    // 04 - inline status change (open only)
+    await goto(page, '/agent/assets.php?type=workstation');
+    await page.locator('tr[data-asset-id] td[data-field=status] .asset-inline-trigger').first().click();
+    await page.locator('.ts-dropdown:visible').first().waitFor();
+    await settle(page, 500);
+    let bb = await page.locator('tr[data-asset-id]').first().boundingBox();
+    await shotClip(page, nx('inline-status'), { x: 280, y: Math.max(0, bb.y - 60), width: 1380, height: 330 });
+    await page.keyboard.press('Escape');
 
-  // 05 - bulk actions (department workspace shows the full menu)
-  await goto(page, `/agent/assets.php?client_id=${exec}&type=workstation`);
-  await page.locator('input.bulk-select').nth(0).check();
-  await page.locator('input.bulk-select').nth(1).check();
-  await settle(page, 300);
-  await page.locator('#bulkActionButton > button').click();
-  await settle(page, 400);
-  await shot(page, `${G}/05-bulk-actions`);
+    // 05 - inline "Assigned To" search (typed text only, never saved)
+    await goto(page, '/agent/assets.php?type=workstation');
+    await page.locator('tr[data-asset-id] td[data-field=contact] .asset-inline-trigger').first().click();
+    await page.locator('.ts-control input:visible').first().waitFor();
+    await page.keyboard.type('Ma', { delay: 80 });
+    await page.waitForTimeout(1200);
+    bb = await page.locator('tr[data-asset-id]').first().boundingBox();
+    await shotClip(page, nx('inline-assign'), { x: 280, y: Math.max(0, bb.y - 60), width: 1380, height: 470 });
+    await page.keyboard.press('Escape');
 
-  // 06-10 - New Asset pop-up
-  await goto(page, `/agent/assets.php?client_id=${exec}`);
-  await openModal(page, 'button.ajax-modal:has-text("New Asset")', { tall: true });
-  await page.selectOption('.modal.show select[name=type]', 'Laptop').catch(() => {});
-  await page.fill('.modal.show input[name=name]', 'LT-EXEC-09');
-  await page.fill('.modal.show input[name=asset_tag]', 'SRM-0120');
-  await page.fill('.modal.show input[name=make]', 'Lenovo');
-  await page.fill('.modal.show input[name=model]', 'ThinkPad T14 Gen 4');
-  await modalShot(page, '06-new-asset-details');
-  await modalTab(page, 'Assignment');
-  await page.fill('.modal.show input[name=physical_location]', 'Executive suite, office 3');
-  await modalShot(page, '07-new-asset-assignment');
-  await modalTab(page, 'Network');
-  await modalShot(page, '08-new-asset-network');
-  await modalTab(page, 'Purchase');
-  await modalShot(page, '09-new-asset-purchase');
-  await closeModal(page);
+    // 06 - bulk actions (department workspace shows the full menu)
+    await page.setViewportSize({ width: W, height: 1100 });
+    await goto(page, `/agent/assets.php?client_id=${exec}&type=workstation`);
+    await page.locator('input.bulk-select').nth(0).check();
+    await page.locator('input.bulk-select').nth(1).check();
+    await settle(page, 300);
+    await page.locator('#bulkActionButton > button').click();
+    await settle(page, 400);
+    await shot(page, `${G}/${nx('bulk-actions')}`);
+    await page.setViewportSize({ width: W, height: H });
 
-  await goto(page, `/agent/assets.php?client_id=${exec}`);
-  await page.locator('.card-tools .dropdown-toggle-split').first().click();
-  await page.locator('a.dropdown-item:has-text("Import")').first().click();
-  await page.waitForSelector('.modal.show .modal-content');
-  await settle(page, 600);
-  await modalShot(page, '10-import-assets');
-  await closeModal(page);
+    // 07-10 - New Asset pop-up
+    await goto(page, `/agent/assets.php?client_id=${exec}`);
+    await openModal(page, 'button.ajax-modal:has-text("New Asset")', { tall: true });
+    await page.evaluate(() => { const s = document.querySelector('.modal.show select[name=type]'); if (s.tomselect) s.tomselect.setValue('Laptop'); else window.jQuery(s).val('Laptop').trigger('change'); });
+    await page.fill('.modal.show input[name=name]', 'LT-EXEC-09');
+    await page.fill('.modal.show input[name=asset_tag]', 'SRM-0120');
+    await page.fill('.modal.show input[name=make]', 'Lenovo');
+    await page.fill('.modal.show input[name=model]', 'ThinkPad T14 Gen 4');
+    await modalShot(page, nx('new-asset-details'));
+    await modalTab(page, 'Assignment');
+    await page.fill('.modal.show input[name=physical_location]', 'Executive suite, office 3');
+    await modalShot(page, nx('new-asset-assignment'));
+    await modalTab(page, 'Network');
+    await modalShot(page, nx('new-asset-network'));
+    await modalTab(page, 'Purchase');
+    await modalShot(page, nx('new-asset-purchase'));
+    await closeModal(page);
 
-  // 11 - asset page tour
-  await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
-  await check(page, { text: ['SRV-FILE-01', 'Interfaces'] });
-  const aEdit = await mark(page.locator('#asset-details-content .card-header button.ajax-modal').first(), 'aedit');
-  const aNew = await mark(page.locator('#asset-details-content .btn-group.mb-3 .btn-primary').first(), 'anew');
-  const aLink = await mark(page.locator('#asset-details-content .btn-group.mb-3 .btn-outline-primary').first(), 'alink');
-  const aIf = await mark(page.locator('#asset-details-content .card:has(h3:has-text("Interfaces"))'), 'aif');
-  const aAssign = await mark(page.locator('#asset-details-content .card:has(h5:has-text("Assignment"))'), 'aassign');
-  await callout(page, [
-    { selector: aEdit, n: 1, side: 'tr' }, { selector: aNew, n: 2 }, { selector: aLink, n: 3 },
-    { selector: aIf, n: 4 }, { selector: aAssign, n: 5 },
-  ]);
-  await shot(page, `${G}/11-asset-page`);
-  await clearCallouts(page);
+    // 11 - import
+    await goto(page, `/agent/assets.php?client_id=${exec}`);
+    await page.locator('.card-tools .dropdown-toggle-split').first().click();
+    await page.locator('a.dropdown-item:has-text("Import")').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 600);
+    await modalShot(page, nx('import-assets'));
+    await closeModal(page);
 
-  // 12 - linked items further down the same page
-  const y1 = await page.evaluate(() => {
-    const h = [...document.querySelectorAll('#asset-details-content h3.card-title')].find((e) => /Licenses/.test(e.textContent));
-    return h ? h.closest('.card').getBoundingClientRect().top + scrollY : null;
-  });
-  const y2 = await page.evaluate(() => {
-    const h = [...document.querySelectorAll('#asset-details-content h3.card-title')].find((e) => /Linked Services/.test(e.textContent));
-    return h ? h.closest('.card').getBoundingClientRect().bottom + scrollY : null;
-  });
-  if (y1 === null || y2 === null) fail('linked cards not found on asset page');
-  await shotClip(page, '12-asset-linked-items', { x: 560, y: y1 - 10, width: 870, height: Math.min(y2 - y1 + 20, 1300) });
+    // 12 - asset page tour: a server linked to an endpoint-management device (seeded example data)
+    await page.setViewportSize({ width: WIDE, height: 1000 });
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    await check(page, { text: ['SRV-FILE-01', 'Interfaces', 'Relationships'] });
+    const hasStrip = (await page.locator('.asset-devstrip .dev-seg, .rmm-strip, .asset-devstrip').count()) > 0;
+    const calls = [
+      { selector: await mark(page.locator('.asset-actions .btn-primary').first(), 'anew'), n: 1, side: 'tl' },
+      { selector: await mark(page.locator('.asset-actions .btn-outline-primary').first(), 'alink'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('#asset-details-content .asset-side > .card').first(), 'aleft'), n: 4, side: 'tr' },
+    ];
+    if (await page.locator('.asset-devstrip .dev-seg').count()) calls.push({ selector: await mark(page.locator('.asset-devstrip .dev-seg').first(), 'astrip'), n: 3, side: 'tl' });
+    if (await page.locator('#rmmDetailTabs').count()) calls.push({ selector: await mark(page.locator('#rmmDetailTabs'), 'atabs'), n: 5, side: 'tr' });
+    await callout(page, calls);
+    await shot(page, `${G}/${nx('asset-page')}`);
+    await clearCallouts(page);
 
-  // 13 - the Link menu
-  await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
-  await page.locator('#asset-details-content .btn-group.mb-3 .btn-outline-primary').first().click();
-  await settle(page, 400);
-  bb = await page.locator('#asset-details-content .btn-group.mb-3').first().boundingBox();
-  await shotClip(page, '13-asset-link-menu', { x: 560, y: bb.y - 10, width: 560, height: 300 });
-  await page.keyboard.press('Escape');
+    // 13 - interfaces, credentials and linked items further down (tall window so the whole page is laid out)
+    await page.setViewportSize({ width: WIDE, height: 3400 });
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    const span = await page.evaluate(() => {
+      const cards = [...document.querySelectorAll('#asset-details-content .card')].filter((c) => c.getBoundingClientRect().height > 0);
+      const find = (re) => cards.find((c) => re.test((c.querySelector('.card-title') || {}).textContent || ''));
+      const a = find(/Interfaces/), b = find(/Linked Services/);
+      if (!a || !b) return null;
+      const ar = a.getBoundingClientRect(), br = b.getBoundingClientRect();
+      return { y1: ar.top + scrollY, y2: br.bottom + scrollY, x: ar.left, w: ar.width };
+    });
+    if (!span) fail('linked cards not found on asset page');
+    await shotClip(page, nx('asset-linked-items'), { x: span.x - 8, y: span.y1 - 10, width: span.w + 16, height: span.y2 - span.y1 + 20 });
 
-  // 14 - assignment history (laptop that changed hands)
-  await goto(page, `/agent/asset_details.php?client_id=${fin}&asset_id=${finLaptopId}`);
-  await check(page, { text: ['Assignment History'] });
-  await shot(page, `${G}/14-asset-assignment-history`);
+    // 14 - the Relationships card (links, vendors with roles, referenced-by, impact)
+    const relBox = await boxOf(page, ['#relationships-card'], 6);
+    await shotClip(page, nx('asset-relationships'), relBox);
 
-  // 15 - Edit Asset pop-up, History tab
-  await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
-  await openModal(page, '#asset-details-content .card-header button.ajax-modal', { tall: false });
-  await modalTab(page, 'History');
-  await modalShot(page, '15-edit-asset-history');
-  await closeModal(page);
+    // 15 - the device strip and the tabs for an endpoint-managed asset
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const stripBox = await boxOf(page, ['.asset-topbar', '#rmmDetailTabs'], 10);
+    await shotClip(page, nx('asset-device-strip'), { x: stripBox.x, y: stripBox.y, width: stripBox.width, height: Math.min(stripBox.height + 330, 700) });
+    await page.setViewportSize({ width: W, height: H });
 
-  // 16 - archived assets with the row menu open
-  await goto(page, `/agent/assets.php?client_id=${fin}&archived=1`);
-  await check(page, { rows: 1, text: ['LT-OLD-03'] });
-  await page.locator('tbody tr').first().locator('button:has(.fa-ellipsis-h)').click();
-  await settle(page, 400);
-  await shot(page, `${G}/16-archived-assets`);
-  await page.keyboard.press('Escape');
+    // 16 - the Link item pop-up (Relationships)
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    await page.locator('#relationships-card button[data-rel-open-link]').click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await page.selectOption('.modal.show select[name=link_type]', 'depends_on').catch(() => {});
+    await page.selectOption('.modal.show select[name=dst_type]', 'asset').catch(() => {});
+    await page.fill('.modal.show input[data-rel-search]', 'SW-CORE').catch(() => {});
+    await page.waitForTimeout(1500);
+    await callout(page, [
+      { selector: await mark(page.locator('.modal.show select[name=link_type]'), 'lt'), n: 1 },
+      { selector: await mark(page.locator('.modal.show select[name=dst_type]'), 'dt'), n: 2 },
+      { selector: await mark(page.locator('.modal.show input[data-rel-search]'), 'ls'), n: 3 },
+      { selector: await mark(page.locator('.modal.show select[name=dst_id]'), 'lr'), n: 4, side: 'tr' },
+    ]);
+    await modalShot(page, nx('link-item'));
+    await clearCallouts(page);
+    await closeModal(page);
 
-  // ============================================ 06b-locations-... .md ========
-  // 17 - Infrastructure group in the sidebar
-  await goto(page, '/agent/locations.php');
-  const navBox = await page.locator('#nav-group-infrastructure').locator('xpath=..').boundingBox();
-  await shotClip(page, '17-sidebar-infrastructure', { x: 0, y: navBox.y - 6, width: 256, height: navBox.height + 12 });
+    // 17 - the Link menu
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    await page.locator('.asset-actions .btn-outline-primary').first().click();
+    await settle(page, 400);
+    bb = await page.locator('.asset-actions').first().boundingBox();
+    await shotClip(page, nx('asset-link-menu'), { x: Math.max(0, bb.x - 260), y: bb.y - 10, width: 560, height: 300 });
+    await page.keyboard.press('Escape');
 
-  // 18 - locations list
-  await goto(page, '/agent/locations.php');
-  await check(page, { rows: 3, text: ['Headquarters - Madison'] });
-  const lMap = await mark(page.locator('table tbody tr').first().locator('td').nth(5), 'ldept');
-  const lNew = await mark(page.locator('.card-tools .btn-group').first(), 'lnew');
-  const lRow = await mark(page.locator('table tbody tr').first().locator('td').nth(1), 'lname');
-  const lHours = await mark(page.locator('table tbody tr').first().locator('td').nth(4), 'lhours');
-  await callout(page, [{ selector: lNew, n: 1, side: 'tr' }, { selector: lRow, n: 2 }, { selector: lHours, n: 3 }, { selector: lMap, n: 4 }]);
-  await shot(page, `${G}/18-locations-list`);
-  await clearCallouts(page);
+    // 18 - assignment history (laptop that changed hands)
+    await goto(page, `/agent/asset_details.php?client_id=${fin}&asset_id=${finLaptopId}`);
+    await check(page, { text: ['Assignment History'] });
+    const ah = await page.evaluate(() => {
+      const cs = [...document.querySelectorAll('.card')].filter((c) => /Assignment/.test((c.querySelector('.card-header, h5, h3') || {}).textContent || ''));
+      if (!cs.length) return null;
+      let y1 = 1e9, y2 = 0, x1 = 1e9, x2 = 0;
+      for (const c of cs) { const r = c.getBoundingClientRect(); y1 = Math.min(y1, r.top + scrollY); y2 = Math.max(y2, r.bottom + scrollY); x1 = Math.min(x1, r.left); x2 = Math.max(x2, r.right); }
+      return { x: x1 - 8, y: y1 - 8, width: x2 - x1 + 16, height: y2 - y1 + 16 };
+    });
+    if (!ah) fail('assignment cards not found');
+    await shotClip(page, nx('asset-assignment-history'), ah);
 
-  // 19 - location pop-up, Departments tab
-  await goto(page, '/agent/locations.php');
-  await openModal(page, 'button.ajax-modal:has-text("New Location")');
-  await modalTab(page, 'Departments');
-  await page.locator('.modal.show input[name="departments[]"]').nth(1).check();
-  await page.locator('.modal.show input[name="departments[]"]').nth(2).check();
-  await modalShot(page, '19-location-departments');
-  await closeModal(page);
+    // 19 - Edit Asset pop-up, History tab
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    await page.locator('#asset-details-content button.ajax-modal[data-modal-url*="asset_edit"]').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await modalTab(page, 'History');
+    await modalShot(page, nx('edit-asset-history'));
+    await closeModal(page);
 
-  // 20 - vendors list
-  await goto(page, '/agent/vendors.php');
-  await check(page, { rows: 4, text: ['Lakeshore Technology Partners'] });
-  await shot(page, `${G}/20-vendors-list`);
+    // 20 - archived assets with the row menu open
+    await goto(page, `/agent/assets.php?client_id=${fin}&archived=1`);
+    await check(page, { rows: 1, text: ['LT-OLD-03'] });
+    await page.locator('tbody tr').first().locator('button:has(.fa-ellipsis-h)').click();
+    await settle(page, 400);
+    await shot(page, `${G}/${nx('archived-assets')}`);
+    await page.keyboard.press('Escape');
+  }
 
-  // 21 - vendor details pop-up
-  await page.locator('tbody tr a.ajax-modal', { hasText: 'Lakeshore' }).first().click();
-  await page.waitForSelector('.modal.show .modal-content');
-  await settle(page, 600);
-  await modalShot(page, '21-vendor-details');
-  await closeModal(page);
+  // ============================================ 33-locations-... .md ========
+  if (want('orgs')) {
+    N = 30;
+    // 31 - Infrastructure group in the sidebar
+    await goto(page, '/agent/locations.php');
+    const navBox = await page.locator('#nav-group-infrastructure').locator('xpath=..').boundingBox();
+    await shotClip(page, nx('sidebar-infrastructure'), { x: 0, y: navBox.y - 6, width: 256, height: navBox.height + 12 });
 
-  // 22 - New Vendor pop-up (Details tab)
-  await openModal(page, 'button.ajax-modal:has-text("New Vendor")', { tall: true });
-  await page.fill('.modal.show input[name=name]', 'Northgate Cabling');
-  await page.fill('.modal.show input[name=description]', 'Structured cabling contractor');
-  await page.fill('.modal.show input[name=account_number]', 'NGC-2210');
-  await modalShot(page, '22-new-vendor');
-  await closeModal(page);
+    // 32 - locations list
+    await goto(page, '/agent/locations.php');
+    await check(page, { rows: 3, text: ['Headquarters - Madison'] });
+    await callout(page, [
+      { selector: await mark(page.locator('.card-tools .btn-group').first(), 'lnew'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(1), 'lname'), n: 2 },
+      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(4), 'lhours'), n: 3 },
+      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(5), 'ldept'), n: 4 },
+    ]);
+    await shot(page, `${G}/${nx('locations-list')}`);
+    await clearCallouts(page);
 
-  // 23 - licenses list
-  await goto(page, '/agent/software.php');
-  await check(page, { rows: 5, text: ['Microsoft 365 Business Premium', 'Adobe Acrobat Pro'] });
-  const sSeat = await mark(page.locator('tbody tr', { hasText: 'Microsoft 365' }).locator('td').nth(3), 'sseat');
-  const sSoon = await mark(page.locator('tbody tr.table-warning'), 'ssoon');
-  const sGone = await mark(page.locator('tbody tr.table-secondary').first(), 'sgone');
-  await callout(page, [{ selector: sSeat, n: 1, side: 'tr' }, { selector: sSoon, n: 2, side: 'tl' }, { selector: sGone, n: 3, side: 'tl' }]);
-  await shot(page, `${G}/23-licenses-list`);
-  await clearCallouts(page);
+    // 33 - location pop-up, Departments tab
+    await openModal(page, 'button.ajax-modal:has-text("New Location")');
+    await modalTab(page, 'Departments');
+    await page.locator('.modal.show input[name="departments[]"]').nth(1).check();
+    await page.locator('.modal.show input[name="departments[]"]').nth(2).check();
+    await modalShot(page, nx('location-departments'));
+    await closeModal(page);
 
-  // 24, 25 - New License pop-up (department workspace has the Devices and Users tabs)
-  await goto(page, `/agent/software.php?client_id=${eng}`);
-  await openModal(page, 'button.ajax-modal:has-text("New License")', { tall: true });
-  await modalTab(page, 'Licensing');
-  await page.selectOption('.modal.show select[name=license_type]', 'Device');
-  await page.fill('.modal.show input[name=seats]', '4');
-  await page.fill('.modal.show input[name=key]', 'DEMO-XXXXX-XXXXX');
-  await modalShot(page, '24-new-license-licensing');
-  await modalTab(page, 'Devices');
-  await page.locator('.modal.show input.asset-checkbox').first().check();
-  await modalShot(page, '25-new-license-devices');
-  await closeModal(page);
+    // 34 - vendors list
+    await goto(page, '/agent/vendors.php');
+    await check(page, { rows: 4, text: ['Lakeshore Technology Partners'] });
+    await callout(page, [
+      { selector: await mark(page.locator('.card-tools .btn-group').first(), 'vnew'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('tbody tr').first().locator('td').nth(1), 'vname'), n: 2 },
+      { selector: await mark(page.locator('tbody tr').first().locator('td').nth(3), 'vcontact'), n: 3 },
+    ]);
+    await shot(page, `${G}/${nx('vendors-list')}`);
+    await clearCallouts(page);
 
-  // 26 - domains list
-  await goto(page, '/agent/domains.php');
-  await check(page, { rows: 4, text: ['summitridge.example'] });
-  const dExp = await mark(page.locator('tbody tr.table-warning').first().locator('td').nth(6), 'dexp');
-  const dReg = await mark(page.locator('tbody tr', { hasText: 'summitridge.example' }).filter({ hasText: 'NameHarbor' }).first().locator('td').nth(2), 'dreg');
-  await callout(page, [{ selector: dReg, n: 1 }, { selector: dExp, n: 2, side: 'tr' }]);
-  await shot(page, `${G}/26-domains-list`);
-  await clearCallouts(page);
+    // 35 - vendor page
+    const vHref = await page.evaluate(() => { const a = [...document.querySelectorAll('tbody tr a')].find((x) => /vendor_details\.php/.test(x.getAttribute('href') || '') ); return a ? a.getAttribute('href') : null; });
+    if (vHref) {
+      await goto(page, `/agent/${vHref}`);
+      await check(page, { text: ['Vendor'] });
+      await shot(page, `${G}/${nx('vendor-page')}`, { fullPage: true });
+    } else {
+      await page.locator('tbody tr a.ajax-modal', { hasText: 'Lakeshore' }).first().click();
+      await page.waitForSelector('.modal.show .modal-content');
+      await settle(page, 600);
+      await modalShot(page, nx('vendor-page'));
+      await closeModal(page);
+    }
 
-  // 27 - domain details
-  const domId = await rowLinkId(page, '/agent/domains.php?q=summitridge.example', 'summitridge.example', 'id');
-  await goto(page, `/agent/domain_details.php?client_id=${exec}&id=${domId}`);
-  await check(page, { text: ['Who', 'WHOIS & DNS Records'] });
-  await shot(page, `${G}/27-domain-details`, { fullPage: true });
+    // 36 - New Vendor pop-up (Details tab)
+    await goto(page, '/agent/vendors.php');
+    await openModal(page, 'button.ajax-modal:has-text("New Vendor")', { tall: true });
+    await page.fill('.modal.show input[name=name]', 'Northgate Cabling');
+    await page.fill('.modal.show input[name=description]', 'Structured cabling contractor');
+    await page.fill('.modal.show input[name=account_number]', 'NGC-2210');
+    await modalShot(page, nx('new-vendor'));
+    await closeModal(page);
 
-  // 28 - New Domain pop-up
-  await goto(page, `/agent/domains.php?client_id=${exec}`);
-  await openModal(page, 'button.ajax-modal:has-text("New Domain")', { tall: true });
-  await page.fill('.modal.show input[name=name]', 'summitridge-events.example');
-  await page.fill('.modal.show input[name=description]', 'Trade show microsite');
-  await modalShot(page, '28-new-domain');
-  await closeModal(page);
+    // 37 - licenses list
+    await goto(page, '/agent/software.php');
+    await check(page, { rows: 5, text: ['Microsoft 365 Business Premium', 'Adobe Acrobat Pro'] });
+    await callout(page, [
+      { selector: await mark(page.locator('tbody tr', { hasText: 'Microsoft 365' }).locator('td').nth(3), 'sseat'), n: 1, side: 'tl' },
+      { selector: await mark(page.locator('tbody tr', { hasText: 'Adobe Acrobat' }).locator('td').nth(4), 'ssoon'), n: 2, side: 'tl' },
+      { selector: await mark(page.locator('tbody tr', { hasText: 'Creative Cloud' }).locator('td').nth(4), 'sgone'), n: 3, side: 'tl' },
+    ]);
+    await shot(page, `${G}/${nx('licenses-list')}`);
+    await clearCallouts(page);
 
-  // 29 - certificates list
-  await goto(page, '/agent/certificates.php');
-  await check(page, { rows: 4, text: ['Employee portal'] });
-  await shot(page, `${G}/29-certificates-list`);
+    // 38, 39 - New License pop-up (department workspace has the Devices and Users tabs)
+    await goto(page, `/agent/software.php?client_id=${eng}`);
+    await openModal(page, 'button.ajax-modal:has-text("New License")', { tall: true });
+    await modalTab(page, 'Licensing');
+    await page.evaluate(() => window.jQuery('.modal.show select[name=license_type]').val('Device').trigger('change'));
+    await page.fill('.modal.show input[name=seats]', '4');
+    await page.fill('.modal.show input[name=key]', 'DEMO-XXXXX-XXXXX');
+    await modalShot(page, nx('new-license-licensing'));
+    await modalTab(page, 'Devices');
+    await page.locator('.modal.show input.asset-checkbox').first().check();
+    await modalShot(page, nx('new-license-devices'));
+    await closeModal(page);
 
-  // 30 - certificate details
-  const certId = await rowLinkId(page, '/agent/certificates.php?q=Employee', 'Employee portal', 'id');
-  await goto(page, `/agent/certificate_details.php?client_id=${exec}&id=${certId}`);
-  await check(page, { text: ['Renew soon', 'Public Key'] });
-  await shot(page, `${G}/30-certificate-details`);
+    // 40 - domains list (wide window: the Domain column is narrow otherwise)
+    await page.setViewportSize({ width: WIDE, height: 1000 });
+    await goto(page, '/agent/domains.php');
+    await check(page, { rows: 4, text: ['summitridge.example'] });
+    await callout(page, [
+      { selector: await mark(page.locator('tbody tr', { hasText: 'summitridge.example' }).filter({ hasText: 'NameHarbor' }).first().locator('td').nth(2), 'dreg'), n: 1 },
+      { selector: await mark(page.locator('tbody tr.table-warning, tbody tr').first().locator('td').nth(6), 'dexp'), n: 2, side: 'tr' },
+    ]);
+    await shot(page, `${G}/${nx('domains-list')}`);
+    await clearCallouts(page);
+    await page.setViewportSize({ width: W, height: H });
 
-  // 31 - New Certificate pop-up, Certificate tab
-  await goto(page, `/agent/certificates.php?client_id=${exec}`);
-  await openModal(page, 'button.ajax-modal:has-text("New Certificate")', { tall: true });
-  await page.fill('.modal.show input[name=name]', 'Intranet wiki');
-  await modalTab(page, 'Certificate');
-  await page.fill('.modal.show input[name=domain]', 'wiki.summitridge.example');
-  await page.fill('.modal.show input[name=issued_by]', 'Harbor Trust CA');
-  await modalShot(page, '31-new-certificate');
-  await closeModal(page);
+    // 41 - domain details
+    await goto(page, await rowLinkHref(page, '/agent/domains.php?q=summitridge.example', 'summitridge.example'));
+    await check(page, { text: ['WHOIS & DNS Records'] });
+    await shot(page, `${G}/${nx('domain-details')}`, { fullPage: true });
 
-  // ============================================ 06c-networks-... .md =========
-  // 32 - department workspace sidebar, Documentation group
-  await goto(page, `/agent/networks.php?client_id=${exec}`);
-  const dnav = await page.evaluate(() => {
-    const items = [...document.querySelectorAll('aside .nav-section-title')].find((e) => /DOCUMENTATION/.test(e.textContent));
-    const a = document.querySelector('aside');
-    const r = items.getBoundingClientRect();
-    return { top: r.top + scrollY, right: a.getBoundingClientRect().right };
-  });
-  await page.setViewportSize({ width: W, height: 1200 });
-  await goto(page, `/agent/networks.php?client_id=${exec}`);
-  const cNets = await mark(page.locator('aside a:has-text("Networks")').first(), 'snets');
-  const cRacks = await mark(page.locator('aside a:has-text("Racks")').first(), 'sracks');
-  const cSvc = await mark(page.locator('aside a:has-text("Services")').first(), 'ssvc');
-  const cCon = await mark(page.locator('aside a:has-text("Contracts")').first(), 'scon');
-  const cFiles = await mark(page.locator('aside a:has-text("Files")').first(), 'sfiles');
-  await callout(page, [
-    { selector: cNets, n: 1, side: 'tr' }, { selector: cRacks, n: 2, side: 'tr' }, { selector: cSvc, n: 3, side: 'tr' },
-    { selector: cCon, n: 4, side: 'tr' }, { selector: cFiles, n: 5, side: 'tr' },
-  ]);
-  await shotClip(page, '32-department-sidebar', { x: 0, y: 70, width: 256, height: 1130 });
-  await clearCallouts(page);
-  await page.setViewportSize({ width: W, height: H });
+    // 42 - New Domain pop-up
+    await goto(page, `/agent/domains.php?client_id=${exec}`);
+    await openModal(page, 'button.ajax-modal:has-text("New Domain")', { tall: true });
+    await page.fill('.modal.show input[name=name]', 'summitridge-events.example');
+    await page.fill('.modal.show input[name=description]', 'Trade show microsite');
+    await modalShot(page, nx('new-domain'));
+    await closeModal(page);
 
-  // 33 - networks list
-  await goto(page, `/agent/networks.php?client_id=${exec}`);
-  await check(page, { rows: 2, text: ['HQ Offices'] });
-  await shot(page, `${G}/33-networks-list`);
+    // 43 - certificates list
+    await goto(page, '/agent/certificates.php');
+    await check(page, { rows: 4, text: ['Employee portal'] });
+    await callout(page, [
+      { selector: await mark(page.locator('tbody tr', { hasText: 'Employee portal' }).locator('td').nth(4), 'cexp'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('tbody tr', { hasText: 'Legacy reports' }).locator('td').nth(4), 'cold'), n: 2, side: 'tr' },
+    ]);
+    await shot(page, `${G}/${nx('certificates-list')}`);
+    await clearCallouts(page);
 
-  // 34 - New Network pop-up, Network tab
-  await openModal(page, 'button.ajax-modal:has-text("New Network")', { tall: true });
-  await page.fill('.modal.show input[name=name]', 'HQ Guest Wi-Fi');
-  await modalTab(page, 'Network');
-  await page.fill('.modal.show input[name=vlan]', '30');
-  await page.fill('.modal.show input[name=network]', '10.10.30.0/24');
-  await page.fill('.modal.show input[name=gateway]', '10.10.30.1');
-  await page.fill('.modal.show input[name=dhcp_range]', '10.10.30.100-10.10.30.250');
-  await modalShot(page, '34-new-network');
-  await closeModal(page);
+    // 44 - certificate details
+    await goto(page, await rowLinkHref(page, '/agent/certificates.php?q=Employee', 'Employee portal'));
+    await check(page, { text: ['Public Key'] });
+    await shot(page, `${G}/${nx('certificate-details')}`, { fullPage: true });
 
-  // 35 - rack
-  await goto(page, `/agent/racks.php?client_id=${exec}`);
-  await check(page, { text: ['HQ Server Room - Rack A'] });
-  const rackCard = page.locator('.card.card-dark .card.card-dark').first();
-  const rmark = await mark(rackCard, 'rack');
-  await shot(page, `${G}/35-rack`, { selector: rmark });
+    // 45 - New Certificate pop-up, Certificate tab
+    await goto(page, `/agent/certificates.php?client_id=${exec}`);
+    await openModal(page, 'button.ajax-modal:has-text("New Certificate")', { tall: true });
+    await page.fill('.modal.show input[name=name]', 'Intranet wiki');
+    await modalTab(page, 'Certificate');
+    await page.fill('.modal.show input[name=domain]', 'wiki.summitridge.example');
+    await page.fill('.modal.show input[name=issued_by]', 'Harbor Trust CA');
+    await modalShot(page, nx('new-certificate'));
+    await closeModal(page);
 
-  // 36 - Add Device to rack
-  await rackCard.locator('button[data-bs-toggle=dropdown]').first().click();
-  await page.locator('a.dropdown-item:has-text("Add Device")').first().click();
-  await page.waitForSelector('.modal.show .modal-content');
-  await settle(page, 700);
-  await page.fill('.modal.show input[name=unit_start]', '4').catch(() => {});
-  await modalShot(page, '36-rack-add-device');
-  await closeModal(page);
+    // 46 - the row menu of a domain, with Relationships; 47 - the Relationships pop-up for a service-less record (software)
+    await goto(page, '/agent/software.php');
+    await page.locator('tbody tr', { hasText: 'Windows Server' }).locator('button[data-bs-toggle=dropdown]').click();
+    await page.waitForSelector('.dropdown-menu.show');
+    await callout(page, [{ selector: await mark(page.locator('.dropdown-menu.show a:has-text("Relationships")'), 'srel'), n: 1, side: 'tl' }]);
+    await shot(page, `${G}/${nx('license-row-menu')}`, { keepHover: true });
+    await clearCallouts(page);
+    await page.locator('.dropdown-menu.show a:has-text("Relationships")').click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 900);
+    await modalShot(page, nx('license-relationships'));
+    await closeModal(page);
+  }
 
-  // 37 - services list
-  await goto(page, `/agent/services.php?client_id=${exec}`);
-  await check(page, { rows: 3, text: ['Company File Shares'] });
-  await shot(page, `${G}/37-services-list`);
+  // ============================================ 34-networks-... .md =========
+  if (want('net')) {
+    N = 60;
+    // 61 - department workspace sidebar, Documentation group
+    await page.setViewportSize({ width: W, height: 1200 });
+    await goto(page, `/agent/networks.php?client_id=${exec}`);
+    await callout(page, [
+      { selector: await mark(page.locator('aside a:has-text("Networks")').first(), 'snets'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('aside a:has-text("Racks")').first(), 'sracks'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('aside a:has-text("Services")').first(), 'ssvc'), n: 3, side: 'tr' },
+      { selector: await mark(page.locator('aside a:has-text("Contracts")').first(), 'scon'), n: 4, side: 'tr' },
+      { selector: await mark(page.locator('aside a:has-text("Files")').first(), 'sfiles'), n: 5, side: 'tr' },
+    ]);
+    await shotClip(page, nx('department-sidebar'), { x: 0, y: 70, width: 256, height: 1130 });
+    await clearCallouts(page);
+    await page.setViewportSize({ width: W, height: H });
 
-  // 38 - service details pop-up
-  await page.locator('tbody tr a.ajax-modal', { hasText: 'Company File Shares' }).first().click();
-  await page.waitForSelector('.modal.show .modal-content');
-  await settle(page, 800);
-  await modalShot(page, '38-service-details');
-  await closeModal(page);
+    // 62 - networks list
+    await goto(page, `/agent/networks.php?client_id=${exec}`);
+    await check(page, { rows: 2, text: ['HQ Offices'] });
+    await shot(page, `${G}/${nx('networks-list')}`);
 
-  // 39 - contracts list (Production has a contract that is due for renewal)
-  await goto(page, `/agent/contracts.php?client_id=${prod}`);
-  await check(page, { rows: 1, text: ['Production Floor Support SLA', 'Due Soon'] });
-  await shot(page, `${G}/39-contracts-list`);
+    // 63 - New Network pop-up, Network tab
+    await openModal(page, 'button.ajax-modal:has-text("New Network")', { tall: true });
+    await page.fill('.modal.show input[name=name]', 'HQ Guest Wi-Fi');
+    await modalTab(page, 'Network');
+    await page.fill('.modal.show input[name=vlan]', '30');
+    await page.fill('.modal.show input[name=network]', '10.10.30.0/24');
+    await page.fill('.modal.show input[name=gateway]', '10.10.30.1');
+    await page.fill('.modal.show input[name=dhcp_range]', '10.10.30.100-10.10.30.250');
+    await modalShot(page, nx('new-network'));
+    await closeModal(page);
 
-  // 40 - New Contract pop-up
-  await openModal(page, 'button.ajax-modal:has-text("New Contract")', { tall: true });
-  await page.fill('.modal.show input[name=contract_name]', 'Quality Lab Support SLA');
-  await modalShot(page, '40-new-contract');
-  await closeModal(page);
+    // 64 - rack
+    await goto(page, `/agent/racks.php?client_id=${exec}`);
+    await check(page, { text: ['HQ Server Room - Rack A'] });
+    const rackCard = page.locator('.card.card-dark .card.card-dark').first();
+    const rmark = await mark(rackCard, 'rack');
+    await shot(page, `${G}/${nx('rack')}`, { selector: rmark });
 
-  // 41 - files page
-  await goto(page, `/agent/files.php?client_id=${exec}`);
-  await check(page, { text: ['Network Diagrams', 'Runbooks'] });
-  await shot(page, `${G}/41-files-page`);
+    // 65 - Add Device to rack
+    await rackCard.locator('button[data-bs-toggle=dropdown]').first().click();
+    await page.locator('a.dropdown-item:has-text("Add Device")').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 700);
+    await page.fill('.modal.show input[name=unit_start]', '4').catch(() => {});
+    await modalShot(page, nx('rack-add-device'));
+    await closeModal(page);
 
-  // 42 - the New menu on the Files page, inside a folder
-  const rb = page.locator('.nav-pills a:has-text("Runbooks")').first();
-  await rb.click();
-  await settle(page, 800);
-  await page.locator('.card-tools .dropdown-toggle').first().click();
-  await settle(page, 400);
-  await shot(page, `${G}/42-files-new-menu`);
-  await page.keyboard.press('Escape');
+    // 66 - New Rack: the Model field is saved now
+    await goto(page, `/agent/racks.php?client_id=${exec}`);
+    await openModal(page, 'button.ajax-modal:has-text("New Rack")', { tall: true });
+    await page.fill('.modal.show input[name=name]', 'IDF Closet Rack').catch(() => {});
+    await modalShot(page, nx('new-rack'));
+    await closeModal(page);
+
+    // 67 - services list
+    await goto(page, `/agent/services.php?client_id=${exec}`);
+    await check(page, { rows: 3, text: ['Company File Shares'] });
+    await shot(page, `${G}/${nx('services-list')}`);
+
+    // 68 - service details pop-up
+    await page.locator('tbody tr a.ajax-modal', { hasText: 'Company File Shares' }).first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await modalShot(page, nx('service-details'));
+    await closeModal(page);
+
+    // 69 - contracts list (Production has a contract that is due for renewal)
+    await goto(page, `/agent/contracts.php?client_id=${prod}`);
+    await check(page, { rows: 1, text: ['Production Floor Support SLA', 'Due in'] });
+    await callout(page, [
+      { selector: await mark(page.locator('tbody tr').first().locator('td').nth(5), 'csla'), n: 1, side: 'tl' },
+      { selector: await mark(page.locator('tbody tr').first().locator('td').nth(8), 'cren'), n: 2, side: 'tl' },
+      { selector: await mark(page.locator('tbody tr').first().locator('td').last(), 'cact'), n: 3, side: 'tl' },
+    ]);
+    await shot(page, `${G}/${nx('contracts-list')}`);
+    await clearCallouts(page);
+
+    // 70 - the contract row menu
+    await page.locator('tbody tr').first().locator('button[aria-label="Contract actions"]').click();
+    await page.waitForSelector('.dropdown-menu.show');
+    await shot(page, `${G}/${nx('contract-row-menu')}`, { keepHover: true });
+    await page.keyboard.press('Escape');
+
+    // 71 - New Contract pop-up
+    await goto(page, `/agent/contracts.php?client_id=${prod}`);
+    await openModal(page, 'button.ajax-modal:has-text("New Contract")', { tall: true });
+    await page.fill('.modal.show input[name=contract_name]', 'Quality Lab Support SLA');
+    await modalShot(page, nx('new-contract'));
+    await closeModal(page);
+
+    // 72 - files page
+    await goto(page, `/agent/files.php?client_id=${exec}`);
+    await check(page, { text: ['Network Diagrams', 'Runbooks'] });
+    await shot(page, `${G}/${nx('files-page')}`);
+
+    // 73 - the New menu on the Files page, inside a folder
+    await page.locator('.nav-pills a:has-text("Runbooks")').first().click();
+    await settle(page, 800);
+    await page.locator('.card-tools .dropdown-toggle').first().click();
+    await settle(page, 400);
+    await shot(page, `${G}/${nx('files-new-menu')}`);
+    await page.keyboard.press('Escape');
+
+    // 74 - company-wide Networks list (company-wide rail)
+    await goto(page, '/agent/networks.php');
+    await check(page, { text: ['Networks'] });
+    await shot(page, `${G}/${nx('networks-company-wide')}`);
+  }
 
   await browser.close();
   console.log('done');

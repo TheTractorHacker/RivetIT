@@ -44,6 +44,12 @@ chdir($app . '/scripts');            // the app uses relative ../ requires, like
 require_once '../config.php';        // $mysqli and the config_* values
 require_once '../functions.php';     // randomString() and friends
 
+// The app keeps company-local times (settings.config_timezone) but this CLI session is UTC: without this, NOW() in the rows
+// below would land hours in the future ("in 5 hours"). Same trick as the SQL seeds' --init-command in build-demo.sh.
+$tz_name = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_timezone FROM settings WHERE company_id = 1"))[0] ?? '') ?: 'America/Chicago';
+$tz_off = (new DateTime('now', new DateTimeZone($tz_name)))->format('P');
+mysqli_query($mysqli, "SET time_zone = '" . mysqli_real_escape_string($mysqli, $tz_off) . "'");
+
 const PORTAL_PASSWORD         = 'DemoPass#2026';
 const PORTAL_GUEST_TICKET_KEY = 'ugportalprinterticketkey00000001';   // 32 characters, like the app's own keys
 const PORTAL_SHARE_DOC_KEY    = 'ugportalsharedocumentkey000000001';  // 33 chars is fine: item_key is a varchar(255)
