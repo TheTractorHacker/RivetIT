@@ -1715,7 +1715,11 @@ if (isset($_POST['bulk_resolve_tickets'])) {
 
     // POST variables
     $details = mysqli_escape_string($mysqli, $_POST['bulk_details']);
-    $ticket_reply_time_worked = sanitizeInput($_POST['time']);
+    $ticket_reply_time_worked = timeWorkedNormalize($_POST['time'] ?? '');   // IT-DS-41
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
     $private_note = intval($_POST['bulk_private_note']);
     if ($private_note == 1) {
         $ticket_reply_type = 'Internal';
@@ -1874,7 +1878,11 @@ if (isset($_POST['bulk_ticket_reply'])) {
     // POST variables
     $ticket_reply = mysqli_escape_string($mysqli, $_POST['bulk_reply_details']);
     $ticket_status = intval($_POST['bulk_status']);
-    $ticket_reply_time_worked = sanitizeInput($_POST['time']);
+    $ticket_reply_time_worked = timeWorkedNormalize($_POST['time'] ?? '');   // IT-DS-41
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
     $private_note = intval($_POST['bulk_private_reply']);
     if ($private_note == 1) {
         $ticket_reply_type = 'Internal';
@@ -2239,7 +2247,13 @@ if (isset($_POST['add_ticket_reply'])) {
     $hours = intval($_POST['hours']);
     $minutes = intval($_POST['minutes']);
     $seconds = intval($_POST['seconds']);
-    $ticket_reply_time_worked = sanitizeInput(sprintf("%02d:%02d:%02d", $hours, $minutes, $seconds));
+    // IT-DS-41: negative or oversized parts are refused (they used to be stored as e.g. '-100:00:00')
+    $ticket_reply_time_worked = timeWorkedFromParts($_POST['hours'] ?? 0, $_POST['minutes'] ?? 0, $_POST['seconds'] ?? 0);
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
+
     $reply_labor_type_id = intval($_POST['reply_labor_type_id'] ?? 0);
 
     // Derive onsite from the labor type name (matches "onsite" or "on-site")
@@ -2502,7 +2516,11 @@ if (isset($_POST['edit_ticket_reply'])) {
     $ticket_reply_id = intval($_POST['ticket_reply_id']);
     $ticket_reply = mysqli_real_escape_string($mysqli, $_POST['ticket_reply']);
     $ticket_reply_type = sanitizeInput($_POST['ticket_reply_type']);
-    $ticket_reply_time_worked = sanitizeInput($_POST['time']);
+    $ticket_reply_time_worked = timeWorkedNormalize($_POST['time'] ?? '');   // IT-DS-41
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
 
     // Derive client_id from the reply's ticket (not from POST) to prevent IDOR bypass
     $reply_ticket_id = intval(getFieldById('ticket_replies', $ticket_reply_id, 'ticket_reply_ticket_id'));
