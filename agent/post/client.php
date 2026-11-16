@@ -1529,7 +1529,7 @@ if (isset($_POST["export_client_pdf"])) {
     $export_assets = intval($_POST["export_assets"]);
     $export_software = intval($_POST["export_software"]);
     $export_credentials = 0;
-    if (lookupUserPermission("module_credential") >= 1) {
+    if (lookupUserPermission("module_credential") >= 3) {   // RR2-1: same level as the credential CSV export (plaintext secrets in bulk)
         $export_credentials = intval($_POST["export_credentials"] ?? 0);
     }
     $export_networks = intval($_POST["export_networks"]);

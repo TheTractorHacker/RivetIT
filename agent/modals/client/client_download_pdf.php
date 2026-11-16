@@ -51,6 +51,7 @@
                                     </div>
                                 </li>
 
+                                <?php if (lookupUserPermission("module_credential") >= 3) { ?>
                                 <li class="list-group-item">
                                     <div class="form-check form-check">
                                         <input class="form-check-input" type="checkbox" id="credentials" name="export_credentials" value="1">
@@ -59,6 +60,7 @@
                                         </label>
                                     </div>
                                 </li>
+                                <?php } ?>
 
                                 <li class="list-group-item">
                                     <div class="form-check form-check">

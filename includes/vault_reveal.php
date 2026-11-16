@@ -60,11 +60,10 @@ if (!function_exists('vaultReveal')) {
         return $rows === [] || in_array($clientId, $rows, true);
     }
 
-    /** Tell the administrators that a user hit the reveal limit. Never throws. */
-    function vaultNotifyRateLimited(mysqli $mysqli, int $userId, string $userName, int $limit): void
+    /** Tell every active administrator (in-app notification). Never throws. */
+    function vaultNotifyAdmins(mysqli $mysqli, int $userId, string $msg, string $label = 'notification'): void
     {
         try {
-            $msg = "$userName hit the credential reveal limit ($limit in 10 minutes) and was blocked.";
             $res = mysqli_query($mysqli, "SELECT u.user_id FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE r.role_is_admin = 1 AND u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL");
             while ($res && ($a = mysqli_fetch_assoc($res))) {
                 if (function_exists('notifyUser')) {
@@ -72,8 +71,20 @@ if (!function_exists('vaultReveal')) {
                 }
             }
         } catch (\Throwable $e) {
-            error_log('vault rate-limit notification failed: ' . $e->getMessage());
+            error_log("vault $label failed: " . $e->getMessage());
         }
+    }
+
+    /** Tell the administrators that a user hit the reveal limit. Never throws. */
+    function vaultNotifyRateLimited(mysqli $mysqli, int $userId, string $userName, int $limit): void
+    {
+        vaultNotifyAdmins($mysqli, $userId, "$userName hit the credential reveal limit ($limit in 10 minutes) and was blocked.", 'rate-limit notification');
+    }
+
+    /** RR2-1: every bulk credential export (CSV or department PDF) tells the administrators. Never throws. */
+    function vaultNotifyBulkExport(mysqli $mysqli, int $userId, string $summary): void
+    {
+        vaultNotifyAdmins($mysqli, $userId, $summary, 'bulk-export notification');
     }
 
     /**

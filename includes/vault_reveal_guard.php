@@ -89,19 +89,21 @@ if (!function_exists('vaultRevealGuardCore')) {
     }
 
     /**
-     * IR2 / IR7: decide ONCE, before anything is written, whether a bulk export (credential CSV, department PDF) may include the plaintext
-     * secrets of $credentials. The per-row guard (vaultRevealAllowed) counts one reveal per credential against the 10-minute cap, so a
-     * 31st credential was written as a '[withheld]' placeholder - silent data loss in a file that is also the import format. The bulk
-     * path instead needs (a) a fresh step-up, (b) the user not already at the cap, (c) access to every department involved; if any
-     * of these fails the WHOLE export is refused with a message. An allowed export is recorded as ONE reveal that names all N
-     * credentials (vault.credential_revealed, so the cap still sees it) - it does not drain the cap by N.
+     * IR2 / IR7 / RR2-1: decide ONCE, before anything is written, whether a bulk export (credential CSV, department PDF) may include the
+     * plaintext secrets of $credentials. The bulk path needs (a) a fresh step-up, (b) access to every department involved, and (c)
+     * room under the per-user reveal cap for ALL of them: the export is refused unless vaultRevealCount + N <= $limit, so a bulk
+     * export can never disclose more secrets per 10 minutes than the per-row reveal can (a 31st credential is never written as a
+     * '[withheld]' placeholder: the WHOLE export is refused with a message, and an administrator can raise vault_reveal_limit).
+     * An allowed export is recorded as N vault.credential_revealed events (one per credential, so the cap sees N) plus one
+     * vault.bulk_export summary event, and the administrators are notified on EVERY bulk export.
      *
      * @param array<int, array{id: int, client_id: int}> $credentials
      * @param callable|null $canAccess fn(int $clientId): bool (default: vaultUserCanAccessClient for the actor)
-     * @param callable|null $record    fn(string $summary, array $meta): void
+     * @param callable|null $record    fn(string $summary, array $meta): void  (called once per credential, then once with meta['mode']='export_summary')
+     * @param callable|null $notify    fn(string $message): void  (default: notify every administrator)
      * @return array{allowed: bool, reason: string, error: string}
      */
-    function vaultBulkExportGateCore(\mysqli $mysqli, array $session, array $actor, array $credentials, string $via, int $stepMinutes, int $limit, ?int $now = null, ?callable $record = null, ?callable $canAccess = null): array
+    function vaultBulkExportGateCore(\mysqli $mysqli, array $session, array $actor, array $credentials, string $via, int $stepMinutes, int $limit, ?int $now = null, ?callable $record = null, ?callable $canAccess = null, ?callable $notify = null): array
     {
         $userId = (int) $actor['id'];
         $deny = static fn (string $reason, string $error): array => ['allowed' => false, 'reason' => $reason, 'error' => $error];
@@ -119,12 +121,27 @@ if (!function_exists('vaultRevealGuardCore')) {
             return $deny('rate_limited', 'You have reached the credential reveal limit (10 minutes). Try the export again shortly. Nothing was exported.');
         }
         $ids = array_map(static fn (array $c): int => (int) $c['id'], $credentials);
-        $summary = $actor['name'] . ' exported ' . count($ids) . " credential(s) via $via";
-        $meta = ['field' => 'all', 'mode' => 'export', 'via' => $via, 'count' => count($ids), 'credential_ids' => $ids];
-        if ($record !== null) {
-            $record($summary, $meta);
-        } elseif (class_exists(\ITFlow\Audit\AuditService::class)) {
-            \ITFlow\Audit\AuditService::record('vault.credential_revealed', $userId, 'credential', 0, 'export', $summary, $meta);
+        $n = count($ids);
+        if (vaultRevealCount($mysqli, $userId) + $n > $limit) {
+            return $deny('rate_limited', "This export has $n credential(s) but the reveal limit is $limit per 10 minutes (an export counts every credential). Nothing was exported: export a smaller set, wait for the window to pass, or ask an administrator to raise the limit.");
+        }
+        $audit = static function (string $summary, array $meta) use ($record, $userId): void {
+            if ($record !== null) {
+                $record($summary, $meta);
+            } elseif (class_exists(\ITFlow\Audit\AuditService::class)) {
+                $isSummary = ($meta['mode'] ?? '') === 'export_summary';
+                \ITFlow\Audit\AuditService::record($isSummary ? 'vault.bulk_export' : 'vault.credential_revealed', $userId, 'credential', (int) ($meta['credential_id'] ?? 0), 'export', $summary, $meta);
+            }
+        };
+        foreach ($credentials as $c) {
+            $audit($actor['name'] . ' exported credential #' . (int) $c['id'] . " via $via", ['field' => 'all', 'mode' => 'export', 'via' => $via, 'credential_id' => (int) $c['id'], 'client_id' => (int) $c['client_id']]);
+        }
+        $summary = $actor['name'] . " exported $n credential(s) via $via";
+        $audit($summary, ['field' => 'all', 'mode' => 'export_summary', 'via' => $via, 'count' => $n, 'credential_ids' => $ids]);
+        if ($notify !== null) {
+            $notify($summary);
+        } else {
+            vaultNotifyBulkExport($mysqli, $userId, $summary);
         }
 
         return ['allowed' => true, 'reason' => '', 'error' => ''];
@@ -212,7 +229,7 @@ if (!function_exists('vaultRevealGuardCore')) {
  *   agent/modals/credential/credential_edit.php      count   (wired in this batch)
  *   agent/modals/asset/asset_details.php             check   (wired in this batch)
  *   agent/modals/contact/contact_details.php         check   (wired in this batch)
- *   agent/post/client.php  export_client_pdf         count per credential (wired in this batch)
+ *   agent/post/client.php  export_client_pdf         bulk gate (count+N <= limit, module_credential 3, admins notified; RR2-1)
  *   agent/post/credential.php export CSV             count per credential (wired in this batch)
  *   agent/asset_details.php, agent/contact_details.php, agent/client_overview.php, agent/global_search.php   check   (wired, IT-DS-20 remainder)
  *   agent/ajax.php  share_generate_link (count), get_totp_token_via_id (vaultPageGateForSession step-up gate)
