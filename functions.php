@@ -4631,6 +4631,19 @@ function getAvgResolutionTimeHours($mysqli, int $year, string $extra_where = '')
     return floatval($row['avg_h'] ?? 0);
 }
 
+/**
+ * IT-DS-10: an e-mail attachment's display name, RAW (tags stripped, trimmed, valid UTF-8). The caller escapes it once, where it is put
+ * into SQL; sanitizeInput() already escapes, and escaping that result again stored "O\'Brien.pdf" with a stray backslash.
+ */
+function ticketAttachmentRawName($name): string {
+    $name = (string) $name;
+    if ($name !== '' && !mb_check_encoding($name, 'UTF-8')) {
+        $name = mb_convert_encoding($name, 'UTF-8', 'Windows-1252');
+    }
+
+    return trim(strip_tags($name));
+}
+
 function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date, $subject, $message, $attachments, $original_message_file, $ccs, $mailbox_id = null, $mail_message_id = null) {
     global $mysqli, $config_app_name, $config_ticket_prefix, $config_ticket_client_general_notifications, $config_ticket_new_ticket_notification_email, $config_base_url, $config_ticket_from_name, $config_ticket_from_email, $config_ticket_default_billable;
     $company = getCompanyNameAndPhone();
@@ -4738,14 +4751,14 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
             $att_saved_path = $att_dir . $att_saved_filename;
             file_put_contents($att_saved_path, $attachment['content']);
 
-            $ticket_attachment_name = sanitizeInput($att_name);
-            $ticket_attachment_reference_name = sanitizeInput($att_saved_filename);
+            $ticket_attachment_name = ticketAttachmentRawName($att_name);   // raw here, escaped once below (IT-DS-10)
+            $ticket_attachment_reference_name = $att_saved_filename;   // generated md5 + extension, nothing to strip
 
             $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_name);
             $ticket_attachment_reference_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_reference_name);
             mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name = '$ticket_attachment_name_esc', ticket_attachment_reference_name = '$ticket_attachment_reference_name_esc', ticket_attachment_ticket_id = $id");
         } else {
-            $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $att_name);
+            $ticket_attachment_name = ticketAttachmentRawName($att_name);
             logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name from Department contact $contact_email for ticket $config_ticket_prefix$ticket_number", $client_id, $id);
         }
     }
@@ -5003,14 +5016,14 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
                 $att_saved_path = $ticket_dir . $att_saved_filename;
                 file_put_contents($att_saved_path, $attachment['content']);
 
-                $ticket_attachment_name = sanitizeInput($att_name);
-                $ticket_attachment_reference_name = sanitizeInput($att_saved_filename);
+                $ticket_attachment_name = ticketAttachmentRawName($att_name);   // raw here, escaped once below (IT-DS-10)
+                $ticket_attachment_reference_name = $att_saved_filename;   // generated md5 + extension, nothing to strip
 
                 $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_name);
                 $ticket_attachment_reference_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_reference_name);
                 mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name = '$ticket_attachment_name_esc', ticket_attachment_reference_name = '$ticket_attachment_reference_name_esc', ticket_attachment_reply_id = $reply_id, ticket_attachment_ticket_id = $ticket_id");
             } else {
-                $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $att_name);
+                $ticket_attachment_name = ticketAttachmentRawName($att_name);
                 logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name from Department contact $from_email for ticket $config_ticket_prefix$ticket_number", $client_id, $ticket_id);
             }
         }
