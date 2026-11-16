@@ -260,13 +260,7 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
     }
     $reply_raw  = trim($body['reply'] ?? '');
-    $time_w_raw = is_scalar($body['time_worked'] ?? null) ? trim((string) $body['time_worked']) : '';
-    // IT-DS-twin-R16: same rule as the web handlers (IT-DS-41): HH:MM[:SS] within 00:00:00 .. 23:59:59, never a negative or oversized TIME
-    if ($time_w_raw !== '') {
-        $time_w_norm = timeWorkedNormalize($time_w_raw);
-        if ($time_w_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
-        $time_w_raw = $time_w_norm;
-    }
+    $time_w_raw = trim($body['time_worked'] ?? '');
     $reply      = mysqli_real_escape_string($mysqli, $reply_raw);
     $time_w     = mysqli_real_escape_string($mysqli, $time_w_raw);
     $onsite     = isset($body['onsite']) ? intval($body['onsite']) : 0;
@@ -475,14 +469,10 @@ if ($method === 'DELETE' && $id !== null && $sub === 'reply') {
 // LOG TIME
 if ($method === 'POST' && $id !== null && $sub === 'time') {
     $body       = json_decode(file_get_contents('php://input'), true) ?? [];
-    $time_worked_raw = is_scalar($body['time_worked'] ?? null) ? trim((string) $body['time_worked']) : '';
-    $note        = mysqli_real_escape_string($mysqli, trim((string) (is_scalar($body['note'] ?? null) ? $body['note'] : 'Time logged via mobile app')));
+    $time_worked = mysqli_real_escape_string($mysqli, trim($body['time_worked'] ?? ''));
+    $note        = mysqli_real_escape_string($mysqli, trim($body['note'] ?? 'Time logged via mobile app'));
 
-    if ($time_worked_raw === '') api_error(400, 'time_worked required (HH:MM:SS)');
-    // IT-DS-twin-R16: a negative or oversized TIME would cancel out (or inflate) the hours reports sum
-    $time_worked_norm = timeWorkedNormalize($time_worked_raw);
-    if ($time_worked_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
-    $time_worked = mysqli_real_escape_string($mysqli, $time_worked_norm);
+    if (!$time_worked) api_error(400, 'time_worked required (HH:MM:SS)');
 
     mysqli_query($mysqli,
         "INSERT INTO ticket_replies (ticket_reply, ticket_reply_type, ticket_reply_time_worked, ticket_reply_by, ticket_reply_ticket_id, ticket_reply_created_at)
