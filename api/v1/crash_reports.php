@@ -18,15 +18,19 @@ if ($stack_trace === '') {
 }
 $stack_trace = substr($stack_trace, 0, 20000);
 
-$platform          = substr(trim((string) ($body['platform'] ?? 'android')), 0, 20);
-$app_version_name  = substr(trim((string) ($body['app_version_name'] ?? '')), 0, 20);
+// IT-DS-107: every client-supplied single-line field loses CR, LF and other control characters, so none of them can start a line
+// of its own and pose as the server-derived "Caller:" or "Fatal:" line below.
+$crash_oneline = static fn(string $v): string => preg_replace('/[\x00-\x1F\x7F]+/', ' ', $v) ?? '';
+
+$platform          = substr($crash_oneline(trim((string) ($body['platform'] ?? 'android'))), 0, 20);
+$app_version_name  = substr($crash_oneline(trim((string) ($body['app_version_name'] ?? ''))), 0, 20);
 $app_version_code  = intval($body['app_version_code'] ?? 0);
-$device_model      = substr(trim((string) ($body['device_model'] ?? '')), 0, 100);
-$os_version        = substr(trim((string) ($body['os_version'] ?? '')), 0, 20);
+$device_model      = substr($crash_oneline(trim((string) ($body['device_model'] ?? ''))), 0, 100);
+$os_version        = substr($crash_oneline(trim((string) ($body['os_version'] ?? ''))), 0, 20);
 $sdk_int           = intval($body['sdk_int'] ?? 0);
-$thread_name       = substr(trim((string) ($body['thread_name'] ?? '')), 0, 50);
+$thread_name       = substr($crash_oneline(trim((string) ($body['thread_name'] ?? ''))), 0, 50);
 $is_fatal          = !empty($body['is_fatal']);
-$occurred_at       = substr(trim((string) ($body['occurred_at'] ?? '')), 0, 40);
+$occurred_at       = substr($crash_oneline(trim((string) ($body['occurred_at'] ?? ''))), 0, 40);
 
 $who = $api_user_id ? ('user #' . intval($api_user_id)) : 'unauthenticated';
 
