@@ -35,6 +35,9 @@ install -d -m 0755 "${DEST}/deploy.new"
 if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/deploy.new" "${DEST}"; fi
 rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "${DEST}/deploy.old"
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
+# Root-only staging area for backups (IT-DS-twin-R11 follow-up): the web user cannot write it. 0711: traversable, names are random.
+install -d -m 0711 "${DEST}/stage"
+if [[ "${EUID}" -eq 0 ]]; then chown root:root "${DEST}/stage"; fi
 # The web user (IT-DS-twin-RR1): record the account application code runs as in the root-owned directory, so root-run tooling takes it from
 # here and never from the owner of a file in the web-writable tree. --web-user=NAME, else the owner of the application directory.
 # --web-user=NAME is REQUIRED for the record (never inferred from the owner of the application directory: that may be a sudo-capable operator).

@@ -21,16 +21,22 @@ BACKUP_PG_INCLUDED=0
 # failed unit (exit 4) after the otherwise good archive is recorded - the drill's row-count check silently vanishing is what this prevents.
 BACKUP_SNAPSHOT_MISSING=0
 backup_make_snapshot() {
-    local out="$1" tmp owner
-    tmp="$(mktemp)"; chmod 600 "${tmp}"
-    if [[ "${EUID}" -eq 0 && -f "${APP_DIR}/config.php" ]]; then
-        owner="$(stat -c '%U' "${APP_DIR}/config.php")"
-        [[ "${owner}" == "root" ]] || chown "${owner}" "${tmp}" || chmod 666 "${tmp}"
+    local out="$1" tmp owner snapdir root
+    # The app writes the snapshot as the web user, so the file lives in a per-run directory that root creates INSIDE the root-owned staging root,
+    # hands to the web user (0700), and checks with lstat before reading. Root reads it through rivetit_safe_read_file (lstat first, O_NOFOLLOW,
+    # O_NONBLOCK, timeout, same-inode re-check), never with a plain cat of a path the web user controls.
+    root="$(rivetit_stage_root)"
+    snapdir="$(mktemp -d -p "${root}" .snap.XXXXXXXXXX)"; register_tmpfile "${snapdir}"
+    if _rivetit_is_root; then
+        owner="$(rivetit_web_user "${APP_DIR}")" || return 1
+        chown -h "${owner}" "${snapdir}" || { warn "Cannot hand ${snapdir} to ${owner}."; return 1; }
     fi
+    chmod 700 "${snapdir}"
+    tmp="${snapdir}/snapshot.json"
     as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/table_snapshot.php" "${APP_DIR}" "${tmp}" || true
     : > "${out}"; chmod 600 "${out}"
-    [[ -s "${tmp}" && ! -L "${tmp}" ]] && cat "${tmp}" > "${out}"
-    rm -f "${tmp}"
+    if [[ -d "${snapdir}" && ! -L "${snapdir}" ]]; then rivetit_safe_read_file "${tmp}" 16777216 > "${out}" 2>/dev/null || : > "${out}"; fi
+    rm -rf -- "${snapdir}"
     if [[ ! -s "${out}" ]]; then
         BACKUP_SNAPSHOT_MISSING=1
         warn "TABLE SNAPSHOT MISSING: lib/table_snapshot.php produced no file. This archive has no table-snapshot.json, so restore drills cannot check row counts for it."
@@ -76,10 +82,10 @@ backup_write_checksum() {
     # A random sibling name (O_EXCL) renamed over the final name: a symlink planted at <enc>.sha256 in the web-writable backup directory
     # is replaced, never written through (IT-DS-twin-R11).
     local tmp
-    tmp="$(mktemp "${enc}.sha256.XXXXXXXX")"
+    tmp="$(mktemp -p "$(rivetit_stage_root)" .sha.XXXXXXXX)"
     printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${tmp}"
-    chmod 600 "${tmp}"; chown root:root "${tmp}" 2>/dev/null || true
-    mv -f -T -- "${tmp}" "${enc}.sha256"
+    chmod 600 "${tmp}"
+    rivetit_publish "${tmp}" "${enc}.sha256"; rm -f -- "${tmp}"
     printf '%s' "${hash}"
 }
 

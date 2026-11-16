@@ -648,6 +648,40 @@ rivetit_safe_read_file() {
     cat -- "${out}"; rm -f "${out}"
 }
 
+# rivetit_stage_root (IT-DS-twin-R11 follow-up): the directory root stages backups in. It lives in a root-owned place the web user cannot write
+# (<tooling root>/stage when the tooling root is root-protected, else /var/lib/rivetit/stage; created root:root 0711 when missing) and is checked
+# with rivetit_path_trusted on every use. Staging inside the web-writable backups/ directory let the web user rename or replace the (root-owned)
+# stage directory with a symlink between mktemp and use. 0711: traversable (names are random, unlistable) so a per-run subdirectory handed to
+# the web user (table snapshot) can be reached; nothing in it is readable by the web user. Prints the path. (Test hook with
+# RIVETIT_TRUST_TEST_NONROOT=1: RIVETIT_STAGE_ROOT.)
+rivetit_stage_root() {
+    local lib root d why
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_STAGE_ROOT:-}" ]]; then d="${RIVETIT_STAGE_ROOT}"
+    elif rivetit_path_trusted "${root}" >/dev/null 2>&1; then d="${root}/stage"
+    else d="/var/lib/rivetit/stage"; fi
+    if [[ ! -d "${d}" && ! -L "${d}" ]]; then
+        { mkdir -p -- "$(dirname "${d}")" && mkdir -m 0711 -- "${d}"; } 2>/dev/null || die "Cannot create the root-owned staging directory ${d}. Run deploy/install-trusted-tooling.sh."
+    fi
+    [[ ! -L "${d}" && -d "${d}" ]] || die "Staging directory ${d} is not a plain directory; refusing it."
+    if ! why="$(rivetit_path_trusted "${d}")"; then die "Refusing to stage root-written backup files in ${d}: ${why}. Run deploy/install-trusted-tooling.sh."; fi
+    printf '%s' "${d}"
+}
+
+# rivetit_publish SRC DEST (IT-DS-twin-R11 follow-up): put a finished root-owned file at DEST in a directory the web user can write. A fresh
+# random sibling is created (mktemp, O_EXCL), filled with dd oflag=nofollow (a symlink swapped onto that name makes the write fail instead of being
+# followed), must still be a regular root-owned file, and is renamed over DEST with mv -f -T: rename replaces a planted symlink entry at DEST,
+# it never writes through it.
+rivetit_publish() {
+    local src="$1" dest="$2" tmp u
+    [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."
+    tmp="$(mktemp "${dest}.part.XXXXXXXX")" || die "Cannot create a temporary name next to ${dest}."
+    if ! dd if="${src}" of="${tmp}" bs=1M oflag=nofollow status=none 2>/dev/null; then rm -f -- "${tmp}"; die "Could not publish ${dest}: the temporary name was replaced while it was being written."; fi
+    u="$(stat -c '%u|%F' -- "${tmp}" 2>/dev/null || true)"
+    if [[ "${u}" != "${EUID}|regular file" && "${u}" != "${EUID}|regular empty file" ]] || [[ -L "${tmp}" ]]; then rm -f -- "${tmp}"; die "Could not publish ${dest}: the temporary name is no longer a plain file owned by this user."; fi
+    mv -f -T -- "${tmp}" "${dest}"
+}
+
 # rivetit_check_key_file PATH [LABEL] (IT-DS-twin-R2): a key file named on the command line, or auto-discovered next to an archive in a directory the
 # web user can write, is only accepted as a regular file that is NOT a symlink, has a single hard link, is small, and is owned by root, the
 # application's owner, the user who ran sudo, or the current user. Root never reads or copies through a planted symlink/hardlink
