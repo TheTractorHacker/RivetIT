@@ -264,11 +264,13 @@ if (isset($_GET['asset_id'])) {
                 credentials.credential_note,
                 credentials.credential_favorite,
                 credentials.credential_contact_id,
-                credentials.credential_asset_id
+                credentials.credential_asset_id,
+                credentials.credential_client_id
             FROM credentials
             LEFT JOIN credential_tags ON credential_tags.credential_id = credentials.credential_id
             LEFT JOIN tags ON tags.tag_id = credential_tags.tag_id
             WHERE credential_asset_id = $asset_id
+              AND credential_client_id = $client_id
               AND credential_archived_at IS NULL
             GROUP BY credentials.credential_id
             ORDER BY credential_name DESC

@@ -156,6 +156,7 @@ if (isset($_GET['contact_id'])) {
         LEFT JOIN credential_tags ON credential_tags.credential_id = credentials.credential_id
         LEFT JOIN tags ON tags.tag_id = credential_tags.tag_id
         WHERE credential_contact_id = $contact_id
+          AND credential_client_id = " . intval($client_id) . "
         GROUP BY credentials.credential_id
         ORDER BY credential_name ASC
     ");
