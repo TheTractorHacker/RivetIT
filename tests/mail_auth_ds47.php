@@ -22,8 +22,8 @@ $ok($v('mx.local; spf=pass smtp.mailfrom=mail.example.com') === 'pass', 'subdoma
 $h = RawHeaders::parse("Authentication-Results: mx.local; dmarc=fail header.from=example.com\r\nAuthentication-Results: evil; dmarc=pass header.from=example.com\r\n\r\n");
 $ok(A::verdict($h, 'john@example.com') === 'fail', 'topmost (our hop) wins over a planted lower header');
 $p = (string) file_get_contents($root . '/cron/ticket_email_parser.php');
-$ok(str_contains($p, 'MailAuthentication::verdict(') && str_contains($p, "'auth_failed'"), 'parser holds an authentication-failed sender for review');
-$ok(strpos($p, 'MailAuthentication::verdict(') < strpos($p, "case 'thread':"), 'the check runs before threading into an existing ticket');
+$ok(str_contains($p, 'SenderAuth(') && str_contains($p, "'auth_failed'"), 'parser holds an authentication-failed sender for review');
+$ok(strpos($p, 'SenderAuth(') < strpos($p, "case 'thread':"), 'the check runs before threading into an existing ticket');
 $ok(str_contains($p, "'outbound mail'") && str_contains($p, 'original_message_id') && !str_contains($p, 'WHERE ticket_number = $ticket_number LIMIT 1")') || substr_count($p, 'ticket_reply_type = \'System\'') === 1, 'DSN note goes only on the ticket our own outgoing Message-ID names');
 $ndr = substr($p, strpos($p, 'function handleInboundNdr'));
 $ok(!preg_match('/ticket_number\s*=\s*\$ticket_number/', substr($ndr, 0, strpos($ndr, 'Intake limits'))), 'handleInboundNdr no longer looks a ticket up by a number typed in the bounce subject');

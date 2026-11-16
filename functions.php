@@ -5148,7 +5148,7 @@ function createMailRequestFromInbound(int $mailbox_id, string $from_email, strin
 
     logAction("Mail Request", "Create", "Email parser: " . ($reason === 'rate_limited' ? "sender $from_email_esc over the hourly message cap" : "unknown sender $from_email_esc") . " queued as a request ($subject_esc)", 0, $mail_request_id);
     if ($reason !== 'rate_limited') { // a flood is announced once, by the rate-limit alert, not once per message
-        appNotify("Ticket", "Email parser: " . ($reason === 'sender_mismatch' ? "$from_email_esc replied to a ticket they are not the contact of" : "unknown sender $from_email_esc sent an email") . " - review it on the Requests page", "/admin/mail_requests.php", 0);
+        appNotify("Ticket", "Email parser: " . ($reason === 'sender_mismatch' ? "$from_email_esc replied to a ticket they are not the contact of" : (in_array($reason, ['auth_failed', 'unauthenticated'], true) ? "an email claiming to be from $from_email_esc could not be authenticated (held)" : "unknown sender $from_email_esc sent an email")) . " - review it on the Requests page", "/admin/mail_requests.php", 0);
     }
 
     return $mail_request_id;

@@ -607,6 +607,14 @@ if (isset($_POST['save_mail_intake_settings'])) {
         }
     }
 
+    // IT-DS-47: sender authentication settings (platform_settings, no migration)
+    if (isset($_POST['mail_auth_authserv_ids'])) {
+        $auth_ids = implode(',', \ITFlow\Mail\SenderAuth::parseIdList((string) $_POST['mail_auth_authserv_ids']));
+        \ITFlow\Platform\PlatformSettings::set($mysqli, 'mail_auth_authserv_ids', $auth_ids);
+        \ITFlow\Platform\PlatformSettings::set($mysqli, 'mail_auth_mx_trusted', isset($_POST['mail_auth_mx_trusted']) ? '1' : '0');
+        $changed[] = 'mail_auth_authserv_ids=' . ($auth_ids === '' ? '(none)' : $auth_ids) . ', mail_auth_mx_trusted=' . (isset($_POST['mail_auth_mx_trusted']) ? '1' : '0');
+    }
+
     logAction("Mailbox", "Edit", "$session_name changed the mail intake settings (" . implode(', ', $changed) . ")", 0, 0);
 
     flash_alert("Mail intake settings saved");

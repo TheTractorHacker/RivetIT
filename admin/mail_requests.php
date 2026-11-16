@@ -47,6 +47,7 @@ $sql = mysqli_query($mysqli, "SELECT mr.*, m.mailbox_name, m.mailbox_email,
                     </td>
                     <td><?= $mr_subject !== '' ? $mr_subject : '<span class="text-muted">No Subject</span>' ?>
                         <?php if (($row['mail_request_reason'] ?? '') === 'rate_limited') { ?><span class="badge text-bg-danger ms-1" title="The sender exceeded the hourly message cap">Rate limited</span>
+                        <?php } elseif (in_array(($row['mail_request_reason'] ?? ''), ['auth_failed', 'unauthenticated'], true)) { ?><span class="badge text-bg-danger ms-1" title="The sender could not be authenticated (DKIM / SPF / DMARC). Possibly spoofed: do not trust the From address."><?= ($row['mail_request_reason'] ?? '') === 'auth_failed' ? 'Failed authentication' : 'Unauthenticated' ?></span>
                         <?php } elseif (($row['mail_request_reason'] ?? '') === 'sender_mismatch') { ?><span class="badge text-bg-warning ms-1" title="Reply to a ticket by someone who is not its contact">Not the ticket contact</span><?php } ?>
                     </td>
                     <td><?= $mr_mailbox_name ?: '<span class="text-muted">Unknown</span>' ?></td>

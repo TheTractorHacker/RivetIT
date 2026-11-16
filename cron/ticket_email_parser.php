@@ -348,17 +348,33 @@ function processInboundMessage(
         $store = new IntakeStore($mysqli);
         $route = InboundRouter::preRoute($store, $norm, ['rate_cap' => MailSettings::int($mysqli, 'rate_cap_per_hour')]);
 
-        // IT-DS-47: when the receiving server's Authentication-Results says the From address is NOT authentic (DMARC fail, or SPF/DKIM failed with nothing
-        // aligned), the From is never an identity: the mail is not matched to a contact, not threaded into a ticket, not filed. It is held under Mail
-        // requests (reason "auth failed") for a person to judge. No header, or an inconclusive one, changes nothing.
-        if (!in_array($route['action'], ['duplicate', 'suppressed', 'dsn', 'rate_limited'], true)
-            && \ITFlow\Mail\MailAuthentication::verdict((array) ($norm['headers'] ?? []), $from_email) === 'fail') {
-            $quarantine_id = null;
-            if ($store->quarantinedForSender($from_email) < 50) {
-                $quarantine_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, substr($message_body, 0, 20000), [], $original_message_file, $mail_message_id, 'auth_failed');
+        // IT-DS-47: the From address is an identity only when the sender is authenticated. The verdict comes from the receiving server's
+        // Authentication-Results (only when its authserv-id is one the administrator listed as ours), our own DKIM check of the raw message, and
+        // (when the install says its MX is trusted) our own SPF check. When the From domain publishes DMARC quarantine/reject and nothing aligned
+        // passed, the mail is not matched to a contact, not threaded into a ticket, not filed: it is held under Mail requests (reason auth_failed
+        // when something proved the sender wrong, unauthenticated when nothing vouched for it) for a person to judge. Never dropped.
+        if (!in_array($route['action'], ['duplicate', 'suppressed', 'dsn', 'rate_limited'], true)) {
+            $auth_raw = '';
+            $auth_path = realpath(__DIR__ . '/../uploads/tmp') . '/' . basename($original_message_file);
+            if ($original_message_file !== '' && is_file($auth_path) && filesize($auth_path) <= \ITFlow\Mail\DkimVerifier::MAX_MESSAGE_BYTES) {
+                $auth_raw = (string) file_get_contents($auth_path);
             }
-            logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'mail_request', 'Sender failed SPF/DKIM/DMARC (Authentication-Results): held for review, not matched to any contact', null, $quarantine_id);
-            return true;
+            $sender_auth = new \ITFlow\Mail\SenderAuth(new \ITFlow\Mail\SystemDnsResolver());
+            $auth_verdict = $sender_auth->evaluate(
+                $auth_raw,
+                $from_email,
+                \ITFlow\Mail\SenderAuth::parseIdList(\ITFlow\Platform\PlatformSettings::get($mysqli, 'mail_auth_authserv_ids')),
+                \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_mx_trusted')
+            );
+            if ($auth_verdict === 'fail' || $auth_verdict === 'unauthenticated') {
+                $quarantine_id = null;
+                if ($store->quarantinedForSender($from_email) < 50) {
+                    $quarantine_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, substr($message_body, 0, 20000), [], $original_message_file, $mail_message_id, $auth_verdict === 'fail' ? 'auth_failed' : 'unauthenticated');
+                }
+                $why = $sender_auth->lastDetail()['detail'];
+                logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'mail_request', ($auth_verdict === 'fail' ? 'Sender failed authentication' : 'Sender could not be authenticated') . ' (DKIM/SPF/DMARC): held for review, not matched to any contact. ' . mb_substr($why, 0, 300), null, $quarantine_id);
+                return true;
+            }
         }
 
         switch ($route['action']) {
