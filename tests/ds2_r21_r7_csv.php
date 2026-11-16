@@ -62,7 +62,9 @@ $ok($gc === [], 'R21 every importer reads with an empty escape' . ($gc ? ' (' . 
 // R7: the credential export is lossless
 $cred = $src('agent/post/credential.php');
 $block = substr($cred, max(0, (int) strpos($cred, "'Name', 'Description', 'Username', 'Password', 'TOTP', 'URI'") - 200), 3200);
-$ok(!str_contains($block, 'ReportExport') && !str_contains($block, 'csvSafe') && str_contains($block, 'fputcsv($f, $lineData, $delimiter, $enclosure, $escape)'), 'R7 the credential export writes raw secrets (no formula guard)');
+// IR29 later added the guard to the three human-readable columns (Name, Description, URI) only: Username/Password/TOTP stay raw (lossless import format).
+$ok(!str_contains($block, 'csvSafe') && str_contains($block, 'fputcsv($f, $lineData, $delimiter, $enclosure, $escape)')
+    && !preg_match('/ReportExport::cell\(\s*\$credential_(username|password|totp)/', $block) && !preg_match('/ReportExport::cell\(\s*\$credential_(username|password)/', $block), 'R7 the credential export writes raw secrets (no formula guard on Username/Password/TOTP; IR29 guards only Name/Description/URI)');
 $fh = fopen('php://memory', 'w+');
 $pw = ['-Kx9#aP!', '+Zq7', '=abc', '@home', "tab\tx", 'a\\"b,c'];
 foreach ($pw as $p) { fputcsv($fh, ['n', 'd', 'u', $p, '', ''], ',', '"', '\\'); }

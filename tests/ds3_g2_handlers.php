@@ -8,7 +8,7 @@ require __DIR__ . '/secauthz_bootstrap.php';
 require_once SECAUTHZ_ROOT . '/includes/recurring_validation.php';
 require_once SECAUTHZ_ROOT . '/includes/ticket_outtake_gate.php';
 require_once SECAUTHZ_ROOT . '/includes/task_approval_guard.php';
-sec_fn(['ticketClosingStatusIds', 'ticketStatusClosesColumnExists', 'ticketSyncClosingStatus', 'ticketReopenSql', 'ticketResolutionColumnExists', 'getContractIncludedIssuesUsage', 'resolveTicketAssignee', 'resolveTicketCategory', 'resolveTicketCreationStatus']);
+sec_fn(['ticketClosingStatusIds', 'ticketStatusClosesColumnExists', 'ticketSyncClosingStatus', 'ticketReopenSql', 'ticketResolutionColumnExists', 'getContractIncludedIssuesUsage', 'resolveTicketAssignee', 'resolveTicketCategory', 'resolveTicketCreationStatus', 'ticketReferenceOutsideClient', 'ticketRotateGuestKey']);
 if (!defined('INCLUDED_HOURS_PER_TICKET_REMOTE')) { define('INCLUDED_HOURS_PER_TICKET_REMOTE', 1.0); define('INCLUDED_HOURS_PER_TICKET_ONSITE', 2.0); }
 $run = function (string $file, string $key, array $post, array $g = []) {
     try { return sec_run($file, $key, $post, $g); } catch (\Throwable $e) { return 'threw:' . get_class($e); }

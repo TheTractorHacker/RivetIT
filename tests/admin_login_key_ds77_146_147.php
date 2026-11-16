@@ -30,6 +30,6 @@ $r = $row(); $ok(str_starts_with($r['s'], 'v3:') || str_starts_with($r['s'], 'EN
 $l = (string) file_get_contents($root . '/login.php');
 $a = strpos($l, 'hidden-login key is checked BEFORE'); $b = strpos($l, '// Only Step 1 checks password');
 $ok($a !== false && $b !== false && $a < $b, 'IT-DS-147: login key checked before password_verify for agents');
-$ok(str_contains($l, 'mysqli_num_rows($sql) === 0') && str_contains($l, "dummy-timing-equaliser"), 'IT-DS-146: dummy hash for an unknown e-mail');
+$ok(str_contains($l, 'mysqli_num_rows($sql) === 0') && str_contains($l, 'secDummyPasswordVerify($password)'), 'IT-DS-146: dummy hash for an unknown e-mail (fixed precomputed hash, IR31)');
 $ok(str_contains($l, '(string) $config_login_key_secret === ""'), 'IT-DS-77: empty secret never passes the login-key gate');
 exit($f ? 1 : 0);
