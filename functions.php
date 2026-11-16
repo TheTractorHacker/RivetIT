@@ -1476,11 +1476,12 @@ function validateCSRFToken($token)
  */
 
 function validateAdminRole() {
-    global $session_user_role;
-    if (!isset($session_user_role) || $session_user_role != 3) {
+    // IT-DS-52: "administrator" is user_roles.role_is_admin (what admin/post.php and the admin area use), not the literal role id 3
+    // of the built-in Administrator role: custom admin roles were wrongly refused.
+    if (empty($GLOBALS['session_is_admin'])) {
         $_SESSION['alert_type'] = "danger";
         $_SESSION['alert_message'] = WORDING_ROLECHECK_FAILED;
-        header("Location: " . $_SERVER["HTTP_REFERER"]);
+        header("Location: " . ($_SERVER["HTTP_REFERER"] ?? '/agent/'));
         exit();
     }
 }
