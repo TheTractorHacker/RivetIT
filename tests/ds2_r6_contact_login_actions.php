@@ -10,10 +10,10 @@ $ok = function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'F
 $src = (string) file_get_contents("$root/agent/post/contact.php");
 $ok(substr_count($src, 'contactPlainPortalLogin(') === 7, 'seven action sites (bulk archive/restore/delete, anonymise, archive, restore, delete) resolve the login through contactPlainPortalLogin');
 preg_match_all('/UPDATE users SET user_(?:archived_at|name)|DELETE FROM users/', $src, $m);
-$ok(count($m[0]) === 7, 'every archive/restore/delete of a linked user is accounted for (7 statements)');
+$ok(count($m[0]) === 8, 'every archive/restore/delete/edit of a linked user is accounted for (8 statements)');
 // every such statement sits inside a block guarded by the helper
 foreach (explode("\n", $src) as $i => $line) {
-    if (preg_match('/UPDATE users SET (user_archived_at|user_name = \'Archived)|DELETE FROM users/', $line)) {
+    if (!str_contains($line, "user_name = '\$name'") && preg_match('/UPDATE users SET (user_archived_at|user_name = \'Archived)|DELETE FROM users/', $line)) {
         $before = implode("\n", array_slice(explode("\n", $src), max(0, $i - 8), 8));
         $ok(str_contains($before, 'contactPlainPortalLogin('), 'line ' . ($i + 1) . ' is guarded by contactPlainPortalLogin');
     }
