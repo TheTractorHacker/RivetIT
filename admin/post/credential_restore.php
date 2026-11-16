@@ -5,6 +5,7 @@
  */
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
+require_once __DIR__ . '/../../includes/credential_restore_guard.php';
 
 /**
  * Pull the CREATE TABLE and INSERT INTO statements for $table out of a
@@ -116,6 +117,10 @@ if (isset($_POST['upload_backup'])) {
         }
 
         $createSql = credentialRestoreBuildStagingCreate($create, $table, $staging);
+        if (!credentialRestoreCreateIsPlain($createSql)) {
+            flash_alert("The `$table` table definition in the uploaded db.sql is not a plain CREATE TABLE, so it was not used.", "error");
+            redirect();
+        }
 
         mysqli_query($mysqli, "DROP TABLE IF EXISTS `$staging`");
 
@@ -125,6 +130,10 @@ if (isset($_POST['upload_backup'])) {
         }
 
         foreach ($inserts as $insertLine) {
+            if (!credentialRestoreInsertIsPlain($insertLine, $table)) {
+                // Never run dump text that is not a plain list of literal values (IT-DS-171).
+                continue;
+            }
             $insertSql = preg_replace('/^INSERT INTO `' . preg_quote($table, '/') . '`/', "INSERT INTO `$staging`", $insertLine, 1);
             mysqli_query($mysqli, $insertSql);
         }
