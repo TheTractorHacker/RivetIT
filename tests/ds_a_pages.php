@@ -123,7 +123,7 @@ foreach (['agent/ajax.php', 'agent/global_search.php'] as $f) {
 }
 foreach (['agent/modals/credential/credential_view.php', 'agent/modals/credential/credential_edit.php'] as $f) {
     $c = $src($f);
-    $ok(str_contains($c, 'vaultPageGateForSession(') && strpos($c, 'vaultPageGateForSession(') < strpos($c, 'decryptCredentialEntry('), "IT-DS-20 $f gates before decrypting");
+    $ok(!str_contains($c, 'decryptCredentialEntry(') && str_contains($c, 'credentialRevealControl('), "IT-DS-20 $f decrypts nothing (values are fetched on demand)");
 }
 $ok(substr_count($aj, 'vaultPageGateForSession(') === 2, 'IT-DS-20 share link and TOTP endpoint use the vault gate');
 

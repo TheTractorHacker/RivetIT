@@ -1,7 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
-require_once '../../../includes/vault_reveal_guard.php';
+require_once '../../../includes/credential_reveal_markup.php';
 
 enforceUserPermission('module_client');
 
@@ -447,16 +447,9 @@ $has_contact_facts = $contact_email || $contact_phone || $contact_mobile || $loc
                                 $credential_uri = nullable_htmlentities($row['credential_uri']);
                                 $credential_uri_display = empty($credential_uri) ? "-" : $credential_uri;
 
-                                $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'username', 'contact_modal', false));
-                                if (empty($credential_username)) {
-                                    $credential_username_display = "-";
-                                } else {
-                                    $credential_username_display = "$credential_username <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                                }
+                                $credential_username_display = credentialRevealControl($credential_id, 'username');
 
-                                $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'password', 'contact_modal', false));
-
-                                $credential_otp_secret = nullable_htmlentities(vaultGuardedDecryptOtp($mysqli, (string) ($row['credential_otp_secret'] ?? ''), (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'contact_modal', false));
+                                $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                                 if (empty($credential_otp_secret)) {
                                     $otp_display = "-";
                                 } else {
@@ -467,14 +460,7 @@ $has_contact_facts = $contact_email || $contact_phone || $contact_mobile || $loc
                                     <td><i class="fa fa-fw fa-key text-secondary me-2"></i><?= $credential_name ?></td>
                                     <td><?= $credential_description ?></td>
                                     <td><?= $credential_username_display ?></td>
-                                    <td>
-                                        <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?= $credential_password ?>">
-                                            <i class="fas fa-ellipsis-h text-secondary"></i><i class="fas fa-ellipsis-h text-secondary"></i>
-                                        </button>
-                                        <button type="button" class="btn btn-sm clipboardjs" data-clipboard-text="<?= $credential_password ?>">
-                                            <i class="far fa-copy text-secondary"></i>
-                                        </button>
-                                    </td>
+                                    <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                                     <td><?= $otp_display ?></td>
                                     <td><?= $credential_uri_display ?></td>
                                 </tr>

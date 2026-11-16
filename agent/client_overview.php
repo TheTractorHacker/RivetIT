@@ -9,7 +9,7 @@ if (!isset($_GET['client_id']) || !intval($_GET['client_id'])) {
 }
 
 require_once "includes/inc_all_client.php";
-require_once __DIR__ . '/../includes/vault_reveal_guard.php'; // IT-DS-20
+require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
 
 /*
  * includes/page_title.php derives the browser tab title mechanically from the
@@ -632,16 +632,8 @@ if ($has_fav_assets || $has_fav_creds):
                     $credential_name       = nullable_htmlentities($row['credential_name']);
                     $credential_description= nullable_htmlentities($row['credential_description']);
                     $credential_uri        = sanitize_url($row['credential_uri']);
-                    $credential_username_raw = vaultGuardedDecrypt($mysqli, $row['credential_username'], $credential_id, (int) $client_id, 'username', 'client_overview', false);
-                    $credential_password_raw = vaultGuardedDecrypt($mysqli, $row['credential_password'], $credential_id, (int) $client_id, 'password', 'client_overview', false);
-                    $vault_locked           = ($credential_username_raw === null || $credential_password_raw === null);
-                    $credential_username   = $vault_locked ? '' : nullable_htmlentities($credential_username_raw);
-                    $credential_password   = $vault_locked ? '' : nullable_htmlentities($credential_password_raw);
-                    $credential_otp_secret = nullable_htmlentities($row['credential_otp_secret']);
-
-                    $username_display = $credential_username
-                        ? "$credential_username<button class='btn btn-sm clipboardjs p-1' type='button' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>"
-                        : '-';
+                    $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
+                    $username_display = credentialRevealControl($credential_id, 'username');
                     $otp_display = $credential_otp_secret
                         ? "<small class='text-secondary'><span data-otp-credential-id='$credential_id'><span id='otp_$credential_id'><button type='button' class='btn btn-sm btn-outline-secondary totp-show' data-totp-show='$credential_id' title='Show the one-time code'><i class='fas fa-shield-alt me-1' aria-hidden='true'></i>Show code</button></span></span></small>"
                         : '';
@@ -653,26 +645,11 @@ if ($has_fav_assets || $has_fav_creds):
                             <i class="fas fa-fw fa-key text-dark me-1"></i><?= $credential_name ?>
                         </a>
                     </td>
-                    <?php if ($vault_locked): ?>
-                    <td colspan="2">
-                        <span class="text-muted small" title="Your credential vault session has expired. Sign out and back in to view or copy this password.">
-                            <i class="fas fa-lock"></i> Locked - sign in again to view
-                        </span>
-                    </td>
-                    <?php else: ?>
                     <td><?= $username_display ?></td>
                     <td class="text-nowrap">
-                        <button class="btn p-0" type="button"
-                            data-bs-toggle="popover" data-trigger="focus" data-placement="top"
-                            data-content="<?= $credential_password ?>">
-                            <i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i>
-                        </button>
-                        <button class="btn btn-sm clipboardjs" type="button" data-clipboard-text="<?= $credential_password ?>">
-                            <i class="far fa-copy text-secondary"></i>
-                        </button>
+                        <?= credentialRevealControl($credential_id, 'password') ?>
                         <div><?= $otp_display ?></div>
                     </td>
-                    <?php endif; ?>
                 </tr>
                 <?php endwhile; ?>
                 </tbody>

@@ -73,7 +73,7 @@ if (isset($_POST['edit_credential'])) {
     }
 
     // Snapshot old values before update (for history tracking)
-    $old_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT credential_type, credential_name, credential_description, credential_uri, credential_username, credential_password, credential_note FROM credentials WHERE credential_id = $credential_id"));
+    $old_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT credential_type, credential_name, credential_description, credential_uri, credential_username, credential_password, credential_otp_secret, credential_note FROM credentials WHERE credential_id = $credential_id"));
     $old_type_h         = $old_row['credential_type'];
     $old_name_h        = $old_row['credential_name'];
     $old_description_h = $old_row['credential_description'];
@@ -81,6 +81,29 @@ if (isset($_POST['edit_credential'])) {
     $old_username_h    = decryptCredentialEntry($old_row['credential_username'], $credential_id, 'username');
     $old_password_h    = decryptCredentialEntry($old_row['credential_password'], $credential_id, 'password');
     $old_note_h        = $old_row['credential_note'];
+
+    // IT-DS-20: the edit form never receives the stored secrets; an untouched field (keep_* still 1) keeps the stored value.
+    $keep_username = ($_POST['keep_username'] ?? '') === '1' && trim((string) ($_POST['username'] ?? '')) === '';
+    $keep_password = ($_POST['keep_password'] ?? '') === '1' && trim((string) ($_POST['password'] ?? '')) === '';
+    $keep_otp      = ($_POST['keep_otp_secret'] ?? '') === '1' && trim((string) ($_POST['otp_secret'] ?? '')) === '';
+    if (($keep_username && !is_string($old_username_h)) || ($keep_password && !is_string($old_password_h))) {
+        flash_alert('The stored username or password could not be decrypted, so it cannot be kept. Type a new value.', 'error');
+        redirect();
+    }
+    if ($keep_username) {
+        $username = encryptCredentialEntry($old_username_h);
+    }
+    if ($keep_password) {
+        $password = encryptCredentialEntry($old_password_h);
+    }
+    if ($keep_otp) {
+        $old_otp_plain = trim((string) ($old_row['credential_otp_secret'] ?? '')) === '' ? '' : decryptOtpSecret((string) $old_row['credential_otp_secret'], $credential_id);
+        if ($old_otp_plain === '' && trim((string) ($old_row['credential_otp_secret'] ?? '')) !== '') {
+            flash_alert('The stored OTP secret could not be decrypted, so it cannot be kept. Type a new value.', 'error');
+            redirect();
+        }
+        $otp_secret = $old_otp_plain === '' ? '' : encryptOtpSecret($old_otp_plain);
+    }
 
     // Determine if the password has actually changed (salt is rotated on all updates, so have to dencrypt both and compare)
     $current_password = $old_password_h;

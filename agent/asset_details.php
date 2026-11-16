@@ -5,7 +5,7 @@
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
-require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/vault_reveal_guard.php'; // IT-DS-20: credential values only through the guard
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/credential_reveal_markup.php'; // IT-DS-20
 if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0 && lookupUserPermission('module_client') < 1 && itflow_can_assets(1)) {
     unset($_GET['client_id']);
 }
@@ -1513,15 +1513,8 @@ if (isset($_GET['asset_id'])) {
                                     } else {
                                         $credential_uri_display = "$credential_uri<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_uri'><i class='far fa-copy text-secondary'></i></button><a href='$credential_uri' target='_blank'><i class='fa fa-external-link-alt text-secondary'></i></a>";
                                     }
-                                    $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), $client_id, 'username', 'asset_page', false));
-                                    if (empty($credential_username)) {
-                                        $credential_username_display = "-";
-                                    } else {
-                                        $credential_username_display = "$credential_username<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                                    }
-                                    $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), $client_id, 'password', 'asset_page', false));
-                                    $credential_otp_secret = nullable_htmlentities(vaultGuardedDecryptOtp($mysqli, (string) ($row['credential_otp_secret'] ?? ''), (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), $client_id, 'asset_page', false));
-                                    $credential_id_with_secret = '"' . $row['credential_id'] . '"';
+                                    $credential_username_display = credentialRevealControl($credential_id, 'username');
+                                    $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                                     if (empty($credential_otp_secret)) {
                                         $otp_display = "-";
                                     } else {
@@ -1565,9 +1558,7 @@ if (isset($_GET['asset_id'])) {
                                         </td>
                                         <td><?= $credential_description; ?></td>
                                         <td><?= $credential_username_display; ?></td>
-                                        <td>
-                                            <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?= $credential_password; ?>"><i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i></button><button class="btn btn-sm clipboardjs" data-clipboard-text="<?= $credential_password; ?>"><i class="far fa-copy text-secondary"></i></button>
-                                        </td>
+                                        <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                                         <td><?= $otp_display; ?></td>
                                         <td><?= $credential_uri_display; ?></td>
                                         <td>

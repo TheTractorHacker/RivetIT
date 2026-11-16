@@ -19,7 +19,12 @@ if (!empty($page_csp_external_video)) {
     $csp_script_src .= " https://www.youtube.com/iframe_api https://www.youtube.com/s/player/ https://player.vimeo.com/api/player.js";
     $csp_frame_src   = " frame-src 'self' https://www.youtube-nocookie.com https://player.vimeo.com;";
 }
-header("Content-Security-Policy: default-src 'self'; script-src $csp_script_src; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://*.foleyit.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://cloudflareinsights.com; base-uri 'self'; object-src 'none';$csp_frame_src");
+// IT-DS-178: forms may only submit to this site. Browsers also apply form-action to the redirects that follow a form submission,
+// so the origins the agent/admin forms legitimately bounce to are listed (static, no nonce; the browser compares scheme + host only):
+//   login.microsoftonline.com  admin/post/mailbox.php + admin/post/settings_mail.php: POST, then 302 to the Microsoft OAuth consent screen
+// Add a host here only for a form that really ends on another origin (links and window.location navigations are not form submissions).
+$csp_form_action = "'self' https://login.microsoftonline.com";
+header("Content-Security-Policy: default-src 'self'; script-src $csp_script_src; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob: https://*.foleyit.com https://tile.openstreetmap.org https://*.tile.openstreetmap.org; connect-src 'self' https://cloudflareinsights.com; base-uri 'self'; object-src 'none'; form-action $csp_form_action;$csp_frame_src");
 header("X-Content-Type-Options: nosniff");
 header("Referrer-Policy: strict-origin-when-cross-origin");
 
