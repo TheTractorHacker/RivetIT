@@ -320,7 +320,7 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
     public function odooProvisionEmployee(array $spec, int $runTaskId): string
     {
         $odoo = $this->odooConnector();
-        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', $spec['email']], ['active', 'in', [true, false]]], 'fields' => ['id', 'active'], 'limit' => 2]);
+        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', self::odooLikeLiteral($spec['email'])], ['active', 'in', [true, false]]], 'fields' => ['id', 'active'], 'limit' => 2]);
         if (is_array($found) && count($found) > 0) {
             return $spec['email'] . ' already exists in Odoo (hr.employee #' . (int) $found[0]['id'] . '); nothing created';
         }
@@ -331,15 +331,33 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
         return $spec['email'] . ' created in Odoo (hr.employee #' . (int) $id . ')';
     }
 
-    public function odooDisableEmployee(string $email, int $runTaskId): string
+    /** '=ilike' treats % and _ as wildcards: escape them (and the escape character) so an email matches only itself (IT-DS-164). */
+    private static function odooLikeLiteral(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    public function odooDisableEmployee(string $email, int $runTaskId, string $expectedDepartment = ''): string
     {
         $odoo = $this->odooConnector();
-        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', $email]], 'fields' => ['id', 'active'], 'limit' => 3]);
+        $expected = trim($expectedDepartment);
+        if ($expected === '') {
+            throw new \RuntimeException('the person has no department, so the Odoo employee cannot be checked against it; nothing was archived');
+        }
+        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', self::odooLikeLiteral($email)]], 'fields' => ['id', 'active', 'department_id'], 'limit' => 3]);
         if (!is_array($found) || count($found) === 0) {
             throw new \RuntimeException("no Odoo employee with work email $email; nothing was archived");
         }
         if (count($found) > 1) {
             throw new \RuntimeException("more than one Odoo employee has work email $email; nothing was archived");
+        }
+        // IT-DS-164: like Entra (assertSameDepartment) and Okta: the Odoo department must be the contact's department. Odoo shows nested
+        // departments as "Parent / Child", so the last segment is compared too.
+        $dept = $found[0]['department_id'] ?? false;
+        $deptName = is_array($dept) ? trim((string) ($dept[1] ?? '')) : '';
+        $last = trim((string) (array_slice(explode(' / ', $deptName), -1)[0] ?? ''));
+        if ($deptName === '' || (strcasecmp($deptName, $expected) !== 0 && strcasecmp($last, $expected) !== 0)) {
+            throw new \RuntimeException("the Odoo employee for $email is not in this person's department; nothing was archived");
         }
         $id = (int) $found[0]['id'];
         if (empty($found[0]['active'])) {

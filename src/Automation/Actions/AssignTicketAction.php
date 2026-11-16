@@ -47,12 +47,13 @@ class AssignTicketAction extends AbstractAction
     }
 
     /** The agent who is next in the rotation (skipping anyone no longer active), without advancing it. @return array{0:array|null,1:int} agent and the cursor value used */
-    private function nextInRotation(\mysqli $mysqli, array $pool, int $cursor): array
+    private function nextInRotation(\mysqli $mysqli, array $pool, int $cursor, int $clientId = 0): array
     {
         $n = count($pool);
         for ($i = 0; $i < $n; $i++) {
             $a = $this->agent($mysqli, (int) $pool[($cursor + $i) % $n]);
-            if ($a !== null) {
+            // IT-DS-155: skip pool members who cannot open this department's tickets
+            if ($a !== null && $this->agentMayWorkClient($mysqli, $a['user_id'], $clientId)) {
                 return [$a, $cursor + $i];
             }
         }
@@ -75,9 +76,12 @@ class AssignTicketAction extends AbstractAction
                 $row = mysqli_fetch_row(mysqli_query($mysqli, 'SELECT rr_cursor FROM automation_rules WHERE rule_id = ' . $ruleId));
                 $cursor = (int) ($row[0] ?? 0);
             }
-            [$agent, $used] = $this->nextInRotation($mysqli, (array) $config['pool'], $cursor);
+            [$agent, $used] = $this->nextInRotation($mysqli, (array) $config['pool'], $cursor, (int) $t['ticket_client_id']);
         } else {
             $agent = $this->agent($mysqli, (int) ($config['user_id'] ?? 0));
+            if ($agent !== null && !$this->agentMayWorkClient($mysqli, $agent['user_id'], (int) $t['ticket_client_id'])) {
+                throw new \RuntimeException($agent['user_name'] . ' cannot access this ticket\'s department; not assigned');
+            }
         }
         if ($agent === null) {
             throw new \RuntimeException('nobody in the assignment list is an active technician');

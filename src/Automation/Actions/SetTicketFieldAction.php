@@ -109,6 +109,9 @@ class SetTicketFieldAction extends AbstractAction
                 if ($a === null) {
                     throw new \RuntimeException('the chosen assignee is no longer an active technician');
                 }
+                if (!$this->agentMayWorkClient($mysqli, $a['user_id'], (int) $t['ticket_client_id'])) {
+                    throw new \RuntimeException($a['user_name'] . ' cannot access this ticket\'s department; not assigned');
+                }
                 $who = $a['user_name'];
             }
             $changes[] = 'assignee -> ' . $who;

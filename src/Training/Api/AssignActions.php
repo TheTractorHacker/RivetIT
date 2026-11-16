@@ -118,7 +118,8 @@ final class AssignActions
     {
         $id = (int) $a->int('assignment_id', true, 1);
         $svc = new AssignmentService($c);
-        $svc->get($id, Scope::forCtx($c));   // 404 when out of scope
+        $mine = $svc->get($id, Scope::forCtx($c));   // 404 when out of scope
+        \ITFlow\Training\Records\RecordRules::notOwn($c, $c->db, (int) ($mine['person']['contact_id'] ?? 0), (string) $a->str('reason', 500)); // IT-DS-163
         $row = $svc->extend($id, (string) $a->date('due_on'), (string) $a->str('reason', 500));
         CourseActions::log('Edit', 'Extended training assignment #' . $id . ' to ' . $row['due_on'], $id);
         return $row;
@@ -129,7 +130,8 @@ final class AssignActions
     {
         $id = (int) $a->int('assignment_id', true, 1);
         $svc = new AssignmentService($c);
-        $svc->get($id, Scope::forCtx($c));
+        $mine = $svc->get($id, Scope::forCtx($c));
+        \ITFlow\Training\Records\RecordRules::notOwn($c, $c->db, (int) ($mine['person']['contact_id'] ?? 0), (string) $a->str('reason', 500)); // IT-DS-163
         $until = $a->date('until', false);
         // Nothing in Phase 2 ends a waiver early, and an open-ended one keeps the pair out of assignments and the
         // compliance count for good. So below level 3 a waiver needs an end date within a year; only level 3 may

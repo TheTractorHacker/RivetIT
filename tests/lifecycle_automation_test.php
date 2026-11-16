@@ -89,15 +89,25 @@ class MockOdoo implements \ITFlow\Integrations\Odoo\OdooConnectorInterface
 {
     public array $calls = [];
     public array $employees = [];
+    public $dept = false;
     public function call(string $model, string $method, array $args = [], array $kwargs = [], array $opts = []): mixed
     {
         $this->calls[] = [$model, $method, $kwargs];
         if ($method === 'search_read') {
             $email = '';
             foreach ($kwargs['domain'] as $d) { if ($d[0] === 'work_email') { $email = $d[2]; } }
-            return array_values(array_filter($this->employees, fn ($e) => strcasecmp($e['work_email'], $email) === 0));
+            // emulate =ilike: unescaped % and _ are wildcards, backslash escapes (IT-DS-164)
+            $re = '';
+            for ($i = 0, $n = strlen($email); $i < $n; $i++) {
+                $ch = $email[$i];
+                if ($ch === '\\' && $i + 1 < $n) { $re .= preg_quote($email[++$i], '/'); }
+                elseif ($ch === '%') { $re .= '.*'; }
+                elseif ($ch === '_') { $re .= '.'; }
+                else { $re .= preg_quote($ch, '/'); }
+            }
+            return array_values(array_filter($this->employees, fn ($e) => preg_match('/^' . $re . '$/is', $e['work_email']) === 1));
         }
-        if ($method === 'create') { $v = $kwargs['vals_list'][0]; $id = 100 + count($this->employees); $this->employees[] = ['id' => $id, 'active' => true, 'work_email' => $v['work_email']]; return [$id]; }
+        if ($method === 'create') { $v = $kwargs['vals_list'][0]; $id = 100 + count($this->employees); $this->employees[] = ['id' => $id, 'active' => true, 'work_email' => $v['work_email'], 'department_id' => $this->dept]; return [$id]; }
         if ($method === 'write') { foreach ($this->employees as &$e) { if ($e['id'] === $kwargs['ids'][0]) { $e['active'] = $kwargs['vals']['active']; } } return true; }
         return null;
     }
@@ -358,6 +368,7 @@ ok(taskStatus($db, $rn2, 'Give laptop') === 'action_failed' && str_contains((str
 // ===================================================================================================================================
 section('Odoo actions (mock connector only; off by default)');
 $odoo = new MockOdoo();
+$odoo->dept = [7, 'Sales ' . $suffix]; // the department the mock employees sit in
 $og = new RecGw($db, ['odoo_connector' => $odoo]);
 ok(!$og->odooActionsAllowed(), 'default: lifecycle Odoo actions are OFF');
 $ot = newTemplate($db, 'Odoo on ' . $suffix, 'onboarding');
@@ -378,6 +389,14 @@ ok(end($odoo->calls)[1] === 'create' && end($odoo->calls)[2]['vals_list'][0]['jo
 $odoo->calls = [];
 $og->odooProvisionEmployee(['name' => 'Olga Odoo', 'email' => "olga.$suffix@example.test", 'title' => 'Buyer'], 1);
 ok(count($odoo->employees) === 1 && !in_array('create', array_column($odoo->calls, 1), true), 'an existing Odoo employee is not created twice');
+// IT-DS-164: the Odoo employee must be in the contact's department; '_' and '%' in an email are not wildcards
+$odoo->employees[] = ['id' => 500, 'active' => true, 'work_email' => "victim.$suffix@example.test", 'department_id' => [8, 'Finance']];
+$mis = newContact($db, 'Mallory', "victim.$suffix@example.test", $deptSales);
+$rm = $owf->startRun($ot2, $mis, null);
+ok(taskStatus($db, $rm, 'Odoo archive') === 'action_failed' && end($odoo->employees)['active'] === true && str_contains((string) q1($db, "SELECT last_error FROM workflow_run_tasks WHERE run_id=$rm"), 'department'), 'IT-DS-164: an Odoo employee of another department is not archived');
+$wild = newContact($db, 'Wild', "vic_im.$suffix@example.test", $deptFinanceName ?? $deptSales);
+$wc = $og->odooProvisionEmployee(['name' => 'W', 'email' => "vic_im.$suffix@example.test", 'title' => 't'], 1);
+ok(str_contains($wc, 'created in Odoo'), 'IT-DS-164: an email with an underscore does not match a different employee as a wildcard');
 $ro2 = $owf->startRun($ot2, $o1, null);
 ok(taskStatus($db, $ro2, 'Odoo archive') === 'completed' && $odoo->employees[0]['active'] === false, 'archive sets active=false (never unlink)');
 ok(!in_array('unlink', array_column($odoo->calls, 1), true), 'no unlink call was ever made');

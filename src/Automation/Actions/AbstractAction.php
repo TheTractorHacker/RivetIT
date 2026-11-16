@@ -68,6 +68,24 @@ abstract class AbstractAction implements ActionInterface
         return $row ? ['user_id' => (int) $row['user_id'], 'user_name' => (string) $row['user_name'], 'user_email' => (string) $row['user_email']] : null;
     }
 
+    /**
+     * IT-DS-155: may this agent open tickets of this department? A technician with no user_client_permissions rows is unrestricted; a
+     * restricted one only has their listed departments (agent/ticket.php: ticket_client_id IN (0, <their departments>)). Department 0 is open.
+     */
+    protected function agentMayWorkClient(\mysqli $mysqli, int $userId, int $clientId): bool
+    {
+        if ($clientId <= 0) {
+            return true;
+        }
+        $stmt = mysqli_prepare($mysqli, 'SELECT COUNT(*) AS n, SUM(client_id = ?) AS hit FROM user_client_permissions WHERE user_id = ?');
+        mysqli_stmt_bind_param($stmt, 'ii', $clientId, $userId);
+        mysqli_stmt_execute($stmt);
+        $r = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+        mysqli_stmt_close($stmt);
+
+        return (int) ($r['n'] ?? 0) === 0 || (int) ($r['hit'] ?? 0) > 0;
+    }
+
     protected function ticketRef(array $t): string
     {
         return $t['ticket_prefix'] . $t['ticket_number'];

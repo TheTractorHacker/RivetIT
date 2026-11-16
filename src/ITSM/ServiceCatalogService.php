@@ -1182,11 +1182,10 @@ class ServiceCatalogService
         }
 
         // Nobody may approve their own request when someone else can.
+        // IT-DS-159: also when the requester is the ONLY named approver: the list then empties and the administrator fallback below
+        // (which still excludes the requester unless they are the only administrator) takes over.
         if ($requesterUserId > 0) {
-            $others = array_values(array_filter($found, fn($a) => $a['user'] !== $requesterUserId));
-            if ($others) {
-                $found = $others;
-            }
+            $found = array_values(array_filter($found, fn($a) => $a['user'] !== $requesterUserId));
         }
         if (!$found) {
             // Fallback: administrators (not the requester, unless they are the only ones).

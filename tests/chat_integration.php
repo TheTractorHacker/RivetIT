@@ -51,6 +51,7 @@ $q("INSERT INTO user_roles (role_id, role_name, role_is_admin, role_type) VALUES
 $q("INSERT INTO modules SET module_id = 1, module_name = 'module_support', module_description = 'x'"); $q("INSERT INTO modules SET module_id = 2, module_name = 'module_client', module_description = 'x'");
 $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 1, user_role_permission_level = 2"); $q("INSERT INTO user_role_permissions SET user_role_id = 3, module_id = 1, user_role_permission_level = 1");
 $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 2, user_role_permission_level = 1");
+$q("INSERT INTO modules SET module_id = 3, module_name = 'module_kb', module_description = 'x'"); $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 3, user_role_permission_level = 1"); // IT-DS-66: Tech may read the KB, Viewer may not
 $mkUser = fn (int $id, string $name, string $email, int $role, int $status = 1, string $arch = 'NULL', int $type = 1) => $q("INSERT INTO users SET user_id = $id, user_name = '$name', user_email = '$email', user_password = 'x', user_type = $type, user_status = $status, user_archived_at = $arch, user_role_id = $role");
 $mkUser(10, 'Alice Admin', 'alice@x.test', 1); $mkUser(11, 'Bob Tech', 'bob@x.test', 2); $mkUser(12, 'Carol Viewer', 'carol@x.test', 3); $mkUser(13, 'Dave Disabled', 'dave@x.test', 2, 0);
 $q("INSERT INTO user_client_permissions SET user_id = 11, client_id = 1");   // Bob may only work Dept A
@@ -181,6 +182,10 @@ $ok($r['ok'] && $one("SELECT ticket_reply_type FROM ticket_replies WHERE ticket_
 $setCfg(['config_chat_thread_reply_type' => 'internal']);
 $r = $ca2->addReply($contactPat, $t1, 'Still broken');
 $ok($r['ok'] && $one("SELECT ticket_reply_type FROM ticket_replies WHERE ticket_reply_id = {$r['reply_id']}") === 'Client', 'a contact reply is a Client reply on their own ticket');
+// IT-DS-157: a customer reply from chat reopens a Resolved ticket (by name), like the portal
+$q("UPDATE tickets SET ticket_status = 4 WHERE ticket_id = $t1");
+$r = $ca2->addReply($contactPat, $t1, 'Still broken after the fix');
+$ok($r['ok'] && (int) $one("SELECT ticket_status FROM tickets WHERE ticket_id = $t1") === 2, 'IT-DS-157: a customer reply from chat sets a Resolved ticket back to Open');
 $ok(!$ca2->addReply($contactPat, $t2, 'x')['ok'] && !$ca2->addReply($contactPat, $tClosed, 'x')['ok'] && !$ca2->addReply($agentBob, $t1, '   ')['ok'], 'contact cannot reply to others\' or closed tickets; empty reply refused');
 
 // ======================================================= 5. Events API
@@ -250,6 +255,8 @@ $kbContact = $titles($va->searchKb($contactPat, 'vpn password'));
 $ok(in_array('Reset your VPN password', $kbContact) && !in_array('Internal VPN runbook', $kbContact) && !in_array('Dept B VPN notes', $kbContact) && !in_array('Old VPN guide', $kbContact), 'a contact only gets client-visible, non-archived articles of their own department or all departments');
 $ok(in_array('Internal VPN runbook', $kbAgent) && !in_array('Dept B VPN notes', $kbAgent) && !in_array('Old VPN guide', $kbAgent), 'an agent also gets internal articles, but not another department\'s (Bob) nor archived ones');
 $ok(in_array('Dept B VPN notes', $titles($va->searchKb($agentAlice, 'vpn'))), 'an administrator gets articles of every department');
+$noKb = ['kind' => 'agent', 'user_id' => 12, 'name' => 'Carol Viewer', 'client_id' => 0]; // role without module_kb (IT-DS-66)
+$ok($va->searchKb($noKb, 'vpn') === [], 'an agent whose role lacks the Knowledge Base module gets no KB results from the virtual agent');
 $cat = $titles($va->searchCatalog($contactPat, 'vpn'));
 $ok(count($cat) === 1 && str_contains($cat[0], 'VPN access') && !str_contains(implode('|', $cat), 'retired'), 'catalog search returns active items only');
 $kb = $va->searchKb($contactPat, "x' OR '1'='1 %_ vpn");
@@ -330,6 +337,20 @@ $r = $app->interaction(null, $click('rivet_approve', 'workflow_task:2', 'UCAROL'
 $ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 2") === 'pending', 'a contact can never decide a workflow approval');
 $r = $app->interaction(null, $click('rivet_reject', 'workflow_task:2', 'UBOBB'));
 $ok($r['acted'] === true && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 2") === 'rejected' && $one("SELECT status FROM workflow_runs WHERE run_id = 1") === 'paused', 'Deny rejects the workflow approval and pauses the run');
+// IT-DS-158: an approval for a person in a department the agent cannot open is neither listed nor decidable (Bob is limited to Dept A)
+$q("INSERT INTO workflow_runs SET run_id = 2, contact_id = 51, type = 'onboarding', status = 'in_progress', started_by = 10");
+$q("INSERT INTO workflow_run_tasks SET run_task_id = 3, run_id = 2, title = 'Approve Dept B laptop', task_type = 'approval', status = 'pending', approval_status = 'pending', approver_type = 'user', approver_user_id = 11, sort_order = 1");
+$p = (new ChatActions($db, $auditFn, new ChatSettings($db), $gw))->pendingApprovals($agentBob);
+$ok(!array_filter($p, fn ($x) => $x['kind'] === 'workflow_task' && $x['id'] === 3), 'IT-DS-158: another department\'s workflow approval is not listed');
+$r = $app->interaction(null, $click('rivet_approve', 'workflow_task:3', 'UBOBB'));
+$ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 3") === 'pending', 'IT-DS-158: and cannot be approved from chat');
+// IT-DS-165: the person who started the run does not approve its gate while another approver exists
+$q("INSERT INTO workflow_runs SET run_id = 3, contact_id = 50, type = 'onboarding', status = 'in_progress', started_by = 11");
+$q("INSERT INTO workflow_run_tasks SET run_task_id = 4, run_id = 3, title = 'Approve licence spend', task_type = 'approval', status = 'pending', approval_status = 'pending', approver_type = 'user', approver_user_id = 11, sort_order = 1");
+$r = $app->interaction(null, $click('rivet_approve', 'workflow_task:4', 'UBOBB'));
+$ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 4") === 'pending', 'IT-DS-165: the starter of a workflow run cannot approve its approval task when an administrator exists');
+$r = $app->interaction(null, $click('rivet_approve', 'workflow_task:4', 'UALICE'));
+$ok($r['acted'] === true && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 4") === 'approved', 'IT-DS-165: someone else (an administrator) still can');
 // one-click "Request this" on virtual agent catalog results
 $res1 = $va->searchCatalog($agentBob, 'VPN');
 $ok(count(array_filter($res1, fn ($x) => !empty($x['request_item']))) >= 1, 'catalog search rows carry the item id');

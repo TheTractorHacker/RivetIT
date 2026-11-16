@@ -124,6 +124,9 @@ $mgrs = [800, 801];
 $good = ['name' => '  New <b>Hire</b> ', 'email' => 'new.hire@home.test', 'start_date' => '2026-11-02', 'manager_id' => '801', 'title' => 'Dev', 'notes' => 'Needs <i>laptop</i>'];
 $v = H::validateOnboarding($good, $mgrs, 800, '2026-10-05');
 $ok($v['errors'] === [] && $v['clean']['name'] === 'New Hire' && $v['clean']['manager_id'] === 801 && $v['clean']['notes'] === 'Needs laptop', 'a good request validates, tags are stripped');
+foreach (['"<b>x</b>"@x.co', '"<form/action=https://e/method=post><input/name=p/type=password>"@x.co', '"a b"@x.co', 'a<b>@x.co'] as $evil) {
+    $ok(H::validateOnboarding(['email' => $evil] + $good, $mgrs, 800, '2026-10-05')['errors'] !== [], 'IT-DS-160: a markup-bearing email is refused: ' . $evil);
+}
 $ok(H::validateOnboarding(['manager_id' => ''] + $good, $mgrs, 800, '2026-10-05')['clean']['manager_id'] === 800, 'manager defaults to the requester');
 $bad = fn(array $over) => H::validateOnboarding($over + $good, $mgrs, 800, '2026-10-05')['errors'];
 $ok(count($bad(['name' => ''])) === 1, 'name required');

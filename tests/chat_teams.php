@@ -132,6 +132,8 @@ $ml = $mockLog(); $tokenCalls = array_filter($ml, fn ($m) => $m['path'] === '/te
 $ok($r1['ok'] && $r2['ok'] && count($tokenCalls) === 1 && count($acts) === 2 && $acts[0]['auth'] === 'Bearer mock-bot-token', 'connector: one token request for two sends, token sent as a bearer header');
 $tc = array_values($tokenCalls)[0]; parse_str($tc['body'], $tf);
 $ok($tf['grant_type'] === 'client_credentials' && $tf['client_id'] === $APP && $tf['client_secret'] === 'client-secret-value-123' && $tf['scope'] === 'https://api.botframework.com/.default', 'token request is a client-credentials grant for the bot scope');
+$plain = TeamsCards::textActivity('Created TCK-1001 (Printer): Approved. a_b <at>x</at>');
+$ok(!str_contains($plain['text'], '\\') && str_contains($plain['text'], 'TCK-1001 (Printer)') && !str_contains($plain['text'], '<at>'), 'IT-DS-181: plain Teams text carries no literal backslash escapes, and still no live <at> mention');
 $a0 = json_decode($acts[0]['body'], true);
 $ok(str_contains($a0['text'], '\\<') === false && !str_contains($a0['text'], '<at>') , 'outgoing text has no live <at> mention (Markdown / mention neutralised)');
 $ok(str_contains((string) $one("SELECT kv_value FROM chat_kv WHERE kv_key = 'teams_token'"), 'mock-bot-token') && !str_contains((string) $one("SELECT kv_value FROM chat_kv WHERE kv_key = 'teams_token'"), 'client-secret'), 'the cached token never contains the client secret');
