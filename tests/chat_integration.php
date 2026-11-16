@@ -344,6 +344,13 @@ $p = (new ChatActions($db, $auditFn, new ChatSettings($db), $gw))->pendingApprov
 $ok(!array_filter($p, fn ($x) => $x['kind'] === 'workflow_task' && $x['id'] === 3), 'IT-DS-158: another department\'s workflow approval is not listed');
 $r = $app->interaction(null, $click('rivet_approve', 'workflow_task:3', 'UBOBB'));
 $ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 3") === 'pending', 'IT-DS-158: and cannot be approved from chat');
+// IT-DS-165: the person who started the run does not approve its gate while another approver exists
+$q("INSERT INTO workflow_runs SET run_id = 3, contact_id = 50, type = 'onboarding', status = 'in_progress', started_by = 11");
+$q("INSERT INTO workflow_run_tasks SET run_task_id = 4, run_id = 3, title = 'Approve licence spend', task_type = 'approval', status = 'pending', approval_status = 'pending', approver_type = 'user', approver_user_id = 11, sort_order = 1");
+$r = $app->interaction(null, $click('rivet_approve', 'workflow_task:4', 'UBOBB'));
+$ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 4") === 'pending', 'IT-DS-165: the starter of a workflow run cannot approve its approval task when an administrator exists');
+$r = $app->interaction(null, $click('rivet_approve', 'workflow_task:4', 'UALICE'));
+$ok($r['acted'] === true && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 4") === 'approved', 'IT-DS-165: someone else (an administrator) still can');
 // one-click "Request this" on virtual agent catalog results
 $res1 = $va->searchCatalog($agentBob, 'VPN');
 $ok(count(array_filter($res1, fn ($x) => !empty($x['request_item']))) >= 1, 'catalog search rows carry the item id');
