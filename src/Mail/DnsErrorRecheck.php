@@ -78,7 +78,9 @@ final class DnsErrorRecheck
                 $raw = (string) file_get_contents($path);
             }
             $out['checked']++;
-            $received = strtotime((string) ($row['mail_request_received_at'] ?? '')) ?: null;
+            // SERVER-side arrival time, never the sender's own Date header (mail_request_received_at): a replayed genuine message whose DKIM x=
+            // had already passed on arrival must not be judged against an old sender-supplied date (RR5-1).
+            $received = strtotime((string) ($row['mail_request_created_at'] ?? '')) ?: null;
             $sa = new SenderAuth($factory());
             $verdict = $sa->evaluate($raw, (string) $row['mail_request_from_email'], $ids, $mx, $hold, $received);
             if ($verdict === 'dns_error') {
@@ -118,6 +120,7 @@ final class DnsErrorRecheck
                 $out['reclassified']++;
             }
         }
+        self::sweepState($db, array_keys($state));
         if ($out['released'] > 0 && function_exists('appNotify')) {
             appNotify('Mail', $out['released'] . ' mail request(s) held for a DNS error were re-checked after DNS recovered and released from the hold. Review them on the Requests page.', '/admin/mail_requests.php', 0);
         }
@@ -149,6 +152,37 @@ final class DnsErrorRecheck
     private static function saveState(\mysqli $db, int $id, array $st): void
     {
         PlatformSettings::set($db, self::STATE_PREFIX . $id, (string) json_encode($st));
+    }
+
+    /**
+     * Delete the backoff/attempt rows of requests that are no longer held for a DNS error (archived, converted manually, deleted): without this the
+     * mail_dnsre_<id> platform_settings rows would stay forever.
+     *
+     * @param list<int> $stateIds
+     */
+    private static function sweepState(\mysqli $db, array $stateIds): void
+    {
+        if ($stateIds === []) {
+            return;
+        }
+        $ids = implode(',', array_map('intval', $stateIds));
+        try {
+            $r = $db->query("SELECT mail_request_id FROM mail_requests WHERE mail_request_id IN ($ids) AND mail_request_archived_at IS NULL AND mail_request_reason IN ('dns_error', 'dns_error_expired')");
+        } catch (\Throwable $e) {
+            return;
+        }
+        if (!$r) {
+            return;
+        }
+        $live = [];
+        while ($row = $r->fetch_row()) {
+            $live[(int) $row[0]] = true;
+        }
+        foreach ($stateIds as $id) {
+            if (!isset($live[(int) $id])) {
+                self::dropState($db, (int) $id);
+            }
+        }
     }
 
     private static function dropState(\mysqli $db, int $id): void

@@ -119,15 +119,26 @@ $r = DnsErrorRecheck::run($db, fn () => new BudgetDns($zone), $hold, $NOW + 10 +
 $ok($reason($id) === null, 'key lookup recovered: the signature passes and the mail is released');
 // x= expired during the outage
 $exp = $sign('signed.test', ' t=1799990000; x=1800003600;');   // valid until NOW + 3600
-$id = $mk('john@signed.test', $exp, $NOW, $NOW + 60);          // received inside the validity window
+$id = $mk('john@signed.test', $exp, $NOW, $NOW + 90000);       // SERVER arrival (created) inside the validity window; the sender's own Date header (received_at) is long after x= and must NOT matter (RR5-1)
 $ok((new SenderAuth(new BudgetDns($zone)))->evaluate($exp, 'john@signed.test') === 'fail' || (new SenderAuth(new BudgetDns($zone)))->evaluate($exp, 'john@signed.test') === 'unauthenticated', 'control: judged at the real current time the signature is expired');
 $real = (new SenderAuth(new BudgetDns($zone)))->evaluate($exp, 'john@signed.test', [], false, false, $NOW + 60);
 $ok($real === 'pass', "judged at the received time the signature is valid ($real)");
 $r = DnsErrorRecheck::run($db, fn () => new BudgetDns($zone), $hold, $NOW + 86400);   // recheck a day after the outage began
-$ok($reason($id) === null, 'recheck after the x= time passed: released (expiry is judged against the received time)');
-$late = $mk('john@signed.test', $exp, $NOW, $NOW + 7200);   // actually received AFTER x=
+$ok($reason($id) === null, 'recheck after the x= time passed: released (expiry is judged against the SERVER arrival time, not the sender Date)');
+$late = $mk('john@signed.test', $exp, $NOW + 7200, $NOW - 600);   // RR5-1: a REPLAYED genuine message: it reached the server AFTER x= but carries its old Date header from before x=
 DnsErrorRecheck::run($db, fn () => new BudgetDns($zone), $hold, $NOW + 86400);
 $ok($reason($late) === 'auth_failed', 'a signature that was already expired when the mail arrived still fails (auth_failed)');
+$ok($reason($late) === 'auth_failed', 'RR5-1: a replayed message with an old Date header is judged at the server arrival time: still auth_failed, not released');
+
+// ---- RR5-1b: backoff/attempt rows of requests that are no longer held are swept
+$reset();
+$a = $mk('ceo@signed.test', $unsignedReject); $b = $mk('ceo@signed.test', $unsignedReject);   // unsigned: a validly signed message would be released during the outage
+DnsErrorRecheck::run($db, fn () => new BudgetDns($zone, ['_dmarc.signed.test']), $hold, $NOW + 10);   // both fail: state rows for $a and $b
+$ok($state($a) !== null && $state($b) !== null, 'both held requests have a backoff state row after a failed run');
+$db->query("UPDATE mail_requests SET mail_request_archived_at = NOW() WHERE mail_request_id = $a");   // archived by hand
+$db->query("DELETE FROM mail_requests WHERE mail_request_id = $b");                                    // converted/removed
+DnsErrorRecheck::run($db, fn () => new BudgetDns($zone), $hold, $NOW + 10 + 100000);
+$ok($state($a) === null && $state($b) === null, 'state rows of archived/removed requests are deleted by the sweep');
 
 foreach (['mail_requests', 'platform_settings'] as $t) { $db->query("DROP TABLE IF EXISTS $t"); }
 exec('rm -rf ' . escapeshellarg($hold));
