@@ -17,8 +17,12 @@ BACKUP_PG_INCLUDED=0
 # backup_make_snapshot <dest-file>: table snapshot (names + counts, no data) for the restore drill; silently absent on failure.
 backup_make_snapshot() {
     local out="$1"
+    local tmp
+    tmp="$(mktemp)"; chmod 666 "${tmp}"   # app code runs as the web user (IT-DS-28): it writes here, root copies it out
+    as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/table_snapshot.php" "${APP_DIR}" "${tmp}" || true
     : > "${out}"; chmod 600 "${out}"
-    php "${SCRIPT_DIR}/lib/table_snapshot.php" "${APP_DIR}" "${out}" || true
+    [[ -s "${tmp}" ]] && cat "${tmp}" > "${out}"
+    rm -f "${tmp}"
     [[ -s "${out}" ]]
 }
 
@@ -31,7 +35,7 @@ backup_make_snapshot() {
 # reaches pg_dump only via PGPASSFILE (0600, shredded in the same subshell it is used in). Returns 1 (skip, not a failure) on MariaDB.
 backup_postgres_dump() {
     local out="$1" env_lines pgpassfile=""
-    if ! env_lines="$(php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
+    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
         error "Could not read the RMM PostgreSQL connection (pg_dump_env.php failed); see its stderr above. No PostgreSQL dump was produced this run."
         return 2
     fi
@@ -40,7 +44,12 @@ backup_postgres_dump() {
     # register_tmpfile() appends to an array in THIS shell; a subshell's copy of that array is discarded when it exits, so the
     # PGPASSFILE is shredded explicitly inside the subshell instead, before it exits either way.
     (
-        eval "${env_lines}"
+        # Never eval text produced by app code: accept only export NAME='value' for the names pg_dump_env.php emits (IT-DS-28).
+        while IFS= read -r line; do
+            [[ -z "${line}" ]] && continue
+            [[ "${line}" =~ ^export\ (RIVETCORE_PG_[A-Z]+|PGPASSFILE)=\'([^\'\\]*)\'$ ]] || die "pg_dump_env.php produced an unexpected line; refusing to use it."
+            export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+        done <<< "${env_lines}"
         # Peer auth (same-server, no stored password): pg_dump_env.php exports no PGPASSFILE at all in that mode, so there is
         # nothing here to shred.
         trap '[[ -n "${PGPASSFILE:-}" ]] && { shred -u "${PGPASSFILE}" 2>/dev/null || rm -f "${PGPASSFILE}"; }' EXIT
@@ -92,7 +101,7 @@ backup_report_status() {
     fi
     [[ -n "${err}" ]] && args+=(--error="${err}")
     [[ -n "${BACKUP_OFFSITE_RESULT}" ]] && args+=(--offsite="${BACKUP_OFFSITE_RESULT}")
-    php "${SCRIPT_DIR}/lib/backup_status.php" "${args[@]}" >/dev/null 2>&1 || true
+    as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/backup_status.php" "${args[@]}" >/dev/null 2>&1 || true
 }
 
 # backup_exit_hook <exit-code>: registered with register_exit_hook; reports a run that died before backup_post_steps finished.

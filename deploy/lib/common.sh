@@ -106,6 +106,67 @@ require_root() {
     if [[ "${EUID}" -ne 0 ]]; then
         die "This script must be run as root. Re-run with: sudo $0 $*"
     fi
+    require_trusted_tooling "${BASH_SOURCE[1]:-}"
+}
+
+# ---------------------------------------------------------------------------
+# Root must not run code the web user can rewrite (IT-DS-28)
+# ---------------------------------------------------------------------------
+# rivetit_path_trusted PATH: succeeds only when PATH, what it resolves to, and every parent directory are owned by root and not
+# writable by group or others. Prints why on failure. (Test hook: RIVETIT_TRUST_TEST_NONROOT=1 lets a non-root test name
+# another trusted owner via RIVETIT_TRUST_UID and a stop directory via RIVETIT_TRUST_STOP.)
+rivetit_path_trusted() {
+    local p="$1" want=0 stop="/" q d u m
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 ]]; then want="${RIVETIT_TRUST_UID:-0}"; stop="${RIVETIT_TRUST_STOP:-/}"; fi
+    [[ "${p}" == /* ]] || { echo "not an absolute path: ${p}"; return 1; }
+    for q in "${p}" "$(readlink -f -- "${p}" 2>/dev/null || echo "${p}")"; do
+        [[ -e "${q}" ]] || { echo "missing: ${q}"; return 1; }
+        d="${q}"
+        while :; do
+            read -r u m < <(stat -c '%u %a' -- "${d}")
+            [[ "${u}" == "${want}" ]] || { echo "${d} is not owned by root"; return 1; }
+            if (( (8#${m} & 8#022) != 0 )); then echo "${d} is writable by group or others (mode ${m})"; return 1; fi
+            [[ "${d}" == "/" || "${d}" == "${stop}" ]] && break
+            d="$(dirname -- "${d}")"
+        done
+    done
+    return 0
+}
+
+# require_trusted_tooling [caller-script]: refuse to run privileged tooling (backup, restore, drill, update) from a tree the web
+# user can write: that user could replace common.sh/backup_extras.sh/the script itself and get root at the next timer run.
+# Install the root-owned copy with deploy/install-trusted-tooling.sh and run (and point the systemd units at) that copy.
+# RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 overrides, for an operator who reviewed the tree; it is never set by the shipped units.
+require_trusted_tooling() {
+    local caller="${1:-}" lib why f
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${lib}/common.sh" "${caller}"; do
+        [[ -n "${f}" ]] || continue
+        [[ "${f}" == /* ]] || f="$(cd "$(dirname "${f}")" && pwd)/$(basename "${f}")"
+        if ! why="$(rivetit_path_trusted "${f}")"; then
+            if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" ]]; then
+                warn "Running although the tooling is not root-protected (${why}); RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set."
+                return 0
+            fi
+            die "Refusing to run as root from a tree the web user can modify (${why}). Run: sudo deploy/install-trusted-tooling.sh, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}") (and point the systemd units there)."
+        fi
+    done
+    return 0
+}
+
+# as_app_user APP_DIR CMD...: run CMD as the owner of APP_DIR/config.php when this shell is root, so application PHP (config.php,
+# vendor/, includes/) never executes with root rights. A config.php owned by root is trusted and run directly.
+as_app_user() {
+    local app="$1" owner; shift
+    if [[ "${EUID}" -eq 0 && -f "${app}/config.php" ]]; then
+        owner="$(stat -c '%U' "${app}/config.php")"
+        if [[ "${owner}" != "root" ]]; then
+            command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
+            runuser -u "${owner}" -- "$@"
+            return
+        fi
+    fi
+    "$@"
 }
 
 # detect_os(): dies cleanly on anything that isn't a Debian/Ubuntu apt-based
@@ -201,7 +262,7 @@ read_app_config() {
     local app_dir="$1"
     info "Reading configuration from ${app_dir}/config.php..."
     local raw
-    if ! raw="$(php -r '
+    if ! raw="$(as_app_user "${app_dir}" php -r '
         require $argv[1];
         echo $dbhost . "\n" . $dbusername . "\n" . $dbpassword . "\n" . $database . "\n";
         echo ($installation_id ?? "") . "\n";
