@@ -37,4 +37,12 @@ final class TicketStatusResolver
 
         return $row ? (int) $row['ticket_status_id'] : 0;
     }
+
+    /** The active status named "Open" (by name, ids are per-install), or 0 when the install has none. Used when a customer reply reopens a ticket. */
+    public static function openStatusId(\mysqli $db): int
+    {
+        $row = mysqli_fetch_assoc(mysqli_query($db, "SELECT ticket_status_id FROM ticket_statuses WHERE ticket_status_name = 'Open' AND ticket_status_active = 1 ORDER BY ticket_status_id ASC LIMIT 1"));
+
+        return $row ? (int) $row['ticket_status_id'] : 0;
+    }
 }

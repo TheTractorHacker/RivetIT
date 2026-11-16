@@ -182,6 +182,10 @@ $ok($r['ok'] && $one("SELECT ticket_reply_type FROM ticket_replies WHERE ticket_
 $setCfg(['config_chat_thread_reply_type' => 'internal']);
 $r = $ca2->addReply($contactPat, $t1, 'Still broken');
 $ok($r['ok'] && $one("SELECT ticket_reply_type FROM ticket_replies WHERE ticket_reply_id = {$r['reply_id']}") === 'Client', 'a contact reply is a Client reply on their own ticket');
+// IT-DS-157: a customer reply from chat reopens a Resolved ticket (by name), like the portal
+$q("UPDATE tickets SET ticket_status = 4 WHERE ticket_id = $t1");
+$r = $ca2->addReply($contactPat, $t1, 'Still broken after the fix');
+$ok($r['ok'] && (int) $one("SELECT ticket_status FROM tickets WHERE ticket_id = $t1") === 2, 'IT-DS-157: a customer reply from chat sets a Resolved ticket back to Open');
 $ok(!$ca2->addReply($contactPat, $t2, 'x')['ok'] && !$ca2->addReply($contactPat, $tClosed, 'x')['ok'] && !$ca2->addReply($agentBob, $t1, '   ')['ok'], 'contact cannot reply to others\' or closed tickets; empty reply refused');
 
 // ======================================================= 5. Events API

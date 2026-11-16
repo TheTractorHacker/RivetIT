@@ -418,12 +418,46 @@ final class ChatActions
         if ($replyType === 'Public' && empty($t['ticket_first_response_at'])) {
             mysqli_query($this->db, "UPDATE tickets SET ticket_first_response_at = NOW() WHERE ticket_id = $ticketId");
         }
+        if ($replyType === 'Client') {
+            $this->customerReplied($t);
+        }
         // This reply came FROM chat: the thread must not echo it back.
         ChatNotifier::markOrigin($this->db, $replyId);
         $this->event('ticket.replied', $ticketId, ['via' => 'chat']);
         ($this->audit)('chat.reply_added', $by ?: null, 'ticket', $ticketId, 'replied', 'Reply (' . $replyType . ') added to ' . $this->label($t) . ' from ' . $via . ' by ' . $actor['name'], ['ticket_id' => $ticketId, 'reply_id' => $replyId, 'via' => strtolower($via), 'reply_type' => $replyType]);
 
         return ['ok' => true, 'text' => 'Added your reply to ' . $this->label($t) . ($replyType === 'Internal' ? ' as an internal note.' : '.'), 'ticket_id' => $ticketId, 'reply_id' => $replyId];
+    }
+
+    /**
+     * IT-DS-157: what the department portal does when a customer replies, for a reply that came from chat: put the ticket back to Open (a
+     * catalog request still waiting for approval stays held), end a waiting-on-customer SLA pause, and tell the assigned technician.
+     *
+     * @param array<string,mixed> $t the ticket row
+     */
+    private function customerReplied(array $t): void
+    {
+        $ticketId = (int) $t['ticket_id'];
+        $open = TicketStatusResolver::openStatusId($this->db);
+        if ($open > 0) {
+            $held = '';
+            $chk = @mysqli_query($this->db, "SELECT 1 FROM service_catalog_requests WHERE ticket_id = $ticketId AND status = 'pending_approval' LIMIT 1");
+            if ($chk && mysqli_fetch_row($chk)) {
+                $held = 'held';
+            }
+            if ($held === '') {
+                mysqli_query($this->db, "UPDATE tickets SET ticket_status = $open WHERE ticket_id = $ticketId AND ticket_closed_at IS NULL");
+            }
+        }
+        if (function_exists('slaSyncPause')) {
+            try { \slaSyncPause($this->db, $ticketId); } catch (\Throwable $e) { /* no SLA tables */ }
+        }
+        $tech = (int) ($t['ticket_assigned_to'] ?? 0);
+        if ($tech > 0 && function_exists('notifyUser')) {
+            try {
+                \notifyUser($tech, 'Ticket', 'The customer replied to Ticket ' . $this->label($t) . ' from chat', '/agent/ticket.php?ticket_id=' . $ticketId, (int) $t['ticket_client_id'], $ticketId);
+            } catch (\Throwable $e) { /* notification is best effort */ }
+        }
     }
 
     /** Ticket row if the agent may change it and it is open; else the refusal text. @return array<string,mixed>|string */
