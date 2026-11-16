@@ -189,14 +189,16 @@ write_settings_key_file() {
     chmod 600 "${path}"
     # backup.sh itself always runs as root (require_root); the guard only lets tests source and exercise this function.
     if [[ "${EUID}" -eq 0 ]]; then chown root:root "${path}"; fi
-    php -r '
-        $fp = substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $argv[1]), 0, 16);
-        file_put_contents($argv[3],
-            "# RivetIT settings-encryption key for " . $argv[2] . "\n" .
+    # The key travels in the environment, never on argv (visible in /proc/<pid>/cmdline): IT-DS-131.
+    RIVETIT_KEY_IN="${SETTINGS_ENC_KEY}" php -r '
+        $key = (string) getenv("RIVETIT_KEY_IN");
+        $fp = substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $key), 0, 16);
+        file_put_contents($argv[2],
+            "# RivetIT settings-encryption key for " . $argv[1] . "\n" .
             "# fingerprint: " . $fp . "\n" .
             "# Keep this file OFF the server, apart from the archive and from the backup passphrase.\n" .
-            $argv[1] . "\n");
-    ' -- "${SETTINGS_ENC_KEY}" "$(basename "${path}" .settings-key).tar.gz.enc" "${path}"
+            $key . "\n");
+    ' -- "$(basename "${path}" .settings-key).tar.gz.enc" "${path}"
     success "Settings-encryption key written to ${path} (0600). Move it off this server; it is deliberately NOT inside the archive."
 }
 
@@ -286,16 +288,17 @@ EOF
     : > "${manifest_file}"
     chmod 600 "${manifest_file}"
     register_tmpfile "${manifest_file}"
-    php -r '
+    RIVETIT_KEY_IN="${SETTINGS_ENC_KEY}" php -r '
+        $key = (string) getenv("RIVETIT_KEY_IN");
         $data = [
             "schema_version"               => 2,
             "db_name"                      => $argv[1],
             "installation_id"              => $argv[2],
-            "settings_enc_key_fingerprint" => $argv[3] === "" ? "" : substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $argv[3]), 0, 16),
-            "backup_timestamp"             => $argv[4],
+            "settings_enc_key_fingerprint" => $key === "" ? "" : substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $key), 0, 16),
+            "backup_timestamp"             => $argv[3],
         ];
-        file_put_contents($argv[5], json_encode($data, JSON_PRETTY_PRINT));
-    ' -- "${DB_NAME}" "${INSTALLATION_ID}" "${SETTINGS_ENC_KEY}" "${timestamp}" "${manifest_file}"
+        file_put_contents($argv[4], json_encode($data, JSON_PRETTY_PRINT));
+    ' -- "${DB_NAME}" "${INSTALLATION_ID}" "${timestamp}" "${manifest_file}"
 
     # Table snapshot for the restore drill (names + counts only); the backup is complete without it.
     local snapshot_file="${DEST}/table-snapshot.json"

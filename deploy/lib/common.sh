@@ -458,7 +458,7 @@ load_settings_key_file() {
     [[ "${key}" =~ ^[0-9a-fA-F]{32,128}$ ]] || die "${path} does not contain a hex settings-encryption key."
     if [[ -n "${want_fp}" ]]; then
         local got_fp
-        got_fp="$(php -r 'echo substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $argv[1]), 0, 16);' -- "${key}")"
+        got_fp="$(RIVETIT_KEY_IN="${key}" php -r 'echo substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . getenv("RIVETIT_KEY_IN")), 0, 16);')"
         [[ "${got_fp}" == "${want_fp}" ]] || die "The key in ${path} (fingerprint ${got_fp}) does not match this backup (fingerprint ${want_fp}). Refusing to apply it."
     fi
     MANIFEST_SETTINGS_ENC_KEY="${key}"
