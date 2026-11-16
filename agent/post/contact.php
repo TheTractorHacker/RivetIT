@@ -1147,6 +1147,12 @@ if (isset($_POST['link_contact_to_asset'])) {
 
     enforceClientAccess();
 
+    // IR19: the contact must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));
 
@@ -1206,6 +1212,12 @@ if (isset($_POST['link_software_to_contact'])) {
     $client_id = intval($row['software_client_id']);
 
     enforceClientAccess();
+
+    // IR19: the contact must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));
@@ -1267,6 +1279,12 @@ if (isset($_POST['link_contact_to_credential'])) {
 
     enforceClientAccess();
 
+    // IR19: the contact must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));
 
@@ -1327,6 +1345,12 @@ if (isset($_POST['link_service_to_contact'])) {
 
     enforceClientAccess();
 
+    // IR19: the contact must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));
 
@@ -1386,6 +1410,12 @@ if (isset($_POST['link_contact_to_file'])) {
     $client_id = intval($row['file_client_id']);
 
     enforceClientAccess();
+
+    // IR19: the contact must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));

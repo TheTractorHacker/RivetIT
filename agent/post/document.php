@@ -275,6 +275,12 @@ if (isset($_POST['move_document'])) {
 
     enforceClientAccess();
 
+    // IR19: the folder must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['folder' => ['folders', 'folder_id', 'folder_client_id', [$folder_id], false]]) !== null) {
+        flash_alert("That folder does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Folder Name for logging
     $sql_folder = mysqli_query($mysqli,"SELECT folder_name FROM folders WHERE folder_id = $folder_id");
     $row = mysqli_fetch_assoc($sql_folder);
@@ -587,6 +593,12 @@ if (isset($_POST['link_asset_to_document'])) {
 
     enforceClientAccess();
 
+    // IR19: the asset must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['asset' => ['assets', 'asset_id', 'asset_client_id', [$asset_id], false]]) !== null) {
+        flash_alert("That asset does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Asset Name for logging
     $asset_name = sanitizeInput(getFieldById('assets', $asset_id, 'asset_name'));
 
@@ -646,6 +658,12 @@ if (isset($_POST['link_software_to_document'])) {
     $client_id = intval($row['document_client_id']);
 
     enforceClientAccess();
+
+    // IR19: the software must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['software' => ['software', 'software_id', 'software_client_id', [$software_id], false]]) !== null) {
+        flash_alert("That software does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get Software Name for logging
     $software_name = sanitizeInput(getFieldById('software', $software_id, 'software_name'));
