@@ -3938,7 +3938,7 @@ function appNotify($type, $details, $action = null, $client_id = 0, $entity_id =
     $push_action = $action;
 
     $type    = substr($type, 0, 200);
-    $details = substr($details, 0, 1000);
+    $details = mb_strcut((string) $details, 0, 1000, 'UTF-8');   // IT-DS-55: cut on a character boundary (varchar(1000) is utf8mb4)
     $type_esc    = mysqli_real_escape_string($mysqli, $type);
     $details_esc = mysqli_real_escape_string($mysqli, $details);
     $client_id = intval($client_id);
@@ -3948,12 +3948,19 @@ function appNotify($type, $details, $action = null, $client_id = 0, $entity_id =
         ? "NULL"
         : "'" . mysqli_real_escape_string($mysqli, substr($action, 0, 250)) . "'";
 
-    $sql = mysqli_query($mysqli, "SELECT user_id FROM users
+    $sql = mysqli_query($mysqli, "SELECT user_id, COALESCE(role_is_admin, 0) AS is_admin FROM users
+        LEFT JOIN user_roles ON user_roles.role_id = users.user_role_id
         WHERE user_type = 1 AND user_status = 1 AND user_archived_at IS NULL
     ");
 
     while ($row = mysqli_fetch_assoc($sql)) {
         $user_id = intval($row['user_id']);
+
+        // IT-DS-30: a department-scoped notice (ticket subject, sender, asset/domain name) goes only to agents who may reach that
+        // department: the same rule as enforceClientAccess() (administrators and unrestricted agents still get everything).
+        if ($client_id > 0 && !userMayAccessClient($mysqli, $user_id, (int) $row['is_admin'] === 1, $client_id)) {
+            continue;
+        }
 
         // Roles audit P0/F7: a module-only (limited) login only gets the notification types of modules its
         // role holds; any other role skips the categories whose module it lacks, e.g. an Assets role gets no
@@ -4008,7 +4015,7 @@ function notifyUser($user_id, $type, $details, $action = null, $client_id = 0, $
 
     $action_sql = is_null($action) ? "NULL" : "'" . mysqli_real_escape_string($mysqli, substr($action, 0, 250)) . "'";
     $type_esc = mysqli_real_escape_string($mysqli, substr($type, 0, 200));
-    $details_esc = mysqli_real_escape_string($mysqli, substr($details, 0, 1000));
+    $details_esc = mysqli_real_escape_string($mysqli, mb_strcut((string) $details, 0, 1000, 'UTF-8'));   // IT-DS-55: never split a multi-byte character
 
     mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = '$type_esc', notification = '$details_esc', notification_action = $action_sql, notification_client_id = $client_id, notification_entity_id = $entity_id, notification_user_id = $user_id");
 
