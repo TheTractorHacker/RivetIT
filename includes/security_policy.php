@@ -482,4 +482,33 @@ if (!function_exists('secSetting')) {
 
         return false;
     }
+
+    /**
+     * IT-DS-147: the "login key" (Settings > Security, config_login_key_required) hides the sign-in page. Every other way to sign in as an agent must
+     * honour it too, or it protects nothing: this is the single check. True when no key is required, or the provided key equals the stored secret
+     * (a required key with an empty stored secret never matches: fail closed). Needs load_global_settings.php to have run.
+     */
+    function secLoginKeyAllows(?string $provided): bool
+    {
+        if (empty($GLOBALS['config_login_key_required'])) {
+            return true;
+        }
+        $secret = (string) ($GLOBALS['config_login_key_secret'] ?? '');
+
+        return $secret !== '' && $provided !== null && $provided !== '' && hash_equals($secret, $provided);
+    }
+
+    /** The login key a non-browser client sent: the X-Login-Key header, else `login_key` in the (already parsed) JSON body, else ?key= (what the web page uses). */
+    function secLoginKeyFromRequest(array $body = []): ?string
+    {
+        $h = $_SERVER['HTTP_X_LOGIN_KEY'] ?? null;
+        if (is_string($h) && $h !== '') {
+            return $h;
+        }
+        if (isset($body['login_key']) && is_string($body['login_key'])) {
+            return $body['login_key'];
+        }
+
+        return isset($_GET['key']) && is_string($_GET['key']) ? $_GET['key'] : null;
+    }
 }

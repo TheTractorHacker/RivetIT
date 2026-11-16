@@ -12,6 +12,11 @@ require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
 if ($method === 'GET') {
     require_once $DOCUMENT_ROOT . '/includes/webauthn.php';
     require_once $DOCUMENT_ROOT . '/includes/load_global_settings.php';
+    require_once $DOCUMENT_ROOT . '/includes/security_policy.php';
+    // IT-DS-147: the login key also guards passkey sign-in (header X-Login-Key or ?key=); same answer as a refused sign-in
+    if (!secLoginKeyAllows(secLoginKeyFromRequest())) {
+        api_error(401, 'Invalid credentials');
+    }
 
     mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
         challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
@@ -63,6 +68,10 @@ $body = json_decode(file_get_contents('php://input'), true) ?? [];
 if (isset($body['passkey_response'], $body['challenge_token'])) {
     require_once $DOCUMENT_ROOT . '/includes/webauthn.php';
     require_once $DOCUMENT_ROOT . '/includes/load_global_settings.php';
+    require_once $DOCUMENT_ROOT . '/includes/security_policy.php';
+    if (!secLoginKeyAllows(secLoginKeyFromRequest($body))) {
+        api_error(401, 'Passkey authentication failed');   // IT-DS-147
+    }
 
     $challenge_token = $body['challenge_token'];
     $esc_token = mysqli_real_escape_string($mysqli, $challenge_token);
@@ -179,6 +188,11 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
 }
 
 // ── Password login ────────────────────────────────────────────────────────────
+// IT-DS-147: the login key is checked BEFORE any password is looked at (header X-Login-Key or `login_key` in the body), answer identical to a bad login.
+require_once __DIR__ . '/../../includes/security_policy.php';
+if (!secLoginKeyAllows(secLoginKeyFromRequest($body))) {
+    api_error(401, 'Invalid credentials');
+}
 $username = trim($body['username'] ?? '');
 $password = trim($body['password'] ?? '');
 $totp     = trim($body['totp_code'] ?? '');
