@@ -74,6 +74,11 @@ GOOD="$(git -C "$ATK" rev-parse HEAD)"
 mkdir -p "$T/trusted"; cp -r "$ROOT/deploy" "$T/trusted/deploy"; rm -rf "$T/trusted/deploy/stress"; chmod -R go-w "$T/trusted"; chmod 755 "$T/trusted"
 git -C "$APP" reset -q --hard "$SHA" 2>/dev/null; echo 'touch /should/not/exist' >> "$APP/deploy/lib/backup_extras.sh"; echo x > "$APP/deploy/evil.sh"
 export RIVETIT_TRUSTED_DIR="$T/trusted" RIVETIT_TEST_AS_ROOT=1 RIVETIT_ROUTES_TEST_NONROOT=1   # update.sh carries its own copy of the trust check (web-routes), with its own hook
+# RR2-7: seed the root-owned copy so it DIFFERS from the commit (a stale marker line), so the cmp below proves the refresh replaced it
+echo "# STALE-TRUSTED-COPY-MARKER" >> "$T/trusted/deploy/lib/backup_extras.sh"
+cmp -s "$T/trusted/deploy/lib/backup_extras.sh" "$T/committed_extras.sh" && bad "seed: the trusted copy must differ from the commit before the refresh" || ok "seed: the root-owned copy differs from the commit before the refresh"
+unset out; rc=999   # a skipped invocation must not leave a stale success behind
+out="$(bash "$T/trusted/deploy/update.sh" --app-dir="$APP" --refresh-tooling --trust-commit="$SHA" 2>&1)"; rc=$?
 [[ $rc -eq 0 ]] && ok "update.sh --refresh-tooling --trust-commit succeeds from the root-owned copy" || bad "refresh rc=$rc: $out"
 cmp -s "$T/trusted/deploy/lib/backup_extras.sh" "$T/committed_extras.sh" && [[ ! -e "$T/trusted/deploy/evil.sh" ]] && ok "root-owned copy holds the committed deploy/, not the web-writable tree" || bad "copy was taken from the tree"
 out="$(bash "$T/trusted/deploy/update.sh" --app-dir="$APP" --refresh-tooling 2>&1)"; rc=$?; [[ $rc -ne 0 && "$out" == *"--trust-commit"* ]] && ok "--refresh-tooling without a commit refuses" || bad "refresh without commit: rc=$rc $out"
