@@ -72,3 +72,6 @@ __pycache__/
 *.pyc
 tests/core/.phpunit.result.cache
 /tests/
+
+# RMM module state written at runtime (EndpointModuleState); never commit it
+**/rmm_state.json
