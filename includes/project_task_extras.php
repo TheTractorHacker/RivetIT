@@ -826,11 +826,15 @@ function projectTaskProcessReminders($mysqli, ?callable $notify = null): int
     if (!projectTaskPhase3Ready($mysqli)) {
         return 0;
     }
-    $notify = $notify ?? function (?int $user_id, string $type, string $details, string $action, int $client_id, int $task_id): void {
+    $notify = $notify ?? function (?int $user_id, string $type, string $details, string $action, int $client_id, int $task_id) use ($mysqli): void {
         if ($user_id) {
             notifyUser($user_id, $type, $details, $action, $client_id, $task_id);
         } else {
-            appNotify($type, $details, $action, $client_id, $task_id);
+            // IT-DS-138: "administrators" means administrators, not every agent (appNotify() reaches all of them).
+            $admins = mysqli_query($mysqli, "SELECT u.user_id FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE r.role_is_admin = 1 AND u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL");
+            while ($admins && ($a = mysqli_fetch_assoc($admins))) {
+                notifyUser((int) $a['user_id'], $type, $details, $action, $client_id, $task_id);
+            }
         }
     };
     $sent = 0;
