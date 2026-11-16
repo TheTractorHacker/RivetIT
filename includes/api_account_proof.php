@@ -57,3 +57,25 @@ function apiAccountProofDenied(int $userId, string $why): void
 {
     \ITFlow\Audit\AuditService::record('auth.api_account_proof', $userId, 'user', $userId, 'denied', 'API account change refused: ' . $why, ['via' => 'api']);
 }
+
+/**
+ * IT-DS-twin-R25 / R18: the mobile sign-in matches a user by display name OR e-mail and, on a tie, picks the lowest user_id. A staff
+ * member who sets THEIR display name to a colleague's display name (or e-mail), or their e-mail to a colleague's display name, takes over
+ * that colleague's login: the colleague's correct password is then checked against the wrong row and the failures are counted there.
+ * So a name or e-mail that equals another ACTIVE staff user's name or e-mail is refused - but only when the value is being CHANGED, so
+ * two people who already share a display name can still edit their phone number or signature (R18).
+ * $nameSql / $emailSql are already SQL-escaped. Returns true when the change must be refused.
+ */
+function accountIdentifierClash(mysqli $mysqli, int $userId, string $nameSql, string $emailSql, bool $nameChanged, bool $emailChanged): bool
+{
+    $conds = ["user_email = '$emailSql'", "user_email = '$nameSql'"];   // another account's e-mail is never acceptable
+    if ($emailChanged) {
+        $conds[] = "user_name = '$emailSql'";
+    }
+    if ($nameChanged) {
+        $conds[] = "user_name = '$nameSql'";
+    }
+    $res = mysqli_query($mysqli, "SELECT 1 FROM users WHERE user_id <> $userId AND user_type = 1 AND user_archived_at IS NULL AND (" . implode(' OR ', $conds) . ') LIMIT 1');
+
+    return $res instanceof mysqli_result && mysqli_num_rows($res) > 0;
+}

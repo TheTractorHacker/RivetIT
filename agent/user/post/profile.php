@@ -36,6 +36,17 @@ if (isset($_POST['edit_your_user_details'])) {
         redirect();
     }
 
+    // IT-DS-twin-R25 / R18: a changed name or e-mail may not equal another active staff user's name or e-mail (the mobile sign-in matches
+    // name OR e-mail and would resolve to the wrong account). Unchanged values are not re-checked, so colleagues who already share a
+    // display name can still save their phone or signature. Done before anything is queued or written (R19).
+    require_once __DIR__ . '/../../../includes/api_account_proof.php';
+    $profile_old = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_name, user_email FROM users WHERE user_id = $session_user_id"));
+    if (accountIdentifierClash($mysqli, (int) $session_user_id, $name, $email,
+        $name !== sanitizeInput((string) ($profile_old['user_name'] ?? '')), strcasecmp($email, sanitizeInput((string) ($profile_old['user_email'] ?? ''))) !== 0)) {
+        flash_alert('That name or e-mail address is already used by another user. Nothing was saved.', 'error');
+        redirect();
+    }
+
     $existing_file_name = sanitizeInput(getFieldById('users', $session_user_id, 'user_avatar'));
 
     $logout = false;

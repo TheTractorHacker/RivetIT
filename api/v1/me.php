@@ -69,6 +69,12 @@ if ($method === 'PUT' && isset(json_decode(file_get_contents('php://input'), tru
         api_error(401, 'Current password is required to register a biometric key');
     }
     $bio_totp_secret = secUserTotpSecret($bio_user['user_token'] ?? '', (int) $api_user_id);
+    // IT-DS-twin-R26 (IT-DS-113 pattern): MFA is on when a seed is STORED. A seed that cannot be read decrypts to '' and must not mean
+    // "no MFA" - that would enrol an attacker's key with the password alone. Refuse instead.
+    if (empty($bio_totp_secret) && (string) ($bio_user['user_token'] ?? '') !== '') {
+        $bio_audit('denied', 'the stored MFA seed cannot be read');
+        api_error(403, 'Two-factor authentication is unavailable for this account. Contact an administrator.');
+    }
     if (!empty($bio_totp_secret)) {
         $bio_code = trim((string) ($body['totp_code'] ?? ''));
         $bio_code_ok = $bio_code !== '' && (
@@ -139,13 +145,15 @@ if ($method === 'PUT' || $method === 'POST') {
 
     require_once __DIR__ . '/../../includes/api_account_proof.php';
     $me_row = mysqli_fetch_assoc(mysqli_query($mysqli,
-        "SELECT user_email, user_password, user_token FROM users WHERE user_id = $api_user_id LIMIT 1"));
+        "SELECT user_name, user_email, user_password, user_token FROM users WHERE user_id = $api_user_id LIMIT 1"));
     $email_changed = strcasecmp($email_raw, (string) ($me_row['user_email'] ?? '')) !== 0;
+    $name_changed = $name_raw !== (string) ($me_row['user_name'] ?? '');
 
-    // Neither the new e-mail nor the new name may be another account's e-mail: the mobile sign-in matches name OR e-mail.
-    $clash = mysqli_fetch_row(mysqli_query($mysqli,
-        "SELECT 1 FROM users WHERE user_id <> $api_user_id AND (user_email = '$email' OR user_email = '$name') LIMIT 1"));
-    if ($clash) api_error(409, 'name or email is already used by another account');
+    // Neither the new e-mail nor the new name may be another active staff account's name or e-mail (IT-DS-twin-R25): the mobile sign-in
+    // matches name OR e-mail, so a taken name would hijack that colleague's login. Only a CHANGED value is checked (R18).
+    if (accountIdentifierClash($mysqli, (int) $api_user_id, $name, $email, $name_changed, $email_changed)) {
+        api_error(409, 'name or email is already used by another account');
+    }
 
     $updates = ["user_name = '$name'", "user_email = '$email'"];
 
@@ -170,6 +178,11 @@ if ($method === 'PUT' || $method === 'POST') {
         // it too, the same as disabling MFA now does (agent/user/post/profile.php) - otherwise a stolen/leaked
         // bearer token could set a new password with no second factor at all.
         $own_totp_secret = secUserTotpSecret($user['user_token'] ?? '', (int) $api_user_id);
+        // IT-DS-twin-R26: an unreadable stored seed is "MFA unavailable", not "MFA off"
+        if (empty($own_totp_secret) && (string) ($user['user_token'] ?? '') !== '') {
+            apiAccountProofDenied((int) $api_user_id, 'the stored MFA seed cannot be read');
+            api_error(403, 'Two-factor authentication is unavailable for this account. Contact an administrator.');
+        }
         if (!empty($own_totp_secret)) {
             $totp_code = trim((string) ($body['totp_code'] ?? ''));
             $totp_ok = !empty($totp_code) && (
