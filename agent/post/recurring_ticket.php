@@ -24,7 +24,11 @@ if (isset($_POST['add_recurring_ticket'])) {
         redirect();
     }
 
-    $start_date = sanitizeInput($_POST['start_date']);
+    $start_date = recurringTicketDateValid($_POST['start_date'] ?? '');   // IT-DS-7
+    if ($start_date === null) {
+        flash_alert("Enter a valid start date (YYYY-MM-DD).", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli, "INSERT INTO recurring_tickets SET recurring_ticket_subject = '$subject', recurring_ticket_details = '$details', recurring_ticket_priority = '$priority', recurring_ticket_frequency = '$frequency', recurring_ticket_billable = $billable, recurring_ticket_start_date = '$start_date', recurring_ticket_next_run = '$start_date', recurring_ticket_assigned_to = $assigned_to, recurring_ticket_created_by = $session_user_id, recurring_ticket_client_id = $client_id, recurring_ticket_contact_id = $contact_id, recurring_ticket_asset_id = $asset_id, recurring_ticket_category = $category_id");
 
@@ -55,7 +59,11 @@ if (isset($_POST['edit_recurring_ticket'])) {
     require_once 'recurring_ticket_model.php';
 
     $recurring_ticket_id = intval($_POST['recurring_ticket_id']);
-    $next_run_date = sanitizeInput($_POST['next_date']);
+    $next_run_date = recurringTicketDateValid($_POST['next_date'] ?? '');   // IT-DS-7
+    if ($next_run_date === null) {
+        flash_alert("Enter a valid next run date (YYYY-MM-DD).", 'error');
+        redirect();
+    }
 
     $client_id = intval(getFieldById('recurring_tickets', $recurring_ticket_id, 'recurring_ticket_client_id'));
 
