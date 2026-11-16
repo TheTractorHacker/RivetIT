@@ -85,7 +85,7 @@ $ok(applyManifestSettingsEncKey($ext, 'wrong wrong wrong wrong', $cfg)['status']
 $old = $mkdir('backup-manifest.json', json_encode(['schema_version' => 1, 'db_name' => 'x', 'installation_id' => 'y', 'settings_enc_key' => $KEY, 'backup_timestamp' => '20260101000000']));
 $cfg = $mkcfg();
 $res = applyManifestSettingsEncKey($old, null, $cfg);
-$ok($res['status'] === 'applied' && str_contains((string) file_get_contents($cfg), $KEY), 'restore of an OLD-format zip (plaintext manifest with the key) still works');
+$ok($res['status'] !== 'applied' && !str_contains((string) file_get_contents($cfg), $KEY), 'restore of an OLD-format zip: a key inside a PLAINTEXT manifest is ignored (forged or legacy, IT-DS-64)');
 // OLD-format encrypted manifest (default openssl pbkdf2 iterations, key inside, no fingerprint)
 $oldEncDir = $tmp . '/oldenc'; mkdir($oldEncDir);
 file_put_contents("$oldEncDir/plain.json", json_encode(['schema_version' => 1, 'settings_enc_key' => $KEY]));
@@ -114,7 +114,7 @@ $rm = function (string $dir, string $extra = '') use ($root, $tmp): array {
 [$c, $o] = $rm($ext);
 $ok($c === 0 && str_contains($o, "KEY=[$KEY]") && str_contains($o, "FP=[$FP]"), 'shell: a new zip with the passphrase yields the key and fingerprint');
 [$c, $o] = $rm($old);
-$ok($c === 0 && str_contains($o, "KEY=[$KEY]"), 'shell: an OLD-format plaintext manifest still yields the key');
+$ok(str_contains($o, 'KEY=[]') && str_contains($o, 'ignoring it'), 'shell: a key inside an OLD-format plaintext manifest is ignored with a warning (IT-DS-64)');
 [$c, $o] = $rm($fpDir);
 $ok($c === 0 && str_contains($o, 'KEY=[]') && str_contains($o, $FP) && str_contains($o, '--settings-key-file'), 'shell: fingerprint-only manifest: no key, warns and names --settings-key-file');
 file_put_contents("$tmp/sk", "# RivetIT settings-encryption key\n# fingerprint: $FP\n$KEY\n"); chmod("$tmp/sk", 0600);
@@ -126,7 +126,7 @@ $ok($c !== 0 && str_contains($o, 'does not match this backup'), 'shell: a key fi
 
 // ------------------------------------------------------------------ deploy/backup.sh: static properties + key file
 $bsh = (string) file_get_contents("$root/deploy/backup.sh");
-$ok(str_contains($bsh, 'BACKUP_PBKDF2_ITER=600000') && str_contains($bsh, '-pbkdf2 -iter "${BACKUP_PBKDF2_ITER}"'), 'backup.sh encrypts with -iter 600000');
+$ok(str_contains($bsh, 'BACKUP_PBKDF2_ITER=600000') && str_contains($bsh, 'backup_ae.php" encrypt') && str_contains($bsh, '"${BACKUP_PBKDF2_ITER}"'), 'backup.sh encrypts (encrypt-then-MAC, IT-DS-8) with 600000 PBKDF2 iterations');
 $ok(!preg_match('/"settings_enc_key"\s*=>/', $bsh), 'backup.sh no longer writes settings_enc_key into the manifest');
 $sh = function (string $script) use ($root): array {
     return sec_sh('bash -c ' . escapeshellarg('set -euo pipefail; source ' . escapeshellarg("$root/deploy/backup.sh") . '; ' . $script));
@@ -148,15 +148,18 @@ $build = function (string $iterArgs, string $name) use ($tmp, $PASS): string {
     return "$tmp/$name.tar.gz.enc";
 };
 $newArc = $build('-iter 600000', 'newarc');
+// IT-DS-8: the current format is encrypt-then-MAC (deploy/lib/backup_ae.php); the openssl-CBC archive is the OLD, unauthenticated one
+sec_sh('php ' . escapeshellarg("$root/deploy/lib/backup_ae.php") . ' encrypt ' . escapeshellarg("$tmp/pass") . ' ' . escapeshellarg("$tmp/newarc.tar.gz") . ' ' . escapeshellarg("$tmp/newarc.ae.enc") . ' 600000');
+$aeArc = "$tmp/newarc.ae.enc";
 $oldArc = $build('', 'oldarc');
 $dec = function (string $arc, string $passFile) use ($root): array {
     return sec_sh('bash -c ' . escapeshellarg('set -euo pipefail; source ' . escapeshellarg("$root/deploy/restore.sh") . '; BACKUP_FILE=' . escapeshellarg($arc) . '; PASSPHRASE_FILE=' . escapeshellarg($passFile) . '; decrypt_and_extract; echo "ITER=[$DECRYPTED_WITH] SQL=[$(basename "$SQL_FILE")]"'));
 };
-[$c, $o] = $dec($newArc, "$tmp/pass");
-$ok($c === 0 && str_contains($o, 'ITER=[600000]') && str_contains($o, 'SQL=[backup-x.sql]'), 'restore.sh decrypts an archive made with -iter 600000');
+[$c, $o] = $dec($aeArc, "$tmp/pass");
+$ok($c === 0 && str_contains($o, 'SQL=[backup-x.sql]'), 'restore.sh decrypts an authenticated (encrypt-then-MAC) archive');
 [$c, $o] = $dec($oldArc, "$tmp/pass");
-$ok($c === 0 && str_contains($o, 'ITER=[default]') && str_contains($o, 'SQL=[backup-x.sql]'), 'restore.sh falls back and decrypts an OLD-format archive (default iterations)');
+$ok($c !== 0 && str_contains($o, 'UNAUTHENTICATED'), 'restore.sh refuses an OLD-format (unauthenticated openssl CBC) archive without --allow-unauthenticated (IT-DS-8)');
 file_put_contents("$tmp/wrongpass", 'not the passphrase at all'); chmod("$tmp/wrongpass", 0600);
-[$c, $o] = $dec($newArc, "$tmp/wrongpass");
-$ok($c !== 0 && str_contains($o, 'Decryption failed'), 'restore.sh with a wrong passphrase fails with a clear message');
+[$c, $o] = $dec($aeArc, "$tmp/wrongpass");
+$ok($c !== 0 && $o !== '', 'restore.sh with a wrong passphrase fails with a message (authentication tag rejected)');
 $ok(str_contains((string) file_get_contents("$root/deploy/restore.sh"), '--settings-key-file'), 'restore.sh accepts --settings-key-file');

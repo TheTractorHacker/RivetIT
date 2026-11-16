@@ -54,6 +54,7 @@ function sec_fn(array $names, string $file = SECAUTHZ_ROOT . '/functions.php'): 
     }
 }
 sec_fn(['sanitizeInput', 'enforceClientAccess', 'getFieldById', 'cleanInput', 'randomString']);
+require_once SECAUTHZ_ROOT . '/includes/ticket_outtake_gate.php';   // functions.php calls ticketClosedStatusId() (RR3-5)
 
 /** Source of the top-level `if (isset($_POST|$_GET['key'])) {...}` block. */
 function sec_block(string $relFile, string $key): string {

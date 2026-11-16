@@ -30,3 +30,6 @@ function rpt_extract_functions(array $names, string $file = __DIR__ . '/../funct
         eval($m[0]);
     }
 }
+// functions.php calls these two (RR3-5 / mail templates); they live in includes/, not functions.php
+require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+rpt_extract_functions(['mailTemplateUndoSqlEscape'], __DIR__ . '/../includes/mail_templates.php');

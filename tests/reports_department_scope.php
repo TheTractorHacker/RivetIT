@@ -8,6 +8,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common tes
  */
 require __DIR__ . '/reports_bootstrap.php';
 use ITFlow\Reports\ReportScope;
+require_once __DIR__ . '/../includes/ticket_outtake_gate.php';   // the extracted helpers call ticketClosedStatusId() (RR3-5)
 
 foreach (['report_business_days', 'getServiceDeskReport', 'getTicketDayBreakdownReport', 'getTechnicianPerformanceReport', 'getCsatReport', 'getCsatAggregateByGroup',
           'getRmmHealthReport', 'ticketResolutionColumnExists', 'ticketResolutionStartSql', 'ticketResolutionEndSql', 'ticketResolvedOnlySql',
