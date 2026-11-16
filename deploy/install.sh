@@ -17,6 +17,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/cron_manager.sh
+source "${SCRIPT_DIR}/lib/cron_manager.sh"
 # shellcheck source=./lib/nginx_login_limit.sh
 source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 
@@ -1168,36 +1170,9 @@ install_backup_timers() {
 }
 
 install_cron_manager_helper() {
-    local safe_name config_file config_temp sudoers_file sudoers_temp
-    safe_name="$(printf '%s' "${DOMAIN}" | tr -c 'a-zA-Z0-9' '-')"
-    config_file="/etc/rivetit/cron-manager-${safe_name}.json"
-    sudoers_file="/etc/sudoers.d/rivetit-cron-${safe_name}"
-
-    install -o root -g root -m 0755 "${APP_DIR}/deploy/cron_schedule.py" /usr/local/sbin/rivetit-cron-schedule
-    install -d -o root -g root -m 0755 /etc/rivetit
-    config_temp="$(mktemp)"
-    python3 - "${APP_DIR}" "${safe_name}" > "${config_temp}" <<'PY'
-import json
-import os
-import sys
-print(json.dumps({'app_root': os.path.realpath(sys.argv[1]), 'instance': sys.argv[2]}))
-PY
-    install -o root -g root -m 0644 "${config_temp}" "${config_file}"
-    rm -f "${config_temp}"
-
-    sudoers_temp="$(mktemp)"
-    # One argument-free rule: the helper validates every argument itself (deploy/cron_schedule.py), so no
-    # sudoers wildcard is needed. Same file name as older installs, so a re-run replaces the old '--set <site> *' rule.
-    {
-        printf 'Defaults!/usr/local/sbin/rivetit-cron-schedule env_reset, !setenv\n'
-        printf 'www-data ALL=(root) NOPASSWD: /usr/local/sbin/rivetit-cron-schedule\n'
-    } > "${sudoers_temp}"
-    chmod 0440 "${sudoers_temp}"
-    visudo -cf "${sudoers_temp}" || die "Invalid Cron Manager sudoers rule"
-    install -o root -g root -m 0440 "${sudoers_temp}" "${sudoers_file}"
-    rm -f "${sudoers_temp}"
-    success "Cron Manager can edit schedules for ${DOMAIN}."
-    info "Existing hosts: re-run the installer (sudo deploy/install.sh, same options as the original install) once to replace the old Cron Manager sudoers rule and registration; until then schedule editing is refused."
+    # Shared with deploy/install-cron-manager.sh (the narrow step for existing hosts): see deploy/lib/cron_manager.sh.
+    rivetit_install_cron_manager "${DOMAIN}" "${APP_DIR}" "${SCRIPT_DIR}"
+    info "Existing hosts can apply just this step: sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=${DOMAIN} --app-dir=${APP_DIR}"
 }
 
 # ---------------------------------------------------------------------------
