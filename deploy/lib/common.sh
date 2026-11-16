@@ -269,6 +269,42 @@ rivetit_pg_with_env() {
     )
 }
 
+# rivetit_verify_backup_integrity DIR ALLOW_UNSIGNED VERIFIER_PHP [KEY...] (IT-DS-8): authenticate an extracted admin zip BEFORE anything
+# from it is imported. The zip carries backup-integrity.json, an HMAC (key derived from the install's settings key) over every entry's
+# SHA-256 and the entry list. Each KEY is tried (the key from the operator's key file / the passphrase-decrypted manifest, then the
+# target's own); the first that verifies wins. An unsigned zip (made before signing existed, or with the signature entry stripped), a
+# mismatching one (any entry changed, added or removed) and a signed one for which no key is available are all REFUSED, unless
+# ALLOW_UNSIGNED=1 (--allow-unsigned), which warns loudly and continues. Keys reach the verifier through its environment, not argv.
+rivetit_verify_backup_integrity() {
+    local dir="$1" allow="$2" verifier="$3"; shift 3
+    local key out verdict="nokey"
+    if [[ ! -f "${dir}/backup-integrity.json" ]]; then
+        verdict="unsigned"
+    else
+        for key in "$@"; do
+            [[ -n "${key}" ]] || continue
+            out="$(RIVETIT_INTEGRITY_KEY="${key}" php "${verifier}" "${dir}" 2>/dev/null)" || true
+            case "${out}" in
+                OK) success "Backup integrity verified (HMAC over db.sql, uploads.zip, the manifest and the file list)."; return 0 ;;
+                UNSIGNED) verdict="unsigned"; break ;;
+                MISMATCH) verdict="mismatch" ;;
+            esac
+        done
+    fi
+    local why
+    case "${verdict}" in
+        unsigned) why="this backup zip is UNSIGNED: it was made before backup signing existed (or its signature entry was removed), so nothing proves db.sql and uploads.zip are what the instance wrote. If you trust where it came from (you took it yourself, off a medium you control), verify the source and re-run with --allow-unsigned to restore it anyway." ;;
+        mismatch) why="the signature of this backup zip does NOT match its contents (db.sql, uploads.zip, the manifest or the file list was changed after the backup was written, or the settings key is not this backup's). Do not restore it. If you are certain the zip is genuine and the key is simply the wrong one, re-run with --settings-key-file=<this backup's key> or, only after verifying the source, --allow-unsigned." ;;
+        *) why="this backup zip is signed but no settings-encryption key is available to check the signature with. Give --passphrase-file (its manifest carries the key), --settings-key-file, or restore onto the install that made it. Only after verifying the source can --allow-unsigned override this." ;;
+    esac
+    if [[ "${allow}" == "1" ]]; then
+        warn "UNVERIFIED RESTORE (--allow-unsigned): ${why}"
+        log "RESTORE UNVERIFIED (--allow-unsigned) verdict=${verdict}"
+        return 0
+    fi
+    die "Refusing to restore: ${why} Nothing was imported."
+}
+
 # detect_os(): dies cleanly on anything that isn't a Debian/Ubuntu apt-based
 # system — that's the only target this tooling supports in v1. On success,
 # exports OS_ID / OS_VERSION_ID / OS_CODENAME / OS_PRETTY_NAME for callers

@@ -170,6 +170,8 @@ ADMIN_AUTH_VERIFIED=0
 
 PHP_ADMIN_AUTH_SHIM="${SCRIPT_DIR}/lib/admin_auth_check.php"
 PHP_SAFE_ZIP_EXTRACT="${SCRIPT_DIR}/lib/safe_zip_extract.php"
+PHP_INTEGRITY_VERIFY="${SCRIPT_DIR}/lib/backup_integrity_verify.php"
+ALLOW_UNSIGNED=0
 
 print_help() {
     cat <<'EOF'
@@ -224,6 +226,9 @@ Other options:
                               freshly generated one-off passphrase this
                               script prints and saves next to that backup.
   --unattended                 Cron-friendly: log file only, no terminal echo.
+  --allow-unsigned             Restore a zip whose signature is missing or does not verify (zips made before backup signing existed, or
+                              signed under a key you do not have). NEVER the default: only after verifying where the zip came from.
+                              Every other zip is refused before anything is imported (IT-DS-8).
   --help                       Show this help and exit.
 
 Steps performed, in order: verify --admin-user (if given) against --app-dir's
@@ -259,6 +264,7 @@ parse_args() {
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --unattended)               UNATTENDED=1 ;;
+            --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -327,6 +333,7 @@ validate_args() {
     command_exists rsync || die "rsync is required to restore uploads/ but is not on PATH. Install it: apt-get install rsync"
     command_exists php || die "php is required (safe zip extraction, manifest parsing, and --admin-user's auth/key-recovery shim) but is not on PATH."
     [[ -f "${PHP_SAFE_ZIP_EXTRACT}" ]] || die "Internal error: ${PHP_SAFE_ZIP_EXTRACT} is missing."
+    [[ -f "${PHP_INTEGRITY_VERIFY}" ]] || die "Internal error: ${PHP_INTEGRITY_VERIFY} is missing."
     php -r 'exit(class_exists("ZipArchive") ? 0 : 1);' || die "PHP's ZipArchive class is not available (php-zip extension missing) — required to safely extract --backup. Install it: apt-get install php-zip"
 }
 
@@ -648,6 +655,9 @@ main() {
     run_pre_restore_backup
     extract_zip
     read_manifest_or_skip
+    # IT-DS-8: nothing from the zip is imported before its signature checks out (candidate keys: the one read from the operator's key file or
+    # the passphrase-opened manifest, then this target's own).
+    rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
