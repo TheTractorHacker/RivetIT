@@ -227,24 +227,33 @@ rivetit_bootstrap_root() {
     exec env "${reexec_env[@]}" bash "${dest}/deploy/${bn}" "$@"
 }
 
-# rivetit_extract_deploy_from_commit REPO SHA OUTDIR (review IR16): extract deploy/ of ONE commit, taken from the repository's object database and
-# never from its working tree, into OUTDIR (created, owner = the caller). SHA must be the full 40-hex id the operator typed; it is only used when
-# it names a commit and git resolves it to exactly that id (a branch, tag, abbreviation or ref name is refused). The checkout's own .git/config,
-# hooks, attributes and filters are web-writable and are NEVER read: git runs against a fresh private bare repository whose only link to the
-# checkout is a read-only `objects/info/alternates` entry, with system/global config off. The archive is listed before it is unpacked (no
-# absolute or `..` names, no symlinks), and unpacked without owners or permission bits taken from it. Prints the commit (id, author, date,
-# subject) so the operator sees exactly what is being trusted.
+# rivetit_extract_deploy_from_commit REPO SHA OUTDIR (review IR16): extract deploy/ of ONE commit into OUTDIR (created, owner = the caller).
+# SHA must be the full 40-hex id the operator typed. The checkout's .git is web-writable, so nothing in it is trusted as-is: git never re-hashes
+# a loose object it reads, so a planted file named after the sha would be accepted by a plain read. Instead the commit is FETCHED into a
+# private root-owned scratch repository with fsck enabled (every object is re-hashed on arrival; an object whose content does not hash to its
+# name is rejected), `git fsck --strict` then checks the closure of the commit, and the id git reports must equal the typed id. No alternates
+# are ever used (a source repo that has objects/info/alternates is refused), and the checkout's own config/hooks/working tree are never read
+# by the scratch repo. System/global git config are off. Only then is `git archive` run, from the scratch repo. The archive is listed before
+# it is unpacked (no absolute or `..` names, no links or special files) and unpacked without owners/modes taken from it. The commit (id, author,
+# date, subject) is printed so the operator sees what is being trusted.
 rivetit_extract_deploy_from_commit() {
     local repo="$1" sha="$2" out="$3" tmp objdir resolved names
     [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { error "The commit must be the full 40-character lowercase hex id (got '${sha}')."; return 1; }
     objdir="${repo}/.git/objects"
     [[ -d "${objdir}" && ! -L "${repo}/.git" && ! -L "${objdir}" ]] || { error "${repo}/.git/objects is not a plain directory."; return 1; }
+    if [[ -e "${objdir}/info/alternates" || -L "${objdir}/info/alternates" ]]; then error "${objdir}/info/alternates exists; refusing a repository that borrows objects from elsewhere."; return 1; fi
     tmp="$(mktemp -d)" || return 1; chmod 700 "${tmp}"
     local -a G=(env -i "PATH=${PATH}" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C "GIT_DIR=${tmp}/g" git)
     if ! "${G[@]}" init -q --bare --template= "${tmp}/g" >/dev/null 2>&1; then rm -rf "${tmp}"; error "Could not create a scratch git repository."; return 1; fi
-    printf '%s\n' "${objdir}" > "${tmp}/g/objects/info/alternates"
+    if ! "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
+            fetch -q --no-tags --no-recurse-submodules "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
+        rm -rf "${tmp}"; error "Commit ${sha} could not be fetched with verification from ${repo} (missing, or an object does not match its name)."; return 1
+    fi
+    if ! "${G[@]}" fsck --strict --connectivity-only "${sha}" >"${tmp}/fsck.log" 2>&1; then
+        rm -rf "${tmp}"; error "git fsck rejected commit ${sha}."; return 1
+    fi
     resolved="$("${G[@]}" rev-parse --verify --quiet "${sha}^{commit}" 2>/dev/null || true)"
-    if [[ "${resolved}" != "${sha}" ]]; then rm -rf "${tmp}"; error "Commit ${sha} is not in ${repo}'s object database (fetch it first, or check the id)."; return 1; fi
+    if [[ "${resolved}" != "${sha}" ]]; then rm -rf "${tmp}"; error "Commit ${sha} did not verify (git resolved '${resolved}')."; return 1; fi
     "${G[@]}" log -1 --format='Trusting commit %H%n  author: %an  date: %ad%n  subject: %s' "${sha}" 2>/dev/null || true
     if ! "${G[@]}" archive --format=tar -o "${tmp}/deploy.tar" "${sha}" deploy 2>/dev/null; then rm -rf "${tmp}"; error "Commit ${sha} has no deploy/ directory."; return 1; fi
     names="$(tar -tf "${tmp}/deploy.tar" 2>/dev/null)" || { rm -rf "${tmp}"; error "The archive could not be listed."; return 1; }

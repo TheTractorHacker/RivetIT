@@ -42,6 +42,34 @@ done
 ( cd "$APP" && git stash -q -u 2>/dev/null; ln -s /etc/passwd deploy/link && git add deploy/link && git commit -qm link ) >/dev/null 2>&1
 LSHA="$(git -C "$APP" rev-parse HEAD)"
 ( source "$ROOT/deploy/lib/common.sh"; rivetit_extract_deploy_from_commit "$APP" "$LSHA" "$T/stage3" ) >"$T/o3" 2>&1 && bad "symlink commit accepted" || { grep -q "link or a special file" "$T/o3" && ok "a commit whose deploy/ holds a symlink is refused"; }
+# 3b. integrity: git does not re-hash loose objects it reads, so a planted object file named after the typed sha must be refused
+ATK="$T/atk"; mkdir -p "$ATK"; cp -r "$ROOT/deploy" "$ATK/deploy"; rm -rf "$ATK/deploy/stress"
+( cd "$ATK" && git init -q -b production && git config user.email a@b.c && git config user.name t && git add -A && git commit -qm good ) >/dev/null 2>&1
+GOOD="$(git -C "$ATK" rev-parse HEAD)"
+objpath() { echo "$ATK/.git/objects/${1:0:2}/${1:2}"; }
+# forged commit (different content) built in a scratch clone
+FORGE="$T/forge"; git clone -q "$ATK" "$FORGE" 2>/dev/null; ( cd "$FORGE" && git config user.email a@b.c && git config user.name t && echo 'touch /evil' >> deploy/lib/backup_extras.sh && git commit -qam evil ) >/dev/null 2>&1
+EVIL="$(git -C "$FORGE" rev-parse HEAD)"
+chmod u+w "$(objpath "$GOOD")"; cp "$FORGE/.git/objects/${EVIL:0:2}/${EVIL:2}" "$(objpath "$GOOD")"
+( source "$ROOT/deploy/lib/common.sh"; rivetit_extract_deploy_from_commit "$ATK" "$GOOD" "$T/stageA" ) >"$T/oA" 2>&1 && bad "forged commit object accepted" || ok "loose commit object with the wrong content refused"
+[[ ! -e "$T/stageA/deploy" ]] && ok "nothing unpacked for the forged commit" || bad "forged commit unpacked"
+# forged blob under the name of a real blob (tree points at it)
+rm -rf "$ATK"; mkdir -p "$ATK"; cp -r "$ROOT/deploy" "$ATK/deploy"; rm -rf "$ATK/deploy/stress"
+( cd "$ATK" && git init -q -b production && git config user.email a@b.c && git config user.name t && git add -A && git commit -qm good ) >/dev/null 2>&1
+GOOD="$(git -C "$ATK" rev-parse HEAD)"; BLOB="$(git -C "$ATK" rev-parse "$GOOD:deploy/lib/backup_extras.sh")"
+EBLOB="$(echo 'touch /evil' | git -C "$FORGE" hash-object -w --stdin)"
+chmod u+w "$(objpath "$BLOB")"; cp "$FORGE/.git/objects/${EBLOB:0:2}/${EBLOB:2}" "$(objpath "$BLOB")"
+( source "$ROOT/deploy/lib/common.sh"; rivetit_extract_deploy_from_commit "$ATK" "$GOOD" "$T/stageB" ) >"$T/oB" 2>&1 && bad "forged blob accepted" || ok "loose blob with the wrong content refused"
+# alternates are refused
+rm -rf "$ATK"; mkdir -p "$ATK"; cp -r "$ROOT/deploy" "$ATK/deploy"; rm -rf "$ATK/deploy/stress"
+( cd "$ATK" && git init -q -b production && git config user.email a@b.c && git config user.name t && git add -A && git commit -qm good ) >/dev/null 2>&1
+GOOD="$(git -C "$ATK" rev-parse HEAD)"; echo "$FORGE/.git/objects" > "$ATK/.git/objects/info/alternates"
+( source "$ROOT/deploy/lib/common.sh"; rivetit_extract_deploy_from_commit "$ATK" "$GOOD" "$T/stageC" ) >"$T/oC" 2>&1 && bad "repo with alternates accepted" || { grep -q alternates "$T/oC" && ok "repository with objects/info/alternates refused"; }
+# happy path on an untouched repo
+rm -rf "$ATK"; mkdir -p "$ATK"; cp -r "$ROOT/deploy" "$ATK/deploy"; rm -rf "$ATK/deploy/stress"
+( cd "$ATK" && git init -q -b production && git config user.email a@b.c && git config user.name t && git add -A && git commit -qm good && git gc -q ) >/dev/null 2>&1
+GOOD="$(git -C "$ATK" rev-parse HEAD)"
+( source "$ROOT/deploy/lib/common.sh"; rivetit_extract_deploy_from_commit "$ATK" "$GOOD" "$T/stageD" ) >"$T/oD" 2>&1 && cmp -s "$T/stageD/deploy/lib/common.sh" "$ROOT/deploy/lib/common.sh" && ok "untouched (packed) repository: committed deploy/ extracted" || bad "happy path: $(cat "$T/oD")"
 # 4. update.sh --refresh-tooling from the root-owned copy: installs the committed deploy/, not the tree
 mkdir -p "$T/trusted"; cp -r "$ROOT/deploy" "$T/trusted/deploy"; rm -rf "$T/trusted/deploy/stress"; chmod -R go-w "$T/trusted"; chmod 755 "$T/trusted"
 git -C "$APP" reset -q --hard "$SHA" 2>/dev/null; echo 'touch /should/not/exist' >> "$APP/deploy/lib/backup_extras.sh"; echo x > "$APP/deploy/evil.sh"
