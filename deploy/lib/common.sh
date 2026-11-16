@@ -151,7 +151,7 @@ rivetit_report_refusal() {
     logf="${RIVETIT_REFUSAL_LOG:-${logf}}"
     { printf '%s [REFUSED] %s: %s\n' "$(_ts)" "${name}" "${msg}" >> "${logf}"; chmod 640 "${logf}"; } 2>/dev/null || true
     for a in "$@"; do [[ "${a}" == --app-dir=* ]] && app="${a#--app-dir=}"; done
-    if [[ "${name}" == "backup" && -n "${app}" && -f "${app}/config.php" && "${EUID}" -eq 0 ]]; then
+    if [[ "${name}" == "backup" && -n "${app}" && -f "${app}/config.php" ]] && _rivetit_is_root; then
         local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
         as_app_user "${app}" php "${lib}/backup_status.php" --app-dir="${app}" --ok=0 --started="$(date +%s)" \
             --error="Backup refused: deploy tooling is writable by the web user (run deploy/install-trusted-tooling.sh)" >/dev/null 2>&1 || true
@@ -321,7 +321,8 @@ rivetit_user_sudo_capable() {
 }
 
 # rivetit_web_user APP_DIR (IT-DS-twin-RR1): the account application code must run as when this shell is root, taken ONLY from a record root owns:
-# <tooling root>/web-user (written by install-trusted-tooling.sh --web-user=NAME into the root-owned tooling directory) or /etc/rivetit/web-user,
+# <tooling root>/web-user (written by install-trusted-tooling.sh --web-user=NAME into the root-owned tooling directory), /usr/local/lib/rivetit/web-user
+# (the same record, found from a script that runs elsewhere) or /etc/rivetit/web-user,
 # each root-owned and not group/other-writable. NOT derived from config.php (the web user can rename it away or move a root-owned file onto it)
 # and NOT from the owner of APP_DIR (that may be a sudo-capable operator account). The account must exist, must not be uid 0 and must not be
 # sudo-capable. Prints the name; dies otherwise, so no caller ever runs application code as root or as a root-equivalent user.
@@ -329,7 +330,12 @@ rivetit_user_sudo_capable() {
 rivetit_web_user() {
     local app="$1" f u="" lib root why
     lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
-    local -a cands=("${root}/web-user" "/etc/rivetit/web-user")
+    # The record lives in the root-owned tooling directory. A script run from the (web-writable) application tree has a different <root>,
+    # so the installed tooling directory is looked at too: that is how a refused/stale backup still finds the account to report as, and how
+    # restore.sh run from an install clone finds the record install-trusted-tooling.sh wrote (review IR15/IR37).
+    local trusted="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && trusted="${RIVETIT_TRUSTED_DIR}"
+    local -a cands=("${root}/web-user" "${trusted}/web-user" "/etc/rivetit/web-user")
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_WEB_USER_FILE:-}" ]] && cands=("${RIVETIT_WEB_USER_FILE}")
     for f in "${cands[@]}"; do
         [[ -f "${f}" && ! -L "${f}" ]] || continue
@@ -337,7 +343,7 @@ rivetit_web_user() {
         u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
         [[ -n "${u}" ]] && break
     done
-    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user, ${trusted}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
     [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
     id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
     [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
