@@ -547,8 +547,8 @@ if (isset($_GET['share_generate_link'])) {
             echo json_encode(['error' => 'Confirm your password in the Credentials list (reveal any value) and try again.']);
             exit;
         }
-        // One reveal is counted (audit event the cap reads) for the credential being shared; same helper the pop-ups use
-        if (!vaultRevealAllowed($mysqli, intval($item_id), intval($client_id), 'share_link', true)) {
+        // Check only here (IR3): the one counted reveal for a share is the vault.credential_revealed event recorded below, so a share uses ONE reveal, not two
+        if (!vaultRevealAllowed($mysqli, intval($item_id), intval($client_id), 'share_link', false)) {
             http_response_code(403);
             echo json_encode(['error' => vaultRevealDeniedText()]);
             exit;
