@@ -455,6 +455,22 @@ the quickest) and inspect/throw it away afterward.
 sudo deploy/update.sh
 ```
 
+> **REQUIRED host step after updating to a version with the root-owned tooling copy (IT-DS-28).**
+> `backup.sh`, `restore_drill.sh`, `restore.sh` and `restore_admin_zip.sh` now **refuse to run as root from a folder the web user can
+> write** (exit 1, a `rivetit-deploy` syslog line at `auth.err`, a `[REFUSED]` line in their `/var/log/itflow-*.log`, and, for the
+> backup, a FAILED backup run in Administration > Backup). The systemd backup and restore-drill units installed by older versions
+> still point into the web folder, so **the nightly backup stops until you do this once on the server**:
+>
+> ```bash
+> sudo deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
+> sudo systemctl daemon-reload
+> ```
+>
+> `deploy/update.sh` detects units that still point into the app tree, prints a loud warning and runs the first command for you when
+> it is run as root. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
+> commands above. Re-run `install-trusted-tooling.sh` after any later change to `deploy/` (update.sh does it for you). Run manual
+> backups and restores from `/usr/local/lib/rivetit/deploy/`.
+
 Wraps `scripts/update_cli.php`: pulls application code updates, then runs any pending database
 migrations from `admin/database_updates.php` up to `includes/database_version.php`'s
 `LATEST_DATABASE_VERSION`.

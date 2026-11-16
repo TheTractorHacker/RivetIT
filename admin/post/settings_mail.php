@@ -454,13 +454,14 @@ if (isset($_POST['test_email_imap'])) {
 
     $remote_socket = $transport . '://' . $host . ':' . $port;
 
-    // Stream context (you can tighten these if you want strict validation)
+    // The test sends the saved mailbox password / OAuth token, so the server certificate and name are always verified (IT-DS-37).
     $context_options = [];
     if (in_array($encryption, ['ssl', 'tls'], true)) {
         $context_options['ssl'] = [
-            'verify_peer' => false,
-            'verify_peer_name' => false,
-            'allow_self_signed' => true,
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+            'allow_self_signed' => false,
+            'peer_name' => $host,
         ];
     }
 
@@ -492,8 +493,9 @@ if (isset($_POST['test_email_imap'])) {
             fclose($fp);
             throw new Exception("Invalid IMAP greeting: " . trim((string) $greeting));
         }
-        // If you really want STARTTLS for "tls" (port 143), you can do it here
-        if ($encryption === 'tls' && stripos($greeting, 'STARTTLS') !== false) {
+        // 'tls' always upgrades with STARTTLS and aborts when that fails: the greeting text is not evidence the server lacks it,
+        // and credentials must never be sent in clear because it was not advertised there (IT-DS-37).
+        if ($encryption === 'tls') {
             fwrite($fp, "A0001 STARTTLS\r\n");
             $line = fgets($fp, 1024);
             if ($line === false || stripos($line, 'A0001 OK') !== 0) {

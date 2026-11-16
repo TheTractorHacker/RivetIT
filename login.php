@@ -406,11 +406,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             $allowed_agent_id = isset($sess['agent_user_id']) ? intval($sess['agent_user_id']) : null;
         }
 
+        // An unknown e-mail must cost the same as a known one (IT-DS-146): one dummy hash + verify when nothing matched.
+        if ($is_login_step && mysqli_num_rows($sql) === 0) {
+            password_verify($password, secPasswordHash('dummy-timing-equaliser'));
+        }
+
         while ($r = mysqli_fetch_assoc($sql)) {
 
             $ut = intval($r['user_type']);
 
             if ($is_login_step) {
+                // The hidden-login key is checked BEFORE any agent password is verified, so without it a correct password looks
+                // exactly like a wrong one and this page is not a password oracle (IT-DS-147).
+                if ($ut === 1 && $config_login_key_required
+                    && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']))) {
+                    password_verify($password, secPasswordHash('dummy-timing-equaliser'));
+                    continue;
+                }
                 // Only Step 1 checks password
                 if (!password_verify($password, $r['user_password'])) {
                     continue;
@@ -519,7 +531,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 if ($selectedType === 1) {
 
                     if ($config_login_key_required) {
-                        if (!isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key'])) {
+                        if ((string) $config_login_key_secret === "" || !isset($_GET["key"]) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key'])) {
                             redirect();
                         }
                     }

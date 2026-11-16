@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true)) { http_response_code(404); exit; }   // never run through a web server's PHP (IT-DS-72)
 /*
  * IT-WEB-4 regression: restore must not let a backup manifest inject PHP into config.php.
  * Covers the in-app path (applyManifestSettingsEncKey) and the shell path (deploy/lib/common.sh).
@@ -38,20 +39,30 @@ $runs = function (string $cfg): bool { // does including config.php execute anyt
 $d = $mkDir('t1'); $cfg = $mkConfig($d);
 file_put_contents("$d/backup-manifest.json", json_encode(['settings_enc_key' => $evilKey]));
 $r = applyManifestSettingsEncKey($d, null, $cfg);
-$ok($r['status'] === 'bad_key', 'hostile plaintext key rejected (status ' . $r['status'] . ')');
+$ok(in_array($r['status'], ['bad_key', 'no_key'], true), 'hostile plaintext key rejected (status ' . $r['status'] . ')');
 $ok(str_contains((string) file_get_contents($cfg), $origKey) && !str_contains((string) file_get_contents($cfg), 'PWNED'), 'config.php untouched');
 $ok($runs($cfg), 'including config.php runs no payload');
 
 // 2. key with trailing newline is refused (the $ vs \z trap)
 $d = $mkDir('t2'); $cfg = $mkConfig($d);
 file_put_contents("$d/backup-manifest.json", json_encode(['settings_enc_key' => $goodKey . "\n"]));
-$ok(applyManifestSettingsEncKey($d, null, $cfg)['status'] === 'bad_key', 'key with trailing newline rejected');
+$ok(in_array(applyManifestSettingsEncKey($d, null, $cfg)['status'], ['bad_key', 'no_key'], true), 'key with trailing newline rejected');
 
 // 3. a valid plaintext key still applies (no regression for legit backups)
 $d = $mkDir('t3'); $cfg = $mkConfig($d);
 file_put_contents("$d/backup-manifest.json", json_encode(['settings_enc_key' => $goodKey]));
 $r = applyManifestSettingsEncKey($d, null, $cfg);
-$ok($r['status'] === 'applied' && str_contains((string) file_get_contents($cfg), "= '$goodKey';"), 'valid hex key still applied');
+$ok($r['status'] === 'no_key' && str_contains((string) file_get_contents($cfg), $origKey), 'IT-DS-64: a key inside a plaintext manifest is ignored');
+// 3b. the operator's key is used instead, and wins over a forged plaintext key
+$d = $mkDir('t3b'); $cfg = $mkConfig($d);
+file_put_contents("$d/backup-manifest.json", json_encode(['settings_enc_key' => $evilKey]));
+$r = applyManifestSettingsEncKey($d, null, $cfg, $goodKey);
+$ok($r['status'] === 'applied' && str_contains((string) file_get_contents($cfg), "= '$goodKey';"), 'IT-DS-64: operator key applied, forged plaintext key ignored');
+// 3c. a supplied key that does not match the (encrypted) manifest fingerprint is refused
+$d = $mkDir('t3c'); $cfg = $mkConfig($d);
+$encrypt($d, ['settings_enc_key' => $goodKey, 'settings_enc_key_fingerprint' => substr(hash('sha256', 'rivetit-settings-key-fingerprint|v1|' . $goodKey), 0, 16)], 'pp-test');
+$r = applyManifestSettingsEncKey($d, 'pp-test', $cfg, str_repeat('b', 64));
+$ok($r['status'] === 'key_mismatch' && str_contains((string) file_get_contents($cfg), $origKey), 'IT-DS-64: supplied key not matching the fingerprint refused');
 
 // 4. encrypted manifest wins over a plaintext one placed next to it
 $d = $mkDir('t4'); $cfg = $mkConfig($d);
@@ -90,7 +101,7 @@ $ok(str_contains((string) file_get_contents($cfg), "= '$goodKey';") && $runs($cf
 $d = $mkDir('s4'); $cfg = $mkConfig($d);
 file_put_contents("$d/backup-manifest.json", json_encode(['settings_enc_key' => $goodKey]));
 $sh($d, 'read_manifest_dir ' . escapeshellarg($d) . '; apply_settings_enc_key ' . escapeshellarg($cfg) . ' "$MANIFEST_SETTINGS_ENC_KEY"');
-$ok(str_contains((string) file_get_contents($cfg), "= '$goodKey';"), 'shell: valid key still applied');
+$ok(str_contains((string) file_get_contents($cfg), $origKey), 'IT-DS-64 shell: a key in a plaintext manifest is ignored');
 
 echo $fails === 0 ? "\nALL PASSED\n" : "\n$fails FAILED\n";
 exit($fails === 0 ? 0 : 1);

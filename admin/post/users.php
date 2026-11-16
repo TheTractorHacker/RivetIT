@@ -8,6 +8,7 @@ defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
 require_once __DIR__ . '/../../includes/security_policy.php';
 require_once __DIR__ . '/../../includes/security_sessions.php';
+require_once __DIR__ . '/../../includes/user_credentials_revoke.php';
 
 if (isset($_POST['add_user'])) {
 
@@ -226,8 +227,25 @@ if (isset($_POST['edit_user'])) {
     $audit_res = mysqli_query($mysqli, "SELECT client_id FROM user_client_permissions WHERE user_id = $user_id ORDER BY client_id");
     while ($audit_res && ($audit_row = mysqli_fetch_row($audit_res))) { $audit_old_clients[] = intval($audit_row[0]); }
 
-    // Update Client Access
-    mysqli_query($mysqli,"DELETE FROM user_client_permissions WHERE user_id = $user_id");
+    // Every check that can abort runs before the first write, so "Nothing was changed" is true (IT-DS-79).
+    if (mysqli_num_rows(mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_email = '$email' AND user_id <> $user_id LIMIT 1")) > 0) {
+        flash_alert("Another user already uses the email <strong>$email</strong>. Nothing was changed.", 'error');
+        redirect();
+    }
+
+    // Self-service-only changes: an administrator's own password, 2FA and sign-in e-mail change on their profile page, where the
+    // current password / a code is asked for. A stolen admin session must not be able to take the account over from here (IT-DS-80).
+    if ($user_id === intval($session_user_id)) {
+        $own_email_now = (string) getFieldById('users', $user_id, 'user_email', 'raw');
+        if ($new_password !== '' || (isset($_POST['2fa']) && $_POST['2fa'] === 'disable') || strcasecmp($own_email_now, trim((string) ($_POST['email'] ?? ''))) !== 0) {
+            flash_alert("Change your own password, two-factor authentication and sign-in e-mail from your profile page, where your current password is asked for. Nothing was changed.", 'error');
+            redirect();
+        }
+    }
+
+    // Update Client Access. Only the departments the form can show (not archived) are rewritten: a grant for an archived or removed
+    // department is kept, otherwise editing a restricted agent would silently make them unrestricted (IT-DS-16).
+    mysqli_query($mysqli,"DELETE FROM user_client_permissions WHERE user_id = $user_id AND client_id IN (SELECT client_id FROM clients WHERE client_archived_at IS NULL)");
     if (isset($_POST['clients'])) {
         foreach($_POST['clients'] as $client_id) {
             $client_id = intval($client_id);
@@ -271,11 +289,6 @@ if (isset($_POST['edit_user'])) {
         }
     }
 
-    if (mysqli_num_rows(mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_email = '$email' AND user_id <> $user_id LIMIT 1")) > 0) {
-        flash_alert("Another user already uses the email <strong>$email</strong>. Nothing was changed.", 'error');
-        redirect();
-    }
-
     mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_role_id = $role WHERE user_id = $user_id");
     $identity_issuer = $mcp_issuer !== '' ? $mcp_issuer : null;
     $identity_subject = $mcp_subject !== '' ? $mcp_subject : null;
@@ -296,6 +309,7 @@ if (isset($_POST['edit_user'])) {
         // An administrator-set password signs that user out everywhere and ends their remember-me cookies
         // (the administrator's own session is kept when they changed their own password here).
         secSessionsOnPasswordChange($mysqli, $user_id, $user_id === intval($session_user_id) ? intval($_SESSION['sec_row'] ?? 0) : null);
+        userRevokeBearerCredentials($mysqli, $user_id);   // mobile / MCP / portal tokens do not survive a password reset (IT-DS-17)
         //Extended Logging
         $extended_log_description .= ", password changed";
     }
@@ -367,6 +381,10 @@ if (isset($_GET['disable_user'])) {
     // login, so leaving the row behind leaves a usable copy of that key sitting
     // in the database. Same idea as the remember_tokens cleanup below.
     mysqli_query($mysqli, "DELETE FROM api_tokens WHERE token_user_id = $user_id");
+    // Also the remember-me cookies, portal tokens and MCP grants (IT-DS-82); passkeys and identity links stay for a plain disable.
+    userRevokeBearerCredentials($mysqli, $user_id);
+    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $user_id");
+    secSessionRevokeAll($mysqli, $user_id, null, 'user_disabled');
 
     // Un-assign tickets
     mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = 0 WHERE ticket_assigned_to = $user_id AND ticket_closed_at IS NULL");
@@ -383,6 +401,10 @@ if (isset($_GET['disable_user'])) {
 if (isset($_GET['disable_2fa'])) {
     validateCSRFToken($_GET['csrf_token']);
     $user_id   = intval($_GET['disable_2fa']);
+    if ($user_id === intval($session_user_id)) {
+        flash_alert("Manage your own two-factor authentication from your profile page.", 'error');
+        redirect();
+    }
     $user_name = sanitizeInput(getFieldById('users', $user_id, 'user_name'));
     mysqli_query($mysqli, "UPDATE users SET user_token = NULL WHERE user_id = $user_id");
     secRecoveryCodesDelete($mysqli, $user_id);
@@ -395,6 +417,10 @@ if (isset($_GET['delete_passkey'])) {
     validateCSRFToken($_GET['csrf_token']);
     $passkey_id = intval($_GET['delete_passkey']);
     $user_id    = intval($_GET['user_id']);
+    if ($user_id === intval($session_user_id)) {
+        flash_alert("Manage your own passkeys from your profile page.", 'error');
+        redirect();
+    }
     $user_name  = sanitizeInput(getFieldById('users', $user_id, 'user_name'));
     mysqli_query($mysqli, "DELETE FROM user_passkeys WHERE passkey_id = $passkey_id AND passkey_user_id = $user_id");
     logAction("User", "Edit", "$session_name deleted a passkey for $user_name", 0, $user_id);
@@ -428,7 +454,7 @@ if (isset($_POST['archive_user'])) {
     $ticket_assign = intval($_POST['ticket_assign']);
     $password = password_hash(randomString(), PASSWORD_DEFAULT);
 
-    $user_name = sanitizeInput(getFieldById('users', $user_id, 'user_name'));
+    $user_name = sanitizeInput((string) getFieldById('users', $user_id, 'user_name', 'raw'));   // raw, then escaped once (IT-DS-81)
 
     // Un-assign / Re-assign tickets
     mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $ticket_assign WHERE ticket_assigned_to = $user_id AND ticket_closed_at IS NULL AND ticket_resolved_at IS NULL");
@@ -443,6 +469,9 @@ if (isset($_POST['archive_user'])) {
     // outstanding token would keep decrypting the vault long after the archive.
     // Deleting the row is what destroys that cached key.
     mysqli_query($mysqli, "DELETE FROM api_tokens WHERE token_user_id = $user_id");
+    // An archived account keeps no way back in: passkeys, remember-me cookies, MCP grants, SSO / MCP identity links and 2FA are
+    // all ended, so restoring the account later does not revive them (IT-DS-82).
+    userRevokeAllLoginCredentials($mysqli, $user_id);
 
     logAction("User", "Archive", "$session_name archived user $user_name", 0, $user_id);
 
@@ -461,7 +490,7 @@ if (isset($_POST['restore_user'])) {
     $role = intval($_POST['role']);
     $extended_log_description = '';
 
-    $user_name = getFieldById('users', $user_id, 'user_name');
+    $user_name = (string) getFieldById('users', $user_id, 'user_name', 'raw');   // raw, then escaped once (IT-DS-81)
     $user_name = sanitizeInput(str_replace(" (archived)", "", $user_name)); //Removed (archived) from user_name
 
     // Restore user query
@@ -472,6 +501,7 @@ if (isset($_POST['restore_user'])) {
         $user_specific_encryption_ciphertext = encryptUserSpecificKey(trim($_POST['new_password']), $user_id);
         mysqli_query($mysqli, "UPDATE users SET user_password = '$new_password', user_specific_encryption_ciphertext = '$user_specific_encryption_ciphertext' WHERE user_id = $user_id");
         secSessionsOnPasswordChange($mysqli, $user_id, null);
+        userRevokeBearerCredentials($mysqli, $user_id);
         //Extended Logging
         $extended_log_description .= ", password changed";
     }
@@ -522,7 +552,7 @@ if (isset($_POST['export_users_csv'])) {
                 $user_status_display = "Disabled";
             }
 
-            $lineData = array($row['user_name'], $row['user_email'], $row['role_name'], $user_status_display, $row['user_created_at']);
+            $lineData = array_map(['\\ITFlow\\Reports\\ReportExport', 'cell'], array($row['user_name'], $row['user_email'], $row['role_name'], $user_status_display, $row['user_created_at']));   // formula guard (IT-DS-83)
             fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
         }
 
@@ -576,6 +606,7 @@ if (isset($_POST['ir_reset_user_password'])) {
 
         mysqli_query($mysqli, "UPDATE users SET user_password = '$new_password', user_specific_encryption_ciphertext = '$user_specific_encryption_ciphertext' WHERE user_id = $user_id");
         secSessionsOnPasswordChange($mysqli, $user_id, null);
+        userRevokeBearerCredentials($mysqli, $user_id);
 
         echo "<br><br>";
     }

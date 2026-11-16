@@ -191,7 +191,7 @@ if (!function_exists('safeExtractZip')) {
             @chmod($target, 0640);
 
             $real = realpath($target);
-            if ($real === false || strpos($real, $rootReal) !== 0) {
+            if ($real === false || !str_starts_with($real, $rootReal . DIRECTORY_SEPARATOR)) {
                 @unlink($target);
                 throw new RuntimeException("Boundary check failed (file) for $name");
             }
@@ -493,6 +493,12 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
                 continue;
             }
 
+            // A `..` segment is never legitimate in a backup (IT-DS-153)
+            if (in_array('..', preg_split('#[\\\\/]#', $name) ?: [], true)) {
+                $issues[] = ['path' => $name, 'reason' => 'Path traversal segment (..)'];
+                continue;
+            }
+
             // Directories: defer creation to commit phase
             if (str_ends_with($name, '/')) continue;
 
@@ -592,7 +598,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
 
             $realFinalDir = realpath($finalDir);
-            if ($realFinalDir === false || strpos($realFinalDir, $rootReal) !== 0) {
+            if ($realFinalDir === false || ($realFinalDir !== $rootReal && !str_starts_with($realFinalDir, $rootReal . DIRECTORY_SEPARATOR))) {
                 foreach ($pending as $r) { @unlink($r['tmp']); }
                 return ['ok' => false, 'issues' => [['path' => $p['name'], 'reason' => 'Path traversal detected at commit phase']]];
             }
@@ -608,7 +614,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
 
             @chmod($p['target'], 0640);
             $real = realpath($p['target']);
-            if ($real === false || strpos($real, $rootReal) !== 0) {
+            if ($real === false || !str_starts_with($real, $rootReal . DIRECTORY_SEPARATOR)) {
                 @unlink($p['target']);
                 foreach ($pending as $r) { @unlink($r['tmp']); }
                 return ['ok' => false, 'issues' => [['path' => $p['name'], 'reason' => 'Boundary check failed after write']]];
@@ -693,6 +699,20 @@ if (!function_exists('applyManifestSettingsEncKey')) {
         if ($decryptedTmp !== null) { @unlink($decryptedTmp); }
 
         $key = is_array($data) ? (string) ($data['settings_enc_key'] ?? '') : '';
+        // A plaintext manifest never carries a key since 26.10.30, so a key in one is forged: ignore it and use only the key the
+        // operator supplies, checked against the fingerprint. (IT-DS-64)
+        if ($manifestFile === $plain) {
+            $key = '';
+        }
+        // Even with an encrypted manifest, a key the operator typed wins, but only when it matches the manifest's fingerprint.
+        if ($key !== '' && $suppliedKey !== null && trim($suppliedKey) !== '') {
+            $fp = is_array($data) ? (string) ($data['settings_enc_key_fingerprint'] ?? '') : '';
+            $sk = trim($suppliedKey);
+            if (!preg_match('/^[0-9a-fA-F]{32,128}\z/', $sk) || ($fp !== '' && !hash_equals($fp, substr(hash('sha256', 'rivetit-settings-key-fingerprint|v1|' . $sk), 0, 16)))) {
+                return ['status' => 'key_mismatch', 'message' => 'The settings-encryption key you entered does not match this backup. config_settings_enc_key was left as-is.'];
+            }
+            $key = $sk;
+        }
         if ($key === '') {
             // A manifest written since 26.10.30 carries only a fingerprint when it is not encrypted; the operator supplies the key
             // (kept from the original config.php or from the separate key file next to a deploy/backup.sh archive).

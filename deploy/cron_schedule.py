@@ -30,12 +30,14 @@ def root_file(path):
 
 
 def validate_schedule(schedule):
+    if not schedule.isascii():
+        fail('Cron timing fields must use ASCII characters only')
     fields = schedule.split()
     if len(fields) != 5 or schedule != ' '.join(fields):
         fail('Enter exactly five cron timing fields separated by spaces')
     for field, (minimum, maximum) in zip(fields, FIELD_LIMITS):
         for part in field.split(','):
-            match = re.fullmatch(r'(\*|\d+|\d+-\d+)(?:/(\d+))?', part)
+            match = re.fullmatch(r'(\*|[0-9]+|[0-9]+-[0-9]+)(?:/([0-9]+))?', part, re.ASCII)
             if not match:
                 fail('Invalid cron timing field')
             base, step = match.groups()

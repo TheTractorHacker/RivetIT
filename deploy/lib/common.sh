@@ -66,6 +66,28 @@ die() {
     exit 1
 }
 
+# ---------------------------------------------------------------------------
+# mysql client sandbox (IT-DS-8)
+# ---------------------------------------------------------------------------
+# The mysql/mariadb CLI executes client commands found in its input even in
+# batch mode: a "\!" line runs a shell command as the invoking user. Backup SQL
+# is untrusted (an admin zip is plain, unsigned), so every import goes through
+# a client with those commands turned off. MariaDB: --sandbox. MySQL 8.0.40+:
+# --commands=OFF. Fails closed when the installed client has neither.
+# Sets the global array MYSQL_SANDBOX_ARGS.
+MYSQL_SANDBOX_ARGS=()
+mysql_require_sandbox() {
+    local help_text
+    help_text="$(mysql --help 2>/dev/null || true)"
+    if printf '%s\n' "${help_text}" | grep -q -- '--sandbox'; then
+        MYSQL_SANDBOX_ARGS=(--sandbox)
+    elif printf '%s\n' "${help_text}" | grep -q -- '--commands'; then
+        MYSQL_SANDBOX_ARGS=(--commands=OFF)
+    else
+        die "This mysql client has neither --sandbox (MariaDB 10.5.25+/11.x) nor --commands=OFF (MySQL 8.0.40+/8.4.3+), so it cannot safely import a backup whose SQL is not authenticated (a \\! line would run a shell command as root). Upgrade the client package and retry."
+    fi
+}
+
 # announce(): for invasive/hard-to-reverse steps (service restarts, ufw
 # enable, cert issuance, destructive file writes). Prints what is ABOUT to
 # happen, distinctly from routine info(), before the caller does it.
@@ -84,6 +106,101 @@ require_root() {
     if [[ "${EUID}" -ne 0 ]]; then
         die "This script must be run as root. Re-run with: sudo $0 $*"
     fi
+    require_trusted_tooling "${BASH_SOURCE[1]:-}" "$@"
+}
+
+# ---------------------------------------------------------------------------
+# Root must not run code the web user can rewrite (IT-DS-28)
+# ---------------------------------------------------------------------------
+# rivetit_path_trusted PATH: succeeds only when PATH, what it resolves to, and every parent directory are owned by root and not
+# writable by group or others. Prints why on failure. (Test hook: RIVETIT_TRUST_TEST_NONROOT=1 lets a non-root test name
+# another trusted owner via RIVETIT_TRUST_UID and a stop directory via RIVETIT_TRUST_STOP.)
+rivetit_path_trusted() {
+    local p="$1" want=0 stop="/" q d u m
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 ]]; then want="${RIVETIT_TRUST_UID:-0}"; stop="${RIVETIT_TRUST_STOP:-/}"; fi
+    [[ "${p}" == /* ]] || { echo "not an absolute path: ${p}"; return 1; }
+    for q in "${p}" "$(readlink -f -- "${p}" 2>/dev/null || echo "${p}")"; do
+        [[ -e "${q}" ]] || { echo "missing: ${q}"; return 1; }
+        d="${q}"
+        while :; do
+            read -r u m < <(stat -c '%u %a' -- "${d}")
+            [[ "${u}" == "${want}" ]] || { echo "${d} is not owned by root"; return 1; }
+            if (( (8#${m} & 8#022) != 0 )); then echo "${d} is writable by group or others (mode ${m})"; return 1; fi
+            [[ "${d}" == "/" || "${d}" == "${stop}" ]] && break
+            d="$(dirname -- "${d}")"
+        done
+    done
+    return 0
+}
+
+# rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
+# It goes to syslog/journal (auth.err), to the log the script normally writes, and, for backup.sh, into the app as a FAILED backup
+# run (so Admin > Backup shows it, the failure alert fires and the "backup is stale" age keeps growing). The app step runs as the
+# web user, never as root, because the tree it comes from is exactly what was found untrusted.
+rivetit_report_refusal() {
+    local caller="$1" msg="$2"; shift 2
+    local name logf app="" a
+    name="$(basename "${caller:-unknown}" .sh)"
+    command -v logger >/dev/null 2>&1 && logger -t rivetit-deploy -p auth.err -- "${name}: ${msg}" 2>/dev/null || true
+    case "${name}" in
+        backup) logf="/var/log/itflow-backup.log" ;;
+        restore_drill) logf="/var/log/itflow-restore-drill.log" ;;
+        restore_admin_zip) logf="/var/log/itflow-restore-admin-zip.log" ;;
+        *) logf="/var/log/itflow-${name}.log" ;;
+    esac
+    logf="${RIVETIT_REFUSAL_LOG:-${logf}}"
+    { printf '%s [REFUSED] %s: %s\n' "$(_ts)" "${name}" "${msg}" >> "${logf}"; chmod 640 "${logf}"; } 2>/dev/null || true
+    for a in "$@"; do [[ "${a}" == --app-dir=* ]] && app="${a#--app-dir=}"; done
+    if [[ "${name}" == "backup" && -n "${app}" && -f "${app}/config.php" && "${EUID}" -eq 0 ]]; then
+        local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        as_app_user "${app}" php "${lib}/backup_status.php" --app-dir="${app}" --ok=0 --started="$(date +%s)" \
+            --error="Backup refused: deploy tooling is writable by the web user (run deploy/install-trusted-tooling.sh)" >/dev/null 2>&1 || true
+    fi
+}
+
+# require_trusted_tooling CALLER [script args...]: refuse (exit 1, reported) to run privileged tooling (backup, restore, drill) from a
+# tree the web user can write: that user could replace common.sh/backup_extras.sh/the script itself and get root at the next timer run.
+# Install the root-owned copy with deploy/install-trusted-tooling.sh and run (and point the systemd units at) that copy.
+# RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 overrides, for an operator who reviewed the tree; the shipped units never set it.
+# RIVETIT_TOOLING_BOOTSTRAP=1 (update.sh only) warns, and reports, instead of refusing: update.sh is the tool that installs the copy.
+require_trusted_tooling() {
+    local caller="${1:-}" lib why f
+    shift || true
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${lib}/common.sh" "${caller}"; do
+        [[ -n "${f}" ]] || continue
+        [[ "${f}" == /* ]] || f="$(cd "$(dirname "${f}")" && pwd)/$(basename "${f}")"
+        if ! why="$(rivetit_path_trusted "${f}")"; then
+            if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" ]]; then
+                warn "Running although the tooling is not root-protected (${why}); RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set."
+                return 0
+            fi
+            local msg="Refusing to run as root from a tree the web user can modify (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}")."
+            if [[ "${RIVETIT_TOOLING_BOOTSTRAP:-}" == "1" ]]; then
+                warn "${msg} (continuing: this script installs the root-owned copy.)"
+                rivetit_report_refusal "${caller}" "WARNING ${msg}" "$@"
+                return 0
+            fi
+            rivetit_report_refusal "${caller}" "${msg}" "$@"
+            die "${msg}"
+        fi
+    done
+    return 0
+}
+
+# as_app_user APP_DIR CMD...: run CMD as the owner of APP_DIR/config.php when this shell is root, so application PHP (config.php,
+# vendor/, includes/) never executes with root rights. A config.php owned by root is trusted and run directly.
+as_app_user() {
+    local app="$1" owner; shift
+    if [[ "${EUID}" -eq 0 && -f "${app}/config.php" ]]; then
+        owner="$(stat -c '%U' "${app}/config.php")"
+        if [[ "${owner}" != "root" ]]; then
+            command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
+            runuser -u "${owner}" -- "$@"
+            return
+        fi
+    fi
+    "$@"
 }
 
 # detect_os(): dies cleanly on anything that isn't a Debian/Ubuntu apt-based
@@ -179,7 +296,7 @@ read_app_config() {
     local app_dir="$1"
     info "Reading configuration from ${app_dir}/config.php..."
     local raw
-    if ! raw="$(php -r '
+    if ! raw="$(as_app_user "${app_dir}" php -r '
         require $argv[1];
         echo $dbhost . "\n" . $dbusername . "\n" . $dbpassword . "\n" . $database . "\n";
         echo ($installation_id ?? "") . "\n";
@@ -196,6 +313,12 @@ read_app_config() {
     DB_NAME="${cfg_lines[3]:-}"
     INSTALLATION_ID="${cfg_lines[4]:-}"
     SETTINGS_ENC_KEY="${cfg_lines[5]:-}"
+
+    # These values come from app code run as the web user (IT-DS-28): they are only ever used as values (client options, a defaults
+    # file), but refuse shapes that could not be a real host or schema name.
+    if [[ ! "${DB_HOST}" =~ ^[A-Za-z0-9._:/-]*$ || ! "${DB_NAME}" =~ ^[A-Za-z0-9_.$-]*$ ]]; then
+        die "config.php holds a database host or name with unexpected characters; refusing to use it."
+    fi
 
     if [[ -z "${DB_HOST}" || -z "${DB_USER}" || -z "${DB_NAME}" ]]; then
         die "config.php did not yield usable database settings (host='${DB_HOST}' user='${DB_USER}' database='${DB_NAME}'). Refusing to proceed with an incomplete target."
@@ -298,6 +421,17 @@ read_manifest_dir() {
     MANIFEST_BACKUP_TIMESTAMP="${m_lines[3]:-}"
     MANIFEST_SETTINGS_ENC_KEY_FINGERPRINT="${m_lines[4]:-}"
 
+    # A plaintext manifest never carries a key since 26.10.30, so one in it is forged: ignore it (the operator's --settings-key-file,
+    # checked against the fingerprint, is the only source). With an encrypted manifest the operator's key file still wins, but only
+    # when it matches the fingerprint (load_settings_key_file dies otherwise). IT-DS-64.
+    if [[ "${manifest_file}" == "${plain}" && -n "${MANIFEST_SETTINGS_ENC_KEY}" ]]; then
+        warn "${manifest_file##*/} is plaintext but carries a settings_enc_key; ignoring it (forged or legacy). Supply --settings-key-file."
+        MANIFEST_SETTINGS_ENC_KEY=""
+    elif [[ -n "${MANIFEST_SETTINGS_ENC_KEY}" && -n "${SETTINGS_KEY_FILE:-}" ]]; then
+        load_settings_key_file "${SETTINGS_KEY_FILE}" "${MANIFEST_SETTINGS_ENC_KEY_FINGERPRINT}"
+        return 0
+    fi
+
     # The key is later written into config.php (PHP code): refuse anything that is not plain hex. IT-WEB-4.
     if [[ -n "${MANIFEST_SETTINGS_ENC_KEY}" && ! "${MANIFEST_SETTINGS_ENC_KEY}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then
         warn "${manifest_file##*/} has a settings_enc_key that is not a hex string (tampered or corrupt manifest); ignoring it. config_settings_enc_key will be left as-is."
@@ -358,7 +492,7 @@ load_settings_key_file() {
     [[ "${key}" =~ ^[0-9a-fA-F]{32,128}$ ]] || die "${path} does not contain a hex settings-encryption key."
     if [[ -n "${want_fp}" ]]; then
         local got_fp
-        got_fp="$(php -r 'echo substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $argv[1]), 0, 16);' -- "${key}")"
+        got_fp="$(RIVETIT_KEY_IN="${key}" php -r 'echo substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . getenv("RIVETIT_KEY_IN")), 0, 16);')"
         [[ "${got_fp}" == "${want_fp}" ]] || die "The key in ${path} (fingerprint ${got_fp}) does not match this backup (fingerprint ${want_fp}). Refusing to apply it."
     fi
     MANIFEST_SETTINGS_ENC_KEY="${key}"

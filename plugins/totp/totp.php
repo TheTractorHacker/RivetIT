@@ -149,21 +149,38 @@ class TokenAuth6238 {
     /**
      * Login-grade verification: narrow window (+/-1) and single use. A step that is not newer than the last
      * accepted step for this secret is rejected, so a code that was observed cannot be replayed (pentest F-08).
-     * State is a small per-secret file in the system temp dir (no schema change); if it cannot be written the
-     * check still succeeds on the narrow window (fail open on availability, not on correctness).
+     * State is a small per-secret file in a private per-user directory of the system temp dir (no schema change); if it
+     * cannot be written or its directory is not trustworthy the code is refused (fail closed).
      */
     public static function verifyOnce($secretkey, $code, $window = 1) {
         $step = self::matchStep($secretkey, $code, $window);
         if ($step === null) {
             return false;
         }
-        $dir = sys_get_temp_dir() . '/rivetit_totp_replay';
-        if (!is_dir($dir)) {
-            @mkdir($dir, 0700, true);
+        // Per-user directory in the system temp dir, owner and mode checked, symlinks refused, and a failure FAILS CLOSED:
+        // a code that cannot be recorded as used is not accepted (IT-DS-150).
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+        $dir = sys_get_temp_dir() . '/rivetit_totp_replay_' . $uid;
+        if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
+            return false;
         }
-        $fh = @fopen($dir . '/' . hash('sha256', $secretkey), 'c+');
+        $ds = @lstat($dir);
+        if ($ds === false || is_link($dir) || ($ds['mode'] & 0170000) !== 0040000 || $ds['uid'] !== $uid || ($ds['mode'] & 0077) !== 0) {
+            return false;
+        }
+        $file = $dir . '/' . hash('sha256', $secretkey);
+        if (is_link($file)) {
+            return false;
+        }
+        $fh = @fopen($file, 'c+');
         if (!$fh) {
-            return true;
+            return false;
+        }
+        $fs = fstat($fh);
+        $ls = @lstat($file);
+        if ($ls === false || $fs === false || $fs['ino'] !== $ls['ino'] || $fs['dev'] !== $ls['dev'] || $fs['uid'] !== $uid) {
+            fclose($fh);
+            return false;
         }
         $accepted = false;
         if (flock($fh, LOCK_EX)) {

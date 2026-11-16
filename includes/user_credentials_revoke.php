@@ -1,0 +1,60 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * Credentials a staff account holds besides its password and browser sessions (IT-DS-17, IT-DS-82):
+ * mobile bearer tokens (with the cached vault key), portal API tokens, MCP OAuth grants, passkeys, remember-me cookies and the SSO / MCP
+ * identity links. A password reset, disable or archive must end the ones that would otherwise keep working or come back on restore.
+ * Every step tolerates a table that this install does not have yet.
+ */
+
+if (!function_exists('userRevokeBearerCredentials')) {
+    function userRevokeBearerCredentials(mysqli $mysqli, int $userId): void
+    {
+        foreach (['api_tokens', 'portal_api_tokens'] as $table) {
+            try {
+                mysqli_query($mysqli, "DELETE FROM `$table` WHERE token_user_id = $userId");
+            } catch (\Throwable $e) {
+                // table not present on this install
+            }
+        }
+        try {
+            if (class_exists('ITFlow\\Mcp\\OAuth\\OAuthStore')) {
+                (new \ITFlow\Mcp\OAuth\OAuthStore($mysqli))->revokeGrantsOfUser($userId, 'credentials_revoked');
+            }
+        } catch (\Throwable $e) {
+            // MCP not installed
+        }
+    }
+}
+
+if (!function_exists('userRevokeAllLoginCredentials')) {
+    function userRevokeAllLoginCredentials(mysqli $mysqli, int $userId): void
+    {
+        userRevokeBearerCredentials($mysqli, $userId);
+        $steps = [
+            "DELETE FROM user_passkeys WHERE passkey_user_id = $userId",
+            "DELETE FROM remember_tokens WHERE remember_token_user_id = $userId",
+            "UPDATE users SET user_passkey_enc_ciphertext = NULL, user_passkey_enc_iv = NULL, user_passkey_bootstrap_key = NULL,
+                user_sso_issuer = NULL, user_sso_subject = NULL, user_oidc_issuer = NULL, user_oidc_subject = NULL, user_token = NULL
+                WHERE user_id = $userId AND user_type = 1",
+        ];
+        foreach ($steps as $sql) {
+            try {
+                mysqli_query($mysqli, $sql);
+            } catch (\Throwable $e) {
+                // column or table not present on this install
+            }
+        }
+        if (function_exists('secRecoveryCodesDelete')) {
+            try {
+                secRecoveryCodesDelete($mysqli, $userId);
+            } catch (\Throwable $e) {
+            }
+        }
+        if (function_exists('secSessionRevokeAll')) {
+            secSessionRevokeAll($mysqli, $userId, null, 'account_closed');
+        }
+    }
+}
