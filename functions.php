@@ -3104,7 +3104,8 @@ function addToMailQueue($data) {
         $from = strval($email['from']);
         $from_name = strval($email['from_name']);
         $recipient = strval($email['recipient']);
-        $recipient_name = strval($email['recipient_name']);
+        // IT-DS-10/54: callers hand over display names that went through sanitizeInput() (O\'Brien); undo it once here, as the template engine does for its values.
+        $recipient_name = mailTemplateUndoSqlEscape(strval($email['recipient_name']));
         $subject = strval($email['subject']);
         $body = strval($email['body']);
         $cal_str = isset($email['cal_str']) ? strval($email['cal_str']) : '';
@@ -4632,7 +4633,7 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
         } else {
             $client_sql = mysqli_query($mysqli, "SELECT client_name FROM clients WHERE client_id = $client_id");
             $client_row = mysqli_fetch_assoc($client_sql);
-            $client_name = sanitizeInput($client_row['client_name']);
+            $client_name = cleanInput($client_row['client_name']);   // IT-DS-10/54: mail-only value, escaping happens once, at the bound-parameter sink
             $client_uri = "&client_id=$client_id";
         }
         $email_subject = "$config_app_name - New Ticket - $client_name: $subject";
@@ -4724,7 +4725,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
 
     if ($row) {
         $ticket_id = intval($row['ticket_id']);
-        $ticket_subject = sanitizeInput($row['ticket_subject']);
+        $ticket_subject = cleanInput($row['ticket_subject']);
         $ticket_status = sanitizeInput($row['ticket_status']);
         $ticket_reply_contact = intval($row['ticket_contact_id']);
         $ticket_contact_email = sanitizeInput($row['contact_email']);
@@ -4734,7 +4735,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
         } else {
             $client_uri = '';
         }
-        $client_name = sanitizeInput($row['client_name']);
+        $client_name = cleanInput($row['client_name']);
 
         if ($ticket_status == 5) {
             $config_ticket_prefix_esc = mysqli_real_escape_string($mysqli, $config_ticket_prefix);
@@ -4844,11 +4845,11 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             if ($ticket_assigned_to) {
                 $tech_sql = mysqli_query($mysqli, "SELECT user_email, user_name FROM users WHERE user_id = $ticket_assigned_to LIMIT 1");
                 $tech_row = mysqli_fetch_assoc($tech_sql);
-                $tech_email = sanitizeInput($tech_row['user_email']);
-                $tech_name = sanitizeInput($tech_row['user_name']);
+                $tech_email = cleanInput($tech_row['user_email']);
+                $tech_name = cleanInput($tech_row['user_name']);
 
                 $email_subject = "$config_app_name - Ticket updated - [$config_ticket_prefix$ticket_number] $ticket_subject";
-                $email_body    = "Hello $tech_name,<br><br>A new reply has been added to the below ticket.<br><br>Department: $client_name<br>Ticket: $config_ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Link: https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id$client_uri<br><br>--------------------------------<br>$message_esc";
+                $email_body    = "Hello $tech_name,<br><br>A new reply has been added to the below ticket.<br><br>Department: $client_name<br>Ticket: $config_ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Link: https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id$client_uri<br><br>--------------------------------<br>$message";
 
                 $data = [
                     [
