@@ -271,18 +271,28 @@ function resolveClientIP(array $server, $proxy_hops, $cloudflare) {
         return [$peer, 'REMOTE_ADDR'];
     }
 
+    $parts = array_values(array_filter(array_map('trim', explode(',', $server['HTTP_X_FORWARDED_FOR'] ?? '')), 'strlen'));
+
     if ($cloudflare) {
         $cf = trim($server['HTTP_CF_CONNECTING_IP'] ?? '');
+        // IT-DS-51: with local proxies in front of this server, CF-Connecting-IP is only believed when the hop that
+        // connected to the outermost proxy (Nth entry from the right of X-Forwarded-For) really is a Cloudflare edge address;
+        // otherwise anyone reaching the origin directly could forge it.
+        if ($hops > 0) {
+            $edge = $parts ? $parts[max(0, count($parts) - $hops)] : '';
+            if (!filter_var($edge, FILTER_VALIDATE_IP)) {
+                return [$peer, 'REMOTE_ADDR'];
+            }
+            if (!isCloudflareIP($edge)) {
+                return [$edge, 'X-Forwarded-For'];
+            }
+        }
         if ($cf !== '' && filter_var($cf, FILTER_VALIDATE_IP)) {
             return [$cf, 'CF-Connecting-IP'];
         }
         return [$peer, 'REMOTE_ADDR'];
     }
 
-    $parts = array_values(array_filter(array_map('trim', explode(',', $server['HTTP_X_FORWARDED_FOR'] ?? '')), 'strlen'));
-    if (!$parts) {
-        return [$peer, 'REMOTE_ADDR'];
-    }
     // With N proxies, REMOTE_ADDR is proxy N and the honest list is client, proxy 1 .. proxy N-1, so the
     // client is the Nth entry from the right; anything a caller prepended sits to its left and is ignored.
     $idx = max(0, count($parts) - $hops);
@@ -291,6 +301,28 @@ function resolveClientIP(array $server, $proxy_hops, $cloudflare) {
         return [$candidate, 'X-Forwarded-For'];
     }
     return [$peer, 'REMOTE_ADDR'];
+}
+
+/**
+ * Client address in the legacy (network path not configured) mode. IT-DS-133: a forwarded header is only believed when the direct
+ * peer is a private or loopback address (a local proxy), and X-Forwarded-For is read from the right (the entry the nearest proxy
+ * added), so a client-supplied leftmost value is never used. Anyone else gets REMOTE_ADDR.
+ */
+function legacyClientIP(array $server, $method) {
+    $peer = $server['REMOTE_ADDR'] ?? '';
+    if (!isPrivateOrLoopbackIP($peer)) {
+        return $peer;
+    }
+    if ($method === "HTTP_X_FORWARDED_FOR") {
+        $parts = array_values(array_filter(array_map('trim', explode(',', (string) ($server['HTTP_X_FORWARDED_FOR'] ?? ''))), 'strlen'));
+        $last = $parts ? $parts[count($parts) - 1] : '';
+        return filter_var($last, FILTER_VALIDATE_IP) ? $last : $peer;
+    }
+    if ($method === "HTTP_CF_CONNECTING_IP") {
+        $cf = trim((string) ($server['HTTP_CF_CONNECTING_IP'] ?? ''));
+        return filter_var($cf, FILTER_VALIDATE_IP) ? $cf : $peer;
+    }
+    return $peer;
 }
 
 function getIP() {
@@ -306,15 +338,8 @@ function getIP() {
         exit("Potential Security Violation");
     }
 
-    // Not configured: legacy behaviour. Default way to get IP
-    $ip = $_SERVER['REMOTE_ADDR'];
-
-    // Allow overrides via config.php in-case we use a proxy - upstream ITFlow docs: https://docs.itflow.org/config_php
-    if (defined("CONST_GET_IP_METHOD") && CONST_GET_IP_METHOD == "HTTP_X_FORWARDED_FOR") {
-        $ip = explode(',', getenv('HTTP_X_FORWARDED_FOR'))[0] ?? $_SERVER['REMOTE_ADDR'];
-    } elseif (defined("CONST_GET_IP_METHOD") && CONST_GET_IP_METHOD == "HTTP_CF_CONNECTING_IP") {
-        $ip = $_SERVER["HTTP_CF_CONNECTING_IP"] ?? $_SERVER['REMOTE_ADDR'];
-    }
+    // Not configured: legacy behaviour (config.php CONST_GET_IP_METHOD). IT-DS-133: see legacyClientIP().
+    $ip = legacyClientIP($_SERVER, defined("CONST_GET_IP_METHOD") ? CONST_GET_IP_METHOD : null);
 
     // Abort if something isn't right
     if (!filter_var($ip, FILTER_VALIDATE_IP)) {
