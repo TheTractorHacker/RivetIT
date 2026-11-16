@@ -615,6 +615,31 @@ function mkdirMissing($dir) {
     if (!is_dir($dir)) {
         mkdir($dir);
     }
+    uploadFolderGuard($dir);
+}
+
+/**
+ * IT-DS-34: every folder the app creates under uploads/ gets an empty index.php, so a web server that has directory listing on
+ * (Apache's stock "Options Indexes" on /var/www) shows a blank page instead of every file name in it. The folders nginx never serves
+ * directly (uploads/kb, uploads/training, uploads/task_attachments) also get a "Require all denied" .htaccess: they are gitignored,
+ * created at runtime, and their files are only ever delivered by a PHP script after an access check.
+ * Best effort and silent: a read-only folder just stays as it was. Folders outside uploads/ are never touched. Returns true when
+ * the folder is under uploads/ and is now guarded.
+ */
+function uploadFolderGuard($dir): bool {
+    $d = str_replace('\\', '/', (string) $dir);
+    if (!is_dir($dir) || !preg_match('#(^|/)uploads(/|$)#', $d)) {
+        return false;
+    }
+    $dir = rtrim((string) $dir, '/\\');
+    $ok = true;
+    if (!is_file($dir . '/index.php')) {
+        $ok = @file_put_contents($dir . '/index.php', '') !== false;
+    }
+    if (preg_match('#(^|/)uploads/(kb|training|task_attachments)(/|$)#', $d) && !is_file($dir . '/.htaccess')) {
+        $ok = (@file_put_contents($dir . '/.htaccess', "# IT-DS-34: never served directly; files are delivered by a PHP script after an access check.\nRequire all denied\n") !== false) && $ok;
+    }
+    return $ok;
 }
 
 // Called during initial setup
