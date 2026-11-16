@@ -62,6 +62,11 @@ final class OAuthService
         if (!is_array($p) || empty($p['host']) || isset($p['user']) || isset($p['pass']) || isset($p['fragment']) || str_contains($uri, '#')) {
             return false;
         }
+        // IT-DS-67: ASCII hosts only (internationalised names must be sent as punycode, which the consent screen then shows as xn--...),
+        // so a look-alike host cannot be shown to the person approving as if it were the real one.
+        if (!preg_match('/^[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/i', (string) $p['host'])) {
+            return false;
+        }
         $scheme = strtolower((string) ($p['scheme'] ?? ''));
         if ($scheme === 'https') {
             return true;
