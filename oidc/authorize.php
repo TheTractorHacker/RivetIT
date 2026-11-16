@@ -57,6 +57,14 @@ if (!$cfg['enabled']) {
 if (!empty($_COOKIE[session_name()])) {
     require_once __DIR__ . '/../includes/session_init.php';
 }
+// IT-DS-149: an agent session is trusted only after the same per-request checks every agent page runs (includes/auth_check.php): idle
+// timeout, absolute lifetime and revocation ("sign out other sessions", a password change). A session that fails is emptied here, so the
+// request is treated as signed out and goes to the sign-in page instead of minting a code from a stale cookie.
+if (isset($_SESSION) && is_array($_SESSION) && !empty($_SESSION['logged']) && empty($_SESSION['client_logged_in'])) {
+    require_once __DIR__ . '/../includes/security_policy.php';
+    require_once __DIR__ . '/../includes/security_sessions.php';
+    secSessionEnforce($mysqli);
+}
 $sessionState = 'none';
 $sess = ['contact_id' => 0, 'user_id' => 0, 'auth_time' => 0, 'amr' => ''];
 if (isset($_SESSION) && is_array($_SESSION)) {
