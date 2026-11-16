@@ -1,7 +1,14 @@
 <?php
 declare(strict_types=1);
 
-/** True when a Redis ticket event is safe to show a portal customer: readable, and not about an internal note. */
+/**
+ * True when a Redis ticket event may be shown to a portal customer.
+ *
+ * IT-DS-127 / review IR34: this is an ALLOWLIST. The portal ticket view shows only 'Public' and 'Client' replies, so a
+ * 'reply' event is forwarded only for those reply types (plus the API's 'reply' alias for a public agent reply). Labor,
+ * System, Internal, Private, Note, an empty or unknown reply type and any unknown event type are all dropped. 'status'
+ * and 'chat' events are visible to the customer on the portal and are forwarded.
+ */
 function portalSseEventIsVisible(string $payload): bool
 {
     $event = json_decode($payload, true);
@@ -9,5 +16,15 @@ function portalSseEventIsVisible(string $payload): bool
         return false;
     }
 
-    return !in_array(strtolower((string) ($event['reply_type'] ?? '')), ['internal', 'private', 'note'], true);
+    $type = strtolower((string) ($event['type'] ?? ''));
+
+    if ($type === 'status' || $type === 'chat') {
+        return true;
+    }
+
+    if ($type === 'reply') {
+        return in_array(strtolower((string) ($event['reply_type'] ?? '')), ['public', 'client', 'reply'], true);
+    }
+
+    return false;
 }

@@ -9,6 +9,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/portal_sse_filter.php';
+require_once __DIR__ . '/../../includes/redis_channels.php';
 
 header('Content-Type: text/event-stream');
 header('Cache-Control: no-cache');
@@ -27,7 +28,11 @@ if (!$redis) {
     exit;
 }
 
-$channel = "ticket.$ticket_id";
+// IT-DS-144 (IR12): the same per-principal slot cap the agent stream has (ssePrincipal() resolves to the portal contact).
+sseGuardOrExit($redis);
+
+// IT-DS-139 (IR5/IR11): subscribe to the namespaced channel the publishers write to.
+$channel = redisChannel("ticket.$ticket_id");
 
 $pubsub = $redis->pubSubLoop();
 $pubsub->subscribe($channel);
