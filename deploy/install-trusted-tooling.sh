@@ -39,10 +39,12 @@ mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
 # here and never from the owner of a file in the web-writable tree. --web-user=NAME, else the owner of the application directory.
 # --web-user=NAME is REQUIRED for the record (never inferred from the owner of the application directory: that may be a sudo-capable operator).
 # shellcheck source=./lib/common.sh
-source "${SRC}/lib/common.sh"
+[[ -f "${SRC}/lib/common.sh" ]] && source "${SRC}/lib/common.sh"
 WEB_USER="${WEB_USER_ARG}"
 if [[ -z "${WEB_USER}" ]]; then
     echo "WARNING: no --web-user=NAME given; no web-user record written. Root tooling will refuse to run application code until you run: sudo $0 --web-user=www-data" >&2
+elif ! declare -F rivetit_user_sudo_capable >/dev/null; then
+    echo "ERROR: ${SRC}/lib/common.sh is missing; cannot check that '${WEB_USER}' is not sudo-capable." >&2; exit 1
 elif ! [[ "${WEB_USER}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${WEB_USER}" != "root" ]] || ! id -u -- "${WEB_USER}" >/dev/null 2>&1 || [[ "$(id -u -- "${WEB_USER}")" == "0" ]]; then
     echo "ERROR: '${WEB_USER}' is not an existing non-root account." >&2; exit 1
 elif why="$(rivetit_user_sudo_capable "${WEB_USER}")"; then

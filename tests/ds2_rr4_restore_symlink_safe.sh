@@ -7,7 +7,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"; COMMON="${COMMON:-$ROOT/deploy/lib/com
 umask 022
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT; chmod 755 "$T"
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
-ME="$(id -un)"; printf '%s\n' "$ME" > "$T/web-user"
+ME="$(id -un)"; mkdir -p "$T/sd/sudoers.d"; : > "$T/sd/sudoers"; export RIVETIT_SUDOERS_FILE="$T/sd/sudoers" RIVETIT_SUDOERS_DIR="$T/sd/sudoers.d" RIVETIT_USER_GROUPS="$ME"   # this runner is itself sudo-capable
+printf '%s\n' "$ME" > "$T/web-user"
 run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
           source "$COMMON"; "$@" ) 2>&1; }
 mk() { rm -rf "$T/app" "$T/victim" "$T/src"; mkdir -p "$T/app" "$T/victim" "$T/src/sub"; echo important > "$T/victim/important"; echo new > "$T/src/a.txt"; echo n2 > "$T/src/sub/b.txt"
