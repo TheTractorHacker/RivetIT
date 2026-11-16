@@ -2,6 +2,7 @@
 // IR5/IR11/IR12/IR34: runs the REAL portal SSE core (client/includes/sse_portal_stream.php) against a scratch redis-server,
 // publishes with the REAL publishTicketEvent(), and checks channel, slot cap and the customer allowlist.
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 
 $root = dirname(__DIR__);

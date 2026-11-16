@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 
 // IT-DS-33 follow-up: with UNIQUE(odoo_integration_id, odoo_employee_id) (DB 2.6.237) the nightly sync's upsertEmployeeLink() must not throw
 // when another contact already holds the Odoo employee: it leaves that link alone, logs, and the sync carries on.

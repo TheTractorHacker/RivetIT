@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Deep scan 2026-11-15, batch B (api/*, oauth/*, oidc/*, uploads/*): regression tests over REAL HTTP against `php -S` instances, on a SCRATCH

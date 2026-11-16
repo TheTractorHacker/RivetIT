@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-171: only plain literal INSERT lines / CREATE TABLE are replayed by Credential Restore. No DB. */
 require_once dirname(__DIR__) . '/includes/credential_restore_guard.php';
 $f = 0; $ok = function (bool $c, string $m) use (&$f) { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };

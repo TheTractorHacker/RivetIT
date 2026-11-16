@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-156 (a rule action is the INTERSECTION of the run-as technician and the rule's author) and IT-DS-155 (legacy assign_to / escalate respect the
  * department restriction). Real src/Automation code on a scratch DB; RMM dispatch is a recording fake.

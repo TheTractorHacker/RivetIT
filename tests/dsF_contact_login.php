@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-93: the contact form cannot rewrite an agent-role login. No DB.  php tests/dsF_contact_login.php */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

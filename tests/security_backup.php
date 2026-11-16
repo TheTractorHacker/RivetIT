@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Wave 1 security, item 1: backups.
  *   - the in-app zip refuses to build without a backup passphrase (16+ characters) and writes nothing

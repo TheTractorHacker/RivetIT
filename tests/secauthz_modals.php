@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* Still-open modals: ticket_add_watcher + asset_bulk_assign_contact department scope (and the bulk-assign handler). */
 require __DIR__ . '/secauthz_bootstrap.php';
 eval('namespace ITFlow\Assets; class AssetAssignmentService { public function __construct($d) {} public function recordChangeIfNeeded($a, $c, $u): void {} }');

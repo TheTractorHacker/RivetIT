@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R25 / R18 / R26:
  *  R25 a changed display name / e-mail must not equal another active staff user's name or e-mail (mobile sign-in matches both);

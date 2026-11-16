@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Department restrictions in reports (src/Reports/ReportScope + the real getXxxReport helpers from functions.php),
  * on a scratch database. A user limited to department A must not see department B in:

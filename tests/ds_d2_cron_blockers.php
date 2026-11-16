@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * IT-DS-11 / 12 / 13 / 31: the includes/ defects that stop cron.php. Needs a THROWAWAY schema-only database (db.sql imported):

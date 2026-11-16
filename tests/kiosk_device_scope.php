@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-161: Devices & PINs actions respect the user's department scope (asset picker, enroll, revoke, reissue, expiry, list).
  *

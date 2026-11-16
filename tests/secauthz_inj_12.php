@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-INJ-12: problem pages list/count only the linked tickets the agent's departments allow. */
 require __DIR__ . '/secauthz_bootstrap.php';
 sec_fn(['clientAccessScopeSql']);

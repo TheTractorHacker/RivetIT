@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-INJ-3: link_ticket_to_project / link_problem_ticket must enforce department access on the ticket end. */
 require __DIR__ . '/secauthz_bootstrap.php';
 // The worktree has no composer vendor/: stand in for the core service's one write (ticket_problem_id) - the handler code under test is real.

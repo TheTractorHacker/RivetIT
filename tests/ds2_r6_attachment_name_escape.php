@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-10: e-mail attachment names are raw until the single escape at the INSERT (no stray backslash for an apostrophe). */
 $root = dirname(__DIR__);
 $fails = 0;

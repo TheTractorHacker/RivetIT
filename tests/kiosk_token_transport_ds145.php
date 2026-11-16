@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-145: kiosk tokens are accepted from a POST body / header (out of the URL), the query form still works and logs a deprecation,
  * and the log-hygiene templates exist.  php tests/kiosk_token_transport_ds145.php   (no DB, no web server) */
 require __DIR__ . '/dsF_lib.php';

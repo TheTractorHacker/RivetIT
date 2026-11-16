@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Deep-scan round 2 (R2): IT-DS-88 calendar token, IT-DS-150 TOTP replay store, IT-DS-136 Comet TLS, IT-DS-27 mail domain routing,
  * IT-DS-33 Odoo link uniqueness + the 2.6.237 migration. Needs TWO scratch databases:

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Proof that a queued PDF is really attached when the mailer sends: the REAL sendQueueEmail() from cron/mail_queue.php is extracted and
  * pointed at a throwaway SMTP listener on 127.0.0.1 (a few lines of Python started by this test, nothing leaves the machine). The captured

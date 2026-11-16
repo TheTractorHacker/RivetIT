@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Shared setup for tests/secauthz_*.php (pre-launch authorization fixes). Runs the REAL handler blocks out of the
  * source files against a THROWAWAY schema-only database: the block `if (isset($_POST['x'])) {...}` is cut out with

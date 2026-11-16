@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-174: PortalFeed honours the portal "Home page sections" switches. Scratch DB.
  *   RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=...scratch... RIVETIT_TEST_DB_USER=... RIVETIT_TEST_DB_PASS=... php tests/portal_feed_sections_ds174.php */
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);

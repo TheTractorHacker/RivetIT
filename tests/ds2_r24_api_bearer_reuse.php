@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-twin-R24: endpoints that need the raw bearer token (credential decryption) reuse the token index.php authenticated with instead of
  * re-parsing $_SERVER['HTTP_AUTHORIZATION'] (empty on Apache where the header only arrives via REDIRECT_HTTP_AUTHORIZATION / getallheaders()). */
 $root = dirname(__DIR__);

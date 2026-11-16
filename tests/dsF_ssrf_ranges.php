@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-177 (+ IT-DS-176 cookie flags): SSRF range deny list and passkey cookie flags. No DB. */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

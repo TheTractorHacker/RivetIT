@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-84: the share-link key (#ek=...) does not stay in email_queue.
  * php tests/mail_share_key_ds84.php   (pure checks run without a DB; the DB part needs RIVETIT_TEST_DB_NAME/USER/PASS, name must contain "scratch") */
 require __DIR__ . '/dsF_lib.php';

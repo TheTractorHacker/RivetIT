@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IR9 (IT-DS-14 / IT-DS-164): the Entra and Odoo actions that change another person's account are bound to the directory identity LINK of the
  * contact the run is for, not to a department NAME (clients.client_name can be renamed by a department-restricted agent).

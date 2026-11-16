@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (getenv('OIDC_TEST_REDIS') === '1' && getenv('RIVETIT_REDIS_PORT') === false) { putenv('RIVETIT_REDIS_PORT=6399'); }   // the throwaway Redis the scratch settings point at (never the live 6380)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*

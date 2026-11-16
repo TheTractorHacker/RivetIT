@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-147: api/v1/auth.php honours the login key on PASSWORD login and on PASSKEY begin/complete, answers like a failed login without it, and
  * fails closed when the settings are not loaded. Runs the REAL api/v1/auth.php behind php -S with a shim, against a scratch DB.

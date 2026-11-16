@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Wave 1 security, item 5: staff password policy and hashing.
  *   - minimum length (setting, default 12), not equal to name / username / email (or the part of the email before the @)

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R21: a guarded CSV export must write with an EMPTY escape character; with fputcsv()'s default backslash a value like
  *   x\",=2+5,y   escapes the quote, and a standard reader sees a formula cell. '|' (DDE) is a trigger too.

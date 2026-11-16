@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * RR2-3b: every PHP test file / router under tests/ that starts a php process (php -S, proc_open/exec/shell_exec/passthru/popen/system of php
  * or PHP_BINARY), or is itself a `php -S` router/mock, or touches the Redis helpers, must load tests/support/redis_isolation.php,

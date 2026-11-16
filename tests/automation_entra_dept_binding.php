@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-14: the event-rule Entra actions bind the target to the contact's RivetIT department (clients.client_name),
  * not to the free-text contacts.contact_department. Scratch DB + recording fake gateway; no Graph, no network.

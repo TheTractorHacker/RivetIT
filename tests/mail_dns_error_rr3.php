@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* RR3-3: a DNS error on _dmarc is its own held reason (dns_error), alerts the admins at most once an hour, and the mail cron re-checks the held
  * mail when DNS recovers (release or keep). Needs a private scratch DB: DSC_SOCK DSC_DB (must contain 'scratch') [DSC_USER=root]. */
 $root = dirname(__DIR__);

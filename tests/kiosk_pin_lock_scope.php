@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-70: a learner-PIN hard lock must not end trainer/check-in/hand-off kiosk sessions, and a setup-code try against a person with no live slip
  * is not charged to their credential.

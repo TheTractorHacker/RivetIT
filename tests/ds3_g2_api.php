@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Review batch G2 API items (IR10 me password keeps own token, IR20 task toggle, IR21 time worked, IR22 outtake gate, IR23 signed worksheets, IR24 approvals level), over REAL HTTP against

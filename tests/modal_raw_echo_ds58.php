@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 
 // IT-DS-58: modal sources must not echo stored/user text raw, and the script-token stamper must not stamp scripts with network markers.
 // Run: php tests/modal_raw_echo_ds58.php   (no database needed)

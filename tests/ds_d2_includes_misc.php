@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-57 / 59 / 60 / 138(source) / 140(source) / 141(source) / 142 / 143 / 178 / 32(source): includes/ defects that need no database,
  * plus source-order guards where a full run needs external services. Run: php tests/ds_d2_includes_misc.php

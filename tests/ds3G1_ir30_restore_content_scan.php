@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IR30: browser-restore uploads validation: ordinary text/script attachments pass, server-executable types still fail. Real function, real zips. */
 $root = dirname(__DIR__);
 $fails = 0;

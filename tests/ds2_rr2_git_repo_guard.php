@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-RR2: git run as the checkout's owner must not execute code planted in a web-writable .git. Real git, real temp repos.
  * Plain git runs core.sshCommand / remote.*.uploadpack / filter smudge: those are the controls. releaseGitRepoGuard() (PHP) and

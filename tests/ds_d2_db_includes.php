@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * IT-DS-138 (admin-only task-reminder fallback), 142 / 143 (revoked sessions stay revoked), 139 / 144 (Redis channel

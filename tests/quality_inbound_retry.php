@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-68: a failed (or abandoned) inbound QMS event is processed again on retry, not acknowledged as a duplicate. Scratch DB only; no QMS call. */
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
 if (!preg_match('/scratch|test/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) exit(2);

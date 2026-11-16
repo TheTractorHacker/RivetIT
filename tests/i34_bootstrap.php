@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Shared setup for the reporting tests (tests/reports_*.php). Connects to a THROWAWAY database (name must contain
  * scratch/test), loads the Composer autoloader and pulls the real helper functions out of functions.php (as the other

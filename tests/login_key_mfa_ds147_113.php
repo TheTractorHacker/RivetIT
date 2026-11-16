@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-147 (login key on API/passkey) and IT-DS-113 (unreadable seed fails closed on the web login). No DB. */
 $root = dirname(__DIR__);
 require_once $root . '/includes/security_policy.php';

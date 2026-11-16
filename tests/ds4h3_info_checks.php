@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-175 / 176 / 183 follow-up checks (the earlier fixes had no test for the guest twin, the cookie flags and the lock).
  * 175 runs real INSERTs on a SCRATCH database (table notifications only): RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=x_scratch_y php tests/ds4h3_info_checks.php  (config.php -> same scratch DB)

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-96: KB category parent must be in the same department (scratch DB) and the handlers check the stored department. */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

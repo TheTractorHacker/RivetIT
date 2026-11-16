@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-98: records linked through service / asset / credential / document forms must be in the parent's department (scratch DB). */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IR36: portal reset for an address with an apostrophe (O'Brien): the SQL lookup finds the row and the comparison must too (scratch DB: users). */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

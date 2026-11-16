@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-33: the Odoo directory sync never creates an identity link from a bare email match when it is ambiguous or the contact owns a login.
  * Scratch DB only, no Odoo call.

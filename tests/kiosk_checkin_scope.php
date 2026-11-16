@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-162: PIN self check-in / attendee check-in refuse people outside the trainer's departments (checked before the PIN).
  *

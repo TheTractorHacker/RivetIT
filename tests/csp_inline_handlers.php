@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Regression guard: the page CSP (script-src 'self' 'nonce-...', includes/header.php) blocks inline event-handler attributes
  * (onclick=, onsubmit=, onfocusout=, ...), so a template that carries one silently does nothing. Scans the PHP templates for them.

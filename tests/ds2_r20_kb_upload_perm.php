@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-twin-R20: the shared editor image upload accepts Write on the Knowledge Base OR Support (and still refuses a role with neither). Static. */
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/kb_article_upload.php');
 $fails = 0;

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Issue #33, automation engine gaps, against the REAL src/ code on a scratch database (never reads config.php, never sends anything):

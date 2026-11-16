@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Employee self-service portal against the REAL src/Portal/EmployeeHome.php on a scratch database:
  *   - scoping: employee A never sees B's tickets, devices, approvals, checklist, profile (and not another department's)

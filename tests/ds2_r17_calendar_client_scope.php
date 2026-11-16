@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-twin-R17: the calendar event add/edit department pickers list only departments the user may access (a restricted tech must not
  * see other departments' names and primary-contact e-mail addresses); the calendar feed is scoped; the handlers enforce on save. Static. */
 $root = dirname(__DIR__);

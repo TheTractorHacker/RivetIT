@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-17: every password / sign-in-method change ends the other logins of the account: browser sessions, remember-me cookies, mobile (api_tokens with the
  * cached vault key) and portal API tokens, MCP grants. Part 1: real helpers against real tables (scratch DB). Part 2: every handler that changes a password,
  * MFA or passkey is checked to call the helpers (so a new path cannot silently skip them).

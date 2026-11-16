@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-9 + IT-DS-95: encrypting with the vault locked must fail, never use a zero key; OTP import is sealed. No DB.   php tests/dsF_vault_key_guard.php */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

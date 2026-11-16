@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R22 / R23 in RivetIT: self-service-only changes (password, 2FA off, sign-in e-mail, and now "require MFA" off) are refused in the
  * admin user editor for the signed-in administrator; the GET disable_2fa / delete_passkey handlers of Admin > Users refuse the own account.

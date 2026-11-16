@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-159: a requester who is the only named approver does not approve their own request while an administrator exists. Scratch DB only. */
 if (getenv('RIVETIT_TEST_DB') !== '1' || !preg_match('/scratch|test/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) exit(2);
 mysqli_report(MYSQLI_REPORT_OFF);

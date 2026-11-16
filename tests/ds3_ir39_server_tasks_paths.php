@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Review IR39: the Server page's root commands must name the root-owned tooling copy (they refuse to run from the web folder), and offer the
  * host step that installs it. Real ServerStatus::rootTasks(); the mysqli is never touched.

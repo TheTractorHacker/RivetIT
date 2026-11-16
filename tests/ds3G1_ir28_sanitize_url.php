@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IR28 / IR32: sanitize_url() refuses javascript:/data:/vbscript: in every form, keeps host:port URLs. No DB. */
 require __DIR__ . '/dsF_lib.php';
 dsF_load_function(dirname(__DIR__) . '/functions.php', 'sanitize_url');

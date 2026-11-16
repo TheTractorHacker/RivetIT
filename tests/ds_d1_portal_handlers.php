@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-26 / 124 / 125: the REAL client/post.php handler blocks (secauthz harness) on a scratch DB. */
 require __DIR__ . '/secauthz_bootstrap.php';
 sec_reset_fixture();

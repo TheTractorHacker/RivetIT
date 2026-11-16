@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R9: pages that loop over credentials must not consume the reveal cap or die half-way. In RivetIT the list pages call the
  * guard with count:false (check only, no audit row, no cap use) and a denial only blanks the value; counted calls are the per-credential

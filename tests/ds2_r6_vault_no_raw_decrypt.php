@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-20 (complete): no page under agent/ may put a credential username / password / OTP seed into HTML.
  * Pages render masked placeholders (includes/credential_reveal_markup.php); js/credential_reveal_inline.js fetches a value on demand

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Regression test for pre-launch findings IT-WEB-1 (HTML policy + modal script token), IT-WEB-2 (JSON content type, synced-name

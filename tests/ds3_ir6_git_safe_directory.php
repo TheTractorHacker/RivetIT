@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Review IR6: releaseGitCmd() ignores system/global git config, so the web user's safe.directory entry never applied and every update
  * check failed with "dubious ownership" on a checkout owned by another account. The command now names the checkout itself.

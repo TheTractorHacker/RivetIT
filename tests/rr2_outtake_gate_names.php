@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* RR2-6: the outtake gate resolves Closed/Resolved BY NAME (and the 'counts as closed' flag), so installs whose ids differ from 4/5 are gated. Scratch DB: ticket_statuses. */
 require __DIR__ . '/dsF_lib.php';
 require_once dirname(__DIR__) . '/includes/ticket_outtake_gate.php';

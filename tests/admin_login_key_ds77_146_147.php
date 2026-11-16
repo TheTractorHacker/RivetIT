@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-77: login key secret is always encrypted (prefix-looking input refused). IT-DS-146/147: login.php static ordering checks. SCRATCH DB. */
 $root = dirname(__DIR__);

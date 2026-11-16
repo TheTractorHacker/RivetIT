@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-35 (all integrations): a stored secret never follows a changed address. Unit cases for the shared rule + wiring checks per handler. No DB. */
 $root = dirname(__DIR__);
 require_once $root . '/includes/integration_retarget.php';

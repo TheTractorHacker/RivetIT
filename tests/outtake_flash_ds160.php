@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-160 (outtake): the "signing link emailed" flash escapes the contact email. Static, no DB. */
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/post/outtake.php');
 $f = 0; $ok = function (bool $c, string $m) use (&$f) { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };

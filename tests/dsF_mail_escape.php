@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-10 / IT-DS-54: mail values are escaped once, at the bound-parameter sink. No DB.  php tests/dsF_mail_escape.php */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

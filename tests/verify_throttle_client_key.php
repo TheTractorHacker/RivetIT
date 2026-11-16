@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-69: the verify throttle keys a per-visitor bucket on any deployment, not only behind one hard-coded proxy address. Pure + temp dir. */
 require __DIR__ . '/../vendor/autoload.php';
 use ITFlow\Training\Certificates\VerifyThrottle as V;

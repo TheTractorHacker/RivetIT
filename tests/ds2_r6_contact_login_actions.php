@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-93 / IT-DS-109 / IT-DS-17 (agent/post/contact.php): archive, restore, delete and anonymise touch a linked login only when it is a plain
  * portal login; archive, delete, anonymise and auth-method / password changes end the login's API tokens. Scratch DB for the helper; static checks for wiring.

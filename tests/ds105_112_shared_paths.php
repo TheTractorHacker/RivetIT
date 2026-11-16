@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-105 (alert ack/resolve through ONE shared function incl. RivetCore sync + vendor write-back) and IT-DS-112 (signed outtake PDF without a mandatory
  * signature, once-only). Scratch DB with the schema; run from a throwaway copy of the tree that has vendor/. External services are stubbed.

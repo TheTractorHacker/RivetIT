@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * In-app backup and the RMM PostgreSQL store (RivetCore BackupHook, edition prompt R3a/#92 step 3), on a SCRATCH database:

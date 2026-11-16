@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-36: includes/inc_set_timezone.php falls back to UTC (and logs) when settings.config_timezone is not a valid identifier.
  * Scratch DB only: DSC_SOCK (private mariadb socket) DSC_DB (must contain 'scratch') [DSC_USER=root]. */
 $db = getenv('DSC_DB') ?: ''; if (!str_contains($db, 'scratch')) { fwrite(STDERR, "Refusing: scratch database required\n"); exit(1); }

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IR19: link_* handlers check the linked record's department before the name lookup and the write (scratch DB for the helper; handler order checked in source). */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-INJ-8: portal Entra SSO binds on (tenant id, object id), not on the UPN string. */
 require __DIR__ . '/secauthz_bootstrap.php';
 require SECAUTHZ_ROOT . '/includes/portal_entra.php';

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-2 follow-up: credentials listed on asset/contact detail pages are limited to the page's department. Static check. */
 $root = dirname(__DIR__);
 $fails = 0;

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IR27: passkey enrolment for identity-provider accounts needs a fresh sign-in. Real helper; handler wiring checked in source. No DB. */
 $root = dirname(__DIR__);
 $fails = 0;

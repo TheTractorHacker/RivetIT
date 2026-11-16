@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /* IT-DS-179: OIDC client only talks to vetted public addresses (resolver stubbed, no network), discovery/JWKS cache, throttle wiring.
  * Run from a tree with vendor/. With RIVETIT_TEST_DB=1 and a scratch DB the cache cases run too. */

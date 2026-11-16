@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* RR4-4/5/6: per-message resolver budget, a stuck held message does not block the others (backoff, age cap), and a DKIM-key temperror is a
  * dns_error that a recheck resolves (x= judged against the received time). Needs a private scratch DB: DSC_SOCK DSC_DB (must contain 'scratch')
  * [DSC_USER=root]. Fake resolvers only, no network. */

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Training kiosk fleet links (DB 2.6.151, issue #43): token lifecycle, expiry, max uses, revocation / rotation, approval vs auto-enroll,

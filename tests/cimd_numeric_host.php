@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-169: metadata-document client ids with numeric / hex hosts (curl normalises these and skips the DNS pin) are refused. Pure. */
 require __DIR__ . '/../vendor/autoload.php';
 use ITFlow\Mcp\OAuth\ClientMetadata;

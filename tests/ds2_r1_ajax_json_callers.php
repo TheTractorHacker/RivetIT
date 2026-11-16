@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R1: agent/ajax.php answers application/json for every branch, so jQuery hands success callbacks an
  * already-parsed value. Any JSON.parse() of a jQuery callback argument must be guarded (typeof x === "string") or absent.

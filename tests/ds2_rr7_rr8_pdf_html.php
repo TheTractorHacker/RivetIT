@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-DS-twin-RR7 / RR8: rivetPdfSafeHtml keeps content after a stray </body>, </html> or </div>, and no <style>/<cssarray> text survives inside an attribute. php tests/ds2_rr7_rr8_pdf_html.php */
 require dirname(__DIR__) . '/includes/pdf_safe_html.php';
 $fails = 0;

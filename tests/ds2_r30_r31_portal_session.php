@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R30 / R31 (portal sessions):
  *  R30 portal sessions DO get the idle and absolute limits (every portal sign-in sets $_SESSION['logged'] and client/includes/check_login.php calls

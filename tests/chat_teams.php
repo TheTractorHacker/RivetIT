@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Microsoft Teams bot (issue #36) against the REAL src/Chat code, a scratch database and LOCAL mocks of the Bot Framework (tests/mock/chat_platforms.php).
