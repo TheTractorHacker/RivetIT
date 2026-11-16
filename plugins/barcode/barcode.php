@@ -30,29 +30,13 @@ DEALINGS IN THE SOFTWARE.
 $testGD = get_extension_funcs("gd");
 if (!$testGD){ echo "The GD extension is not installed, please install using 'apt install php-gd', restart Apache, and try again"; exit; }
 
-if (realpath(__FILE__) == realpath($_SERVER['SCRIPT_FILENAME'])) {
-	// This script is reachable without a session: never let a response be
-	// interpreted as active content (IT-DS-1).
-	$bc_src = null;
-	if (isset($_POST['s']) && isset($_POST['d'])) {
-		$bc_src = $_POST;
-	} elseif (isset($_GET['s']) && isset($_GET['d'])) {
-		$bc_src = $_GET;
-	}
-	if ($bc_src !== null) {
-		header('X-Content-Type-Options: nosniff');
-		header("Content-Security-Policy: default-src 'none'; style-src 'none'; sandbox");
-		header('Cache-Control: private, no-store');
-		if (!is_string($bc_src['s']) || !is_string($bc_src['d']) || strlen($bc_src['d']) > 2048
-			|| (isset($bc_src['f']) && !is_string($bc_src['f']))) {
-			http_response_code(400);
-			exit(0);
-		}
-		$generator = new barcode_generator();
-		$format = (isset($bc_src['f']) ? $bc_src['f'] : 'png');
-		$generator->output_image($format, $bc_src['s'], $bc_src['d'], $bc_src);
-		exit(0);
-	}
+// This file is a LIBRARY (includes/qr_data_uri.php and includes/portal_guard.php render QR codes in-process). It used to answer
+// unauthenticated GET/POST requests too; nothing requests it over HTTP any more (the MFA/portal QR is a data: URI, IT-DS-103), and a public
+// image generator is an unthrottled CPU/memory amplifier. Requested directly it now answers 404 and does nothing (review IR43).
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath(__FILE__) == realpath($_SERVER['SCRIPT_FILENAME'])) {
+	http_response_code(404);
+	header('Cache-Control: private, no-store');
+	exit(0);
 }
 
 class barcode_generator {
