@@ -280,6 +280,12 @@ read_app_config() {
     INSTALLATION_ID="${cfg_lines[4]:-}"
     SETTINGS_ENC_KEY="${cfg_lines[5]:-}"
 
+    # These values come from app code run as the web user (IT-DS-28): they are only ever used as values (client options, a defaults
+    # file), but refuse shapes that could not be a real host or schema name.
+    if [[ ! "${DB_HOST}" =~ ^[A-Za-z0-9._:/-]*$ || ! "${DB_NAME}" =~ ^[A-Za-z0-9_.$-]*$ ]]; then
+        die "config.php holds a database host or name with unexpected characters; refusing to use it."
+    fi
+
     if [[ -z "${DB_HOST}" || -z "${DB_USER}" || -z "${DB_NAME}" ]]; then
         die "config.php did not yield usable database settings (host='${DB_HOST}' user='${DB_USER}' database='${DB_NAME}'). Refusing to proceed with an incomplete target."
     fi

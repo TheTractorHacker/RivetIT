@@ -41,18 +41,45 @@ backup_postgres_dump() {
     fi
     [[ -n "${env_lines}" ]] || return 1   # data store is 'mariadb': nothing to dump here
     : > "${out}"; chmod 600 "${out}"
-    # register_tmpfile() appends to an array in THIS shell; a subshell's copy of that array is discarded when it exits, so the
-    # PGPASSFILE is shredded explicitly inside the subshell instead, before it exits either way.
+    # Everything in env_lines came from app code running as the web user: treat it as VALUES only. No path, no command and no
+    # variable name outside the allow-list below is ever accepted; the pgpass file is created here, by root, in a root-owned 0700
+    # directory, and only that exact file and directory are removed afterwards (IT-DS-28).
+    local -A pgv=()
+    local line k v
+    while IFS= read -r line; do
+        [[ -z "${line}" ]] && continue
+        [[ "${line}" =~ ^export\ (RIVETCORE_PG_(DATABASE|USER|HOST|PORT|SSLMODE|SCHEMA|PASSWORD_B64))=\'([^\'\\]*)\'$ ]] \
+            || die "pg_dump_env.php produced an unexpected line; refusing to use it."
+        k="${BASH_REMATCH[1]}"; v="${BASH_REMATCH[3]}"
+        case "${k}" in
+            RIVETCORE_PG_PORT) [[ "${v}" =~ ^[0-9]{1,5}$ ]] || die "pg_dump_env.php: invalid port." ;;
+            RIVETCORE_PG_HOST) [[ "${v}" =~ ^[A-Za-z0-9._/:-]{1,255}$ ]] || die "pg_dump_env.php: invalid host." ;;
+            RIVETCORE_PG_PASSWORD_B64)
+                [[ "${v}" =~ ^[A-Za-z0-9+/=]{1,1024}$ ]] || die "pg_dump_env.php: invalid password encoding."
+                v="$(printf '%s' "${v}" | base64 -d 2>/dev/null)" || die "pg_dump_env.php: invalid password encoding."
+                [[ ${#v} -ge 1 && ${#v} -le 512 && "${v}" != *[[:cntrl:]]* ]] || die "pg_dump_env.php: invalid password (empty, too long or control characters)."
+                k="RIVETCORE_PG_PASSWORD" ;;
+            *) [[ "${v}" =~ ^[A-Za-z0-9_.$@+-]{0,128}$ ]] || die "pg_dump_env.php: invalid value for ${k}." ;;
+        esac
+        pgv["${k}"]="${v}"
+    done <<< "${env_lines}"
+    local pgdir=""
+    if [[ -n "${pgv[RIVETCORE_PG_PASSWORD]:-}" ]]; then
+        pgdir="$(mktemp -d)"; chmod 700 "${pgdir}"
+        pgpassfile="${pgdir}/pgpass"
+        ( umask 077; : > "${pgpassfile}" ); chmod 600 "${pgpassfile}"
+        local e_host e_db e_user e_pw
+        esc_pgpass() { local x="$1"; x="${x//\\/\\\\}"; x="${x//:/\\:}"; printf '%s' "${x}"; }
+        e_host="$(esc_pgpass "${pgv[RIVETCORE_PG_HOST]:-}")"; e_db="$(esc_pgpass "${pgv[RIVETCORE_PG_DATABASE]:-}")"
+        e_user="$(esc_pgpass "${pgv[RIVETCORE_PG_USER]:-}")"; e_pw="$(esc_pgpass "${pgv[RIVETCORE_PG_PASSWORD]}")"
+        printf '%s:%s:%s:%s:%s\n' "${e_host}" "${pgv[RIVETCORE_PG_PORT]:-5432}" "${e_db}" "${e_user}" "${e_pw}" > "${pgpassfile}"
+    fi
     (
-        # Never eval text produced by app code: accept only export NAME='value' for the names pg_dump_env.php emits (IT-DS-28).
-        while IFS= read -r line; do
-            [[ -z "${line}" ]] && continue
-            [[ "${line}" =~ ^export\ (RIVETCORE_PG_[A-Z]+|PGPASSFILE)=\'([^\'\\]*)\'$ ]] || die "pg_dump_env.php produced an unexpected line; refusing to use it."
-            export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
-        done <<< "${env_lines}"
-        # Peer auth (same-server, no stored password): pg_dump_env.php exports no PGPASSFILE at all in that mode, so there is
-        # nothing here to shred.
-        trap '[[ -n "${PGPASSFILE:-}" ]] && { shred -u "${PGPASSFILE}" 2>/dev/null || rm -f "${PGPASSFILE}"; }' EXIT
+        for k in RIVETCORE_PG_DATABASE RIVETCORE_PG_USER RIVETCORE_PG_HOST RIVETCORE_PG_PORT RIVETCORE_PG_SSLMODE RIVETCORE_PG_SCHEMA; do
+            [[ -n "${pgv[${k}]+x}" ]] && export "${k}=${pgv[${k}]}"
+        done
+        [[ -n "${pgpassfile}" ]] && export PGPASSFILE="${pgpassfile}"
+        trap '[[ -n "${pgpassfile}" ]] && { shred -u "${pgpassfile}" 2>/dev/null || rm -f "${pgpassfile}"; rmdir "${pgdir}" 2>/dev/null || true; }' EXIT
         info "Dumping the RMM PostgreSQL store (${RIVETCORE_PG_DATABASE})..."
         "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh" > "${out}"
     )

@@ -25,6 +25,6 @@ parse(){ bash -c 'env_lines="$1"; while IFS= read -r line; do [[ -z "$line" ]] &
 [[ "$(parse "export X='\$(id)'")" == REJECT ]] && ok "unknown variable rejected" || bad "unknown var"
 grep -q 'eval "${env_lines}"' "$ROOT/deploy/lib/backup_extras.sh" && bad "eval still present" || ok "backup_extras.sh has no eval of app output"
 # the parse regex in the real file matches the one tested here
-grep -q "RIVETCORE_PG_\[A-Z\]+|PGPASSFILE" "$ROOT/deploy/lib/backup_extras.sh" && ok "regex present in backup_extras.sh" || bad "regex missing"
+grep -q "RIVETCORE_PG_(DATABASE" "$ROOT/deploy/lib/backup_extras.sh" && ! grep -q "|PGPASSFILE)" "$ROOT/deploy/lib/backup_extras.sh" && ok "allow-list regex present, PGPASSFILE not accepted" || bad "regex missing"
 grep -q "/usr/local/lib/rivetit/deploy" "$ROOT/deploy/templates/itflow-backup.service" && ok "backup unit runs the root-owned copy" || bad "unit path"
 exit $fail
