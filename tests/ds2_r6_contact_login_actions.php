@@ -18,9 +18,9 @@ foreach (explode("\n", $src) as $i => $line) {
         $ok(str_contains($before, 'contactPlainPortalLogin('), 'line ' . ($i + 1) . ' is guarded by contactPlainPortalLogin');
     }
 }
-$ok(substr_count($src, 'userRevokeBearerCredentials(') === 5, 'bulk archive, bulk delete, anonymise, archive, delete: 5 revoke calls on the destructive paths');
+$ok(substr_count($src, 'userRevokeBearerCredentials(') === 6, 'bulk archive, bulk delete, anonymise, archive, delete and the agent-set password: 6 revoke calls');
 $ok(str_contains($src, "user_auth_method FROM users WHERE user_id = \$contact_user_id") && str_contains($src, 'a changed sign-in method ends employee API tokens'), 'auth-method change revokes tokens');
-$ok(str_contains($src, 'portalApiRevokeTokens($mysqli, (int) $contact_user_id);   // IT-DS-109'), 'password change revokes tokens');
+$ok(str_contains($src, 'userRevokeBearerCredentials($mysqli, (int) $contact_user_id);   // IT-DS-109'), 'password change revokes tokens');
 
 $dbName = (string) getenv('RIVETIT_TEST_DB_NAME');
 if (getenv('RIVETIT_TEST_DB') === '1' && str_contains($dbName, 'scratch')) {

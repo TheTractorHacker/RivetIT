@@ -46,5 +46,6 @@ mysqli_query($mysqli, "DELETE FROM user_passkeys WHERE passkey_id = $passkey_id 
 
 $pk_name = sanitizeInput($pk['passkey_name']);
 logAction("Passkey", "Delete", "Passkey deleted: $pk_name");
+userRevokeOtherLogins($mysqli, (int) $uid, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'passkey_removed');   // IT-DS-17: other sessions, API tokens and MCP grants end
 
 echo json_encode(['ok' => true]);
