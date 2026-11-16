@@ -136,7 +136,7 @@ if (isset($_GET['calendar_id'])) {
                 <p class="text-muted mb-3" style="font-size:.8rem;">Settings &rarr; Add calendar &rarr; From URL &rarr; paste above</p>
 
                 <!-- IT-DS-88: the link is a password for your schedule; regenerating it stops every calendar app that still uses the old one -->
-                <form action="post.php" method="post" onsubmit="return confirm('Regenerate your calendar link? Every calendar app subscribed with the current link stops updating until you paste the new one.');">
+                <form action="post.php" method="post" data-confirm-submit="Regenerate your calendar link? Every calendar app subscribed with the current link stops updating until you paste the new one.">
                     <input type="hidden" name="csrf_token" value="<?= nullable_htmlentities($_SESSION['csrf_token']) ?>">
                     <button type="submit" name="regenerate_calendar_link" class="btn btn-sm btn-outline-danger btn-block"><i class="fas fa-redo me-1"></i>Regenerate calendar link</button>
                 </form>

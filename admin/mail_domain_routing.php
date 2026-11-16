@@ -56,7 +56,7 @@ $routing_clients = mysqli_query($mysqli, "SELECT client_id, client_name FROM cli
                         <td><?= nullable_htmlentities($rr['routing_created_at']) ?></td>
                         <td><?= nullable_htmlentities($rr['user_name'] ?? '') ?></td>
                         <td class="text-end">
-                            <form action="post.php" method="post" class="d-inline" onsubmit="return confirm('Stop filing mail from this domain into this department?');">
+                            <form action="post.php" method="post" class="d-inline" data-confirm-submit="Stop filing mail from this domain into this department?">
                                 <input type="hidden" name="csrf_token" value="<?= nullable_htmlentities($_SESSION['csrf_token']) ?>">
                                 <input type="hidden" name="routing_id" value="<?= intval($rr['routing_id']) ?>">
                                 <button type="submit" name="remove_mail_domain_routing" class="btn btn-sm btn-outline-danger"><i class="fas fa-trash me-1"></i>Remove</button>

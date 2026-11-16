@@ -342,7 +342,7 @@ $dry = $act('entra_disable_account')->execute($mysqli, $gw, $cfg, ['contact_id' 
 $ok(str_contains($dry, 'pat@x.test') && $gw->count('entra_disable') === 0, 'entra dry run names the person from their record and sends nothing');
 $act('entra_disable_account')->execute($mysqli, $gw, $cfg, ['contact_id' => '3300', 'contact_email' => 'evil@x.test', 'employee_email' => 'evil@x.test'], $rule, false);
 $call = array_values(array_filter($gw->calls, fn($c) => $c[0] === 'entra_disable'))[0] ?? null;
-$ok($call !== null && $call[1] === 'pat@x.test' && $call[2] === true && $call[3] === 'Payroll', 'entra disable: the account is the person\'s own record email (never event data), with their department for the IT-9 check');
+$ok($call !== null && $call[1] === 'pat@x.test' && $call[2] === true && $call[3] === 'Finance Dept', 'entra disable: the account is the person\'s own record email (never event data), with their RivetIT department (client name, IT-DS-14) for the IT-9 check');
 $cfgG = $act('entra_add_to_groups')->validate($mysqli, ['groups' => "11111111-1111-1111-1111-111111111111\n22222222-2222-2222-2222-222222222222"], 'employee.hired');
 $gw->reset(); $act('entra_add_to_groups')->execute($mysqli, $gw, $cfgG, ['entity_type' => 'contact', 'entity_id' => '3300'], $rule, false);
 $call = array_values(array_filter($gw->calls, fn($c) => $c[0] === 'entra_groups'))[0] ?? null;

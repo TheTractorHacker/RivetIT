@@ -4517,73 +4517,6 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.4.9'");
     }
 
-    if ($rivetit_db_version() == '2.6.236') {
-        // DB 2.6.237: round-two deep-scan fixes. Additive and idempotent; every statement can run twice.
-        //  IT-DS-88  user_calendar_tokens: a random per-user secret for the calendar feed URL (the old token was HMAC(user_id, installation_id),
-        //            and installation_id is not secret). Rows are created on first use; the old tokens match nothing and stop working.
-        //  IT-DS-150 totp_replay_steps: the last accepted TOTP step per secret (replaces the temp-dir file store).
-        //  IT-DS-27  mail_domain_routing: the department + domain pairs an administrator allows the email parser to auto-file by (replaces the
-        //            JSON platform setting mail_domain_routing_allow, whose rows are copied over).
-        //  IT-DS-33  UNIQUE(odoo_integration_id, odoo_employee_id) on contact_odoo_links, after removing duplicates (oldest row kept, each removal logged).
-        //  IT-DS-136 platform setting comet_verify_tls: an install that already has Comet configured keeps today's behaviour (off) until an
-        //            administrator turns it on; a new install, or one without Comet, verifies the server certificate.
-        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `user_calendar_tokens` (
-          `user_id` int(11) NOT NULL,
-          `token` char(64) NOT NULL,
-          `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-          PRIMARY KEY (`user_id`),
-          UNIQUE KEY `token` (`token`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
-
-        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `totp_replay_steps` (
-          `secret_hash` char(64) NOT NULL,
-          `last_step` bigint(20) NOT NULL DEFAULT 0,
-          `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-          PRIMARY KEY (`secret_hash`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
-
-        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
-          `routing_id` int(11) NOT NULL AUTO_INCREMENT,
-          `routing_client_id` int(11) NOT NULL,
-          `routing_domain` varchar(190) NOT NULL,
-          `routing_created_by` int(11) NOT NULL DEFAULT 0,
-          `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
-          PRIMARY KEY (`routing_id`),
-          UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
-        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
-        // Copy the old JSON allow list across (INSERT IGNORE: a second run adds nothing).
-        $__ps = @mysqli_query($mysqli, "SELECT setting_value FROM platform_settings WHERE setting_key = 'mail_domain_routing_allow' LIMIT 1");
-        $__ps_row = $__ps ? mysqli_fetch_row($__ps) : null;
-        $__ps_list = ($__ps_row && $__ps_row[0] !== null && $__ps_row[0] !== '') ? json_decode((string) $__ps_row[0], true) : [];
-        foreach (is_array($__ps_list) ? $__ps_list : [] as $__e) {
-            $__cid = is_array($__e) ? intval($__e['client_id'] ?? 0) : 0;
-            $__dom = is_array($__e) ? strtolower(trim((string) ($__e['domain'] ?? ''))) : '';
-            if ($__cid > 0 && $__dom !== '' && strlen($__dom) <= 190) {
-                $__dom = mysqli_real_escape_string($mysqli, $__dom);
-                mysqli_query($mysqli, "INSERT IGNORE INTO `mail_domain_routing` (`routing_client_id`, `routing_domain`) VALUES ($__cid, '$__dom')");
-            }
-        }
-
-        // IT-DS-33: remove duplicate (integration, employee) links, keeping the oldest (lowest id), and log each removal.
-        $__dup = mysqli_query($mysqli, "SELECT l.id, l.contact_id, l.odoo_integration_id, l.odoo_employee_id, k.keep_id
-            FROM contact_odoo_links l
-            JOIN (SELECT odoo_integration_id, odoo_employee_id, MIN(id) AS keep_id FROM contact_odoo_links GROUP BY odoo_integration_id, odoo_employee_id HAVING COUNT(*) > 1) k
-              ON k.odoo_integration_id = l.odoo_integration_id AND k.odoo_employee_id = l.odoo_employee_id AND l.id <> k.keep_id");
-        while ($__dup && ($__d = mysqli_fetch_assoc($__dup))) {
-            $__msg = mysqli_real_escape_string($mysqli, "DB 2.6.237 removed duplicate Odoo link id " . intval($__d['id']) . " (contact " . intval($__d['contact_id']) . ", integration " . intval($__d['odoo_integration_id']) . ", employee " . intval($__d['odoo_employee_id']) . "); kept link id " . intval($__d['keep_id']));
-            mysqli_query($mysqli, "INSERT INTO `app_logs` (`app_log_category`, `app_log_type`, `app_log_details`) VALUES ('Odoo', 'warning', '$__msg')");
-            mysqli_query($mysqli, "DELETE FROM `contact_odoo_links` WHERE `id` = " . intval($__d['id']));
-        }
-        mysqli_query($mysqli, "ALTER TABLE `contact_odoo_links` ADD UNIQUE KEY IF NOT EXISTS `integration_employee` (`odoo_integration_id`,`odoo_employee_id`)");
-
-        // IT-DS-136: existing Comet installs keep verification off (and are warned); INSERT IGNORE never overrides an administrator's choice.
-        $__cm = mysqli_query($mysqli, "SELECT 1 FROM settings WHERE company_id = 1 AND (config_comet_enabled = 1 OR config_comet_admin_user <> '') LIMIT 1");
-        if ($__cm && mysqli_num_rows($__cm) > 0) {
-            mysqli_query($mysqli, "INSERT IGNORE INTO `platform_settings` (`setting_key`, `setting_value`) VALUES ('comet_verify_tls', '0')");
-        }
-        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.237'");
-    }
-
 } else {
     // Up-to-date
 }
@@ -13129,4 +13062,71 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             ))->run();
             mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.236'");
         }
+    }
+
+    if ($rivetit_db_version() == '2.6.236') {
+        // DB 2.6.237: round-two deep-scan fixes. Additive and idempotent; every statement can run twice.
+        //  IT-DS-88  user_calendar_tokens: a random per-user secret for the calendar feed URL (the old token was HMAC(user_id, installation_id),
+        //            and installation_id is not secret). Rows are created on first use; the old tokens match nothing and stop working.
+        //  IT-DS-150 totp_replay_steps: the last accepted TOTP step per secret (replaces the temp-dir file store).
+        //  IT-DS-27  mail_domain_routing: the department + domain pairs an administrator allows the email parser to auto-file by (replaces the
+        //            JSON platform setting mail_domain_routing_allow, whose rows are copied over).
+        //  IT-DS-33  UNIQUE(odoo_integration_id, odoo_employee_id) on contact_odoo_links, after removing duplicates (oldest row kept, each removal logged).
+        //  IT-DS-136 platform setting comet_verify_tls: an install that already has Comet configured keeps today's behaviour (off) until an
+        //            administrator turns it on; a new install, or one without Comet, verifies the server certificate.
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `user_calendar_tokens` (
+          `user_id` int(11) NOT NULL,
+          `token` char(64) NOT NULL,
+          `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`user_id`),
+          UNIQUE KEY `token` (`token`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `totp_replay_steps` (
+          `secret_hash` char(64) NOT NULL,
+          `last_step` bigint(20) NOT NULL DEFAULT 0,
+          `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+          PRIMARY KEY (`secret_hash`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
+          `routing_id` int(11) NOT NULL AUTO_INCREMENT,
+          `routing_client_id` int(11) NOT NULL,
+          `routing_domain` varchar(190) NOT NULL,
+          `routing_created_by` int(11) NOT NULL DEFAULT 0,
+          `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`routing_id`),
+          UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        // Copy the old JSON allow list across (INSERT IGNORE: a second run adds nothing).
+        $__ps = @mysqli_query($mysqli, "SELECT setting_value FROM platform_settings WHERE setting_key = 'mail_domain_routing_allow' LIMIT 1");
+        $__ps_row = $__ps ? mysqli_fetch_row($__ps) : null;
+        $__ps_list = ($__ps_row && $__ps_row[0] !== null && $__ps_row[0] !== '') ? json_decode((string) $__ps_row[0], true) : [];
+        foreach (is_array($__ps_list) ? $__ps_list : [] as $__e) {
+            $__cid = is_array($__e) ? intval($__e['client_id'] ?? 0) : 0;
+            $__dom = is_array($__e) ? strtolower(trim((string) ($__e['domain'] ?? ''))) : '';
+            if ($__cid > 0 && $__dom !== '' && strlen($__dom) <= 190) {
+                $__dom = mysqli_real_escape_string($mysqli, $__dom);
+                mysqli_query($mysqli, "INSERT IGNORE INTO `mail_domain_routing` (`routing_client_id`, `routing_domain`) VALUES ($__cid, '$__dom')");
+            }
+        }
+
+        // IT-DS-33: remove duplicate (integration, employee) links, keeping the oldest (lowest id), and log each removal.
+        $__dup = mysqli_query($mysqli, "SELECT l.id, l.contact_id, l.odoo_integration_id, l.odoo_employee_id, k.keep_id
+            FROM contact_odoo_links l
+            JOIN (SELECT odoo_integration_id, odoo_employee_id, MIN(id) AS keep_id FROM contact_odoo_links GROUP BY odoo_integration_id, odoo_employee_id HAVING COUNT(*) > 1) k
+              ON k.odoo_integration_id = l.odoo_integration_id AND k.odoo_employee_id = l.odoo_employee_id AND l.id <> k.keep_id");
+        while ($__dup && ($__d = mysqli_fetch_assoc($__dup))) {
+            $__msg = mysqli_real_escape_string($mysqli, "DB 2.6.237 removed duplicate Odoo link id " . intval($__d['id']) . " (contact " . intval($__d['contact_id']) . ", integration " . intval($__d['odoo_integration_id']) . ", employee " . intval($__d['odoo_employee_id']) . "); kept link id " . intval($__d['keep_id']));
+            mysqli_query($mysqli, "INSERT INTO `app_logs` (`app_log_category`, `app_log_type`, `app_log_details`) VALUES ('Odoo', 'warning', '$__msg')");
+            mysqli_query($mysqli, "DELETE FROM `contact_odoo_links` WHERE `id` = " . intval($__d['id']));
+        }
+        mysqli_query($mysqli, "ALTER TABLE `contact_odoo_links` ADD UNIQUE KEY IF NOT EXISTS `integration_employee` (`odoo_integration_id`,`odoo_employee_id`)");
+
+        // IT-DS-136: existing Comet installs keep verification off (and are warned); INSERT IGNORE never overrides an administrator's choice.
+        $__cm = mysqli_query($mysqli, "SELECT 1 FROM settings WHERE company_id = 1 AND (config_comet_enabled = 1 OR config_comet_admin_user <> '') LIMIT 1");
+        if ($__cm && mysqli_num_rows($__cm) > 0) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO `platform_settings` (`setting_key`, `setting_value`) VALUES ('comet_verify_tls', '0')");
+        }
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.237'");
     }
