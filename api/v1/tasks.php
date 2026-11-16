@@ -77,7 +77,7 @@ function api_task_context(mysqli $mysqli, int $task_id): array
 {
     $ctx = projectTaskContext($mysqli, $task_id);
     if (!$ctx) api_error(404, 'Task not found');
-    if ($ctx['client_id'] !== 0 && !api_client_scope_ok($ctx['client_id'])) api_error(403, 'Access denied');
+    if (!api_client_scope_or_internal_ok($ctx['client_id'])) api_error(403, 'Access denied');
 
     return $ctx;
 }
@@ -328,7 +328,7 @@ if ($method === 'POST' && $id === null && $sub === null) {
     $project = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_id, project_client_id FROM projects WHERE project_id = $project_id LIMIT 1"));
     if (!$project) api_error(404, 'Project not found');
     $owner = intval($project['project_client_id']);
-    if ($owner !== 0 && !api_client_scope_ok($owner)) api_error(403, 'Access denied');
+    if (!api_client_scope_or_internal_ok($owner)) api_error(403, 'Access denied');
 
     // A subtask must be valid BEFORE anything is created (same project, a project task, not itself a subtask)
     if (!empty($body['parent_id']) && projectTaskPhase2Ready($mysqli)) {
