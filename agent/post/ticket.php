@@ -2796,7 +2796,8 @@ if (isset($_POST['change_client_ticket'])) {
 
     // Update ticket client & contact (IT-DS-twin-R14: the previous contact's emailed guest link stops working)
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id WHERE ticket_id = $ticket_id LIMIT 1");
+    // IR35 / IT-DS-117: the ticket keeps its contract only when that contract belongs to the new department (or to none); otherwise it is detached
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL) WHERE ticket_id = $ticket_id LIMIT 1");
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);
     }
