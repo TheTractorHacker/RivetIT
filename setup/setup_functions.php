@@ -693,6 +693,20 @@ if (!function_exists('applyManifestSettingsEncKey')) {
         if ($decryptedTmp !== null) { @unlink($decryptedTmp); }
 
         $key = is_array($data) ? (string) ($data['settings_enc_key'] ?? '') : '';
+        // A plaintext manifest never carries a key since 26.10.30, so a key in one is forged: ignore it and use only the key the
+        // operator supplies, checked against the fingerprint. (IT-DS-64)
+        if ($manifestFile === $plain) {
+            $key = '';
+        }
+        // Even with an encrypted manifest, a key the operator typed wins, but only when it matches the manifest's fingerprint.
+        if ($key !== '' && $suppliedKey !== null && trim($suppliedKey) !== '') {
+            $fp = is_array($data) ? (string) ($data['settings_enc_key_fingerprint'] ?? '') : '';
+            $sk = trim($suppliedKey);
+            if (!preg_match('/^[0-9a-fA-F]{32,128}\z/', $sk) || ($fp !== '' && !hash_equals($fp, substr(hash('sha256', 'rivetit-settings-key-fingerprint|v1|' . $sk), 0, 16)))) {
+                return ['status' => 'key_mismatch', 'message' => 'The settings-encryption key you entered does not match this backup. config_settings_enc_key was left as-is.'];
+            }
+            $key = $sk;
+        }
         if ($key === '') {
             // A manifest written since 26.10.30 carries only a fingerprint when it is not encrypted; the operator supplies the key
             // (kept from the original config.php or from the separate key file next to a deploy/backup.sh archive).

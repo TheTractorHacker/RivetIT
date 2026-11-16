@@ -387,6 +387,17 @@ read_manifest_dir() {
     MANIFEST_BACKUP_TIMESTAMP="${m_lines[3]:-}"
     MANIFEST_SETTINGS_ENC_KEY_FINGERPRINT="${m_lines[4]:-}"
 
+    # A plaintext manifest never carries a key since 26.10.30, so one in it is forged: ignore it (the operator's --settings-key-file,
+    # checked against the fingerprint, is the only source). With an encrypted manifest the operator's key file still wins, but only
+    # when it matches the fingerprint (load_settings_key_file dies otherwise). IT-DS-64.
+    if [[ "${manifest_file}" == "${plain}" && -n "${MANIFEST_SETTINGS_ENC_KEY}" ]]; then
+        warn "${manifest_file##*/} is plaintext but carries a settings_enc_key; ignoring it (forged or legacy). Supply --settings-key-file."
+        MANIFEST_SETTINGS_ENC_KEY=""
+    elif [[ -n "${MANIFEST_SETTINGS_ENC_KEY}" && -n "${SETTINGS_KEY_FILE:-}" ]]; then
+        load_settings_key_file "${SETTINGS_KEY_FILE}" "${MANIFEST_SETTINGS_ENC_KEY_FINGERPRINT}"
+        return 0
+    fi
+
     # The key is later written into config.php (PHP code): refuse anything that is not plain hex. IT-WEB-4.
     if [[ -n "${MANIFEST_SETTINGS_ENC_KEY}" && ! "${MANIFEST_SETTINGS_ENC_KEY}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then
         warn "${manifest_file##*/} has a settings_enc_key that is not a hex string (tampered or corrupt manifest); ignoring it. config_settings_enc_key will be left as-is."
