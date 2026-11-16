@@ -10,8 +10,7 @@ namespace ITFlow\Training\Certificates;
  *
  *   global  GLOBAL_PER_MIN checks a minute, every visitor together
  *   client  CLIENT_PER_MIN checks a minute per visitor, counted only when the request came
- *           through the trusted proxy (REMOTE_ADDR in TRUSTED_PROXIES) and CF-Connecting-IP is a
- *           valid IP. An IPv6 visitor is keyed on its /64 (one subscriber's allocation), so a new
+ *           for the client address clientIp() works out (REMOTE_ADDR for a direct client; behind a proxy, CF-Connecting-IP or the proxy's own X-Forwarded-For entry). An IPv6 visitor is keyed on its /64 (one subscriber's allocation), so a new
  *           address per request does not give a new bucket. A spoofed header without the proxy
  *           address is ignored.
  *
@@ -119,19 +118,37 @@ final class VerifyThrottle
         return $n;
     }
 
-    /** The client address used for the per-visitor bucket, or null (global bucket only). */
+    /**
+     * The client address used for the per-visitor bucket (IT-DS-69: no longer tied to one host's proxy address).
+     *  - REMOTE_ADDR is a public address: a direct client, so the visitor IS REMOTE_ADDR (no header is read, nothing to spoof).
+     *  - REMOTE_ADDR is a listed proxy or a private/loopback address (a reverse proxy in front of the app): the visitor is the valid
+     *    CF-Connecting-IP when present, else the LAST X-Forwarded-For entry (the one the proxy itself appended, which a client cannot forge).
+     * A bad or missing value gives null (global bucket only).
+     */
     public static function clientIp(array $server): ?string
     {
         $remote = (string) ($server['REMOTE_ADDR'] ?? '');
-        if (!in_array($remote, self::TRUSTED_PROXIES, true)) {
+        if (filter_var($remote, FILTER_VALIDATE_IP) === false) {
             return null;
+        }
+        $proxy = in_array($remote, self::TRUSTED_PROXIES, true)
+            || filter_var($remote, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false;
+        if (!$proxy) {
+            return $remote;
         }
         $cf = $server['HTTP_CF_CONNECTING_IP'] ?? null;
-        if (!is_string($cf)) {
-            return null;
+        if (is_string($cf) && filter_var(trim($cf), FILTER_VALIDATE_IP) !== false) {
+            return trim($cf);
         }
-        $cf = trim($cf);
-        return filter_var($cf, FILTER_VALIDATE_IP) !== false ? $cf : null;
+        $xff = $server['HTTP_X_FORWARDED_FOR'] ?? null;
+        if (is_string($xff) && $xff !== '') {
+            $parts = array_map('trim', explode(',', $xff));
+            $last = end($parts);
+            if (is_string($last) && filter_var($last, FILTER_VALIDATE_IP) !== false) {
+                return $last;
+            }
+        }
+        return null;
     }
 
     /**
