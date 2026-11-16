@@ -292,7 +292,9 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
     } elseif ($raw_type === 'note' || $raw_type === 'internal') {
         $type = 'Internal';
     } else {
-        $type = 'reply';
+        // The web agent reply stores 'Public' (agent/post/ticket.php); the customer portal, the employee feed and the guest view list only
+        // 'Public' and 'Client' rows, so the literal 'reply' this endpoint used to store was never shown to the customer (IT-DS-25).
+        $type = 'Public';
     }
 
     // Load ticket (validates it exists; also get contact fallback and current status).
@@ -325,7 +327,13 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
             $reply_by = $contact_id;
         } elseif ($t_contact_id) {
             $reply_by = $t_contact_id;
+        } else {
+            // IT-DS-116: never fall back to the API user's id here: ticket_reply_by of a 'Client' reply is read as a contact id, so a
+            // users.user_id would be shown as whichever unrelated contact has that number.
+            $reply_by = 0;
         }
+        // The reply is shown as the customer's own, so the real actor is recorded in the audit log (IT-DS-116).
+        logAction('Ticket', 'Reply', ($session_name ?? 'API') . " (user #$uid) posted a reply on ticket $t_prefix$t_number as customer contact #$reply_by through the API", $t_client_id, $id);
     }
 
     // Prepared statement: $reply is user-supplied free text. Bind the raw
@@ -387,7 +395,7 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
              ORDER BY FIELD(ticket_status_name,'In Progress','Open') LIMIT 1"));
         $new_status_id = $progress_row ? intval($progress_row['ticket_status_id']) : 2;
         mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $id");
-    } elseif ($type === 'reply') {
+    } elseif ($type === 'Public') {
         // Agent reply: move to Waiting on Customer so the client knows action is needed.
         $woc_row = mysqli_fetch_assoc(mysqli_query($mysqli,
             "SELECT ticket_status_id FROM ticket_statuses
@@ -417,7 +425,8 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         }
     }
 
-    publishTicketEvent($id, 'reply', ['reply_id' => $reply_id, 'reply_type' => $type, 'by' => $session_name ?? 'API', 'by_type' => $type === 'Client' ? 'contact' : 'agent']);
+    $type_out = $type === 'Public' ? 'reply' : $type;   // the value API clients have always been given for an agent reply
+    publishTicketEvent($id, 'reply', ['reply_id' => $reply_id, 'reply_type' => $type_out, 'by' => $session_name ?? 'API', 'by_type' => $type === 'Client' ? 'contact' : 'agent']);
 
     if ($new_status_id) {
         $new_status_info = getTicketStatusInfo($mysqli, $new_status_id);
@@ -428,7 +437,8 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
     // queueWebhookEvent() gates on webhook_enabled internally.
     queueWebhookEvent('ticket.replied', getWebhookTicketPayload($id));
 
-    $response = ['id' => $reply_id, 'type' => $type];
+    // 'type' keeps the value the mobile app has always received for an agent reply ('reply'); 'reply_type' is what is stored.
+    $response = ['id' => $reply_id, 'type' => $type_out, 'reply_type' => $type];
     if ($new_status_id) {
         $si = getTicketStatusInfo($mysqli, $new_status_id);
         $response['ticket_status'] = ['id' => $si['id'], 'name' => $si['name']];
@@ -550,6 +560,8 @@ if ($method === 'POST' && $id !== null && $sub === 'chat') {
         $sender_type = 'contact';
         $sender_id   = $contact_id;
         $sender_name = $contact_row['contact_name'];
+        // IT-DS-116: shown as the customer's own message, so the real actor is recorded.
+        logAction('Ticket', 'Chat', ($session_name ?? 'API') . " (user #$uid) posted a chat message on ticket #$id as customer contact #$contact_id through the API", 0, $id);
     } elseif ($legacy_api_key_auth) {
         // Authenticated with the shared legacy API key (e.g. ITPanel Pro
         // with no Contact ID configured), not a real technician sitting
