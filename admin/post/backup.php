@@ -752,6 +752,13 @@ if (isset($_POST['save_backup_settings'])) {
     redirect();
 }
 
+// IT-DS-35: where the S3 secret key would be sent: the custom endpoint, else the regional AWS host.
+function backupS3Retargeted(string $oldEndpoint, string $oldRegion, string $newEndpoint, string $newRegion): bool {
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $dest = static fn (string $e, string $r): string => trim($e) !== '' ? $e : 's3.' . strtolower(trim($r) ?: 'us-east-1') . '.amazonaws.com';
+    return integrationRetargeted($dest($oldEndpoint, $oldRegion), $dest($newEndpoint, $newRegion));
+}
+
 // ── Save Remote Storage (S3) settings ──────────────────────────────────────────
 if (isset($_POST['save_backup_s3_settings'])) {
     validateCSRFToken($_POST['csrf_token']);
@@ -768,14 +775,20 @@ if (isset($_POST['save_backup_s3_settings'])) {
 
     // Blank = keep whatever's already saved (same "don't overwrite a secret
     // with nothing" convention as Comet's admin password).
+    $s3_secret_dropped = false;
     if (trim($_POST['config_backup_s3_secret_key'] ?? '') !== '') {
         $s3_secret = mysqli_real_escape_string($mysqli, encryptSetting(trim($_POST['config_backup_s3_secret_key'])));
         $set .= ", config_backup_s3_secret_key = '$s3_secret'";
+    } elseif ($config_backup_s3_secret_key !== '' && backupS3Retargeted((string) $config_backup_s3_endpoint, (string) $config_backup_s3_region, sanitizeInput($_POST['config_backup_s3_endpoint'] ?? ''), sanitizeInput($_POST['config_backup_s3_region'] ?? '') ?: 'us-east-1')) {
+        // IT-DS-35: the stored secret key belongs to the storage service it was entered for. A different endpoint (or region, for AWS) never receives it:
+        // it is removed, offsite copies are switched off, and the key is typed again.
+        $set .= ", config_backup_s3_secret_key = NULL, config_backup_s3_enabled = 0";
+        $s3_secret_dropped = true;
     }
 
     mysqli_query($mysqli, "UPDATE settings SET $set WHERE company_id = 1");
-    logAction('Settings', 'Edit', "$session_name updated backup remote storage (S3) settings");
-    flash_alert('Remote storage settings saved');
+    logAction('Settings', 'Edit', "$session_name updated backup remote storage (S3) settings" . ($s3_secret_dropped ? ' (storage address changed: stored secret key removed, offsite copies switched off)' : ''));
+    flash_alert($s3_secret_dropped ? 'Remote storage settings saved. The storage address changed, so the stored secret key was removed and offsite copies switched off: enter the secret key again.' : 'Remote storage settings saved', $s3_secret_dropped ? 'warning' : 'success');
     redirect();
 }
 
@@ -795,6 +808,11 @@ if (isset($_POST['backup_s3_test'])) {
     // save handler above.
     $test_secret = trim($_POST['config_backup_s3_secret_key'] ?? '');
     if ($test_secret === '') {
+        // IT-DS-35: the saved key is only ever used against the address it was saved for.
+        if (backupS3Retargeted((string) $config_backup_s3_endpoint, (string) $config_backup_s3_region, sanitizeInput($_POST['config_backup_s3_endpoint'] ?? ''), sanitizeInput($_POST['config_backup_s3_region'] ?? '') ?: 'us-east-1')) {
+            flash_alert('The storage address is different from the saved one, so the saved secret key is not used for this test. Enter the secret key to test it.', 'warning');
+            redirect();
+        }
         $test_secret = $config_backup_s3_secret_key;
     }
 

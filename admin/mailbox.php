@@ -250,6 +250,19 @@ $quarantine_sql = mysqli_query($mysqli, "SELECT s.*, m.mailbox_name, m.mailbox_e
                         <label class="form-check-label" for="clamavSwitch">Use ClamAV (<?= \ITFlow\Mail\ClamScanner::binary() ? 'clamdscan found' : '<span class="text-danger">clamdscan not installed</span>' ?>)</label>
                     </div>
                 </div>
+                <div class="col-md-8 mb-3">
+                    <label class="form-label">Trusted Authentication-Results server name(s)</label>
+                    <input type="text" class="form-control" name="mail_auth_authserv_ids" maxlength="250" value="<?= nullable_htmlentities(\ITFlow\Platform\PlatformSettings::get($mysqli, 'mail_auth_authserv_ids')) ?>" placeholder="e.g. mx.example.com, mail.protection.outlook.com">
+                    <div class="form-text">The name at the start of the Authentication-Results header that YOUR mail server or provider adds. Only those headers can vouch for a sender; leave blank to rely on the built-in DKIM check.</div>
+                </div>
+                <div class="col-md-4 mb-3">
+                    <label class="form-label">SPF check</label>
+                    <div class="form-check form-switch">
+                        <input type="checkbox" class="form-check-input" name="mail_auth_mx_trusted" value="1" id="mxTrustedSwitch" <?= \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_mx_trusted') ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="mxTrustedSwitch">The first Received header is written by our own MX</label>
+                    </div>
+                    <div class="form-text">Turn on only when true: the sending IP is read from that header for the SPF check.</div>
+                </div>
             </div>
             <button type="submit" name="save_mail_intake_settings" class="btn btn-primary"><i class="fas fa-check me-2"></i>Save</button>
         </form>

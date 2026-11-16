@@ -16,6 +16,8 @@ if (isset($_POST['oauth_connect_microsoft_mail'])) {
     // currently stored value", not "clear it". $config_mail_oauth_client_secret /
     // _refresh_token / _access_token are already populated (decrypted) by
     // includes/load_global_settings.php, so we only touch them when a new value was typed.
+    $old_oauth_client_id = (string) ($config_mail_oauth_client_id ?? '');
+    $old_oauth_tenant_id = (string) ($config_mail_oauth_tenant_id ?? '');
     $config_imap_provider = sanitizeInput($_POST['config_imap_provider'] ?? '');
     $config_imap_username = sanitizeInput($_POST['config_imap_username'] ?? '');
     $config_mail_oauth_client_id = sanitizeInput($_POST['config_mail_oauth_client_id'] ?? '');
@@ -44,6 +46,23 @@ if (isset($_POST['oauth_connect_microsoft_mail'])) {
         $config_mail_oauth_access_token = $oauth_access_token_raw;
         $oauth_access_token_esc = mysqli_real_escape_string($mysqli, encryptSetting($oauth_access_token_raw));
         $oauth_access_token_sql = ", config_mail_oauth_access_token = '$oauth_access_token_esc'";
+    }
+
+    // IT-DS-35: the stored client secret and tokens belong to one tenant and application. When either changes they are not reused for the new ones: the
+    // ones not typed again are removed.
+    if ($old_oauth_client_id !== '' && (strcasecmp($old_oauth_client_id, $config_mail_oauth_client_id) !== 0 || strcasecmp($old_oauth_tenant_id, $config_mail_oauth_tenant_id) !== 0)) {
+        if ($oauth_client_secret_raw === '') {
+            $config_mail_oauth_client_secret = '';
+            $oauth_client_secret_sql = ", config_mail_oauth_client_secret = NULL";
+        }
+        if ($oauth_refresh_token_raw === '') {
+            $config_mail_oauth_refresh_token = '';
+            $oauth_refresh_token_sql = ", config_mail_oauth_refresh_token = NULL";
+        }
+        if ($oauth_access_token_raw === '') {
+            $config_mail_oauth_access_token = '';
+            $oauth_access_token_sql = ", config_mail_oauth_access_token = NULL";
+        }
     }
 
     mysqli_query($mysqli, "UPDATE settings SET

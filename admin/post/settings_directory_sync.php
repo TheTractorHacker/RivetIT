@@ -64,6 +64,7 @@ if (isset($_POST['save_microsoft_integration'])) {
     $existing = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT microsoft_integration_id FROM microsoft_integrations ORDER BY microsoft_integration_id DESC LIMIT 1"));
 
     $secret_sql = '';
+    $ms_secret_dropped = false;
     $expiry_sql = '';
     if (!empty($_POST['client_secret'])) {
         $secret_enc = mysqli_real_escape_string($mysqli, encryptSetting(trim($_POST['client_secret'])));
@@ -85,6 +86,15 @@ if (isset($_POST['save_microsoft_integration'])) {
         $id = intval($existing['microsoft_integration_id']);
         // A new secret or a different tenant/client must never reuse the old app's cached access token.
         $prev_ms = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tenant_id, client_id FROM microsoft_integrations WHERE microsoft_integration_id = $id"));
+        // IT-DS-35: the stored client secret belongs to one tenant and application. When either changes it is not reused for the new ones: it is removed
+        // (and the integration switched off) unless a new secret came with this form.
+        if ($secret_sql === '' && $prev_ms && (strcasecmp((string) $prev_ms['tenant_id'], $tenant_id) !== 0 || strcasecmp((string) $prev_ms['client_id'], $client_id) !== 0)) {
+            $secret_sql = ", client_secret_enc = NULL";
+            $enabled = 0;
+            $intune_sync_enabled = 0;
+            $directory_sync_enabled = 0;
+            $ms_secret_dropped = true;
+        }
         if ($secret_sql !== '' || ($prev_ms && ($prev_ms['tenant_id'] !== $tenant_id || $prev_ms['client_id'] !== $client_id))) {
             $secret_sql .= ", token_cache_enc = NULL, token_expires_at = NULL";
             // A different tenant has its own users: the saved delta token is meaningless there.
@@ -97,8 +107,8 @@ if (isset($_POST['save_microsoft_integration'])) {
         mysqli_query($mysqli, "INSERT INTO microsoft_integrations SET tenant_id = '$tenant_id', client_id = '$client_id', enabled = $enabled, intune_sync_enabled = $intune_sync_enabled, directory_sync_enabled = $directory_sync_enabled $secret_sql $expiry_sql");
     }
 
-    logAction("Settings", "Edit", "$session_name updated the Microsoft/Entra integration settings");
-    flash_alert("Microsoft integration settings saved");
+    logAction("Settings", "Edit", "$session_name updated the Microsoft/Entra integration settings" . ($ms_secret_dropped ? ' (tenant or application changed: stored client secret removed)' : ''));
+    flash_alert($ms_secret_dropped ? "Microsoft integration settings saved. The tenant or application changed, so the stored client secret was removed and the syncs switched off: enter the client secret again." : "Microsoft integration settings saved", $ms_secret_dropped ? 'warning' : 'success');
     redirect();
 }
 
@@ -376,7 +386,8 @@ if (isset($_POST['save_odoo_integration'])) {
 
     if ($existing) {
         $id = intval($existing['odoo_integration_id']);
-        $sso_sql = $server_changed ? ', sso_enabled = 0' : '';
+        // IT-DS-35: the dedicated SSO secret was agreed with the old Odoo server (health check and sign-in send it): a new server gets none until it is typed again.
+        $sso_sql = $server_changed ? ", sso_enabled = 0, sso_secret_enc = ''" : '';
         mysqli_query($mysqli, "UPDATE odoo_integrations SET base_url = '$base_url', database_name = '$database_name', username = '$username', enabled = $enabled $key_sql $protocol_sql $sso_sql WHERE odoo_integration_id = $id");
     } else {
         mysqli_query($mysqli, "INSERT INTO odoo_integrations SET base_url = '$base_url', database_name = '$database_name', username = '$username', enabled = $enabled $key_sql $protocol_sql");

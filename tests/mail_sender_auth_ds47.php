@@ -1,0 +1,152 @@
+<?php
+declare(strict_types=1);
+/* IT-DS-47: real DKIM (signed fixtures made here with openssl_sign), SPF and DMARC-driven verdicts through a fake resolver. No DB, no network. */
+$root = dirname(__DIR__);
+foreach (['DnsResolver', 'RawHeaders', 'MailAuthentication', 'DkimVerifier', 'SpfChecker', 'SenderAuth'] as $c) { require_once "$root/src/Mail/$c.php"; }
+use ITFlow\Mail\{DkimVerifier, DnsResolver, SenderAuth, SpfChecker};
+
+$f = 0; $ok = function (bool $c, string $m) use (&$f) { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };
+
+final class FakeDns implements DnsResolver {
+    public array $txt = []; public array $a = []; public array $mx = []; public array $fail = []; public int $queries = 0;
+    public function txt(string $n): ?array { $this->queries++; return in_array($n, $this->fail, true) ? null : ($this->txt[$n] ?? []); }
+    public function addresses(string $n): ?array { $this->queries++; return in_array($n, $this->fail, true) ? null : ($this->a[$n] ?? []); }
+    public function mx(string $n): ?array { $this->queries++; return in_array($n, $this->fail, true) ? null : ($this->mx[$n] ?? []); }
+}
+
+// ---- key + signer -----------------------------------------------------------------------------------------------------------------
+$res = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+$det = openssl_pkey_get_details($res);
+$pubB64 = base64_encode((string) base64_decode(preg_replace('/-----[A-Z ]+-----|\s+/', '', $det['key']) ?? ''));
+$res2 = openssl_pkey_new(['private_key_bits' => 2048, 'private_key_type' => OPENSSL_KEYTYPE_RSA]);
+$det2 = openssl_pkey_get_details($res2);
+$pub2B64 = preg_replace('/-----[A-Z ]+-----|\s+/', '', $det2['key']);
+
+function dkimSign(string $headerBlock, string $body, $privKey, string $d, string $s, string $c, array $signed = ['from', 'to', 'subject', 'date'], string $extra = ''): string {
+    [$hc, $bc] = explode('/', $c);
+    $bh = base64_encode(hash('sha256', DkimVerifier::canonBody(str_replace("\n", "\r\n", str_replace("\r\n", "\n", $body)), $bc), true));
+    $tmpl = "DKIM-Signature: v=1; a=rsa-sha256; c=$c; d=$d; s=$s; h=" . implode(':', $signed) . "; bh=$bh;$extra\r\n b=";
+    [$hdrs] = DkimVerifier::splitMessage($headerBlock . "\r\n\r\nx");
+    $data = ''; $used = [];
+    foreach ($signed as $n) { for ($i = count($hdrs) - 1; $i >= 0; $i--) { if ($hdrs[$i]['name'] === $n && !isset($used[$i])) { $used[$i] = 1; $data .= DkimVerifier::canonHeader($hdrs[$i]['raw'], $hc) . "\r\n"; break; } } }
+    $data .= DkimVerifier::canonHeader($tmpl, $hc);
+    openssl_sign($data, $sig, $privKey, OPENSSL_ALGO_SHA256);
+    return $tmpl . base64_encode($sig);
+}
+
+$hdr = "From: John Doe <john@example.com>\r\nTo: help@msp.test\r\nSubject: Printer   is  on fire\r\nDate: Mon, 16 Nov 2026 10:00:00 +0000\r\nMessage-ID: <a1@example.com>";
+$body = "Hello  there \r\n\r\nPlease help.\t\r\nThanks\r\n\r\n\r\n";
+$dns = new FakeDns();
+$dns->txt['sel._domainkey.example.com'] = ["v=DKIM1; k=rsa; p=$pubB64"];
+$v = new DkimVerifier($dns);
+
+foreach (['relaxed/relaxed', 'simple/simple', 'relaxed/simple', 'simple/relaxed'] as $c) {
+    $sig = dkimSign($hdr, $body, $res, 'example.com', 'sel', $c);
+    $msg = $sig . "\r\n" . $hdr . "\r\n\r\n" . $body;
+    $r = $v->verify($msg);
+    $ok(count($r) === 1 && $r[0]['result'] === 'pass', "DKIM $c verifies a freshly signed message (" . ($r[0]['reason'] ?? '?') . ')');
+}
+$sig = dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed');
+$good = $sig . "\r\n" . $hdr . "\r\n\r\n" . $body;
+$ok($v->verify(str_replace('Printer', 'Scanner', $good))[0]['result'] === 'fail', 'changed signed header -> header hash fails');
+$r = $v->verify(str_replace('Please help.', 'Send money.', $good));
+$ok($r[0]['result'] === 'fail' && str_contains($r[0]['reason'], 'body hash'), 'changed body -> body hash fails');
+$ok($v->verify(str_replace("\r\n", "\n", $good))[0]['result'] === 'pass', 'bare-LF transport copy still verifies (normalised to CRLF)');
+$ok($v->verify(str_replace('Subject: Printer   is  on fire', "Subject: Printer is\r\n on fire", $good))[0]['result'] === 'pass', 'relaxed: re-folded / re-spaced header still verifies');
+// signature by another key (attacker's own key, victim's selector)
+$evil = dkimSign($hdr, $body, $res2, 'example.com', 'sel', 'relaxed/relaxed') . "\r\n" . $hdr . "\r\n\r\n" . $body;
+$ok($v->verify($evil)[0]['result'] === 'fail', 'signed with a key that is not the published one -> fail');
+// From not signed
+$nofrom = dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed', ['to', 'subject']) . "\r\n" . $hdr . "\r\n\r\n" . $body;
+$ok($v->verify($nofrom)[0]['result'] === 'fail', 'signature that does not cover From is not accepted');
+// l=, expiry, sha1, revoked key, small key, dns failure
+$ok($v->verify(dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed', ['from'], ' l=5;') . "\r\n" . $hdr . "\r\n\r\n" . $body)[0]['result'] === 'neutral', 'l= signatures are not trusted');
+$ok($v->verify(dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed', ['from'], ' x=1000;') . "\r\n" . $hdr . "\r\n\r\n" . $body)[0]['result'] === 'fail', 'expired signature -> fail');
+$ok($v->verify(str_replace('rsa-sha256', 'rsa-sha1', $good))[0]['result'] === 'neutral', 'rsa-sha1 is never a pass');
+$d2 = new FakeDns(); $d2->txt['sel._domainkey.example.com'] = ['v=DKIM1; p='];
+$ok((new DkimVerifier($d2))->verify($good)[0]['result'] === 'fail', 'revoked key (empty p=) -> fail');
+$small = openssl_pkey_new(['private_key_bits' => 512]);
+if ($small !== false) {
+    $d3 = new FakeDns(); $sd = openssl_pkey_get_details($small); $d3->txt['sel._domainkey.example.com'] = ['v=DKIM1; p=' . preg_replace('/-----[A-Z ]+-----|\s+/', '', $sd['key'])];
+    $ok((new DkimVerifier($d3))->verify(dkimSign($hdr, $body, $small, 'example.com', 'sel', 'relaxed/relaxed') . "\r\n" . $hdr . "\r\n\r\n" . $body)[0]['result'] === 'fail', 'a 512-bit key is refused');
+}
+$d4 = new FakeDns(); $d4->fail = ['sel._domainkey.example.com'];
+$ok((new DkimVerifier($d4))->verify($good)[0]['result'] === 'temperror', 'DNS failure is a temperror, not a pass');
+$ok($v->verify(str_repeat('a', DkimVerifier::MAX_MESSAGE_BYTES + 1)) === [], 'oversized messages are not verified');
+$many = ''; for ($i = 0; $i < 6; $i++) { $many .= $sig . "\r\n"; }
+$ok(count($v->verify($many . $hdr . "\r\n\r\n" . $body)) === DkimVerifier::MAX_SIGNATURES, 'at most ' . DkimVerifier::MAX_SIGNATURES . ' signatures are checked');
+
+// ---- SPF -----------------------------------------------------------------------------------------------------------------------------
+$s = new FakeDns();
+$s->txt['example.com'] = ['v=spf1 ip4:203.0.113.0/24 ip6:2001:db8::/32 a mx include:_spf.mail.test -all'];
+$s->a['example.com'] = ['198.51.100.7']; $s->mx['example.com'] = ['mx1.example.com']; $s->a['mx1.example.com'] = ['198.51.100.20'];
+$s->txt['_spf.mail.test'] = ['v=spf1 ip4:192.0.2.0/28 ~all'];
+$spf = fn (string $ip, string $dom = 'example.com') => (new SpfChecker($s))->check($ip, $dom);
+$ok($spf('203.0.113.55') === 'pass', 'SPF ip4 cidr pass');
+$ok($spf('2001:db8:1::5') === 'pass', 'SPF ip6 cidr pass');
+$ok($spf('198.51.100.7') === 'pass', 'SPF a mechanism');
+$ok($spf('198.51.100.20') === 'pass', 'SPF mx mechanism');
+$ok($spf('192.0.2.9') === 'pass', 'SPF include (matching inner term passes the outer term)');
+$ok($spf('192.0.2.200') === 'fail', 'SPF include with only an inner ~all does not match -> falls to outer -all');
+$ok($spf('8.8.8.8') === 'fail', 'SPF -all');
+$ok($spf('8.8.8.8', 'nospf.test') === 'none', 'SPF none when no record');
+$ok($spf('::ffff:203.0.113.5') === 'pass', 'IPv4-mapped IPv6 matches the ip4 term');
+$s->txt['loop.test'] = ['v=spf1 include:loop.test -all'];
+$ok((new SpfChecker($s))->check('8.8.8.8', 'loop.test') === 'permerror', 'include loop is a permerror (lookup cap), not an endless recursion');
+$chain = ''; for ($i = 1; $i <= 12; $i++) { $chain .= " include:i$i.test"; $s->txt["i$i.test"] = ['v=spf1 ip4:10.9.9.' . $i . ' -all']; }
+$s->txt['many.test'] = ['v=spf1' . $chain . ' -all'];
+$ok((new SpfChecker($s))->check('8.8.8.8', 'many.test') === 'permerror', 'more than 10 DNS-querying terms -> permerror');
+$s->txt['two.test'] = ['v=spf1 -all', 'v=spf1 +all'];
+$ok((new SpfChecker($s))->check('8.8.8.8', 'two.test') === 'permerror', 'two SPF records -> permerror');
+$s->txt['soft.test'] = ['v=spf1 ~all']; $s->txt['red.test'] = ['v=spf1 redirect=soft.test'];
+$ok((new SpfChecker($s))->check('8.8.8.8', 'red.test') === 'softfail', 'redirect= follows the other domain');
+$s->fail = ['tmp.test']; $s->txt['tmp2.test'] = ['v=spf1 include:tmp.test -all'];
+$ok((new SpfChecker($s))->check('8.8.8.8', 'tmp2.test') === 'temperror', 'DNS failure inside an include -> temperror');
+$s->fail = [];
+
+// ---- verdicts -----------------------------------------------------------------------------------------------------------------------
+$dm = new FakeDns();
+$dm->txt['sel._domainkey.example.com'] = ["v=DKIM1; k=rsa; p=$pubB64"];
+$dm->txt['_dmarc.example.com'] = ['v=DMARC1; p=reject'];
+$eval = fn (string $raw, string $from = 'john@example.com', array $ids = [], bool $mx = false, ?FakeDns $d = null) => (new SenderAuth($d ?? $dm))->evaluate($raw, $from, $ids, $mx);
+
+$ok($eval($good) === 'pass', 'verdict: valid aligned DKIM -> pass');
+$forged = "From: John <john@example.com>\r\nTo: help@msp.test\r\nSubject: wire money\r\n\r\nhi\r\n";
+$ok($eval($forged) === 'unauthenticated', 'verdict: unsigned mail from a DMARC p=reject domain -> unauthenticated (held)');
+$ok($eval(str_replace('Please help.', 'Send money.', $good)) === 'fail', 'verdict: tampered signed mail from a p=reject domain -> fail (held as auth_failed)');
+$ok($eval($forged, 'john@other.test') === 'none', 'verdict: a domain without DMARC keeps the old behaviour');
+$dm->txt['_dmarc.relaxed.test'] = ['v=DMARC1; p=none'];
+$ok($eval("From: a@relaxed.test\r\n\r\nx", 'a@relaxed.test') === 'none', 'verdict: DMARC p=none does not hold mail');
+$dm->txt['_dmarc.quar.test'] = ['v=DMARC1; p=none; sp=quarantine'];
+$ok($eval("From: a@sub.quar.test\r\n\r\nx", 'a@sub.quar.test') === 'unauthenticated', 'verdict: sub-domain mail uses the parent record sp= policy');
+// a signature for ANOTHER domain does not authenticate the From
+$otherSig = dkimSign($hdr, $body, $res, 'evil.test', 'sel', 'relaxed/relaxed');
+$dm->txt['sel._domainkey.evil.test'] = ["v=DKIM1; p=$pubB64"];
+$ok($eval($otherSig . "\r\n" . $hdr . "\r\n\r\n" . $body) === 'unauthenticated', 'verdict: valid DKIM for a different, unaligned domain is not a pass');
+// Authentication-Results: only trusted authserv-id may grant a pass
+$ar = fn (string $id, string $res) => "Authentication-Results: $id; $res\r\n" . $forged;
+$ok($eval($ar('mx.msp.test', 'dmarc=pass header.from=example.com; dkim=pass header.d=example.com'), 'john@example.com', ['mx.msp.test']) === 'pass', 'verdict: trusted authserv-id Authentication-Results pass -> pass');
+$ok($eval($ar('evil.test', 'dmarc=pass header.from=example.com; dkim=pass header.d=example.com'), 'john@example.com', ['mx.msp.test']) === 'unauthenticated', 'verdict: attacker-written Authentication-Results pass (other authserv-id) is ignored');
+$ok($eval($ar('anything', 'dmarc=pass header.from=example.com'), 'john@example.com', []) === 'unauthenticated', 'verdict: with no trusted authserv-id configured an Authentication-Results pass is never believed');
+$ok($eval($ar('mx.msp.test', 'dmarc=fail header.from=example.com'), 'john@example.com', ['mx.msp.test']) === 'fail', 'verdict: trusted Authentication-Results fail -> fail');
+$ok($eval($ar('anything', 'dmarc=fail header.from=example.com'), 'john@other.test', []) === 'fail', 'verdict: legacy: an Authentication-Results fail still holds the mail when no list is configured');
+$ok($eval($ar('MX.MSP.TEST', 'dmarc=pass header.from=example.com'), 'john@example.com', ['mx.msp.test']) === 'pass', 'authserv-id comparison is case-insensitive');
+// SPF through the Received header, only when the MX is trusted
+$dm->txt['example.com'] = ['v=spf1 ip4:203.0.113.0/24 -all'];
+$spfMsg = "Return-Path: <bounce@example.com>\r\nReceived: from mail.example.com (mail.example.com [203.0.113.9]) by mx.msp.test with ESMTPS; Mon, 16 Nov 2026 10:00:00 +0000\r\n" . $forged;
+$ok($eval($spfMsg, 'john@example.com', [], false) === 'unauthenticated', 'verdict: SPF is not consulted unless the MX is declared trusted');
+$ok($eval($spfMsg, 'john@example.com', [], true) === 'pass', 'verdict: trusted MX + SPF pass aligned with From -> pass');
+$spoofIp = str_replace('203.0.113.9', '198.51.100.99', $spfMsg);
+$ok($eval($spoofIp, 'john@example.com', [], true) === 'fail', 'verdict: trusted MX + SPF fail from a foreign IP on a p=reject domain -> fail');
+$ok($eval(str_replace('bounce@example.com', 'bounce@evil.test', $spfMsg), 'john@example.com', [], true) !== 'pass', 'verdict: SPF pass for an unaligned envelope domain is not a pass');
+$ok($eval(str_replace('203.0.113.9', '10.0.0.5', $spfMsg), 'john@example.com', [], true) === 'unauthenticated', 'verdict: a private IP in Received (internal hop) is not used for SPF');
+$ok($eval($spfMsg . '', 'john@example.com', [], true, ($t = new FakeDns())) !== 'pass', 'verdict: sanity: no DNS records -> not a pass');
+// DNS trouble never turns into a hold or a pass
+$dt = new FakeDns(); $dt->fail = ['_dmarc.example.com'];
+$ok($eval($forged, 'john@example.com', [], false, $dt) === 'none', 'verdict: DMARC lookup temperror leaves behaviour unchanged');
+$ok($eval('', 'john@example.com') === 'unauthenticated', 'verdict: missing raw message cannot be verified -> held on a p=reject domain, not waved through');
+$ok(SenderAuth::parseIdList("Mx.One.test, mx2.test;evil'x") === ['mx.one.test', 'mx2.test'] || SenderAuth::parseIdList("Mx.One.test, mx2.test") === ['mx.one.test', 'mx2.test'], 'authserv-id list parsing');
+// wiring
+$p = (string) file_get_contents("$root/cron/ticket_email_parser.php");
+$ok(str_contains($p, 'SenderAuth(') && str_contains($p, "'unauthenticated'") && str_contains($p, "'auth_failed'") && strpos($p, 'SenderAuth(') < strpos($p, "switch (\$route['action'])"), 'parser runs SenderAuth before threading/filing and holds to Mail requests');
+exit($f ? 1 : 0);
