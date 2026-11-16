@@ -21,6 +21,8 @@ declare(strict_types=1);
  */
 
 require_once __DIR__ . '/vault_reveal.php';
+require_once __DIR__ . '/security_policy.php';
+require_once __DIR__ . '/vault_page_gate.php';   // the one step-up / cap decision (vaultGateDecision) and the rate-limit announcement
 
 if (!function_exists('vaultRevealGuardCore')) {
     /**
@@ -32,19 +34,12 @@ if (!function_exists('vaultRevealGuardCore')) {
     function vaultRevealGuardCore(\mysqli $mysqli, array $session, array $actor, int $credentialId, int $clientId, string $via, bool $count, int $stepMinutes, int $limit, ?int $now = null, ?callable $record = null): array
     {
         $userId = (int) $actor['id'];
-        if (vaultStepUpDue($session, $stepMinutes, !empty($actor['has_password']), $now)) {
-            return ['allowed' => false, 'reason' => 'stepup'];
+        $denied = vaultGateDecision($mysqli, $session, $userId, !empty($actor['has_password']), $stepMinutes, $limit, $now);
+        if ($denied === 'rate_limited') {
+            vaultAnnounceRateLimited($mysqli, $userId, (string) $actor['name'], $limit, $via);
         }
-        if (vaultRevealCount($mysqli, $userId) >= $limit) {
-            $already = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM audit_events WHERE event_type = 'vault.reveal_rate_limited' AND actor_user_id = $userId AND created_at > (NOW() - INTERVAL " . VAULT_REVEAL_WINDOW_SECONDS . ' SECOND)'));
-            if ((int) ($already[0] ?? 0) === 0) {
-                if (class_exists(\ITFlow\Audit\AuditService::class)) {
-                    \ITFlow\Audit\AuditService::record('vault.reveal_rate_limited', $userId, 'user', $userId, 'blocked', $actor['name'] . " exceeded $limit credential reveals in 10 minutes", ['limit' => $limit, 'via' => $via]);
-                }
-                vaultNotifyRateLimited($mysqli, $userId, (string) $actor['name'], $limit);
-            }
-
-            return ['allowed' => false, 'reason' => 'rate_limited'];
+        if ($denied !== null) {
+            return ['allowed' => false, 'reason' => $denied];
         }
         if ($count) {
             $summary = $actor['name'] . " revealed credential #$credentialId via $via";

@@ -201,6 +201,8 @@ if ($method === 'PUT' || $method === 'POST') {
     if ($new_pass) {
         // A changed password signs every browser session out and ends remember-me cookies.
         $sessions_ended = secSessionsOnPasswordChange($mysqli, intval($api_user_id), null);
+        // Every other bearer credential of this account ends (IT-DS-17); the token making this call stays so the app is not logged out mid-request.
+        userRevokeBearerCredentials($mysqli, intval($api_user_id), hash('sha256', $bearer_match[1] ?? ''));
         \ITFlow\Audit\AuditService::record('auth.password_changed', (int) $api_user_id, 'user', (int) $api_user_id, 'success', ($session_name ?? 'User') . ' changed their password (mobile API)', ['sessions_revoked' => $sessions_ended, 'via' => 'api']);
     }
     api_response(200, ['ok' => true]);

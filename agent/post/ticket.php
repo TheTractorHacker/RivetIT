@@ -538,6 +538,12 @@ if (isset($_POST['edit_ticket_status'])) {
         enforceClientAccess();
     }
 
+    // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
+    if ($new_status_id == 5 && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+        flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first.", "error");
+        redirect();
+    }
+
     $sql_new_status = mysqli_query($mysqli, "SELECT ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_id = $new_status_id LIMIT 1");
     $new_status_row = mysqli_fetch_assoc($sql_new_status);
     $new_status_name = sanitizeInput($new_status_row['ticket_status_name']);
@@ -1169,6 +1175,12 @@ if (isset($_POST['quick_status_ticket'])) {
 
     if ($new_status_id == 4) { $new_status_id = 5; }
 
+    // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
+    if ($new_status_id == 5 && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+        echo json_encode(['ok' => false, 'error' => "Cannot resolve ticket - $outtake_block."]);
+        exit;
+    }
+
     // Re-fetch for the FINAL status id (a "Resolved" selection immediately
     // becomes "Closed" above) - using the pre-remap name/color here previously
     // told the acting user's own UI, the history log, and every other live
@@ -1763,6 +1775,11 @@ if (isset($_POST['bulk_resolve_tickets'])) {
             $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('task_id') AS num FROM tasks WHERE task_completed_at IS NULL AND task_ticket_id = $ticket_id"));
             $num_of_open_tasks = $row['num'];
 
+            // IT-DS-85: an unsigned outtake form or unfinalized outtake worksheet blocks the bulk resolve as it blocks the single one
+            if ($num_of_open_tasks == 0 && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+                $num_of_open_tasks = 1;
+            }
+
             if ($num_of_open_tasks == 0) {
                 // Count the Ticket Loop
                 $ticket_count++;
@@ -1884,7 +1901,7 @@ if (isset($_POST['bulk_resolve_tickets'])) {
     flash_alert("Resolved <strong>$ticket_count</strong> Tickets");
 
     if ($skipped_count > 0) {
-        flash_alert("Resolved <strong>$ticket_count</strong> Tickets <strong>$skipped_count</strong> ticket(s) could not be resolved because they have open tasks.", 'info');
+        flash_alert("Resolved <strong>$ticket_count</strong> Tickets <strong>$skipped_count</strong> ticket(s) could not be resolved because they have open tasks or an unsigned outtake form or unfinalized outtake worksheet.", 'info');
     }
 
     redirect();
@@ -1941,6 +1958,11 @@ if (isset($_POST['bulk_ticket_reply'])) {
                 $client_uri = "&client_id=$client_id";
             } else {
                 $client_uri = '';
+            }
+
+            // IT-DS-85: a reply that resolves the ticket follows the outtake rule; this ticket is skipped, the rest go on
+            if (in_array($ticket_status, [4, 5], true) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+                continue;
             }
 
             // Mark FR time if required
@@ -2318,6 +2340,12 @@ if (isset($_POST['add_ticket_reply'])) {
     }
 
     $ticket_reply = mysqli_escape_string($mysqli, $ticket_reply); // SQL Escape Ticket Reply
+
+    // IT-DS-85: "Submit & Resolved" follows the same outtake rule as resolve_ticket; nothing is saved when it is blocked.
+    if (in_array($ticket_status, [4, 5], true) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+        flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first (nothing was saved).", "error");
+        redirect();
+    }
 
     // Capture prior status for SLA pause accounting before it is overwritten.
     $sla_old_status_id = intval(getFieldById('tickets', $ticket_id, 'ticket_status'));

@@ -3,6 +3,7 @@ declare(strict_types=1);
 /* Recurring tickets: contact/assets must belong to the ticket's department (same helper as IT-INJ-9). */
 require __DIR__ . '/secauthz_bootstrap.php';
 sec_fn(['ticketReferenceOutsideClient']);
+require_once SECAUTHZ_ROOT . '/includes/recurring_validation.php';   // IT-DS-7 (batch F): the model validates frequency and dates with these helpers
 chdir(SECAUTHZ_ROOT . '/agent/post'); set_include_path('.');   // the handler requires its model by bare name
 sec_reset_fixture();
 foreach (['recurring_tickets', 'recurring_ticket_assets'] as $t) { $q("DELETE FROM $t"); }
@@ -11,7 +12,7 @@ $q("INSERT INTO contacts SET contact_id = 2, contact_name = 'B1', contact_client
 $q("INSERT INTO assets SET asset_id = 1, asset_name = 'A-pc', asset_client_id = 1");
 $q("INSERT INTO assets SET asset_id = 2, asset_name = 'B-pc', asset_client_id = 2");
 $GLOBALS['T_perm'] = ['module_support' => 2];
-$base = ['csrf_token' => 't', 'subject' => 's', 'priority' => 'Low', 'details' => 'd', 'frequency' => 'month', 'start_date' => '2026-12-01', 'next_date' => '2026-12-01', 'assigned_to' => 0, 'category_id' => 0, 'billable' => 0];
+$base = ['csrf_token' => 't', 'subject' => 's', 'priority' => 'Low', 'details' => 'd', 'frequency' => 'Monthly', 'start_date' => '2026-12-01', 'next_date' => '2026-12-01', 'assigned_to' => 0, 'category_id' => 0, 'billable' => 0];
 $n = fn() => (int) $one("SELECT COUNT(*) FROM recurring_tickets");
 
 $r = sec_run('agent/post/recurring_ticket.php', 'add_recurring_ticket', $base + ['add_recurring_ticket' => 1, 'client_id' => 1, 'contact_id' => 2, 'asset_id' => 0]);

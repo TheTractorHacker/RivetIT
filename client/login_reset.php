@@ -163,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             // A reset ends every existing session of this login and its remember-me tokens (IT-DS-118).
             require_once '../includes/security_sessions.php';
             secSessionsOnPasswordChange($mysqli, $user_id, null);
+            portalApiRevokeTokens($mysqli, (int) $user_id);   // employee API tokens end with the old password (IT-DS-109)
             mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact User', log_action = 'Modify', log_description = 'Reset portal password for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client, log_user_id = $user_id");
 
             // Send confirmation email

@@ -146,6 +146,7 @@ if (isset($_POST['edit_contact'])) {
             if ($_POST['contact_password']) {
                 $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
                 mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $contact_user_id AND user_type = 2");
+                portalApiRevokeTokens($mysqli, (int) $contact_user_id);   // IT-DS-109
             }
         } else {
             flash_alert("The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it.", 'warning');

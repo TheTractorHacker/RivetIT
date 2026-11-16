@@ -10,11 +10,13 @@ declare(strict_types=1);
  */
 
 if (!function_exists('userRevokeBearerCredentials')) {
-    function userRevokeBearerCredentials(mysqli $mysqli, int $userId): void
+    function userRevokeBearerCredentials(mysqli $mysqli, int $userId, ?string $keepApiTokenHash = null): void
     {
         foreach (['api_tokens', 'portal_api_tokens'] as $table) {
             try {
-                mysqli_query($mysqli, "DELETE FROM `$table` WHERE token_user_id = $userId");
+                $keep = ($table === 'api_tokens' && $keepApiTokenHash !== null && $keepApiTokenHash !== '')
+                    ? " AND token_hash <> '" . mysqli_real_escape_string($mysqli, $keepApiTokenHash) . "'" : '';
+                mysqli_query($mysqli, "DELETE FROM `$table` WHERE token_user_id = $userId$keep");
             } catch (\Throwable $e) {
                 // table not present on this install
             }

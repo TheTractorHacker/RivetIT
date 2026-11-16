@@ -547,6 +547,12 @@ if (isset($_GET['share_generate_link'])) {
             echo json_encode(['error' => 'Confirm your password in the Credentials list (reveal any value) and try again.']);
             exit;
         }
+        // One reveal is counted (audit event the cap reads) for the credential being shared; same helper the pop-ups use
+        if (!vaultRevealAllowed($mysqli, intval($item_id), intval($client_id), 'share_link', true)) {
+            http_response_code(403);
+            echo json_encode(['error' => vaultRevealDeniedText()]);
+            exit;
+        }
         $item_expires = $item_expires ?? '168 HOUR';
         $item_expires_friendly = $allowed_expires[$item_expires];
 

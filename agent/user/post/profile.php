@@ -203,6 +203,7 @@ if (isset($_POST['edit_your_user_password'])) {
 
     // A changed password signs the user out everywhere (this browser too: the page below logs out) and ends remember-me cookies.
     $sessions_ended = secSessionsOnPasswordChange($mysqli, $session_user_id, null);
+    userRevokeBearerCredentials($mysqli, (int) $session_user_id);   // mobile / MCP / portal tokens do not survive a password change (IT-DS-17)
     \ITFlow\Audit\AuditService::record('auth.password_changed', $session_user_id, 'user', $session_user_id, 'success', "$session_name changed their password", ['sessions_revoked' => $sessions_ended]);
 
     logAction("User Account", "Edit", "$session_name changed their password");
