@@ -253,7 +253,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
               <div class='alert alert-danger'>
                 Incorrect username or password.
               </div>";
-        } elseif (strlen($pm_code) === 6 && ctype_digit($pm_code) && TokenAuth6238::verifyOnce(secUserTotpSecret($pm_row['user_token'], $pm_user_id), $pm_code)) {
+        } elseif (strlen($pm_code) === 6 && ctype_digit($pm_code) && secUserTotpSecret($pm_row['user_token'], $pm_user_id) !== '' && TokenAuth6238::verifyOnce(secUserTotpSecret($pm_row['user_token'], $pm_user_id), $pm_code)) {
             portalCompleteLogin(
                 $pm_user_id,
                 intval($pm_row['contact_client_id']),
@@ -549,6 +549,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                     $mfa_is_complete = false;
                     $extended_log    = '';
 
+                    // IT-DS-113: 2FA is on when a seed is STORED. A seed that cannot be read (key file unreadable, a rotation that dropped the
+                    // old key) decrypts to '' and must not become "no 2FA configured": refuse the sign-in (same as api/v1/auth.php).
+                    if (empty($token) && (string) ($selectedRow['user_token'] ?? '') !== '') {
+                        logAction("Login", "Failed", "$user_name could not sign in: the stored 2FA seed cannot be read", 0, $user_id);
+                        unset($_SESSION['pending_mfa_login'], $_SESSION['pending_dual_login']);
+                        $_SESSION['alert_type']    = 'danger';
+                        $_SESSION['alert_message'] = 'Two-factor authentication is unavailable for this account. Contact an administrator.';
+                        redirect();
+                    }
                     if (empty($token)) {
                         $mfa_is_complete = true; // no MFA configured
                     }
