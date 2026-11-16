@@ -21,3 +21,15 @@ function dsF_function_source(string $file, string $name): string
     throw new RuntimeException("unterminated function $name");
 }
 function dsF_load_function(string $file, string $name): void { if (!function_exists($name)) { eval(dsF_function_source($file, $name)); } }
+/** Scratch DB connection from RIVETIT_TEST_DB_* env; refuses anything not named *scratch*. */
+function dsF_db(): \mysqli
+{
+    $n = (string) getenv('RIVETIT_TEST_DB_NAME');
+    if (!preg_match('/scratch/i', $n)) { fwrite(STDERR, "Refusing: RIVETIT_TEST_DB_NAME must contain 'scratch'\n"); exit(2); }
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $db = new mysqli('localhost', (string) getenv('RIVETIT_TEST_DB_USER'), (string) getenv('RIVETIT_TEST_DB_PASS'), $n);
+    if ($db->connect_errno) { fwrite(STDERR, "connect failed\n"); exit(2); }
+    $db->set_charset('utf8mb4');
+    $db->query("SET SESSION sql_mode = ''");   // seeding only: fixtures skip NOT NULL columns the code under test never reads
+    return $db;
+}
