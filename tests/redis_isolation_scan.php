@@ -43,6 +43,19 @@ $ok($rc === 0 && $o === '127.0.0.1:1', "no target given -> unreachable 127.0.0.1
 $ok($rc === 2, 'explicit live port 6380 -> refused (exit 2)');
 [$o, $rc] = $run(['RIVETIT_REDIS_HOST' => 'localhost', 'RIVETIT_REDIS_PORT' => '6380']);
 $ok($rc === 2, 'localhost:6380 -> refused');
+// RR4-8: every spelling of a loopback / unspecified / v4-mapped host is the live Redis on port 6380
+foreach (['0.0.0.0', '127.1', '127.0.0.2', 'localhost.', 'LOCALHOST', 'ip6-localhost', 'ip6-loopback', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:0.0.0.0', '2130706433', '0x7f.1', '017700000001', '0', '::', '[::1]', '::1', 'foo.localhost', '/run/redis/redis.sock', 'unix:///run/redis/redis.sock'] as $h) {
+    [$o, $rc] = $run(['RIVETIT_REDIS_HOST' => $h, 'RIVETIT_REDIS_PORT' => '6380']);
+    $ok($rc === 2, "host '$h' + port 6380 -> refused");
+}
+foreach (['10.1.2.3', '8.8.8.8', '::ffff:8.8.8.8', '2001:db8::1', '256.1.1.1'] as $h) {
+    [$o, $rc] = $run(['RIVETIT_REDIS_HOST' => $h, 'RIVETIT_REDIS_PORT' => '6380']);
+    $ok($rc === 0, "host '$h' (not loopback) is not mistaken for the live Redis");
+}
+foreach (['0.0.0.0', '127.1', '2130706433', '::ffff:127.0.0.1'] as $h) {
+    [$o, $rc] = $run(['RIVETIT_REDIS_HOST' => $h, 'RIVETIT_REDIS_PORT' => '45123']);
+    $ok($rc === 0 && $o === "$h:45123", "host '$h' on a private port is allowed");
+}
 [$o, $rc] = $run(['RIVETIT_REDIS_PORT' => '45123']);
 $ok($rc === 0 && $o === '127.0.0.1:45123', 'explicit private port is kept');
 // the OIDC router (the RR2-3 miss) is covered:
