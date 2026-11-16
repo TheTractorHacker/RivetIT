@@ -51,6 +51,7 @@ $q("INSERT INTO user_roles (role_id, role_name, role_is_admin, role_type) VALUES
 $q("INSERT INTO modules SET module_id = 1, module_name = 'module_support', module_description = 'x'"); $q("INSERT INTO modules SET module_id = 2, module_name = 'module_client', module_description = 'x'");
 $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 1, user_role_permission_level = 2"); $q("INSERT INTO user_role_permissions SET user_role_id = 3, module_id = 1, user_role_permission_level = 1");
 $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 2, user_role_permission_level = 1");
+$q("INSERT INTO modules SET module_id = 3, module_name = 'module_kb', module_description = 'x'"); $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 3, user_role_permission_level = 1"); // IT-DS-66: Tech may read the KB, Viewer may not
 $mkUser = fn (int $id, string $name, string $email, int $role, int $status = 1, string $arch = 'NULL', int $type = 1) => $q("INSERT INTO users SET user_id = $id, user_name = '$name', user_email = '$email', user_password = 'x', user_type = $type, user_status = $status, user_archived_at = $arch, user_role_id = $role");
 $mkUser(10, 'Alice Admin', 'alice@x.test', 1); $mkUser(11, 'Bob Tech', 'bob@x.test', 2); $mkUser(12, 'Carol Viewer', 'carol@x.test', 3); $mkUser(13, 'Dave Disabled', 'dave@x.test', 2, 0);
 $q("INSERT INTO user_client_permissions SET user_id = 11, client_id = 1");   // Bob may only work Dept A
@@ -250,6 +251,8 @@ $kbContact = $titles($va->searchKb($contactPat, 'vpn password'));
 $ok(in_array('Reset your VPN password', $kbContact) && !in_array('Internal VPN runbook', $kbContact) && !in_array('Dept B VPN notes', $kbContact) && !in_array('Old VPN guide', $kbContact), 'a contact only gets client-visible, non-archived articles of their own department or all departments');
 $ok(in_array('Internal VPN runbook', $kbAgent) && !in_array('Dept B VPN notes', $kbAgent) && !in_array('Old VPN guide', $kbAgent), 'an agent also gets internal articles, but not another department\'s (Bob) nor archived ones');
 $ok(in_array('Dept B VPN notes', $titles($va->searchKb($agentAlice, 'vpn'))), 'an administrator gets articles of every department');
+$noKb = ['kind' => 'agent', 'user_id' => 12, 'name' => 'Carol Viewer', 'client_id' => 0]; // role without module_kb (IT-DS-66)
+$ok($va->searchKb($noKb, 'vpn') === [], 'an agent whose role lacks the Knowledge Base module gets no KB results from the virtual agent');
 $cat = $titles($va->searchCatalog($contactPat, 'vpn'));
 $ok(count($cat) === 1 && str_contains($cat[0], 'VPN access') && !str_contains(implode('|', $cat), 'retired'), 'catalog search returns active items only');
 $kb = $va->searchKb($contactPat, "x' OR '1'='1 %_ vpn");

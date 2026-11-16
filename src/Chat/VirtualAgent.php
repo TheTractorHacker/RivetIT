@@ -114,6 +114,10 @@ final class VirtualAgent
         if (!$words) {
             return [];
         }
+        // IT-DS-66: the web KB needs the Knowledge Base module (agent/kb_articles.php); an agent whose role lacks it gets nothing here either.
+        if ($actor['kind'] === 'agent' && !$this->actions->agentAllowed((int) $actor['user_id'], 0, 1, 'module_kb')) {
+            return [];
+        }
         $where = ['kb_article_archived_at IS NULL'];
         $params = [];
         $types = '';
