@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-twin-R3: root-run deploy tooling (backup, restore, restore_admin_zip, restore_drill, update, lib/*) never executes or requires code
 # from the web-writable application tree except through as_app_user / sudo -u OWNER / runuser. Static scan + the one allowed exception.
 cd "$(dirname "$0")/.." || exit 1

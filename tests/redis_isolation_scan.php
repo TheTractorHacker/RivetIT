@@ -2,32 +2,60 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
- * RR2-3b: every PHP test file / router under tests/ that starts a php process (php -S, proc_open/exec/shell_exec/passthru/popen/system of php
- * or PHP_BINARY), or is itself a `php -S` router/mock, or touches the Redis helpers, must load tests/support/redis_isolation.php,
- * so nothing reaches the LIVE Redis (127.0.0.1:6380). Also proves the helper itself: refuses the live default, defaults to an unreachable port.
- * A file that truly never loads app code may opt out with the marker `redis-isolation: not-applicable` (none do today).
+ * RR2-3b / RR4-9: no test may reach the LIVE Redis (127.0.0.1:6380). Detecting "this file starts php / touches Redis" by pattern misses wrapper
+ * launchers, backticks, binaries in variables, multi-line exec and in-process loads of functions.php / rmm_bootstrap.php, so the rule is
+ * structural instead:
+ *   - EVERY PHP file under tests/ requires tests/support/test_bootstrap.php (-> redis_isolation.php) as its first statement (after the
+ *     opening tag, declare() and namespace), except the explicit allow-list below;
+ *   - every .sh that runs php / redis-server / node sources tests/support/test_env.sh (or sets RIVETIT_REDIS_PORT itself);
+ *   - every .js / .mjs that spawns php / redis-server / node sets RIVETIT_REDIS_PORT.
+ * Also proves the helper itself: refuses the live default in every spelling, defaults to an unreachable port.
  */
 $root = dirname(__DIR__);
 $f = 0;
 $ok = static function (bool $c, string $m) use (&$f): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };
 
-$launch = '~(php[0-9.]*[\'"]?\s*,?\s*[\'"]?-S\b|\[\s*PHP_BINARY\b|(proc_open|exec|shell_exec|passthru|popen|system)\s*\([^;]*((?<![.\w])php\b|PHP_BINARY)|php\s+-S\s|redis_functions\.php|RedisSettings|rivetRateLimit|new\s+(\\\\?Predis\\\\)?Client)~';
-$count = 0;
+// The allow-list: helpers/mocks that are only ever loaded BY a test or run inside a server a test starts, the fixtures and the QA harness.
+// Nothing else is exempt.
+$exemptDirs = ['/tests/support/', '/tests/mock/', '/tests/qa/', '/tests/fixtures/'];
+$comment = '(?:\s*(?:/\*.*?\*/|//[^\n]*\n|#(?!\[)[^\n]*\n))*\s*';
+$first = '~\A(?:#![^\n]*\n)?<\?php' . $comment . '(?:declare\s*\([^)]*\)\s*;' . $comment . ')?(?:namespace\s+[\w\\\\]+\s*;' . $comment . ')?require(?:_once)?\s+[^;]*support/test_bootstrap\.php[\'"]\s*;~s';
+$phpCount = 0; $shCount = 0; $jsCount = 0;
 $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root . '/tests', FilesystemIterator::SKIP_DOTS));
-foreach ($it as $file) {
-    $p = $file->getPathname();
-    if (!str_ends_with($p, '.php') || str_contains($p, '/tests/qa/') || $p === __FILE__ || str_ends_with($p, '/support/redis_isolation.php')) {
-        continue;
-    }
+$files = [];
+foreach ($it as $file) { $files[] = $file->getPathname(); }
+sort($files);
+foreach ($files as $p) {
+    $rel = substr($p, strlen($root));
+    foreach ($exemptDirs as $d) { if (str_starts_with($rel, $d)) { continue 2; } }
     $src = (string) file_get_contents($p);
-    if (!preg_match($launch, $src)) {
-        continue;
+    if (str_ends_with($p, '.php')) {
+        $phpCount++;
+        $ok(preg_match($first, $src) === 1, "$rel requires support/test_bootstrap.php as its first statement");
+    } elseif (str_ends_with($p, '.sh')) {
+        $body = implode("\n", array_filter(explode("\n", $src), static fn (string $l): bool => !str_starts_with(ltrim($l), '#')));
+        if (preg_match('~(^|[\s;&|(`"\'=])(php[0-9.]*|redis-server|node(js)?)(\s|$)~m', $body)) {
+            $shCount++;
+            $ok(str_contains($src, 'support/test_env.sh') || str_contains($src, 'RIVETIT_REDIS_PORT'), "$rel runs php/redis/node and sets the isolation env");
+        }
+    } elseif (preg_match('~\.(m?js)$~', $p) && preg_match('~(spawn|exec|execFile)(Sync)?\s*\(\s*[\'"`](php|redis-server|node)~', $src)) {
+        $jsCount++;
+        $ok(str_contains($src, 'RIVETIT_REDIS_PORT'), "$rel spawns php/redis/node and sets RIVETIT_REDIS_PORT");
     }
-    $count++;
-    $rel = substr($p, strlen($root) + 1);
-    $ok(str_contains($src, 'redis_isolation.php') || str_contains($src, 'redis-isolation: not-applicable'), "$rel loads redis_isolation.php");
 }
-$ok($count >= 25, "scan covered $count launching/redis-touching files");
+$ok($phpCount >= 200, "scan covered $phpCount PHP test files");
+$ok($shCount >= 8, "scan covered $shCount launching shell tests");
+$ok(is_file($root . '/tests/support/test_env.sh'), 'tests/support/test_env.sh exists');
+$ok(str_contains((string) file_get_contents($root . '/tests/support/test_bootstrap.php'), 'redis_isolation.php'), 'the bootstrap loads redis_isolation.php');
+// the scan sees the misses the review named: these two used to load the app without the helper
+foreach (['tests/compliance_framework.php', 'tests/rmm_asset_moved.php'] as $named) {
+    $ok(preg_match($first, (string) file_get_contents($root . '/' . $named)) === 1, "$named (was a RR3 miss) now requires the bootstrap first");
+}
+// negative control: the matcher rejects a file without it, one that loads it late, and one that only mentions it in a comment
+$ok(preg_match($first, "<?php\ndeclare(strict_types=1);\nrequire __DIR__ . '/x.php';\n") === 0, 'matcher: no bootstrap -> not accepted');
+$ok(preg_match($first, "<?php\n\$a = 1;\nrequire_once __DIR__ . '/support/test_bootstrap.php';\n") === 0, 'matcher: loaded after other code -> not accepted');
+$ok(preg_match($first, "<?php\n// require_once __DIR__ . '/support/test_bootstrap.php';\n\$a = 1;\n") === 0, 'matcher: only in a comment -> not accepted');
+$ok(preg_match($first, "<?php\ndeclare(strict_types=1);\n/* c */\nnamespace T;\nrequire_once __DIR__ . '/support/test_bootstrap.php';\n") === 1, 'matcher: after declare + namespace -> accepted');
 
 // The helper: refusal and the unreachable default, run in a clean child each time.
 $helper = $root . '/tests/support/redis_isolation.php';
@@ -59,8 +87,8 @@ foreach (['0.0.0.0', '127.1', '2130706433', '::ffff:127.0.0.1'] as $h) {
 }
 [$o, $rc] = $run(['RIVETIT_REDIS_PORT' => '45123']);
 $ok($rc === 0 && $o === '127.0.0.1:45123', 'explicit private port is kept');
-// the OIDC router (the RR2-3 miss) is covered:
-$ok(str_contains((string) file_get_contents($root . '/tests/support/oidc_router.php'), 'redis_isolation.php'), 'oidc_router.php (php -S router) loads the helper');
+// the php -S routers / mocks (exempt from the first-statement rule: they run inside a server a test starts) still load the helper:
+foreach (['tests/support/oidc_router.php', 'tests/browser/employee_portal_i32_router.php'] as $r) { $ok(str_contains((string) file_get_contents($root . '/' . $r), 'redis_isolation.php'), "$r (php -S router) loads the helper"); }
 
 echo $f === 0 ? "ALL PASS\n" : "$f FAILED\n";
 exit($f === 0 ? 0 : 1);

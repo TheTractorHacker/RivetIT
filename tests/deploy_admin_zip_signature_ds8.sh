@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-8: admin zips are authenticated (HMAC over every entry's SHA-256 + the entry list, key derived from the settings key) and
 # restore_admin_zip.sh refuses unsigned/mismatching zips unless --allow-unsigned. No database, no root, temp dirs only.
 set -uo pipefail

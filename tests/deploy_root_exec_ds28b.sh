@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-28 residual: root no longer executes app-tree code (safe_zip_extract, admin_auth_check, restore_drill.php, vendor RMM scripts,
 # restore.sh/restore_admin_zip.sh helpers). Stubs only, temp dirs; nothing runs as root and no live path is touched.
 set -uo pipefail

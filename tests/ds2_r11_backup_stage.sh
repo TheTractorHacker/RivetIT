@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-twin-R11 (+ the MSP-DS-19 pattern): backup.sh stages everything in a root-only directory, the table snapshot is produced through
 # a file the application's owner can write, a missing snapshot is loud, and symlinks planted in the (web-writable) backup directory at
 # predictable names are never followed. Runs do_backup with stub mysqldump/php-as-app; temp dirs only, no DB, never as root.

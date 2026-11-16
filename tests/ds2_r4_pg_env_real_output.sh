@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-twin-R4: the root-side parser (rivetit_pg_with_env) accepts the REAL output of deploy/lib/pg_dump_env.php.
 # Runs the real helper against a stub app tree (no database), feeds its stdout to the parser, with a stub in place of the dump script.
 set -uo pipefail

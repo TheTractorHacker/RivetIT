@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-131: the settings-encryption key never appears on a command line. A stub `php` records its argv; the real php does the work.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

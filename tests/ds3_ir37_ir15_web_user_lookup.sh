@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # Review IR37 + IR15: the web-user record that install-trusted-tooling.sh writes in the root-owned tooling directory is found from every
 # place the tooling runs from, using the REAL candidate list (no RIVETIT_WEB_USER_FILE override):
 #   - a refused backup.sh in the app tree still records the FAILED run in the app (as the web user),

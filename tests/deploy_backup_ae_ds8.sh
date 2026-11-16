@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 # IT-DS-8: deploy/backup.sh archives are authenticated (encrypt-then-MAC). REAL lib/backup_ae.php, REAL rivetit_ae_decrypt, real restore.sh
 # decrypt_and_extract and real backup.sh do_backup (stubbed mysqldump only); temp dirs, not root, no DB.
 set -uo pipefail
