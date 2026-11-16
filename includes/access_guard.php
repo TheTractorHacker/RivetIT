@@ -99,4 +99,17 @@ if (!function_exists('userMayAccessClient')) {
 
         return $parentClient === 0 || $parentClient === $clientId;
     }
+
+    /** IT-DS-97: an administrator, or an agent with no department restriction rows (may reach every department). */
+    function userIsDepartmentUnrestricted(\mysqli $mysqli, int $userId, bool $isAdmin): bool
+    {
+        if ($isAdmin) {
+            return true;
+        }
+        if ($userId <= 0) {
+            return false;
+        }
+
+        return !mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM user_client_permissions WHERE user_id = $userId LIMIT 1"));
+    }
 }
