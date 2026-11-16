@@ -34,6 +34,10 @@ if (isset($_POST['edit_oidc_provider'])) {
     $issuer = trim((string) ($_POST['oidc_issuer'] ?? ''));
     $clientId = trim((string) ($_POST['oidc_client_id'] ?? ''));
     $newSecret = trim((string) ($_POST['oidc_client_secret'] ?? ''));
+    // IT-DS-179: the allow-list of internal IdP hosts (platform setting, no migration); saved first so the check below can use it
+    $allowHosts = preg_split('/[\s,]+/', strtolower(trim((string) ($_POST['oidc_private_hosts_allow'] ?? ''))), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+    $allowHosts = array_values(array_unique(array_filter($allowHosts, static fn ($h) => preg_match('/^[a-z0-9]([a-z0-9.\-]{0,251}[a-z0-9])?$/', $h) === 1)));
+    \ITFlow\Platform\PlatformSettings::set($mysqli, 'oidc_private_hosts_allow', implode(',', array_slice($allowHosts, 0, 10)));
     $stored = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_oidc_client_secret, config_oidc_issuer FROM settings WHERE company_id = 1"));
     // IT-DS-35: the stored client secret was entered for the old issuer; it is never sent to a different one. Type it again.
     require_once __DIR__ . '/../../includes/integration_retarget.php';
@@ -53,7 +57,7 @@ if (isset($_POST['edit_oidc_provider'])) {
             redirect();
         }
         try {
-            portalOidcDiscovery($issuer);
+            portalOidcDiscovery($issuer, true);
         } catch (Throwable $e) {
             flash_alert('Could not verify this provider\'s OpenID discovery document. Settings were not enabled.', 'error');
             redirect();

@@ -58,6 +58,14 @@ try {
         if (($audience === 'agent' && !$agentEnabled) || ($audience === 'portal' && !$portalEnabled)) {
             throw new RuntimeException('disabled');
         }
+        // IT-DS-179: an anonymous GET starts a transaction; cap how often one address may (the discovery document is cached too)
+        require_once __DIR__ . '/../includes/redis_guards.php';
+        $oidcInitLimit = rivetRateLimit('oidc:init:' . (string) getIP(), 20, 60);
+        if (!$oidcInitLimit['allowed']) {
+            http_response_code(429);
+            header('Retry-After: ' . max(1, (int) $oidcInitLimit['retry_after']));
+            throw new RuntimeException('rate_limited');
+        }
         $document = portalOidcDiscovery($issuer);
         $state = portalOidcBase64Url(random_bytes(32));
         $nonce = portalOidcBase64Url(random_bytes(32));
@@ -116,9 +124,13 @@ try {
         || strcasecmp($token['token_type'], 'Bearer') !== 0) {
         throw new RuntimeException('invalid_token_response');
     }
-    $keys = portalOidcHttp($document['jwks_uri']);
-    $subject = portalOidcValidateToken($token['id_token'], $keys, $issuer, $clientId,
-        $pending['nonce'], $token['access_token']);
+    // IT-DS-179: signing keys come from the 10 minute cache; one refetch when the cached set does not verify this token (key rotation)
+    $keys = portalOidcJwks($document['jwks_uri']);
+    try {
+        $subject = portalOidcValidateToken($token['id_token'], $keys, $issuer, $clientId, $pending['nonce'], $token['access_token']);
+    } catch (Throwable $e) {
+        $subject = portalOidcValidateToken($token['id_token'], portalOidcJwks($document['jwks_uri'], true), $issuer, $clientId, $pending['nonce'], $token['access_token']);
+    }
     $userinfo = portalOidcHttp($document['userinfo_endpoint'], null, $token['access_token']);
     if (($userinfo['sub'] ?? null) !== $subject) {
         throw new RuntimeException('userinfo_mismatch');
