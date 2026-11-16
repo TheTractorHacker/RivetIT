@@ -608,7 +608,7 @@ if (isset($_POST['export_credentials_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Credentials-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -686,7 +686,7 @@ if (isset($_POST["import_credentials_csv"])) {
 
     //(Else)Check column count
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 6) {
         $error = true;
         flash_alert("Bad column count.", 'error');
@@ -695,10 +695,10 @@ if (isset($_POST["import_credentials_csv"])) {
     //Else, parse the file
     if (!$error){
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false){
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false){
             $duplicate_detect = 0;
             // IT-DS-95: reset every per-row value so a short row cannot inherit the previous row's fields.
             $name = ''; $description = ''; $username = ''; $password = ''; $totp = ''; $uri = '';
@@ -755,7 +755,7 @@ if (isset($_GET['download_credentials_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = "Credentials-Template.csv";
 
     //create a file pointer

@@ -532,7 +532,7 @@ if (isset($_POST['export_users_csv'])) {
     if ($count > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = "Users-" . date('Y-m-d') . ".csv";
 
         //create a file pointer

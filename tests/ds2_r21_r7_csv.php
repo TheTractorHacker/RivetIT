@@ -48,6 +48,17 @@ foreach (['agent', 'admin', 'src', 'includes', 'cron', 'guest', 'client', 'api']
 }
 $ok($bad === [], 'R21 no fputcsv call pairs the guard with a backslash escape' . ($bad ? ' (' . implode(', ', $bad) . ')' : ''));
 
+// module exports: formula guard + empty escape on every data row; importers read with the same empty escape
+$mod = []; $bs = []; $gc = [];
+foreach (glob("$root/agent/post/*.php") as $f) {
+    $c = (string) file_get_contents($f); $b = basename($f);
+    if (preg_match("/\\\$escape\\s*=\\s*'\\\\\\\\';/", $c)) { $bs[] = $b; }
+    if (preg_match('/fputcsv\\(\\$f, \\$lineData/', $c) && $b !== 'credential.php') { $mod[] = $b; }
+    if (preg_match('/fgetcsv\\([^)]*1000, [\'"],[\'"]\\)/', $c)) { $gc[] = $b; }
+}
+$ok($mod === [], 'R21 module exports write data rows through putRow (formula guard + empty escape)' . ($mod ? ' (' . implode(', ', $mod) . ')' : ''));
+$ok($bs === [], 'R21 no export sets a backslash escape' . ($bs ? ' (' . implode(', ', $bs) . ')' : ''));
+$ok($gc === [], 'R21 every importer reads with an empty escape' . ($gc ? ' (' . implode(', ', $gc) . ')' : ''));
 // R7: the credential export is lossless
 $cred = $src('agent/post/credential.php');
 $block = substr($cred, max(0, (int) strpos($cred, "'Name', 'Description', 'Username', 'Password', 'TOTP', 'URI'") - 200), 3200);
