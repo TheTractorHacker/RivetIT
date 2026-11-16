@@ -193,3 +193,17 @@ throwaway `install.sh` run with `--skip-tls --skip-firewall --skip-fail2ban`, or
 - **Bare-metal:** `sudo deploy/update.sh` — pulls code and runs any pending database migrations. Always
   take a fresh backup (or confirm the scheduled timer ran recently) before updating a production
   instance.
+
+## Required host step after updating (root-owned deploy tooling)
+
+The privileged scripts (`backup.sh`, `restore_drill.sh`, `restore.sh`, `restore_admin_zip.sh`) refuse to run as root from a folder the web
+user can write, and fail loudly (non-zero exit, `rivetit-deploy` syslog entry, `[REFUSED]` line in their log, a FAILED backup run in
+Administration > Backup). After updating, on bare metal run once:
+
+```bash
+sudo deploy/install-trusted-tooling.sh --repoint-units
+sudo systemctl daemon-reload
+```
+
+`deploy/update.sh` does this for you when it finds units still pointing into the app folder; the in-app Update App page cannot (it runs as
+the web user). Docker installs have no systemd units and are not affected. See `deploy/README.md`.

@@ -106,7 +106,7 @@ require_root() {
     if [[ "${EUID}" -ne 0 ]]; then
         die "This script must be run as root. Re-run with: sudo $0 $*"
     fi
-    require_trusted_tooling "${BASH_SOURCE[1]:-}"
+    require_trusted_tooling "${BASH_SOURCE[1]:-}" "$@"
 }
 
 # ---------------------------------------------------------------------------
@@ -133,12 +133,39 @@ rivetit_path_trusted() {
     return 0
 }
 
-# require_trusted_tooling [caller-script]: refuse to run privileged tooling (backup, restore, drill, update) from a tree the web
-# user can write: that user could replace common.sh/backup_extras.sh/the script itself and get root at the next timer run.
+# rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
+# It goes to syslog/journal (auth.err), to the log the script normally writes, and, for backup.sh, into the app as a FAILED backup
+# run (so Admin > Backup shows it, the failure alert fires and the "backup is stale" age keeps growing). The app step runs as the
+# web user, never as root, because the tree it comes from is exactly what was found untrusted.
+rivetit_report_refusal() {
+    local caller="$1" msg="$2"; shift 2
+    local name logf app="" a
+    name="$(basename "${caller:-unknown}" .sh)"
+    command -v logger >/dev/null 2>&1 && logger -t rivetit-deploy -p auth.err -- "${name}: ${msg}" 2>/dev/null || true
+    case "${name}" in
+        backup) logf="/var/log/itflow-backup.log" ;;
+        restore_drill) logf="/var/log/itflow-restore-drill.log" ;;
+        restore_admin_zip) logf="/var/log/itflow-restore-admin-zip.log" ;;
+        *) logf="/var/log/itflow-${name}.log" ;;
+    esac
+    logf="${RIVETIT_REFUSAL_LOG:-${logf}}"
+    { printf '%s [REFUSED] %s: %s\n' "$(_ts)" "${name}" "${msg}" >> "${logf}"; chmod 640 "${logf}"; } 2>/dev/null || true
+    for a in "$@"; do [[ "${a}" == --app-dir=* ]] && app="${a#--app-dir=}"; done
+    if [[ "${name}" == "backup" && -n "${app}" && -f "${app}/config.php" && "${EUID}" -eq 0 ]]; then
+        local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+        as_app_user "${app}" php "${lib}/backup_status.php" --app-dir="${app}" --ok=0 --started="$(date +%s)" \
+            --error="Backup refused: deploy tooling is writable by the web user (run deploy/install-trusted-tooling.sh)" >/dev/null 2>&1 || true
+    fi
+}
+
+# require_trusted_tooling CALLER [script args...]: refuse (exit 1, reported) to run privileged tooling (backup, restore, drill) from a
+# tree the web user can write: that user could replace common.sh/backup_extras.sh/the script itself and get root at the next timer run.
 # Install the root-owned copy with deploy/install-trusted-tooling.sh and run (and point the systemd units at) that copy.
-# RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 overrides, for an operator who reviewed the tree; it is never set by the shipped units.
+# RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 overrides, for an operator who reviewed the tree; the shipped units never set it.
+# RIVETIT_TOOLING_BOOTSTRAP=1 (update.sh only) warns, and reports, instead of refusing: update.sh is the tool that installs the copy.
 require_trusted_tooling() {
     local caller="${1:-}" lib why f
+    shift || true
     lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     for f in "${lib}/common.sh" "${caller}"; do
         [[ -n "${f}" ]] || continue
@@ -148,7 +175,14 @@ require_trusted_tooling() {
                 warn "Running although the tooling is not root-protected (${why}); RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set."
                 return 0
             fi
-            die "Refusing to run as root from a tree the web user can modify (${why}). Run: sudo deploy/install-trusted-tooling.sh, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}") (and point the systemd units there)."
+            local msg="Refusing to run as root from a tree the web user can modify (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}")."
+            if [[ "${RIVETIT_TOOLING_BOOTSTRAP:-}" == "1" ]]; then
+                warn "${msg} (continuing: this script installs the root-owned copy.)"
+                rivetit_report_refusal "${caller}" "WARNING ${msg}" "$@"
+                return 0
+            fi
+            rivetit_report_refusal "${caller}" "${msg}" "$@"
+            die "${msg}"
         fi
     done
     return 0

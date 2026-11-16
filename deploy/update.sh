@@ -49,6 +49,34 @@ source "${SCRIPT_DIR}/lib/common.sh"
 
 LOG_FILE="/var/log/itflow-update.log"
 
+# update.sh is the tool that installs the root-owned tooling copy (IT-DS-28), so it warns instead of refusing when it is itself
+# run from the web-user-writable tree.
+export RIVETIT_TOOLING_BOOTSTRAP=1
+RIVETIT_TRUSTED_DIR="${RIVETIT_TRUSTED_DIR:-/usr/local/lib/rivetit}"
+RIVETIT_UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
+
+# ensure_trusted_tooling(): a backup/restore-drill unit whose ExecStart still points into the app tree will REFUSE to run once this
+# version is installed, and the nightly backup would stop. Say so loudly, install the root-owned copy and repoint the units.
+ensure_trusted_tooling() {
+    local u stale=()
+    for u in "${RIVETIT_UNIT_DIR}"/rivetit-backup-*.service "${RIVETIT_UNIT_DIR}"/rivetit-restore-drill-*.service "${RIVETIT_UNIT_DIR}"/itflow-backup*.service "${RIVETIT_UNIT_DIR}"/itflow-restore-drill*.service; do
+        [[ -f "${u}" ]] || continue
+        grep -Eq '^ExecStart=.*bash [^ ]*/deploy/(backup|restore_drill)\.sh' "${u}" || continue
+        grep -Eq "^ExecStart=.*bash ${RIVETIT_TRUSTED_DIR}/deploy/" "${u}" || stale+=("${u}")
+    done
+    if [[ ${#stale[@]} -gt 0 ]]; then
+        warn "################################################################"
+        warn "HOST STEP REQUIRED: these systemd units still run the backup tooling from the web folder:"
+        for u in "${stale[@]}"; do warn "  ${u}"; done
+        warn "That tooling now refuses to run as root from a web-user-writable tree, so the nightly backup would FAIL."
+        warn "Installing the root-owned copy and repointing the units now (same as: sudo deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload)."
+        warn "################################################################"
+        logger -t rivetit-deploy -p auth.warning -- "update.sh: backup units pointed into the app tree; installing the root-owned tooling copy" 2>/dev/null || true
+        bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --src="${SCRIPT_DIR}" --dest="${RIVETIT_TRUSTED_DIR}" --repoint-units \
+            || die "install-trusted-tooling.sh failed; run it by hand before the next backup."
+    fi
+}
+
 APP_DIR=""
 PASSPHRASE_FILE=""
 NO_BACKUP_CONFIRMED=0
@@ -154,7 +182,10 @@ setup_logging() {
 run_pre_update_backup() {
     if [[ -n "${PASSPHRASE_FILE}" ]]; then
         announce "Taking a pre-update backup via deploy/backup.sh before touching anything."
-        if ! "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}"; then
+        local backup_script="${SCRIPT_DIR}/backup.sh"
+        # Prefer the root-owned copy: the tree copy refuses to run as root while the web user can write it.
+        [[ -x "${RIVETIT_TRUSTED_DIR}/deploy/backup.sh" ]] && backup_script="${RIVETIT_TRUSTED_DIR}/deploy/backup.sh"
+        if ! "${backup_script}" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}"; then
             die "Pre-update backup failed (deploy/backup.sh exited non-zero — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
         fi
         success "Pre-update backup completed successfully."
@@ -331,6 +362,7 @@ main() {
     require_root "$@"
     validate_args
     setup_logging
+    ensure_trusted_tooling
 
     info "=== RivetIT update starting for ${APP_DIR} ==="
 
@@ -350,6 +382,10 @@ main() {
     ensure_rivetit_redis "${SCRIPT_DIR}/templates"
     reload_php_fpm
     apply_web_routes
+    # deploy/ itself may have changed in this update: refresh the root-owned copy the timers run.
+    if [[ -d "${RIVETIT_TRUSTED_DIR}/deploy" ]]; then
+        bash "${APP_DIR}/deploy/install-trusted-tooling.sh" --src="${APP_DIR}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" >/dev/null || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy; run deploy/install-trusted-tooling.sh by hand."
+    fi
 
     success "=== Update complete for ${APP_DIR} ==="
 }

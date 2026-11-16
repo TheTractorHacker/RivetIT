@@ -377,6 +377,15 @@ $changelog_link = APP_CHANGELOG_URL !== ''
         </section>
     <?php } ?>
 
+    <div class="alert alert-warning mb-3" id="update-host-step" role="alert">
+        <strong>Server step required after this update.</strong> The backup, restore-drill and update tooling now runs from a root-owned
+        copy, and it refuses to run from the web folder. After updating, an administrator must run these once on the server
+        (they cannot be done from this page):
+        <pre class="mb-0 mt-2"><code>sudo deploy/install-trusted-tooling.sh --repoint-units
+sudo systemctl daemon-reload</code></pre>
+        Until then the nightly backup fails and Administration &gt; Backup shows it as failed. See deploy/README.md.
+    </div>
+
     <section class="card card-dark mb-3" id="update-checks">
         <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">
             <h3 class="card-title mb-0 me-auto"><i class="fas fa-fw fa-stethoscope me-2" aria-hidden="true"></i>Checks</h3>
