@@ -106,6 +106,10 @@ try {
     $_SESSION['login_method'] = 'odoo';
     $_SESSION['portal_auth_time'] = time();   // read by the SSO provider (oidc/authorize.php) to enforce its maximum sign-in age
     $_SESSION['portal_amr'] = 'fed';
+    // IT-DS-twin-R31: fresh idle/absolute clocks for this sign-in (the session keeps the previous person's otherwise)
+    unset($_SESSION['sec_row'], $_SESSION['sec_seen_db']);
+    $_SESSION['sec_created'] = time();
+    $_SESSION['sec_last']    = time();
     $session_user_id = (int) $account['user_id'];
     $session_ip = sanitizeInput(getIP());
     $session_user_agent = sanitizeInput($_SERVER['HTTP_USER_AGENT'] ?? '');

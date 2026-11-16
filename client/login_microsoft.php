@@ -150,6 +150,10 @@ if (isset($ms_input['code']) && is_string($ms_input['code']) && $ms_state !== ''
                 $_SESSION['login_method'] = "azure";
                 $_SESSION['portal_auth_time'] = time();   // read by the SSO provider (oidc/authorize.php) to enforce its maximum sign-in age
                 $_SESSION['portal_amr'] = 'fed';
+                // IT-DS-twin-R31: fresh idle/absolute clocks for this sign-in (the session keeps the previous person's otherwise)
+                unset($_SESSION['sec_row'], $_SESSION['sec_seen_db']);
+                $_SESSION['sec_created'] = time();
+                $_SESSION['sec_last']    = time();
 
                 // Logging
                 logAction("Client Login", "Success", "Client contact $upn successfully logged in via Entra", $client_id, $user_id);
