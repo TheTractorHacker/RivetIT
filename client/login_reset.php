@@ -61,12 +61,21 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
      */
     if (isset($_POST['password_reset_email_request'])) {
 
-        $email = sanitizeInput($_POST['email']);
+        $email = sanitizeInput($_POST['email'] ?? '');
 
-        $sql = mysqli_query($mysqli, "SELECT contact_id, contact_name, user_email, contact_client_id, user_id FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
-        $row = mysqli_fetch_assoc($sql);
+        // Throttle (IT-DS-121): a request mails the account and replaces its reset token, so an unthrottled caller could flood an inbox or
+        // keep every pending link of an account dead. Per address and per account; the answer shown never changes, so this is no oracle.
+        require_once '../includes/redis_guards.php';
+        $reset_ip_ok = rivetRateLimit('portal_reset:ip:' . getIP(), 20, 900)['allowed'];
+        $reset_acct_ok = rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email)), 3, 900)['allowed'];
 
-        if ($row['user_email'] == $email) {
+        $row = null;
+        if ($reset_ip_ok && $reset_acct_ok) {
+            $sql = mysqli_query($mysqli, "SELECT contact_id, contact_name, user_email, contact_client_id, user_id FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
+            $row = mysqli_fetch_assoc($sql);
+        }
+
+        if ($row && $row['user_email'] == $email) {
             $id = intval($row['contact_id']);
             $user_id = intval($row['user_id']);
             $name = sanitizeInput($row['contact_name']);
@@ -74,7 +83,8 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
 
             $token = randomString(32);
             $token_hash = hash('sha256', $token);
-            $url = "https://$config_base_url/client/login_reset.php?email=$email&token=$token&client=$client";
+            // http_build_query: a '+' (plus-addressing), '&' or '#' in the address must survive the round trip (IT-DS-122). $email is SQL-escaped, so use the stored value.
+            $url = "https://$config_base_url/client/login_reset.php?" . http_build_query(['email' => $row['user_email'], 'token' => $token, 'client' => $client]);
             mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash' WHERE user_id = $user_id LIMIT 1");
             mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client");
 
@@ -117,28 +127,42 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
      */
     } elseif (isset($_POST['password_reset_set_password'])) {
 
-        if (!isset($_POST['new_password']) || !isset($_POST['email']) || !isset($_POST['token']) || !isset($_POST['client'])) {
+        $reset_fields_ok = isset($_POST['new_password']) && isset($_POST['email']) && isset($_POST['token']) && isset($_POST['client']);
+        if (!$reset_fields_ok) {
             $_SESSION['login_message'] = WORDING_ERROR;
         }
 
-        $token = sanitizeInput($_POST['token']);
+        $token = sanitizeInput($_POST['token'] ?? '');
         $token_hash = mysqli_real_escape_string($mysqli, hash('sha256', $token));
-        $email = sanitizeInput($_POST['email']);
-        $client = intval($_POST['client']);
+        $email = sanitizeInput($_POST['email'] ?? '');
+        $client = intval($_POST['client'] ?? 0);
 
         // Query user
         $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash' AND contact_client_id = $client AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
         $user_row = mysqli_fetch_assoc($sql);
-        $contact_id = intval($user_row['contact_id']);
-        $user_id = intval($user_row['user_id']);
-        $name = sanitizeInput($user_row['contact_name']);
+        $contact_id = intval($user_row['contact_id'] ?? 0);
+        $user_id = intval($user_row['user_id'] ?? 0);
+        $name = sanitizeInput($user_row['contact_name'] ?? '');
 
         // Ensure the token is correct
-        if ($user_row && hash_equals((string)$user_row['user_password_reset_token'], hash('sha256', $token))) {
+        if ($reset_fields_ok && $user_row && hash_equals((string)$user_row['user_password_reset_token'], hash('sha256', $token))) {
+
+            // The reset must meet the same password policy as a signed-in change (IT-DS-44). A rejected password keeps the link valid so the
+            // person can try again; the link is only spent by a successful reset.
+            require_once '../includes/security_policy.php';
+            $reset_password = (string) $_POST['new_password'];
+            $reset_policy_error = $reset_password === '' ? 'Enter a new password.' : secPasswordPolicyError($reset_password, ['name' => $user_row['contact_name'] ?? '', 'email' => $user_row['user_email'] ?? '', 'username' => $user_row['user_email'] ?? ''], $mysqli);
+            if ($reset_policy_error !== null) {
+                $_SESSION['login_message'] = $reset_policy_error;
+                goto reset_page;
+            }
 
             // Set password, invalidate token, logging
-            $password = password_hash($_POST['new_password'], PASSWORD_DEFAULT);
+            $password = secPasswordHash($reset_password);
             mysqli_query($mysqli, "UPDATE users SET user_password = '$password', user_password_reset_token = NULL WHERE user_id = $user_id LIMIT 1");
+            // A reset ends every existing session of this login and its remember-me tokens (IT-DS-118).
+            require_once '../includes/security_sessions.php';
+            secSessionsOnPasswordChange($mysqli, $user_id, null);
             mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact User', log_action = 'Modify', log_description = 'Reset portal password for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client, log_user_id = $user_id");
 
             // Send confirmation email
@@ -185,6 +209,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
 
 }
 
+reset_page:
 ?>
 
 <!DOCTYPE html>

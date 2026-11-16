@@ -49,6 +49,16 @@ $portal_preview_client_id     = 0;
 $portal_preview_agent_user_id = 0;
 $portal_preview_agent_name    = '';
 
+/*
+ * Idle timeout, absolute lifetime and revocation (sign out everywhere, password change) for portal sessions and for the admin's agent
+ * session behind a preview, the same policy the agent area gets from includes/auth_check.php. A session that fails is emptied here, so the
+ * gates below send it to the sign-in page (IT-DS-118, IT-DS-119).
+ */
+require_once dirname(__DIR__, 2) . '/includes/security_sessions.php';
+if (isset($mysqli) && !empty($_SESSION['logged'])) {
+    secSessionEnforce($mysqli);
+}
+
 if (!isset($_SESSION['client_logged_in']) || !$_SESSION['client_logged_in']) {
 
     // No real portal login. The only other legitimate way to be here is an
@@ -170,6 +180,15 @@ if (!$portal_preview_active) {
 
     // Check User is archived
     if ($session_user_archived_at !== null) {
+        session_unset();
+        session_destroy();
+        redirect("/login.php");
+    }
+
+    // The login must still belong to a live contact of a live department: archiving or deleting the department, archiving the contact, or
+    // moving the person to another department ends the session at the next request (IT-DS-118).
+    $session_alive = mysqli_query($mysqli, "SELECT c.contact_id FROM contacts c JOIN clients cl ON cl.client_id = c.contact_client_id WHERE c.contact_id = $session_contact_id AND c.contact_client_id = $session_client_id AND c.contact_user_id = $session_user_id AND c.contact_archived_at IS NULL AND cl.client_archived_at IS NULL LIMIT 1");
+    if (!$session_alive || mysqli_num_rows($session_alive) === 0) {
         session_unset();
         session_destroy();
         redirect("/login.php");
