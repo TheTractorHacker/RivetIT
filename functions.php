@@ -3943,8 +3943,8 @@ function appNotify($type, $details, $action = null, $client_id = 0, $entity_id =
 
     $push_action = $action;
 
-    $type    = substr($type, 0, 200);
-    $details = mb_strcut((string) $details, 0, 1000, 'UTF-8');   // IT-DS-55: cut on a character boundary (varchar(1000) is utf8mb4)
+    $type    = mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8');
+    $details = mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 1000, 'UTF-8');   // IT-DS-55: cut on a character boundary (varchar(1000) is utf8mb4)
     $type_esc    = mysqli_real_escape_string($mysqli, $type);
     $details_esc = mysqli_real_escape_string($mysqli, $details);
     $client_id = intval($client_id);
@@ -3952,7 +3952,7 @@ function appNotify($type, $details, $action = null, $client_id = 0, $entity_id =
 
     $action_sql = is_null($action)
         ? "NULL"
-        : "'" . mysqli_real_escape_string($mysqli, substr($action, 0, 250)) . "'";
+        : "'" . mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 250, 'UTF-8')) . "'";
 
     $sql = mysqli_query($mysqli, "SELECT user_id, COALESCE(role_is_admin, 0) AS is_admin FROM users
         LEFT JOIN user_roles ON user_roles.role_id = users.user_role_id
@@ -4019,9 +4019,9 @@ function notifyUser($user_id, $type, $details, $action = null, $client_id = 0, $
     $client_id = intval($client_id);
     $entity_id = intval($entity_id);
 
-    $action_sql = is_null($action) ? "NULL" : "'" . mysqli_real_escape_string($mysqli, substr($action, 0, 250)) . "'";
-    $type_esc = mysqli_real_escape_string($mysqli, substr($type, 0, 200));
-    $details_esc = mysqli_real_escape_string($mysqli, mb_strcut((string) $details, 0, 1000, 'UTF-8'));   // IT-DS-55: never split a multi-byte character
+    $action_sql = is_null($action) ? "NULL" : "'" . mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 250, 'UTF-8')) . "'";
+    $type_esc = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
+    $details_esc = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 1000, 'UTF-8'));   // IT-DS-55: never split a multi-byte character
 
     mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = '$type_esc', notification = '$details_esc', notification_action = $action_sql, notification_client_id = $client_id, notification_entity_id = $entity_id, notification_user_id = $user_id");
 
@@ -4086,9 +4086,9 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     $raw_log_type = (string) $type;
     $raw_log_action = (string) $action;
     $raw_log_description = (string) $description;
-    $type = mysqli_real_escape_string($mysqli, substr($type, 0, 200));
-    $action = mysqli_real_escape_string($mysqli, substr($action, 0, 255));
-    $description = mysqli_real_escape_string($mysqli, substr($description, 0, 1000));
+    $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
+    $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
+    $description = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $description, 'UTF-8'), 0, 1000, 'UTF-8'));
     $session_ip_esc = mysqli_real_escape_string($mysqli, (string) $session_ip);
     $session_user_agent_esc = mysqli_real_escape_string($mysqli, (string) $session_user_agent);
 
@@ -4202,11 +4202,11 @@ function csatEmailRatingLinksHtml(string $base_url, int $ticket_id, string $url_
 function logApp($category, $type, $details) {
     global $mysqli;
 
-    $category = mysqli_real_escape_string($mysqli, substr($category, 0, 200));
+    $category = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $category, 'UTF-8'), 0, 200, 'UTF-8'));
     // 20000 (not the old 1000) so a full mobile-app crash stack trace + device/app
     // metadata (api/v1/crash_reports.php) fits without truncation; app_log_details
     // is TEXT as of DB 2.6.41 so the column itself no longer caps this either.
-    $details = mysqli_real_escape_string($mysqli, substr($details, 0, 20000));
+    $details = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 20000, 'UTF-8'));
 
     mysqli_query($mysqli, "INSERT INTO app_logs SET app_log_category = '$category', app_log_type = '$type', app_log_details = '$details'");
 }
@@ -4557,13 +4557,13 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
     ticketCategoryApplyOnCreate($mysqli, $id, intval($category_id));
 
     // Logging
-    logAction("Ticket", "Create", "Email parser: Department contact $contact_email_esc created ticket $ticket_prefix_esc$ticket_number ($subject) ($id)", $client_id, $id);
+    logAction("Ticket", "Create", "Email parser: Department contact $contact_email created ticket $config_ticket_prefix$ticket_number ($subject) ($id)", $client_id, $id);
 
     // Broadcast to active agents so the mobile app gets a push for it too,
     // even when the default-technician setting (Admin > Settings > Tickets)
     // assigned it - that setting only sets the fallback assignee, it doesn't
     // change who gets notified about new tickets.
-    appNotify("Ticket", "Email parser: $contact_email_esc raised a new ticket $ticket_prefix_esc$ticket_number - $subject", "/agent/ticket.php?ticket_id=$id" . ($client_id ? "&client_id=$client_id" : ''), $client_id, $id);
+    appNotify("Ticket", "Email parser: $contact_email raised a new ticket $config_ticket_prefix$ticket_number - $subject", "/agent/ticket.php?ticket_id=$id" . ($client_id ? "&client_id=$client_id" : ''), $client_id, $id);
 
     mkdirMissing(__DIR__ . '/uploads/tickets/');
     $att_dir = __DIR__ . '/uploads/tickets/' . $id . '/';
@@ -4599,7 +4599,7 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
             mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name = '$ticket_attachment_name_esc', ticket_attachment_reference_name = '$ticket_attachment_reference_name_esc', ticket_attachment_ticket_id = $id");
         } else {
             $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $att_name);
-            logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name_esc from Department contact $contact_email_esc for ticket $ticket_prefix_esc$ticket_number", $client_id, $id);
+            logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name from Department contact $contact_email for ticket $config_ticket_prefix$ticket_number", $client_id, $id);
         }
     }
 
@@ -4754,7 +4754,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             $config_ticket_prefix_esc = mysqli_real_escape_string($mysqli, $config_ticket_prefix);
             $ticket_number_esc2 = mysqli_real_escape_string($mysqli, $ticket_number);
 
-            appNotify("Ticket", "Email parser: $from_email attempted to re-open ticket $config_ticket_prefix_esc$ticket_number_esc2 (ID $ticket_id) - check inbox manually to see email", "/agent/ticket.php?ticket_id=$ticket_id$client_uri", $client_id);
+            appNotify("Ticket", "Email parser: $from_email attempted to re-open ticket $config_ticket_prefix$ticket_number (ID $ticket_id) - check inbox manually to see email", "/agent/ticket.php?ticket_id=$ticket_id$client_uri", $client_id);
 
             $email_subject = "Action required: This ticket is already closed";
             $email_body = "Hi there, <br><br>You've tried to reply to a ticket that is closed - we won't see your response. <br><br>Please raise a new ticket by sending a new e-mail to our support address below. <br><br>--<br>$company_name - Support<br>$outbound_from_email<br>$company_phone";
@@ -4846,7 +4846,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
                 mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name = '$ticket_attachment_name_esc', ticket_attachment_reference_name = '$ticket_attachment_reference_name_esc', ticket_attachment_reply_id = $reply_id, ticket_attachment_ticket_id = $ticket_id");
             } else {
                 $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $att_name);
-                logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name_esc from Department contact $from_email_esc for ticket $config_ticket_prefix$ticket_number_esc", $client_id, $ticket_id);
+                logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name from Department contact $from_email for ticket $config_ticket_prefix$ticket_number", $client_id, $ticket_id);
             }
         }
 
@@ -4881,7 +4881,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
 
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_status = 2, ticket_resolved_at = NULL WHERE ticket_id = $ticket_id AND ticket_client_id = $client_id LIMIT 1");
 
-        logAction("Ticket", "Edit", "Email parser: Department contact $from_email_esc updated ticket $config_ticket_prefix$ticket_number_esc ($subject)", $client_id, $ticket_id);
+        logAction("Ticket", "Edit", "Email parser: Department contact $from_email updated ticket $config_ticket_prefix$ticket_number ($subject)", $client_id, $ticket_id);
         customAction('ticket_reply_client', $ticket_id);
         $meta['outcome'] = 'reply_added';
         $meta['ticket_id'] = $ticket_id;

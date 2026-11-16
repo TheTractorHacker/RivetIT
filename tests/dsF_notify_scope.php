@@ -31,5 +31,9 @@ $long = str_repeat('Я', 700);   // 1400 bytes, 700 characters
 appNotify('Alert', $long, null, 0);
 $r = $mysqli->query("SELECT notification FROM notifications LIMIT 1")->fetch_row()[0];
 dsF_ok(mb_check_encoding($r, 'UTF-8') && strlen($r) <= 1000 && strlen($r) >= 998, 'multi-byte notice is truncated at a character boundary and stored (no invalid UTF-8 / no exception)');
+$mysqli->query("DELETE FROM notifications");
+appNotify('Alert', "bad byte \xD0 here " . str_repeat('Я', 800) . "\xFF", null, 0);
+$r = $mysqli->query("SELECT notification FROM notifications LIMIT 1");
+dsF_ok($r && ($row = $r->fetch_row()) && mb_check_encoding($row[0], 'UTF-8'), 'invalid UTF-8 in device text is scrubbed (no insert exception)');
 foreach (['notifications', 'user_client_permissions', 'users', 'user_roles'] as $t) { $mysqli->query("DELETE FROM $t"); }
 dsF_done();
