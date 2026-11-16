@@ -414,7 +414,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
 
         // An unknown e-mail must cost the same as a known one (IT-DS-146): one dummy hash + verify when nothing matched.
         if ($is_login_step && mysqli_num_rows($sql) === 0) {
-            password_verify($password, secPasswordHash('dummy-timing-equaliser'));
+            secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
         }
 
         while ($r = mysqli_fetch_assoc($sql)) {
@@ -426,7 +426,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 // exactly like a wrong one and this page is not a password oracle (IT-DS-147).
                 if ($ut === 1 && $config_login_key_required
                     && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']))) {
-                    password_verify($password, secPasswordHash('dummy-timing-equaliser'));
+                    secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
                     continue;
                 }
                 // Only Step 1 checks password

@@ -137,6 +137,30 @@ if (!function_exists('secSetting')) {
         return password_hash($password, PASSWORD_DEFAULT);
     }
 
+    /**
+     * IR31 / IT-DS-146: a fixed hash to verify against when there is no real account (or the hidden-login key is missing), so an unknown
+     * e-mail costs one verify, the same as a known account - not a fresh hash PLUS a verify (about twice as slow, an inverted oracle). The
+     * literal uses the same Argon2id parameters as secPasswordHashOptions(); without Argon2id (bcrypt platforms) one hash is made at first
+     * use and reused for the life of the process. Never hash on the request path.
+     */
+    function secDummyPasswordHash(): string
+    {
+        static $fallback = null;
+        if (defined('PASSWORD_ARGON2ID')) {
+            return '$argon2id$v=19$m=65536,t=3,p=1$1uPzHiqSLjwfRVs1LXotLQ$gP3IXFevk2MR3j/07usc3gELMwAlbVab99CvJjR1SJg';
+        }
+
+        return $fallback ??= password_hash('rivetit-timing-equaliser-not-a-credential', PASSWORD_DEFAULT);
+    }
+
+    /** Spend one password verification against the fixed dummy hash. Always returns false. */
+    function secDummyPasswordVerify(string $password): bool
+    {
+        password_verify($password, secDummyPasswordHash());
+
+        return false;
+    }
+
     /** True when a stored hash should be replaced at the next successful login (older algorithm or weaker parameters). */
     function secPasswordNeedsRehash(string $hash): bool
     {
