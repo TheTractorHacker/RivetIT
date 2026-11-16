@@ -66,22 +66,10 @@ function ical_dt($sql_dt) {
     return date('Ymd\THis', strtotime($sql_dt));
 }
 
-function ical_escape($str) {
-    $str = str_replace('\\', '\\\\', $str);
-    $str = str_replace(',',  '\,',   $str);
-    $str = str_replace(';',  '\;',   $str);
-    $str = str_replace("\n", '\n',   $str);
-    return $str;
-}
-
-function ical_fold($line) {
-    $out = '';
-    while (strlen($line) > 75) {
-        $out .= substr($line, 0, 75) . "\r\n ";
-        $line = substr($line, 75);
-    }
-    return $out . $line . "\r\n";
-}
+// IT-DS-40: escaping and folding live in includes/ical_text.php (CR-safe, UTF-8-safe)
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ical_text.php';
+function ical_escape($str) { return icalEscape((string) $str); }
+function ical_fold($line) { return icalFold((string) $line); }
 
 $now_stamp = date('Ymd\THis');
 $cal_name  = ical_escape($user_name . "'s Schedule");
@@ -104,7 +92,7 @@ while ($row = mysqli_fetch_assoc($result)) {
     if ($row['client_name']) $summary .= ' - ' . $row['client_name'];
 
     $url  = 'https://' . $config_base_url . '/agent/ticket.php?ticket_id=' . $tid;
-    $desc = ($row['ticket_appointment_notes'] ? $row['ticket_appointment_notes'] . '\n' : '') . $url;
+    $desc = ($row['ticket_appointment_notes'] ? $row['ticket_appointment_notes'] . "\n" : '') . $url;
     $loc  = $row['location_address'] ?: ($row['ticket_onsite'] ? 'Onsite' : 'Remote');
 
     $ical .= "BEGIN:VEVENT\r\n";
@@ -152,7 +140,7 @@ while ($row = mysqli_fetch_assoc($result_ts)) {
     if ($row['client_name']) $summary .= ' - ' . $row['client_name'];
 
     $url  = 'https://' . $config_base_url . '/agent/ticket.php?ticket_id=' . $tid;
-    $desc = ($row['schedule_notes'] ? $row['schedule_notes'] . '\n' : '') . $url;
+    $desc = ($row['schedule_notes'] ? $row['schedule_notes'] . "\n" : '') . $url;
     $loc  = $row['location_address'] ?: ($row['schedule_onsite'] ? 'Onsite' : 'Remote');
 
     $ical .= "BEGIN:VEVENT\r\n";
