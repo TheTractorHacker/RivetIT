@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/../support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 
 use ITFlow\Compliance\ComplianceCatalog;
 use ITFlow\Compliance\ComplianceService;

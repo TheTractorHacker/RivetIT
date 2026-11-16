@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * IT-DS-35 (handlers): every settings handler that stores a write-only secret drops it when the destination changes, and keeps it when it does not.
  * Each case runs the REAL handler file in a child process (handlers declare functions and exit through redirect()) against a SCRATCH database.
@@ -57,7 +58,7 @@ $q = fn (string $s) => $mysqli->query($s);
 $one = fn (string $s) => ($r = $mysqli->query($s)) ? ($r->fetch_row()[0] ?? null) : null;
 $enc = fn (string $v) => 'ENC:' . base64_encode($v);
 $run = function (string $handler, array $post) use ($root): array {
-    $env = ['DS35_CASE' => $handler, 'DS35_SPEC' => json_encode(['handler' => $handler, 'post' => $post]), 'RIVETIT_TEST_DB' => '1', 'RIVETIT_TEST_DB_NAME' => (string) getenv('RIVETIT_TEST_DB_NAME'), 'PATH' => (string) getenv('PATH')];
+    $env = ['DS35_CASE' => $handler, 'DS35_SPEC' => json_encode(['handler' => $handler, 'post' => $post]), 'RIVETIT_TEST_DB' => '1', 'RIVETIT_TEST_DB_NAME' => (string) getenv('RIVETIT_TEST_DB_NAME'), 'PATH' => (string) getenv('PATH')] + rivetitTestRedisEnv();
     $p = proc_open([PHP_BINARY, __FILE__], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
     $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); proc_close($p);
     $j = json_decode($out, true);

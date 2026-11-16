@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * REST API for event rules and their run log (api/v1/automation_rules.php) against a throw-away instance on a scratch database.

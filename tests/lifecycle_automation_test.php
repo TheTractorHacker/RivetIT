@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Employee lifecycle automation (issue #31, DB 2.6.213 / 2.6.214): role-change and transfer workflows and events, device actions,
  * delayed (scheduled) tasks, conditional tasks, onboarding form variables, directory-sync events, bulk onboarding, built-in presets,
@@ -451,7 +452,7 @@ $sku = '11111111-2222-3333-4444-555555555555';
 file_put_contents($store, json_encode([['id' => 'u-1', 'userPrincipalName' => "eve.$suffix@example.test", 'mail' => "eve.$suffix@example.test", 'displayName' => 'Eve', 'accountEnabled' => true, 'department' => 'Sales ' . $suffix],
     ['id' => 'u-2', 'userPrincipalName' => "nina.$suffix@example.test", 'mail' => "nina.$suffix@example.test", 'displayName' => 'Nina', 'accountEnabled' => true, 'department' => 'Elsewhere']]));
 @unlink($glog);
-$proc = proc_open(['php', '-S', "127.0.0.1:$port", $ROOT . '/tests/support/graph_mock_router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $ROOT, ['GRAPH_MOCK_STORE' => $store, 'GRAPH_MOCK_LOG' => $glog, 'PATH' => getenv('PATH')]);
+$proc = proc_open(['php', '-S', "127.0.0.1:$port", $ROOT . '/tests/support/graph_mock_router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $ROOT, ['GRAPH_MOCK_STORE' => $store, 'GRAPH_MOCK_LOG' => $glog, 'PATH' => getenv('PATH')] + rivetitTestRedisEnv());
 usleep(600000);
 $db->query("INSERT INTO microsoft_integrations SET tenant_id='tenant-x', client_id='client-x', client_secret_enc='" . $db->real_escape_string(encryptSetting('not-a-real-secret')) . "', enabled=1");
 $mi = (int) $db->insert_id;
