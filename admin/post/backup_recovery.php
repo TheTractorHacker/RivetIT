@@ -27,12 +27,21 @@ if (isset($_POST['save_recovery_settings'])) {
         return $v === 'auto' && $k === 'sync_interval_unifi' ? 'auto' : (string) max(0, min(1440, intval($v)));
     };
 
-    RecoverySettings::set($mysqli, 'drill_enabled', isset($_POST['drill_enabled']) ? '1' : '0');
-    RecoverySettings::set($mysqli, 'drill_db_host', trim(preg_replace('/[^A-Za-z0-9_.:\-]/', '', (string) ($_POST['drill_db_host'] ?? ''))));
-    RecoverySettings::set($mysqli, 'drill_db_user', trim(preg_replace('/[^A-Za-z0-9_.@\-]/', '', (string) ($_POST['drill_db_user'] ?? ''))));
+    $new_drill_host = trim(preg_replace('/[^A-Za-z0-9_.:\-]/', '', (string) ($_POST['drill_db_host'] ?? '')));
+    $new_drill_user = trim(preg_replace('/[^A-Za-z0-9_.@\-]/', '', (string) ($_POST['drill_db_user'] ?? '')));
+    // IT-DS-35: the saved drill database password belongs to one host and user. If either changes it is never used for the new one: it is removed (and the
+    // drill switched off) unless a new password is typed.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $drill_pass_dropped = RecoverySettings::get($mysqli, 'drill_db_pass') !== '' && trim((string) ($_POST['drill_db_pass'] ?? '')) === ''
+        && (integrationRetargeted(RecoverySettings::get($mysqli, 'drill_db_host'), $new_drill_host) || strcasecmp(RecoverySettings::get($mysqli, 'drill_db_user'), $new_drill_user) !== 0);
+    RecoverySettings::set($mysqli, 'drill_enabled', isset($_POST['drill_enabled']) && !$drill_pass_dropped ? '1' : '0');
+    RecoverySettings::set($mysqli, 'drill_db_host', $new_drill_host);
+    RecoverySettings::set($mysqli, 'drill_db_user', $new_drill_user);
     // Blank = keep the saved password (same convention as the S3 secret key and the backup passphrase on this page).
     if (trim((string) ($_POST['drill_db_pass'] ?? '')) !== '') {
         RecoverySettings::set($mysqli, 'drill_db_pass', encryptSetting(trim((string) $_POST['drill_db_pass'])));
+    } elseif ($drill_pass_dropped) {
+        RecoverySettings::set($mysqli, 'drill_db_pass', '');
     }
     RecoverySettings::set($mysqli, 'drill_tolerance_pct', $clamp('drill_tolerance_pct', 1, 50));
     RecoverySettings::set($mysqli, 'backup_stale_hours', $clamp('backup_stale_hours', 2, 720));
@@ -46,7 +55,7 @@ if (isset($_POST['save_recovery_settings'])) {
     RecoverySettings::set($mysqli, 'alert_email', implode(', ', $emails));
 
     logAction('Settings', 'Edit', "$session_name updated recovery settings (restore drill, backup and sync alerts)");
-    flash_alert('Recovery settings saved');
+    flash_alert($drill_pass_dropped ? 'Recovery settings saved. The drill database host or user changed, so the stored password was removed and the restore drill switched off: enter the password again.' : 'Recovery settings saved', $drill_pass_dropped ? 'warning' : 'success');
     redirect();
 }
 

@@ -199,16 +199,32 @@ if (isset($_POST['edit_mailbox'])) {
 
     // Blank-means-unchanged: only touch the encrypted password column if a new value was submitted.
     $imap_password_raw = trim($_POST['mailbox_imap_password'] ?? '');
+    $imap_password_dropped = false;
     if ($imap_password_raw !== '') {
         $imap_password_enc = mysqli_real_escape_string($mysqli, encryptSetting($imap_password_raw));
         $set .= ", mailbox_imap_password_enc = '$imap_password_enc'";
+    } else {
+        // IT-DS-35: the stored IMAP password was entered for one server and account. When the host, port, encryption, user name or mailbox type changes
+        // it is never sent to the new one: it is removed, the mailbox is switched off, and the password is typed again.
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_mb = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT mailbox_type, mailbox_imap_host, mailbox_imap_port, mailbox_imap_encryption, mailbox_imap_username, mailbox_imap_password_enc FROM mailboxes WHERE mailbox_id = $mailbox_id"));
+        if ($old_mb && (string) ($old_mb['mailbox_imap_password_enc'] ?? '') !== '') {
+            $moved = integrationRetargeted((string) ($old_mb['mailbox_imap_host'] ?? ''), (string) $imap_host, (int) ($old_mb['mailbox_imap_port'] ?? 0), (int) $imap_port_raw)
+                || (string) $old_mb['mailbox_type'] !== (string) $type
+                || strcasecmp((string) ($old_mb['mailbox_imap_username'] ?? ''), (string) $imap_username) !== 0
+                || (string) ($old_mb['mailbox_imap_encryption'] ?? '') !== (string) $imap_encryption;
+            if ($moved) {
+                $set .= ", mailbox_imap_password_enc = NULL, mailbox_active = 0";
+                $imap_password_dropped = true;
+            }
+        }
     }
 
     mysqli_query($mysqli, "UPDATE mailboxes SET $set WHERE mailbox_id = $mailbox_id");
 
-    logAction("Mailbox", "Edit", "$session_name edited mailbox $name ($email)", 0, $mailbox_id);
+    logAction("Mailbox", "Edit", "$session_name edited mailbox $name ($email)" . ($imap_password_dropped ? ' (server or account changed: stored IMAP password removed)' : ''), 0, $mailbox_id);
 
-    flash_alert("Mailbox <strong>" . htmlspecialchars(stripslashes($name), ENT_QUOTES) . "</strong> updated");
+    flash_alert("Mailbox <strong>" . htmlspecialchars(stripslashes($name), ENT_QUOTES) . "</strong> updated" . ($imap_password_dropped ? '. The server or account changed, so the stored password was removed and the mailbox switched off: enter the password again.' : ''), $imap_password_dropped ? 'warning' : 'success');
     redirect();
 }
 
