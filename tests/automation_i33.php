@@ -280,6 +280,10 @@ $fs = new FakeScript(); RunScriptAction::useDispatcher($fs);
 $in = ['script_id' => 77, 'run_as_user_id' => 3300, 'params' => "Service=Spooler\nForce=1", 'timeout_s' => 60];
 $cfg = $act('run_script')->validate($mysqli, $in, 'rmm.device.offline');
 $ok($cfg === ['script_id' => 77, 'run_as_user_id' => 3300, 'params' => ['Service' => 'Spooler', 'Force' => '1'], 'timeout_s' => 60], 'run_script: config validated (fixed params parsed)');
+// IT-DS-156: RuleEngine::save stamps the saving administrator; the action runs as the INTERSECTION of that administrator and the run-as technician
+$q("INSERT IGNORE INTO user_roles SET role_id = 3390, role_name = 'i33 admin', role_is_admin = 1, role_type = 1");
+$q("INSERT IGNORE INTO users SET user_id = 3390, user_name = 'Admin Author', user_email = 'author3390@x.test', user_password = 'x', user_type = 1, user_status = 1, user_role_id = 3390");
+$cfg['_author_user_id'] = 3390;
 $ok($throws(fn() => $act('run_script')->validate($mysqli, ['script_id' => 0, 'run_as_user_id' => 3300], 'x')) !== null, 'run_script: a script id is required');
 $ok($throws(fn() => $act('run_script')->validate($mysqli, ['script_id' => 1, 'run_as_user_id' => 3301], 'x')) !== null, 'run_script: the technician must be active');
 $ok($throws(fn() => $act('run_script')->validate($mysqli, ['script_id' => 1, 'run_as_user_id' => 3300, 'params' => 'bad name=1'], 'x')) !== null, 'run_script: parameter names are restricted');
