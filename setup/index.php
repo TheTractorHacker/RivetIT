@@ -7,6 +7,10 @@ if (file_exists("../config.php")) {
 
 include "../functions.php"; // Global Functions
 include "../includes/database_version.php";
+require_once __DIR__ . "/../includes/setup_guard.php";
+// The wizard needs a real session for its CSRF token and the first-user marker (it had none before: its flash messages were lost).
+// A fresh install has no database yet, so session_init.php runs with $mysqli unset.
+require_once __DIR__ . "/../includes/session_init.php";
 
 if (!isset($config_enable_setup)) {
     $config_enable_setup = 1;
@@ -15,6 +19,12 @@ if (!isset($config_enable_setup)) {
 if ($config_enable_setup == 0) {
     header("Location: /login.php");
     exit;
+}
+
+// Every setup POST needs the wizard's own CSRF token (there is no login to hang one on yet). IT-DS-151
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !setupCsrfValid($_POST['setup_csrf'] ?? null)) {
+    http_response_code(403);
+    exit('Invalid or missing setup token. Reload the setup page and try again.');
 }
 
 $mysqli_available = isset($mysqli) && $mysqli instanceof mysqli;
@@ -50,11 +60,14 @@ if (isset($_POST['add_database'])) {
         exit;
     }
 
-    $host = filter_var(trim($_POST['host']), FILTER_SANITIZE_STRING);
-    $database = filter_var(trim($_POST['database']), FILTER_SANITIZE_STRING);
-    $username = filter_var(trim($_POST['username']), FILTER_SANITIZE_STRING);
-    $password = filter_var(trim($_POST['password']), FILTER_SANITIZE_STRING);
-    $config_base_url = $_SERVER['HTTP_HOST'];
+    $host = trim((string) ($_POST['host'] ?? ''));
+    $database = trim((string) ($_POST['database'] ?? ''));
+    $username = trim((string) ($_POST['username'] ?? ''));
+    $password = trim((string) ($_POST['password'] ?? ''));
+    $config_base_url = (string) $_SERVER['HTTP_HOST'];
+    if (!preg_match('/^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.\-]+)(:[0-9]{1,5})?$/', $config_base_url)) {
+        die('Invalid host name in the request.');
+    }
 
     $installation_id = randomString(32);
 
@@ -82,7 +95,7 @@ if (isset($_POST['add_database'])) {
     // Empty = the product name (APP_NAME, includes/branding.php) at runtime: appDisplayName() in functions.php.
     // Writing the name itself would pin it, so a later rename or RIVETIT_APP_NAME would not reach the e-mails.
     $new_config .= "\$config_app_name = ''; // empty: use the product name (APP_NAME)\n";
-    $new_config .= sprintf("\$config_base_url = '%s';\n", addslashes($config_base_url));
+    $new_config .= "\$config_base_url = " . var_export($config_base_url, true) . ";\n";
     $new_config .= "\$config_https_only = TRUE;\n";
     $new_config .= "\$repo_branch = 'master';\n";
     $new_config .= "\$installation_id = '$installation_id';\n";
@@ -143,6 +156,13 @@ if (isset($_POST['add_database'])) {
 }
 
 if (isset($_POST['restore'])) {
+
+    // An install that already has users is a finished (or taken-over) install: never wipe it from this unauthenticated page.
+    // A restore into an empty database is the legitimate first-boot case. (IT-DS-151)
+    if (setupInstallHasUsers($mysqli ?? null)) {
+        http_response_code(403);
+        exit('Users already exist in this database, so setup will not restore over it. Restore with deploy/restore_admin_zip.sh instead, or clear the users first.');
+    }
 
     // ---------- Long-running guards ----------
     @set_time_limit(0);
@@ -268,6 +288,32 @@ if (isset($_POST['restore'])) {
     $zip->close();
     @unlink($tempZip);
 
+    // ---------- 3b) Validate uploads.zip into a staging directory BEFORE touching the database or uploads/ (IT-DS-152) ----------
+    // Only types the web server could execute are refused (the Files module legitimately stores .ps1/.bat); a failure here
+    // leaves the existing install untouched.
+    $uploadsZipPath = "$tempDir/uploads.zip";
+    if (!file_exists($uploadsZipPath)) {
+        deleteDir($tempDir);
+        die("Missing uploads.zip in the backup archive.");
+    }
+    $stageZip = new ZipArchive;
+    if ($stageZip->open($uploadsZipPath) !== TRUE) {
+        deleteDir($tempDir);
+        die("Failed to open uploads.zip in backup.");
+    }
+    $stageDir = "$tempDir/uploads_stage";
+    $stageResult = extractUploadsZipWithValidationReport($stageZip, $stageDir, [
+        'blocked_exts' => ['php','php3','php4','php5','php7','php8','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess'],
+    ]);
+    $stageZip->close();
+    if (!$stageResult['ok']) {
+        deleteDir($tempDir);
+        $reasons = array_map(function ($issue) {
+            return htmlspecialchars($issue['path'], ENT_QUOTES, 'UTF-8') . ': ' . htmlspecialchars($issue['reason'], ENT_QUOTES, 'UTF-8');
+        }, $stageResult['issues'] ?? []);
+        die("uploads.zip failed validation; nothing was changed:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
+    }
+
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
     $sqlPath = "$tempDir/db.sql";
     if (file_exists($sqlPath)) {
@@ -327,16 +373,9 @@ if (isset($_POST['restore'])) {
         die("Missing uploads.zip in the backup archive.");
     }
 
-    $uploads = new ZipArchive;
-    if ($uploads->open($uploadsZip) !== TRUE) {
-        deleteDir($tempDir);
-        die("Failed to open uploads.zip in backup.");
-    }
-
     // Ensure uploads dir exists then clean it
     if (!is_dir($uploadDir)) {
         if (!mkdir($uploadDir, 0750, true)) {
-            $uploads->close();
             deleteDir($tempDir);
             die("Failed to create uploads directory.");
         }
@@ -349,19 +388,24 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    // Extract uploads.zip into /uploads with full validation - boundary/zip-slip,
-    // dangerous file extensions, and executable/script content are all checked before
-    // anything is written (see setup/setup_functions.php). Replaces the old inline
-    // check that only caught zip-slip and let any file type through.
-    $extractResult = extractUploadsZipWithValidationReport($uploads, $uploadDir);
-    $uploads->close();
-
-    if (!$extractResult['ok']) {
-        deleteDir($tempDir);
-        $reasons = array_map(function ($issue) {
-            return htmlspecialchars($issue['path'], ENT_QUOTES, 'UTF-8') . ': ' . htmlspecialchars($issue['reason'], ENT_QUOTES, 'UTF-8');
-        }, $extractResult['issues'] ?? []);
-        die("uploads.zip failed validation and was not restored:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
+    // Copy the already validated staging tree into uploads/.
+    $stageReal = realpath($stageDir);
+    if ($stageReal !== false) {
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($stageReal, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST
+        ) as $node) {
+            $rel = substr($node->getPathname(), strlen($stageReal) + 1);
+            $dest = $uploadDir . $rel;
+            if ($node->isLink()) { continue; }
+            if ($node->isDir()) { @mkdir($dest, 0750, true); continue; }
+            @mkdir(dirname($dest), 0750, true);
+            if (!copy($node->getPathname(), $dest)) {
+                deleteDir($tempDir);
+                die("Failed to place a restored upload file.");
+            }
+            @chmod($dest, 0640);
+        }
     }
 
     // Verify uploads isn’t empty
@@ -466,6 +510,8 @@ if (isset($_POST['add_user'])) {
     // recover it otherwise. Must happen here, not later.
     setCanonicalVaultKey($mysqli, $site_encryption_master_key);
 
+    $_SESSION['setup_user_created'] = true;   // company / localisation steps are only for the session that created the first user (IT-DS-151)
+
     mkdirMissing("../uploads/users/$first_user_id");
 
     //Check to see if a file is attached
@@ -523,6 +569,11 @@ if (isset($_POST['add_user'])) {
 }
 
 if (isset($_POST['add_company_settings'])) {
+
+    if (empty($_SESSION['setup_user_created'])) {
+        http_response_code(403);
+        exit('Company setup is only available to the session that just created the first user.');
+    }
 
     $name = sanitizeInput($_POST['name']);
     $country = sanitizeInput($_POST['country']);
@@ -728,6 +779,11 @@ if (isset($_POST['add_company_settings'])) {
 }
 
 if (isset($_POST['add_localization_settings'])) {
+
+    if (empty($_SESSION['setup_user_created'])) {
+        http_response_code(403);
+        exit('Localization setup is only available to the session that just created the first user.');
+    }
 
     $locale = sanitizeInput($_POST['locale']);
     $currency_code = sanitizeInput($_POST['currency_code']);
@@ -1229,6 +1285,7 @@ if (isset($_POST['add_telemetry'])) {
                             } else {
                             ?>
                                 <form method="post" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
 
                                     <h5>Database Connection Details</h5>
 
@@ -1314,6 +1371,7 @@ if (isset($_POST['add_telemetry'])) {
                                 scheduled timer) is a separate, command-line operation — see
                                 <code>deploy/restore.sh</code> in <code>deploy/README.md</code>, not this form.</small></p>
                                 <form method="post" enctype="multipart/form-data" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
                                     <label>Restore <?= htmlspecialchars(APP_NAME) ?> Backup (.zip)</label>
                                     <input type="file" class="form-control" name="backup_zip" accept=".zip" required>
                                     <div class="form-group mt-3">
@@ -1352,6 +1410,7 @@ if (isset($_POST['add_telemetry'])) {
                         <div class="card-body">
 
                             <form method="post" enctype="multipart/form-data" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
                                 <div class="form-group">
                                     <label>Name <strong class="text-danger">*</strong></label>
                                     <div class="input-group">
@@ -1405,6 +1464,7 @@ if (isset($_POST['add_telemetry'])) {
                         </div>
                         <div class="card-body">
                             <form method="post" enctype="multipart/form-data" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
 
                                 <div class="form-group">
                                     <label>Company Name <strong class="text-danger">*</strong></label>
@@ -1534,6 +1594,7 @@ if (isset($_POST['add_telemetry'])) {
                         </div>
                         <div class="card-body">
                             <form method="post" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
 
                                 <div class="form-group">
                                     <label>Language <strong class="text-danger">*</strong></label>
@@ -1599,6 +1660,7 @@ if (isset($_POST['add_telemetry'])) {
                         </div>
                         <div class="card-body">
                             <form method="post" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
                                 <p class="text-muted mb-0"><small><?= htmlspecialchars(APP_NAME) ?> does not collect or send telemetry. Nothing about this installation is ever sent anywhere.</small></p>
 
                                 <hr>

@@ -191,7 +191,7 @@ if (!function_exists('safeExtractZip')) {
             @chmod($target, 0640);
 
             $real = realpath($target);
-            if ($real === false || strpos($real, $rootReal) !== 0) {
+            if ($real === false || !str_starts_with($real, $rootReal . DIRECTORY_SEPARATOR)) {
                 @unlink($target);
                 throw new RuntimeException("Boundary check failed (file) for $name");
             }
@@ -493,6 +493,12 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
                 continue;
             }
 
+            // A `..` segment is never legitimate in a backup (IT-DS-153)
+            if (in_array('..', preg_split('#[\\\\/]#', $name) ?: [], true)) {
+                $issues[] = ['path' => $name, 'reason' => 'Path traversal segment (..)'];
+                continue;
+            }
+
             // Directories: defer creation to commit phase
             if (str_ends_with($name, '/')) continue;
 
@@ -592,7 +598,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
 
             $realFinalDir = realpath($finalDir);
-            if ($realFinalDir === false || strpos($realFinalDir, $rootReal) !== 0) {
+            if ($realFinalDir === false || ($realFinalDir !== $rootReal && !str_starts_with($realFinalDir, $rootReal . DIRECTORY_SEPARATOR))) {
                 foreach ($pending as $r) { @unlink($r['tmp']); }
                 return ['ok' => false, 'issues' => [['path' => $p['name'], 'reason' => 'Path traversal detected at commit phase']]];
             }
@@ -608,7 +614,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
 
             @chmod($p['target'], 0640);
             $real = realpath($p['target']);
-            if ($real === false || strpos($real, $rootReal) !== 0) {
+            if ($real === false || !str_starts_with($real, $rootReal . DIRECTORY_SEPARATOR)) {
                 @unlink($p['target']);
                 foreach ($pending as $r) { @unlink($r['tmp']); }
                 return ['ok' => false, 'issues' => [['path' => $p['name'], 'reason' => 'Boundary check failed after write']]];
