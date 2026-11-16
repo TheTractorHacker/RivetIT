@@ -102,7 +102,7 @@ class AuditService
         $entityIdStr = $entityId === null ? null : (string) $entityId;
         $metadataJson = $metadata ? json_encode($metadata) : null;
         $summary = $summary === null ? null : mb_substr($summary, 0, 500);
-        $ip = $_SERVER['REMOTE_ADDR'] ?? null;
+        $ip = ClientIp::resolve(); // IT-DS-154: the configured client IP, not the proxy
         $ua = isset($_SERVER['HTTP_USER_AGENT']) ? substr($_SERVER['HTTP_USER_AGENT'], 0, 255) : null;
         $requestId = $_SERVER['RIVET_REQUEST_ID'] ?? null; // never the client's X-Request-ID header
         $stmt = $this->mysqli->prepare(
