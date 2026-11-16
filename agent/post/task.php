@@ -330,6 +330,12 @@ if (isset($_GET['complete_task'])) {
         enforceClientAccess($client_id);
     }
 
+    // IT-DS-99: a task waiting for (or refused) approval cannot be completed from here
+    if (taskApprovalBlocks($mysqli, $task_id)) {
+        flash_alert("This task is waiting for approval (or was declined) and cannot be marked complete.", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli, "UPDATE tasks SET task_completed_at = NOW(), task_completed_by = $session_user_id, task_progress = 100 WHERE task_id = $task_id");
 
     // A repeating project task creates its next occurrence now (once; DB 2.6.209)
@@ -667,7 +673,8 @@ if (isset($_GET['complete_all_tasks'])) {
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 
-    mysqli_query($mysqli, "UPDATE tasks SET task_completed_at = NOW(), task_completed_by = $session_user_id WHERE task_ticket_id = $ticket_id AND task_completed_at IS NULL");
+    // IT-DS-99: tasks with a pending or declined approval are skipped
+    mysqli_query($mysqli, "UPDATE tasks SET task_completed_at = NOW(), task_completed_by = $session_user_id WHERE task_ticket_id = $ticket_id AND task_completed_at IS NULL AND NOT " . TASK_APPROVAL_BLOCK_SQL);
 
     // Add reply
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Marked all tasks complete', ticket_reply_type = 'System', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
