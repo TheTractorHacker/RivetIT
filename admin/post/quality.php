@@ -125,8 +125,15 @@ if (isset($_POST['save_quality_connection'])) {
     $vals = ['qs_qms_url' => $url === '' ? null : $url, 'qs_token_url' => $tokenUrl === '' ? null : $tokenUrl, 'qs_client_id' => $clientId === '' ? null : $clientId, 'qs_scope' => $scope,
         'qs_token_enc' => null, 'qs_token_expires_at' => null];   // a changed address or credential must never reuse the cached token
     $newSecret = (string) ($_POST['client_secret'] ?? '');
+    require_once __DIR__ . '/../../includes/quality_retarget.php';
+    $oldCfg = QualityConfig::load($mysqli);
+    $retargeted = qualityConnectionRetargeted((string) ($oldCfg['qs_qms_url'] ?? ''), (string) ($oldCfg['qs_token_url'] ?? ''), (string) $url, $tokenUrl);
     if (!empty($_POST['clear_secret'])) {
         $vals['qs_client_secret_enc'] = null;
+    } elseif ($newSecret === '' && $retargeted) {
+        // The stored secret was entered for the old address; it is never sent to a new one. Type it again to keep using it. (IT-DS-35)
+        $vals['qs_client_secret_enc'] = null;
+        flash_alert('The address changed, so the stored client secret was removed. Enter the client secret again.', 'warning');
     } elseif ($newSecret !== '') {
         if (strlen($newSecret) > 512) {
             flash_alert('That client secret is too long.', 'danger');
