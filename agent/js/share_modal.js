@@ -51,7 +51,7 @@ function generateShareLink() {
             function(data) {
 
                 // If we get a response from ajax.php, parse it as JSON
-                const response = JSON.parse(data);
+                const response = (typeof data === "string") ? JSON.parse(data) : data;
 
                 // Hide the div/form & button used to generate the link
                 document.getElementById("div_share_link_form").hidden = true;
@@ -64,7 +64,12 @@ function generateShareLink() {
                 // Copy link to clipboard
                 navigator.clipboard.writeText(response);
             }
-        );
+        ).fail(function (xhr) {
+            // IT-DS-20: the server refuses until the vault step-up is done (or the reveal cap resets)
+            let msg = 'The share link could not be created.';
+            try { msg = (xhr.responseJSON && xhr.responseJSON.error) || msg; } catch (e) { /* keep the generic text */ }
+            if (window.RivetDialog && RivetDialog.alert) { RivetDialog.alert(msg); } else { alert(msg); }
+        });
     }
 }
 

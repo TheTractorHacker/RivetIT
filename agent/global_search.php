@@ -150,9 +150,13 @@ if (isset($_GET['query'])) {
     // matching agent/kb_articles.php's own central-list query.
     $sql_kb_articles = null;
     if (!empty($config_module_enable_kb) && lookupUserPermission('module_kb') >= 1) {
+        // IT-DS-18: department scope + literal wildcards
+        require_once __DIR__ . '/../includes/kb_search_scope.php';
+        $kb_like = kbLikeTerm($mysqli, (string) $_GET['query']);
+        $kb_scope = kbArticleScopeSql('kb_articles.kb_article_client_id');
         $sql_kb_articles = mysqli_query($mysqli, "SELECT kb_article_id, kb_article_title FROM kb_articles
-            WHERE kb_article_archived_at IS NULL
-                AND (kb_article_title LIKE '%$query%' OR kb_article_content_raw LIKE '%$query%')
+            WHERE kb_article_archived_at IS NULL $kb_scope
+                AND (kb_article_title LIKE '%$query%' OR kb_article_content_raw LIKE '%$kb_like%')
             ORDER BY kb_article_updated_at DESC LIMIT 5"
         );
     }

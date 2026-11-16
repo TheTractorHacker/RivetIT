@@ -13,10 +13,13 @@ if (isset($_GET['client_id'])) {
 
     if (isset($_GET['filter_client_id']) && $_GET['filter_client_id'] !== '') {
         $filter_client_id = intval($_GET['filter_client_id']);
+        // IT-DS-18: a department filter is only honoured for a department the agent may open
+        enforceClientAccess($filter_client_id);
         $kb_scope_query = "AND kb_article_client_id = $filter_client_id";
     } else {
         $filter_client_id = '';
-        $kb_scope_query = '';
+        // IT-DS-18: the unfiltered central list shows company-wide articles plus the agent's own departments
+        $kb_scope_query = clientAccessScopeSql('kb_articles.kb_article_client_id');
     }
 }
 
