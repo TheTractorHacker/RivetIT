@@ -375,7 +375,9 @@ main() {
 
     read_app_config "${APP_DIR}"
     # The key file backup.sh writes next to the archive is used automatically unless one was named.
-    if [[ -z "${SETTINGS_KEY_FILE}" && -f "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
+    if [[ -z "${SETTINGS_KEY_FILE}" && -L "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
+        warn "Ignoring ${BACKUP_FILE%.tar.gz.enc}.settings-key: it is a symlink (the backup directory is writable by the web user). Pass the real file with --settings-key-file."
+    elif [[ -z "${SETTINGS_KEY_FILE}" && -f "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
         SETTINGS_KEY_FILE="${BACKUP_FILE%.tar.gz.enc}.settings-key"
         info "Found the settings-key file next to the archive: ${SETTINGS_KEY_FILE}"
     fi
