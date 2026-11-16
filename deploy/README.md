@@ -294,9 +294,12 @@ right next to it.
 
 ### Archive key derivation and the settings-key file
 
-`backup.sh` encrypts each archive with `openssl enc -aes-256-cbc -pbkdf2 -iter 600000` (OpenSSL's own default
-is only 10000 iterations). `restore.sh` tries 600000 first and falls back to the old default, so archives made
-by earlier versions still restore with no flag.
+`backup.sh` writes **authenticated** archives (IT-DS-8): AES-256-CBC encrypt-then-MAC, with an HMAC-SHA256 over the whole
+ciphertext (`deploy/lib/backup_ae.php`; format magic `RIVETIT-BACKUP-AE2`). The encryption and MAC keys are derived separately from
+the passphrase (PBKDF2, 600000 iterations, then HKDF). `restore.sh` and `restore_drill.sh` verify the tag in constant time **before**
+decrypting or extracting anything, so a tampered, truncated or wrong-passphrase archive is refused. Archives made by earlier versions
+(unauthenticated `openssl enc` CBC) are refused unless you pass `--allow-unauthenticated`, which prints a loud warning; take a fresh
+backup after restoring one.
 
 The archive **no longer contains `config_settings_enc_key`**. That key unlocks every stored SMTP/IMAP password,
 RMM/webhook secret and the wrapped credential-vault master key in the dump, so it must not sit in the same file as

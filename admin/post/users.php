@@ -321,6 +321,7 @@ if (isset($_POST['edit_user'])) {
     if (!empty($two_fa) && $two_fa == 'disable') {
         mysqli_query($mysqli, "UPDATE users SET user_token = '' WHERE user_id = '$user_id'");
         secRecoveryCodesDelete($mysqli, intval($user_id));
+        userRevokeOtherLogins($mysqli, intval($user_id), intval($user_id) === intval($session_user_id) ? (intval($_SESSION['sec_row'] ?? 0) ?: null) : null, 'mfa_disabled');   // IT-DS-17
         mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'User', log_action = 'Modify', log_description = '$session_name disabled 2FA for $name', log_ip = '$session_ip', log_user_agent = '$session_user_agent', log_user_id = $session_user_id");
     }
 
@@ -412,6 +413,7 @@ if (isset($_GET['disable_2fa'])) {
     $user_name = sanitizeInput(getFieldById('users', $user_id, 'user_name'));
     mysqli_query($mysqli, "UPDATE users SET user_token = NULL WHERE user_id = $user_id");
     secRecoveryCodesDelete($mysqli, $user_id);
+    userRevokeOtherLogins($mysqli, $user_id, null, 'mfa_disabled');   // IT-DS-17
     logAction("User", "Edit", "$session_name disabled 2FA for $user_name", 0, $user_id);
     flash_alert("2FA disabled for <strong>$user_name</strong>.", 'warning');
     redirect();
@@ -427,6 +429,7 @@ if (isset($_GET['delete_passkey'])) {
     }
     $user_name  = sanitizeInput(getFieldById('users', $user_id, 'user_name'));
     mysqli_query($mysqli, "DELETE FROM user_passkeys WHERE passkey_id = $passkey_id AND passkey_user_id = $user_id");
+    userRevokeOtherLogins($mysqli, $user_id, null, 'passkey_removed');   // IT-DS-17
     logAction("User", "Edit", "$session_name deleted a passkey for $user_name", 0, $user_id);
     flash_alert("Passkey deleted for <strong>$user_name</strong>.", 'warning');
     redirect();

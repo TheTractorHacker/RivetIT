@@ -60,3 +60,22 @@ if (!function_exists('userRevokeAllLoginCredentials')) {
         }
     }
 }
+
+if (!function_exists('userRevokeOtherLogins')) {
+    /**
+     * A change to HOW an account signs in (passkey added or removed, MFA turned on or off, "sign out everywhere", an administrator resetting MFA or a
+     * passkey) ends every other way into it: other browser sessions (all of them when $keepSessionRow is null), remember-me cookies, mobile / portal API tokens
+     * with their cached vault key, and MCP grants (IT-DS-17). $keepSessionRow = the browser that made the change.
+     */
+    function userRevokeOtherLogins(mysqli $mysqli, int $userId, ?int $keepSessionRow, string $reason): int
+    {
+        try {
+            mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $userId");
+        } catch (\Throwable $e) {
+        }
+        $ended = function_exists('secSessionRevokeAll') ? secSessionRevokeAll($mysqli, $userId, $keepSessionRow, $reason) : 0;
+        userRevokeBearerCredentials($mysqli, $userId);
+
+        return $ended;
+    }
+}

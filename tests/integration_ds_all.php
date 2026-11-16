@@ -50,10 +50,10 @@ dsF_ok(count($left) === 1 && $left[0]['token_hash'] === str_repeat('a', 64), 'ke
 userRevokeBearerCredentials($db, $u);
 dsF_ok($db->query("SELECT COUNT(*) FROM api_tokens WHERE token_user_id = $u")->fetch_row()[0] == 0, 'no keep hash: all mobile tokens end');
 foreach ([['agent/user/post/profile.php', 'userRevokeBearerCredentials('], ['api/v1/me.php', 'userRevokeBearerCredentials('],
-          ['client/post.php', 'portalApiRevokeTokens('], ['client/login_reset.php', 'portalApiRevokeTokens('], ['agent/post/contact.php', 'portalApiRevokeTokens(']] as [$f, $needle]) {
+          ['client/post.php', 'userRevokeBearerCredentials('], ['client/login_reset.php', 'userRevokeBearerCredentials('], ['agent/post/contact.php', 'userRevokeBearerCredentials(']] as [$f, $needle]) {
     dsF_ok(str_contains($src($f), $needle), "$f revokes bearer credentials");
 }
-dsF_ok(substr_count($src('client/post.php'), 'portalApiRevokeTokens(') === 3, 'portal password change, 2FA enable and 2FA disable each end employee API tokens');
+dsF_ok(substr_count($src('client/post.php'), 'userRevokeBearerCredentials(') + substr_count($src('client/post.php'), 'userRevokeOtherLogins(') === 3, 'portal password change, 2FA enable and 2FA disable each end employee API tokens');
 $f = $src('functions.php');
 dsF_ok(str_contains($f, 'includes/user_credentials_revoke.php') && str_contains($f, 'includes/portal_api_tokens.php') && str_contains($f, 'includes/ticket_outtake_gate.php'), 'functions.php loads the revoke and outtake helpers');
 

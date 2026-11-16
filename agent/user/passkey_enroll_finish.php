@@ -67,6 +67,7 @@ try {
     ");
 
     logAction("Passkey", "Register", "$session_name registered passkey $name", 0, $uid);
+    userRevokeOtherLogins($mysqli, (int) $uid, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'passkey_added');   // IT-DS-17: a new permanent credential re-validates every other login
 
     // Seed the passkey-stored encryption key from this (password-authenticated)
     // session's true master key, so the first passkey login never needs to self-heal.

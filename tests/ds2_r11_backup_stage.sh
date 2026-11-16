@@ -11,7 +11,7 @@ echo hi > "$T/app/uploads/a.txt"; echo "<?php" > "$T/app/config.php"
 printf '#!/bin/bash\necho "-- stub dump"\necho "INSERT INTO t VALUES (1);"\n' > "$T/bin/mysqldump"; chmod +x "$T/bin/mysqldump"
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/chown"; chmod +x "$T/bin/chown"   # not root: the script's chown root:root has nothing to do
 echo "pass" > "$T/pp"; chmod 600 "$T/pp"
-mkdir -p "$T/stub/lib"; echo "<?php" > "$T/stub/lib/pg_dump_env.php"
+mkdir -p "$T/stub/lib"; echo "<?php" > "$T/stub/lib/pg_dump_env.php"; cp "$ROOT/deploy/lib/backup_ae.php" "$T/stub/lib/"
 cat > "$T/stub/lib/table_snapshot.php" <<'P'
 <?php file_put_contents($argv[2], '{"tables":{"a":1}}');
 P
@@ -45,11 +45,11 @@ key="${res%.tar.gz.enc}.settings-key"
 ls -A "$T/app/backups" "$T/stage" | grep -q '^\.\(stage\|snap\)\.' && bad "staging directory left behind" || ok "staging directory removed after the run"
 grep -q 'SNAPMISS=0' <<<"$out" && ok "snapshot produced when the app side can write it" || bad "snapshot flagged missing: $out"
 # the snapshot really is in the archive
-tmpd="$T/x"; mkdir "$tmpd"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$res" -pass file:"$T/pp" 2>/dev/null | tar -xz -C "$tmpd" 2>/dev/null
+tmpd="$T/x"; mkdir "$tmpd"; php "$ROOT/deploy/lib/backup_ae.php" decrypt "$T/pp" "$res" "$T/x.tgz" 2>/dev/null && tar -xzf "$T/x.tgz" -C "$tmpd" 2>/dev/null
 [[ -s "$tmpd/table-snapshot.json" ]] && ok "table-snapshot.json is inside the archive" || bad "no table-snapshot.json in the archive ($(ls "$tmpd"))"
 # missing snapshot: loud
 rm -f "$T"/app/backups/backup-db-*
-mkdir -p "$T/stub2/lib"; echo "<?php" > "$T/stub2/lib/pg_dump_env.php"; printf '<?php\nfwrite(STDERR, "boom\\n");\n' > "$T/stub2/lib/table_snapshot.php"
+mkdir -p "$T/stub2/lib"; echo "<?php" > "$T/stub2/lib/pg_dump_env.php"; printf '<?php\nfwrite(STDERR, "boom\\n");\n' > "$T/stub2/lib/table_snapshot.php"; cp "$ROOT/deploy/lib/backup_ae.php" "$T/stub2/lib/"
 out="$(run "$T/stub2")"
 grep -q 'TABLE SNAPSHOT MISSING' <<<"$out" && ok "missing snapshot warns loudly" || bad "no warning: $out"
 grep -q 'POST_RC=4' <<<"$out" && ok "missing snapshot makes the run exit non-zero (4)" || bad "post rc: $(grep POST_RC <<<"$out")"

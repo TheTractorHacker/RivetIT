@@ -692,7 +692,7 @@ if (isset($_POST['edit_profile'])) {
     // Every other portal session of this login (and its remember-me tokens) ends; this browser stays signed in (IT-DS-118).
     require_once __DIR__ . '/../includes/security_sessions.php';
     secSessionsOnPasswordChange($mysqli, $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null);
-    portalApiRevokeTokens($mysqli, (int) $session_user_id);   // employee API tokens end with the old password (IT-DS-109)
+    userRevokeBearerCredentials($mysqli, (int) $session_user_id, null);   // employee API tokens end with the old password (IT-DS-109, IT-DS-17)
 
     // Logging
     logAction("Contact", "Edit", "Department contact $session_contact_name edited their profile/password in the department portal", $session_client_id, $session_contact_id);
@@ -895,8 +895,8 @@ if (isset($_POST['enable_portal_mfa'])) {
         require_once __DIR__ . '/../includes/security_crypto.php';
         $secret_sql = mysqli_real_escape_string($mysqli, secUserTotpStore($secret, (int) $session_user_id));
         mysqli_query($mysqli, "UPDATE users SET user_token = '$secret_sql' WHERE user_id = $session_user_id AND user_type = 2");
-        mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
-    portalApiRevokeTokens($mysqli, (int) $session_user_id);   // IT-DS-109
+        require_once __DIR__ . '/../includes/security_sessions.php';
+        userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_enabled');   // IT-DS-17, IT-DS-109
         unset($_SESSION['portal_mfa_secret']);
 
         logAction("Department Login", "Edit", "Department contact $session_contact_name enabled 2FA on their login", $session_client_id, $session_user_id);
@@ -940,8 +940,8 @@ if (isset($_POST['disable_portal_mfa'])) {
     }
 
     mysqli_query($mysqli, "UPDATE users SET user_token = NULL WHERE user_id = $session_user_id AND user_type = 2");
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
-    portalApiRevokeTokens($mysqli, (int) $session_user_id);   // IT-DS-109
+    require_once __DIR__ . '/../includes/security_sessions.php';
+    userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_disabled');   // IT-DS-17
 
     logAction("Department Login", "Edit", "Department contact $session_contact_name disabled 2FA on their login", $session_client_id, $session_user_id);
     flash_alert("Two-factor authentication disabled", 'warning');

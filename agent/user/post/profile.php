@@ -374,8 +374,8 @@ if (isset($_POST['enable_mfa'])) {
         $_SESSION['new_recovery_codes'] = secRecoveryCodesGenerate($mysqli, $session_user_id);
         \ITFlow\Audit\AuditService::record('auth.recovery_codes_generated', $session_user_id, 'user', $session_user_id, 'success', "$session_name turned on MFA and received recovery codes");
 
-        // Delete any existing MFA tokens - these browsers should be re-validated
-        mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+        // Other sessions, remember-me browsers, mobile / MCP tokens were issued without this second factor: re-validate them (IT-DS-17)
+        userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_enabled');
 
         logAction("User Account", "Edit", "$session_name enabled MFA on their account");
 
@@ -438,8 +438,8 @@ if (isset($_POST['disable_mfa'])){
     secRecoveryCodesDelete($mysqli, $session_user_id);
     \ITFlow\Audit\AuditService::record('auth.mfa_disabled', $session_user_id, 'user', $session_user_id, 'success', "$session_name turned off MFA");
 
-    // Delete any existing MFA tokens - these browsers should be re-validated
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+    // Every other way into the account ends when the second factor goes away (IT-DS-17)
+    userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_disabled');
 
     // Sanitize Config Vars from get_settings.php and Session Vars from check_login.php
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
@@ -534,7 +534,7 @@ if (isset($_POST['sign_out_everywhere'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     $ended = secSessionRevokeAll($mysqli, $session_user_id, null, 'sign_out_everywhere');
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+    userRevokeOtherLogins($mysqli, (int) $session_user_id, null, 'sign_out_everywhere');   // also mobile / portal API tokens and MCP grants (IT-DS-17)
     logAction("User Account", "Edit", "$session_name signed out of every session ($ended)");
     \ITFlow\Audit\AuditService::record('auth.sign_out_everywhere', $session_user_id, 'user', $session_user_id, 'success', "$session_name signed out of every session", ['sessions' => $ended]);
 
@@ -586,6 +586,7 @@ if (isset($_GET['delete_passkey'])) {
         $pk_name = sanitizeInput($pk['passkey_name']);
         mysqli_query($mysqli, "DELETE FROM user_passkeys WHERE passkey_id = $passkey_id AND passkey_user_id = $session_user_id");
         logAction("Passkey", "Delete", "$session_name removed passkey '$pk_name'");
+        userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'passkey_removed');   // IT-DS-17
         flash_alert("Passkey <strong>$pk_name</strong> removed", 'error');
     }
 

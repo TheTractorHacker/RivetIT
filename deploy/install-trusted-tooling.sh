@@ -15,6 +15,24 @@
 #   sudo deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
 # The helper library this script sources is its own (next to it), never the one in the tree being copied. install.sh and
 # full-restore-deploy.sh run it for you, from a reviewed clone, and then continue from the root-owned copy.
+# The vendor RMM scripts are PINNED (IT-DS-28 residual a). The web user can rewrite vendor/, so a copy taken from it proves nothing. The
+# installer therefore records the expected sha256 of each script in the root-owned <dest>/rmm/MANIFEST.sha256, taken from a source the web
+# user cannot influence, and rivetit_rmm_script re-hashes the copy against that manifest before EVERY root execution (loud refusal on a mismatch).
+# Choose ONE trusted source for the pins (without one, the RMM scripts are NOT installed and the PostgreSQL data store is not backed up):
+#   --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX  pins you computed yourself (e.g. sha256sum on a release you reviewed);
+#                                                    the app tree's scripts are copied and must match, else nothing is installed.
+#   --rmm-trusted-dir=DIR   a pristine scripts/ directory OUTSIDE the app tree (root-owned, not group/other-writable, e.g. a composer dist
+#                           unpacked as root); the scripts are copied from there and hashed there.
+#   --rmm-from-ref=<40-hex commit>  [--rmm-git-url=<https url>] [--yes]
+#                           fetches exactly that commit with git (as root, into a root-owned scratch repo outside the web tree, fsck'd,
+#                           `git archive`) and hashes the scripts from it. The URL and commit are NEVER taken from any file in the app tree
+#                           (composer.lock is only shown as a hint): the commit is what you type, the URL must be exactly the built-in
+#                           upstream https://github.com/TheTractorHacker/rivet-core or listed (one https URL per line) in the root-owned
+#                           /etc/rivetit/rmm-git-urls. https only. The two values are printed back and, on a terminal, confirmed (--yes skips).
+# Re-running with none of these keeps an already-installed, still-verifying rmm/ copy unchanged (update.sh does that); after a rivet-core
+# upgrade re-run with --rmm-from-ref=<commit> (or new pins) to refresh it.
+#
+#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
 set -euo pipefail
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
@@ -23,8 +41,9 @@ WEB_USER_ARG=""
 FIX_GIT=0
 WEB_ONLY=0
 APP_ARG=""
+RMM_PIN_BACKUP=""; RMM_PIN_RESTORE=""; RMM_TRUSTED_DIR=""; RMM_FROM_REF=""; RMM_GIT_URL=""; ASSUME_YES=0
 UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
-for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --web-user-only) WEB_ONLY=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; -h|--help) sed -n 2,19p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
+for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --web-user-only) WEB_ONLY=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; --rmm-sha256-backup=*) RMM_PIN_BACKUP="${a#*=}" ;; --rmm-sha256-restore=*) RMM_PIN_RESTORE="${a#*=}" ;; --rmm-trusted-dir=*) RMM_TRUSTED_DIR="${a#*=}" ;; --rmm-from-ref=*) RMM_FROM_REF="${a#*=}" ;; --rmm-git-url=*) RMM_GIT_URL="${a#*=}" ;; --yes) ASSUME_YES=1 ;; -h|--help) sed -n 2,40p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 # Test hook only (non-root run with RIVETIT_TRUST_TEST_NONROOT=1): the default destination can be redirected.
 [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" && "${DEST}" == "/usr/local/lib/rivetit" ]] && DEST="${RIVETIT_TRUSTED_DIR}"
@@ -88,18 +107,88 @@ if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
         echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
     fi
 fi
-# The vendor RMM PostgreSQL scripts (only when rivet-core ships them): a root-owned copy outside the app tree.
-RMM_SRC="${APP}/vendor/rivet/rivet-core/scripts"
-if [[ -f "${RMM_SRC}/rmm-postgres-backup.sh" && -f "${RMM_SRC}/rmm-postgres-restore.sh" ]]; then
+# The vendor RMM PostgreSQL scripts: a root-owned, hash-pinned copy outside the app tree (see the header). Never installed unpinned.
+RMM_NAMES=(rmm-postgres-backup.sh rmm-postgres-restore.sh)
+RMM_APP_SRC="${APP}/vendor/rivet/rivet-core/scripts"
+rmm_hash() { sha256sum -- "$1" | cut -d' ' -f1; }
+rmm_dir_trusted() { # a pin source must not be in the app tree and must be root-protected
+    local d="$1" real; real="$(readlink -f -- "${d}")" || return 1
+    case "${real}/" in "$(readlink -f -- "$(dirname "${SRC}")")"/*) echo "${d} is inside the application tree"; return 1 ;; esac
+    if declare -F rivetit_path_trusted >/dev/null; then rivetit_path_trusted "${real}"; return; fi
+    echo "cannot check ownership (lib/common.sh missing next to the installer)"; return 1
+}
+rmm_verify_existing() { # an installed rmm/ whose files still match its manifest
+    local n h want
+    [[ -f "${DEST}/rmm/MANIFEST.sha256" ]] || return 1
+    for n in "${RMM_NAMES[@]}"; do
+        [[ -f "${DEST}/rmm/${n}" && ! -L "${DEST}/rmm/${n}" ]] || return 1
+        want="$(awk -v n="${n}" '$2==n{print $1}' "${DEST}/rmm/MANIFEST.sha256")"; h="$(rmm_hash "${DEST}/rmm/${n}")"
+        [[ -n "${want}" && "${want}" == "${h}" ]] || return 1
+    done
+}
+rmm_src_dir=""; rmm_tmp=""
+if [[ -n "${RMM_FROM_REF}" ]]; then
+    command -v git >/dev/null 2>&1 || { echo "ERROR: --rmm-from-ref needs git." >&2; exit 1; }
+    [[ "${RMM_FROM_REF}" =~ ^[0-9a-f]{40}$ ]] || { echo "ERROR: --rmm-from-ref must be a full 40-hex commit id." >&2; exit 1; }
+    # Hint only: what the app tree's composer.lock claims. Never used.
+    hint="$(python3 -I -c 'import json,sys
+for p in json.load(open(sys.argv[1]))["packages"]:
+    if p["name"]=="rivet/rivet-core": print(p["source"]["reference"])' "$(dirname "${SRC}")/composer.lock" 2>/dev/null || true)"
+    [[ -z "${hint}" ]] || echo "Hint: composer.lock (web-writable, NOT trusted) says rivet-core ${hint}; you asked for ${RMM_FROM_REF}."
+    RMM_GIT_URL="${RMM_GIT_URL:-https://github.com/TheTractorHacker/rivet-core}"
+    [[ "${RMM_GIT_URL}" =~ ^https://[A-Za-z0-9._~/-]+$ ]] || { echo "ERROR: --rmm-git-url must be a plain https:// URL (file://, ssh, ext:: and anything else are refused)." >&2; exit 1; }
+    allow_file="/etc/rivetit/rmm-git-urls"
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_RMM_URL_ALLOWLIST:-}" ]]; then allow_file="${RIVETIT_RMM_URL_ALLOWLIST}"; fi
+    url_ok=0; [[ "${RMM_GIT_URL}" == "https://github.com/TheTractorHacker/rivet-core" ]] && url_ok=1
+    if [[ "${url_ok}" -eq 0 && -f "${allow_file}" ]] && declare -F rivetit_path_trusted >/dev/null && rivetit_path_trusted "${allow_file}" >/dev/null 2>&1; then
+        grep -Fxq -- "${RMM_GIT_URL}" "${allow_file}" && url_ok=1
+    fi
+    [[ "${url_ok}" -eq 1 ]] || { echo "ERROR: ${RMM_GIT_URL} is not the built-in upstream and is not listed in the root-owned ${allow_file}." >&2; exit 1; }
+    echo "Will pin the RMM scripts from ${RMM_GIT_URL} at commit ${RMM_FROM_REF}."
+    if [[ -t 0 && "${ASSUME_YES}" -ne 1 ]]; then read -r -p "Proceed? [y/N] " ans; [[ "${ans}" == [yY]* ]] || { echo "Aborted." >&2; exit 1; }; fi
+    rmm_tmp="$(mktemp -d)"; trap 'rm -rf "${rmm_tmp}"' EXIT
+    gitc=(-c core.hooksPath=/dev/null -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.allow=never -c protocol.https.allow=always)
+    # Test hook (non-root + RIVETIT_TRUST_TEST_NONROOT only): serve the allow-listed URL from a local directory.
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_RMM_TEST_REPO:-}" ]]; then
+        gitc=(-c core.hooksPath=/dev/null -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c "url.${RIVETIT_RMM_TEST_REPO}.insteadOf=${RMM_GIT_URL}")
+    fi
+    export GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0
+    git "${gitc[@]}" init -q "${rmm_tmp}/repo" && git "${gitc[@]}" -C "${rmm_tmp}/repo" fetch -q --depth 1 "${RMM_GIT_URL}" "${RMM_FROM_REF}" \
+        || { echo "ERROR: could not fetch ${RMM_GIT_URL} at ${RMM_FROM_REF}." >&2; exit 1; }
+    [[ "$(git -C "${rmm_tmp}/repo" rev-parse "${RMM_FROM_REF}^{commit}" 2>/dev/null)" == "${RMM_FROM_REF}" ]] || { echo "ERROR: the fetched commit is not ${RMM_FROM_REF}." >&2; exit 1; }
+    git -C "${rmm_tmp}/repo" fsck --strict --connectivity-only >/dev/null 2>&1 || { echo "ERROR: git fsck failed on the fetched repository." >&2; exit 1; }
+    mkdir -p "${rmm_tmp}/ex" && git -C "${rmm_tmp}/repo" archive "${RMM_FROM_REF}" scripts/rmm-postgres-backup.sh scripts/rmm-postgres-restore.sh | tar -x -C "${rmm_tmp}/ex" \
+        || { echo "ERROR: that commit has no RMM PostgreSQL scripts." >&2; exit 1; }
+    rmm_src_dir="${rmm_tmp}/ex/scripts"
+elif [[ -n "${RMM_TRUSTED_DIR}" ]]; then
+    why="$(rmm_dir_trusted "${RMM_TRUSTED_DIR}")" || { echo "ERROR: --rmm-trusted-dir is not acceptable: ${why}" >&2; exit 1; }
+    rmm_src_dir="${RMM_TRUSTED_DIR}"
+elif [[ -n "${RMM_PIN_BACKUP}" || -n "${RMM_PIN_RESTORE}" ]]; then
+    [[ "${RMM_PIN_BACKUP}" =~ ^[0-9a-f]{64}$ && "${RMM_PIN_RESTORE}" =~ ^[0-9a-f]{64}$ ]] || { echo "ERROR: give BOTH --rmm-sha256-backup and --rmm-sha256-restore as 64 lowercase hex characters." >&2; exit 1; }
+    rmm_src_dir="${RMM_APP_SRC}"
+fi
+if [[ -n "${rmm_src_dir}" ]]; then
+    for n in "${RMM_NAMES[@]}"; do [[ -f "${rmm_src_dir}/${n}" && ! -L "${rmm_src_dir}/${n}" ]] || { echo "ERROR: ${rmm_src_dir}/${n} is missing or a symlink." >&2; exit 1; }; done
     rm -rf "${DEST}/rmm.new"; install -d -m 0755 "${DEST}/rmm.new"
-    install -m 0755 -- "${RMM_SRC}/rmm-postgres-backup.sh" "${DEST}/rmm.new/rmm-postgres-backup.sh"
-    install -m 0755 -- "${RMM_SRC}/rmm-postgres-restore.sh" "${DEST}/rmm.new/rmm-postgres-restore.sh"
+    for n in "${RMM_NAMES[@]}"; do install -m 0755 -- "${rmm_src_dir}/${n}" "${DEST}/rmm.new/${n}"; done
+    # Hash the COPY (what will be executed), never the source after the fact.
+    hb="$(rmm_hash "${DEST}/rmm.new/rmm-postgres-backup.sh")"; hr="$(rmm_hash "${DEST}/rmm.new/rmm-postgres-restore.sh")"
+    if [[ -n "${RMM_PIN_BACKUP}" && ( "${hb}" != "${RMM_PIN_BACKUP}" || "${hr}" != "${RMM_PIN_RESTORE}" ) ]]; then
+        rm -rf "${DEST}/rmm.new"
+        echo "ERROR: the application's RMM PostgreSQL scripts do not match the pinned sha256 (backup ${hb}, restore ${hr}). Nothing installed; the vendor tree may have been modified." >&2; exit 1
+    fi
+    printf '%s  %s\n%s  %s\n' "${hb}" rmm-postgres-backup.sh "${hr}" rmm-postgres-restore.sh > "${DEST}/rmm.new/MANIFEST.sha256"; chmod 0644 "${DEST}/rmm.new/MANIFEST.sha256"
     if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/rmm.new"; fi
     rm -rf "${DEST}/rmm.old"; [[ -d "${DEST}/rmm" ]] && mv "${DEST}/rmm" "${DEST}/rmm.old"
     mv "${DEST}/rmm.new" "${DEST}/rmm"; rm -rf "${DEST}/rmm.old"
-    echo "Installed root-owned RMM PostgreSQL scripts in ${DEST}/rmm."
+    echo "Installed root-owned, hash-pinned RMM PostgreSQL scripts in ${DEST}/rmm (backup ${hb:0:12}..., restore ${hr:0:12}...)."
+elif rmm_verify_existing; then
+    echo "Kept the existing hash-pinned RMM PostgreSQL scripts in ${DEST}/rmm (they still match ${DEST}/rmm/MANIFEST.sha256)."
+elif [[ -f "${RMM_APP_SRC}/rmm-postgres-backup.sh" ]]; then
+    echo "WARNING: the app ships RMM PostgreSQL scripts but no trusted pin was given, so ${DEST}/rmm was NOT installed and the RMM PostgreSQL store will not be backed up/restored by root." >&2
+    echo "         Re-run with --rmm-from-ref=<commit>, --rmm-trusted-dir=DIR or --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX (see --help)." >&2
 else
-    echo "Note: no vendor RMM PostgreSQL scripts under ${RMM_SRC}; ${DEST}/rmm not installed (only needed when the RMM data store is PostgreSQL)."
+    echo "Note: no vendor RMM PostgreSQL scripts under ${RMM_APP_SRC}; ${DEST}/rmm not installed (only needed when the RMM data store is PostgreSQL)."
 fi
 echo "Installed root-owned tooling in ${DEST}/deploy. Run e.g. sudo ${DEST}/deploy/backup.sh --app-dir=<app> ..."
 
