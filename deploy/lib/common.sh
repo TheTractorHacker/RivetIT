@@ -351,6 +351,24 @@ rivetit_web_user() {
     printf '%s' "${u}"
 }
 
+# rivetit_record_web_user NAME DEST: write the web-user record (DEST/web-user, root:root 0644) that root-run tooling takes the application
+# account from (rivetit_web_user). NAME must be an existing, non-root, non-sudo-capable account. Returns 1 (message on stderr) otherwise.
+# Callers pass the account THEY configured (install.sh: the PHP-FPM pool user), never one inferred from who owns a file (review IR15).
+rivetit_record_web_user() {
+    local name="$1" dest="$2" why
+    if ! [[ "${name}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${name}" != "root" ]] || ! id -u -- "${name}" >/dev/null 2>&1 || [[ "$(id -u -- "${name}")" == "0" ]]; then
+        echo "ERROR: '${name}' is not an existing non-root account." >&2; return 1
+    fi
+    if why="$(rivetit_user_sudo_capable "${name}")"; then
+        echo "ERROR: refusing to record '${name}' as the web user: ${why}. Use a dedicated unprivileged account." >&2; return 1
+    fi
+    [[ -d "${dest}" ]] || install -d -m 0755 "${dest}"
+    printf '%s\n' "${name}" > "${dest}/web-user.new" && chmod 0644 "${dest}/web-user.new"
+    if [[ "${EUID}" -eq 0 ]]; then chown root:root "${dest}/web-user.new"; fi
+    mv -f "${dest}/web-user.new" "${dest}/web-user"
+    echo "Recorded web user '${name}' in ${dest}/web-user."
+}
+
 # as_app_user APP_DIR CMD...: run CMD as the web user when this shell is root, so application PHP (config.php, vendor/, includes/) never
 # executes with root rights. The account comes from rivetit_web_user (a root-controlled source), never from the owner of config.php, and a
 # root caller NEVER runs the command without dropping privileges: no web user means die. A non-root caller runs CMD as itself.

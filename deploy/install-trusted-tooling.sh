@@ -11,19 +11,40 @@
 #   requires into the app tree; the ones that DO load app code (admin_auth_check.php, restore_drill's cron/restore_drill.php) are run
 #   as the web user instead, never as root. The copy is taken at install time: install or re-run it only from a tree you trust.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit]
+#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
+#   sudo deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
+# The helper library this script sources is its own (next to it), never the one in the tree being copied. install.sh and
+# full-restore-deploy.sh run it for you, from a reviewed clone, and then continue from the root-owned copy.
 set -euo pipefail
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
 SRC_ARG=""
 WEB_USER_ARG=""
 FIX_GIT=0
+WEB_ONLY=0
 APP_ARG=""
 UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
-for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; -h|--help) sed -n 2,16p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
+for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --web-user-only) WEB_ONLY=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; -h|--help) sed -n 2,19p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
+# Test hook only (non-root run with RIVETIT_TRUST_TEST_NONROOT=1): the default destination can be redirected.
+[[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" && "${DEST}" == "/usr/local/lib/rivetit" ]] && DEST="${RIVETIT_TRUSTED_DIR}"
 SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 [[ ! -L "${SRC}" ]] || { echo "refusing: source is a symlink" >&2; exit 1; }
+# The helper library is this installer's OWN (the directory it was started from), never ${SRC}/lib: root must not source a library out
+# of the tree being copied, which may be the web-writable application tree (review IR16).
+# shellcheck source=./lib/common.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
+if [[ "${WEB_ONLY}" -eq 1 ]]; then
+    # Only the web-user record (install.sh writes it once the account exists, after the packages that create it are installed).
+    [[ -n "${WEB_USER_ARG}" ]] || { echo "--web-user-only needs --web-user=NAME" >&2; exit 2; }
+    install -d -m 0755 "${DEST}"
+    rivetit_record_web_user "${WEB_USER_ARG}" "${DEST}" || exit 1
+    exit 0
+fi
+# Copying the deploy/ directory over itself (install.sh already runs from the root-owned copy) is a no-op.
+SELF_COPY=0
+[[ -d "${DEST}/deploy" && "$(readlink -f -- "${SRC}")" == "$(readlink -f -- "${DEST}/deploy")" ]] && SELF_COPY=1
+if [[ "${SELF_COPY}" -eq 0 ]]; then
 install -d -m 0755 "${DEST}" "${DEST}/deploy"
 rm -rf "${DEST}/deploy.new"
 install -d -m 0755 "${DEST}/deploy.new"
@@ -35,28 +56,19 @@ install -d -m 0755 "${DEST}/deploy.new"
 if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/deploy.new" "${DEST}"; fi
 rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "${DEST}/deploy.old"
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
+fi
 # Root-only staging area for backups (IT-DS-twin-R11 follow-up): the web user cannot write it. 0711: traversable, names are random.
 install -d -m 0711 "${DEST}/stage"
 if [[ "${EUID}" -eq 0 ]]; then chown root:root "${DEST}/stage"; fi
 # The web user (IT-DS-twin-RR1): record the account application code runs as in the root-owned directory, so root-run tooling takes it from
-# here and never from the owner of a file in the web-writable tree. --web-user=NAME, else the owner of the application directory.
+# here and never from the owner of a file in the web-writable tree.
 # --web-user=NAME is REQUIRED for the record (never inferred from the owner of the application directory: that may be a sudo-capable operator).
-# shellcheck source=./lib/common.sh
-[[ -f "${SRC}/lib/common.sh" ]] && source "${SRC}/lib/common.sh"
 WEB_USER="${WEB_USER_ARG}"
 if [[ -z "${WEB_USER}" ]]; then
-    echo "WARNING: no --web-user=NAME given; no web-user record written. Root tooling will refuse to run application code until you run: sudo $0 --web-user=www-data" >&2
-elif ! declare -F rivetit_user_sudo_capable >/dev/null; then
-    echo "ERROR: ${SRC}/lib/common.sh is missing; cannot check that '${WEB_USER}' is not sudo-capable." >&2; exit 1
-elif ! [[ "${WEB_USER}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${WEB_USER}" != "root" ]] || ! id -u -- "${WEB_USER}" >/dev/null 2>&1 || [[ "$(id -u -- "${WEB_USER}")" == "0" ]]; then
-    echo "ERROR: '${WEB_USER}' is not an existing non-root account." >&2; exit 1
-elif why="$(rivetit_user_sudo_capable "${WEB_USER}")"; then
-    echo "ERROR: refusing to record '${WEB_USER}' as the web user: ${why}. Use a dedicated unprivileged account." >&2; exit 1
+    if [[ -f "${DEST}/web-user" ]]; then echo "Keeping the existing web-user record ${DEST}/web-user ($(head -c 64 "${DEST}/web-user" | head -n 1))."
+    else echo "WARNING: no --web-user=NAME given; no web-user record written. Root tooling will refuse to run application code until you run: sudo $0 --web-user=www-data" >&2; fi
 else
-    printf '%s\n' "${WEB_USER}" > "${DEST}/web-user.new" && chmod 0644 "${DEST}/web-user.new"
-    if [[ "${EUID}" -eq 0 ]]; then chown root:root "${DEST}/web-user.new"; fi
-    mv -f "${DEST}/web-user.new" "${DEST}/web-user"
-    echo "Recorded web user '${WEB_USER}' in ${DEST}/web-user."
+    rivetit_record_web_user "${WEB_USER}" "${DEST}" || exit 1
 fi
 # The update git guard (IT-DS-twin-RR2) refuses to run git when .git or its config is not owned by the update user or is group/other-writable.
 # This always PRINTS what would change; it changes it only with --fix-git-perms (and only when run as root).
@@ -77,7 +89,7 @@ if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     fi
 fi
 # The vendor RMM PostgreSQL scripts (only when rivet-core ships them): a root-owned copy outside the app tree.
-RMM_SRC="$(dirname "${SRC}")/vendor/rivet/rivet-core/scripts"
+RMM_SRC="${APP}/vendor/rivet/rivet-core/scripts"
 if [[ -f "${RMM_SRC}/rmm-postgres-backup.sh" && -f "${RMM_SRC}/rmm-postgres-restore.sh" ]]; then
     rm -rf "${DEST}/rmm.new"; install -d -m 0755 "${DEST}/rmm.new"
     install -m 0755 -- "${RMM_SRC}/rmm-postgres-backup.sh" "${DEST}/rmm.new/rmm-postgres-backup.sh"
