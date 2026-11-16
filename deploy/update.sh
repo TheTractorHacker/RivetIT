@@ -205,14 +205,45 @@ determine_owner() {
     info "scripts/update_cli.php is owned by '${OWNER}'; running update_cli.php and composer as that user (sudo -u ${OWNER})."
 }
 
-# IT-DS-twin-R12: every git the owner runs here ignores the checkout's own hooks, fsmonitor command and ext:: transport (the web user may
-# share write access to .git). GIT_SAFE_FLAGS for direct git calls; GIT_SAFE_ENV for the git processes scripts/update_cli.php starts.
-GIT_SAFE_FLAGS=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never)
-GIT_SAFE_ENV=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
-              GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never)
+# IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
+# .git): no system/global config, no hooks, fsmonitor, ssh command, credential helper, include.path or ext:: transport.
+# GIT_SAFE_FLAGS for direct git calls; GIT_SAFE_ENV for the git processes scripts/update_cli.php starts. Pinning cannot cover every key that
+# runs code (remote.*.uploadpack, filter.*.smudge, ...), so git_repo_guard() refuses to run git at all unless .git and its config belong to
+# the owner, are not group/other-writable and name no command-running key.
+GIT_SAFE_FLAGS=(-c core.sshCommand=ssh -c credential.helper= -c protocol.ext.allow=never -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+GIT_SAFE_ENV=(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+              GIT_CONFIG_COUNT=5
+              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
+              GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never GIT_CONFIG_KEY_3=core.sshCommand GIT_CONFIG_VALUE_3=ssh
+              GIT_CONFIG_KEY_4=credential.helper GIT_CONFIG_VALUE_4=)
+GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$'
+
+# git_repo_guard APP_DIR OWNER: die unless the checkout's .git is the owner's and protected (IT-DS-twin-RR2). RIVETIT_GIT_ALLOW_SHARED_REPO=1
+# waives only the group/other-writable test (developer checkouts); the key audit always applies. Reads the config as a plain file: no git runs.
+git_repo_guard() {
+    local app="$1" owner="$2" p t u m key line
+    for p in "${app}/.git" "${app}/.git/config"; do
+        [[ -e "${p}" || -L "${p}" ]] || die "Refusing to update: ${p} is missing."
+        [[ ! -L "${p}" ]] || die "Refusing to update: ${p} is a symlink."
+        t="$(stat -c '%F' -- "${p}")"
+        if [[ "${p}" == */config ]]; then [[ "${t}" == "regular file" ]] || die "Refusing to update: ${p} is not a regular file."
+        else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
+        read -r u m < <(stat -c '%U %a' -- "${p}")
+        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'."
+        if [[ "${RIVETIT_GIT_ALLOW_SHARED_REPO:-}" != "1" ]] && (( (8#${m} & 8#022) != 0 )); then
+            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. chmod go-w it (or set RIVETIT_GIT_ALLOW_SHARED_REPO=1 on a developer checkout)."
+        fi
+    done
+    while IFS= read -r line; do
+        key="$(printf '%s' "${line%%=*}" | tr 'A-Z' 'a-z')"
+        if [[ "${key}" =~ ${GIT_FORBIDDEN_KEYS_RE} ]]; then die "Refusing to update: ${app}/.git/config sets '${key}', which can make git run a command. Remove it."; fi
+    done < <(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null timeout 10 git config --file "${app}/.git/config" --list 2>/dev/null)
+    return 0
+}
 
 run_git_pull() {
     local before_hash after_hash
+    git_repo_guard "${APP_DIR}" "${OWNER}"
     before_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
     announce "Running scripts/update_cli.php --update (git pull) as ${OWNER}."

@@ -23,10 +23,18 @@ if ($currentUser !== $fileOwner) {
 // IT-DS-twin-R12: this runs as the checkout's owner, possibly a more privileged user than the web user that can write .git/config and
 // .git/hooks. Every git process started from here (and by composer) gets hooks, fsmonitor and the ext:: transport switched off through the
 // environment, which outranks the repository's own config.
-putenv('GIT_CONFIG_COUNT=3');
+putenv('GIT_CONFIG_NOSYSTEM=1');
+putenv('GIT_CONFIG_GLOBAL=/dev/null');
+putenv('GIT_ATTR_NOSYSTEM=1');
+putenv('GIT_TERMINAL_PROMPT=0');
+putenv('GIT_CONFIG_COUNT=5');
 putenv('GIT_CONFIG_KEY_0=core.hooksPath');         putenv('GIT_CONFIG_VALUE_0=/dev/null');
 putenv('GIT_CONFIG_KEY_1=core.fsmonitor');         putenv('GIT_CONFIG_VALUE_1=false');
 putenv('GIT_CONFIG_KEY_2=protocol.ext.allow');     putenv('GIT_CONFIG_VALUE_2=never');
+putenv('GIT_CONFIG_KEY_3=core.sshCommand');        putenv('GIT_CONFIG_VALUE_3=ssh');
+putenv('GIT_CONFIG_KEY_4=credential.helper');      putenv('GIT_CONFIG_VALUE_4=');
+// (IT-DS-twin-RR2) The environment cannot list every key that runs code, so the repository itself must be protected: refuse to run git
+// when .git or its config is not owned by this user or is group/other-writable, or the config names a command (releaseGitRepoGuard()).
 
 require_once "../config.php";
 require_once "../functions.php";
