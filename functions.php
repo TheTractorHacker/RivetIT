@@ -1610,16 +1610,15 @@ function report_send_csv(string $filename, array $header, array $rows)
     // One escaping rule for every report export (src/Reports/ReportExport.php); marks the request as already exported
     // so the generic table-to-CSV fallback in agent/reports/includes/inc_all_reports.php stands down.
     $GLOBALS['report_csv_sent'] = true;
-    $sanitize = [\ITFlow\Reports\ReportExport::class, 'cell'];
 
     $out = fopen('php://output', 'w');
     // UTF-8 BOM so Excel opens accented characters correctly.
     fwrite($out, "\xEF\xBB\xBF");
     if (!empty($header)) {
-        fputcsv($out, array_map($sanitize, $header));
+        \ITFlow\Reports\ReportExport::putRow($out, $header);
     }
     foreach ($rows as $row) {
-        fputcsv($out, array_map($sanitize, (array) $row));
+        \ITFlow\Reports\ReportExport::putRow($out, (array) $row);
     }
     fclose($out);
     exit;

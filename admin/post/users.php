@@ -552,8 +552,8 @@ if (isset($_POST['export_users_csv'])) {
                 $user_status_display = "Disabled";
             }
 
-            $lineData = array_map(['\\ITFlow\\Reports\\ReportExport', 'cell'], array($row['user_name'], $row['user_email'], $row['role_name'], $user_status_display, $row['user_created_at']));   // formula guard (IT-DS-83)
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            // formula guard (IT-DS-83) with an empty escape character (IT-DS-twin-R21): one call does both
+            \ITFlow\Reports\ReportExport::putRow($f, array($row['user_name'], $row['user_email'], $row['role_name'], $user_status_display, $row['user_created_at']));
         }
 
         //move back to beginning of file
