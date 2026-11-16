@@ -9,6 +9,7 @@ if (!isset($_GET['client_id']) || !intval($_GET['client_id'])) {
 }
 
 require_once "includes/inc_all_client.php";
+require_once __DIR__ . '/../includes/vault_reveal_guard.php'; // IT-DS-20
 
 /*
  * includes/page_title.php derives the browser tab title mechanically from the
@@ -631,8 +632,8 @@ if ($has_fav_assets || $has_fav_creds):
                     $credential_name       = nullable_htmlentities($row['credential_name']);
                     $credential_description= nullable_htmlentities($row['credential_description']);
                     $credential_uri        = sanitize_url($row['credential_uri']);
-                    $credential_username_raw = decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username');
-                    $credential_password_raw = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
+                    $credential_username_raw = vaultGuardedDecrypt($mysqli, $row['credential_username'], $credential_id, (int) $client_id, 'username', 'client_overview', false);
+                    $credential_password_raw = vaultGuardedDecrypt($mysqli, $row['credential_password'], $credential_id, (int) $client_id, 'password', 'client_overview', false);
                     $vault_locked           = ($credential_username_raw === null || $credential_password_raw === null);
                     $credential_username   = $vault_locked ? '' : nullable_htmlentities($credential_username_raw);
                     $credential_password   = $vault_locked ? '' : nullable_htmlentities($credential_password_raw);

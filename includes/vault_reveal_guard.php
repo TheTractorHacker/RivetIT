@@ -147,6 +147,6 @@ if (!function_exists('vaultRevealGuardCore')) {
  *   agent/modals/contact/contact_details.php         check   (wired in this batch)
  *   agent/post/client.php  export_client_pdf         count per credential (wired in this batch)
  *   agent/post/credential.php export CSV             count per credential (wired in this batch)
- *   agent/asset_details.php, agent/contact_details.php, agent/client_overview.php, agent/global_search.php   check   (NOT wired: not in this batch's folders)
- *   agent/ajax.php  share_generate_link, get_totp_token_via_id                                              count   (NOT wired: not in this batch's folders)
+ *   agent/asset_details.php, agent/contact_details.php, agent/client_overview.php, agent/global_search.php   check   (wired, IT-DS-20 remainder)
+ *   agent/ajax.php  share_generate_link (count), get_totp_token_via_id (vaultPageGateForSession step-up gate)
  */

@@ -1,6 +1,7 @@
 <?php
 
 require_once "includes/inc_all.php";
+require_once __DIR__ . '/../includes/vault_reveal_guard.php'; // IT-DS-20
 
 // Initialize the HTML Purifier to prevent XSS
 require "../plugins/htmlpurifier/HTMLPurifier.standalone.php";
@@ -606,8 +607,8 @@ if (isset($_GET['query'])) {
                                 $credential_name = nullable_htmlentities($row['credential_name']);
                                 $credential_description = nullable_htmlentities($row['credential_description']);
                                 $credential_client_id = intval($row['credential_client_id']);
-                                $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
-                                $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
+                                $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) $row['credential_id'], $credential_client_id, 'username', 'global_search', false));
+                                $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) $row['credential_id'], $credential_client_id, 'password', 'global_search', false));
                                 $client_id = intval($row['client_id']);
                                 $client_name = nullable_htmlentities($row['client_name']);
 
