@@ -243,7 +243,7 @@ if (isset($_GET['project_id'])) {
     $pt_labels = $pt_ready ? projectTaskLabelsByTask($mysqli, array_map('intval', array_column($project_tasks, 'task_id'))) : [];
 
     // Renderer for a single task row (shared by the milestones section and the tasks card)
-    $render_task_row = function ($t) use ($project_id, $client_id, $project_completed_at, $pt_ready, $pt_labels) {
+    $render_task_row = function ($t) use ($mysqli, $project_id, $client_id, $project_completed_at, $pt_ready, $pt_labels) {
         $t_id = intval($t['task_id']);
         $t_priority = $pt_ready ? projectTaskNormalizePriority($t['task_priority'] ?? 0) : 0;
         $t_prio_meta = projectTaskPriorityMeta($t_priority);
