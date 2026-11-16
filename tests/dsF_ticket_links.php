@@ -14,7 +14,7 @@ dsF_ok(ticketProjectOutsideClient($db, 1, 2), 'another department\'s project ref
 dsF_ok(!ticketProjectOutsideClient($db, 1, 3) && !ticketProjectOutsideClient($db, 1, 0), 'global project and clearing the link ok');
 dsF_ok(ticketProjectOutsideClient($db, 1, 99), 'unknown project refused');
 $t = (string) file_get_contents($root . '/agent/post/ticket.php');
-dsF_ok(substr_count($t, 'ticketProjectOutsideClient(') === 2, 'edit_ticket_project and bulk_add_ticket_project both check');
+dsF_ok(substr_count($t, 'ticketProjectOutsideClient(') >= 2, 'edit_ticket_project and bulk_add_ticket_project both check (more in IR18)');
 dsF_ok(preg_match('/IT-DS-101: the vendor must be global.*?ticketReferenceOutsideClient\(\$client_id, 0, 0, 0, \$vendor_id\)/s', $t) === 1, 'edit_ticket_vendor checks the vendor');
 dsF_ok(substr_count($t, 'ticketRotateGuestKey(') >= 3 && str_contains($t, 'IT-DS-100'), 'watcher removal and contact change rotate ticket_url_key');
 $db->query("DELETE FROM projects");

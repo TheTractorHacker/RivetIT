@@ -50,8 +50,13 @@ if (isset($_POST['add_ticket'])) {
     enforceClientAccess();
 
     // The contact / asset / location / vendor must belong to this ticket's department
-    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, $vendor_id)) {
+    // IR18: the additional assets and the project are department-scoped too
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, $vendor_id, array_map('intval', (array) ($_POST['additional_assets'] ?? [])))) {
         flash_alert("That $bad_ref does not belong to this department", 'error');
+        redirect();
+    }
+    if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+        flash_alert("That project does not belong to this department", 'error');
         redirect();
     }
 
@@ -333,8 +338,13 @@ if (isset($_POST['edit_ticket'])) {
     }
 
     // The contact / asset / location / vendor must belong to this ticket's department
-    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, $vendor_id)) {
+    // IR18: the additional assets and the project are department-scoped too
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, $vendor_id, array_map('intval', (array) ($_POST['additional_assets'] ?? [])))) {
         flash_alert("That $bad_ref does not belong to this ticket's department", 'error');
+        redirect();
+    }
+    if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+        flash_alert("That project does not belong to this ticket's department", 'error');
         redirect();
     }
 
@@ -2115,10 +2125,8 @@ if (isset($_POST['bulk_add_ticket_project'])) {
     // POST variables
     $project_id = intval($_POST['project_id']);
 
-    // Get Project Name
-    $sql = mysqli_query($mysqli, "SELECT project_name FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $project_name = sanitizeInput($row['project_name']);
+    // Project name: read only once a ticket passed the department check below (IR18: a skipped foreign project must not be a name oracle)
+    $project_name = '';
 
     // Assign Project to Selected Tickets
     if (isset($_POST['ticket_ids'])) {
@@ -2149,6 +2157,10 @@ if (isset($_POST['bulk_add_ticket_project'])) {
                 continue;
             }
 
+            if ($project_name === '') {
+                $project_name = (string) getFieldById('projects', $project_id, 'project_name');   // already SQL-escaped by getFieldById()
+            }
+
             // Update ticket & insert reply
             mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
@@ -2157,7 +2169,11 @@ if (isset($_POST['bulk_add_ticket_project'])) {
 
         } // End For Each Ticket ID Loop
 
-        flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>");
+        if ($ticket_count > 0) {
+            flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>");
+        } else {
+            flash_alert("No tickets were added: the project does not belong to their department", 'error');
+        }
 
     }
 
@@ -2215,6 +2231,12 @@ if (isset($_POST['bulk_add_asset_ticket'])) {
             // Don't Enforce Client Access if Ticket doesn't have an assigned client
             if ($client_id) {
                 enforceClientAccess();
+            }
+
+            // IR18: the project must be company-wide or in this asset's department; otherwise no ticket is made for this asset
+            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+                $asset_count--;
+                continue;
             }
 
             $subject_asset_prepended = "$asset_name - $subject";
@@ -2789,6 +2811,12 @@ if (isset($_POST['change_client_ticket'])) {
     // Don't Enforce Client Access if Ticket doesn't have an assigned client
     if ($client_id) {
         enforceClientAccess();
+    }
+
+    // IR18: the new contact must belong to the new department (otherwise another department's contact PII and notifications attach to the ticket)
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id)) {
+        flash_alert("That $bad_ref does not belong to the selected department", 'error');
+        redirect();
     }
 
     // Set any/all existing replies to internal
