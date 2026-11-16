@@ -7,9 +7,16 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/session_init.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/webauthn.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_policy.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_sessions.php';
 ob_end_clean();
 
 header('Content-Type: application/json');
+
+// IT-DS-23: session idle/absolute/revocation enforcement
+if (!empty($_SESSION['logged'])) {
+    secSessionEnforce($mysqli);
+}
 
 if (empty($_SESSION['logged']) || empty($_SESSION['user_id'])) {
     echo json_encode(['ok' => false, 'error' => 'Not authenticated']);

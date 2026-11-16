@@ -83,7 +83,8 @@ if (isset($_POST['add_ticket_feedback'], $_POST['url_key'])) {
     $sql = mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_id = $ticket_id AND ticket_url_key = '$url_key' AND ticket_closed_at IS NOT NULL");
 
     if (mysqli_num_rows($sql) == 1) {
-        applyCsatRating($mysqli, $ticket_id, $rating, $comment, 'a guest', $config_ticket_csat_low_rating_threshold);
+        // IT-DS-56: applyCsatRating() escapes the comment itself - pass it un-escaped (tags still stripped), not the sanitizeInput() value
+        applyCsatRating($mysqli, $ticket_id, $rating, trim(strip_tags($comment_raw)), 'a guest', $config_ticket_csat_low_rating_threshold);
 
         customAction('ticket_feedback', $ticket_id);
 

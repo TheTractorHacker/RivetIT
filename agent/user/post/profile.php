@@ -27,6 +27,15 @@ if (isset($_POST['edit_your_user_details'])) {
     $phone = sanitizeInput($_POST['phone'] ?? '');
     $signature = mysqli_escape_string($mysqli,$_POST['signature']);
 
+    // IT-DS-166: the same e-mail rules as the admin user form (valid address, not taken by another staff user) - an agent must not
+    // be able to take the address of the integration service identity or of a colleague
+    require_once __DIR__ . '/../../../admin/post/user_validate.php';
+    $form_error = userFormError($mysqli, $name, $email, (int) $session_user_id);
+    if ($form_error !== null) {
+        flash_alert($form_error . ' Nothing was saved.', 'error');
+        redirect();
+    }
+
     $existing_file_name = sanitizeInput(getFieldById('users', $session_user_id, 'user_avatar'));
 
     $logout = false;
@@ -142,8 +151,11 @@ if (isset($_POST['edit_your_user_password'])) {
 
     // Verify current password before allowing change
     $pw_check = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id"));
-    if (!$pw_check || !password_verify($current_password, $pw_check['user_password'])) {
-        flash_alert('Current password is incorrect', 'error');
+    // IT-DS-104: throttled - repeated wrong passwords lock this check for a while
+    require_once "../../includes/reauth_throttle.php";
+    $pw_state = reauthCheckPassword($mysqli, (int) $session_user_id, (string) ($pw_check['user_password'] ?? ''), (string) $current_password, 'password change');
+    if ($pw_state !== 'ok') {
+        flash_alert($pw_state === 'locked' ? 'Too many wrong passwords - try again in a few minutes' : 'Current password is incorrect', 'error');
         redirect('user_security.php');
     }
 
@@ -309,7 +321,30 @@ if (isset($_POST['enable_mfa'])) {
     }
 
     // Grab the secret from the session
-    $token = $_SESSION['mfa_token'] ?? '';
+    $token = (string) ($_SESSION['mfa_token'] ?? '');
+
+    // IT-DS-4: needs the server-generated pending seed, the current factor when MFA is already on, and the account password
+    require_once "../../includes/mfa_enrol_guard.php";
+    $enrol_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_token, user_password, user_auth_method FROM users WHERE user_id = $session_user_id"));
+    $enrol_enrolled = (string) ($enrol_row['user_token'] ?? '') !== '';
+    $enrol_current_code = trim((string) ($_POST['current_code'] ?? ''));
+    $enrol_factor_ok = false;
+    if ($enrol_enrolled && $enrol_current_code !== '') {
+        $enrol_secret = secUserTotpSecret($enrol_row['user_token'] ?? '', (int) $session_user_id);
+        $enrol_factor_ok = TokenAuth6238::verifyOnce($enrol_secret, $enrol_current_code)
+            || (secLooksLikeRecoveryCode($enrol_current_code) && secRecoveryCodeConsume($mysqli, $session_user_id, $enrol_current_code, (string) getIP()));
+    }
+    $enrol_pw_required = (string) ($enrol_row['user_password'] ?? '') !== '' && strtolower((string) ($enrol_row['user_auth_method'] ?? 'local')) === 'local';
+    require_once "../../includes/reauth_throttle.php";
+    $enrol_pw_ok = $enrol_pw_required && reauthCheckPassword($mysqli, (int) $session_user_id, (string) $enrol_row['user_password'], (string) ($_POST['current_password'] ?? ''), 'MFA enrolment') === 'ok';
+    $enrol_refusal = mfaEnrolRefusal($token, $enrol_enrolled, $enrol_factor_ok, $enrol_pw_required, $enrol_pw_ok);
+    if ($enrol_refusal !== null) {
+        if ($enrol_refusal === 'no_pending_seed') {
+            unset($_SESSION['mfa_token']);
+        }
+        flash_alert($enrol_refusal === 'password_required' ? 'Current password is incorrect - MFA was not changed' : 'MFA could not be changed: reload the page and confirm with your current code', 'error');
+        redirect('user_security.php');
+    }
 
     // Verify
     if (TokenAuth6238::verify($token, $verify_code)) {
@@ -431,8 +466,11 @@ if (isset($_POST['regenerate_recovery_codes'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     $own = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password, user_token FROM users WHERE user_id = $session_user_id"));
-    if (!$own || !password_verify((string) ($_POST['current_password'] ?? ''), (string) $own['user_password'])) {
-        flash_alert('Current password is incorrect', 'error');
+    // IT-DS-104: throttled
+    require_once "../../includes/reauth_throttle.php";
+    $own_state = reauthCheckPassword($mysqli, (int) $session_user_id, (string) ($own['user_password'] ?? ''), (string) ($_POST['current_password'] ?? ''), 'recovery code regeneration');
+    if ($own_state !== 'ok') {
+        flash_alert($own_state === 'locked' ? 'Too many wrong passwords - try again in a few minutes' : 'Current password is incorrect', 'error');
         redirect('user_security.php');
     }
     if (empty($own['user_token'])) {

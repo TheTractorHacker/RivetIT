@@ -7,6 +7,15 @@ enforceUserPermission('module_credential');
 
 $credential_id = intval($_GET['id']);
 
+// IT-DS-20: the same step-up and reveal cap as agent/credential_reveal.php, before anything is decrypted
+require_once '../../../includes/vault_page_gate.php';
+$vault_gate = vaultPageGateForSession($mysqli);
+if ($vault_gate !== null) {
+    echo json_encode(['content' => vaultPageGateModalHtml($vault_gate)]);
+    exit;
+}
+
+
 $sql = mysqli_query($mysqli, "SELECT * FROM credentials WHERE credential_id = $credential_id LIMIT 1");
 $row = mysqli_fetch_assoc($sql);
 $client_id               = intval($row['credential_client_id']);

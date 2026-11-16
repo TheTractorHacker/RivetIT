@@ -110,6 +110,10 @@ class TokenAuth6238 {
      * @return bool True if success, false if failure
      */
     public static function verify($secretkey, $code, $rangein30s = 3) {
+        // IT-DS-4: an empty secret is an HMAC key of '' - the "valid" code would be computable by anyone
+        if ((string) $secretkey === '') {
+            return false;
+        }
         $key = base32static::decode($secretkey);
         $unixtimestamp = time()/30;
 
@@ -128,6 +132,9 @@ class TokenAuth6238 {
      * Matching 30s step for $code within +/-$window steps, or null. Pure (no state).
      */
     public static function matchStep($secretkey, $code, $window = 1) {
+        if ((string) $secretkey === '') {
+            return null;
+        }
         $key = base32static::decode($secretkey);
         $now = (int) (time() / 30);
         for ($i = -$window; $i <= $window; $i++) {

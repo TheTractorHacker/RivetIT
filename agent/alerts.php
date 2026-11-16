@@ -62,7 +62,8 @@ if ($f['source'] !== 'all') { $chips['Source: ' . $srcLabels[$f['source']]] = $u
 if ($f['status'] !== 'new') { $chips['State: ' . $statusLabels[$f['status']]] = $url(['status' => 'new']); }
 if ($f['severity'] !== '') { $chips['Severity: ' . ucfirst($f['severity'])] = $url(['severity' => '']); }
 if ($f['client'] > 0 && $clientName !== '') { $chips['Department: ' . $clientName] = $url(['client_id' => '']); }
-if ($f['asset'] > 0) { $an = ''; $ar = mysqli_query($mysqli, 'SELECT asset_name FROM assets WHERE asset_id = ' . (int) $f['asset']); if ($ar && ($x = mysqli_fetch_assoc($ar))) { $an = $x['asset_name']; } $chips['Device: ' . ($an ?: '#' . $f['asset'])] = $url(['asset_id' => '']); }
+// IT-DS-86: the device name is only looked up inside the agent's departments
+if ($f['asset'] > 0) { $an = ''; $ar = mysqli_query($mysqli, 'SELECT asset_name FROM assets WHERE asset_id = ' . (int) $f['asset'] . clientAccessScopeSql('asset_client_id')); if ($ar && ($x = mysqli_fetch_assoc($ar))) { $an = $x['asset_name']; } $chips['Device: ' . ($an ?: '#' . $f['asset'])] = $url(['asset_id' => '']); }
 if ($f['q'] !== '') { $chips['Search: ' . $f['q']] = $url(['q' => '']); }
 
 $endpointFor = ['agent' => '/agent/post/rmm_automation_alr.php', 'rmm' => '/agent/post/rmm_alert.php', 'network' => '/agent/post/rmm_alert.php', 'backup' => '/agent/post/comet_alert.php'];

@@ -347,6 +347,10 @@ $vault_canonical_ok = !empty(mysqli_fetch_assoc(mysqli_query($mysqli,
                         <input type="text" class="form-control" id="passkeyNameInput"
                                placeholder='e.g. "MacBook Touch ID", "iPhone Face ID"' maxlength="200">
                     </div>
+                    <div class="form-group mt-2">
+                        <label>Your current password</label>
+                        <input type="password" class="form-control" id="passkeyPasswordInput" autocomplete="current-password">
+                    </div>
                 </div>
                 <div id="passkey-modal-waiting" class="text-center py-3" style="display:none;">
                     <i class="fas fa-fingerprint fa-3x text-primary mb-3" style="animation:pulse 1.2s infinite;"></i>
@@ -390,6 +394,7 @@ function passkeyRegister() {
     document.getElementById('passkey-modal-success').style.display = 'none';
     document.getElementById('passkey-modal-footer').style.display  = '';
     document.getElementById('passkeyNameInput').value = '';
+    document.getElementById('passkeyPasswordInput').value = '';
     $('#passkeyAddModal').modal('show');
 }
 
@@ -402,7 +407,10 @@ async function passkeyDoRegister() {
     document.getElementById('passkey-modal-waiting').style.display = '';
     footer.style.display = 'none';
     try {
-        const beginResp = await fetch('passkey_enroll_start.php');
+        const beginForm = new FormData();
+        beginForm.append('csrf_token', '<?= $_SESSION["csrf_token"] ?>');
+        beginForm.append('current_password', document.getElementById('passkeyPasswordInput').value);
+        const beginResp = await fetch('passkey_enroll_start.php', { method: 'POST', body: beginForm });
         const options   = await beginResp.json();
         if (options.error) throw new Error(options.error);
         options.challenge = b64u_to_buf(options.challenge);

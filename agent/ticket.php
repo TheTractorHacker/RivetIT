@@ -353,6 +353,13 @@ if (isset($_GET['ticket_id'])) {
         // Lazy-backfill: store the ticket's original description as a real
         // "Initial Issue" reply so it appears in the reply history below.
         if ($ticket_initial_issue_reply_id === null && trim($ticket_details) !== '') {
+            // IT-DS-183: two simultaneous first views must not both insert it - take a per-ticket lock and re-read the pointer under it
+            $ii_lock_name = 'rivet_initial_issue_' . intval($ticket_id);
+            $ii_lock = mysqli_fetch_row(mysqli_query($mysqli, "SELECT GET_LOCK('$ii_lock_name', 5)"));
+            $ii_fresh = mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_initial_issue_reply_id FROM tickets WHERE ticket_id = " . intval($ticket_id)));
+            if ($ii_fresh && $ii_fresh[0] !== null) {
+                $ticket_initial_issue_reply_id = intval($ii_fresh[0]);
+            } else {
             $initial_issue_reply = mysqli_real_escape_string($mysqli, '<strong>Initial Issue</strong><br>' . $ticket_details);
             // No specific staff member actually created this ticket (ticket_created_by
             // is 0 for tickets that came in via API/portal/email rather than an agent
@@ -392,6 +399,10 @@ if (isset($_GET['ticket_id'])) {
                 ticket_reply_ticket_id = $ticket_id");
             $ticket_initial_issue_reply_id = mysqli_insert_id($mysqli);
             mysqli_query($mysqli, "UPDATE tickets SET ticket_initial_issue_reply_id = $ticket_initial_issue_reply_id WHERE ticket_id = $ticket_id");
+            }
+            if ($ii_lock && (int) $ii_lock[0] === 1) {
+                mysqli_query($mysqli, "SELECT RELEASE_LOCK('$ii_lock_name')");
+            }
         }
 
         // Get ticket replies

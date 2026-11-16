@@ -166,7 +166,7 @@ $cur_role_id = intval($row['user_role_id']);
         if (!btn) { return; }
         var input = btn.closest('.input-group').querySelector('input[name="password"], input[name="new_password"]');
         if (input) {
-            jQuery.get("/agent/ajax.php", { get_readable_pass: 'true' }, function (data) { input.value = JSON.parse(data); });
+            jQuery.get("/agent/ajax.php", { get_readable_pass: 'true' }, function (data) { input.value = data; });
         }
     });
 })();
