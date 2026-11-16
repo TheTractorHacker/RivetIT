@@ -32,10 +32,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
         $script_body = mysqli_real_escape_string($mysqli, $_POST['script_body'] ?? '');
         $tac_id      = intval($_POST['tactical_script_id'] ?? 0);
         $enabled     = isset($_POST['enabled']) ? 1 : 0;
-        $name_esc    = mysqli_real_escape_string($mysqli, $name);
-        $cat_esc     = mysqli_real_escape_string($mysqli, $category);
-        $desc_esc    = mysqli_real_escape_string($mysqli, $description);
-        $type_esc    = mysqli_real_escape_string($mysqli, $script_type);
+        // IT-DS-43: sanitizeInput() already SQL-escaped these; escaping again stored a literal backslash before every quote
+        $name_esc    = $name;
+        $cat_esc     = $category;
+        $desc_esc    = $description;
+        $type_esc    = $script_type;
         $tac_val     = $tac_id ? $tac_id : 'NULL';
 
         if ($sid > 0) {
