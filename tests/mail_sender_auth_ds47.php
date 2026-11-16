@@ -59,6 +59,12 @@ $ok($v->verify($evil)[0]['result'] === 'fail', 'signed with a key that is not th
 // From not signed
 $nofrom = dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed', ['to', 'subject']) . "\r\n" . $hdr . "\r\n\r\n" . $body;
 $ok($v->verify($nofrom)[0]['result'] === 'fail', 'signature that does not cover From is not accepted');
+// RR2-4: an unsigned second From / Subject added ABOVE a genuinely signed message must not verify (RFC 6376 8.15)
+$ok($v->verify("From: CEO <ceo@example.com>\r\n" . $good)[0]['result'] === 'fail', 'RR2-4: extra unsigned From above a signed message -> fail');
+$ok($v->verify($good . '')[0]['result'] === 'pass', 'RR2-4: the untouched message still passes');
+$ok($v->verify("Subject: [TCK-123] re\r\n" . $good)[0]['result'] === 'fail', 'RR2-4: extra Subject above a signed message -> fail (Subject is in h=)');
+$ok($v->verify("X-Other: 1\r\nReceived: from a by b\r\n" . $good)[0]['result'] === 'pass', 'RR2-4: unrelated added headers (Received, X-*) are fine');
+$ok((new SenderAuth($dns))->evaluate("From: CEO <ceo@example.com>\r\n" . $good, 'ceo@example.com') === 'fail', 'RR2-4: SenderAuth does not treat the replayed message as a pass for the forged top From (fail on this domain)');
 // l=, expiry, sha1, revoked key, small key, dns failure
 $ok($v->verify(dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed', ['from'], ' l=5;') . "\r\n" . $hdr . "\r\n\r\n" . $body)[0]['result'] === 'neutral', 'l= signatures are not trusted');
 $ok($v->verify(dkimSign($hdr, $body, $res, 'example.com', 'sel', 'relaxed/relaxed', ['from'], ' x=1000;') . "\r\n" . $hdr . "\r\n\r\n" . $body)[0]['result'] === 'fail', 'expired signature -> fail');

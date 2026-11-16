@@ -92,6 +92,21 @@ final class DkimVerifier
         if (!in_array('from', $signed, true)) {
             return $res($d, $s, 'fail', 'From is not signed');
         }
+        // RR2-4 (RFC 6376 8.15): verification picks the BOTTOM instance of a header, but the application reads the TOP one, so an unsigned
+        // second From (or Subject, Date, To, Message-ID) added above a genuinely signed message would verify as the original sender. A message
+        // with more than one From is never accepted; the other single-instance headers the signature covers must also appear exactly once.
+        $count = [];
+        foreach ($headers as $hh) {
+            $count[$hh['name']] = ($count[$hh['name']] ?? 0) + 1;
+        }
+        if (($count['from'] ?? 0) > 1) {
+            return $res($d, $s, 'fail', 'more than one From header');
+        }
+        foreach (['subject', 'date', 'to', 'message-id'] as $single) {
+            if (in_array($single, $signed, true) && ($count[$single] ?? 0) > 1) {
+                return $res($d, $s, 'fail', "more than one $single header");
+            }
+        }
 
         // body hash
         $bh = base64_decode(preg_replace('/\s+/', '', $tags['bh']) ?? '', true);
