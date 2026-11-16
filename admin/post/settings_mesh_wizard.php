@@ -95,6 +95,13 @@ if ($mw_action === 'save_server') {
     $in['mesh_url'] = $mw_str('mesh_url');
     $in['mesh_domain'] = $mw_str('mesh_domain');
     $in['mesh_login_key'] = $mw_str('mesh_login_key');   // empty keeps the stored key
+    // IT-DS-35: ... but only for the same server. The stored key was entered for the old address and is never sent to a new one.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    if ($in['mesh_login_key'] === '' && integrationRetargeted((string) ($mw_cfg['mesh_url'] ?? ''), (string) $in['mesh_url']) && !empty($mw_cfg['mesh_login_key_set'])) {
+        $_SESSION['mw_keep'] = ['mesh_url' => $in['mesh_url'], 'mesh_domain' => $in['mesh_domain'], 'mesh_enabled' => (string) $in['mesh_enabled']];
+        flash_alert(nullable_htmlentities('The MeshCentral address changed, so the stored login key cannot be reused: enter the login key again. Nothing was saved.'), 'warning');
+        $mw_back('step-1');
+    }
     $r = $mw_rmm->admin()->saveMesh($mw_who, $in, isset($_POST['test']));
     $mw_rmm->syncState();   // the remote sub-switch follows mesh_enabled
     if (!$r->ok && empty($r->data['saved'])) {

@@ -34,7 +34,13 @@ if (isset($_POST['edit_oidc_provider'])) {
     $issuer = trim((string) ($_POST['oidc_issuer'] ?? ''));
     $clientId = trim((string) ($_POST['oidc_client_id'] ?? ''));
     $newSecret = trim((string) ($_POST['oidc_client_secret'] ?? ''));
-    $stored = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_oidc_client_secret FROM settings WHERE company_id = 1"));
+    $stored = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_oidc_client_secret, config_oidc_issuer FROM settings WHERE company_id = 1"));
+    // IT-DS-35: the stored client secret was entered for the old issuer; it is never sent to a different one. Type it again.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $oidcRetargeted = integrationRetargeted((string) ($stored['config_oidc_issuer'] ?? ''), $issuer);
+    if ($oidcRetargeted && $newSecret === '') {
+        $stored['config_oidc_client_secret'] = '';
+    }
 
     if (strlen($issuer) > 255 || strlen($clientId) > 255 || strlen($newSecret) > 1000
         || ($issuer !== '' && !portalOidcIssuerValid($issuer))) {
@@ -58,6 +64,11 @@ if (isset($_POST['edit_oidc_provider'])) {
         config_oidc_issuer = ?, config_oidc_client_id = ? WHERE company_id = 1");
     $stmt->bind_param('iiiiss', $enabled, $linkByEmail, $requireVerified, $agentEnabled, $issuer, $clientId);
     $stmt->execute();
+    if ($oidcRetargeted && $newSecret === '') {
+        $mysqli->query("UPDATE settings SET config_oidc_client_secret = '' WHERE company_id = 1");
+        flash_alert('The issuer changed, so the stored client secret was removed. Enter the client secret again.', 'warning');
+        redirect();
+    }
     if ($newSecret !== '') {
         $encrypted = encryptSetting($newSecret);
         $stmt = $mysqli->prepare("UPDATE settings SET config_oidc_client_secret = ? WHERE company_id = 1");

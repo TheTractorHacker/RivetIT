@@ -212,6 +212,17 @@ if (isset($_POST['save_rmm_integration'])) {
     }
 
     if ($integration_id > 0) {
+        // IT-DS-35: the stored credentials were entered for the old API address (or vendor type); they are never sent to a new one. Re-enter them.
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_int = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT api_url, type FROM rmm_integrations WHERE id=$integration_id"));
+        $int_retargeted = $old_int && (integrationRetargeted((string) $old_int['api_url'], (string) $raw_url) || (string) $old_int['type'] !== (string) $type);
+        if ($int_retargeted) {
+            $have_new = in_array($type, $oauth_types, true) ? ($api_key !== '' && $client_secret !== '') : ($api_key !== '');
+            if (!$have_new) {
+                flash_alert('The API address (or type) changed, so the stored credentials cannot be reused: enter the ' . (in_array($type, $oauth_types, true) ? 'client ID and client secret' : 'API key') . ' again. Nothing was saved.', 'warning');
+                redirect();
+            }
+        }
         $set = "name='$name', type='$type', api_url='$api_url', web_url='$web_url', enabled=$enabled";
         if (isset($_POST['integration_default_client_id'])) {
             $set .= ", default_client_id=$default_client_sql";

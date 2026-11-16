@@ -324,6 +324,13 @@ if (isset($_POST['save_odoo_integration'])) {
         || trim((string) $existing['database_name']) !== trim((string) ($_POST['database_name'] ?? ''))
     );
 
+    // IT-DS-35: the stored Odoo API key was issued for the old server address; it is never sent to a new one. Type the key again.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    if ($existing && empty($_POST['api_key']) && integrationRetargeted((string) $existing['base_url'], (string) ($_POST['base_url'] ?? ''))) {
+        flash_alert('The Odoo address changed, so the stored API key cannot be reused: enter the API key again. Nothing was saved.', 'warning');
+        redirect();
+    }
+
     $key_sql = '';
     if (!empty($_POST['api_key'])) {
         $key_enc = mysqli_real_escape_string($mysqli, encryptSetting(trim($_POST['api_key'])));

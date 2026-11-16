@@ -129,6 +129,15 @@ if (isset($_POST['edit_mail_smtp_settings'])) {
     if ($config_smtp_password_raw !== '') {
         $config_smtp_password = mysqli_real_escape_string($mysqli, encryptSetting($config_smtp_password_raw));
         $smtp_password_sql = ", config_smtp_password = '$config_smtp_password'";
+    } else {
+        // IT-DS-35: the stored password was entered for the old server; it is never sent to a different host/port. Type it again.
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_smtp = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_smtp_host, config_smtp_port FROM settings WHERE company_id = 1"));
+        if ($old_smtp && (integrationRetargeted((string) $old_smtp['config_smtp_host'], $config_smtp_host, (int) $old_smtp['config_smtp_port'], $config_smtp_port)
+            && $config_smtp_host !== '')) {
+            $smtp_password_sql = ", config_smtp_password = ''";
+            $_SESSION['mail_retarget_note'] = 'smtp';
+        }
     }
 
     // NOTE: the shared OAuth fields (Client ID/Secret/Tenant/Refresh/Access token) are
@@ -151,7 +160,8 @@ if (isset($_POST['edit_mail_smtp_settings'])) {
 
     logAction("Settings", "Edit", "$session_name edited SMTP settings");
     
-    flash_alert("SMTP Mail Settings updated");
+    flash_alert(isset($_SESSION['mail_retarget_note']) ? "SMTP Mail Settings updated. The server changed, so the stored password was removed; enter it again." : "SMTP Mail Settings updated", isset($_SESSION['mail_retarget_note']) ? 'warning' : 'success');
+    unset($_SESSION['mail_retarget_note']);
     
     redirect();
 
@@ -179,6 +189,14 @@ if (isset($_POST['edit_mail_imap_settings'])) {
     if ($config_imap_password_raw !== '') {
         $config_imap_password = mysqli_real_escape_string($mysqli, encryptSetting($config_imap_password_raw));
         $imap_password_sql = ", config_imap_password = '$config_imap_password'";
+    } else {
+        // IT-DS-35: same rule as SMTP: a new IMAP host/port never receives the stored password
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_imap = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_imap_host, config_imap_port FROM settings WHERE company_id = 1"));
+        if ($old_imap && $config_imap_host !== '' && integrationRetargeted((string) $old_imap['config_imap_host'], $config_imap_host, (int) $old_imap['config_imap_port'], $config_imap_port)) {
+            $imap_password_sql = ", config_imap_password = ''";
+            $_SESSION['mail_retarget_note'] = 'imap';
+        }
     }
 
     $oauth_client_secret_raw = trim($_POST['config_mail_oauth_client_secret'] ?? '');
@@ -220,7 +238,8 @@ if (isset($_POST['edit_mail_imap_settings'])) {
 
     logAction("Settings", "Edit", "$session_name edited IMAP settings");
     
-    flash_alert("IMAP Mail Settings updated");
+    flash_alert(isset($_SESSION['mail_retarget_note']) ? "IMAP Mail Settings updated. The server changed, so the stored password was removed; enter it again." : "IMAP Mail Settings updated", isset($_SESSION['mail_retarget_note']) ? 'warning' : 'success');
+    unset($_SESSION['mail_retarget_note']);
     
     redirect();
 
