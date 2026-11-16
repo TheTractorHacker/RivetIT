@@ -5354,21 +5354,27 @@ function display_folder_options($parent_folder_id, $client_id, $indent = 0) {
 
 function sanitize_url($url) {
     $allowed = ['http', 'https', 'file', 'ftp', 'ftps', 'sftp', 'dav', 'webdav', 'caldav', 'carddav',  'ssh', 'telnet', 'smb', 'rdp', 'vnc', 'rustdesk', 'anydesk', 'connectwise', 'splashtop', 'sip', 'sips', 'ldap', 'ldaps'];
-    $parts = parse_url($url ?? '');
-    if (isset($parts['scheme']) && !in_array(strtolower($parts['scheme']), $allowed)) {
+    $url = (string) ($url ?? '');
+
+    // IT-DS-170: browsers drop TAB / CR / LF and leading control characters before reading the scheme ("java\tscript:" is javascript:).
+    // Judge the scheme on the value with every control character and space removed, not on what parse_url() makes of the raw text.
+    $norm = preg_replace('/[\x00-\x20\x7f]+/', '', $url) ?? '';
+    $scheme = null;
+    if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $norm, $m) && !preg_match('/^[^:\/]+:\d+(?:[\/?#]|$)/', $norm)) {   // host:port is not a scheme
+        $scheme = strtolower($m[1]);
+    }
+
+    if ($scheme !== null && !in_array($scheme, $allowed, true)) {
         // Remove the scheme and colon
-        $pos = strpos($url, ':');
-        $without_scheme = $url;
-        if ($pos !== false) {
-            $without_scheme = substr($url, $pos + 1); // This keeps slashes (e.g. //pizza.com)
-        }
+        $pos = strpos($norm, ':');
+        $without_scheme = substr($norm, $pos + 1); // This keeps slashes (e.g. //pizza.com)
         // Prepend 'unsupported://' (strip any leading slashes from $without_scheme to avoid triple slashes)
         $unsupported = 'unsupported://' . ltrim($without_scheme, '/');
         return htmlspecialchars($unsupported, ENT_QUOTES, 'UTF-8');
     }
 
-    // Safe schemes: return escaped original URL
-    return htmlspecialchars($url ?? '', ENT_QUOTES, 'UTF-8');
+    // Safe scheme, or no scheme at all (a relative / host-only value): return the escaped original URL
+    return htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
 }
 
 // Redirect Function
