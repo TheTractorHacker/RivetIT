@@ -1164,7 +1164,7 @@ foreach ($mailboxes as $mailbox) {
 
 // RR3-3: mail held for a DNS error is re-checked here, so it is released (or kept, with its true reason) once DNS answers again.
 try {
-    \ITFlow\Mail\DnsErrorRecheck::run($mysqli, new \ITFlow\Mail\SystemDnsResolver());
+    \ITFlow\Mail\DnsErrorRecheck::run($mysqli, static fn () => new \ITFlow\Mail\SystemDnsResolver());   // a factory: every message gets its own lookup budget (RR4-4)
 } catch (\Throwable $e) {
     logApp("Cron-Email-Parser", "warning", "DNS-error re-check failed: " . $e->getMessage());
 }
