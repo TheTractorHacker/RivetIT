@@ -90,6 +90,10 @@ final class ChatNotifier
                 if ($t) {
                     $contact = \ITFlow\Workflow\TaskActionRunner::loadContact($db, (int) $t['contact_id']) ?? [];
                     $userIds = (new \ITFlow\Workflow\WorkflowService($db))->approverUserIds($t, $contact);
+                    // IT-DS-158: do not DM Approve/Deny cards to approvers who cannot open this person's department
+                    $access = new ChatActions($db);
+                    $cid = (int) ($contact['contact_client_id'] ?? 0);
+                    $userIds = array_values(array_filter($userIds, static fn ($u) => $access->agentAllowed((int) $u, $cid, 1, 'module_client')));
                     $title = (string) $t['title'];
                     $detail = 'for ' . ($contact['contact_name'] ?? 'an employee');
                 }
