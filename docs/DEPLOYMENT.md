@@ -165,7 +165,7 @@ the scheduled timer.
 `?restore` form does not accept this format):
 
 ```bash
-sudo deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/path/to/backup-itflow-<timestamp>.tar.gz.enc \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -199,7 +199,7 @@ throwaway `install.sh` run with `--skip-tls --skip-firewall --skip-fail2ban`, or
 ## 5. Updating
 
 - **Docker Compose:** `git pull` then `docker compose up -d --build`.
-- **Bare-metal:** `sudo deploy/update.sh` — pulls code and runs any pending database migrations. Always
+- **Bare-metal:** `sudo /usr/local/lib/rivetit/deploy/update.sh` — pulls code and runs any pending database migrations. Always
   take a fresh backup (or confirm the scheduled timer ran recently) before updating a production
   instance.
 

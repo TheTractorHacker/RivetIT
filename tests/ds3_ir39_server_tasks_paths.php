@@ -1,0 +1,33 @@
+<?php
+declare(strict_types=1);
+/*
+ * Review IR39: the Server page's root commands must name the root-owned tooling copy (they refuse to run from the web folder), and offer the
+ * host step that installs it. Real ServerStatus::rootTasks(); the mysqli is never touched.
+ *   php tests/ds3_ir39_server_tasks_paths.php
+ */
+$root = dirname(__DIR__);
+$fails = 0;
+$ok = function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) { $fails++; } };
+require_once $root . '/src/Ops/ServerStatus.php';
+$class = \ITFlow\Ops\ServerStatus::class;
+$app = sys_get_temp_dir();
+$svc = (new ReflectionClass($class))->newInstanceWithoutConstructor();
+(new ReflectionProperty($class, 'appRoot'))->setValue($svc, $app);
+(new ReflectionProperty($class, 'cronConfigDir'))->setValue($svc, '/nonexistent');
+(new ReflectionProperty($class, 'cronHelper'))->setValue($svc, '/nonexistent');
+(new ReflectionProperty($class, 'webRoutes'))->setValue($svc, null);
+$tasks = $svc->rootTasks();
+$cmds = implode("\n", array_column($tasks, 'command'));
+$tool = '/usr/local/lib/rivetit/deploy';
+foreach (['backup.sh', 'update.sh', 'harden.sh', 'restore.sh'] as $s) {
+    $ok(str_contains($cmds, "sudo bash $tool/$s"), "$s is run from the root-owned copy");
+    $ok(!str_contains($cmds, "$app/deploy/$s"), "$s is not run from the app folder");
+}
+$first = $tasks[0] ?? [];
+$ok(str_contains((string) ($first['command'] ?? ''), 'install-trusted-tooling.sh --web-user=') && str_contains((string) $first['command'], '--repoint-units'), 'first task is the host step that installs the copy and records the web user');
+$ok(str_contains((string) ($first['why'] ?? ''), '--refresh-tooling --trust-commit'), 'the host step explains how to refresh the copy from a verified commit');
+$ok(($tasks[0]['caution'] ?? '') !== '', 'the host step warns to review the tree first');
+foreach ([$root . '/admin/update.php'] as $f) {
+    $ok(str_contains((string) file_get_contents($f), '--web-user=www-data --repoint-units'), 'Update page host step includes --web-user');
+}
+exit($fails > 0 ? 1 : 0);

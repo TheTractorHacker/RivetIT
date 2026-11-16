@@ -381,8 +381,10 @@ $changelog_link = APP_CHANGELOG_URL !== ''
         <strong>Server step required after this update.</strong> The backup, restore-drill and update tooling now runs from a root-owned
         copy, and it refuses to run from the web folder. After updating, an administrator must run these once on the server
         (they cannot be done from this page):
-        <pre class="mb-0 mt-2"><code>sudo deploy/install-trusted-tooling.sh --repoint-units
+        <pre class="mb-0 mt-2"><code>sudo deploy/install-trusted-tooling.sh --web-user=www-data --repoint-units
 sudo systemctl daemon-reload</code></pre>
+        (use the account PHP-FPM runs as instead of www-data if it differs; run it from a checkout you trust, then run the tools from
+        <code>/usr/local/lib/rivetit/deploy/</code>)
         Until then the nightly backup fails and Administration &gt; Backup shows it as failed. See deploy/README.md.
     </div>
 
