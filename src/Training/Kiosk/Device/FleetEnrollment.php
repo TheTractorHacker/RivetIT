@@ -60,6 +60,10 @@ final class FleetEnrollment
                 return ['state' => 'pending', 'label' => (string) $wait['kiosk_label'], 'next' => '/kiosk/', 'already' => true];
             }
         }
+        // IT-DS-71 (decision, kept on purpose): the setup-code pause DOES stop NEW enrollments by a valid fleet link. The pause means "device setup is
+        // under attack right now"; letting a valid link through would give an attacker who found the pause a way to enroll a device while the owner is
+        // alerted. The cost (a fleet rollout waits at most the pause, 30 minutes) is availability only; enrolled and pending devices are answered above
+        // and are never affected. Changing this to "valid links ignore the pause" is a product decision, not a security fix.
         $pause = Db::one($db, 'SELECT config_training_enroll_pause_until_utc AS p FROM settings WHERE company_id = 1');
         if (KTime::isFuture($pause['p'] ?? null)) {
             throw new ApiException(429, 'enroll_paused', 'Device setup is paused for a few minutes.', [], ['minutes' => KTime::minutesUntil($pause['p'])]);

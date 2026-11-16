@@ -127,7 +127,7 @@ if ($method === 'POST') {
     }
 
     if ($source === 'rmm') {
-        $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT id, client_id, asset_id FROM rmm_alerts WHERE id=$alert_id"));
+        $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM rmm_alerts WHERE id=$alert_id"));
         if (!$alert) api_error(404, 'Alert not found');
 
         // Enforce per-client access
@@ -136,12 +136,12 @@ if ($method === 'POST') {
             api_error(403, 'Access denied');
         }
 
-        if ($action === 'acknowledge') {
-            mysqli_query($mysqli, "UPDATE rmm_alerts SET status='acknowledged', acknowledged_by=$api_user_id, acknowledged_at=NOW() WHERE id=$alert_id");
-        } else {
-            mysqli_query($mysqli, "UPDATE rmm_alerts SET status='resolved', resolved_at=NOW() WHERE id=$alert_id");
+        // IT-DS-105: the same function the web handler uses (row, audit line, RivetCore sync, vendor write-back)
+        require_once $DOCUMENT_ROOT . '/includes/rmm_alert_actions.php';
+        $vendor_warning = rivetRmmAlertApply($mysqli, $alert, $action, intval($api_user_id), (string) $session_name, ' (mobile)');
+        if ($vendor_warning) {
+            api_response(200, ['ok' => true, 'vendor_warning' => $vendor_warning]);
         }
-        logAction('RMM', $action === 'acknowledge' ? 'Alert Acknowledged' : 'Alert Resolved', "$session_name {$action}d RMM alert ID $alert_id (mobile)", intval($alert['client_id']), intval($alert['asset_id']));
     } else {
         $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT alert_id, alert_client_id FROM comet_backup_alerts WHERE alert_id=$alert_id"));
         if (!$alert) api_error(404, 'Alert not found');

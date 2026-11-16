@@ -101,6 +101,35 @@ function automationLogRun($mysqli, array $rule, string $trigger_type, array $con
  * Returns a short human-readable summary string, or null if the action
  * was skipped/no-op.
  */
+/**
+ * IT-DS-155: may this technician open tickets of this ticket's department? Same rule as AbstractAction::agentMayWorkClient (the new engine):
+ * no user_client_permissions rows = unrestricted, otherwise only the listed departments. Ticket department 0 is open. An unknown or inactive user is refused.
+ */
+function automationAssigneeMayWorkTicket($mysqli, int $userId, int $ticketId): bool {
+    if ($userId <= 0) return false;
+    $stmt = mysqli_prepare($mysqli, "SELECT user_id FROM users WHERE user_id = ? AND user_type = 1 AND user_status = 1 AND user_archived_at IS NULL");
+    mysqli_stmt_bind_param($stmt, 'i', $userId);
+    mysqli_stmt_execute($stmt);
+    $active = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+    if (!$active) return false;
+    $stmt = mysqli_prepare($mysqli, "SELECT ticket_client_id FROM tickets WHERE ticket_id = ?");
+    mysqli_stmt_bind_param($stmt, 'i', $ticketId);
+    mysqli_stmt_execute($stmt);
+    $t = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+    if (!$t) return false;
+    $clientId = (int) $t[0];
+    if ($clientId <= 0) return true;
+    $stmt = mysqli_prepare($mysqli, "SELECT COUNT(*), SUM(client_id = ?) FROM user_client_permissions WHERE user_id = ?");
+    mysqli_stmt_bind_param($stmt, 'ii', $clientId, $userId);
+    mysqli_stmt_execute($stmt);
+    $r = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+
+    return (int) ($r[0] ?? 0) === 0 || (int) ($r[1] ?? 0) > 0;
+}
+
 function automationExecuteAction($mysqli, array $action, array &$context, array $rule): ?string {
     $act       = $action['action'] ?? '';
     $aval      = (string) ($action['value'] ?? '');
@@ -119,6 +148,10 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
         case 'assign_to':
             if (!$tid) return null;
             $uid = intval($aval);
+            if (!automationAssigneeMayWorkTicket($mysqli, $uid, $tid)) {
+                logAction("Automation", "Refused", "Rule '$rule_name': did not assign ticket $tid to user $uid (not an active technician or restricted to other departments)", $client_id, $tid);
+                return "refused: user $uid cannot work ticket #$tid's department; not assigned";
+            }
             mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $uid WHERE ticket_id = $tid");
             logAction("Automation", "Update", "Rule '$rule_name': assigned ticket $tid to user $uid", $client_id, $tid);
             return "assigned ticket #$tid to user $uid";
@@ -133,6 +166,11 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             $esc_pri = strtolower(trim($parts[1] ?? ''));
             $sets = [];
             $bits = [];
+            if ($esc_uid > 0 && !automationAssigneeMayWorkTicket($mysqli, $esc_uid, $tid)) {
+                logAction("Automation", "Refused", "Rule '$rule_name': did not escalate ticket $tid to user $esc_uid (not an active technician or restricted to other departments)", $client_id, $tid);
+                $esc_uid = 0; // the priority part of the escalation still applies
+                $bits[] = "assignee refused";
+            }
             if ($esc_uid > 0) {
                 $sets[] = "ticket_assigned_to = $esc_uid";
                 $bits[] = "assigned to user $esc_uid";

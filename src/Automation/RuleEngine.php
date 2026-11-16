@@ -342,6 +342,17 @@ final class RuleEngine
 
     // ---------------------------------------------------------------- save
 
+    /** The administrator saving a rule: the web session, else the mobile API token's user; 0 when neither (CLI/tests). */
+    public static function currentAuthorId(): int
+    {
+        $id = (int) ($_SESSION['user_id'] ?? 0);
+        if ($id <= 0 && isset($GLOBALS['api_user_id'])) {
+            $id = (int) $GLOBALS['api_user_id'];
+        }
+
+        return max(0, $id);
+    }
+
     /**
      * Creates or updates a rule from validated input. @param array<string,mixed> $input the action's raw form values
      * @return int rule id @throws \InvalidArgumentException with a message safe to show an administrator
@@ -366,7 +377,11 @@ final class RuleEngine
         if ($priority < 1 || $priority > 9999 || $rate < 1 || $rate > 1000) {
             throw new \InvalidArgumentException('Priority must be 1-9999 and the rate limit 1-1000 runs per minute.');
         }
-        $cfg = json_encode($action->validate($this->mysqli, $input, $trigger), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        $validated = $action->validate($this->mysqli, $input, $trigger);
+        // IT-DS-156: remember who saved the rule. At run time an action that acts for a technician is the INTERSECTION of that technician and this
+        // author (see AbstractAction::authorMayWorkClient). No column is needed: it rides in the action config.
+        $validated['_author_user_id'] = self::currentAuthorId();
+        $cfg = json_encode($validated, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         $cond = ConditionEvaluator::serialize($conditionModel);
         $on = $enabled ? 1 : 0;
         $stop = $stopOnMatch ? 1 : 0;

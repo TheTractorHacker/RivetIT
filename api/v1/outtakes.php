@@ -109,7 +109,7 @@ if ($resource === 'outtakes' && $id !== null && $sub === null && $method === 'GE
 // Sign an outtake
 if ($resource === 'outtakes' && $id !== null && $sub === 'sign' && $method === 'POST') {
     $body        = json_decode(file_get_contents('php://input'), true) ?? [];
-    $signed_name = mysqli_real_escape_string($mysqli, trim($body['signed_name'] ?? ''));
+    $signed_name = trim($body['signed_name'] ?? '');
     $signature   = $body['signature'] ?? '';
 
     if (empty($signed_name)) api_error(400, 'signed_name required');
@@ -119,30 +119,15 @@ if ($resource === 'outtakes' && $id !== null && $sub === 'sign' && $method === '
         api_error(400, 'Invalid signature format');
     }
 
-    $esc_sig = $signature ? "outtake_signature = '" . mysqli_real_escape_string($mysqli, $signature) . "'," : '';
-
-    mysqli_query($mysqli,
-        "UPDATE ticket_outtake_forms SET
-            outtake_signed_name = '$signed_name',
-            outtake_signed_at   = NOW(),
-            $esc_sig
-            outtake_id          = outtake_id
-         WHERE outtake_id = $id AND outtake_signed_at IS NULL"
-    );
-    // IT-DS-112: a form that is already signed keeps its signature, signer and time, as in signOuttakeForm() (web and guest link).
-    if (mysqli_affected_rows($mysqli) < 1) {
+    // IT-DS-112: the same function as the web and the guest link (atomic once-only claim, signed PDF in the department files and the ticket),
+    // with the signature optional (a name alone is accepted here, as before). A second sign still answers 409 and keeps the first signature.
+    require_once $DOCUMENT_ROOT . '/includes/outtake_functions.php';
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT outtake_signed_at FROM ticket_outtake_forms WHERE outtake_id = $id"));
+    if (!$row) api_error(404, 'Not found');
+    if (!empty($row['outtake_signed_at'])) api_error(409, 'This form has already been signed');
+    $res = signOuttakeForm($mysqli, $id, trim($body['signed_name'] ?? ''), $signature, true);
+    if (empty($res['ok'])) {
         api_error(409, 'This form has already been signed');
-    }
-
-    $ot = mysqli_fetch_assoc(mysqli_query($mysqli,
-        "SELECT outtake_ticket_id FROM ticket_outtake_forms WHERE outtake_id = $id"));
-    if ($ot) {
-        $ticket_id = intval($ot['outtake_ticket_id']);
-        $msg = mysqli_real_escape_string($mysqli, "Outtake form signed by $signed_name");
-        mysqli_query($mysqli,
-            "INSERT INTO ticket_replies (ticket_reply, ticket_reply_type, ticket_reply_by, ticket_reply_ticket_id)
-             VALUES ('$msg', 'Internal', $uid, $ticket_id)"
-        );
     }
 
     api_response(200, ['ok' => true]);

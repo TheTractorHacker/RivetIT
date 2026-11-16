@@ -86,6 +86,10 @@ class AssignTicketAction extends AbstractAction
         if ($agent === null) {
             throw new \RuntimeException('nobody in the assignment list is an active technician');
         }
+        // IT-DS-156: the rule's author must be able to do this too (intersection of assignee and author)
+        if (($why = $this->authorRefusal($mysqli, $config, (int) $t['ticket_client_id'])) !== null) {
+            throw new \RuntimeException('refused: ' . $why . '; not assigned');
+        }
         if ((int) $t['ticket_assigned_to'] === $agent['user_id']) {
             return "ticket $ref is already assigned to " . $agent['user_name'];
         }

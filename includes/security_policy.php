@@ -482,4 +482,47 @@ if (!function_exists('secSetting')) {
 
         return false;
     }
+
+    /**
+     * IT-DS-147: the "login key" (Settings > Security, config_login_key_required) hides the sign-in page. Every other way to sign in as an agent must
+     * honour it too, or it protects nothing: this is the single check. True when no key is required, or the provided key equals the stored secret
+     * (a required key with an empty stored secret never matches: fail closed). Needs load_global_settings.php to have run.
+     */
+    function secLoginKeyAllows(?string $provided): bool
+    {
+        if (!array_key_exists('config_login_key_required', $GLOBALS)) {
+            // The global settings were never loaded in this request: do NOT read that as "not required". Read the setting from the database;
+            // if that is impossible, fail closed.
+            $db = $GLOBALS['mysqli'] ?? null;
+            $res = $db instanceof mysqli ? @mysqli_query($db, 'SELECT config_login_key_required, config_login_key_secret FROM settings WHERE company_id = 1') : false;
+            $row = $res ? mysqli_fetch_assoc($res) : null;
+            if (!$row) {
+                return false;
+            }
+            $required = (int) $row['config_login_key_required'];
+            $secret = $required ? (function_exists('decryptSetting') ? (string) decryptSetting((string) ($row['config_login_key_secret'] ?? '')) : '') : '';
+        } else {
+            $required = (int) $GLOBALS['config_login_key_required'];
+            $secret = (string) ($GLOBALS['config_login_key_secret'] ?? '');
+        }
+        if (!$required) {
+            return true;
+        }
+
+        return $secret !== '' && $provided !== null && $provided !== '' && hash_equals($secret, $provided);
+    }
+
+    /** The login key a non-browser client sent: the X-Login-Key header, else `login_key` in the (already parsed) JSON body, else ?key= (what the web page uses). */
+    function secLoginKeyFromRequest(array $body = []): ?string
+    {
+        $h = $_SERVER['HTTP_X_LOGIN_KEY'] ?? null;
+        if (is_string($h) && $h !== '') {
+            return $h;
+        }
+        if (isset($body['login_key']) && is_string($body['login_key'])) {
+            return $body['login_key'];
+        }
+
+        return isset($_GET['key']) && is_string($_GET['key']) ? $_GET['key'] : null;
+    }
 }

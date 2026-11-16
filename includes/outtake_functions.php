@@ -10,7 +10,7 @@
 // Internal ticket reply noting the signature.
 // Returns ['ok' => true, 'ticket_id', 'client_id', 'pdf_name', 'file_id', 'signed_name', 'signed_at']
 // or ['ok' => false, 'error' => '...'] on failure.
-function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature) {
+function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signature_optional = false) {
     $outtake_id = intval($outtake_id);
     $signed_name = sanitizeInput($signed_name);
 
@@ -22,9 +22,11 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature) {
         $signature = '';
     }
 
-    if (empty($signature)) {
+    // IT-DS-112: $signature_optional (the mobile API) signs by name alone; the PDF then has an empty signature box. The form still signs exactly once.
+    if (empty($signature) && !$signature_optional) {
         return ['ok' => false, 'error' => 'Please provide a signature.'];
     }
+    $signature = (string) $signature;
 
     $sql = mysqli_query($mysqli, "SELECT ot.*, t.ticket_prefix, t.ticket_number, t.ticket_subject, t.ticket_details, t.ticket_created_at, t.ticket_client_id, c.client_name, co.contact_name
         FROM ticket_outtake_forms ot
@@ -49,8 +51,12 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature) {
     $signed_at_str = date('F j, Y \a\t g:i A');
 
     // Save signature + signed info
+    // Claim the form atomically: of two simultaneous signers only one gets the row (IT-DS-112: the second is refused, never overwrites)
     $sig_escaped = mysqli_real_escape_string($mysqli, $signature);
-    mysqli_query($mysqli, "UPDATE ticket_outtake_forms SET outtake_signed_name = '$signed_name', outtake_signed_at = NOW(), outtake_signature = '$sig_escaped' WHERE outtake_id = $outtake_id");
+    mysqli_query($mysqli, "UPDATE ticket_outtake_forms SET outtake_signed_name = '$signed_name', outtake_signed_at = NOW(), outtake_signature = '$sig_escaped' WHERE outtake_id = $outtake_id AND outtake_signed_at IS NULL");
+    if (mysqli_affected_rows($mysqli) < 1) {
+        return ['ok' => false, 'error' => 'This form has already been signed or does not exist.'];
+    }
 
     // --- Generate PDF ---
     $co = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM companies, settings WHERE companies.company_id = settings.company_id AND companies.company_id = 1 LIMIT 1"));

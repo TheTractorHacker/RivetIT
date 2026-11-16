@@ -4907,19 +4907,37 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             $email_subject = "Action required: This ticket is already closed";
             $email_body = "Hi there, <br><br>You've tried to reply to a ticket that is closed - we won't see your response. <br><br>Please raise a new ticket by sending a new e-mail to our support address below. <br><br>--<br>$company_name - Support<br>$outbound_from_email<br>$company_phone";
 
-            $data = [
-                [
-                    'from' => $outbound_from_email,
-                    'from_name' => $outbound_from_name,
-                    'recipient' => $from_email,
-                    'recipient_name' => $from_email,
-                    'subject' => $email_subject,
-                    'body' => $email_body,
-                    'ticket_id' => $ticket_id
-                ]
-            ];
+            // IT-DS-47: the sender check comes BEFORE the auto-reply. The From address is claimed, not proven: mailing "please open a new ticket" to
+            // whatever address a stranger put in From (with a closed ticket's tag in the subject) would be backscatter to a third party. Only the
+            // ticket's own contact, or an exact contact of the same department, is told; anyone else gets nothing (the agents were notified above).
+            $closed_sender_known = false;
+            $from_cf = mb_strtolower(trim((string) $from_email));
+            if ($from_cf !== '' && mb_strtolower(trim((string) $row['contact_email'])) === $from_cf) {
+                $closed_sender_known = true;
+            } elseif ($from_cf !== '' && $client_id) {
+                $kc = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_email = '$from_email_esc' AND contact_client_id = $client_id AND contact_archived_at IS NULL");
+                while ($kc && ($kr = mysqli_fetch_assoc($kc))) {
+                    if (mb_strtolower(trim((string) $kr['contact_email'])) === $from_cf) {
+                        $closed_sender_known = true;
+                        break;
+                    }
+                }
+            }
+            if ($closed_sender_known) {
+                $data = [
+                    [
+                        'from' => $outbound_from_email,
+                        'from_name' => $outbound_from_name,
+                        'recipient' => $from_email,
+                        'recipient_name' => $from_email,
+                        'subject' => $email_subject,
+                        'body' => $email_body,
+                        'ticket_id' => $ticket_id
+                    ]
+                ];
 
-            addToMailQueue($data);
+                addToMailQueue($data);
+            }
             $meta['outcome'] = 'ticket_closed';
             return true;
         }

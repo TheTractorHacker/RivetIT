@@ -112,6 +112,9 @@ class SetTicketFieldAction extends AbstractAction
                 if (!$this->agentMayWorkClient($mysqli, $a['user_id'], (int) $t['ticket_client_id'])) {
                     throw new \RuntimeException($a['user_name'] . ' cannot access this ticket\'s department; not assigned');
                 }
+                if (($why = $this->authorRefusal($mysqli, $config, (int) $t['ticket_client_id'])) !== null) {
+                    throw new \RuntimeException('refused: ' . $why . '; not assigned'); // IT-DS-156
+                }
                 $who = $a['user_name'];
             }
             $changes[] = 'assignee -> ' . $who;

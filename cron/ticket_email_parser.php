@@ -348,6 +348,19 @@ function processInboundMessage(
         $store = new IntakeStore($mysqli);
         $route = InboundRouter::preRoute($store, $norm, ['rate_cap' => MailSettings::int($mysqli, 'rate_cap_per_hour')]);
 
+        // IT-DS-47: when the receiving server's Authentication-Results says the From address is NOT authentic (DMARC fail, or SPF/DKIM failed with nothing
+        // aligned), the From is never an identity: the mail is not matched to a contact, not threaded into a ticket, not filed. It is held under Mail
+        // requests (reason "auth failed") for a person to judge. No header, or an inconclusive one, changes nothing.
+        if (!in_array($route['action'], ['duplicate', 'suppressed', 'dsn', 'rate_limited'], true)
+            && \ITFlow\Mail\MailAuthentication::verdict((array) ($norm['headers'] ?? []), $from_email) === 'fail') {
+            $quarantine_id = null;
+            if ($store->quarantinedForSender($from_email) < 50) {
+                $quarantine_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, substr($message_body, 0, 20000), [], $original_message_file, $mail_message_id, 'auth_failed');
+            }
+            logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'mail_request', 'Sender failed SPF/DKIM/DMARC (Authentication-Results): held for review, not matched to any contact', null, $quarantine_id);
+            return true;
+        }
+
         switch ($route['action']) {
             case 'duplicate':
                 logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'duplicate', $route['detail'], null, null);
@@ -532,6 +545,7 @@ function handleInboundNdr(array $raw_parts, string $subject, string $message_bod
     $diagnostic_code   = null;
     $status_code       = null;
     $original_subject  = null;
+    $original_message_id = '';
 
     // DSN info shows up as regular attachment/part entries, not the visible body
     foreach ($raw_parts as $attachment) {
@@ -561,6 +575,9 @@ function handleInboundNdr(array $raw_parts, string $subject, string $message_bod
             if (preg_match('/^Subject:\s*(.+)$/mi', $body, $m)) {
                 $original_subject = sanitizeInput(trim($m[1]));
             }
+            if ($original_message_id === '' && preg_match('/^Message-ID:\s*(<[^>\r\n]{1,500}>)/mi', $body, $m)) {
+                $original_message_id = $m[1];
+            }
         }
     }
 
@@ -585,13 +602,13 @@ function handleInboundNdr(array $raw_parts, string $subject, string $message_bod
         0
     );
 
-    // If the original subject has a ticket, leave a system note there (not a client reply: the sender is a mail server)
-    if (preg_match("/\[$config_ticket_prefix(\d+)\]/", $original_subject, $ticket_number_matches)) {
-        $ticket_number = intval($ticket_number_matches[1]);
-        $t = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_number = $ticket_number LIMIT 1"));
-        if ($t) {
+    // IT-DS-47: a bounce is only believed about OUR mail. The system note goes on the ticket whose outgoing message carries the Message-ID quoted inside
+    // the bounce (email_queue.email_message_id), never on whatever [PREFIX-N] a stranger typed into a fake DSN's subject.
+    if ($original_message_id !== '') {
+        $hit = (new \ITFlow\Mail\IntakeStore($mysqli))->resolveThread([$original_message_id]);
+        if ($hit && $hit['via'] === 'outbound mail') {
             $note = mysqli_real_escape_string($mysqli, "Email delivery failed.<br>Recipient: $failed_recipient<br>Status: $status_code<br>Diagnostic: $diagnostic_code");
-            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$note', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($t['ticket_id']));
+            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$note', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($hit['ticket_id']));
         }
     }
 

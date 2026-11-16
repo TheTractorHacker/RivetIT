@@ -13,6 +13,11 @@ if (isset($_POST['save_comet_settings'])) {
     // at rest, unlike password/TOTP which are write-only (blank = keep existing).
     $webhook_secret = mysqli_real_escape_string($mysqli, encryptSetting(sanitizeInput($_POST['config_comet_webhook_secret'] ?? '')));
 
+    // IT-DS-35: the stored admin password / TOTP secret were entered for the old Comet address; a new address never receives them. Type them again.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $old_comet = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_comet_server_url FROM settings WHERE company_id=1"));
+    $comet_retargeted = integrationRetargeted((string) ($old_comet['config_comet_server_url'] ?? ''), (string) $_POST['config_comet_server_url']);
+
     // Build SET clause — only update password/totp if provided (blank = keep existing)
     $set = "config_comet_enabled=$enabled, config_comet_server_url='$url', config_comet_admin_user='$user', config_comet_auto_ticket=$auto_ticket, config_comet_webhook_secret='$webhook_secret'";
 
@@ -23,6 +28,10 @@ if (isset($_POST['save_comet_settings'])) {
     if (!empty(trim($_POST['config_comet_totp_secret']))) {
         $totp = mysqli_real_escape_string($mysqli, encryptSetting(trim($_POST['config_comet_totp_secret'])));
         $set .= ", config_comet_totp_secret='$totp'";
+    }
+    if ($comet_retargeted) {
+        if (empty(trim($_POST['config_comet_admin_pass']))) { $set .= ", config_comet_admin_pass=''"; }
+        if (empty(trim($_POST['config_comet_totp_secret']))) { $set .= ", config_comet_totp_secret=''"; }
     }
     mysqli_query($mysqli, "UPDATE settings SET $set WHERE company_id=1");
     // IT-DS-136: certificate verification switch and optional CA bundle path (platform settings)
@@ -36,7 +45,8 @@ if (isset($_POST['save_comet_settings'])) {
     // Clear cached session key so it's re-fetched with new credentials
     mysqli_query($mysqli, "DELETE FROM comet_session_cache WHERE id=1");
     logAction('Settings', 'Edit', "$session_name updated Comet Backup settings");
-    flash_alert('Comet settings saved');
+    flash_alert($comet_retargeted && (empty(trim($_POST['config_comet_admin_pass'])) || empty(trim($_POST['config_comet_totp_secret'])))
+        ? 'Comet settings saved. The server address changed, so the stored admin password and 2FA secret were removed. Enter them again.' : 'Comet settings saved', $comet_retargeted ? 'warning' : 'success');
     redirect();
 }
 

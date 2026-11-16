@@ -3,7 +3,7 @@
 namespace ITFlow\Automation;
 
 /** The live RmmScriptDispatcher: the RMM module's technician API (includes/rmm_automation.php), called as the rule's "run as" technician. UNVERIFIED LIVE. */
-final class CoreRmmScriptDispatcher implements RmmScriptDispatcher
+final class CoreRmmScriptDispatcher implements RmmScriptDispatcher, RmmAuthorScope
 {
     public function __construct(private \mysqli $mysqli)
     {
@@ -18,6 +18,19 @@ final class CoreRmmScriptDispatcher implements RmmScriptDispatcher
         if (!\rivetRmmEnabled($this->mysqli) || !\rivetRmmFeatureOn('scripts', $this->mysqli)) {
             throw new \RuntimeException('the RMM module (or its Scripts switch) is off');
         }
+    }
+
+    public function authorMayRun(int $authorUserId, int $deviceId): bool
+    {
+        $this->boot();
+        $dev = \rivetRmmModule($this->mysqli)->devices()->find($deviceId);
+        if ($dev === null) {
+            return false;
+        }
+        $client = (int) $dev['client_id'];
+        $authz = \rivetRmmModule($this->mysqli)->authorizer();
+
+        return $authz->clientOk($authorUserId, $client) && $authz->allowed($authorUserId, \RivetCore\Rmm\Authz\RmmAbility::JOB_RUN_SCRIPT, $client);
     }
 
     public function scriptName(int $asUserId, string $asUserName, int $scriptId): ?string

@@ -50,7 +50,7 @@ $q("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'"); $q("INSERT 
 $q("INSERT INTO user_roles (role_id, role_name, role_is_admin, role_type) VALUES (1, 'Admin', 1, 1), (2, 'Tech', 0, 1), (3, 'Viewer', 0, 1) ON DUPLICATE KEY UPDATE role_is_admin = VALUES(role_is_admin)");
 $q("INSERT INTO modules SET module_id = 1, module_name = 'module_support', module_description = 'x'"); $q("INSERT INTO modules SET module_id = 2, module_name = 'module_client', module_description = 'x'");
 $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 1, user_role_permission_level = 2"); $q("INSERT INTO user_role_permissions SET user_role_id = 3, module_id = 1, user_role_permission_level = 1");
-$q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 2, user_role_permission_level = 1");
+$q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 2, user_role_permission_level = 2");   // IT-DS-158: deciding a workflow approval needs module_client level 2
 $q("INSERT INTO modules SET module_id = 3, module_name = 'module_kb', module_description = 'x'"); $q("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 3, user_role_permission_level = 1"); // IT-DS-66: Tech may read the KB, Viewer may not
 $mkUser = fn (int $id, string $name, string $email, int $role, int $status = 1, string $arch = 'NULL', int $type = 1) => $q("INSERT INTO users SET user_id = $id, user_name = '$name', user_email = '$email', user_password = 'x', user_type = $type, user_status = $status, user_archived_at = $arch, user_role_id = $role");
 $mkUser(10, 'Alice Admin', 'alice@x.test', 1); $mkUser(11, 'Bob Tech', 'bob@x.test', 2); $mkUser(12, 'Carol Viewer', 'carol@x.test', 3); $mkUser(13, 'Dave Disabled', 'dave@x.test', 2, 0);
@@ -344,6 +344,16 @@ $p = (new ChatActions($db, $auditFn, new ChatSettings($db), $gw))->pendingApprov
 $ok(!array_filter($p, fn ($x) => $x['kind'] === 'workflow_task' && $x['id'] === 3), 'IT-DS-158: another department\'s workflow approval is not listed');
 $r = $app->interaction(null, $click('rivet_approve', 'workflow_task:3', 'UBOBB'));
 $ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 3") === 'pending', 'IT-DS-158: and cannot be approved from chat');
+// IT-DS-158 (level): an approver whose role has module_client READ only (level 1) cannot decide from chat, even for a department they can open
+$q("INSERT INTO user_roles (role_id, role_name, role_is_admin, role_type) VALUES (4, 'Reader', 0, 1) ON DUPLICATE KEY UPDATE role_is_admin = 0");
+$q("INSERT INTO user_role_permissions SET user_role_id = 4, module_id = 2, user_role_permission_level = 1");
+$mkUser(14, 'Eve Reader', 'eve@x.test', 4);
+$q("INSERT INTO workflow_runs SET run_id = 5, contact_id = 50, type = 'onboarding', status = 'in_progress', started_by = 10");
+$q("INSERT INTO workflow_run_tasks SET run_task_id = 9, run_id = 5, title = 'Approve L1', task_type = 'approval', status = 'pending', approval_status = 'pending', approver_type = 'user', approver_user_id = 14, sort_order = 1");
+$caL1 = new ChatActions($db, $auditFn, new ChatSettings($db), $gw);
+$rL1 = $caL1->decideWorkflow(['kind' => 'agent', 'user_id' => 14, 'name' => 'Eve Reader'], 9, true);
+$ok($rL1['ok'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 9") === 'pending', 'IT-DS-158: module_client level 1 cannot decide a workflow approval from chat');
+$ok(!array_filter($caL1->pendingApprovals(['kind' => 'agent', 'user_id' => 14, 'name' => 'Eve']), fn ($x) => $x['kind'] === 'workflow_task' && $x['id'] === 9), 'IT-DS-158: and the task is not listed to a level-1 approver');
 // IT-DS-165: the person who started the run does not approve its gate while another approver exists
 $q("INSERT INTO workflow_runs SET run_id = 3, contact_id = 50, type = 'onboarding', status = 'in_progress', started_by = 11");
 $q("INSERT INTO workflow_run_tasks SET run_task_id = 4, run_id = 3, title = 'Approve licence spend', task_type = 'approval', status = 'pending', approval_status = 'pending', approver_type = 'user', approver_user_id = 11, sort_order = 1");

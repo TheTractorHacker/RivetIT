@@ -24,11 +24,17 @@ if (isset($_POST['save_outlook_cal_settings'])) {
             config_outlook_cal_client_secret = '$client_secret'
             WHERE company_id = 1");
     } else {
-        // Don't overwrite existing secret if field left blank
+        // Don't overwrite existing secret if field left blank - unless the tenant or application changed (IT-DS-35: the stored secret belongs
+        // to the old application and is never sent for a different one; type it again)
+        $old_cal = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_outlook_cal_tenant_id AS t, config_outlook_cal_client_id AS c FROM settings WHERE company_id = 1"));
+        $cal_moved = $old_cal && (strcasecmp((string) $old_cal['t'], (string) $tenant_id) !== 0 || strcasecmp((string) $old_cal['c'], (string) $client_id) !== 0);
+        $drop_secret = $cal_moved ? ", config_outlook_cal_client_secret = ''" : '';
         mysqli_query($mysqli, "UPDATE settings SET
             config_outlook_cal_tenant_id = '$tenant_id',
             config_outlook_cal_client_id = '$client_id'
+            $drop_secret
             WHERE company_id = 1");
+        if ($cal_moved) { flash_alert('The tenant or application changed, so the stored client secret was removed. Enter the client secret again.', 'warning'); redirect(); }
     }
 
     logAction("Settings", "Edit", "Updated Outlook Calendar Sync credentials");
