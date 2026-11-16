@@ -23,13 +23,24 @@ function ticketOuttakeBlockReason(mysqli $mysqli, int $ticketId): ?string
 }
 
 /**
- * IR22: does applying this status close or resolve the ticket? Resolved (4), Closed (5) and every status marked "Counts as closed"
- * (ticket_status_closes_ticket) do; each of those paths must pass ticketOuttakeBlockReason() first.
+ * IR22 / RR2-4: does applying this status close or resolve the ticket? Decided by what the status IS, not by its id (status ids are per
+ * install): a status named Resolved or Closed, or one marked "Counts as closed" (ticket_status_closes_ticket), does. This is the same
+ * rule api/v1/tickets.php uses to stamp the close (it tests the NAME), so the gate and the close branch cannot disagree. Each of those
+ * paths must pass ticketOuttakeBlockReason() first. Only when the status row cannot be read at all do the stock ids 4 and 5 apply.
  */
 function ticketStatusClosesTicket(mysqli $mysqli, int $statusId): bool
 {
-    if ($statusId === 4 || $statusId === 5) {
-        return true;
+    if ($statusId <= 0) {
+        return false;
+    }
+    $row = mysqli_query($mysqli, "SELECT ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $statusId LIMIT 1");
+    $row = $row ? mysqli_fetch_assoc($row) : null;
+    if (is_array($row)) {
+        if (in_array(trim((string) $row['ticket_status_name']), ['Resolved', 'Closed'], true)) {
+            return true;
+        }
+    } elseif ($statusId === 4 || $statusId === 5) {
+        return true;   // no status table to ask: fail closed on the stock ids
     }
 
     return function_exists('ticketClosingStatusIds') && in_array($statusId, ticketClosingStatusIds($mysqli), true);
