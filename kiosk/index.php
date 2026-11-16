@@ -49,7 +49,12 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && (isset($_POST['d']) || i
     $k_tok_d = $_POST['d'] ?? null;
     $k_tok_e = $_POST['e'] ?? null;
     $k_tok_sn = $_POST['sn'] ?? null;
-} elseif (isset($_SERVER['HTTP_X_KIOSK_DEVICE_TOKEN']) || isset($_SERVER['HTTP_X_KIOSK_FLEET_TOKEN'])) {
+} elseif ((isset($_SERVER['HTTP_X_KIOSK_DEVICE_TOKEN']) || isset($_SERVER['HTTP_X_KIOSK_FLEET_TOKEN']))
+    && ($kctx->device ?? null) === null && ($_GET['hdr'] ?? null) !== '1' && KioskAuth::lastReason() !== 'pending') {
+    // IR33: a client that adds the header to EVERY request (an MDM, a header-injecting proxy) used to loop here for ever, because the
+    // fragment never reaches the server and the follow-up request carries the header again. The header now enrolls only a browser that has
+    // no device yet, and only once: the redirect carries ?hdr=1, which lets the page render so its script can adopt the token from the
+    // fragment. Once the browser holds a device (or is waiting for approval) the header is ignored and the normal page is served.
     $k_src = 'header';
     $k_tok_d = $_SERVER['HTTP_X_KIOSK_DEVICE_TOKEN'] ?? null;
     $k_tok_e = $_SERVER['HTTP_X_KIOSK_FLEET_TOKEN'] ?? null;
@@ -76,9 +81,17 @@ if ($k_src !== null) {
         $k_loc = '/kiosk/#e=' . $k_tok_e . (is_string($k_tok_sn) && $k_tok_sn !== '' ? '&sn=' . rawurlencode(substr($k_tok_sn, 0, 100)) : '');
     }
     unset($k_tok_d, $k_tok_e, $k_tok_sn);
-    header('Cache-Control: no-store');
-    header('Location: ' . $k_loc, true, $k_src === 'post' ? 303 : 302);
-    exit;
+    if ($k_src === 'header' && $k_loc !== '/kiosk/') {
+        $k_loc = '/kiosk/?hdr=1' . substr($k_loc, strlen('/kiosk/'));   // IR33: the loop breaker (the fragment stays after the query)
+    }
+    if ($k_src === 'header' && $k_loc === '/kiosk/') {
+        $k_src = null;   // a malformed header token is ignored (a redirect to the same URL would loop)
+    }
+    if ($k_src !== null) {
+        header('Cache-Control: no-store');
+        header('Location: ' . $k_loc, true, $k_src === 'post' ? 303 : 302);
+        exit;
+    }
 }
 
 $k_dev = kiosk_require_device();
