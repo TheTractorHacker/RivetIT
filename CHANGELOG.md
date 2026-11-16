@@ -45,6 +45,7 @@ Requires RivetCore 1.0.0-rc.60 (CSS/JS and agent fixes; its migration 0049, the 
 - **Ticket status pills** use a light tint of the status colour with a darker shade for the text (deep tint, light text in dark mode), so neon, near-black and pastel status colours stay readable.
 - **Empty ticket lists say why.** The empty state names the applied filters (including a saved default view) and offers "Show all open tickets", "Include closed" or "Clear filters".
 - **Fix: beta log noise and missing compliance tables.** `includes/rmm_bootstrap.php` only reads the compliance retention floors when the compliance tables exist (every check-in on a database without Core migration 0046 logged "compliance retention floors unavailable" every few minutes). New DB step 2.6.234 re-runs RivetCore's migrations (idempotent), so a database whose step 2.6.199 ran against an older Core now gets 0045 to 0048.
+- **PHPMailer's `get_oauth_token.php` is no longer public.** It is PHPMailer's interactive refresh-token helper; nothing in the app calls it. It is removed from the shipped plugin and from the `/plugins/` PHP allow-list in `deploy/templates/rivetit-locations.conf`. The live nginx snippets (`rivetit-locations.conf`, `itflow-locations.conf`) still carry the old allow-list until the web-routes apply procedure is run (docs/WEB_ROUTES.md); with the file gone the old rule only produces a 404.
 
 ## [26.10.84] - 2026-11-06
 
