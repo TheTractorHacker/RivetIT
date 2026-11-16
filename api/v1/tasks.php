@@ -190,6 +190,7 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
     if (array_key_exists('status', $body)) {
         $sql = projectTaskStatusSql($mysqli, (string) $body['status'], $uid);
         if ($sql === '') api_error(400, 'status must be one of: ' . implode(', ', projectTaskLanes()));
+        if ((string) $body['status'] === 'Done' && projectTaskDoneBlocked($mysqli, $task_id)) api_error(409, 'This task is waiting for approval (or was declined) and cannot be completed.');   // IR20
         $was_done = (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_id = $task_id AND task_completed_at IS NOT NULL"));
         mysqli_query($mysqli, "UPDATE tasks SET $sql WHERE task_id = $task_id");
         if ((string) $body['status'] === 'Done' && !$was_done) projectTaskCompleted($mysqli, $task_id, $uid);
@@ -215,6 +216,7 @@ if ($method === 'POST' && $id !== null && $sub === 'toggle') {
 
     $now_completed = $ctx['row']['task_completed_at'] === null;
     if ($now_completed) {
+        if (projectTaskDoneBlocked($mysqli, $id)) api_error(409, 'This task is waiting for approval (or was declined) and cannot be completed.');   // IR20 / IT-DS-99
         mysqli_query($mysqli, "UPDATE tasks SET task_completed_at = NOW(), task_completed_by = $uid, task_progress = 100 WHERE task_id = $id");
         projectTaskCompleted($mysqli, $id, $uid);
     } else {

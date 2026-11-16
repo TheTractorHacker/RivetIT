@@ -308,6 +308,9 @@ function projectTaskReleaseSubtasks($mysqli, int $parent_id): void
 /** Complete (true) or re-open (false) a task by the same rules as the Kanban lanes; completing runs the repeat hook. Returns the id of a repeated copy, 0 if none. */
 function projectTaskSetDone($mysqli, int $task_id, bool $done, int $user_id): int
 {
+    if ($done && projectTaskDoneBlocked($mysqli, $task_id)) {
+        return 0;   // IR20: pending / declined approval
+    }
     $sql = projectTaskStatusSql($mysqli, $done ? 'Done' : 'To Do', $user_id);
     mysqli_query($mysqli, "UPDATE tasks SET $sql WHERE task_id = $task_id");
 

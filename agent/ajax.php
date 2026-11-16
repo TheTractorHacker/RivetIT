@@ -2196,6 +2196,15 @@ if (isset($_POST['update_task_schedule'])) {
         $e = mysqli_real_escape_string($mysqli, $end_raw);
         $sets[] = "task_due = '$e'";
     }
+    // IR20 / IT-DS-99: a task waiting for approval (or declined) cannot reach 100% / Done from the Gantt either
+    $gantt_blocked = false;
+    if ($progress >= 100) {
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        if (projectTaskDoneBlocked($mysqli, $task_id)) {
+            $gantt_blocked = true;
+            $progress = 99;
+        }
+    }
     $sets[] = "task_progress = $progress";
 
     $set_sql = implode(', ', $sets);
@@ -2209,7 +2218,7 @@ if (isset($_POST['update_task_schedule'])) {
         projectTaskCompleted($mysqli, $task_id, intval($session_user_id));
     }
 
-    echo json_encode(['status' => 'success']);
+    echo json_encode($gantt_blocked ? ['status' => 'success', 'warning' => 'This task is waiting for approval (or was declined), so it was not completed.'] : ['status' => 'success']);
     exit;
 }
 
@@ -2226,6 +2235,7 @@ if (isset($_POST['update_project_task_kanban'])) {
 
     $positions = $_POST['positions'] ?? [];
     $allowed_statuses = ['To Do', 'In Progress', 'Blocked', 'Done'];
+    $kanban_refused = [];
 
     foreach ($positions as $position) {
         $task_id = intval($position['task_id'] ?? 0);
@@ -2247,6 +2257,12 @@ if (isset($_POST['update_project_task_kanban'])) {
             enforceClientAccess($task_ctx['client_id']);
         }
 
+        // IR20 / IT-DS-99: no Done lane for a task waiting for approval (or declined)
+        if ($status_raw === 'Done' && projectTaskDoneBlocked($mysqli, $task_id)) {
+            $kanban_refused[] = $task_id;
+            continue;
+        }
+
         $status_esc = mysqli_real_escape_string($mysqli, $status_raw);
 
         $was_done = (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_id = $task_id AND task_completed_at IS NOT NULL"));
@@ -2264,7 +2280,7 @@ if (isset($_POST['update_project_task_kanban'])) {
         }
     }
 
-    echo json_encode(['status' => 'success']);
+    echo json_encode($kanban_refused ? ['status' => 'success', 'refused_task_ids' => $kanban_refused, 'warning' => 'Some tasks are waiting for approval (or were declined) and were not completed.'] : ['status' => 'success']);
     exit;
 }
 
