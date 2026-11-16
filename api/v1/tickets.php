@@ -260,7 +260,14 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
     }
     $reply_raw  = trim($body['reply'] ?? '');
-    $time_w_raw = trim($body['time_worked'] ?? '');
+    $time_w_raw = trim((string) ($body['time_worked'] ?? ''));
+    // IR21 / IT-DS-41: one entry is 00:00:00 .. 23:59:59 (HH:MM or HH:MM:SS); a negative or 24h+ value is refused, never stored
+    if ($time_w_raw !== '') {
+        require_once dirname(__DIR__, 2) . '/includes/time_worked.php';
+        $time_w_norm = timeWorkedNormalize($time_w_raw);
+        if ($time_w_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
+        $time_w_raw = $time_w_norm;
+    }
     $reply      = mysqli_real_escape_string($mysqli, $reply_raw);
     $time_w     = mysqli_real_escape_string($mysqli, $time_w_raw);
     $onsite     = isset($body['onsite']) ? intval($body['onsite']) : 0;
@@ -469,7 +476,15 @@ if ($method === 'DELETE' && $id !== null && $sub === 'reply') {
 // LOG TIME
 if ($method === 'POST' && $id !== null && $sub === 'time') {
     $body       = json_decode(file_get_contents('php://input'), true) ?? [];
-    $time_worked = mysqli_real_escape_string($mysqli, trim($body['time_worked'] ?? ''));
+    $time_worked_raw = trim((string) ($body['time_worked'] ?? ''));
+    if ($time_worked_raw !== '') {
+        // IR21 / IT-DS-41: same range as the web handlers: HH:MM or HH:MM:SS, 00:00:00 .. 23:59:59
+        require_once dirname(__DIR__, 2) . '/includes/time_worked.php';
+        $time_worked_norm = timeWorkedNormalize($time_worked_raw);
+        if ($time_worked_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
+        $time_worked_raw = $time_worked_norm;
+    }
+    $time_worked = mysqli_real_escape_string($mysqli, $time_worked_raw);
     $note        = mysqli_real_escape_string($mysqli, trim($body['note'] ?? 'Time logged via mobile app'));
 
     if (!$time_worked) api_error(400, 'time_worked required (HH:MM:SS)');
