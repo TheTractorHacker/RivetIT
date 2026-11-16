@@ -284,6 +284,12 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $status_id_check = mysqli_fetch_assoc(mysqli_query($mysqli,
             "SELECT ticket_status_id, ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $status_id_raw LIMIT 1"));
         if (!$status_id_check) api_error(400, 'invalid status_id');
+        // IR22 / IT-DS-85: a reply that closes the ticket (Resolved, Closed, "Counts as closed") follows the outtake rule; refused before anything is saved
+        if (ticketStatusClosesTicket($mysqli, $status_id_raw) || in_array($status_id_check['ticket_status_name'], ['Resolved', 'Closed'], true)) {
+            if (($outtake_block = ticketOuttakeBlockReason($mysqli, $id)) !== null) {
+                api_error(409, "Cannot resolve ticket - $outtake_block. Complete the outtake first.");
+            }
+        }
     }
 
     // Normalize type: Customer/Client/Portal/Website all mean a client-side reply.
@@ -833,6 +839,11 @@ if ($method === 'POST' && $id !== null && $sub === 'status') {
 
     $status_name_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $status"));
     if (!$status_name_row) api_error(400, 'invalid status_id');
+
+    // IR22 / IT-DS-85: closing (Closed, Resolved or a "Counts as closed" status) follows the outtake rule
+    if (ticketStatusClosesTicket($mysqli, (int) $status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $id)) !== null) {
+        api_error(409, "Cannot resolve ticket - $outtake_block. Complete the outtake first.");
+    }
 
     // Mirror the web app's close-ticket behavior exactly (ticket_status +
     // ticket_resolved_at + ticket_closed_at + ticket_closed_by all together) -
