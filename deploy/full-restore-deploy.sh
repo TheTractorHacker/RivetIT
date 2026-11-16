@@ -133,7 +133,9 @@ if [[ "${SHOW_HELP}" -eq 1 ]]; then
     exit 0
 fi
 
-require_root "$@"
+# Bootstrap from a reviewed clone: validate it, copy deploy/ into the root-owned tooling directory and re-run from that copy (review IR14).
+# install.sh (run next, from the same copy) records the web user once the account exists, after the packages that create it are installed.
+rivetit_bootstrap_root "${BASH_SOURCE[0]}" www-data 0 "$@"
 
 # ask_yes_no PROMPT DEFAULT("y"|"n") -> prints "y" or "n" on stdout.
 # `read` failing (piped-in/non-interactive stdin hitting EOF) is tolerated,

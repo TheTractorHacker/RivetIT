@@ -1468,7 +1468,10 @@ main() {
     fi
     validate_domain "${DOMAIN}"
 
-    require_root "$@"
+    # Bootstrap from a reviewed clone: validate it, copy deploy/ to the root-owned tooling dir and continue from that copy (review IR14/IR15).
+    rivetit_bootstrap_root "${BASH_SOURCE[0]}" www-data 0 "$@"
+    # The clone the operator started from (validated above) is still the SOURCE of the application code (not a fresh GitHub clone).
+    [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && REPO_ROOT="${RIVETIT_BOOTSTRAP_CLONE}"
     detect_os
 
     if [[ -z "${APP_DIR}" ]]; then

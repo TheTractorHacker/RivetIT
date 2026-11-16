@@ -159,6 +159,7 @@ Usage: harden.sh [options]
 EOF
 }
 
+ORIG_ARGS=("$@")   # the argument parser below shifts; a bootstrap re-exec needs the original command line
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run) DRY_RUN=true; shift ;;
@@ -254,7 +255,12 @@ require_service_installed() {
 # ---------------------------------------------------------------------------
 # Preflight
 # ---------------------------------------------------------------------------
-require_root
+if declare -F rivetit_bootstrap_root >/dev/null 2>&1; then
+    # First run from a clone: validate it, install the root-owned copy and continue from there (review IR14). A dry run only validates.
+    rivetit_bootstrap_root "${BASH_SOURCE[0]}" "" "$($DRY_RUN && echo 1 || echo 0)" "${ORIG_ARGS[@]}"
+else
+    require_root
+fi
 detect_os
 
 PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"

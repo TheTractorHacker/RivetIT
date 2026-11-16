@@ -97,6 +97,15 @@ cd RivetIT
 sudo deploy/install.sh --domain=rivetit.example.com
 ```
 
+Run it with `sudo` from a clone **you own** (as above). Because these scripts run as root, `install.sh`, `full-restore-deploy.sh` and the
+first run of `harden.sh` first check the clone: it must be owned by root or by the account that ran `sudo` (`SUDO_UID`; a plain `su -` root
+shell loses it), must not be owned by the web user, and nothing in `deploy/` or above it may be group- or world-writable or a symlink;
+otherwise they refuse and say why. They then **print what they trust** (path, owner rule and a fingerprint of `deploy/`), copy `deploy/`
+into the root-owned `/usr/local/lib/rivetit/deploy`, and **re-run themselves from that copy**, so everything after the first step runs from
+the root-owned tooling. The clone is still the source of the application code (it is copied to the web root instead of cloning from GitHub).
+`install.sh` also records the PHP-FPM account in `/usr/local/lib/rivetit/web-user` for the backup and restore tools. To add another company
+from an installed web root (owned by the web user) run `sudo /usr/local/lib/rivetit/deploy/install.sh ...` instead (that clones from GitHub).
+
 This provisions the whole box — packages, database, TLS/vhost, PHP-FPM/MariaDB hardening, `ufw`,
 `fail2ban`, a cron entry — then runs the app's own first-run setup. See
 [`deploy/README.md`](../deploy/README.md) for the full flag reference, worked examples (including adding

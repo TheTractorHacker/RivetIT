@@ -133,6 +133,100 @@ rivetit_path_trusted() {
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# Bootstrap from a reviewed clone (review IR14)
+# ---------------------------------------------------------------------------
+# The documented bare-metal and disaster-recovery flows run install.sh / full-restore-deploy.sh / harden.sh from a git clone the OPERATOR owns
+# (there is no web tree yet, or it is gone). The normal gate (require_trusted_tooling) wants root-owned tooling, which does not exist on a fresh
+# box. So these three bootstrap scripts call rivetit_bootstrap_root instead of require_root:
+#   1. it refuses a clone the web user or another account could have changed (not owned by root or by the invoking sudo user, group/other
+#      writable anywhere in deploy/ or above it, owned by the web user, symlinks/special files in deploy/);
+#   2. it prints exactly what is being trusted (path, owner, a fingerprint of deploy/) before using it;
+#   3. it copies deploy/ into the root-owned tooling directory FIRST (install-trusted-tooling.sh) and re-runs the script from that copy, so
+#      everything after this first step executes from /usr/local/lib/rivetit/deploy, not from the clone.
+# The clone itself is still used as DATA (install.sh copies it into the new web root instead of cloning from GitHub): RIVETIT_BOOTSTRAP_CLONE.
+
+# rivetit_bootstrap_clone_reason DEPLOY_DIR [WEB_UID...]: succeeds (prints nothing) when DEPLOY_DIR and everything above it is acceptable as a
+# bootstrap source; otherwise prints why and returns 1. Accepted owners: root, and the account that ran sudo (SUDO_UID). Test hooks (only with
+# RIVETIT_TRUST_TEST_NONROOT=1 and a non-root user): RIVETIT_BOOTSTRAP_ROOT_UID replaces uid 0, RIVETIT_TRUST_STOP ends the walk upwards.
+rivetit_bootstrap_clone_reason() {
+    local src="$1"; shift
+    local rootuid=0 stop="/" sudo_uid="${SUDO_UID:-}" u m path w d
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 ]]; then rootuid="${RIVETIT_BOOTSTRAP_ROOT_UID:-0}"; stop="${RIVETIT_TRUST_STOP:-/}"; fi
+    [[ "${sudo_uid}" =~ ^[0-9]+$ ]] || sudo_uid=""
+    [[ "${sudo_uid}" == "0" ]] && sudo_uid=""
+    [[ -d "${src}" && ! -L "${src}" ]] || { echo "${src} is not a directory"; return 1; }
+    src="$(cd "${src}" && pwd -P)"
+    local -a extra=("${src}")
+    [[ -d "$(dirname "${src}")/vendor/rivet/rivet-core/scripts" ]] && extra+=("$(dirname "${src}")/vendor/rivet/rivet-core/scripts")
+    local root_dir
+    for root_dir in "${extra[@]}"; do
+        local odd; odd="$(find -P "${root_dir}" -xdev \( -type l -o -type p -o -type s -o -type b -o -type c \) -print -quit 2>/dev/null)"
+        [[ -z "${odd}" ]] || { echo "${odd} is a symlink or special file"; return 1; }
+        while IFS= read -r -d '' rec; do
+            u="${rec%% *}"; rec="${rec#* }"; m="${rec%% *}"; path="${rec#* }"
+            for w in "$@"; do [[ -n "${w}" && "${u}" == "${w}" ]] && { echo "${path} is owned by the web user (uid ${u})"; return 1; }; done
+            if [[ "${u}" != "${rootuid}" && ( -z "${sudo_uid}" || "${u}" != "${sudo_uid}" ) ]]; then echo "${path} is owned by uid ${u}, which is neither root nor the account that ran sudo"; return 1; fi
+            if (( (8#${m} & 8#022) != 0 )); then echo "${path} is writable by group or others (mode ${m})"; return 1; fi
+        done < <(find -P "${root_dir}" -xdev -printf '%U %m %p\0' 2>/dev/null)
+    done
+    d="$(dirname "${src}")"
+    while :; do
+        read -r u m < <(stat -c '%u %a' -- "${d}")
+        for w in "$@"; do [[ -n "${w}" && "${u}" == "${w}" ]] && { echo "${d} is owned by the web user (uid ${u})"; return 1; }; done
+        if [[ "${u}" != "${rootuid}" && ( -z "${sudo_uid}" || "${u}" != "${sudo_uid}" ) ]]; then echo "${d} is owned by uid ${u}, which is neither root nor the account that ran sudo"; return 1; fi
+        # a sticky, root-owned directory (/tmp) is fine: others cannot rename or delete what is inside
+        if (( (8#${m} & 8#022) != 0 )) && ! { (( (8#${m} & 8#1000) != 0 )) && [[ "${u}" == "${rootuid}" ]]; }; then echo "${d} is writable by group or others (mode ${m})"; return 1; fi
+        [[ "${d}" == "/" || "${d}" == "${stop}" ]] && break
+        d="$(dirname -- "${d}")"
+    done
+    return 0
+}
+
+# rivetit_bootstrap_root CALLER WEB_USER DRY_RUN ARGS...: replaces require_root in the bootstrap scripts. CALLER is the script (BASH_SOURCE[0]),
+# WEB_USER the account the script configures (may be empty; it is also recorded when the account already exists), DRY_RUN 1 = validate and
+# print only (no copy, no re-exec). Returns normally when the script is running from a root-protected tree; otherwise it either re-executes
+# the script from the root-owned copy (never returns) or dies.
+rivetit_bootstrap_root() {
+    local caller="$1" web_user="$2" dry="$3"; shift 3
+    if [[ "${EUID}" -ne 0 ]] && ! _rivetit_is_root; then die "This script must be run as root. Re-run with: sudo ${caller} $*"; fi
+    local lib src dest why webuids=() bn fp w caller_dir
+    caller_dir="$(cd "$(dirname "${caller}")" && pwd)"; bn="$(basename "${caller}")"; caller="${caller_dir}/${bn}"
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; src="$(dirname "${lib}")"
+    dest="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && dest="${RIVETIT_TRUSTED_DIR}"
+    # already the root-owned copy (or any root-protected tree): the normal gate. A re-exec'd copy must pass it too; the flag only prevents a loop.
+    if rivetit_path_trusted "${lib}/common.sh" >/dev/null 2>&1 && rivetit_path_trusted "${caller}" >/dev/null 2>&1; then
+        [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && { rivetit_bootstrap_clone_reason "${RIVETIT_BOOTSTRAP_CLONE}/deploy" >/dev/null 2>&1 || { warn "Ignoring RIVETIT_BOOTSTRAP_CLONE: the clone is no longer acceptable."; unset RIVETIT_BOOTSTRAP_CLONE; }; }
+        [[ "${RIVETIT_BOOTSTRAPPED:-}" == "1" ]] || unset RIVETIT_BOOTSTRAP_CLONE
+        require_trusted_tooling "${caller}" "$@"; return
+    fi
+    [[ "${RIVETIT_BOOTSTRAPPED:-}" != "1" ]] || die "The re-executed copy ${caller} is not root-protected; refusing to loop. Check ${dest}."
+    [[ "${caller_dir}" == "${src}" ]] || die "${caller} is not in ${src}; cannot bootstrap."
+    # the web user(s): the account this script configures and, by default, www-data
+    for w in "${web_user}" www-data; do [[ -n "${w}" ]] && id -u -- "${w}" >/dev/null 2>&1 && webuids+=("$(id -u -- "${w}")"); done
+    if ! why="$(rivetit_bootstrap_clone_reason "${src}" "${webuids[@]:-}")"; then
+        local msg="Refusing to run as root from ${src}: ${why}. The deploy scripts run as root, so they may only come from a clone owned by root, or by the account that ran sudo, that nobody else (and not the web user) can write. Fix: clone the repository as your own user into a private directory (git clone ... ~/RivetIT) and run it with sudo from there; if the tree is an installed web root, use the root-owned copy instead: sudo ${dest}/deploy/${bn} (install it with: sudo deploy/install-trusted-tooling.sh --web-user=www-data after reviewing the tree)."
+        rivetit_report_refusal "${caller}" "${msg}" "$@"
+        die "${msg}"
+    fi
+    fp="$( (cd "${src}" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum) 2>/dev/null | cut -c1-16 )"
+    announce "This script is running from ${src}, which is not root-owned tooling. It trusts that clone: owner uid $(stat -c %u -- "${src}") (root, or the account that ran sudo: ${SUDO_USER:-unknown}), not writable by group/others, not owned by the web user, no symlinks. deploy/ fingerprint (sha256 of all file hashes, first 16 hex): ${fp:-unknown}. Review the clone before relying on it."
+    if [[ "${dry}" == "1" ]]; then
+        warn "Dry run: nothing is copied; continuing from ${src} only to preview."
+        return 0
+    fi
+    announce "Copying ${src} to ${dest}/deploy (root-owned) and re-running ${bn} from there; everything after this step runs from the copy."
+    local -a inst=(--src="${src}" --dest="${dest}" --app-dir="$(dirname "${src}")")
+    [[ -n "${web_user}" ]] && id -u -- "${web_user}" >/dev/null 2>&1 && inst+=(--web-user="${web_user}")
+    bash "${src}/install-trusted-tooling.sh" "${inst[@]}" || die "install-trusted-tooling.sh failed; not continuing."
+    [[ -f "${dest}/deploy/${bn}" ]] || die "${dest}/deploy/${bn} does not exist after the copy; not continuing."
+    local -a reexec_env=(RIVETIT_BOOTSTRAPPED=1 RIVETIT_BOOTSTRAP_CLONE="$(dirname "${src}")")
+    # test hook: the copy is owned by the test user, not by root
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_BOOTSTRAP_REEXEC_TRUST_UID:-}" ]] && reexec_env+=(RIVETIT_TRUST_UID="${RIVETIT_BOOTSTRAP_REEXEC_TRUST_UID}")
+    exec env "${reexec_env[@]}" bash "${dest}/deploy/${bn}" "$@"
+}
+
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
 # It goes to syslog/journal (auth.err), to the log the script normally writes, and, for backup.sh, into the app as a FAILED backup
 # run (so Admin > Backup shows it, the failure alert fires and the "backup is stale" age keeps growing). The app step runs as the
