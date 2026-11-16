@@ -463,6 +463,12 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             'ps1','vbs','vb','jar','jsp','asp','aspx','so','dylib','bin'
         ];
 
+        // IR30: 'content_scan' => false skips the content heuristic (contentLooksExecutable). The browser restore uses it: a real backup holds
+        // ordinary text / script attachments (.txt with "system(", .md snippets, .sh, .js) that the heuristic rejects, so the restore could
+        // never finish. There the extension block list (server-executable types), the path / size / symlink checks and the uploads/
+        // placeholder rules are the control; the CLI path (deploy/lib/safe_zip_extract.php) works the same way.
+        $contentScan = $options['content_scan'] ?? true;
+
         $issues   = [];
         if (!is_dir($destDir) && !mkdir($destDir, 0700, true)) {
             return ['ok' => false, 'issues' => [['path' => '(staging)', 'reason' => 'Failed to create staging directory']]];
@@ -572,7 +578,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
 
             // MIME/signature check
-            if (contentLooksExecutable($tmp)) {
+            if ($contentScan && contentLooksExecutable($tmp)) {
                 @unlink($tmp);
                 $issues[] = ['path' => $name, 'reason' => 'Executable/script content detected'];
                 continue;

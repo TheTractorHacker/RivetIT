@@ -303,7 +303,8 @@ if (isset($_POST['restore'])) {
     }
     $stageDir = "$tempDir/uploads_stage";
     $stageResult = extractUploadsZipWithValidationReport($stageZip, $stageDir, [
-        'blocked_exts' => ['php','php3','php4','php5','php7','php8','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess'],
+        'blocked_exts' => ['php','php3','php4','php5','php7','php8','phps','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess','user.ini'],
+        'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore; server-executable types are refused by extension
     ]);
     $stageZip->close();
     if (!$stageResult['ok']) {
