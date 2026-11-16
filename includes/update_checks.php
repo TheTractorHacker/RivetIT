@@ -21,7 +21,7 @@ function updateCheckGit(string $dir, array $args): array
 {
     $out = [];
     $code = 1;
-    @exec('LC_ALL=C timeout 10 git -C ' . escapeshellarg($dir) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
+    @exec('LC_ALL=C timeout 10 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
 
     return [$code, $out];
 }

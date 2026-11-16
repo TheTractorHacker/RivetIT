@@ -61,7 +61,7 @@ if (isset($_POST['save_release_channel'])) {
     }
     $old_channel = releaseChannelConfigured($mysqli, dirname(__DIR__, 2));
     if ($new_channel !== $old_channel) {
-        exec("timeout 15 git fetch " . escapeshellarg(RELEASE_REMOTE) . " 2>&1");
+        exec("timeout 15 " . releaseGitCmd() . " fetch " . escapeshellarg(RELEASE_REMOTE) . " 2>&1");
         $status = releaseChannelStatus(dirname(__DIR__, 2), $new_channel);
         if (!$status['ref_exists'] || !$status['can_switch']) {
             flash_alert(htmlspecialchars($status['reason'], ENT_QUOTES), 'error');

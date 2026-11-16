@@ -205,9 +205,15 @@ determine_owner() {
     info "scripts/update_cli.php is owned by '${OWNER}'; running update_cli.php and composer as that user (sudo -u ${OWNER})."
 }
 
+# IT-DS-twin-R12: every git the owner runs here ignores the checkout's own hooks, fsmonitor command and ext:: transport (the web user may
+# share write access to .git). GIT_SAFE_FLAGS for direct git calls; GIT_SAFE_ENV for the git processes scripts/update_cli.php starts.
+GIT_SAFE_FLAGS=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never)
+GIT_SAFE_ENV=(GIT_CONFIG_COUNT=3 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
+              GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never)
+
 run_git_pull() {
     local before_hash after_hash
-    before_hash="$(sudo -u "${OWNER}" git -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    before_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
     announce "Running scripts/update_cli.php --update (git pull) as ${OWNER}."
     # Deliberately --update, never --force_update — see this script's own
@@ -217,11 +223,11 @@ run_git_pull() {
     # successful" / "Already up to date." messages reach the log verbatim,
     # per this script's own requirement to surface that output, not
     # swallow it.
-    if ! sudo -u "${OWNER}" php "${APP_DIR}/scripts/update_cli.php" --update; then
+    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update; then
         die "scripts/update_cli.php --update failed (see its output above). Database migrations were NOT run."
     fi
 
-    after_hash="$(sudo -u "${OWNER}" git -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    after_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     if [[ "${before_hash}" == "${after_hash}" ]]; then
         info "Code unchanged (still at ${after_hash})."
     else
@@ -231,7 +237,7 @@ run_git_pull() {
 
 run_db_migrations() {
     announce "Running scripts/update_cli.php --update_db as ${OWNER}."
-    if ! sudo -u "${OWNER}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
+    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
         die "scripts/update_cli.php --update_db failed (see its output above). Code was already updated by the previous step — the database schema may now be behind the code. Investigate before running the app."
     fi
 }

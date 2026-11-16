@@ -737,8 +737,8 @@ _cleanup_tmpfiles() {
 ignore_git_filemode() {
     local app="${1:?app dir}" owner="${2:-}"
     [[ -d "${app}/.git" ]] || return 0
-    local -a g=(git -C "${app}")
-    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" git -C "${app}")
+    local -a g=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
+    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
     [[ "$("${g[@]}" config --get core.fileMode 2>/dev/null || true)" == "false" ]] && return 0
     "${g[@]}" config core.fileMode false || warn "Could not set core.fileMode=false in ${app}; a later update may be blocked by file-mode differences."
 }

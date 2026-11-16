@@ -20,6 +20,14 @@ if ($currentUser !== $fileOwner) {
     exit(1);
 }
 
+// IT-DS-twin-R12: this runs as the checkout's owner, possibly a more privileged user than the web user that can write .git/config and
+// .git/hooks. Every git process started from here (and by composer) gets hooks, fsmonitor and the ext:: transport switched off through the
+// environment, which outranks the repository's own config.
+putenv('GIT_CONFIG_COUNT=3');
+putenv('GIT_CONFIG_KEY_0=core.hooksPath');         putenv('GIT_CONFIG_VALUE_0=/dev/null');
+putenv('GIT_CONFIG_KEY_1=core.fsmonitor');         putenv('GIT_CONFIG_VALUE_1=false');
+putenv('GIT_CONFIG_KEY_2=protocol.ext.allow');     putenv('GIT_CONFIG_VALUE_2=never');
+
 require_once "../config.php";
 require_once "../functions.php";
 
