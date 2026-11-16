@@ -449,6 +449,8 @@ function deliverQueueRow(array $row): bool {
         );
 
         mysqli_query($mysqli, "UPDATE email_queue SET email_status = 3, email_sent_at = NOW(), email_started_at = NULL, email_attempts = $email_attempts WHERE email_id = $email_id");
+        // IT-DS-84: a credential share link carries its decryption key in the fragment; do not keep it once the mail is out.
+        mailQueueScrubSentShareKey($mysqli, (int) $email_id, (string) $row['email_content']);
         // The message is out: its attachment copies are not kept (they are only needed to send it).
         if ($queue_attachments) {
             mysqli_query($mysqli, "DELETE FROM email_queue_attachments WHERE attachment_email_id = $email_id");
