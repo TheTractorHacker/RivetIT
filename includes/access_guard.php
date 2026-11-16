@@ -84,4 +84,19 @@ if (!function_exists('userMayAccessClient')) {
 
         return (int) ($linkedLogin['user_role_id'] ?? 0) === 0 || $isAdmin;
     }
+
+    /** IT-DS-96: a KB category's parent must be the top level, a global category, or in the same department. */
+    function kbCategoryParentOk(\mysqli $mysqli, int $parentId, int $clientId): bool
+    {
+        if ($parentId === 0) {
+            return true;
+        }
+        $row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT kb_category_client_id FROM kb_categories WHERE kb_category_id = $parentId"));
+        if (!$row) {
+            return false;
+        }
+        $parentClient = (int) $row[0];
+
+        return $parentClient === 0 || $parentClient === $clientId;
+    }
 }
