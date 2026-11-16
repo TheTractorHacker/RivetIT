@@ -28,7 +28,8 @@ rivetit_install_cron_manager() {
     install "${owner[@]}" -m 0755 "${src_dir}/cron_schedule.py" "${sbin_dir}/rivetit-cron-schedule"
     install -d "${owner[@]}" -m 0755 "${etc_dir}"
     config_temp="$(mktemp)"
-    python3 - "${app_dir}" "${safe_name}" > "${config_temp}" <<'PY'
+    # -I: isolated mode (no cwd / PYTHON* on sys.path); root must not import a json.py planted in the operator's current directory (review IR13)
+    python3 -I - "${app_dir}" "${safe_name}" > "${config_temp}" <<'PY'
 import json
 import os
 import sys
