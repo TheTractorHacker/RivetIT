@@ -46,6 +46,7 @@ mkdir -p "$T/lib/rmm" "$T/lib/deploy" "$T/app/vendor/rivet/rivet-core/scripts"
 printf '#!/bin/bash\necho trusted\n' > "$T/lib/rmm/rmm-postgres-backup.sh"; chmod 755 "$T/lib/rmm/rmm-postgres-backup.sh"
 printf '#!/bin/bash\ntouch "%s/EVIL"\n' "$T" > "$T/app/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh"; chmod 755 "$T/app/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh"
 chmod 755 "$T/lib" "$T/lib/rmm"
+for n in backup; do ( cd "$T/lib/rmm" && sha256sum rmm-postgres-$n.sh > MANIFEST.sha256 ); done; chmod 644 "$T/lib/rmm/MANIFEST.sha256"
 envs=(RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_RMM_DIR="$T/lib/rmm")
 run(){ env "${envs[@]}" bash -c 'source "'"$ROOT"'/deploy/lib/common.sh"; SCRIPT_DIR="'"$T"'/lib/deploy"; APP_DIR="'"$T"'/app"; p="$(rivetit_rmm_script '"$1"')" && echo "$p" && "$p"' 2>&1; }
 out="$(run rmm-postgres-backup.sh)"
@@ -59,7 +60,7 @@ chmod 755 "$T/lib/rmm"; out="$(run rmm-evil.sh)"
 mkdir -p "$T/src/deploy/lib" "$T/src/vendor/rivet/rivet-core/scripts"
 echo '#!/bin/bash' > "$T/src/deploy/backup.sh"; echo '<?php' > "$T/src/deploy/lib/x.php"
 for n in backup restore; do printf '#!/bin/bash\n# %s\n' "$n" > "$T/src/vendor/rivet/rivet-core/scripts/rmm-postgres-$n.sh"; done
-RIVETIT_TRUST_TEST_NONROOT=1 bash "$D/install-trusted-tooling.sh" --src="$T/src/deploy" --dest="$T/dest" >/dev/null 2>&1
+RIVETIT_TRUST_TEST_NONROOT=1 bash "$D/install-trusted-tooling.sh" --src="$T/src/deploy" --dest="$T/dest" --rmm-sha256-backup="$(sha256sum < "$T/src/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh" | cut -d' ' -f1)" --rmm-sha256-restore="$(sha256sum < "$T/src/vendor/rivet/rivet-core/scripts/rmm-postgres-restore.sh" | cut -d' ' -f1)" >/dev/null 2>&1
 [[ -x "$T/dest/rmm/rmm-postgres-backup.sh" && -x "$T/dest/rmm/rmm-postgres-restore.sh" && "$(stat -c %a "$T/dest/rmm/rmm-postgres-backup.sh")" == 755 && -f "$T/dest/deploy/lib/x.php" ]] && ok "installer places deploy/ and rmm/ copies" || bad "installer rmm"
 rm -rf "$T/src/vendor"; out="$(RIVETIT_TRUST_TEST_NONROOT=1 bash "$D/install-trusted-tooling.sh" --src="$T/src/deploy" --dest="$T/dest2" 2>&1)"
 [[ "$out" == *"not installed"* ]] && ok "no vendor scripts: stated, not fatal" || bad "absent vendor: $out"

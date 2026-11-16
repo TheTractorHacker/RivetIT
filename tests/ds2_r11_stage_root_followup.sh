@@ -17,10 +17,11 @@ mv "$T/stage" "$T/stage.real"; ln -s "$T/stage.real" "$T/stage"; o="$( src; rive
 echo "SECRET-VICTIM" > "$T/victim/target"; echo ARCHIVE > "$T/art"; ln -s "$T/victim/target" "$T/backups/final.enc"
 ( src; rivetit_publish "$T/art" "$T/backups/final.enc" ) >/dev/null 2>&1
 [[ "$(cat "$T/victim/target")" == "SECRET-VICTIM" && ! -L "$T/backups/final.enc" && "$(cat "$T/backups/final.enc")" == "ARCHIVE" ]] && ok "planted symlink at the final name is replaced, not written through" || bad "publish followed the link"
-# 3. the temp name is swapped for a symlink right after it is created
+# 3. the working name is swapped for a symlink right after it is written (full coverage: tests/deploy_publish_excl_ds28.sh)
 rm -f "$T/backups/final.enc"
-o="$( src; mktemp() { local t; t="$(command mktemp "$@")"; rm -f "$t"; ln -s "$T/victim/target" "$t"; printf '%s' "$t"; }; rivetit_publish "$T/art" "$T/backups/final.enc" 2>&1 )"
-[[ "$(cat "$T/victim/target")" == "SECRET-VICTIM" && ! -e "$T/backups/final.enc" ]] && grep -q "replaced while" <<<"$o" && ok "temp name swapped for a symlink: write refused (O_NOFOLLOW), victim untouched, nothing published" || bad "temp swap race: $o"
+swap_link(){ rm -f "$1"; ln -s "$T/victim/target" "$1"; }
+o="$( src; export RIVETIT_PUBLISH_TEST_HOOK=swap_link; rivetit_publish "$T/art" "$T/backups/final.enc" 2>&1 )"
+[[ "$(cat "$T/victim/target")" == "SECRET-VICTIM" && "$(cat "$T/backups/final.enc")" == "ARCHIVE" && ! -L "$T/backups/final.enc" ]] && ok "working name swapped for a symlink: victim untouched, only our inode published" || bad "temp swap race: $o"
 rm -f "$T"/backups/final.enc.part.* 2>/dev/null
 # 4. snapshot: the app (web user) swaps its snapshot file for a symlink to a secret while root waits
 mkdir -p "$T/fake/lib" "$T/app"; echo ROOT-ONLY-SECRET > "$T/victim/secret"

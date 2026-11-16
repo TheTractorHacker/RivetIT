@@ -13,6 +13,7 @@ echo "CONTENT=$(cat "$PGPASSFILE")" >> "$STUB_LOG"
 echo dumpdata
 S
 chmod 755 "$T/rmm/rmm-postgres-backup.sh"
+( cd "$T/rmm" && sha256sum rmm-postgres-backup.sh > MANIFEST.sha256 ); chmod 644 "$T/rmm/MANIFEST.sha256"
 run(){ # $1 = helper output (printf-style)
   STUB_LOG="$T/log" HELPER="$1" RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_RMM_DIR="$T/rmm" bash -c '
     source "'"$ROOT"'/deploy/lib/common.sh"

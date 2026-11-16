@@ -282,7 +282,18 @@ rivetit_rmm_script() {
     dir="$(dirname -- "${SCRIPT_DIR}")/rmm"
     if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_RMM_DIR:-}" ]]; then dir="${RIVETIT_RMM_DIR}"; fi
     if why="$(rivetit_path_trusted "${dir}/${name}")"; then
-        printf '%s' "${dir}/${name}"; return 0
+        # Pinned copy (IT-DS-28 residual a): the sha256 recorded at install time, from a source outside the web tree, must still match.
+        local want have
+        why="" ; want="$(awk -v n="${name}" '$2==n{print $1; exit}' "${dir}/MANIFEST.sha256" 2>/dev/null || true)"
+        if ! rivetit_path_trusted "${dir}/MANIFEST.sha256" >/dev/null 2>&1 || [[ ! "${want}" =~ ^[0-9a-f]{64}$ ]]; then
+            why="no root-owned hash manifest ${dir}/MANIFEST.sha256 entry for it"
+        else
+            have="$(sha256sum -- "${dir}/${name}" 2>/dev/null | cut -d' ' -f1)"
+            if [[ "${have}" == "${want}" ]]; then printf '%s' "${dir}/${name}"; return 0; fi
+            why="sha256 ${have:-unreadable} does not match the pinned ${want}"
+            rivetit_report_refusal "${0:-unknown}" "Refusing to run ${name} as root: ${why}"
+            die "Refusing to run ${name} as root: ${why}. The copy in ${dir} was modified after install; reinstall with sudo deploy/install-trusted-tooling.sh --rmm-from-ref=<commit>."
+        fi
     fi
     if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -x "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
         warn "No root-owned copy of ${name} (${why}); using the application's copy because RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set." >&2
@@ -668,18 +679,48 @@ rivetit_stage_root() {
     printf '%s' "${d}"
 }
 
-# rivetit_publish SRC DEST (IT-DS-twin-R11 follow-up): put a finished root-owned file at DEST in a directory the web user can write. A fresh
-# random sibling is created (mktemp, O_EXCL), filled with dd oflag=nofollow (a symlink swapped onto that name makes the write fail instead of being
-# followed), must still be a regular root-owned file, and is renamed over DEST with mv -f -T: rename replaces a planted symlink entry at DEST,
-# it never writes through it.
+# rivetit_publish SRC DEST (IT-DS-28 residual b): put a finished root-owned file at DEST in a directory the web user can write, such that
+# only OUR inode can ever end up under DEST. The web user owns that directory, so it can rename or unlink any name in it at any moment;
+# a name created and then renamed "by name" can therefore be swapped for a file the web user made. So:
+#   1. the working file is created with O_EXCL|O_CREAT (bash noclobber) and root keeps the OPEN FILE DESCRIPTOR; the content is written through it,
+#      so the inode is provably the one root created, whatever happens to its name afterwards;
+#   2. DEST is removed (unlink never follows a link) and the inode is linked to it with link(2) via /proc/self/fd (ln -L): link fails with
+#      EEXIST instead of replacing anything, so a file the web user races in at DEST makes the publish FAIL, never publish theirs;
+#   3. the working name is unlinked, and DEST is re-checked: same dev:inode as the descriptor, one hard link, the source's size and sha256.
+# Any mismatch removes what was linked and dies. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1: the function named by
+# RIVETIT_PUBLISH_TEST_HOOK is called with the working name after it is written, to simulate the web user swapping it.)
 rivetit_publish() {
-    local src="$1" dest="$2" tmp u
+    local src="$1" dest="$2" tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
     [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."
-    tmp="$(mktemp "${dest}.part.XXXXXXXX")" || die "Cannot create a temporary name next to ${dest}."
-    if ! dd if="${src}" of="${tmp}" bs=1M oflag=nofollow status=none 2>/dev/null; then rm -f -- "${tmp}"; die "Could not publish ${dest}: the temporary name was replaced while it was being written."; fi
-    u="$(stat -c '%u|%F' -- "${tmp}" 2>/dev/null || true)"
-    if [[ "${u}" != "${EUID}|regular file" && "${u}" != "${EUID}|regular empty file" ]] || [[ -L "${tmp}" ]]; then rm -f -- "${tmp}"; die "Could not publish ${dest}: the temporary name is no longer a plain file owned by this user."; fi
-    mv -f -T -- "${tmp}" "${dest}"
+    want_sha="$(sha256sum -- "${src}" | cut -d' ' -f1)"; size_src="$(stat -c %s -- "${src}")"
+    # If the working name is renamed/unlinked while we hold it (the web user owns the directory), the inode has no name left and link(2) cannot
+    # re-attach it: start again with a fresh working file (a few times), never publish whatever the name points at now.
+    for attempt in 1 2 3; do
+        tmp="${dest}.part.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+        old_umask="$(umask)"; umask 077   # the artifact is root's: 0600, as the mktemp-created file was
+        set -C; exec {fd}>"${tmp}" || { set +C; umask "${old_umask}"; die "Cannot create a new (O_EXCL) working file next to ${dest}."; }; set +C; umask "${old_umask}"
+        if ! cat -- "${src}" >&"${fd}"; then exec {fd}>&-; rm -f -- "${tmp}"; die "Could not write the working file for ${dest}."; fi
+        if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_PUBLISH_TEST_HOOK:-}" && "${attempt}" -eq 1 ]]; then "${RIVETIT_PUBLISH_TEST_HOOK}" "${tmp}" || true; fi
+        id_fd="$(stat -L -c '%d:%i' "/proc/self/fd/${fd}" 2>/dev/null || true)"
+        [[ -n "${id_fd}" ]] || { exec {fd}>&-; rm -f -- "${tmp}"; die "Could not identify the working file for ${dest}."; }
+        if [[ "$(stat -L -c %h "/proc/self/fd/${fd}" 2>/dev/null)" != 1 ]]; then
+            exec {fd}>&-; rm -f -- "${tmp}"; continue   # our inode lost its name (swapped) or gained another: do not publish; retry
+        fi
+        rm -f -- "${dest}"
+        if ln -L "/proc/self/fd/${fd}" "${dest}" 2>/dev/null; then linked=1; fi
+        exec {fd}>&-
+        rm -f -- "${tmp}"
+        [[ "${linked}" -eq 1 ]] && break
+        die "Could not publish ${dest}: the name could not be created exclusively (something appeared at it while publishing). Nothing was published."
+    done
+    [[ "${linked}" -eq 1 ]] || die "Could not publish ${dest}: the working file kept being replaced in the backup directory. Nothing was published."
+    id_dest="$(stat -c '%d:%i' -- "${dest}" 2>/dev/null || true)"; nl="$(stat -c %h -- "${dest}" 2>/dev/null || true)"
+    size_dest="$(stat -c %s -- "${dest}" 2>/dev/null || true)"
+    if [[ -L "${dest}" || "${id_dest}" != "${id_fd}" || "${nl}" != 1 || "${size_dest}" != "${size_src}" ]]; then
+        rm -f -- "${dest}"; die "Could not publish ${dest}: it is not the file that was written (inode/links/size check failed)."
+    fi
+    have_sha="$(sha256sum -- "${dest}" | cut -d' ' -f1)"
+    [[ "${have_sha}" == "${want_sha}" ]] || { rm -f -- "${dest}"; die "Could not publish ${dest}: sha256 of the published file differs from the source."; }
 }
 
 # rivetit_check_key_file PATH [LABEL] (IT-DS-twin-R2): a key file named on the command line, or auto-discovered next to an archive in a directory the
