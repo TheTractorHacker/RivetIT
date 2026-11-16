@@ -292,10 +292,14 @@ def parse(t):
             c = t[i]
             if c.isspace() or c in ';{}':
                 if c == '{' and out.endswith('$'):
-                    j = t.find('}', i)
-                    if j < 0:
+                    # Only a real ${name}: an escaped \$ is a literal in nginx, so the { after it starts a block the old
+                    # swallow-to-next-} logic would have hidden from this validator (IT-DS-48).
+                    if out.endswith('\\$'):
+                        raise Bad('escaped $ before {')
+                    m = re.match(r'\{[A-Za-z_][A-Za-z0-9_]*\}', t[i:])
+                    if not m:
                         raise Bad('bad variable')
-                    out += t[i:j+1]; i = j + 1; continue
+                    out += m.group(0); i += len(m.group(0)); continue
                 break
             out += c; i += 1
         pos[0] = i
