@@ -6,6 +6,14 @@ continues unchanged.
 
 ## [Unreleased]
 
+Database 2.6.236 to 2.6.237 (deep-scan round 2). Re-copy your calendar subscription link once (see below).
+
+- **Calendar subscription links are now secret (IT-DS-88).** The feed token used to be derived from the user id and the installation id, which is not secret, so anyone could compute any user's link. Each user now has a random token created when they first open the Calendar page, and a "Regenerate calendar link" button replaces it. **Every existing subscription URL stops working after this update: open Calendar > Calendar Sync and paste the new link into Outlook/Apple/Google once.**
+- **Comet Backup: TLS certificate verification is a setting (IT-DS-136).** New installs verify the Comet server's certificate. An install that already had Comet configured keeps verification off until an administrator ticks "Verify the Comet server's TLS certificate" (Admin > Integrations > Comet; optional CA bundle path for a private CA). Until then the settings page shows a warning and the cron log gets a warning on every run.
+- **TOTP replay protection is stored in the database (IT-DS-150)** (table `totp_replay_steps`), not in the temp directory.
+- **New admin screen Admin > Ticketing > Mail domain routing (IT-DS-27)** lists which department + domain pairs the email parser may file mail into automatically (public mail providers refused, audit-logged). The older JSON setting is copied across by the update.
+- **Odoo employee links are unique per integration (IT-DS-33).** The update removes duplicate links (oldest kept, each removal logged under Odoo in the application log) and then adds a UNIQUE key.
+
 - **Ticket statuses: "Counts as closed" toggle (Administration > Ticket Statuses > edit/add).** Tick it on a status such as *Unresolved* (finished without a resolution) and a ticket in that status leaves the open lists and every open count (tiles, sidebar, dashboards) exactly like a Closed ticket, silently: no e-mail to the client, no "closed" entry, no rating request. It works from the list pill, the ticket page, the reply form, the Kanban board and the API; the Reopen button reopens such a ticket. Tickets already in a status are stamped closed (or reopened) when you change its setting. The status list shows an Open/Closed column. **Database 2.6.234 to 2.6.235** (one new column on `ticket_statuses`, off for every status until ticked).
 
 - **Fix: ticket e-mails showed backslashes.** The "ticket created" e-mail (and the new-ticket notice, the scheduled-work and cancelled-work notices and others) read `\"Fw: ...\"` and `[\"https://...\"]View ticket`, with a broken logo: the body was escaped for SQL by the caller and the mail queue already binds parameters, so every quote got a backslash. Callers no longer pre-escape, and the template engine also undoes SQL escaping on values it is given (names, subjects with apostrophes or quotes).

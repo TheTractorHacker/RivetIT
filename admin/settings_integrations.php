@@ -888,6 +888,13 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
             <form action="post.php" method="post">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
 
+                <?php $comet_tls_on = comet_verify_tls_enabled(); $comet_ca_bundle = \ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_ca_bundle', ''); ?>
+                <?php if (!$comet_tls_on): ?>
+                <div class="alert alert-warning small" role="alert">
+                    <i class="fas fa-exclamation-triangle me-1"></i>
+                    <strong>TLS certificate verification is OFF.</strong> The admin password, TOTP code and session key sent to the Comet server can be read or altered by anyone on the network path. Tick "Verify the Comet server's TLS certificate" below and save (if the server uses a private CA or a self-signed certificate, enter its CA bundle path first). A warning is logged on every cron run until this is on.
+                </div>
+                <?php endif; ?>
                 <div class="form-group">
                     <div class="form-check form-check form-switch">
                         <input type="checkbox" class="form-check-input" id="comet_enabled"
@@ -942,6 +949,18 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                     </div>
                 </div>
 
+                <div class="form-group">
+                    <div class="form-check form-switch">
+                        <input type="checkbox" class="form-check-input" id="comet_verify_tls" name="comet_verify_tls" value="1" <?= $comet_tls_on ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="comet_verify_tls">Verify the Comet server's TLS certificate (recommended)</label>
+                    </div>
+                    <small class="text-muted">Applies to https:// server URLs.</small>
+                </div>
+                <div class="form-group">
+                    <label for="comet_ca_bundle" class="small">CA bundle path (optional)</label>
+                    <input type="text" class="form-control form-control-sm" id="comet_ca_bundle" name="comet_ca_bundle" value="<?= nullable_htmlentities($comet_ca_bundle) ?>" placeholder="/etc/ssl/certs/comet-ca.pem" autocomplete="off">
+                    <small class="text-muted">PEM file with the CA (or the self-signed certificate) that signed the Comet server's certificate. Leave empty to use the system trust store.</small>
+                </div>
                 <div class="form-group">
                     <div class="form-check form-check form-switch">
                         <input type="checkbox" class="form-check-input" id="comet_auto_ticket"

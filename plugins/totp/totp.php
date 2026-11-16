@@ -157,6 +157,15 @@ class TokenAuth6238 {
         if ($step === null) {
             return false;
         }
+        // IT-DS-150: the last accepted step lives in the database (table totp_replay_steps, keyed by a hash of the secret), updated atomically.
+        // Only when the table is not there yet (code deployed before the database update) does the temp-dir file store below still apply.
+        $db = $GLOBALS['mysqli'] ?? null;
+        if ($db instanceof \mysqli) {
+            $viaDb = self::acceptStepInDb($db, hash('sha256', (string) $secretkey), (int) $step);
+            if ($viaDb !== null) {
+                return $viaDb;
+            }
+        }
         // Per-user directory in the system temp dir, owner and mode checked, symlinks refused, and a failure FAILS CLOSED:
         // a code that cannot be recorded as used is not accepted (IT-DS-150).
         $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
@@ -195,6 +204,28 @@ class TokenAuth6238 {
         }
         fclose($fh);
         return $accepted;
+    }
+    /**
+     * Record $step as used for the secret hash if it is newer than the last accepted step. True = accepted (first use), false = replay,
+     * null = the store is unavailable (table missing / query failed) so the caller may fall back. Atomic: INSERT IGNORE, else a conditional UPDATE.
+     */
+    public static function acceptStepInDb(\mysqli $db, string $secretHash, int $step): ?bool {
+        if (!preg_match('/^[a-f0-9]{64}$/', $secretHash)) {
+            return null;
+        }
+        try {
+            if (!mysqli_query($db, "INSERT IGNORE INTO totp_replay_steps (secret_hash, last_step) VALUES ('$secretHash', $step)")) {
+                return null;
+            }
+            if (mysqli_affected_rows($db) === 1) {
+                return true;
+            }
+            mysqli_query($db, "UPDATE totp_replay_steps SET last_step = $step WHERE secret_hash = '$secretHash' AND last_step < $step");
+
+            return mysqli_affected_rows($db) === 1;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
     public static function getTokenCode($secretkey) {
         $result = "";

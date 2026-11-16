@@ -72,6 +72,34 @@ function comet_normalize_url(string $url): string {
     return $url;
 }
 
+// ── TLS verification (IT-DS-136) ──────────────────────────────────────────────
+// Verification was always off, so an on-path attacker could read the Comet admin password and TOTP code. It is now a platform setting:
+//   comet_verify_tls   '1' (default for new installs) verifies the server certificate and host name; '0' is the legacy behaviour kept for
+//                      installs that already had Comet configured when this shipped (the migration writes '0' for them) until an admin turns it on
+//   comet_ca_bundle    optional path to a PEM CA bundle (for a Comet server with a private CA / self-signed certificate)
+function comet_verify_tls_enabled(): bool {
+    global $mysqli;
+    if (!isset($mysqli) || !class_exists(\ITFlow\Platform\PlatformSettings::class)) {
+        return true;
+    }
+    return \ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_verify_tls', '1') !== '0';
+}
+
+/** cURL options for the Comet HTTPS requests, according to the verification setting. */
+function comet_tls_curl_options(): array {
+    global $mysqli;
+    if (!comet_verify_tls_enabled()) {
+        return [CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0];
+    }
+    $opts = [CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2];
+    $bundle = isset($mysqli) && class_exists(\ITFlow\Platform\PlatformSettings::class)
+        ? trim(\ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_ca_bundle', '')) : '';
+    if ($bundle !== '' && is_file($bundle) && is_readable($bundle)) {
+        $opts[CURLOPT_CAINFO] = $bundle;
+    }
+    return $opts;
+}
+
 // ── Core HTTP request ─────────────────────────────────────────────────────────
 function comet_api(string $endpoint, array $extra = []): ?array {
     global $config_comet_server_url, $config_comet_admin_user,
@@ -105,11 +133,9 @@ function comet_api(string $endpoint, array $extra = []): ?array {
         CURLOPT_POSTFIELDS     => $body,
         CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded'],
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0,
         CURLOPT_TIMEOUT        => 15,
         CURLOPT_CONNECTTIMEOUT => 5,
-    ]);
+    ] + comet_tls_curl_options());
     $resp     = curl_exec($ch);
     $code     = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curl_err = curl_error($ch);
@@ -156,9 +182,9 @@ function comet_start_session(): bool {
     curl_setopt_array($ch, [
         CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body,
         CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
-        CURLOPT_RETURNTRANSFER => true, CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
-    ]);
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
+    ] + comet_tls_curl_options());
     $raw      = curl_exec($ch);
     $code     = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curl_err = curl_error($ch);

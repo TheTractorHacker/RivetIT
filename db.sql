@@ -10432,6 +10432,7 @@ CREATE TABLE `contact_odoo_links` (
   `updated_at` datetime DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `contact_integration` (`contact_id`,`odoo_integration_id`),
+  UNIQUE KEY `integration_employee` (`odoo_integration_id`,`odoo_employee_id`),
   KEY `odoo_employee_id` (`odoo_employee_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -11197,6 +11198,31 @@ CREATE TABLE IF NOT EXISTS `platform_settings` (
   `setting_value` text DEFAULT NULL,
   `setting_updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `user_calendar_tokens` (
+  `user_id` int(11) NOT NULL,
+  `token` char(64) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`user_id`),
+  UNIQUE KEY `token` (`token`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `totp_replay_steps` (
+  `secret_hash` char(64) NOT NULL,
+  `last_step` bigint(20) NOT NULL DEFAULT 0,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`secret_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
+  `routing_id` int(11) NOT NULL AUTO_INCREMENT,
+  `routing_client_id` int(11) NOT NULL,
+  `routing_domain` varchar(190) NOT NULL,
+  `routing_created_by` int(11) NOT NULL DEFAULT 0,
+  `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`routing_id`),
+  UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE IF NOT EXISTS `asset_sync_state` (
