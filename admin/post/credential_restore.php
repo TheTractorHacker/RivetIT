@@ -200,6 +200,7 @@ if (isset($_POST['restore_credential'])) {
         }
     }
 
+    vaultRequireUnlockedOrRefuse();   // IT-DS-9: re-encryption needs this session's vault key
     $new_ciphertext = encryptCredentialEntry($plain_password);
     $esc_password = mysqli_real_escape_string($mysqli, $new_ciphertext);
     $esc_username = mysqli_real_escape_string($mysqli, encryptCredentialEntry($plain_username));

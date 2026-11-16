@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/includes/vault_key_guard.php';   // IT-DS-9: never encrypt with a missing vault key
 require_once __DIR__ . '/includes/branding.php';   // RivetIT product name and links (APP_NAME etc.)
 require_once __DIR__ . '/includes/redis_functions.php';
 require_once __DIR__ . '/includes/firebase.php';
@@ -871,17 +872,13 @@ function decryptCredentialEntry($credential_password_ciphertext, $credential_id 
 }
 
 // Encrypts a website/asset credential password
+// IT-DS-9: throws VaultLockedException when the vault key is unavailable instead of encrypting under an all-zero key.
 function encryptCredentialEntry($credential_password_cleartext)
 {
     $iv = randomString();
 
-    // Get the user session info.
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
-    $user_encryption_session_iv =  $_SESSION['user_encryption_session_iv'];
-    $user_encryption_session_key = $_COOKIE['user_encryption_session_key'];
-
-    //Decrypt the session key to get the master key
-    $site_encryption_master_key = openssl_decrypt($user_encryption_session_ciphertext, 'aes-128-cbc', $user_encryption_session_key, 0, $user_encryption_session_iv);
+    // The master key is unwrapped from the session + the browser cookie; never proceed without it.
+    $site_encryption_master_key = vaultMasterKeyOrFail();
 
     //Encrypt the website/asset credential using the master key
     $ciphertext = openssl_encrypt($credential_password_cleartext, 'aes-128-cbc', $site_encryption_master_key, 0, $iv);
@@ -948,10 +945,7 @@ function apiEncryptCredentialEntry(#[\SensitiveParameter]$credential_cleartext, 
 function encryptOtpSecret(string $otp_plain): string {
     if (empty($otp_plain)) return '';
     $iv = randomString();
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
-    $user_encryption_session_iv = $_SESSION['user_encryption_session_iv'];
-    $user_encryption_session_key = $_COOKIE['user_encryption_session_key'];
-    $master_key = openssl_decrypt($user_encryption_session_ciphertext, 'aes-128-cbc', $user_encryption_session_key, 0, $user_encryption_session_iv);
+    $master_key = vaultMasterKeyOrFail();   // IT-DS-9: no zero-key fallback
     $ct = openssl_encrypt($otp_plain, 'aes-128-cbc', $master_key, 0, $iv);
     return 'enc:' . $iv . $ct;
 }

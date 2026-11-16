@@ -644,6 +644,8 @@ if (isset($_POST["import_credentials_csv"])) {
         redirect();
     }
 
+    vaultRequireUnlockedOrRefuse();   // IT-DS-9: never encrypt imported values with a missing vault key
+
     //Check file is CSV
     $file_extension = strtolower(end(explode('.',$_FILES['file']['name'])));
     $allowed_file_extensions = array('csv');
@@ -674,6 +676,8 @@ if (isset($_POST["import_credentials_csv"])) {
         $duplicate_count = 0;
         while(($column = fgetcsv($file, 1000, ",")) !== false){
             $duplicate_detect = 0;
+            // IT-DS-95: reset every per-row value so a short row cannot inherit the previous row's fields.
+            $name = ''; $description = ''; $username = ''; $password = ''; $totp = ''; $uri = '';
             // Name
             if (isset($column[0])) {
                 $name = sanitizeInput($column[0]);
@@ -685,20 +689,16 @@ if (isset($_POST["import_credentials_csv"])) {
             if (isset($column[1])) {
                 $description = sanitizeInput($column[1]);
             }
-            // User
-            if (isset($column[2])) {
-                $username = sanitizeInput(encryptCredentialEntry($column[2]));
-            }
+            // User (the vault was checked as unlocked before the file was read: IT-DS-9)
+            $username = sanitizeInput(encryptCredentialEntry($column[2] ?? ''));
             // Pass
-            if (isset($column[3])) {
-                $password = sanitizeInput(encryptCredentialEntry($column[3]));
-            }
-            // OTP
-            if (isset($column[4])) {
-                $totp = sanitizeInput($column[4]);
+            $password = sanitizeInput(encryptCredentialEntry($column[3] ?? ''));
+            // OTP: sealed like every other OTP seed (IT-DS-95)
+            if (isset($column[4]) && trim($column[4]) !== '') {
+                $totp = sanitizeInput(encryptOtpSecret(trim($column[4])));
             }
             // URL
-            if (isset($column[4])) {
+            if (isset($column[5])) {
                 $uri = sanitizeInput($column[5]);
             }
 

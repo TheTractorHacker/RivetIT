@@ -65,7 +65,10 @@ if (isset($_POST['add_asset'])) {
 
     // The optional login becomes a Credentials record: only with Credentials edit access (an Assets-only
     // role cannot create one this way - roles audit P4).
-    if (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2) {
+    if (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2 && !vaultIsUnlocked()) {
+        // IT-DS-9: with the vault locked there is no key to seal the login with; save the asset, skip the login, say so.
+        $alert_extended = " (the login was not saved because the credential vault is locked; sign in again with your password and add it from the asset)";
+    } elseif (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2) {
         $username = trim(mysqli_real_escape_string($mysqli, encryptCredentialEntry($_POST['username'])));
         $password = trim(mysqli_real_escape_string($mysqli, encryptCredentialEntry($_POST['password'])));
 
