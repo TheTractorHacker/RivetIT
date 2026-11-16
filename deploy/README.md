@@ -173,6 +173,14 @@ Full reference: `sudo deploy/install.sh --help`. The ones worth knowing up front
   only needed if that specific backup had one set) or an encrypted `backup.sh` archive (see
   `restore.sh` below, which always needs `--restore-passphrase-file=<path>`) — picked by the file
   extension you give.
+- `--allow-unsigned` (`.zip` only), `--settings-key-file=<path>` and `--allow-unauthenticated`
+  (`backup-*.tar.gz.enc` only) — passed straight through to `restore_admin_zip.sh` / `restore.sh`
+  for backups those scripts now refuse by default: an in-app zip made before backup signing (or by an
+  install whose settings key was empty) needs `--allow-unsigned`; a `backup.sh` archive from before
+  IT-DS-8 (unauthenticated format) needs `--allow-unauthenticated`; `--settings-key-file` names the file
+  holding the original `config_settings_enc_key` when no `.settings-key` sidecar sits next to the archive.
+  Use the unsafe two only after verifying where the file came from. `full-restore-deploy.sh` forwards
+  all three unchanged. Giving one with the wrong backup format, or without `--restore-from`, is refused.
 
 ### Worked example 1 — fresh dedicated box
 
@@ -375,6 +383,9 @@ passwords, RMM/UniFi API keys, webhook secrets, and the wrapped credential-vault
 to garbage under a *different* instance's own randomly-generated key. A pre-existing backup taken before
 this shipped has no manifest; `restore.sh` warns loudly and leaves those secrets for you to re-enter by
 hand instead of silently producing an instance with broken integrations.
+
+Archives written before IT-DS-8 are in the old unauthenticated format and are refused unless you pass
+`--allow-unauthenticated` (a warning is printed; only for archives whose origin you have verified).
 
 **Standing up a brand-new server straight from a backup** (the disaster-recovery scenario this exists
 for): `install.sh` accepts the same restore in one step instead of its normal fresh-company setup:

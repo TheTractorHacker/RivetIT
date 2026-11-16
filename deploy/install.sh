@@ -117,6 +117,9 @@ COMPANY_EMAIL=""
 WEBSITE=""
 RESTORE_FROM=""
 RESTORE_PASSPHRASE_FILE=""
+RESTORE_ALLOW_UNSIGNED=0
+RESTORE_SETTINGS_KEY_FILE=""
+RESTORE_ALLOW_UNAUTH=0
 INSTALL_BACKUP_TIMERS=0
 # RMM Agent Builder (deploy/setup-build-host.sh): "" = not decided (asked interactively, defaults to no unattended), 1 = install, 0 = skip.
 # The unattended switch is the environment variable RIVETIT_WITH_BUILD_HOST=1|0 (the flags --with-build-host / --no-build-host win over it).
@@ -264,6 +267,19 @@ not prompted for — the restored backup already has all of that):
                             cannot know that ahead of time from the file
                             alone, so it never requires this flag for a
                             .zip, only passes it through when given.
+  --allow-unsigned          (.zip only) Pass --allow-unsigned to restore_admin_zip.sh:
+                            restore a zip whose HMAC signature is missing or does
+                            not verify (zips made before signing existed, or an
+                            install whose settings key was empty). Never the
+                            default; only after verifying where the zip came from.
+  --settings-key-file=<path>  Pass --settings-key-file to restore.sh /
+                            restore_admin_zip.sh: the file holding the original
+                            config_settings_enc_key (the .settings-key sidecar
+                            next to a backup.sh archive is found automatically;
+                            a zip signed under a key you must supply needs this).
+  --allow-unauthenticated   (backup-*.tar.gz.enc only) Pass --allow-unauthenticated
+                            to restore.sh: accept an archive in the old,
+                            unauthenticated format written before IT-DS-8.
 
   --help                           Show this help and exit.
 
@@ -311,6 +327,9 @@ parse_args() {
             --cloudflare=*)      BEHIND_CLOUDFLARE="${arg#*=}" ;;
             --restore-from=*)              RESTORE_FROM="${arg#*=}" ;;
             --restore-passphrase-file=*)   RESTORE_PASSPHRASE_FILE="${arg#*=}" ;;
+            --allow-unsigned)              RESTORE_ALLOW_UNSIGNED=1 ;;
+            --settings-key-file=*)         RESTORE_SETTINGS_KEY_FILE="${arg#*=}" ;;
+            --allow-unauthenticated)       RESTORE_ALLOW_UNAUTH=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -371,6 +390,9 @@ default_db_name() {
 }
 
 validate_restore_args() {
+    if [[ -z "${RESTORE_FROM}" ]] && { [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 || "${RESTORE_ALLOW_UNAUTH}" -eq 1 || -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; }; then
+        die "--allow-unsigned / --allow-unauthenticated / --settings-key-file only apply together with --restore-from."
+    fi
     if [[ -n "${RESTORE_FROM}" || -n "${RESTORE_PASSPHRASE_FILE}" ]]; then
         [[ -n "${RESTORE_FROM}" ]] || die "--restore-passphrase-file was given without --restore-from — both are required together."
         [[ -f "${RESTORE_FROM}" ]] || die "--restore-from '${RESTORE_FROM}' does not exist."
@@ -385,6 +407,15 @@ validate_restore_args() {
         # for .zip either way.
         if [[ "${RESTORE_FROM}" != *.zip && -z "${RESTORE_PASSPHRASE_FILE}" ]]; then
             die "--restore-from was given without --restore-passphrase-file — both are required together (unless --restore-from ends in .zip, which only sometimes needs one - see --help)."
+        fi
+        if [[ "${RESTORE_FROM}" == *.zip && "${RESTORE_ALLOW_UNAUTH}" -eq 1 ]]; then
+            die "--allow-unauthenticated applies to a backup-*.tar.gz.enc (restore.sh); an in-app .zip uses --allow-unsigned."
+        fi
+        if [[ "${RESTORE_FROM}" != *.zip && "${RESTORE_ALLOW_UNSIGNED}" -eq 1 ]]; then
+            die "--allow-unsigned applies to an in-app .zip (restore_admin_zip.sh); a backup-*.tar.gz.enc uses --allow-unauthenticated."
+        fi
+        if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" && ! -f "${RESTORE_SETTINGS_KEY_FILE}" ]]; then
+            die "--settings-key-file '${RESTORE_SETTINGS_KEY_FILE}' does not exist."
         fi
         if [[ -n "${RESTORE_PASSPHRASE_FILE}" ]]; then
             [[ -f "${RESTORE_PASSPHRASE_FILE}" ]] || die "--restore-passphrase-file '${RESTORE_PASSPHRASE_FILE}' does not exist."
@@ -1285,6 +1316,21 @@ run_app_setup() {
 # setup_cli.php --config-only
 # deliberately does not set it, so a restore that fails partway still leaves
 # the box bouncing to /setup for a retry instead of claiming to be ready.
+# Argument lists for the two restore scripts (functions so tests/deploy_restore_passthrough.sh can check them with the real parsing).
+build_zip_restore_args() {
+    local -n out_ref="$1"
+    out_ref=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --confirm-restore --no-pre-restore-backup-confirmed)
+    if [[ -n "${RESTORE_PASSPHRASE_FILE}" ]]; then out_ref+=(--passphrase-file="${RESTORE_PASSPHRASE_FILE}"); fi
+    if [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 ]]; then out_ref+=(--allow-unsigned); fi
+    if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; then out_ref+=(--settings-key-file="${RESTORE_SETTINGS_KEY_FILE}"); fi
+}
+build_tar_restore_args() {
+    local -n out_ref="$1"
+    out_ref=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --passphrase-file="${RESTORE_PASSPHRASE_FILE}" --confirm-restore --no-pre-restore-backup-confirmed)
+    if [[ "${RESTORE_ALLOW_UNAUTH}" -eq 1 ]]; then out_ref+=(--allow-unauthenticated); fi
+    if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; then out_ref+=(--settings-key-file="${RESTORE_SETTINGS_KEY_FILE}"); fi
+}
+
 run_app_restore() {
     if [[ -f "${APP_DIR}/config.php" ]]; then
         info "config.php already exists in ${APP_DIR}; skipping restore (already completed by a previous run)."
@@ -1315,17 +1361,17 @@ run_app_restore() {
     # safety backup of.
     if [[ "${RESTORE_FROM}" == *.zip ]]; then
         announce "Restoring ${RESTORE_FROM} into ${APP_DIR} (deploy/restore_admin_zip.sh)..."
-        local -a zip_restore_args=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --confirm-restore --no-pre-restore-backup-confirmed)
-        [[ -n "${RESTORE_PASSPHRASE_FILE}" ]] && zip_restore_args+=(--passphrase-file="${RESTORE_PASSPHRASE_FILE}")
+        local -a zip_restore_args=()
+        build_zip_restore_args zip_restore_args
         if ! "${SCRIPT_DIR}/restore_admin_zip.sh" "${zip_restore_args[@]}"; then
-            die "deploy/restore_admin_zip.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore_admin_zip.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused for lacking a passphrase, that specific backup had one set when it was taken - re-run with --restore-passphrase-file=<path>."
+            die "deploy/restore_admin_zip.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore_admin_zip.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused for lacking a passphrase, that specific backup had one set when it was taken - re-run with --restore-passphrase-file=<path>. If it refused over the zip signature (older zip, or an install with an empty settings key), re-run restore_admin_zip.sh with --allow-unsigned (only after verifying where the zip came from) or --settings-key-file=<path>."
         fi
     else
         announce "Restoring ${RESTORE_FROM} into ${APP_DIR} (deploy/restore.sh)..."
-        if ! "${SCRIPT_DIR}/restore.sh" --app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" \
-            --passphrase-file="${RESTORE_PASSPHRASE_FILE}" --confirm-restore \
-            --no-pre-restore-backup-confirmed; then
-            die "deploy/restore.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore.sh directly (this installer refuses to re-run app-level setup once config.php exists)."
+        local -a tar_restore_args=()
+        build_tar_restore_args tar_restore_args
+        if ! "${SCRIPT_DIR}/restore.sh" "${tar_restore_args[@]}"; then
+            die "deploy/restore.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused because the archive is in the old unauthenticated format, re-run restore.sh with --allow-unauthenticated."
         fi
     fi
 

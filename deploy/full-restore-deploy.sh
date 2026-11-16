@@ -50,7 +50,11 @@ following decisions wasn't already given on the command line:
                           install.sh picks the right one by the file
                           extension you give. Either way, install.sh runs
                           that restore path instead of the fresh-company
-                          setup.
+                          setup. For old backups, pass through (forwarded to
+                          install.sh unchanged): --allow-unsigned (an in-app
+                          .zip made before signing, or by an install with an
+                          empty settings key), --settings-key-file=PATH, and
+                          --allow-unauthenticated (an old backup-*.tar.gz.enc).
   2. Database name      — pick one, or leave it blank to auto-generate one
                           from --domain (--db-name).
   3. SSL certificate     — a real Let's Encrypt certificate now (asks for an

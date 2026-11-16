@@ -127,7 +127,13 @@ sudo deploy/install.sh --domain=rivetit.example.com \
 This is the disaster-recovery path: box died, stand up a new one, get your data back. It skips every
 company/localization/admin-user prompt — the restored data already has all of that — and provisions the
 box exactly as a fresh install would otherwise. `--restore-from` also accepts an in-app
-`itflow_<timestamp>_*.zip` here (no `--restore-passphrase-file` needed for that format) — see §4.1 below.
+`itflow_<timestamp>_*.zip` here (`--restore-passphrase-file` is passed through when given) — see §4.1 below.
+
+Old backups the restore scripts now refuse by default need an explicit pass-through flag on the same
+`install.sh` (or `full-restore-deploy.sh`) command line: `--allow-unsigned` for an in-app zip made before backup
+signing or by an install with an empty settings key, `--allow-unauthenticated` for a `backup.sh` archive from
+before IT-DS-8, and `--settings-key-file=<path>` to supply the original `config_settings_enc_key` when no
+`.settings-key` file sits next to the archive. Use the first two only after verifying where the file came from.
 
 ## 4. Backup & disaster recovery
 
@@ -185,6 +191,10 @@ against the fingerprint and applies it to the new instance's `config.php` after 
 change still hold the key in their manifest and restore as before. The in-app zip refuses to build without a backup
 passphrase (16+ characters) and keeps the key only inside its passphrase-encrypted manifest. Archives are now
 encrypted with 600000 PBKDF2 iterations; `restore.sh` falls back to the old default for older archives.
+Archives are also authenticated (HMAC, verified before anything is decrypted): an archive written before
+that (IT-DS-8) is refused unless you pass `--allow-unauthenticated`, and an in-app zip whose signature is
+missing or does not verify (older zips, or an install that had an empty settings key) is refused by
+`restore_admin_zip.sh` unless you pass `--allow-unsigned`; both only after verifying where the file came from.
 
 **Standing up a brand-new server from a backup** in one step: see [§3](#3-bare-metal-deployinstallsh)
 above (`install.sh --restore-from`, which also accepts an in-app `.zip` — see §4.1) or

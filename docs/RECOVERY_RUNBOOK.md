@@ -153,9 +153,14 @@ services, verification before anything talks to the outside world.
    backup passphrase, the settings key and `config.php` from escrow (section 8). Verify the archive first: `sha256sum -c <file>.sha256`.
 2. **Provision a clean host** of the same or newer PHP/MariaDB generation: `sudo deploy/install.sh --domain=<name> ...` (see
    [DEPLOYMENT.md](DEPLOYMENT.md)). With the encrypted archive you can do steps 3 to 5 in one go with `--restore-from=<archive>
-   --restore-passphrase-file=<file>`.
+   --restore-passphrase-file=<file>` (the in-app zip also works with `--restore-from=<zip>`; add `--settings-key-file=<file>` when no
+   `.settings-key` sits next to the archive, `--allow-unauthenticated` for a `backup.sh` archive from before IT-DS-8, `--allow-unsigned` for a
+   zip made before backup signing; the last two only after verifying where the file came from).
 3. **Restore the database.** Encrypted archive: `sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=<app> --backup=<file.enc> --passphrase-file=<pp>
-   --confirm-restore`. In-app zip: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=<app> --backup=<zip> --confirm-restore`.
+   --confirm-restore`. In-app zip: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=<app> --backup=<zip> --passphrase-file=<pp> --confirm-restore`
+   (one master-key option is required: `--passphrase-file`, `--key-file`/`--settings-key-file` or `--admin-user`). The scripts refuse unauthenticated or
+   unsigned archives by default: an old `backup.sh` archive needs `--allow-unauthenticated`, a zip signed under a key you lack or made before signing
+   needs `--allow-unsigned` (and `--settings-key-file=<file>` supplies the original settings key). Use those two only after verifying the file's origin.
 4. **Restore `uploads/`** (the same scripts do it; check that `uploads/` has files and is owned by the web user).
 5. **Config and keys.** Put `config.php` (or at least `$config_settings_enc_key` and `$installation_id`) from escrow in place **before the
    application serves a request**. If the key is missing the restore "works" but every stored secret reads as empty.
