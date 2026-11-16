@@ -1482,6 +1482,12 @@ if ($config_module_enable_rmm && !empty($config_rmm_auto_ticket_severities)) {
             } catch (\Throwable $e) {
                 // One alert that cannot be ticketed must not stop the other alerts or the jobs after this section (IT-DS-13).
                 cronSectionFailed('rmm auto-ticket for alert ' . intval($alert['id'] ?? 0), $e);
+                // Mark it so the same alert is not retried (and failed) on every run for ever; it stays visible in the alert list.
+                try {
+                    mysqli_query($mysqli, "UPDATE rmm_alerts SET status = 'ticket_failed' WHERE id = " . intval($alert['id'] ?? 0) . " AND ticket_id IS NULL AND status = 'new'");
+                } catch (\Throwable $e2) {
+                    cronSectionFailed('rmm auto-ticket bookkeeping', $e2);
+                }
             }
         }
 

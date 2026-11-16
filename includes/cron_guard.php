@@ -81,3 +81,18 @@ function cronSafeAutomationAction($mysqli, array $action, array &$context, array
         return null;
     }
 }
+
+/**
+ * Is this schedule owner limited to some departments (a non-admin with user_client_permissions rows)? The headline-summary email is rendered
+ * with no owner context in cron, so every report helper would see all departments; such an owner must not receive it (IT-DS-129).
+ */
+function cronScheduleOwnerIsDepartmentRestricted($mysqli, int $ownerUserId): bool
+{
+    if ($ownerUserId <= 0) {
+        return false;
+    }
+    $res = mysqli_query($mysqli, "SELECT IFNULL(r.role_is_admin, 0) AS is_admin, (SELECT COUNT(*) FROM user_client_permissions p WHERE p.user_id = u.user_id) AS n FROM users u LEFT JOIN user_roles r ON r.role_id = u.user_role_id WHERE u.user_id = $ownerUserId LIMIT 1");
+    $row = $res ? mysqli_fetch_assoc($res) : null;
+
+    return $row !== null && (int) $row['is_admin'] !== 1 && (int) $row['n'] > 0;
+}

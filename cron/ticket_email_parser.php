@@ -27,6 +27,7 @@ require_once "../functions.php";
 
 // Only one copy at a time (Redis lock through RivetCore; skipped if Redis is down).
 require_once dirname(__DIR__) . '/includes/redis_guards.php';
+require_once dirname(__DIR__) . '/includes/mail_routing_guard.php';
 rivetCronGuard('ticket_email_parser', 300);
 
 // Get settings for the "default" company
@@ -304,7 +305,7 @@ function processInboundMessage(
     $mail_message_id = (string) ($norm['message_id'] ?? '');
 
     $from_domain = explode("@", $from_email);
-    $from_domain = sanitizeInput(end($from_domain));
+    $from_domain = mailPlainText((string) end($from_domain));
 
     // Body used when the message is a reply: quoted history removed (text part preferred), never emptied.
     $reply_body = $message_body;
@@ -392,8 +393,9 @@ function processInboundMessage(
 
         // First: check if sender is a registered contact
         $from_email_esc = mysqli_real_escape_string($mysqli, $from_email);
-        $contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL LIMIT 1");
-        $contact_row = mysqli_fetch_assoc($contact_sql);
+        // The SQL match ignores case AND accents; only an exact address is a known contact (IT-DS-47)
+        $contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL ORDER BY contact_id");
+        $contact_row = mailPickExactContact($contact_sql, $from_email);
 
         if ($contact_row) {
             $contact_id = intval($contact_row['contact_id']);
@@ -404,7 +406,7 @@ function processInboundMessage(
             $domain_sql = mysqli_query($mysqli, "SELECT * FROM domains WHERE domain_name = '$from_domain_esc' AND domain_archived_at IS NULL LIMIT 1");
             $domain_row = mysqli_fetch_assoc($domain_sql);
 
-            if ($domain_row && $from_domain == $domain_row['domain_name']) {
+            if ($domain_row && $from_domain == $domain_row['domain_name'] && mailDomainRoutingAllowed($mysqli, intval($domain_row['domain_client_id']), (string) $from_domain)) {
                 $client_id = intval($domain_row['domain_client_id']);
             }
         }
@@ -437,13 +439,13 @@ function processInboundMessage(
     // 3. A known, registered contact?
     if (!$email_processed) {
         $from_email_esc = mysqli_real_escape_string($mysqli, $from_email);
-        $any_contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL LIMIT 1");
-        $rowc = mysqli_fetch_assoc($any_contact_sql);
+        $any_contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL ORDER BY contact_id");
+        $rowc = mailPickExactContact($any_contact_sql, $from_email);   // accent/case-folded SQL matches are not the same address (IT-DS-47)
 
         if ($rowc) {
-            $contact_name  = sanitizeInput($rowc['contact_name']);
+            $contact_name  = (string) $rowc['contact_name'];    // raw: addTicket() escapes (IT-DS-10)
             $contact_id    = intval($rowc['contact_id']);
-            $contact_email = sanitizeInput($rowc['contact_email']);
+            $contact_email = (string) $rowc['contact_email'];
             $client_id     = intval($rowc['contact_client_id']);
 
             $email_processed = addTicket($contact_id, $contact_name, $contact_email, $client_id, $date, $subject, $message_body, $attachments, $original_message_file, $ccs, $mailbox_id, $mail_message_id);
@@ -461,7 +463,9 @@ function processInboundMessage(
         $domain_sql = mysqli_query($mysqli, "SELECT * FROM domains WHERE domain_name = '$from_domain_esc' AND domain_archived_at IS NULL LIMIT 1");
         $rowd = mysqli_fetch_assoc($domain_sql);
 
-        if ($rowd && $from_domain == $rowd['domain_name']) {
+        // Auto-filing by domain only for a department an administrator explicitly allowed for this domain, never a public mailbox provider.
+        // Otherwise the sender is unknown and falls through to the review queue below (IT-DS-27).
+        if ($rowd && $from_domain == $rowd['domain_name'] && mailDomainRoutingAllowed($mysqli, intval($rowd['domain_client_id']), (string) $from_domain)) {
             $client_id = intval($rowd['domain_client_id']);
 
             // Create a new contact
@@ -626,10 +630,11 @@ function mailIntakeLimits(): array {
 // Normalise + prepare one fetched message, give it a stand-in Message-ID when it has none, and run processInboundMessage().
 // Returns whether it was handled. Throws on a genuine failure (the caller counts it toward quarantine).
 function intakeHandleNormalized(int $mailbox_id, int $default_client_id, int $parse_unknown, array $norm, string $original_message_file): bool {
-    $subject = sanitizeInput($norm['subject']);
-    $from_email = sanitizeInput($norm['from_email']);
-    $from_name = sanitizeInput($norm['from_name']);
-    $date = sanitizeInput($norm['date']);
+    // Plain text, escaped once at each sink (IT-DS-10): sanitizeInput() here made every later escape double up (O'Brien -> O\'Brien).
+    $subject = mailPlainText((string) $norm['subject']);
+    $from_email = mailPlainText((string) $norm['from_email']);
+    $from_name = mailPlainText((string) $norm['from_name']);
+    $date = mailPlainText((string) $norm['date']);
 
     $prep = InboundPreparer::prepare($norm, mailIntakeLimits());
     if ($norm['message_id'] === '') {
