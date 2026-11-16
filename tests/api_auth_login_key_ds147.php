@@ -12,8 +12,7 @@ if (getenv('IT147_CHILD') === '1') {   // ---- the shim served by php -S
     $config_settings_enc_key = str_repeat('k', 32); $config_enable_setup = 0;
     function api_error(int $c, string $m) { http_response_code($c); echo json_encode(['error' => $m]); exit; }
     function api_response(int $c, $d) { http_response_code($c); echo json_encode($d); exit; }
-    if (getenv('IT147_NO_SETTINGS') === '1' && isset($_GET['nosettings'])) { $GLOBALS['mysqli'] = null; }
-    $GLOBALS['mysqli'] = $GLOBALS['mysqli'] ?? $mysqli;
+    $GLOBALS['mysqli'] = $mysqli;
     // functions.php pulls in vendor/ (not needed here): stand-ins for the few helpers the login path calls
     function logAction(...$a) {}
     function getIP() { return '127.0.0.1'; }
@@ -24,6 +23,13 @@ if (getenv('IT147_CHILD') === '1') {   // ---- the shim served by php -S
     function instanceDek(...$a) { return ''; }
     function wrapForToken(...$a) { return ''; }
     function sanitizeInput($v) { return addslashes((string) $v); }
+    if (getenv('IT147_NO_SETTINGS') === '1' && isset($_GET['nosettings'])) {
+        // the real load_global_settings.php runs (auth.php's require_once is then a no-op), after which the settings are NOT in the globals and there is
+        // no usable database handle: secLoginKeyAllows() must take its "cannot read the setting -> false" branch (it must not read "not required").
+        require_once $DOCUMENT_ROOT . '/includes/load_global_settings.php';
+        unset($GLOBALS['config_login_key_required'], $GLOBALS['config_login_key_secret']);
+        $GLOBALS['mysqli'] = null;
+    }
     require $DOCUMENT_ROOT . '/api/v1/auth.php';
     exit;
 }
@@ -39,7 +45,7 @@ mysqli_query($m, "SET SESSION sql_mode=''");
 mysqli_query($m, "INSERT INTO settings SET company_id = 1, config_current_database_version = '2.6.237', config_login_key_required = 1, config_login_key_secret = 'S3cretKey'");
 mysqli_query($m, "INSERT INTO users SET user_name = 'agent1', user_email = 'a1@example.test', user_type = 1, user_status = 1, user_password = '" . password_hash('Correct-Horse-1!', PASSWORD_DEFAULT) . "', user_role_id = 1");
 $port = random_int(20000, 40000);
-$env = ['IT147_CHILD' => '1', 'IT147_ROOT' => $root, 'DSC_DB' => $db, 'DSC_SOCK' => $sock, 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'PATH' => getenv('PATH')];
+$env = ['IT147_CHILD' => '1', 'IT147_NO_SETTINGS' => '1', 'IT147_ROOT' => $root, 'DSC_DB' => $db, 'DSC_SOCK' => $sock, 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'DSC_PASS' => getenv('DSC_PASS') ?: '', 'PATH' => getenv('PATH')];
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", __FILE__], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, $root, $env);
 for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) { usleep(100000); }
 $call = function (string $verb, array $body, array $headers = [], string $qs = '') use ($port): array {
@@ -60,8 +66,14 @@ $ok($c === 401 && $b === $bad[1], 'password login: correct password WITHOUT the 
 [$c] = $call('POST', ['passkey_response' => ['x' => 1], 'challenge_token' => 'abc']); $ok($c === 401, 'passkey complete without the key refused before the challenge is looked at');
 mysqli_query($m, 'UPDATE settings SET config_login_key_required = 0');
 [$c] = $call('POST', $login); $ok($c === 200, 'key not required: password login works without it');
-// settings row missing => the check cannot read the setting: fail closed
+// RR2-8: no usable database handle in secLoginKeyAllows() (the shim drops the loaded settings and nulls $GLOBALS['mysqli'] for ?nosettings=1): the CORRECT credentials are refused
+// exactly like a bad login (401, same body) - a crash or a 500 is not "fails closed".
+[$c, $b] = $call('POST', $login, [], '?nosettings=1'); [$c2, $b2] = $call('POST', ['username' => 'agent1', 'password' => 'wrong'], [], '?nosettings=1');
+$ok($c === 401 && $b === $bad[1] && $b2 === $bad[1], "no DB handle: correct password answers 401 with the same body as a bad login (got $c)");
+[$c] = $call('POST', $login, ['X-Login-Key: S3cretKey'], '?nosettings=1'); $ok($c === 401, "no DB handle: even the right key does not sign in (got $c)");
+// settings row missing => the check cannot read the setting: fail closed (401, same body as a bad login, not a crash)
 mysqli_query($m, 'DELETE FROM settings');
-[$c] = $call('POST', $login); $ok($c !== 200, 'settings unreadable: password login does not succeed (fails closed)');
+[$c, $b] = $call('POST', $login); $badNoSettings = $call('POST', ['username' => 'agent1', 'password' => 'wrong']);
+$ok($c === 401 && $b === $badNoSettings[1] && $b !== [], "settings unreadable: password login answers 401 with the same body as a bad login (got $c)");
 proc_terminate($proc);
 exit($fails ? 1 : 0);
