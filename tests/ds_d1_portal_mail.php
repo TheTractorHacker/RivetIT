@@ -103,6 +103,13 @@ $ok(mailPickExactContact($r, 'jose@example.test') === null, '47: an accent-folde
 $ok(mailPlainText("O'Brien <b>x</b> ") === "O'Brien x" && strpos(mailPlainText("a\\b"), '\\') !== false, "10: intake keeps O'Brien unescaped (sinks escape once)");
 $ok(!$has('cron/ticket_email_parser.php', '$subject = sanitizeInput($norm') && $has('cron/ticket_email_parser.php', 'mailPlainText((string) $norm[\'subject\'])'), '10: parser intake no longer pre-escapes subject/from');
 
+// ---- IT-DS-103 / 104 (portal twins)
+$qr = portalQrDataUri('otpauth://totp/Portal:a@b.test?secret=JBSWY3DPEHPK3PXP&issuer=Portal');
+$ok(strpos($qr, 'data:image/png;base64,') === 0 && strlen($qr) > 200, '103: the QR code is a data: URI drawn in-process');
+$ok(!$has('client/profile.php', 'barcode.php?') && $has('client/profile.php', 'portalQrDataUri($mfa_uri)'), '103: the portal profile no longer puts the seed in a barcode.php URL');
+$ok($has('client/post.php', 'portalReauthAllowed((int) $session_user_id)') && substr_count($src('client/post.php'), 'portalReauthAllowed((int)') === 2, '104: portal password change and 2FA disable are throttled');
+$ok($has('client/post.php', 'TokenAuth6238::verify($mfa_seed, $mfa_code)') && $has('client/profile.php', 'name="mfa_code"'), '104: turning portal 2FA off needs a current authenticator code as well as the password');
+
 foreach (['service_catalog_requests', 'contacts', 'users', 'user_client_permissions', 'user_roles'] as $t) { $col = ['service_catalog_requests' => 'request_id', 'contacts' => 'contact_id', 'users' => 'user_id', 'user_client_permissions' => 'user_id', 'user_roles' => 'role_id'][$t]; $q("DELETE FROM $t WHERE $col >= 9000"); }
 echo $fails ? "\nFAILED: $fails\n" : "\nOK\n";
 exit($fails ? 1 : 0);

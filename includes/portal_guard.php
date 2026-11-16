@@ -84,3 +84,34 @@ function portalEmailClaimable($mysqli, string $emailSql, int $exceptContactId = 
 
     return !($u instanceof \mysqli_result && mysqli_num_rows($u) > 0) && !($c instanceof \mysqli_result && mysqli_num_rows($c) > 0);
 }
+
+/**
+ * Throttle for the current-password checks behind portal account-security actions (password change, turning 2FA off): a stolen session
+ * must not become an online password-guessing oracle (IT-DS-104). Counts every attempt (fails open when Redis is
+ * unavailable, like the sign-in throttle). @return bool true when the attempt may proceed
+ */
+function portalReauthAllowed(int $userId): bool
+{
+    if (!function_exists('rivetRateLimit')) {
+        require_once __DIR__ . '/redis_guards.php';
+    }
+
+    return rivetRateLimit('portal_reauth:' . $userId, 5, 900)['allowed'];
+}
+
+/** The authenticator-app QR code as a data: URI, drawn in-process, so the TOTP seed is never in a request URL or an access log (IT-DS-103). */
+function portalQrDataUri(string $data): string
+{
+    if (!function_exists('imagepng')) {
+        return '';
+    }
+    require_once __DIR__ . '/../plugins/barcode/barcode.php';
+    $generator = new \barcode_generator();
+    $image = $generator->render_image('qr', $data, []);
+    ob_start();
+    imagepng($image);
+    $png = (string) ob_get_clean();
+    imagedestroy($image);
+
+    return 'data:image/png;base64,' . base64_encode($png);
+}

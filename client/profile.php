@@ -154,6 +154,7 @@ $profile_is_local = ($_SESSION['login_method'] ?? '') == 'local';
 
     <?php if ($profile_is_local && !$portal_preview_active) {
         require_once __DIR__ . '/../plugins/totp/totp.php';
+        require_once __DIR__ . '/../includes/portal_guard.php';
         if (!$session_user_has_mfa && empty($_SESSION['portal_mfa_secret'])) {
             $_SESSION['portal_mfa_secret'] = key32gen();
         }
@@ -179,6 +180,8 @@ $profile_is_local = ($_SESSION['login_method'] ?? '') == 'local';
                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                             <label class="form-label" for="portal_current_password">Current password</label>
                             <input type="password" class="form-control" id="portal_current_password" name="current_password" required autocomplete="current-password">
+                            <label class="form-label mt-3" for="portal_disable_code">Code from your authenticator app</label>
+                            <input type="text" class="form-control" id="portal_disable_code" name="mfa_code" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" required autocomplete="one-time-code">
                             <button type="submit" name="disable_portal_mfa" class="btn btn-outline-danger mt-3"><i class="fas fa-unlock me-2"></i>Turn off 2FA</button>
                         </form>
                     <?php } ?>
@@ -186,7 +189,7 @@ $profile_is_local = ($_SESSION['login_method'] ?? '') == 'local';
                     <p><?php if ($session_user_force_mfa) { ?><strong>Required.</strong> Set up two-factor authentication to continue. <?php } ?>Scan the code with an authenticator app (Microsoft Authenticator, Google Authenticator, Authy), then enter the 6 digit code it shows.</p>
                     <form action="post.php" method="post" autocomplete="off">
                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                        <p class="portal-qr"><img src="../plugins/barcode/barcode.php?f=png&amp;s=qr&amp;d=<?= rawurlencode($mfa_uri) ?>" alt="Authenticator QR code"></p>
+                        <p class="portal-qr"><img src="<?= nullable_htmlentities(portalQrDataUri($mfa_uri)) ?>" alt="Authenticator QR code"></p>
                         <p class="small text-muted">Can't scan? Enter this key in your app: <code><?= nullable_htmlentities($mfa_secret) ?></code></p>
                         <input type="text" class="form-control mb-3" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" name="verify_code" placeholder="6 digit code" required aria-label="6 digit code">
                         <button type="submit" name="enable_portal_mfa" class="btn btn-primary"><i class="fas fa-check me-2"></i>Enable 2FA</button>

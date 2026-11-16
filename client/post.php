@@ -667,7 +667,13 @@ if (isset($_POST['edit_profile'])) {
         redirect('profile.php');
     }
 
-    // The current password must be right before it can be replaced (a borrowed, unlocked session should not be enough).
+    // The current password must be right before it can be replaced (a borrowed, unlocked session should not be enough), and the
+    // attempts are throttled so a stolen session cannot guess it (IT-DS-104).
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    if (!portalReauthAllowed((int) $session_user_id)) {
+        flash_alert('Too many attempts. Please wait a few minutes and try again.', 'danger');
+        redirect('profile.php');
+    }
     $pw_check = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id"));
     if (!$pw_check || !password_verify($current_password, (string) $pw_check['user_password'])) {
         flash_alert('Your current password is not correct.', 'danger');
@@ -912,10 +918,22 @@ if (isset($_POST['disable_portal_mfa'])) {
         redirect('profile.php');
     }
 
-    // Turning it off needs the password again, so a walk-up on an open session can't strip it.
-    $pw_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id AND user_type = 2"));
-    if (!$pw_row || !password_verify((string) ($_POST['current_password'] ?? ''), $pw_row['user_password'])) {
-        flash_alert("Password incorrect. Two-factor authentication was not changed.", 'danger');
+    // Turning it off needs the password again AND a current authenticator code, so neither a walk-up on an open session nor a stolen
+    // session plus a guessed password can strip it. Attempts are throttled (IT-DS-104).
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    require_once __DIR__ . '/../includes/security_crypto.php';
+    require_once __DIR__ . '/../plugins/totp/totp.php';
+    if (!portalReauthAllowed((int) $session_user_id)) {
+        flash_alert("Too many attempts. Please wait a few minutes and try again.", 'danger');
+        redirect('profile.php');
+    }
+    $pw_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password, user_token FROM users WHERE user_id = $session_user_id AND user_type = 2"));
+    $mfa_seed = $pw_row ? secUserTotpSecret($pw_row['user_token'] ?? '', (int) $session_user_id) : '';
+    $mfa_code = trim((string) ($_POST['mfa_code'] ?? ''));
+    $code_ok = $mfa_seed !== '' && strlen($mfa_code) === 6 && ctype_digit($mfa_code) && TokenAuth6238::verify($mfa_seed, $mfa_code);
+    if (!$pw_row || !password_verify((string) ($_POST['current_password'] ?? ''), $pw_row['user_password']) || !$code_ok) {
+        logAction("Department Login", "Edit", "Department contact $session_contact_name failed the password/code check to turn 2FA off", $session_client_id, $session_user_id);
+        flash_alert("Password or code incorrect. Two-factor authentication was not changed.", 'danger');
         redirect('profile.php');
     }
 
