@@ -76,3 +76,38 @@ $e = $try(62);
 $ok($e instanceof ApiException && $e->http === 404, 'IT-DS-162: a person outside the trainer\'s departments is refused (404) before any PIN is read');
 $e = $try(61);
 $ok(!($e instanceof ApiException && $e->http === 404 && str_contains($e->getMessage(), 'That person was not found')), 'a person inside the trainer\'s departments passes the scope check');
+
+// ---- IT-DS-162 part 2: SessionBridge::finalize re-checks scope for every present attendee ---------------------------------------------
+use ITFlow\Training\Core\Db;
+use ITFlow\Training\Kiosk\Bridge\SessionBridge;
+foreach (['training_sessions', 'training_session_attendees', 'training_cert_counters'] as $t) { $q("DELETE FROM $t"); }
+$q("INSERT INTO training_cert_counters SET certctr_year=0, certctr_last_seq=0");
+$q("INSERT INTO training_sessions SET tsession_id=1, tsession_course_id=1, tsession_revision_id=1, tsession_status='open', tsession_held_on=CURDATE(), tsession_trainer_contact_id=60, tsession_trainer_name='Trainer T', tsession_channel='kiosk'");
+$att = function (int $id, int $cid) use ($q) { $q("INSERT INTO training_session_attendees SET tattendee_id=$id, tattendee_tsession_id=1, tattendee_contact_id=$cid, tattendee_proof='self_pin', tattendee_attendance='present', tattendee_practical='not_evaluated', tattendee_checked_in_at_utc=UTC_TIMESTAMP()"); };
+$att(1, 62);   // a person from Dept B joined (e.g. before this fix, or by another route)
+$sb = new SessionBridge($k->core, ['actor_type' => 'contact', 'actor_contact_id' => 60]);
+$e = null;
+try { Db::tx($db, fn() => $sb->finalize(1, 60, 1, 1)); } catch (\Throwable $x) { $e = $x; }
+$ok($e instanceof ApiException && $e->http === 422, 'IT-DS-162: finalize with only an out-of-scope attendee is refused (nobody in scope), no completion path reached');
+$e = null;
+try { Db::tx($db, function () use ($sb, $db) {
+    $rows = Db::all($db, 'SELECT * FROM training_session_attendees WHERE tattendee_tsession_id = 1');
+    $sb->finalize(1, 60, 1, 1);
+}); } catch (\Throwable $x) { $e = $x; }
+$ok($e instanceof ApiException && $e->http === 422, 'repeat: still refused');
+$att(2, 61);   // plus one inside the scope
+$out = null;
+Db::tx($db, function () use ($sb, $db, &$out) {
+    $rows = Db::all($db, "SELECT * FROM training_session_attendees WHERE tattendee_tsession_id = 1 AND tattendee_removed_at_utc IS NULL ORDER BY tattendee_id");
+    $out = $sb->splitByTrainerScope($rows, 60);
+});
+$ok($out !== null && count($out[0]) === 1 && (int) $out[0][0]['tattendee_contact_id'] === 61 && $out[1] === [62], 'split: Dept A person kept, Dept B person out of scope');
+$rm = $db->query('SELECT tattendee_removed_reason FROM training_session_attendees WHERE tattendee_id = 1')->fetch_row()[0] ?? null;
+$ok($rm === 'outside_department_scope', 'the out-of-scope row is taken off the roster with a reason (so it gets no completion and no digest entry)');
+$q("DELETE FROM training_trainer_departments"); $q("UPDATE training_trainers SET trainer_all_departments=1 WHERE trainer_contact_id=60");
+$q("UPDATE training_session_attendees SET tattendee_removed_at_utc=NULL, tattendee_removed_reason=NULL");
+Db::tx($db, function () use ($sb, $db, &$out) { $rows = Db::all($db, 'SELECT * FROM training_session_attendees WHERE tattendee_tsession_id = 1'); $out = $sb->splitByTrainerScope($rows, 60); });
+$ok(count($out[0]) === 2 && $out[1] === [], 'a trainer with all departments keeps everyone');
+$q("UPDATE training_trainers SET trainer_active=0 WHERE trainer_contact_id=60");
+Db::tx($db, function () use ($sb, $db, &$out) { $rows = Db::all($db, 'SELECT * FROM training_session_attendees WHERE tattendee_tsession_id = 1 AND tattendee_removed_at_utc IS NULL'); $out = $sb->splitByTrainerScope($rows, 60); });
+$ok($out[0] === [] && count($out[1]) === 2, 'fail-closed: an inactive trainer record keeps nobody');
