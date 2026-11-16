@@ -544,10 +544,16 @@ try {
 // TICKET RESOLUTION/CLOSURE PROCESS
 // Changes tickets status from 'Resolved' >> 'Closed' after a defined interval
 
+// RR4-3: "Resolved" / "Closed" are found by status NAME (the ids are per install), and a ticket whose outtake form is unsigned or whose
+// outtake worksheet is not finalized is never auto-closed: it is logged and left open with a visible internal note.
+require_once dirname(__DIR__) . '/includes/ticket_outtake_gate.php';
+$cron_resolved_ids = ticketResolvedStatusIds($mysqli);
+$cron_closed_status_id = ticketClosedStatusId($mysqli);
+$cron_resolved_in = $cron_resolved_ids ? implode(',', array_map('intval', $cron_resolved_ids)) : '0';
 $sql_resolved_tickets_to_close = mysqli_query(
     $mysqli,
     "SELECT * FROM tickets
-    WHERE ticket_status = 4
+    WHERE ticket_status IN ($cron_resolved_in)
     AND ticket_updated_at < NOW() - INTERVAL $config_ticket_autoclose_hours HOUR"
 );
 
@@ -558,10 +564,22 @@ while ($row = mysqli_fetch_assoc($sql_resolved_tickets_to_close)) {
     $ticket_number = intval($row['ticket_number']);
     $ticket_subject = sanitizeInput($row['ticket_subject']);
     $ticket_status = sanitizeInput($row['ticket_status']);
-    $ticket_assigned_to = sanitizeInput($row['ticket_assigned_to']);
+    $ticket_assigned_to = intval($row['ticket_assigned_to']);
     $client_id = intval($row['ticket_client_id']);
 
-    mysqli_query($mysqli,"UPDATE tickets SET ticket_status = 5, ticket_closed_at = NOW(), ticket_closed_by = $ticket_assigned_to WHERE ticket_id = $ticket_id");
+    $cron_block = ticketOuttakeBlockReason($mysqli, intval($ticket_id));
+    if ($cron_block !== null) {
+        $marker = "Auto-close skipped: $cron_block. The ticket stays open until the outtake is completed.";
+        $marker_sql = mysqli_real_escape_string($mysqli, $marker);
+        $already = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM ticket_replies WHERE ticket_reply_ticket_id = " . intval($ticket_id) . " AND ticket_reply = '$marker_sql' LIMIT 1"));
+        if (!$already) {
+            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$marker_sql', ticket_reply_type = 'Internal', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($ticket_id));
+            logAction("Ticket", "Auto-close skipped", "$ticket_prefix$ticket_number was not auto closed: $cron_block", $client_id, $ticket_id);
+        }
+        continue;
+    }
+
+    mysqli_query($mysqli,"UPDATE tickets SET " . ticketCloseSetSql($mysqli, $ticket_assigned_to, $cron_closed_status_id) . " WHERE ticket_id = $ticket_id");
 
     //Logging
     logAction("Ticket", "Closed", "$ticket_prefix$ticket_number auto closed", $client_id, $ticket_id);
@@ -617,7 +635,7 @@ if ($config_ticket_csat_enable == 1 && (!empty($config_smtp_host) || !empty($con
         $mysqli,
         "SELECT tickets.*, contact_name, contact_email FROM tickets
         LEFT JOIN contacts ON ticket_contact_id = contact_id
-        WHERE ticket_status = 5
+        WHERE ticket_status = $cron_closed_status_id
         AND ticket_csat_rating IS NULL
         AND ticket_csat_reminded_at IS NULL
         AND ticket_archived_at IS NULL

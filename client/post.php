@@ -519,8 +519,9 @@ if (isset($_GET['resolve_ticket'])) {
         // Resolved is an immediate alias for Closed everywhere else in this app -
         // match that here too instead of leaving the ticket stuck at status 4
         // relying on the slow cron-based auto-close.
-        $resolved_status_id = resolveTicketStatusId(4);
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $resolved_status_id, ticket_resolved_at = NOW(), ticket_closed_at = NOW() WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        $resolved_status_id = ticketClosedStatusId($mysqli);   // RR4-2: the install's Closed status by name, not the literal id 4
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $resolved_status_id) . " WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
         slaStampResponseIfMissing($mysqli, $ticket_id);
 
         $resolve_status_info = getTicketStatusInfo($mysqli, $resolved_status_id);
@@ -619,9 +620,11 @@ if (isset($_GET['close_ticket'])) {
         }
 
         // Fully close ticket
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_closed_at = NOW() WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        $close_status_id = ticketClosedStatusId($mysqli);
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $close_status_id) . " WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
 
-        $close_status_info = getTicketStatusInfo($mysqli, 5);
+        $close_status_info = getTicketStatusInfo($mysqli, $close_status_id);
         publishTicketEvent($ticket_id, 'status', ['status_id' => $close_status_info['id'], 'status_name' => $close_status_info['name'], 'status_color' => $close_status_info['color'], 'by' => $session_contact_name]);
 
         // Add reply

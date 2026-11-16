@@ -625,7 +625,7 @@ if (isset($_GET['ticket_id'])) {
                                     $si_id = intval($row_si['ticket_status_id']);
                                     $si_name = nullable_htmlentities($row_si['ticket_status_name']);
                                     $si_color = nullable_htmlentities($row_si['ticket_status_color']);
-                                    $si_closes = ($si_id === 4 || $si_id === 5) ? '1' : '0';
+                                    $si_closes = ticketSelectionClosesTicket($mysqli, $si_id) ? '1' : '0';
                                     $si_active = ($si_id === $ticket_status_id) ? ' active' : '';
                                     echo "<button type=\"button\" class=\"dropdown-item ticket-status-set$si_active\" data-status-id=\"$si_id\" data-status-name=\"$si_name\" data-status-color=\"$si_color\" data-closes=\"$si_closes\">"
                                        . "<span class=\"d-inline-block rounded-circle me-2\" style=\"width:10px;height:10px;background:$si_color;vertical-align:middle;\"></span>$si_name"
@@ -980,9 +980,9 @@ if (isset($_GET['ticket_id'])) {
                                                 <?php
                                                 $status_snippet_reply = '';
                                                 if ($task_count !== $completed_task_count) {
-                                                    $status_snippet_reply = "AND ticket_status_id != 4";
+                                                    $status_snippet_reply = "AND ticket_status_id NOT IN (" . ticketResolvedIdsCsv($mysqli) . ")";
                                                 }
-                                                $sql_ticket_status_reply = mysqli_query($mysqli, "SELECT ticket_status_id, ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_id != 1 AND ticket_status_id != 5 AND ticket_status_active = 1 $status_snippet_reply ORDER BY ticket_status_order");
+                                                $sql_ticket_status_reply = mysqli_query($mysqli, "SELECT ticket_status_id, ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_id != 1 AND ticket_status_id != " . ticketClosedStatusId($mysqli) . " AND ticket_status_active = 1 $status_snippet_reply ORDER BY ticket_status_order");
                                                 while ($row_ts = mysqli_fetch_assoc($sql_ticket_status_reply)) {
                                                     $sid   = intval($row_ts['ticket_status_id']);
                                                     $sname = nullable_htmlentities($row_ts['ticket_status_name']);

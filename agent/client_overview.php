@@ -60,7 +60,7 @@ $sql_open_tickets = mysqli_query($mysqli,
             ticket_updated_at, ticket_status_name, ticket_status_color
      FROM tickets
      LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
-     WHERE ticket_client_id = $client_id AND ticket_archived_at IS NULL AND ticket_closed_at IS NULL AND ticket_status != 4 $co_support_sql
+     WHERE ticket_client_id = $client_id AND ticket_archived_at IS NULL AND ticket_closed_at IS NULL AND ticket_status NOT IN (" . ticketResolvedIdsCsv($mysqli) . ") $co_support_sql
      ORDER BY ticket_updated_at DESC LIMIT 6");
 
 /*

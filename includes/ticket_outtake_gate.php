@@ -110,3 +110,40 @@ function ticketSelectionClosesTicket(mysqli $mysqli, int $statusId): bool
 {
     return ticketStatusClosesTicket($mysqli, $statusId) || ticketStatusClosesTicket($mysqli, ticketCloseTargetStatusId($mysqli, $statusId));
 }
+
+
+/**
+ * RR4-1..3: SET fragment that closes a ticket by NAME for the system-side closers (automation, cron, portal, guest, comet, RMM) and keeps the
+ * stamps consistent with the web handler: the install's Closed status id, resolved_at and closed_at (never overwriting an earlier stamp),
+ * and the closer when one is known. Never writes a literal 4/5.
+ */
+function ticketCloseSetSql(mysqli $mysqli, ?int $closedBy = null, ?int $statusId = null): string
+{
+    $id = $statusId !== null && $statusId > 0 ? $statusId : ticketClosedStatusId($mysqli);
+    $sql = "ticket_status = $id, ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW())";
+    if ($closedBy !== null) {
+        $sql .= ', ticket_closed_by = ' . $closedBy;
+    }
+
+    return $sql;
+}
+
+/** Ids of every status named Resolved (the cron auto-closes tickets sitting in one). Empty when the table cannot be read. */
+function ticketResolvedStatusIds(mysqli $mysqli): array
+{
+    $ids = [];
+    $r = @mysqli_query($mysqli, "SELECT ticket_status_id FROM ticket_statuses WHERE ticket_status_name = 'Resolved'");
+    while ($r && ($row = mysqli_fetch_row($r))) {
+        $ids[] = (int) $row[0];
+    }
+
+    return $ids;
+}
+
+/** The ids of the statuses named Resolved as a comma list for IN (...) / NOT IN (...); '0' (matches nothing) when there is none. */
+function ticketResolvedIdsCsv(mysqli $mysqli): string
+{
+    $ids = ticketResolvedStatusIds($mysqli);
+
+    return $ids ? implode(',', array_map('intval', $ids)) : '0';
+}

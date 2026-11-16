@@ -87,7 +87,9 @@ class SetTicketFieldAction extends AbstractAction
             if ($id === null) {
                 throw new \RuntimeException('the status "' . $config['status'] . '" no longer exists or is inactive');
             }
-            $id = $id === 4 ? 5 : $id; // Resolved is an alias for Closed everywhere in this app
+            // Resolved is an alias for Closed everywhere in this app: by NAME (RR4), the literal ids 4/5 differ per install
+            require_once dirname(__DIR__, 3) . '/includes/ticket_outtake_gate.php';
+            $id = \ticketCloseTargetStatusId($mysqli, $id);
             if ($id !== (int) $t['ticket_status']) {
                 $newStatus = $id;
                 $changes[] = 'status ' . ($t['ticket_status_name'] ?? '?') . ' -> ' . $config['status'];
@@ -147,7 +149,7 @@ class SetTicketFieldAction extends AbstractAction
         }
         if ($newStatus !== null) {
             mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $newStatus WHERE ticket_id = $tid");
-            if ($newStatus === 5) {
+            if (\ticketStatusClosesTicket($mysqli, $newStatus)) {
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = 0 WHERE ticket_id = $tid AND ticket_resolved_at IS NULL");
                 if (function_exists('slaStampResponseIfMissing')) {
                     slaStampResponseIfMissing($mysqli, $tid);

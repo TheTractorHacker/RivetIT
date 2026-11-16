@@ -58,7 +58,7 @@ if (isset($_POST['edit_ticket_status'])) {
     if ($closes_changed) {
         if ($closes_new === 1) {
             mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW()), ticket_closed_by = IF(ticket_closed_by = 0, " . intval($session_user_id) . ", ticket_closed_by) WHERE ticket_status = $ticket_status_id");
-        } elseif ($ticket_status_id !== 4 && $ticket_status_id !== 5) {
+        } elseif (!ticketStatusClosesTicket($mysqli, $ticket_status_id)) {   // a status NAMED Resolved/Closed stays closed
             mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_resolved_at = NULL, ticket_closed_at = NULL, ticket_closed_by = 0 WHERE ticket_status = $ticket_status_id");
         }
     }

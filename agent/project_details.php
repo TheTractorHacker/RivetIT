@@ -263,7 +263,7 @@ if (isset($_GET['project_id'])) {
         $t_created_ticket_id = intval($t['task_created_ticket_id'] ?? 0);
         $t_created_ticket_prefix = nullable_htmlentities($t['created_ticket_prefix'] ?? '');
         $t_created_ticket_number = nullable_htmlentities($t['created_ticket_number'] ?? '');
-        $t_created_ticket_open = intval($t['created_ticket_status'] ?? 0) != 5; // 5 = Closed, matches ticket_list.php's own convention
+        $t_created_ticket_open = !ticketStatusIsClosedName($mysqli, intval($t['created_ticket_status'] ?? 0)); // Closed by name (the id is per install)
         $csrf = $_SESSION['csrf_token'];
         $create_ticket_url = "modals/ticket/ticket_add_v2.php?client_id=$client_id&project_id=$project_id&source_task_id=$t_id&subject=" . urlencode($t['task_name'] ?? '');
         ?>
@@ -783,7 +783,7 @@ if (isset($_GET['project_id'])) {
                                     $ticket_updated_at = nullable_htmlentities($row['ticket_updated_at']);
                                     $ticket_updated_at_time_ago = timeAgo($row['ticket_updated_at']);
                                     if (empty($ticket_updated_at)) {
-                                        if ($ticket_status == 5) {
+                                        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status)) {
                                             $ticket_updated_at_display = "<p>Never</p>";
                                         } else {
                                             $ticket_updated_at_display = "<p class='text-danger'>Never</p>";
@@ -805,7 +805,7 @@ if (isset($_GET['project_id'])) {
 
                                     $ticket_assigned_to = intval($row['ticket_assigned_to']);
                                     if (empty($ticket_assigned_to)) {
-                                        if ($ticket_status == 5) {
+                                        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status)) {
                                             $ticket_assigned_to_display = "<p>Not Assigned</p>";
                                         } else {
                                             $ticket_assigned_to_display = "<p class='text-danger'>Not Assigned</p>";
