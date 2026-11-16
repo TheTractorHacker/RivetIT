@@ -514,7 +514,7 @@ if (!function_exists('secSetting')) {
      */
     function secLoginKeyAllows(?string $provided): bool
     {
-        if (!array_key_exists('config_login_key_required', $GLOBALS)) {
+        if (!isset($GLOBALS['config_login_key_required'])) {   // never loaded, or loaded from a missing settings row (null)
             // The global settings were never loaded in this request: do NOT read that as "not required". Read the setting from the database;
             // if that is impossible, fail closed.
             $db = $GLOBALS['mysqli'] ?? null;
