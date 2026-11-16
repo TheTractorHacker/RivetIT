@@ -224,6 +224,8 @@ cleanup_old_backups() {
     fi
     # The settings-key files that belong to those archives age out with them.
     find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete
+    # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
+    find "${DEST}" -maxdepth 1 -type d -user root -name '.stage.*' -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
 }
 
 do_backup() {
@@ -232,11 +234,24 @@ do_backup() {
 
     mkdir -p "${DEST}"
 
+    # Everything root writes while the backup runs goes into a fresh, root-only staging directory INSIDE ${DEST} (same filesystem, so the
+    # final names are published with an atomic rename). ${DEST} is normally writable by the web user, and the intermediate names are
+    # predictable (timestamp to the second): writing them straight into ${DEST} let that user plant symlinks that root's `: >`, chmod,
+    # mysqldump, table snapshot and shred would then follow (IT-DS-twin-R11, the MSP-DS-19 pattern). mktemp -d creates the directory with
+    # O_EXCL semantics, mode 0700, owned by root: the web user cannot enter it, and it also cannot hold a snapshot written as the web user
+    # (backup_make_snapshot hands the app a temp file of its own for that instead).
+    local stage
+    stage="$(mktemp -d -p "${DEST}" .stage.XXXXXXXXXX)"
+    chmod 700 "${stage}"
+    register_tmpfile "${stage}"
+
     local timestamp
     timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    local sql_file="${DEST}/backup-${DB_NAME}-${timestamp}.sql"
-    local combined="${DEST}/backup-${DB_NAME}-${timestamp}.tar.gz"
-    local encrypted="${combined}.enc"
+    local sql_file="${stage}/backup-${DB_NAME}-${timestamp}.sql"
+    local combined="${stage}/backup-${DB_NAME}-${timestamp}.tar.gz"
+    local staged_enc="${combined}.enc"
+    local encrypted="${DEST}/backup-${DB_NAME}-${timestamp}.tar.gz.enc"
+    local staged_key="${stage}/backup-${DB_NAME}-${timestamp}.settings-key"
     local keyfile="${DEST}/backup-${DB_NAME}-${timestamp}.settings-key"
 
     # Pre-create both intermediates chmod 600 BEFORE anything writes to
@@ -284,7 +299,7 @@ EOF
     # file OFF this server, apart from the archive and from the passphrase.
     # deploy/restore.sh takes it back with --settings-key-file (or finds it
     # next to the archive) and checks it against the manifest fingerprint.
-    local manifest_file="${DEST}/backup-manifest.json"
+    local manifest_file="${stage}/backup-manifest.json"
     : > "${manifest_file}"
     chmod 600 "${manifest_file}"
     register_tmpfile "${manifest_file}"
@@ -301,7 +316,7 @@ EOF
     ' -- "${DB_NAME}" "${INSTALLATION_ID}" "${timestamp}" "${manifest_file}"
 
     # Table snapshot for the restore drill (names + counts only); the backup is complete without it.
-    local snapshot_file="${DEST}/table-snapshot.json"
+    local snapshot_file="${stage}/table-snapshot.json"
     register_tmpfile "${snapshot_file}"
     local -a snapshot_member=()
     if backup_make_snapshot "${snapshot_file}"; then snapshot_member=("$(basename "${snapshot_file}")"); fi
@@ -309,7 +324,7 @@ EOF
     # RivetCore 1.0.0-rc.41 (issue #89 phase 4): the RMM hot tables, ONLY when the data store setting says 'postgres' (docs/rmm/POSTGRES.md
     # section 8). Travels inside this SAME encrypted archive (as rmm-postgres.dump) rather than a second file, so the existing retention,
     # checksum and off-site copy already cover it with no change to them.
-    local pg_file="${DEST}/rmm-postgres-${timestamp}.dump"
+    local pg_file="${stage}/rmm-postgres-${timestamp}.dump"
     register_tmpfile "${pg_file}"
     local -a pg_member=()
     local pg_rc=0
@@ -347,9 +362,9 @@ EOF
     # 10000). deploy/restore.sh tries this count first and falls back to the old
     # default, so archives written by earlier versions still restore.
     if ! openssl enc -aes-256-cbc -pbkdf2 -iter "${BACKUP_PBKDF2_ITER}" -salt \
-        -in "${combined}" -out "${encrypted}" \
+        -in "${combined}" -out "${staged_enc}" \
         -pass file:"${PASSPHRASE_FILE}"; then
-        rm -f "${encrypted}"
+        rm -f "${staged_enc}"
         die "openssl encryption failed. No usable backup was produced this run; the unencrypted intermediates will be shredded on exit, nothing sensitive was left on disk."
     fi
 
@@ -357,10 +372,15 @@ EOF
     # EXIT trap (they were register_tmpfile'd above) — no separate cleanup
     # needed here, and it fires whether this function returns normally or
     # the script dies partway through a later step.
-    chmod 600 "${encrypted}"
-    chown root:root "${encrypted}"
+    chmod 600 "${staged_enc}"
+    chown root:root "${staged_enc}"
+    # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
+    mv -f -T -- "${staged_enc}" "${encrypted}"
 
-    write_settings_key_file "${keyfile}"
+    write_settings_key_file "${staged_key}"
+    if [[ -f "${staged_key}" ]]; then
+        mv -f -T -- "${staged_key}" "${keyfile}"
+    fi
 
     end_ts="$(date +%s)"
     duration=$(( end_ts - start_ts ))
