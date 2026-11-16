@@ -822,11 +822,8 @@ function storePasskeyEncKey($mysqli, int $user_id, string $master_key, bool $htt
     $esc_iv = mysqli_real_escape_string($mysqli, base64_encode($iv));
     mysqli_query($mysqli, "UPDATE users SET user_passkey_enc_ciphertext='$esc_ct', user_passkey_enc_iv='$esc_iv', user_passkey_bootstrap_key=NULL WHERE user_id=$user_id");
     $expires = time() + $lifetime;
-    if ($https_only) {
-        setcookie('user_passkey_enc_key', $enc_key, ['expires' => $expires, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'None']);
-    } else {
-        setcookie('user_passkey_enc_key', $enc_key, $expires, '/');
-    }
+    // IT-DS-176: server-side only; HttpOnly and SameSite=Lax on HTTP and HTTPS installs alike (Secure when HTTPS)
+    setcookie('user_passkey_enc_key', $enc_key, ['expires' => $expires, 'path' => '/', 'secure' => (bool) $https_only, 'httponly' => true, 'samesite' => 'Lax']);
 }
 
 // Attempts to recover the real site master key from the passkey-wrapped copy
@@ -1311,6 +1308,39 @@ function getDomainDnssec($whois)
     return null;
 }
 
+// IT-DS-177: ranges FILTER_FLAG_NO_RES_RANGE does not cover that still reach internal hosts or are not real public space:
+// NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001::/32), benchmarking (198.18.0.0/15, 2001:2::/48),
+// documentation / IETF protocol assignments (192.0.0.0/24, 2001:db8::/32).
+function ipIsTranslationOrNonPublic($ip)
+{
+    static $ranges = ['64:ff9b::/96', '64:ff9b:1::/48', '2002::/16', '2001::/32', '2001:2::/48', '2001:db8::/32', '198.18.0.0/15', '192.0.0.0/24'];
+    $bin = @inet_pton((string) $ip);
+    if ($bin === false) {
+        return true;
+    }
+    foreach ($ranges as $cidr) {
+        [$net, $bits] = explode('/', $cidr);
+        $netBin = inet_pton($net);
+        if (strlen($netBin) !== strlen($bin)) {
+            continue;
+        }
+        $bits = (int) $bits;
+        $full = intdiv($bits, 8);
+        if ($full > 0 && substr($bin, 0, $full) !== substr($netBin, 0, $full)) {
+            continue;
+        }
+        $rem = $bits % 8;
+        if ($rem > 0) {
+            $mask = (0xFF << (8 - $rem)) & 0xFF;
+            if ((ord($bin[$full]) & $mask) !== (ord($netBin[$full]) & $mask)) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 // SSRF guard for getSSL(): resolve the hostname and refuse loopback, link-local (cloud metadata), unspecified, multicast and
 // reserved addresses outright. Private space (RFC1918, CGNAT, IPv6 ULA) is refused too unless it sits inside a network the
 // administrator listed under Administration > Webhooks > Allowed internal networks (the same "internal network access" list the
@@ -1345,6 +1375,9 @@ function sslTargetIp($name, $allowed_networks = null)
         }
         if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE)) {
             return null; // 0.0.0.0/8, 127/8, 240/4, ::1, ::, ...
+        }
+        if (ipIsTranslationOrNonPublic($ip)) {
+            return null; // NAT64 / 6to4 / Teredo / benchmarking / documentation ranges (IT-DS-177)
         }
         if (preg_match('/^169\.254\./', $ip) || preg_match('/^fe[89ab][0-9a-f]:/i', $ip) || preg_match('/^(22[4-9]|23\d)\./', $ip) || preg_match('/^ff/i', $ip)) {
             return null; // link-local (incl. 169.254.169.254) and multicast
