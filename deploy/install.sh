@@ -17,6 +17,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/nginx_login_limit.sh
+source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -88,6 +90,8 @@ DOMAIN=""
 APP_DIR=""
 DB_NAME=""
 PROXY_MODE=0
+REAL_IP_WRITTEN=0
+PROXY_CIDR=""   # IT-DS-29: address range(s) of the reverse proxy(ies) that connect to this box in --proxy-mode (set_real_ip_from)
 SKIP_FIREWALL=0
 SKIP_FAIL2BAN=0
 SKIP_TLS=0
@@ -154,6 +158,11 @@ Deployment options:
                             backend cert instead, and configures the vhost so
                             nginx's own redirects stay relative (no internal
                             hostname/port ever leaks to an end user).
+  --proxy-cidr=<list>       With --proxy-mode: comma-separated address(es) or CIDR range(s) of the reverse
+                            proxy(ies) that connect to this box, e.g. 10.0.0.5 or 10.0.0.0/24. Used
+                            for nginx set_real_ip_from so the login rate limit and fail2ban see the
+                            real client address, not the proxy. Without it (or with --local-proxies=0)
+                            no real_ip rules are written, and X-Forwarded-For is never trusted.
   --skip-tls                 Skip certbot AND proxy-mode's redirect tweaks —
                             serve a self-signed cert directly and leave real
                             TLS for you to configure later (e.g. no public
@@ -296,6 +305,7 @@ parse_args() {
             --company-email=*)   COMPANY_EMAIL="${arg#*=}" ;;
             --website=*)          WEBSITE="${arg#*=}" ;;
             --local-proxies=*)   LOCAL_PROXIES="${arg#*=}" ;;
+            --proxy-cidr=*)      PROXY_CIDR="${arg#*=}" ;;
             --cloudflare=*)      BEHIND_CLOUDFLARE="${arg#*=}" ;;
             --restore-from=*)              RESTORE_FROM="${arg#*=}" ;;
             --restore-passphrase-file=*)   RESTORE_PASSPHRASE_FILE="${arg#*=}" ;;
@@ -417,6 +427,10 @@ normalize_yes_no() {
 }
 
 validate_network_args() {
+    if [[ -n "${PROXY_CIDR}" ]]; then
+        [[ "${PROXY_MODE}" -eq 1 ]] || die "--proxy-cidr only makes sense with --proxy-mode."
+        rivetit_valid_proxy_list "${PROXY_CIDR}" || die "--proxy-cidr must be a comma-separated list of IP addresses or CIDR ranges (IPv4 prefix /8 or longer; never 0.0.0.0/0): got '${PROXY_CIDR}'."
+    fi
     if [[ -n "${LOCAL_PROXIES}" ]]; then
         [[ "${LOCAL_PROXIES}" =~ ^[0-9]+$ && "${LOCAL_PROXIES}" -le 10 ]] || die "--local-proxies must be a whole number from 0 to 10 (got: ${LOCAL_PROXIES})."
     fi
@@ -727,14 +741,13 @@ render_nginx_vhost() {
     # to start if the same zone name is defined in two included files).
     if [[ ! -f "${rate_limit_conf}" ]]; then
         info "Writing shared rate-limit zone: ${rate_limit_conf}"
-        # Deployed text: kept as it was before the RivetIT rename so boxes
-        # built before and after it get the same file (see REBRANDING.md).
-        cat > "${rate_limit_conf}" <<'EOF'
-# Shared across every ITFlow-Internal-IT vhost on this box, written once by
-# deploy/install.sh. Do not duplicate this zone name in another file under
-# conf.d/ — nginx refuses to start if the same zone is defined twice.
-limit_req_zone $binary_remote_addr zone=itflow_login:10m rate=5r/m;
-EOF
+        rivetit_login_limit_conf > "${rate_limit_conf}"
+    elif rivetit_login_limit_is_legacy "${rate_limit_conf}"; then
+        # IT-DS-29: written by an earlier installer: keyed on the connecting address for every method, so behind a proxy it was one
+        # bucket for everybody. Replace it (a hand-edited file is not recognised and is left alone).
+        info "Upgrading the shared rate-limit zone at ${rate_limit_conf} (POST only, per client address)."
+        backup_if_exists "${rate_limit_conf}"
+        rivetit_login_limit_conf > "${rate_limit_conf}"
     else
         info "Shared rate-limit zone already present at ${rate_limit_conf}; leaving as-is."
     fi
@@ -777,8 +790,17 @@ EOF
 
     # PROXY MODE vs DIRECT-TLS MODE — the template documents this exact
     # sed contract in its own header comment; kept in sync with it here.
+    REAL_IP_WRITTEN=0
     if [[ "${PROXY_MODE}" -eq 1 ]]; then
         sed -i '/# BEGIN DIRECT-TLS ONLY/,/# END DIRECT-TLS ONLY/d; /# __PROXY_MODE_BLOCK__/d; /# BEGIN PROXY-MODE ONLY/d; /# END PROXY-MODE ONLY/d' "${vhost_available}"
+        # IT-DS-29: real client address behind the proxy - only with a configured proxy range AND at least one local proxy.
+        if [[ "${LOCAL_PROXIES:-0}" -ge 1 ]] && rivetit_render_real_ip "${vhost_available}" "${PROXY_CIDR}"; then
+            REAL_IP_WRITTEN=1
+            info "Proxy mode: nginx takes the client address from X-Forwarded-For for connections from ${PROXY_CIDR}."
+        else
+            rivetit_render_real_ip "${vhost_available}" "" || true
+            warn "Proxy mode without --proxy-cidr (or with 0 local proxies): no real_ip rules written, so nginx sees the proxy's address for every user. The login limit now counts only POSTs, but is still one bucket for everybody; re-run with --proxy-cidr=<proxy address or range> to fix that."
+        fi
     else
         sed -i '/# BEGIN PROXY-MODE ONLY/,/# END PROXY-MODE ONLY/d; /# __PROXY_MODE_BLOCK__/d; /# BEGIN DIRECT-TLS ONLY/d; /# END DIRECT-TLS ONLY/d' "${vhost_available}"
     fi
@@ -941,13 +963,19 @@ configure_fail2ban() {
     # Same reasoning as the PHP/MariaDB hardening steps: don't restart
     # fail2ban (and drop its current ban-state tracking) for a no-op
     # re-application of an already-identical jail on a multi-instance box.
-    if [[ -f "${dst}" ]] && cmp -s "${src}" "${dst}" && [[ -f "${filter_dst}" ]]; then
+    # IT-DS-29: in proxy mode with real_ip rules the jail also watches the backend port (8443); see rivetit_fail2ban_port.
+    local jail_rendered
+    jail_rendered="$(mktemp)"
+    rivetit_render_jail "${src}" "${jail_rendered}" "$(rivetit_fail2ban_port "${PROXY_MODE}" "${REAL_IP_WRITTEN:-0}")"
+    if [[ -f "${dst}" ]] && cmp -s "${jail_rendered}" "${dst}" && [[ -f "${filter_dst}" ]]; then
         info "fail2ban jail already up to date at ${dst}; not restarting fail2ban."
+        rm -f "${jail_rendered}"
         return 0
     fi
 
     backup_if_exists "${dst}"
-    cp "${src}" "${dst}"
+    cp "${jail_rendered}" "${dst}"
+    rm -f "${jail_rendered}"
     chmod 644 "${dst}"
     chown root:root "${dst}"
 
