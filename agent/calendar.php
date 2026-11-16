@@ -8,7 +8,8 @@ if (isset($_GET['client_id'])) {
     $client_url = "&client_id=$client_id";
 } else {
     require_once "includes/inc_all.php";
-    $client_event_query = '';
+    // IT-DS-87: events of a department the agent cannot open are not drawn (company-wide events, client id 0, stay)
+    $client_event_query = 'WHERE 1 = 1' . clientAccessScopeSql('event_client_id');
     $client_query = 'WHERE 1 = 1';
     $client_url = '';
 }
@@ -395,7 +396,7 @@ while ($row = mysqli_fetch_assoc($sql)) {
 
             if (!isset($_GET['client_id']) && $cal_feed_clients) {
                 //Clients Added
-                $sql = mysqli_query($mysqli, "SELECT * FROM clients");
+                $sql = mysqli_query($mysqli, "SELECT * FROM clients WHERE 1 = 1 $access_permission_query");
                 while ($row = mysqli_fetch_assoc($sql)) {
                     $event_id = intval($row['client_id']);
                     $event_title = json_encode("Department: '" . $row['client_name'] . "' created");
