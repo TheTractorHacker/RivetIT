@@ -52,4 +52,4 @@ header('X-Content-Type-Options: nosniff');
 $GLOBALS['rivet_modal_script_token'] = bin2hex(random_bytes(16));
 header('X-Rivet-Modal-Token: ' . $GLOBALS['rivet_modal_script_token']);
 require_once __DIR__ . '/modal_script_token.php';
-ob_start(static fn (string $out): string => rivet_modal_stamp_scripts($out, $GLOBALS['rivet_modal_script_token']));
+ob_start(static fn (string $out): string => rivet_modal_stamp_scripts($out, $GLOBALS["rivet_modal_script_token"], (string) ($_SERVER["SCRIPT_NAME"] ?? "")));

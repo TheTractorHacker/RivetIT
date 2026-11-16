@@ -618,6 +618,31 @@ function mkdirMissing($dir) {
     if (!is_dir($dir)) {
         mkdir($dir);
     }
+    uploadFolderGuard($dir);
+}
+
+/**
+ * IT-DS-34: every folder the app creates under uploads/ gets an empty index.php, so a web server that has directory listing on
+ * (Apache's stock "Options Indexes" on /var/www) shows a blank page instead of every file name in it. The folders nginx never serves
+ * directly (uploads/kb, uploads/training, uploads/task_attachments) also get a "Require all denied" .htaccess: they are gitignored,
+ * created at runtime, and their files are only ever delivered by a PHP script after an access check.
+ * Best effort and silent: a read-only folder just stays as it was. Folders outside uploads/ are never touched. Returns true when
+ * the folder is under uploads/ and is now guarded.
+ */
+function uploadFolderGuard($dir): bool {
+    $d = str_replace('\\', '/', (string) $dir);
+    if (!is_dir($dir) || !preg_match('#(^|/)uploads(/|$)#', $d)) {
+        return false;
+    }
+    $dir = rtrim((string) $dir, '/\\');
+    $ok = true;
+    if (!is_file($dir . '/index.php')) {
+        $ok = @file_put_contents($dir . '/index.php', '') !== false;
+    }
+    if (preg_match('#(^|/)uploads/(kb|training|task_attachments)(/|$)#', $d) && !is_file($dir . '/.htaccess')) {
+        $ok = (@file_put_contents($dir . '/.htaccess', "# IT-DS-34: never served directly; files are delivered by a PHP script after an access check.\nRequire all denied\n") !== false) && $ok;
+    }
+    return $ok;
 }
 
 // Called during initial setup
@@ -3173,6 +3198,56 @@ function resolveBulkMailSender($requested_email = ''): array {
     }
 
     return ['email' => $identities[0][0], 'name' => $identities[0][1]];
+}
+
+/**
+ * IT-DS-84: a credential share email carries the AES key in the link fragment (#ek=...). The mail has to be sent with the real
+ * link, but the key must not stay in email_queue.email_content afterwards (90 days of retention, shown in the admin mail queue).
+ * Replaces the key value with a fixed placeholder; everything else in the body is untouched. Idempotent.
+ */
+function mailQueueScrubShareKey(string $content): string
+{
+    return preg_replace('/#ek=(?!REDACTED\b)[A-Za-z0-9_\-+\/=%.]+/', '#ek=REDACTED', $content) ?? $content;
+}
+
+/** Scrub the key from one queued message after it was sent successfully. Returns true when a row was changed. */
+function mailQueueScrubSentShareKey(mysqli $db, int $email_id, string $content): bool
+{
+    if (!str_contains($content, '#ek=')) {
+        return false;
+    }
+    $clean = mailQueueScrubShareKey($content);
+    if ($clean === $content) {
+        return false;
+    }
+    $stmt = mysqli_prepare($db, "UPDATE email_queue SET email_content = ? WHERE email_id = ?");
+    if (!$stmt) {
+        return false;
+    }
+    mysqli_stmt_bind_param($stmt, 'si', $clean, $email_id);
+    mysqli_stmt_execute($stmt);
+    mysqli_stmt_close($stmt);
+    return true;
+}
+
+/**
+ * One-time (and harmless to repeat) clean-up run from cron/cron.php: scrubs the key from every message that is no longer waiting to be
+ * sent (status 3), or that failed for good (status 2 with no retries left). Queued (0), in-flight (1) and retrying (2) rows keep the real link because they still have to go out.
+ * Returns the number of rows changed.
+ */
+function mailQueueScrubStoredShareKeys(mysqli $db): int
+{
+    $changed = 0;
+    $res = mysqli_query($db, "SELECT email_id, email_content FROM email_queue WHERE (email_status = 3 OR (email_status = 2 AND email_attempts >= " . \ITFlow\Mail\MailQueuePolicy::MAX_ATTEMPTS . ")) AND email_content LIKE '%#ek=%' AND email_content NOT LIKE '%#ek=REDACTED%' LIMIT 5000");
+    if (!$res) {
+        return 0;
+    }
+    while ($r = mysqli_fetch_assoc($res)) {
+        if (mailQueueScrubSentShareKey($db, (int) $r['email_id'], (string) $r['email_content'])) {
+            $changed++;
+        }
+    }
+    return $changed;
 }
 
 function addToMailQueue($data) {

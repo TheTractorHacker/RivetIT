@@ -768,9 +768,16 @@ main() {
         fi
         if ! grep -rEqs --include='*.conf' '^[[:space:]]*limit_req_zone[[:space:]].*zone=itflow_login:' "${NGINX_DIR}" 2>/dev/null; then
             zone_dest="${NGINX_DIR%/}/conf.d/itflow-rate-limit.conf"
-            printf '%s\n' '# Shared across every RivetIT vhost on this box, written by deploy/apply-web-routes.sh (same file deploy/install.sh writes).' \
+            # IT-DS-29: POST only, per client address (an empty key is never limited). Same text as deploy/lib/nginx_login_limit.sh
+            # (rivetit_login_limit_conf); tests/deploy_login_limit_ds29.sh keeps the two identical.
+            printf '%s\n' '# Shared across every RivetIT vhost on this box, written once by deploy/install.sh / deploy/harden.sh / deploy/apply-web-routes.sh.' \
                 '# Do not duplicate this zone name in another file under conf.d/ - nginx refuses to start if it is defined twice.' \
-                'limit_req_zone $binary_remote_addr zone=itflow_login:10m rate=5r/m;' > "${STAGE}/zone.new"
+                '# Only POST requests (password and MFA submissions) are counted, per client address; an empty key is never limited.' \
+                'map $request_method $itflow_login_key {' \
+                '    default "";' \
+                '    POST    $binary_remote_addr;' \
+                '}' \
+                'limit_req_zone $itflow_login_key zone=itflow_login:10m rate=5r/m;' > "${STAGE}/zone.new"
             CH_DEST+=("${zone_dest}"); CH_NEW+=("${STAGE}/zone.new")
         fi
     else

@@ -129,6 +129,10 @@ mysqli_query($mysqli, "DELETE FROM notifications WHERE notification_dismissed_at
 // Clean-up mail queue
 mysqli_query($mysqli, "DELETE FROM email_queue WHERE email_queued_at < CURDATE() - INTERVAL 90 DAY");
 
+// IT-DS-84: strip the share-link decryption key (#ek=...) from mail that was already sent (or failed for good). Idempotent: rows
+// that are already scrubbed no longer match, so after the first run this is a no-op.
+mailQueueScrubStoredShareKeys($mysqli);
+
 // Mail intake housekeeping: failure counters for messages that were never seen again, and old alert-dedupe rows.
 // Quarantined entries stay until an admin dismisses them.
 mysqli_query($mysqli, "DELETE FROM mail_intake_state WHERE intake_state = 'pending' AND COALESCE(intake_last_attempt_at, intake_first_seen_at) < NOW() - INTERVAL 30 DAY");

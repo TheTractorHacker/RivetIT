@@ -147,6 +147,13 @@ Full reference: `sudo deploy/install.sh --help`. The ones worth knowing up front
   editable later under Admin > Security > Network path, which also shows a self-check of the address
   the app sees. After the app is set up the installer also runs `scripts/update_cli.php --update_db`
   until the schema is current (db.sql is an older snapshot).
+- `--proxy-cidr=<list>` (with `--proxy-mode`; `harden.sh --proxy-cidr <list>`) — address(es) or CIDR range(s) of the
+  reverse proxy(ies) that connect to this box, e.g. `10.0.0.5` or `10.0.0.0/24`. Written into the vhost as nginx
+  `set_real_ip_from` + `real_ip_header X-Forwarded-For` + `real_ip_recursive on`, so the login rate limit (5 POSTs a
+  minute per client, GETs are never counted) and fail2ban see the real client instead of the proxy. Without it, or
+  with `--local-proxies=0`, no real_ip rules are written (X-Forwarded-For is never trusted from an unknown source) and
+  the limit is one bucket for everybody. `0.0.0.0/0` and IPv4 prefixes shorter than /8 are refused. An existing
+  `itflow-rate-limit.conf` written by an earlier installer is upgraded in place; a hand-edited one is left alone.
 - `--skip-dependencies` — don't install nginx, PHP, MariaDB, Redis or cron, and don't ask about it
   either. Use this when they're already provisioned the way you want (a different PHP build, a managed
   database, etc.) and you only want install.sh's other steps (app code, vhost, TLS, hardening, cron,
