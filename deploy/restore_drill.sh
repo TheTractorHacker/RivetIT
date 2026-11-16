@@ -119,7 +119,8 @@ success "Decrypted and unpacked."
 KEY_ARGS=()
 # The web user runs the drill, so it gets its own copy of the unpacked archive and of the key file (root-only originals stay root-only);
 # the private work directory is only traversable by it. Everything is shredded by the EXIT trap as before.
-APP_OWNER="$(stat -c '%U' "${APP_DIR}/config.php")"
+# (IT-DS-twin-RR1) from a root-controlled record, never from config.php: as root, no web user means die, not "run the app as root".
+APP_OWNER=""; if _rivetit_is_root; then APP_OWNER="$(rivetit_web_user "${APP_DIR}")" || exit 1; fi
 if [[ -n "${KEY_FILE}" ]]; then
     rivetit_check_key_file "${KEY_FILE}" "--settings-key-file"
     # --no-dereference: even if the file were swapped for a symlink after the check, the copy is the link itself, not its target.
@@ -128,7 +129,7 @@ if [[ -n "${KEY_FILE}" ]]; then
     chmod 600 "${WORK}/key/settings-key"
     KEY_ARGS=(--settings-key-file="${WORK}/key/settings-key")
 fi
-if [[ "${EUID}" -eq 0 && "${APP_OWNER}" != "root" ]]; then
+if [[ "${EUID}" -eq 0 && -n "${APP_OWNER}" ]]; then
     chown -R -h "${APP_OWNER}" "${UNPACKED}" "${WORK}/key" 2>/dev/null || chown -R -h "${APP_OWNER}" "${UNPACKED}"
     chmod 711 "${WORK}"
 fi

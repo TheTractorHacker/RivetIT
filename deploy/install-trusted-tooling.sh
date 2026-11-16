@@ -16,8 +16,9 @@ set -euo pipefail
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
 SRC_ARG=""
+WEB_USER_ARG=""
 UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
-for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; -h|--help) sed -n 2,16p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
+for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; -h|--help) sed -n 2,16p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 [[ ! -L "${SRC}" ]] || { echo "refusing: source is a symlink" >&2; exit 1; }
@@ -32,6 +33,17 @@ install -d -m 0755 "${DEST}/deploy.new"
 if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/deploy.new" "${DEST}"; fi
 rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "${DEST}/deploy.old"
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
+# The web user (IT-DS-twin-RR1): record the account application code runs as in the root-owned directory, so root-run tooling takes it from
+# here and never from the owner of a file in the web-writable tree. --web-user=NAME, else the owner of the application directory.
+WEB_USER="${WEB_USER_ARG:-$(stat -c '%U' -- "$(dirname "${SRC}")" 2>/dev/null || true)}"
+if [[ "${WEB_USER}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${WEB_USER}" != "root" ]] && id -u -- "${WEB_USER}" >/dev/null 2>&1; then
+    printf '%s\n' "${WEB_USER}" > "${DEST}/web-user.new" && chmod 0644 "${DEST}/web-user.new"
+    if [[ "${EUID}" -eq 0 ]]; then chown root:root "${DEST}/web-user.new"; fi
+    mv -f "${DEST}/web-user.new" "${DEST}/web-user"
+    echo "Recorded web user '${WEB_USER}' in ${DEST}/web-user."
+else
+    echo "WARNING: could not determine a non-root web user (got '${WEB_USER}'); root tooling will refuse to run application code. Re-run with --web-user=NAME." >&2
+fi
 # The vendor RMM PostgreSQL scripts (only when rivet-core ships them): a root-owned copy outside the app tree.
 RMM_SRC="$(dirname "${SRC}")/vendor/rivet/rivet-core/scripts"
 if [[ -f "${RMM_SRC}/rmm-postgres-backup.sh" && -f "${RMM_SRC}/rmm-postgres-restore.sh" ]]; then

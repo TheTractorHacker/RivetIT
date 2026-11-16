@@ -188,17 +188,50 @@ require_trusted_tooling() {
     return 0
 }
 
-# as_app_user APP_DIR CMD...: run CMD as the owner of APP_DIR/config.php when this shell is root, so application PHP (config.php,
-# vendor/, includes/) never executes with root rights. A config.php owned by root is trusted and run directly.
+# _rivetit_is_root: true when this shell is root. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1 and a non-root user:
+# RIVETIT_TEST_AS_ROOT=1 makes the root-only branches run, with runuser stubbed by the test.)
+_rivetit_is_root() {
+    [[ "${EUID}" -eq 0 ]] && return 0
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ]]
+}
+
+# rivetit_web_user APP_DIR (IT-DS-twin-RR1): the account application code must run as when this shell is root, taken ONLY from sources
+# the web user cannot write: (1) <tooling root>/web-user, written by install-trusted-tooling.sh into the root-owned tooling directory;
+# (2) /etc/rivetit/web-user; (3) for installs made before the record existed, the owner of APP_DIR itself provided APP_DIR's parent is
+# root-owned and not group/other-writable (the web user cannot swap the directory). It is never derived from config.php, which the web user
+# can rename away or replace with a root-owned file moved in from backups/. Prints the name; dies when none gives a non-root, existing account.
+# (Test hook with RIVETIT_TRUST_TEST_NONROOT=1: RIVETIT_WEB_USER_FILE names the record.)
+rivetit_web_user() {
+    local app="$1" f u="" lib root
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
+    local -a cands=("${root}/web-user" "/etc/rivetit/web-user")
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_WEB_USER_FILE:-}" ]] && cands=("${RIVETIT_WEB_USER_FILE}")
+    for f in "${cands[@]}"; do
+        [[ -f "${f}" && ! -L "${f}" ]] || continue
+        rivetit_path_trusted "${f}" >/dev/null || continue
+        u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        [[ -n "${u}" ]] && break
+    done
+    if [[ -z "${u}" && -d "${app}" && ! -L "${app}" ]]; then
+        if rivetit_path_trusted "$(dirname -- "$(readlink -f -- "${app}")")" >/dev/null 2>&1; then u="$(stat -c '%U' -- "${app}")"; fi
+    fi
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "Cannot determine the web user from a root-controlled source (looked at ${root}/web-user, /etc/rivetit/web-user, the owner of ${app}). Re-run deploy/install-trusted-tooling.sh, or write the account name to /etc/rivetit/web-user (root-owned). Refusing to run application code as root."
+    [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
+    id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
+    [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
+    printf '%s' "${u}"
+}
+
+# as_app_user APP_DIR CMD...: run CMD as the web user when this shell is root, so application PHP (config.php, vendor/, includes/) never
+# executes with root rights. The account comes from rivetit_web_user (a root-controlled source), never from the owner of config.php, and a
+# root caller NEVER runs the command without dropping privileges: no web user means die. A non-root caller runs CMD as itself.
 as_app_user() {
     local app="$1" owner; shift
-    if [[ "${EUID}" -eq 0 && -f "${app}/config.php" ]]; then
-        owner="$(stat -c '%U' "${app}/config.php")"
-        if [[ "${owner}" != "root" ]]; then
-            command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
-            runuser -u "${owner}" -- "$@"
-            return
-        fi
+    if _rivetit_is_root; then
+        owner="$(rivetit_web_user "${app}")" || exit 1
+        command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
+        runuser -u "${owner}" -- "$@"
+        return
     fi
     "$@"
 }
@@ -568,7 +601,8 @@ rivetit_check_key_file() {
     read -r uid nlink size < <(stat -c '%u %h %s' -- "${p}")
     [[ "${nlink}" == 1 ]] || die "${label} '${p}' has ${nlink} hard links; refusing it (a hard link can alias a root-only file)."
     (( size <= 65536 )) || die "${label} '${p}' is larger than 64 KiB; not a key file."
-    if [[ -n "${APP_DIR:-}" && -f "${APP_DIR}/config.php" ]]; then owner_uid="$(stat -c '%u' -- "${APP_DIR}/config.php")"; fi
+    if [[ -n "${APP_DIR:-}" ]] && _rivetit_is_root; then owner_uid="$(id -u -- "$(rivetit_web_user "${APP_DIR}")" 2>/dev/null || true)"
+    elif [[ -n "${APP_DIR:-}" && -f "${APP_DIR}/config.php" ]]; then owner_uid="$(stat -c '%u' -- "${APP_DIR}/config.php")"; fi
     for u in 0 "${owner_uid}" "${SUDO_UID:-}" "${EUID}"; do
         [[ -n "${u}" && "${uid}" == "${u}" ]] && { ok=1; break; }
     done
