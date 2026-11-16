@@ -112,4 +112,45 @@ if (!function_exists('userMayAccessClient')) {
 
         return !mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM user_client_permissions WHERE user_id = $userId LIMIT 1"));
     }
+
+    /**
+     * IT-DS-98: ids posted next to a record must belong to that record's department. $refs maps a label to
+     * [table, id column, client column, ids, global (client 0) allowed]. Returns the label of the first reference that is not in
+     * $clientId (or global where allowed), else null. Empty id lists and 0 are ignored. Table and column names are trusted literals.
+     *
+     * @param array<string, array{0:string,1:string,2:string,3:array<int|string>,4:bool}> $refs
+     */
+    function referencesOutsideClient(\mysqli $mysqli, int $clientId, array $refs): ?string
+    {
+        foreach ($refs as $label => [$table, $idCol, $clientCol, $ids, $allowGlobal]) {
+            $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+            if (!$ids) {
+                continue;
+            }
+            $in = implode(',', $ids);
+            $allowed = $allowGlobal ? "($clientCol = $clientId OR $clientCol = 0)" : "$clientCol = $clientId";
+            $ok = (int) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM $table WHERE $idCol IN ($in) AND $allowed"))[0] ?? 0);
+            if ($ok !== count($ids)) {
+                return (string) $label;
+            }
+        }
+
+        return null;
+    }
+
+    /** The references a service form can link, in the shape referencesOutsideClient() takes. */
+    function serviceLinkRefs(array $post): array
+    {
+        $ids = static fn (string $k): array => array_map('intval', (array) ($post[$k] ?? []));
+
+        return [
+            'contact'     => ['contacts', 'contact_id', 'contact_client_id', $ids('contacts'), false],
+            'vendor'      => ['vendors', 'vendor_id', 'vendor_client_id', $ids('vendors'), true],
+            'document'    => ['documents', 'document_id', 'document_client_id', $ids('documents'), false],
+            'asset'       => ['assets', 'asset_id', 'asset_client_id', $ids('assets'), false],
+            'credential'  => ['credentials', 'credential_id', 'credential_client_id', $ids('credentials'), false],
+            'domain'      => ['domains', 'domain_id', 'domain_client_id', $ids('domains'), false],
+            'certificate' => ['certificates', 'certificate_id', 'certificate_client_id', $ids('certificates'), false],
+        ];
+    }
 }

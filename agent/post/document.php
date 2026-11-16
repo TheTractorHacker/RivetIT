@@ -345,11 +345,16 @@ if (isset($_POST['bulk_move_document'])) {
 
         foreach($_POST['document_ids'] as $document_id) {
             $document_id = intval($document_id);
+            // IT-DS-98: only documents of the folder's own department can be moved into it
+            if (referencesOutsideClient($mysqli, $client_id, ['document' => ['documents', 'document_id', 'document_client_id', [$document_id], false]]) !== null) {
+                $count--;
+                continue;
+            }
             // Get document name for logging
             $document_name = sanitizeInput(getFieldById('documents', $document_id, 'document_name'));
 
             // Document move query
-            mysqli_query($mysqli,"UPDATE documents SET document_folder_id = $folder_id, document_updated_at = document_updated_at WHERE document_id = $document_id");
+            mysqli_query($mysqli,"UPDATE documents SET document_folder_id = $folder_id, document_updated_at = document_updated_at WHERE document_id = $document_id AND document_client_id = $client_id");
 
             logAction("Document", "Move", "$session_name moved document $document_name to folder $folder_name", $client_id, $document_id);
         }
@@ -379,6 +384,12 @@ if (isset($_POST['link_file_to_document'])) {
     $client_id = intval($row['document_client_id']);
 
     enforceClientAccess();
+
+    // IT-DS-98: the linked file must be in the document's department
+    if (referencesOutsideClient($mysqli, $client_id, ['file' => ['files', 'file_id', 'file_client_id', [$file_id], false]]) !== null) {
+        flash_alert("That file does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get File Name for logging
     $file_name = sanitizeInput(getFieldById('files', $file_id, 'file_name'));
@@ -441,6 +452,12 @@ if (isset($_POST['link_vendor_to_document'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: the linked vendor must be in the document's department
+    if (referencesOutsideClient($mysqli, $client_id, ['vendor' => ['vendors', 'vendor_id', 'vendor_client_id', [$vendor_id], true]]) !== null) {
+        flash_alert("That vendor does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Vendor Name for logging
     $vendor_name = sanitizeInput(getFieldById('vendors', $vendor_id, 'vendor_name'));
 
@@ -502,6 +519,12 @@ if (isset($_POST['link_contact_to_document'])) {
     $client_id = intval($row['document_client_id']);
 
     enforceClientAccess();
+
+    // IT-DS-98: the linked contact must be in the document's department
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));

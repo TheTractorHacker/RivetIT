@@ -19,6 +19,15 @@ if (isset($_POST['add_credential'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: the linked asset and contact must be in the credential's department
+    if ($client_id && ($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'asset'   => ['assets', 'asset_id', 'asset_client_id', [$asset_id], false],
+        'contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli,"INSERT INTO credentials SET credential_type = '$type', credential_name = '$name', credential_description = '$description', credential_uri = '$uri', credential_uri_2 = '$uri_2', credential_username = '$username', credential_password = '$password', credential_otp_secret = '$otp_secret', credential_note = '$note', credential_favorite = $favorite, credential_folder_id = $folder_id, credential_contact_id = $contact_id, credential_asset_id = $asset_id, credential_client_id = $client_id, credential_rotation_due_at = $rotation_due_at");
 
     $credential_id = mysqli_insert_id($mysqli);
@@ -53,6 +62,15 @@ if (isset($_POST['edit_credential'])) {
     $client_id = intval(getFieldById('credentials', $credential_id, 'credential_client_id'));
 
     enforceClientAccess();
+
+    // IT-DS-98: the linked asset and contact must be in the credential's department
+    if ($client_id && ($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'asset'   => ['assets', 'asset_id', 'asset_client_id', [$asset_id], false],
+        'contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
 
     // Snapshot old values before update (for history tracking)
     $old_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT credential_type, credential_name, credential_description, credential_uri, credential_username, credential_password, credential_note FROM credentials WHERE credential_id = $credential_id"));

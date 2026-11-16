@@ -23,6 +23,12 @@ if (isset($_POST['add_service'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: every linked record must belong to this service's department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, serviceLinkRefs($_POST))) !== null) {
+        flash_alert("A linked $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     // Create Service
     mysqli_query($mysqli, "INSERT INTO services SET service_name = '$service_name', service_description = '$service_description', service_category = '$service_category', service_importance = '$service_importance', service_backup = '$service_backup', service_notes = '$service_notes', service_client_id = $client_id");
 
@@ -106,6 +112,12 @@ if (isset($_POST['edit_service'])) {
     $client_id = intval(getFieldById('services', $service_id, 'service_client_id'));
 
     enforceClientAccess();
+
+    // IT-DS-98: every linked record must belong to this service's department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, serviceLinkRefs($_POST))) !== null) {
+        flash_alert("A linked $foreign does not belong to this department", 'error');
+        redirect();
+    }
 
     // Update main service details
     mysqli_query($mysqli, "UPDATE services SET service_name = '$service_name', service_description = '$service_description', service_category = '$service_category', service_importance = '$service_importance', service_backup = '$service_backup', service_notes = '$service_notes' WHERE service_id = $service_id");

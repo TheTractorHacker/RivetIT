@@ -24,6 +24,17 @@ if (isset($_POST['add_asset'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: contact, location, vendor (global allowed) and network ids come straight from the form: they must be in this department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
+        'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
+        'vendor'   => ['vendors', 'vendor_id', 'vendor_client_id', [$vendor], true],
+        'network'  => ['networks', 'network_id', 'network_client_id', [$network], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     $alert_extended = "";
 
     mysqli_query($mysqli,"INSERT INTO assets SET asset_name = '$name', asset_tag = '$asset_tag', asset_description = '$description', asset_type = '$type', asset_make = '$make', asset_model = '$model', asset_serial = '$serial', asset_pin = '$pin', asset_os = '$os', asset_uri = '$uri', asset_uri_2 = '$uri_2', asset_uri_client = '$uri_client', asset_anydesk_id = '$anydesk_id', asset_location_id = $location, asset_vendor_id = $vendor, asset_contact_id = $contact, asset_status = '$status', asset_purchase_reference = '$purchase_reference', asset_purchase_date = $purchase_date, asset_warranty_expire = $warranty_expire, asset_install_date = $install_date, asset_physical_location = '$physical_location', asset_notes = '$notes', asset_favorite = $favorite, asset_client_id = $client_id");
@@ -133,6 +144,17 @@ if (isset($_POST['edit_asset'])) {
             enforceClientAccess($resolved_client_id);
             $client_id = $resolved_client_id;
         }
+    }
+
+    // IT-DS-98: contact, location, vendor (global allowed) and network ids come straight from the form: they must be in this department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
+        'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
+        'vendor'   => ['vendors', 'vendor_id', 'vendor_client_id', [$vendor], true],
+        'network'  => ['networks', 'network_id', 'network_client_id', [$network], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
     }
 
     $old_primary_vendor = intval(getFieldById('assets', $asset_id, 'asset_vendor_id'));
