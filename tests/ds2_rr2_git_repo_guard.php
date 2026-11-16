@@ -73,13 +73,26 @@ chmod("$r/.git/config", 0664);
 $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'group-writable .git/config refused');
 chmod("$r/.git/config", 0644); chmod("$r/.git", 0775);
 $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'group-writable .git refused');
+// no waiver exists any more: the old environment override is ignored, and the refusal names the exact fix
 putenv('RIVETIT_GIT_ALLOW_SHARED_REPO=1');
-$ok(releaseGitRepoGuard($r) === null, 'RIVETIT_GIT_ALLOW_SHARED_REPO=1 waives the permission test only');
-$set($r, 'core.sshCommand', 'x'); $ok(releaseGitRepoGuard($r) !== null, '...but never the key audit');
+$g = releaseGitRepoGuard($r);
+$ok($g !== null && str_contains($g, 'chmod -R go-w') && str_contains($g, '--fix-git-perms'), 'RIVETIT_GIT_ALLOW_SHARED_REPO no longer waives anything; the message prints the fix: ' . (string) $g);
 putenv('RIVETIT_GIT_ALLOW_SHARED_REPO');
+$ok(!str_contains((string) file_get_contents("$root/includes/release_channel.php") . (string) file_get_contents("$root/deploy/update.sh"), 'ALLOW_SHARED_REPO=1 waives') && strpos((string) file_get_contents("$root/deploy/update.sh"), 'RIVETIT_GIT_ALLOW_SHARED_REPO') === false, 'no waiver variable is left in update.sh');
 $r = $mk('lnk'); rename("$r/.git/config", "$r/.git/config.real"); symlink("$r/.git/config.real", "$r/.git/config");
 $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'symlink'), 'symlinked .git/config refused');
 
+// install-trusted-tooling.sh --fix-git-perms: prints always, changes only with the flag (real script, temp app tree)
+$app = "$t/appfix"; mkdir("$app"); mkdir("$app/scripts"); file_put_contents("$app/scripts/update_cli.php", '<?php');
+mkdir("$app/deploy"); $sh("cp -r $root/deploy/. $app/deploy/");
+$sh("git init -q $app && chmod -R g+w $app/.git");
+$run = fn (string $fl) => $sh("cd $app/deploy && RIVETIT_TRUST_TEST_NONROOT=1 bash ./install-trusted-tooling.sh --dest=$t/dest $fl");
+$o = $run('');
+$ok(str_contains($o, 'Would run: chown -R -h') && str_contains($o, 'Not changed') && (fileperms("$app/.git/config") & 0020) !== 0, 'without the flag it prints the change and changes nothing');
+$o = $run('--fix-git-perms');
+$ok(str_contains($o, 'Not changed') || (fileperms("$app/.git/config") & 0020) === 0, 'non-root with the flag: only applied when root (test hook cannot be root)');
+$sh("chmod -R go-w $app/.git"); $o = $run('');
+$ok(str_contains($o, 'not group/other-writable'), 'a protected .git is reported as fine');
 // 6. the update path refuses before any git fetch/pull and before composer
 $r = $mk('apply'); $set($r, 'remote.origin.uploadpack', "sh -c 'touch $mark' --");
 @unlink($mark); $composer = false;

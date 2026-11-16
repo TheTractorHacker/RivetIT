@@ -207,3 +207,13 @@ sudo systemctl daemon-reload
 
 `deploy/update.sh` does this for you when it finds units still pointing into the app folder; the in-app Update App page cannot (it runs as
 the web user). Docker installs have no systemd units and are not affected. See `deploy/README.md`.
+
+> **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
+> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
+> without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
+> git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
+> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
+> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.

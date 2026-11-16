@@ -74,14 +74,13 @@ const RELEASE_GIT_FORBIDDEN_KEYS = '/^(include\.path|includeif\..+|core\.(sshcom
  * Refuse-to-run check before git is started as the checkout's owner (IT-DS-twin-RR2): null when safe, otherwise the reason.
  * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by group or others (a shared
  * writable .git lets another account plant config), and the local config must not carry any command-running key. The git calls themselves
- * additionally pin the usual suspects (releaseGitCmd()). RIVETIT_GIT_ALLOW_SHARED_REPO=1 in the process environment (root-controlled) waives
- * the permission test only, for developer checkouts; the key audit always applies.
+ * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: the fix for a refused repository is the host step
+ * `chmod -R go-w .git` (deploy/README.md).
  */
 function releaseGitRepoGuard(string $dir): ?string
 {
     $git = rtrim($dir, '/') . '/.git';
     $uid = function_exists('posix_geteuid') ? posix_geteuid() : null;
-    $shared = getenv('RIVETIT_GIT_ALLOW_SHARED_REPO') === '1';
     foreach ([[$git, true], [$git . '/config', false]] as [$path, $isDir]) {
         $st = @lstat($path);
         if ($st === false) {
@@ -91,10 +90,10 @@ function releaseGitRepoGuard(string $dir): ?string
             return "$path is a symlink or not a " . ($isDir ? 'directory' : 'regular file');
         }
         if ($uid !== null && $st['uid'] !== $uid) {
-            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid)";
+            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). Fix on the host: sudo chown -R <the update user> " . escapeshellarg($git);
         }
-        if (!$shared && ($st['mode'] & 0022) !== 0) {
-            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code', $path, $st['mode'] & 07777);
+        if (($st['mode'] & 0022) !== 0) {
+            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. Fix on the host: sudo chmod -R go-w %s && sudo chown -R <the update user> %s (or run deploy/install-trusted-tooling.sh --fix-git-perms)', $path, $st['mode'] & 07777, escapeshellarg($git), escapeshellarg($git));
         }
     }
     $out = [];

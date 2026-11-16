@@ -218,8 +218,8 @@ GIT_SAFE_ENV=(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTE
               GIT_CONFIG_KEY_4=credential.helper GIT_CONFIG_VALUE_4=)
 GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$'
 
-# git_repo_guard APP_DIR OWNER: die unless the checkout's .git is the owner's and protected (IT-DS-twin-RR2). RIVETIT_GIT_ALLOW_SHARED_REPO=1
-# waives only the group/other-writable test (developer checkouts); the key audit always applies. Reads the config as a plain file: no git runs.
+# git_repo_guard APP_DIR OWNER: die unless the checkout's .git is the owner's and protected (IT-DS-twin-RR2). There is no waiver.
+# Reads the config as a plain file: no git runs.
 git_repo_guard() {
     local app="$1" owner="$2" p t u m key line
     for p in "${app}/.git" "${app}/.git/config"; do
@@ -229,9 +229,9 @@ git_repo_guard() {
         if [[ "${p}" == */config ]]; then [[ "${t}" == "regular file" ]] || die "Refusing to update: ${p} is not a regular file."
         else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
         read -r u m < <(stat -c '%U %a' -- "${p}")
-        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'."
-        if [[ "${RIVETIT_GIT_ALLOW_SHARED_REPO:-}" != "1" ]] && (( (8#${m} & 8#022) != 0 )); then
-            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. chmod go-w it (or set RIVETIT_GIT_ALLOW_SHARED_REPO=1 on a developer checkout)."
+        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. Fix: sudo chown -R ${owner} '${app}/.git'."
+        if (( (8#${m} & 8#022) != 0 )); then
+            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. Fix: sudo chmod -R go-w '${app}/.git' && sudo chown -R ${owner} '${app}/.git' (or: sudo deploy/install-trusted-tooling.sh --fix-git-perms --app-dir='${app}'). See deploy/README.md."
         fi
     done
     while IFS= read -r line; do

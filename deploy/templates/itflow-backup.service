@@ -52,6 +52,8 @@ Wants=mariadb.service
 [Service]
 Type=oneshot
 User=root
+# IT-DS-twin-RR3: a stuck read (a FIFO planted in backups/, a hung dump) must fail the unit instead of leaving it activating forever.
+TimeoutStartSec=2h
 # backup.sh itself enforces EUID 0 and dies with a clear message otherwise
 # (see its own header comment for why root, not www-data, must own the
 # final encrypted file). `env bash` rather than a bare path so this keeps
