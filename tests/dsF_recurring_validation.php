@@ -11,5 +11,5 @@ dsF_ok(recurringTicketDateValid('2026-11-30') === '2026-11-30' && recurringTicke
 $m = (string) file_get_contents($root . '/agent/post/recurring_ticket_model.php');
 $h = (string) file_get_contents($root . '/agent/post/recurring_ticket.php');
 dsF_ok(str_contains($m, 'recurringTicketFrequencyCanonical(') && !str_contains($m, "sanitizeInput(\$_POST['frequency'])"), 'model (shared by add and edit) validates the frequency');
-dsF_ok(substr_count($h, 'recurringTicketDateValid(') === 2, 'add and edit validate their dates');
+dsF_ok(substr_count($h, 'recurringTicketDateValid(') === 3, 'add and edit validate their dates (and the force-create path skips unreadable legacy rows)');
 dsF_done();

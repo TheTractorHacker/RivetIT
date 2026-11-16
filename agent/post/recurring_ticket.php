@@ -116,6 +116,11 @@ if (isset($_POST['bulk_force_recurring_tickets'])) {
                 $frequency = sanitizeInput(strtolower($row['recurring_ticket_frequency']));
                 $billable = intval($row['recurring_ticket_billable']);
                 $old_next_recurring_date = sanitizeInput($row['recurring_ticket_next_run']);
+                // IT-DS-7: a legacy row whose frequency or run date cron cannot read is skipped before any ticket is raised (the next-run
+                // arithmetic below would otherwise fail after the ticket and e-mail already exist)
+                if (recurringTicketFrequencyCanonical($frequency) === null || recurringTicketDateValid($old_next_recurring_date) === null) {
+                    continue;
+                }
                 $created_id = intval($row['recurring_ticket_created_by']);
                 $assigned_id = resolveTicketAssignee(intval($row['recurring_ticket_assigned_to']));
                 $contact_id = intval($row['recurring_ticket_contact_id']);

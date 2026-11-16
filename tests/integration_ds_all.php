@@ -76,4 +76,15 @@ dsF_ok(ticketOuttakeBlockReason($db, $tid) === null, 'no outtake rows: resolvabl
 $db->query("INSERT INTO ticket_outtake_forms SET outtake_ticket_id = $tid, outtake_signed_at = NULL");
 dsF_ok(ticketOuttakeBlockReason($db, $tid) !== null, 'unsigned outtake form blocks');
 $db->query("DELETE FROM ticket_outtake_forms WHERE outtake_ticket_id = $tid");
+
+// --- IT-DS-7: force-create of a recurring ticket with an unreadable legacy frequency/date is skipped before the ticket is raised ---
+require_once "$root/includes/recurring_validation.php";
+$rt = $src('agent/post/recurring_ticket.php');
+$force = substr($rt, strpos($rt, "recurring_ticket_ids"));
+dsF_ok(strpos($force, 'recurringTicketFrequencyCanonical($frequency) === null') !== false
+    && strpos($force, 'recurringTicketFrequencyCanonical($frequency) === null') < strpos($force, 'INSERT INTO tickets'), 'force-create skips an unknown frequency before inserting the ticket');
+foreach (['three days', 'weekly', 'biweekly', 'monthly', 'quarterly', 'biannually', 'annually'] as $fq) {
+    require_once "$root/includes/cron_guard.php";
+    dsF_ok(recurringTicketFrequencyCanonical($fq) !== null && cronRecurringNextRun($fq) !== null, "frequency '$fq' is accepted by both the form validator and cron");
+}
 dsF_done();
