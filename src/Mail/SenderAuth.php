@@ -11,9 +11,11 @@ namespace ITFlow\Mail;
  *   2. our own DKIM verification of the raw message (DkimVerifier), aligned with the From domain;
  *   3. our own SPF check (SpfChecker) of the envelope sender, ONLY when the install says its MX is trusted, because the connecting IP is
  *      read from the topmost Received header and that is only true when the hop that wrote it is ours.
- * An aligned pass from 1-3 is 'pass'. Otherwise the From domain's DMARC policy decides: p=none or no record leaves behaviour unchanged
- * ('none'); quarantine/reject holds the message, as 'fail' when something proved the sender wrong and 'unauthenticated' when nothing
- * vouched for it either way. Held mail goes to Mail requests, never dropped.
+ * An aligned pass from 1-3 is 'pass'. Otherwise: evidence of failure (an aligned DKIM fail, an SPF hard fail, a trusted-header fail) holds
+ * the mail as 'fail' whatever the From domain's DMARC policy is (RR2-5); with no such evidence the DMARC policy decides: p=none or no
+ * record leaves behaviour unchanged ('none'); quarantine/reject holds it as 'unauthenticated'. A DMARC lookup that ERRORS is never read as
+ * "no policy": the mail is held as 'unauthenticated' (RR2-2). The DMARC lookup is made FIRST, before any DKIM or SPF query can use up the
+ * resolver's per-message budget. Held mail goes to Mail requests, never dropped.
  *
  * Pure given a DnsResolver: no network, no database.
  */
@@ -55,6 +57,10 @@ final class SenderAuth
         [$rawHeaders] = $raw !== '' && strlen($raw) <= DkimVerifier::MAX_MESSAGE_BYTES ? DkimVerifier::splitMessage($raw) : [[]];
         $headers = $raw !== '' ? RawHeaders::parse(substr($raw, 0, 262144)) : [];
         $evidenceOfFailure = false;
+
+        // 0. the From domain's DMARC policy, FIRST: an attacker-controlled SPF record or DKIM key chain must not be able to use up the
+        //    resolver's per-message query budget before this lookup is made (RR2-2). 'error' = the lookup failed.
+        $policy = $this->dmarcPolicy($fromDomain);
 
         // 1. Authentication-Results
         $ar = MailAuthentication::verdict($headers, $fromEmail);
@@ -104,17 +110,22 @@ final class SenderAuth
             }
         }
 
-        // 4. nothing aligned passed: only a published DMARC enforcement turns that into a hold
-        $policy = $this->dmarcPolicy($fromDomain);
+        // 4. nothing aligned passed. Proof the sender is wrong holds the mail whatever the policy says (RR2-5: p=none or no DMARC record
+        //    does not make a failed DKIM / SPF check acceptable); a failed DMARC lookup also holds (RR2-2).
         if ($policy === 'quarantine' || $policy === 'reject') {
             $this->last['source'] = 'dmarc';
             $this->last['detail'] = trim($this->last['detail'] . " DMARC p=$policy and no aligned DKIM or SPF pass.");
             return $evidenceOfFailure ? 'fail' : 'unauthenticated';
         }
+        if ($policy === 'error') {
+            $this->last['source'] = 'dmarc';
+            $this->last['detail'] = trim($this->last['detail'] . ' The DMARC policy of the From domain could not be looked up, so the sender cannot be authenticated.');
+            return 'unauthenticated';
+        }
         return 'none';
     }
 
-    /** The DMARC policy for the From domain: 'none' | 'quarantine' | 'reject' ('none' also when there is no record or the lookup failed). */
+    /** The DMARC policy for the From domain: 'none' (no record, or p=none) | 'quarantine' | 'reject' | 'error' (a DNS lookup failed: callers must NOT treat it as 'none'). */
     public function dmarcPolicy(string $fromDomain): string
     {
         $labels = explode('.', $fromDomain);
@@ -125,7 +136,7 @@ final class SenderAuth
         foreach ($candidates as $i => $dom) {
             $txt = $this->dns->txt('_dmarc.' . $dom);
             if ($txt === null) {
-                return 'none';
+                return 'error';
             }
             $recs = array_values(array_filter($txt, static fn (string $t): bool => preg_match('/^\s*v=DMARC1\s*(;|$)/i', $t) === 1));
             if (count($recs) !== 1) {

@@ -7,7 +7,7 @@ use ITFlow\Mail\{DkimVerifier, DnsResolver, SenderAuth, SpfChecker};
 
 $f = 0; $ok = function (bool $c, string $m) use (&$f) { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };
 
-final class FakeDns implements DnsResolver {
+class FakeDns implements DnsResolver {
     public array $txt = []; public array $a = []; public array $mx = []; public array $fail = []; public int $queries = 0;
     public function txt(string $n): ?array { $this->queries++; return in_array($n, $this->fail, true) ? null : ($this->txt[$n] ?? []); }
     public function addresses(string $n): ?array { $this->queries++; return in_array($n, $this->fail, true) ? null : ($this->a[$n] ?? []); }
@@ -143,7 +143,35 @@ $ok($eval(str_replace('203.0.113.9', '10.0.0.5', $spfMsg), 'john@example.com', [
 $ok($eval($spfMsg . '', 'john@example.com', [], true, ($t = new FakeDns())) !== 'pass', 'verdict: sanity: no DNS records -> not a pass');
 // DNS trouble never turns into a hold or a pass
 $dt = new FakeDns(); $dt->fail = ['_dmarc.example.com'];
-$ok($eval($forged, 'john@example.com', [], false, $dt) === 'none', 'verdict: DMARC lookup temperror leaves behaviour unchanged');
+$ok($eval($forged, 'john@example.com', [], false, $dt) === 'unauthenticated', 'verdict (RR2-2): a DMARC lookup ERROR is never "no policy": the mail is held as unauthenticated');
+$dt2 = new FakeDns(); $dt2->fail = ['_dmarc.example.com']; $dt2->txt['sel._domainkey.example.com'] = ["v=DKIM1; k=rsa; p=$pubB64"];
+$ok($eval($good, 'john@example.com', [], false, $dt2) === 'pass', 'verdict (RR2-2): a DMARC lookup error does not stop a genuine aligned DKIM pass');
+
+// RR2-2: an attacker SPF record with mx: terms cannot starve the DMARC lookup. The fake resolver has the real resolver's 40-query budget.
+final class BudgetDns extends FakeDns {
+    public int $budget = 40;
+    public function txt(string $n): ?array { return $this->spend() ? parent::txt($n) : null; }
+    public function addresses(string $n): ?array { return $this->spend() ? parent::addresses($n) : null; }
+    public function mx(string $n): ?array { return $this->spend() ? parent::mx($n) : null; }
+    private function spend(): bool { return --$this->budget >= 0; }
+}
+$bd = new BudgetDns();
+$bd->txt['_dmarc.client.test'] = ['v=DMARC1; p=reject'];
+$bd->txt['evil.test'] = ['v=spf1 mx:a.evil.test mx:b.evil.test -all'];
+foreach (['a', 'b'] as $x) { $hosts = []; for ($i = 1; $i <= 10; $i++) { $hosts[] = "m$i.$x.evil.test"; $bd->a["m$i.$x.evil.test"] = ['192.0.2.' . $i]; } $bd->mx["$x.evil.test"] = $hosts; }
+$spoof = "Return-Path: <bounce@evil.test>\r\nReceived: from mail.evil.test (mail.evil.test [203.0.113.77]) by mx.msp.test with ESMTPS; Mon, 16 Nov 2026 10:00:00 +0000\r\nFrom: CEO <ceo@client.test>\r\nTo: help@msp.test\r\nSubject: [TCK-123] re\r\n\r\nhi\r\n";
+$ok($eval($spoof, 'ceo@client.test', [], true, $bd) !== 'none', 'RR2-2: mx-heavy attacker SPF + mx_trusted: the spoof of a p=reject domain is NOT processed (was: none)');
+$bd2 = new BudgetDns(); $bd2->txt = $bd->txt; $bd2->a = $bd->a; $bd2->mx = $bd->mx;
+$ok($eval($spoof, 'ceo@client.test', [], true, $bd2) === 'unauthenticated', 'RR2-2: ... it is held as unauthenticated');
+$bd3 = new BudgetDns(); $bd3->txt = $bd->txt; $bd3->a = $bd->a; $bd3->mx = $bd->mx;
+$spfOnly = new SpfChecker($bd3);
+$ok($spfOnly->check('203.0.113.77', 'evil.test') === 'permerror' && $bd3->queries <= SpfChecker::MAX_QUERIES, 'RR2-2: SPF counts the A/AAAA lookups of MX hosts: permerror within ' . SpfChecker::MAX_QUERIES . ' queries (used ' . $bd3->queries . ')');
+$vd = new FakeDns(); $vd->txt['void.test'] = ['v=spf1 a:n1.void.test a:n2.void.test a:n3.void.test -all'];
+$ok((new SpfChecker($vd))->check('203.0.113.1', 'void.test') === 'permerror', 'RR2-2: more than 2 void lookups -> permerror (RFC 7208 4.6.4)');
+$vd2 = new FakeDns(); $vd2->txt['void2.test'] = ['v=spf1 a:n1.void.test a:n2.void.test -all'];
+$ok((new SpfChecker($vd2))->check('203.0.113.1', 'void2.test') === 'fail', 'RR2-2: two void lookups are still allowed');
+
+
 $ok($eval('', 'john@example.com') === 'unauthenticated', 'verdict: missing raw message cannot be verified -> held on a p=reject domain, not waved through');
 $ok(SenderAuth::parseIdList("Mx.One.test, mx2.test;evil'x") === ['mx.one.test', 'mx2.test'] || SenderAuth::parseIdList("Mx.One.test, mx2.test") === ['mx.one.test', 'mx2.test'], 'authserv-id list parsing');
 // wiring

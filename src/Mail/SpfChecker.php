@@ -7,6 +7,9 @@ namespace ITFlow\Mail;
 /**
  * SPF evaluation (RFC 7208, the common subset): ip4, ip6, a, mx, include, redirect, all, with the qualifiers + - ~ ?.
  * At most 10 DNS-querying terms (a, mx, include, redirect, exists) are evaluated per check; more is a permerror, as the RFC says.
+ * RR2-2: every resolver query an evaluation makes is also counted (TXT, MX = 1; the A + AAAA pair of a host = 2): more than MAX_QUERIES is a
+ * permerror, and so are more than MAX_VOID_LOOKUPS lookups that answer nothing (RFC 7208 4.6.4), so a hostile record cannot burn the
+ * per-message resolver budget that DKIM and DMARC lookups share.
  * Not supported, and answered conservatively: macros (permerror), ptr and exists (never match, still counted).
  * Result: pass | fail | softfail | neutral | none | temperror | permerror.
  */
@@ -15,8 +18,12 @@ final class SpfChecker
     public const MAX_LOOKUPS = 10;
     public const MAX_MX_NAMES = 10;
     public const MAX_DEPTH = 6;
+    public const MAX_QUERIES = 20;
+    public const MAX_VOID_LOOKUPS = 2;
 
     private int $lookups = 0;
+    private int $queries = 0;
+    private int $voids = 0;
 
     public function __construct(private readonly DnsResolver $dns)
     {
@@ -25,6 +32,8 @@ final class SpfChecker
     public function check(string $ip, string $domain): string
     {
         $this->lookups = 0;
+        $this->queries = 0;
+        $this->voids = 0;
         $bin = @inet_pton($ip);
         $domain = strtolower(trim($domain, ". \t"));
         if ($bin === false || $domain === '' || !preg_match('/^[a-z0-9]([a-z0-9.\-]*[a-z0-9])?$/', $domain)) {
@@ -39,6 +48,9 @@ final class SpfChecker
     private function evaluate(string $ip, string $domain, int $depth): string
     {
         if ($depth > self::MAX_DEPTH) {
+            return 'permerror';
+        }
+        if (++$this->queries > self::MAX_QUERIES) {
             return 'permerror';
         }
         $txt = $this->dns->txt($domain);
@@ -131,9 +143,15 @@ final class SpfChecker
                 }
                 $hosts = [$target];
                 if ($mech === 'mx') {
+                    if (++$this->queries > self::MAX_QUERIES) {
+                        return 'permerror';
+                    }
                     $mx = $this->dns->mx($target);
                     if ($mx === null) {
                         return 'temperror';
+                    }
+                    if ($mx === [] && ++$this->voids > self::MAX_VOID_LOOKUPS) {
+                        return 'permerror';
                     }
                     if (count($mx) > self::MAX_MX_NAMES) {
                         return 'permerror';
@@ -141,9 +159,16 @@ final class SpfChecker
                     $hosts = $mx;
                 }
                 foreach ($hosts as $h) {
+                    $this->queries += 2;   // A + AAAA
+                    if ($this->queries > self::MAX_QUERIES) {
+                        return 'permerror';
+                    }
                     $addrs = $this->dns->addresses($h);
                     if ($addrs === null) {
                         return 'temperror';
+                    }
+                    if ($addrs === [] && ++$this->voids > self::MAX_VOID_LOOKUPS) {
+                        return 'permerror';
                     }
                     foreach ($addrs as $addr) {
                         $net = @inet_pton($addr);
