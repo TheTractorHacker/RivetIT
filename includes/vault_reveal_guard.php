@@ -24,6 +24,37 @@ require_once __DIR__ . '/vault_reveal.php';
 require_once __DIR__ . '/security_policy.php';
 require_once __DIR__ . '/vault_page_gate.php';   // the one step-up / cap decision (vaultGateDecision) and the rate-limit announcement
 
+if (!function_exists('vaultRevealLockAcquire')) {
+    /**
+     * RR3-6: "count the user's reveals, decide, then record" is a check-then-insert; K concurrent sessions of one user (K browsers, each past the
+     * step-up) would each see the same count and each be allowed, disclosing K times the cap. The count and the inserts of the reveal events are
+     * therefore done under a per-user MariaDB advisory lock (GET_LOCK, connection-scoped, released at once on disconnect, so it cannot leak).
+     * FAILS CLOSED: when the lock cannot be taken within $timeoutSeconds the reveal/export is refused.
+     */
+    function vaultRevealLockName(\mysqli $mysqli, int $userId): string
+    {
+        $r = @mysqli_query($mysqli, 'SELECT DATABASE()');
+        $row = $r ? mysqli_fetch_row($r) : null;
+
+        return 'rivetit_vault_reveal_' . substr(sha1((string) ($row[0] ?? '')), 0, 12) . '_' . $userId;
+    }
+
+    function vaultRevealLockAcquire(\mysqli $mysqli, int $userId, int $timeoutSeconds = 3): bool
+    {
+        $name = mysqli_real_escape_string($mysqli, vaultRevealLockName($mysqli, $userId));
+        $r = @mysqli_query($mysqli, "SELECT GET_LOCK('$name', " . max(1, $timeoutSeconds) . ')');
+        $row = $r ? mysqli_fetch_row($r) : null;
+
+        return $row !== null && (int) $row[0] === 1;
+    }
+
+    function vaultRevealLockRelease(\mysqli $mysqli, int $userId): void
+    {
+        $name = mysqli_real_escape_string($mysqli, vaultRevealLockName($mysqli, $userId));
+        @mysqli_query($mysqli, "SELECT RELEASE_LOCK('$name')");
+    }
+}
+
 if (!function_exists('vaultRevealGuardCore')) {
     /**
      * @param array $session  $_SESSION (vault_stepup_at is read)
@@ -34,21 +65,28 @@ if (!function_exists('vaultRevealGuardCore')) {
     function vaultRevealGuardCore(\mysqli $mysqli, array $session, array $actor, int $credentialId, int $clientId, string $via, bool $count, int $stepMinutes, int $limit, ?int $now = null, ?callable $record = null): array
     {
         $userId = (int) $actor['id'];
-        $denied = vaultGateDecision($mysqli, $session, $userId, !empty($actor['has_password']), $stepMinutes, $limit, $now);
-        if ($denied === 'rate_limited') {
-            vaultAnnounceRateLimited($mysqli, $userId, (string) $actor['name'], $limit, $via);
+        if (!vaultRevealLockAcquire($mysqli, $userId)) {
+            return ['allowed' => false, 'reason' => 'rate_limited'];   // RR3-6: fail closed when the per-user lock cannot be taken
         }
-        if ($denied !== null) {
-            return ['allowed' => false, 'reason' => $denied];
-        }
-        if ($count) {
-            $summary = $actor['name'] . " revealed credential #$credentialId via $via";
-            $meta = ['field' => 'all', 'mode' => 'reveal', 'client_id' => $clientId, 'via' => $via];
-            if ($record !== null) {
-                $record($summary, $meta);
-            } elseif (class_exists(\ITFlow\Audit\AuditService::class)) {
-                \ITFlow\Audit\AuditService::record('vault.credential_revealed', $userId, 'credential', $credentialId, 'reveal', $summary, $meta);
+        try {
+            $denied = vaultGateDecision($mysqli, $session, $userId, !empty($actor['has_password']), $stepMinutes, $limit, $now);
+            if ($denied === 'rate_limited') {
+                vaultAnnounceRateLimited($mysqli, $userId, (string) $actor['name'], $limit, $via);
             }
+            if ($denied !== null) {
+                return ['allowed' => false, 'reason' => $denied];
+            }
+            if ($count) {
+                $summary = $actor['name'] . " revealed credential #$credentialId via $via";
+                $meta = ['field' => 'all', 'mode' => 'reveal', 'client_id' => $clientId, 'via' => $via];
+                if ($record !== null) {
+                    $record($summary, $meta);
+                } elseif (class_exists(\ITFlow\Audit\AuditService::class)) {
+                    \ITFlow\Audit\AuditService::record('vault.credential_revealed', $userId, 'credential', $credentialId, 'reveal', $summary, $meta);
+                }
+            }
+        } finally {
+            vaultRevealLockRelease($mysqli, $userId);
         }
 
         return ['allowed' => true, 'reason' => ''];
@@ -113,6 +151,21 @@ if (!function_exists('vaultRevealGuardCore')) {
                 return $deny('access', 'The export includes credentials of a department you do not have access to. Nothing was exported.');
             }
         }
+        // RR3-6: step-up decision, cap check and the N reveal events are one critical section per user (see vaultRevealLockAcquire); fail closed.
+        if (!vaultRevealLockAcquire($mysqli, $userId)) {
+            return $deny('rate_limited', 'Another credential export or reveal for your account is in progress. Nothing was exported: try again in a moment.');
+        }
+        try {
+            return vaultBulkExportGateLocked($mysqli, $session, $actor, $credentials, $via, $stepMinutes, $limit, $now, $record, $notify, $deny);
+        } finally {
+            vaultRevealLockRelease($mysqli, $userId);
+        }
+    }
+
+    /** The part of the bulk gate that must run under the per-user lock (RR3-6). @internal */
+    function vaultBulkExportGateLocked(\mysqli $mysqli, array $session, array $actor, array $credentials, string $via, int $stepMinutes, int $limit, ?int $now, ?callable $record, ?callable $notify, callable $deny): array
+    {
+        $userId = (int) $actor['id'];
         $decision = vaultGateDecision($mysqli, $session, $userId, !empty($actor['has_password']), $stepMinutes, $limit, $now);
         if ($decision === 'stepup') {
             return $deny('stepup', 'Confirm your password before exporting credentials: reveal any value in the Credentials list first, then repeat the export. Nothing was exported.');
