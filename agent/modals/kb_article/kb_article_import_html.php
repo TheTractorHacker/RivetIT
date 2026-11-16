@@ -276,7 +276,7 @@ ob_start();
     // $_POST (no CSRF token) and an empty $_FILES, so it has nothing to report on. Stop
     // the oversized upload here, where the file's real size is still known.
     var maxBytes = <?php echo (int) $html_guard_bytes; ?>;
-    var maxLabel = <?php echo json_encode($html_max_label); ?>;
+    var maxLabel = <?php echo json_encode($html_max_label, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
     // The embed path has its own ceiling, restated on the serve side (both must
     // agree - see agent/includes/kb_embed_serve.php's KB_EMBED_MAX_BYTES). Same
     // reasoning: say so before the upload, not after it.

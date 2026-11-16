@@ -166,7 +166,7 @@ ob_start();
     // $_POST (no CSRF token) and an empty $_FILES, so it has nothing to report on. Stop
     // the oversized upload here, where the file's real size is still known.
     var maxBytes = <?php echo (int) $docx_guard_bytes; ?>;
-    var maxLabel = <?php echo json_encode($docx_max_label); ?>;
+    var maxLabel = <?php echo json_encode($docx_max_label, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 
     function selectedFileIsTooBig() {
         var file = fileInput.files && fileInput.files[0];
