@@ -24,37 +24,6 @@ require_once __DIR__ . '/vault_reveal.php';
 require_once __DIR__ . '/security_policy.php';
 require_once __DIR__ . '/vault_page_gate.php';   // the one step-up / cap decision (vaultGateDecision) and the rate-limit announcement
 
-if (!function_exists('vaultRevealLockAcquire')) {
-    /**
-     * RR3-6: "count the user's reveals, decide, then record" is a check-then-insert; K concurrent sessions of one user (K browsers, each past the
-     * step-up) would each see the same count and each be allowed, disclosing K times the cap. The count and the inserts of the reveal events are
-     * therefore done under a per-user MariaDB advisory lock (GET_LOCK, connection-scoped, released at once on disconnect, so it cannot leak).
-     * FAILS CLOSED: when the lock cannot be taken within $timeoutSeconds the reveal/export is refused.
-     */
-    function vaultRevealLockName(\mysqli $mysqli, int $userId): string
-    {
-        $r = @mysqli_query($mysqli, 'SELECT DATABASE()');
-        $row = $r ? mysqli_fetch_row($r) : null;
-
-        return 'rivetit_vault_reveal_' . substr(sha1((string) ($row[0] ?? '')), 0, 12) . '_' . $userId;
-    }
-
-    function vaultRevealLockAcquire(\mysqli $mysqli, int $userId, int $timeoutSeconds = 3): bool
-    {
-        $name = mysqli_real_escape_string($mysqli, vaultRevealLockName($mysqli, $userId));
-        $r = @mysqli_query($mysqli, "SELECT GET_LOCK('$name', " . max(1, $timeoutSeconds) . ')');
-        $row = $r ? mysqli_fetch_row($r) : null;
-
-        return $row !== null && (int) $row[0] === 1;
-    }
-
-    function vaultRevealLockRelease(\mysqli $mysqli, int $userId): void
-    {
-        $name = mysqli_real_escape_string($mysqli, vaultRevealLockName($mysqli, $userId));
-        @mysqli_query($mysqli, "SELECT RELEASE_LOCK('$name')");
-    }
-}
-
 if (!function_exists('vaultRevealGuardCore')) {
     /**
      * @param array $session  $_SESSION (vault_stepup_at is read)

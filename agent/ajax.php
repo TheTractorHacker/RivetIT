@@ -582,7 +582,25 @@ if (isset($_GET['share_generate_link'])) {
             $item_encrypted_otp = $iv_otp . $otp_ct;
         }
 
-        \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $item_id, 'shared', "$session_name generated a share link exposing credential $item_name");
+        // RR4-7: the share's counted reveal event is recorded under the per-user lock, after a fresh count (the check above was lock-free for
+        // this path, so a racing reveal/export could have used the room since); fail closed.
+        require_once __DIR__ . '/../includes/vault_reveal.php';
+        $share_reveal_ok = false;
+        if (vaultRevealLockAcquire($mysqli, (int) $session_user_id)) {
+            try {
+                if (vaultRevealCount($mysqli, (int) $session_user_id) < secSettingInt('vault_reveal_limit', $mysqli)) {
+                    \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $item_id, 'shared', "$session_name generated a share link exposing credential $item_name");
+                    $share_reveal_ok = true;
+                }
+            } finally {
+                vaultRevealLockRelease($mysqli, (int) $session_user_id);
+            }
+        }
+        if (!$share_reveal_ok) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Reveal limit reached (10 minutes). Try again shortly.']);
+            exit;
+        }
     }
 
     // Insert entry into DB
