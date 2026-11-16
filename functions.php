@@ -3047,16 +3047,16 @@ function generateReadablePassword($security_level)
     $adverbs = ['Quickly', 'Slowly', 'Gracefully', 'Wildly', 'Loudly', 'Silently', 'Cheerfully', 'Eagerly', 'Gently', 'Happily', 'Jovially', 'Kindly', 'Lazily', 'Merrily', 'Neatly', 'Politely', 'Quietly', 'Rapidly', 'Smoothly', 'Tightly', 'Swiftly', 'Securely', 'Efficiently', 'Rapidly', 'Smoothly', 'Reliably', 'Safely', 'Wirelessly', 'Instantly', 'Silently', 'Automatically', 'Seamlessly', 'Digitally', 'Virtually', 'Continuously', 'Regularly', 'Intelligently', 'Logically'];
 
     // Randomly select words from arrays
-    $adj = $adjectives[array_rand($adjectives)];
-    $noun = $nouns[array_rand($nouns)];
-    $verb = $verbs[array_rand($verbs)];
-    $adv = $adverbs[array_rand($adverbs)];
+    $adj = $adjectives[random_int(0, count($adjectives) - 1)];
+    $noun = $nouns[random_int(0, count($nouns) - 1)];
+    $verb = $verbs[random_int(0, count($verbs) - 1)];
+    $adv = $adverbs[random_int(0, count($adverbs) - 1)];
 
     // Combine to create a base password
     $password = $adj . $noun . $verb . $adv;
 
     // Select an article randomly
-    $article = $articles[array_rand($articles)];
+    $article = $articles[random_int(0, count($articles) - 1)];
 
     // Determine if we should use 'An' instead of 'A'
     if ($article == 'A' && preg_match('/^[aeiouAEIOU]/', $adj)) {
@@ -3080,7 +3080,11 @@ function generateReadablePassword($security_level)
     // Generate an array of indices based on the password length
     $indices = range(0, strlen($password) - 1);
     // Randomly shuffle the indices
-    shuffle($indices);
+    // IT-DS-53: CSPRNG Fisher-Yates (the Mersenne Twister helpers PHP offers for this are seedable and predictable)
+    for ($j = count($indices) - 1; $j > 0; $j--) {
+        $k = random_int(0, $j);
+        [$indices[$j], $indices[$k]] = [$indices[$k], $indices[$j]];
+    }
 
     // Iterate through the shuffled indices and replace characters based on the security level
     for ($i = 0; $i < min($security_level, strlen($password)); $i++) {
@@ -3093,7 +3097,14 @@ function generateReadablePassword($security_level)
     }
 
     // Add as many random numbers as the security level
-    $password .= rand(pow(10, $security_level - 1), pow(10, $security_level) - 1);
+    $security_level = max(1, $security_level);
+    $password .= random_int(pow(10, $security_level - 1), pow(10, $security_level) - 1);
+
+    // IT-DS-53: the word list alone is only ~28 bits and enumerable from this file; add 8 random characters (about 46 more bits)
+    $tail_alphabet = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for ($t = 0; $t < 8; $t++) {
+        $password .= $tail_alphabet[random_int(0, strlen($tail_alphabet) - 1)];
+    }
 
     return $password;
 }
