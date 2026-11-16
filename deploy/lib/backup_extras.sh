@@ -34,55 +34,19 @@ backup_make_snapshot() {
 # Connection details come ONLY from the stored data store setting (pg_dump_env.php), never from a command-line argument; the password
 # reaches pg_dump only via PGPASSFILE (0600, shredded in the same subshell it is used in). Returns 1 (skip, not a failure) on MariaDB.
 backup_postgres_dump() {
-    local out="$1" env_lines pgpassfile=""
+    local out="$1" env_lines
     if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
         error "Could not read the RMM PostgreSQL connection (pg_dump_env.php failed); see its stderr above. No PostgreSQL dump was produced this run."
         return 2
     fi
     [[ -n "${env_lines}" ]] || return 1   # data store is 'mariadb': nothing to dump here
     : > "${out}"; chmod 600 "${out}"
-    # Everything in env_lines came from app code running as the web user: treat it as VALUES only. No path, no command and no
-    # variable name outside the allow-list below is ever accepted; the pgpass file is created here, by root, in a root-owned 0700
-    # directory, and only that exact file and directory are removed afterwards (IT-DS-28).
-    local -A pgv=()
-    local line k v
-    while IFS= read -r line; do
-        [[ -z "${line}" ]] && continue
-        [[ "${line}" =~ ^export\ (RIVETCORE_PG_(DATABASE|USER|HOST|PORT|SSLMODE|SCHEMA|PASSWORD_B64))=\'([^\'\\]*)\'$ ]] \
-            || die "pg_dump_env.php produced an unexpected line; refusing to use it."
-        k="${BASH_REMATCH[1]}"; v="${BASH_REMATCH[3]}"
-        case "${k}" in
-            RIVETCORE_PG_PORT) [[ "${v}" =~ ^[0-9]{1,5}$ ]] || die "pg_dump_env.php: invalid port." ;;
-            RIVETCORE_PG_HOST) [[ "${v}" =~ ^[A-Za-z0-9._/:-]{1,255}$ ]] || die "pg_dump_env.php: invalid host." ;;
-            RIVETCORE_PG_PASSWORD_B64)
-                [[ "${v}" =~ ^[A-Za-z0-9+/=]{1,1024}$ ]] || die "pg_dump_env.php: invalid password encoding."
-                v="$(printf '%s' "${v}" | base64 -d 2>/dev/null)" || die "pg_dump_env.php: invalid password encoding."
-                [[ ${#v} -ge 1 && ${#v} -le 512 && "${v}" != *[[:cntrl:]]* ]] || die "pg_dump_env.php: invalid password (empty, too long or control characters)."
-                k="RIVETCORE_PG_PASSWORD" ;;
-            *) [[ "${v}" =~ ^[A-Za-z0-9_.$@+-]{0,128}$ ]] || die "pg_dump_env.php: invalid value for ${k}." ;;
-        esac
-        pgv["${k}"]="${v}"
-    done <<< "${env_lines}"
-    local pgdir=""
-    if [[ -n "${pgv[RIVETCORE_PG_PASSWORD]:-}" ]]; then
-        pgdir="$(mktemp -d)"; chmod 700 "${pgdir}"
-        pgpassfile="${pgdir}/pgpass"
-        ( umask 077; : > "${pgpassfile}" ); chmod 600 "${pgpassfile}"
-        local e_host e_db e_user e_pw
-        esc_pgpass() { local x="$1"; x="${x//\\/\\\\}"; x="${x//:/\\:}"; printf '%s' "${x}"; }
-        e_host="$(esc_pgpass "${pgv[RIVETCORE_PG_HOST]:-}")"; e_db="$(esc_pgpass "${pgv[RIVETCORE_PG_DATABASE]:-}")"
-        e_user="$(esc_pgpass "${pgv[RIVETCORE_PG_USER]:-}")"; e_pw="$(esc_pgpass "${pgv[RIVETCORE_PG_PASSWORD]}")"
-        printf '%s:%s:%s:%s:%s\n' "${e_host}" "${pgv[RIVETCORE_PG_PORT]:-5432}" "${e_db}" "${e_user}" "${e_pw}" > "${pgpassfile}"
-    fi
-    (
-        for k in RIVETCORE_PG_DATABASE RIVETCORE_PG_USER RIVETCORE_PG_HOST RIVETCORE_PG_PORT RIVETCORE_PG_SSLMODE RIVETCORE_PG_SCHEMA; do
-            [[ -n "${pgv[${k}]+x}" ]] && export "${k}=${pgv[${k}]}"
-        done
-        [[ -n "${pgpassfile}" ]] && export PGPASSFILE="${pgpassfile}"
-        trap '[[ -n "${pgpassfile}" ]] && { shred -u "${pgpassfile}" 2>/dev/null || rm -f "${pgpassfile}"; rmdir "${pgdir}" 2>/dev/null || true; }' EXIT
-        info "Dumping the RMM PostgreSQL store (${RIVETCORE_PG_DATABASE})..."
-        "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh" > "${out}"
-    )
+    # Everything in env_lines came from app code running as the web user: common.sh's rivetit_pg_with_env treats it as VALUES only (strict
+    # allow-list, root creates the pgpass file itself) and the dump script is the root-owned copy, never the one under vendor/ (IT-DS-28).
+    local pgscript
+    pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || return 2
+    info "Dumping the RMM PostgreSQL store..."
+    rivetit_pg_with_env "${env_lines}" "${pgscript}" > "${out}"
     local rc=$?
     if [[ ${rc} -ne 0 || ! -s "${out}" ]]; then
         error "rmm-postgres-backup.sh failed (exit ${rc}). No usable backup was produced this run; nothing sensitive was left on disk."

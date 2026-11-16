@@ -461,6 +461,17 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     if ($snapshotFile !== null) {
         $final->addFile($snapshotFile, \ITFlow\Recovery\TableSnapshot::ENTRY);
     }
+    // IT-DS-8: sign every entry (name + SHA-256) with an HMAC keyed from the settings key, in its own clear-text entry, so deploy/restore_admin_zip.sh
+    // can refuse a zip whose db.sql / uploads.zip / manifest / file list was altered after this point. Written last: it covers everything above.
+    $signed = ['db.sql' => $sqlFile, 'uploads.zip' => $uploadsZip, 'version.txt' => $versionFile, $manifest['name'] => $manifest['path']];
+    if ($pgFile !== null && $pgDump === true) { $signed['rmm-postgres.dump'] = $pgFile; }
+    if ($snapshotFile !== null) { $signed[\ITFlow\Recovery\TableSnapshot::ENTRY] = $snapshotFile; }
+    $integrityJson = \ITFlow\Recovery\BackupIntegrity::build($signed, (string) ($GLOBALS['config_settings_enc_key'] ?? ''));
+    if ($integrityJson !== null) {
+        $final->addFromString(\ITFlow\Recovery\BackupIntegrity::ENTRY, $integrityJson);
+    } else {
+        error_log('Backup: no settings key available, the zip is not signed (restore_admin_zip.sh will need --allow-unsigned).');
+    }
     $zipClosed = $final->close();
     @chmod($finalZip, 0640);
 

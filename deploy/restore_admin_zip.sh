@@ -170,6 +170,8 @@ ADMIN_AUTH_VERIFIED=0
 
 PHP_ADMIN_AUTH_SHIM="${SCRIPT_DIR}/lib/admin_auth_check.php"
 PHP_SAFE_ZIP_EXTRACT="${SCRIPT_DIR}/lib/safe_zip_extract.php"
+PHP_INTEGRITY_VERIFY="${SCRIPT_DIR}/lib/backup_integrity_verify.php"
+ALLOW_UNSIGNED=0
 
 print_help() {
     cat <<'EOF'
@@ -224,6 +226,9 @@ Other options:
                               freshly generated one-off passphrase this
                               script prints and saves next to that backup.
   --unattended                 Cron-friendly: log file only, no terminal echo.
+  --allow-unsigned             Restore a zip whose signature is missing or does not verify (zips made before backup signing existed, or
+                              signed under a key you do not have). NEVER the default: only after verifying where the zip came from.
+                              Every other zip is refused before anything is imported (IT-DS-8).
   --help                       Show this help and exit.
 
 Steps performed, in order: verify --admin-user (if given) against --app-dir's
@@ -259,6 +264,7 @@ parse_args() {
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --unattended)               UNATTENDED=1 ;;
+            --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -327,6 +333,7 @@ validate_args() {
     command_exists rsync || die "rsync is required to restore uploads/ but is not on PATH. Install it: apt-get install rsync"
     command_exists php || die "php is required (safe zip extraction, manifest parsing, and --admin-user's auth/key-recovery shim) but is not on PATH."
     [[ -f "${PHP_SAFE_ZIP_EXTRACT}" ]] || die "Internal error: ${PHP_SAFE_ZIP_EXTRACT} is missing."
+    [[ -f "${PHP_INTEGRITY_VERIFY}" ]] || die "Internal error: ${PHP_INTEGRITY_VERIFY} is missing."
     php -r 'exit(class_exists("ZipArchive") ? 0 : 1);' || die "PHP's ZipArchive class is not available (php-zip extension missing) — required to safely extract --backup. Install it: apt-get install php-zip"
 }
 
@@ -382,8 +389,9 @@ verify_admin_auth() {
     local out_file err_file
     out_file="$(mktemp)"; register_tmpfile "${out_file}"
     err_file="$(mktemp)"; register_tmpfile "${err_file}"
-    php "${PHP_ADMIN_AUTH_SHIM}" verify "${APP_DIR}" "${ADMIN_USER}" "${ADMIN_PASSWORD_RESOLVED_FILE}" \
-        1>"${out_file}" 2>"${err_file}" || rc=$?
+    # Runs as the web user (it loads the app's config.php/functions.php); the password goes in on stdin because only root can read its file.
+    as_app_user "${APP_DIR}" php "${PHP_ADMIN_AUTH_SHIM}" verify "${APP_DIR}" "${ADMIN_USER}" - \
+        <"${ADMIN_PASSWORD_RESOLVED_FILE}" 1>"${out_file}" 2>"${err_file}" || rc=$?
     local shim_stderr
     shim_stderr="$(cat "${err_file}" 2>/dev/null || true)"
 
@@ -418,8 +426,8 @@ recover_master_key_via_admin() {
     local out_file err_file
     out_file="$(mktemp)"; register_tmpfile "${out_file}"
     err_file="$(mktemp)"; register_tmpfile "${err_file}"
-    php "${PHP_ADMIN_AUTH_SHIM}" recover "${APP_DIR}" "${ADMIN_USER}" "${ADMIN_PASSWORD_RESOLVED_FILE}" \
-        1>"${out_file}" 2>"${err_file}" || rc=$?
+    as_app_user "${APP_DIR}" php "${PHP_ADMIN_AUTH_SHIM}" recover "${APP_DIR}" "${ADMIN_USER}" - \
+        <"${ADMIN_PASSWORD_RESOLVED_FILE}" 1>"${out_file}" 2>"${err_file}" || rc=$?
     local shim_stderr
     shim_stderr="$(cat "${err_file}" 2>/dev/null || true)"
 
@@ -490,13 +498,13 @@ run_pre_restore_backup() {
 }
 
 extract_zip() {
-    announce "Extracting ${BACKUP_FILE} (boundary/symlink-checked via setup_functions.php's safeExtractZip())..."
+    announce "Extracting ${BACKUP_FILE} (boundary/symlink-checked by the root-owned safe_zip_extract.php)..."
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"
 
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${APP_DIR}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
         die "Safe extraction of ${BACKUP_FILE} failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt, contain a path-traversal or symlink entry (rejected for safety), or not actually be an admin-panel backup zip."
     fi
 
@@ -572,7 +580,7 @@ EOF
 }
 
 restore_uploads() {
-    announce "Extracting the backup's uploads.zip (boundary/symlink-checked via setup_functions.php's safeExtractZip()) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
+    announce "Extracting the backup's uploads.zip (boundary/symlink-checked by the root-owned safe_zip_extract.php) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
     local uploads_extract
     uploads_extract="$(mktemp -d)"
     register_tmpfile "${uploads_extract}"
@@ -587,7 +595,7 @@ restore_uploads() {
     # extension/content/size checks are deliberately NOT used here.
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${APP_DIR}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
         die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). The database has already been imported at this point — investigate the uploads mismatch manually."
     fi
 
@@ -647,6 +655,9 @@ main() {
     run_pre_restore_backup
     extract_zip
     read_manifest_or_skip
+    # IT-DS-8: nothing from the zip is imported before its signature checks out (candidate keys: the one read from the operator's key file or
+    # the passphrase-opened manifest, then this target's own).
+    rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
