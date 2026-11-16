@@ -622,6 +622,13 @@ if (isset($_POST['edit_ticket_contact'])) {
         redirect();
     }
 
+    // IT-DS-100: the previous contact's emailed guest link must stop working when the contact changes
+    $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    if ($previous_contact_id !== $contact_id) {
+        $url_key = randomString(32);
+        mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '$url_key' WHERE ticket_id = $ticket_id");
+    }
+
     // Update the contact
     mysqli_query($mysqli, "UPDATE tickets SET ticket_contact_id = $contact_id WHERE ticket_id = $ticket_id");
 
@@ -701,6 +708,12 @@ if (isset($_POST['edit_ticket_project'])) {
     // Don't Enforce Client Access if Ticket doesn't have an assigned client
     if ($client_id) {
         enforceClientAccess();
+    }
+
+    // IT-DS-101: the project must be global or in the ticket's department (checked before its name is echoed)
+    if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+        flash_alert("That project does not belong to this ticket's department", 'error');
+        redirect();
     }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
@@ -861,6 +874,9 @@ if (isset($_GET['delete_ticket_watcher'])) {
 
     mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_id = $watcher_id");
 
+    // IT-DS-100: the removed watcher received the ticket's guest link by email: rotate the key so it stops working
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '" . randomString(32) . "' WHERE ticket_id = $ticket_id");
+
     // History
     mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed ticket $watcher_email as a watcher', ticket_history_ticket_id = $ticket_id");
 
@@ -985,6 +1001,12 @@ if (isset($_POST['edit_ticket_vendor'])) {
     // Don't Enforce Client Access if Ticket doesn't have an assigned client
     if ($client_id) {
         enforceClientAccess();
+    }
+
+    // IT-DS-101: the vendor must be global or in the ticket's department
+    if (ticketReferenceOutsideClient($client_id, 0, 0, 0, $vendor_id)) {
+        flash_alert("That vendor does not belong to this ticket's department", 'error');
+        redirect();
     }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_vendor_id = $vendor_id WHERE ticket_id = $ticket_id");
@@ -2091,6 +2113,12 @@ if (isset($_POST['bulk_add_ticket_project'])) {
             // Don't Enforce Client Access if Ticket doesn't have an assigned client
             if ($client_id) {
                 enforceClientAccess();
+            }
+
+            // IT-DS-101: skip tickets whose department does not match the project's
+            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+                $ticket_count--;
+                continue;
             }
 
             // Update ticket & insert reply

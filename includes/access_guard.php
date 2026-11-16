@@ -153,4 +153,19 @@ if (!function_exists('userMayAccessClient')) {
             'certificate' => ['certificates', 'certificate_id', 'certificate_client_id', $ids('certificates'), false],
         ];
     }
+
+    /** IT-DS-101: a project may be linked to a ticket only when it is global (client 0) or in the ticket's department. 0 (clear the link) is fine. */
+    function ticketProjectOutsideClient(\mysqli $mysqli, int $ticketClientId, int $projectId): bool
+    {
+        if ($projectId === 0) {
+            return false;
+        }
+        $row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $projectId"));
+        if (!$row) {
+            return true;
+        }
+        $pc = (int) $row[0];
+
+        return $pc !== 0 && $pc !== $ticketClientId;
+    }
 }
