@@ -704,15 +704,19 @@ rivetit_sync_uploads() {
     id2="$(stat -L -c '%d:%i' -- "/proc/self/fd/${fd}" 2>/dev/null || true)"
     if [[ "${id1}" != "${id2}" ]]; then exec {fd}<&-; die "Refusing to restore uploads: ${up} changed while it was being opened."; fi
     fdp="/proc/self/fd/${fd}"
-    if ! rsync -rlptD --safe-links --no-owner --no-group --delete "${src}/" "${fdp}/"; then
+    # Ownership and modes are applied BY rsync (--chown, --chmod), in the same pass that creates each entry: there is no separate chown/chmod
+    # walk afterwards that a link planted between the passes could redirect (chmod has no no-dereference mode). 770/660 = the 750/640
+    # base plus the group write install.sh gives uploads/.
+    local -a own=()
+    [[ -n "${wu}" ]] && own=("--chown=${wu}:${wg}")
+    info "Restoring uploads into ${up}${wu:+ as ${wu}:${wg}}..."
+    if ! rsync -rlptD --safe-links --no-owner --no-group "${own[@]}" --chmod=D770,F660 --delete "${src}/" "${fdp}/"; then
         exec {fd}<&-; die "rsync failed while restoring uploads/. The database has already been imported at this point - investigate the uploads/ mismatch manually."
     fi
-    info "Restoring ownership${wu:+ (${wu}:${wg})} and permissions under ${up}..."
-    if [[ -n "${wu}" ]]; then chown -R -H "${wu}:${wg}" "${fdp}" || { exec {fd}<&-; die "chown failed under ${up}."; }; fi
-    find -H "${fdp}" -type d -exec chmod 750 {} +
-    find -H "${fdp}" -type f -exec chmod 640 {} +
-    # uploads/ must stay writable by the web group for the app to save new files into it (same widening install.sh applies); links are skipped.
-    find -H "${fdp}" \( -type d -o -type f \) -exec chmod u+rwX,g+rwX {} +
+    # No symlink may remain in a tree root has just written (a planted one is refused loudly, not followed or chown'd).
+    if [[ -n "$(find -P "${fdp}/" -type l -print -quit 2>/dev/null)" ]]; then
+        exec {fd}<&-; die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
+    fi
     exec {fd}<&-
     success "uploads/ restored."
 }

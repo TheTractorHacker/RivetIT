@@ -34,6 +34,15 @@ swap_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETI
     rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1; }
 o="$(swap_run)"
 [[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && ok "uploads swapped for a symlink during the restore: victim untouched (work went through the opened inode)" || bad "race: victim modified: $o"
+# 3b. a symlink planted AFTER the rsync step (shim rsync plants it once the real one finished): root must not chown/chmod through it
+mk; mkdir "$T/app/uploads"; echo secret > "$T/victim/target"; chmod 600 "$T/victim/target"; before="$(stat -c '%a %U %G' "$T/victim/target")"; sum="$(sha256sum < "$T/victim/target")"
+plant_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
+    source "$COMMON"
+    rsync() { command rsync "$@"; local r=$?; ln -s "$T/victim/target" "$T/app/uploads/a.txt.planted"; ln -sf "$T/victim/target" "$T/app/uploads/a.txt"; return $r; }
+    rivetit_sync_uploads "$T/src" "$T/app" ) 2>&1; }
+o="$(plant_run)"; rc=$?
+[[ "$(stat -c '%a %U %G' "$T/victim/target")" == "$before" && "$(sha256sum < "$T/victim/target")" == "$sum" ]] && ok "link planted after rsync: target owner/mode/content unchanged" || bad "target modified through a planted link: $o"
+[[ $rc -ne 0 ]] && grep -q "symlink exists" <<<"$o" && ok "...and the restore refuses loudly" || bad "no refusal for a planted link (rc=$rc): $o"
 # 4. a symlink INSIDE the backup pointing outside is not copied
 mk; mkdir "$T/app/uploads"; ln -s /etc "$T/src/escape"
 run rivetit_sync_uploads "$T/src" "$T/app" >/dev/null
@@ -50,5 +59,6 @@ cmp -s "$T/victim/cfg" "$T/cfg.orig" && grep -q "symlink" <<<"$o" && ok "symlink
 mk; o="$(run apply_settings_enc_key "$T/app/config.php" "$HEX")"; grep -q "$HEX" "$T/app/config.php" && ok "regular config.php still rewritten" || bad "regular config.php not rewritten: $o"
 # 8. static: both restore scripts use the helper, tar keeps no foreign owners, no bare rsync/chown into APP_DIR/uploads
 for f in restore.sh restore_admin_zip.sh; do grep -q 'rivetit_sync_uploads' "$ROOT/deploy/$f" && ! grep -qE 'rsync -a --delete|chown -R www-data:www-data "\$\{APP_DIR\}/uploads"' "$ROOT/deploy/$f" && ok "$f restores uploads through rivetit_sync_uploads" || bad "$f still has a bare rsync/chown"; done
+! awk '/^rivetit_sync_uploads\(\)/,/^}/' "$ROOT/deploy/lib/common.sh" | grep -qE '^\s*(chown|chmod)\b' && ok "no separate chown/chmod walk under uploads (rsync --chown/--chmod only)" || bad "separate chown/chmod walk remains"
 grep -q -- '--no-same-owner' <(grep 'tar -xzf "${combined}"' "$ROOT/deploy/restore.sh") && ok "restore.sh extracts with --no-same-owner" || bad "restore.sh tar keeps owners"
 exit $fail
