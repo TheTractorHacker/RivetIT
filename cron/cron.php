@@ -810,6 +810,10 @@ $config_comet_admin_pass  = decryptSetting($row['config_comet_admin_pass'] ?? ''
 
 if ($config_comet_enabled && !empty($config_comet_server_url)) {
     require_once dirname(__DIR__) . '/includes/comet.php';
+    // IT-DS-136: a warning on every run until an administrator turns certificate verification on (Admin > Integrations > Comet)
+    if (!comet_verify_tls_enabled()) {
+        logApp('Comet', 'warning', 'Comet Backup TLS certificate verification is OFF: the admin password, TOTP code and session key can be read by anyone on the network path. Turn it on in Admin > Integrations > Comet.');
+    }
     // Refresh the session key if it's missing or about to expire
     if (!comet_get_session_key()) {
         comet_start_session();

@@ -25,6 +25,14 @@ if (isset($_POST['save_comet_settings'])) {
         $set .= ", config_comet_totp_secret='$totp'";
     }
     mysqli_query($mysqli, "UPDATE settings SET $set WHERE company_id=1");
+    // IT-DS-136: certificate verification switch and optional CA bundle path (platform settings)
+    \ITFlow\Platform\PlatformSettings::set($mysqli, 'comet_verify_tls', isset($_POST['comet_verify_tls']) ? '1' : '0');
+    $ca_bundle = trim((string) ($_POST['comet_ca_bundle'] ?? ''));
+    if ($ca_bundle !== '' && (strlen($ca_bundle) > 500 || !preg_match('~^/[A-Za-z0-9._/\-]+$~', $ca_bundle) || str_contains($ca_bundle, '..'))) {
+        flash_alert('CA bundle path not saved: use an absolute path such as /etc/ssl/certs/comet-ca.pem', 'error');
+        $ca_bundle = '';
+    }
+    \ITFlow\Platform\PlatformSettings::set($mysqli, 'comet_ca_bundle', $ca_bundle);
     // Clear cached session key so it's re-fetched with new credentials
     mysqli_query($mysqli, "DELETE FROM comet_session_cache WHERE id=1");
     logAction('Settings', 'Edit', "$session_name updated Comet Backup settings");
