@@ -69,4 +69,19 @@ if (!function_exists('userMayAccessClient')) {
 
         return ['ok' => true, 'error' => '', 'current' => $current];
     }
+
+    /**
+     * IT-DS-93: may the contact form rewrite this linked login? Only a department login (user_type 2); one that also holds an agent role
+     * (user_role_id > 0) only for an administrator.
+     *
+     * @param array{user_type?: mixed, user_role_id?: mixed}|null|false $linkedLogin
+     */
+    function contactLoginEditable($linkedLogin, bool $isAdmin): bool
+    {
+        if (!is_array($linkedLogin) || (int) ($linkedLogin['user_type'] ?? 0) !== 2) {
+            return false;
+        }
+
+        return (int) ($linkedLogin['user_role_id'] ?? 0) === 0 || $isAdmin;
+    }
 }

@@ -135,12 +135,21 @@ if (isset($_POST['edit_contact'])) {
 
     // Update Existing User
     if ($contact_user_id > 0) {
-        mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id");
+        // IT-DS-93: this form may only edit a department login (user_type 2). A login that also carries an agent role is changed by
+        // an administrator only, otherwise a department editor could reset the password of an agent-role account and sign in as it.
+        $linked_login = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_type, user_role_id FROM users WHERE user_id = $contact_user_id"));
+        $login_editable = contactLoginEditable($linked_login, !empty($session_is_admin));
+        if ($login_editable) {
+            mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id AND user_type = 2");
 
-        // Set password
-        if ($_POST['contact_password']) {
-            $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
-            mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $contact_user_id");
+            // Set password
+            if ($_POST['contact_password']) {
+                $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
+                mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $contact_user_id AND user_type = 2");
+            }
+        } else {
+            flash_alert("The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it.", 'warning');
+            $send_email = 0;
         }
     // Create New User
     } elseif ($contact_user_id == 0 && $name && $email && $auth_method) {
