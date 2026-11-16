@@ -55,11 +55,37 @@ function releaseChannelFromBranch(string $branch): string
  * releaseGitRepoGuard() refuses to run git at all when the repository is not protected or its config names a command.
  * GIT_SSH_COMMAND / GIT_ASKPASS in the process environment (root-controlled, e.g. a deploy-key wrapper) are left alone.
  */
-function releaseGitCmd(): string
+function releaseGitCmd(?string $dir = null): string
 {
     return 'env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git'
         . ' -c core.sshCommand=ssh -c credential.helper= -c protocol.ext.allow=never'
-        . ' -c core.hooksPath=/dev/null -c core.fsmonitor=false';
+        . ' -c core.hooksPath=/dev/null -c core.fsmonitor=false' . releaseGitSafeDirectoryArg($dir);
+}
+
+/**
+ * `-c safe.directory=<this checkout>` (IT-DS-twin-R12, review IR6). Because system and global config are not read (releaseGitCmd()), the
+ * web user's own `safe.directory` entry is ignored and git refuses ("dubious ownership") every checkout whose worktree is owned by
+ * someone else, as on hosts where the operator account owns the files. safe.directory is honoured from the command line (protected
+ * scope), so the one checkout this call works on is named explicitly: the resolved real path of $dir only, never `*` and never a
+ * value taken from the repository itself. releaseGitRepoGuard() still decides whether that checkout is safe to use at all.
+ */
+function releaseGitSafeDirectoryArg(?string $dir): string
+{
+    if ($dir === null || $dir === '') {
+        return '';
+    }
+    $real = realpath($dir);
+    if ($real === false || $real === '' || $real === '/' || $real[0] !== '/' || preg_match('/[\x00-\x1f*?\[\]!]/', $real) === 1) {
+        return '';
+    }
+
+    return ' -c ' . escapeshellarg('safe.directory=' . $real);
+}
+
+/** releaseGitCmd() that also runs inside $dir (`-C`), for callers that used to depend on the process working directory. */
+function releaseGitCmdIn(string $dir): string
+{
+    return releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir);
 }
 
 /**
@@ -98,7 +124,7 @@ function releaseGitRepoGuard(string $dir): ?string
     }
     $out = [];
     $code = 1;
-    exec('timeout 10 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' config --local --list 2>&1', $out, $code);
+    exec('timeout 10 ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' config --local --list 2>&1', $out, $code);
     if ($code !== 0) {
         return 'could not read the repository config: ' . trim(implode(' ', array_slice($out, 0, 2)));
     }
@@ -136,7 +162,7 @@ function releaseGit(string $dir, string $args): array
 {
     $out = [];
     $code = 1;
-    exec(releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' ' . $args . ' 2>&1', $out, $code);
+    exec(releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . $args . ' 2>&1', $out, $code);
 
     return [$code, $out];
 }
@@ -310,7 +336,7 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
         return $res;
     }
     $fetch_out = [];
-    exec('timeout 60 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' ' . releaseGitFetchArgs() . ' 2>&1', $fetch_out, $fetch_code);
+    exec('timeout 60 ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . releaseGitFetchArgs() . ' 2>&1', $fetch_out, $fetch_code);
 
     $ensure = releaseChannelEnsureBranch($dir, $channel);
     if (!$ensure['ok']) {

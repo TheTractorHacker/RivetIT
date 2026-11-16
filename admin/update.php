@@ -19,7 +19,7 @@ $latest_version_tag  = $updates->latest_version_tag;
 $result = $updates->result;
 
 $repo_branch = $updates->branch;   // the release channel's branch (Production or Beta), not config.php's old fixed value
-$git_log_raw = shell_exec(releaseGitCmd() . " log HEAD.." . escapeshellarg(RELEASE_REMOTE . '/' . $repo_branch) . " --pretty=format:'%h|%ar|%s'");
+$git_log_raw = shell_exec(releaseGitCmdIn(dirname(__DIR__)) . " log HEAD.." . escapeshellarg(RELEASE_REMOTE . '/' . $repo_branch) . " --pretty=format:'%h|%ar|%s'");
 $channel_status = $updates->channel_status;
 $channels = releaseChannels();
 
