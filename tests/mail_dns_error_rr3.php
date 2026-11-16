@@ -21,7 +21,7 @@ final class FakeDns implements DnsResolver {
 }
 foreach (['mail_requests', 'platform_settings', 'mail_alerts', 'settings', 'users', 'user_roles'] as $t) { $db->query("DROP TABLE IF EXISTS $t"); }
 $db->query("CREATE TABLE platform_settings (setting_key VARCHAR(60) PRIMARY KEY, setting_value TEXT)");
-$db->query("CREATE TABLE mail_requests (mail_request_id INT AUTO_INCREMENT PRIMARY KEY, mail_request_from_email VARCHAR(200) NOT NULL, mail_request_eml_reference_name VARCHAR(255), mail_request_archived_at DATETIME NULL, mail_request_reason VARCHAR(30) NULL)");
+$db->query("CREATE TABLE mail_requests (mail_request_id INT AUTO_INCREMENT PRIMARY KEY, mail_request_from_email VARCHAR(200) NOT NULL, mail_request_eml_reference_name VARCHAR(255), mail_request_received_at DATETIME NULL, mail_request_created_at DATETIME NULL, mail_request_archived_at DATETIME NULL, mail_request_reason VARCHAR(30) NULL)");
 $db->query("CREATE TABLE mail_alerts (alert_key VARCHAR(120) PRIMARY KEY, alert_last_sent_at DATETIME NOT NULL, alert_last_detail VARCHAR(500), alert_count INT NOT NULL DEFAULT 1)");
 $db->query("CREATE TABLE settings (company_id INT PRIMARY KEY, config_mail_from_email VARCHAR(100), config_mail_from_name VARCHAR(100), config_ticket_from_email VARCHAR(100), config_ticket_from_name VARCHAR(100))");
 $db->query("INSERT INTO settings (company_id) VALUES (1)");
@@ -58,13 +58,13 @@ $dns->txt['_dmarc.enforced.test'] = ['v=DMARC1; p=reject'];
 $dns->fail = ['_dmarc.signed.test', '_dmarc.enforced.test', '_dmarc.nopolicy.test'];   // resolver outage
 $r = DnsErrorRecheck::run($db, fn () => $dns, $hold);
 $ok($r['still_down'] === true && $reason($a) === null, 'DNS down: a message whose own DKIM signature validates is released even so (DMARC is not needed for a pass)');
-$ok($reason($b) === 'dns_error' && $reason($c) === 'dns_error' && $r['checked'] === 2, 'DNS down: the rest stay dns_error and the run stops at the first failure (checked=' . $r['checked'] . ')');
+$ok($reason($b) === 'dns_error' && $reason($c) === 'dns_error' && $r['checked'] === 3, 'DNS down: the rest stay dns_error (each is checked, none blocks another; RR4-5) (checked=' . $r['checked'] . ')');
 $dns->fail = [];   // DNS recovers
-$r = DnsErrorRecheck::run($db, fn () => $dns, $hold);
+$r = DnsErrorRecheck::run($db, fn () => $dns, $hold, time() + 7200);   // past the per-row backoff
 $ok($r['still_down'] === false && $r['checked'] === 2, 'DNS recovered: the two remaining are re-checked');
 $ok($reason($b) === 'unauthenticated', 'unsigned mail from the p=reject domain is KEPT, now with its true reason (unauthenticated)');
 $ok($reason($c) === null, 'mail from a domain without a DMARC policy is released');
-$ok(DnsErrorRecheck::run($db, fn () => $dns, $hold)['checked'] === 0, 'nothing left with dns_error: the next run does nothing');
+$ok(DnsErrorRecheck::run($db, fn () => $dns, $hold, time() + 7200)['checked'] === 0, 'nothing left with dns_error: the next run does nothing');
 // opt-out of the alert flood: once an hour
 $sent = 0; MailHealth::$notifier = function () use (&$sent) { $sent++; }; MailHealth::$mailer = function () {};
 MailHealth::alert($db, 'sender_auth_dns_error', 'Sender verification DNS errors', 'x', '/admin/mail_requests.php', 1);
