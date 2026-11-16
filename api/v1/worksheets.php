@@ -30,8 +30,10 @@ if ($resource === 'tickets' && $id !== null) {
 // worksheets/{id}/*: $id is the worksheet_id — resolve to its ticket to check scope.
 if ($resource === 'worksheets' && $id !== null) {
     $ws_ticket = mysqli_fetch_assoc(mysqli_query($mysqli,
-        "SELECT worksheet_ticket_id FROM ticket_worksheets WHERE worksheet_id = $id LIMIT 1"));
+        "SELECT worksheet_ticket_id, worksheet_signed_at FROM ticket_worksheets WHERE worksheet_id = $id LIMIT 1"));
     if (!$ws_ticket) api_error(404, 'Worksheet not found');
+    // IR23 / IT-DS-22: a customer-signed worksheet is read-only (answers, re-sign, delete), as in the web handlers
+    $ws_is_signed = $ws_ticket['worksheet_signed_at'] !== null;
     if (!_api_worksheets_ticket_scope_ok($mysqli, $uid, intval($ws_ticket['worksheet_ticket_id']))) {
         api_error(403, 'Access denied');
     }
@@ -110,6 +112,7 @@ if ($resource === 'worksheets' && $id !== null && $sub === null && $method === '
 
 // Sign a worksheet
 if ($resource === 'worksheets' && $id !== null && $sub === 'sign' && $method === 'POST') {
+    if (!empty($ws_is_signed)) api_error(409, 'This worksheet is already signed');   // IR23: no re-sign over the first signature
     $body       = json_decode(file_get_contents('php://input'), true) ?? [];
     $signed_name = mysqli_real_escape_string($mysqli, trim($body['signed_name'] ?? ''));
     $signature   = $body['signature'] ?? '';
@@ -203,6 +206,7 @@ if ($resource === 'tickets' && $id !== null && $sub === 'worksheets' && $method 
 
 // Save worksheet field responses
 if ($resource === 'worksheets' && $id !== null && $sub === 'responses' && $method === 'POST') {
+    if (!empty($ws_is_signed)) api_error(409, 'This worksheet is signed and can no longer be changed');   // IR23
     $body      = json_decode(file_get_contents('php://input'), true) ?? [];
     $responses = $body['responses'] ?? [];
     foreach ($responses as $resp) {
@@ -222,6 +226,7 @@ if ($resource === 'worksheets' && $id !== null && $sub === 'responses' && $metho
 
 // Delete a worksheet
 if ($resource === 'worksheets' && $id !== null && $sub === null && $method === 'DELETE') {
+    if (!empty($ws_is_signed)) api_error(409, 'This worksheet is signed and cannot be deleted');   // IR23
     mysqli_query($mysqli, "DELETE FROM ticket_worksheet_responses WHERE response_worksheet_id = $id");
     mysqli_query($mysqli, "DELETE FROM ticket_worksheets WHERE worksheet_id = $id");
     api_response(200, ['ok' => true]);
