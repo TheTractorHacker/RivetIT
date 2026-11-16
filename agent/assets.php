@@ -342,7 +342,7 @@ if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
     $sql_rmm_bulk = mysqli_query($mysqli,
         "SELECT arl.asset_id, arl.rmm_status, arl.id AS rmm_link_id, arl.tactical_agent_id, arl.mesh_node_id,
                 i.type AS integration_type,
-                (SELECT COUNT(*) FROM rmm_alerts ra WHERE ra.asset_id=arl.asset_id AND ra.status='new') as alert_cnt
+                (SELECT COUNT(*) FROM rmm_alerts ra WHERE ra.asset_id=arl.asset_id AND ra.status IN ('new','ticket_failed')) as alert_cnt
          FROM asset_rmm_links arl
          LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
          WHERE arl.asset_id IN (SELECT asset_id FROM assets

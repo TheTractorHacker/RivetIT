@@ -22,9 +22,9 @@ $stats = mysqli_fetch_assoc(mysqli_query($mysqli,
 
 $alert_counts = mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT
-       SUM(status='new')          as new_cnt,
+       SUM(status IN ('new','ticket_failed'))        as new_cnt,
        SUM(status='acknowledged') as ack_cnt,
-       SUM(status='new' AND severity IN ('critical','error')) as critical_cnt
+       SUM(status IN ('new','ticket_failed') AND severity IN ('critical','error')) as critical_cnt
      FROM rmm_alerts
      WHERE 1=1" . ($rmm_scoped ? " AND client_id IN ($client_access_string)" : '')
 ));
@@ -131,7 +131,7 @@ $sql_new_alerts = mysqli_query($mysqli,
      FROM rmm_alerts a
      LEFT JOIN assets ast ON ast.asset_id = a.asset_id
      LEFT JOIN clients c ON c.client_id = a.client_id
-     WHERE a.status='new'"
+     WHERE a.status IN ('new','ticket_failed')"
      . ($rmm_scoped ? " AND a.client_id IN ($client_access_string)" : '') . "
      ORDER BY FIELD(a.severity,'critical','error','warning','info'), a.created_at DESC
      LIMIT 15"
@@ -166,7 +166,7 @@ $sql_clients = mysqli_query($mysqli,
        SUM(arl.rmm_status='online')  as online,
        SUM(arl.rmm_status='offline') as offline,
        COUNT(arl.id)                 as total,
-       (SELECT COUNT(*) FROM rmm_alerts al WHERE al.client_id = c.client_id AND al.status='new') as alerts,
+       (SELECT COUNT(*) FROM rmm_alerts al WHERE al.client_id = c.client_id AND al.status IN ('new','ticket_failed')) as alerts,
        (SELECT COUNT(*) FROM tickets t WHERE t.ticket_client_id = c.client_id AND t.ticket_archived_at IS NULL AND t.ticket_resolved_at IS NULL) as open_tickets
      FROM clients c
      JOIN assets a ON a.asset_client_id = c.client_id

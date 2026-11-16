@@ -48,16 +48,21 @@ function alertsCentralStatusClause(string $expr, string $status): string
         return '';
     }
     if ($status === 'active') {
-        return " AND $expr IN ('new','acknowledged')";
+        return " AND $expr IN ('new','ticket_failed','acknowledged')";
     }
 
-    return " AND $expr = '" . ($status === 'acknowledged' ? 'acknowledged' : ($status === 'resolved' ? 'resolved' : 'new')) . "'";
+    // IR42: an alert whose automatic ticket failed (status 'ticket_failed', set by cron) is still an open, unacknowledged alert: it stays in the New view
+    if ($status === 'new') {
+        return " AND $expr IN ('new','ticket_failed')";
+    }
+
+    return " AND $expr = '" . ($status === 'acknowledged' ? 'acknowledged' : 'resolved') . "'";
 }
 
 /** SQL for the agent alert's state as one scale: the meta record when there is one, else the mirror row. */
 function alertsCentralAgentStatusSql(): string
 {
-    return "COALESCE(CASE m.state WHEN 'open' THEN 'new' ELSE m.state END, a.status)";
+    return "COALESCE(CASE m.state WHEN 'open' THEN 'new' ELSE m.state END, IF(a.status = 'ticket_failed', 'new', a.status))";
 }
 
 function alertsCentralAgentSeveritySql(): string
@@ -107,7 +112,7 @@ function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
         return [
             'source' => $source, 'id' => (int) $r['id'], 'severity' => $r['severity'] ?: 'info', 'message' => (string) $r['message'], 'subject' => $r['asset_name'] ?: null,
             'subject_url' => $r['asset_id'] ? '/agent/asset_details.php?asset_id=' . (int) $r['asset_id'] : null, 'client_id' => $r['client_id'] ? (int) $r['client_id'] : null,
-            'client_name' => $r['client_name'], 'integration_name' => $r['integration_name'] ?? null, 'integration_type' => $r['integration_type'] ?? null, 'status' => $r['status'] ?: 'new',
+            'client_name' => $r['client_name'], 'integration_name' => $r['integration_name'] ?? null, 'integration_type' => $r['integration_type'] ?? null, 'status' => ($r['status'] === 'ticket_failed' ? 'new' : ($r['status'] ?: 'new')), 'auto_ticket_failed' => $r['status'] === 'ticket_failed',
             'ack_by' => $r['user_name'], 'created_at' => $r['created_at'], 'ticket_id' => $r['ticket_id'] ? (int) $r['ticket_id'] : null,
             'ticket_label' => $r['ticket_id'] ? ($r['ticket_prefix'] . $r['ticket_number']) : null, 'can_create_ticket' => !$r['ticket_id'], 'check_key' => null,
         ];
@@ -220,11 +225,11 @@ function alertsCentralCounts(\mysqli $mysqli, ?array $clientIds): array
     $z = ['new' => 0, 'acknowledged' => 0, 'resolved' => 0, 'crit_open' => 0];
     $out = ['agent' => $z, 'rmm' => $z, 'backup' => $z, 'network' => $z];
 
-    $r = mysqli_query($mysqli, "SELECT SUM(a.status='new') n, SUM(a.status='acknowledged') k, SUM(a.status='resolved') s, SUM(a.status='new' AND a.severity IN ('critical','error')) c
+    $r = mysqli_query($mysqli, "SELECT SUM(a.status IN ('new','ticket_failed')) n, SUM(a.status='acknowledged') k, SUM(a.status='resolved') s, SUM(a.status IN ('new','ticket_failed') AND a.severity IN ('critical','error')) c
         FROM rmm_alerts a LEFT JOIN rmm_integrations i ON i.id = a.integration_id WHERE COALESCE(i.type,'') <> 'rivetit_agent'" . $scope('a.client_id'));
     if ($r && ($x = mysqli_fetch_assoc($r))) { $out['rmm'] = ['new' => (int) $x['n'], 'acknowledged' => (int) $x['k'], 'resolved' => (int) $x['s'], 'crit_open' => (int) $x['c']]; }
 
-    $r = mysqli_query($mysqli, "SELECT SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='new') n, SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='acknowledged') k,
+    $r = mysqli_query($mysqli, "SELECT SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status IN ('new','ticket_failed')) n, SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='acknowledged') k,
         SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='resolved') s FROM rmm_alerts a LEFT JOIN assets ast ON ast.asset_id = a.asset_id WHERE 1=1" . $scope('a.client_id'));
     if ($r && ($x = mysqli_fetch_assoc($r))) { $out['network'] = ['new' => (int) $x['n'], 'acknowledged' => (int) $x['k'], 'resolved' => (int) $x['s'], 'crit_open' => 0]; }
 
