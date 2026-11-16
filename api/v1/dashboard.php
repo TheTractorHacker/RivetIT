@@ -12,9 +12,16 @@ $dash_tickets_sql = api_has_module_permission($mysqli, $uid, 'module_support') ?
 // The unread count follows the same notification rules as the bell (includes/module_access.php).
 $dash_notif_sql = itflow_notification_type_sql(intval($uid));
 
+// IT-DS-108: my_open and the queue were the only counts without a department scope, so a restricted technician saw tickets assigned to them
+// in departments they cannot open. Same rule as the web list: a client-less ticket (client 0) stays visible to a restricted user, but not to
+// an integration client limited to departments.
+$dash_scope = fn(string $col): string => api_key_allowed_client_ids() === null
+    ? "($col = 0 OR " . api_client_scope_sql($col) . ")"
+    : api_client_scope_sql($col);
+
 $my_open = mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT COUNT(*) AS c FROM tickets
-     WHERE ticket_assigned_to = $uid AND ticket_resolved_at IS NULL AND ticket_archived_at IS NULL $dash_tickets_sql"))['c'];
+     WHERE ticket_assigned_to = $uid AND ticket_resolved_at IS NULL AND ticket_archived_at IS NULL AND " . $dash_scope('ticket_client_id') . " $dash_tickets_sql"))['c'];
 
 $all_open = mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT COUNT(*) AS c FROM tickets
@@ -51,7 +58,7 @@ $sql = mysqli_query($mysqli,
      FROM tickets t
      LEFT JOIN clients c ON t.ticket_client_id = c.client_id
      LEFT JOIN ticket_statuses ts ON t.ticket_status = ts.ticket_status_id
-     WHERE t.ticket_assigned_to = $uid AND t.ticket_resolved_at IS NULL AND t.ticket_archived_at IS NULL $dash_tickets_sql
+     WHERE t.ticket_assigned_to = $uid AND t.ticket_resolved_at IS NULL AND t.ticket_archived_at IS NULL AND " . $dash_scope('t.ticket_client_id') . " $dash_tickets_sql
      ORDER BY t.ticket_due_at ASC, t.ticket_created_at DESC
      LIMIT 10"
 );

@@ -70,6 +70,10 @@ if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) 
 
 $uid = intval($user['user_id']);
 $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);
+// IT-DS-113: 2FA is on when a seed is stored. A seed that cannot be read decrypts to '' and must not mean "no 2FA".
+if (empty($totp_secret) && (string) ($user['user_token'] ?? '') !== '') {
+    api_response(403, ['error' => 'Two-factor authentication is unavailable for this account. Contact an administrator.', 'code' => 'mfa_unavailable']);
+}
 if (!empty($totp_secret)) {
     if ($totp === '') {
         api_response(200, ['requires_2fa' => true]);

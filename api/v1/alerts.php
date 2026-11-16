@@ -19,7 +19,9 @@ if ($method === 'GET') {
     // users (no rows) see everything, matching enforceClientAccess()'s model.
     // Alerts with no client_id at all aren't tied to any specific client, so
     // they stay visible to everyone rather than being hidden by the scoping.
-    $client_scope_for = fn(string $col) => "($col IS NULL OR " . api_client_scope_sql($col) . ")";
+    $client_scope_for = fn(string $col) => api_internal_records_ok()
+        ? "($col IS NULL OR " . api_client_scope_sql($col) . ")"
+        : api_client_scope_sql($col);   // IT-DS-115: a department-limited integration client does not see department-less alerts
 
     $alerts = [];
 
@@ -116,13 +118,21 @@ if ($method === 'POST') {
         api_error(400, 'Unknown action');
     }
 
+    // IT-DS-105: acknowledging or resolving needs the separate "alert acknowledgement" permission, as on the web (agent/post/rmm_alert.php,
+    // comet_alert.php); view access to the alert list is not enough. An integration client acts on its write scope for alerts.
+    if (!empty($integration_client)) {
+        api_require_module_permission($mysqli, intval($api_user_id), 'module_rmm_alerts', 2);
+    } else {
+        api_require_module_permission($mysqli, intval($api_user_id), 'module_rmm_alerts_ack', 1);
+    }
+
     if ($source === 'rmm') {
         $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT id, client_id, asset_id FROM rmm_alerts WHERE id=$alert_id"));
         if (!$alert) api_error(404, 'Alert not found');
 
         // Enforce per-client access
         $alert_client = intval($alert['client_id']);
-        if ($alert_client && !api_client_scope_ok($alert_client)) {
+        if (!api_client_scope_or_internal_ok($alert_client)) {
             api_error(403, 'Access denied');
         }
 
@@ -138,7 +148,7 @@ if ($method === 'POST') {
 
         // Enforce per-client access
         $alert_client = intval($alert['alert_client_id']);
-        if ($alert_client && !api_client_scope_ok($alert_client)) {
+        if (!api_client_scope_or_internal_ok($alert_client)) {
             api_error(403, 'Access denied');
         }
 

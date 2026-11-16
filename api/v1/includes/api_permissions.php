@@ -140,3 +140,18 @@ function api_client_scope_ok(int $client_id): bool {
             OR EXISTS (SELECT 1 FROM user_client_permissions WHERE user_id = $uid AND client_id = $client_id LIMIT 1)"
     ));
 }
+
+/**
+ * May the caller see department-less records (client 0 / NULL: internal projects, their tasks and milestones, alerts of no department)?
+ * Yes for a staff token (the web carve-out for restricted agents) and for an integration client limited to NO department list
+ * (all departments). No for an integration client limited to one, several, or no departments: its documented contract is that it sees
+ * only its own departments, and "None" sees nothing (IT-DS-115).
+ */
+function api_internal_records_ok(): bool {
+    return api_key_allowed_client_ids() === null;
+}
+
+/** api_client_scope_ok() that treats client 0 (department-less) through api_internal_records_ok(). */
+function api_client_scope_or_internal_ok(int $client_id): bool {
+    return $client_id === 0 ? api_internal_records_ok() : api_client_scope_ok($client_id);
+}

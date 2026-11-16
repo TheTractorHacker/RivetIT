@@ -12,7 +12,10 @@ api_require_module_permission($mysqli, $uid, 'module_support');
 // project_client_id = 0 ("internal project", no department) carve-out that
 // agent/projects.php also applies, so scoped API callers don't lose visibility
 // into internal projects they can see on the web.
-$project_client_scope_clause = '(' . api_client_scope_sql('p.project_client_id') . ' OR p.project_client_id = 0)';
+// IT-DS-115: the carve-out is for staff tokens and all-department integration clients only; a client limited to departments (or to none) sees no internal projects.
+$project_client_scope_clause = api_internal_records_ok()
+    ? '(' . api_client_scope_sql('p.project_client_id') . ' OR p.project_client_id = 0)'
+    : api_client_scope_sql('p.project_client_id');
 
 if ($id !== null) {
     $project_access_check = mysqli_fetch_assoc(mysqli_query($mysqli,

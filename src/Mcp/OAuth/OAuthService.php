@@ -424,7 +424,7 @@ final class OAuthService
         if ($stateBad) {
             $state = null;   // never echo a value we just rejected
         }
-        $fail = static fn (string $error, string $desc): array => ['ok' => false, 'redirect_uri' => $redirect, 'state' => $state, 'error' => $error, 'description' => $desc];
+        $fail = static fn (string $error, string $desc): array => ['ok' => false, 'redirect_uri' => $redirect, 'state' => $state, 'error' => $error, 'description' => $desc, 'registration_type' => (string) $client['registration_type']];
 
         if ($stateBad) {
             return $fail('invalid_request', 'The state value is too long or not plain text.');
