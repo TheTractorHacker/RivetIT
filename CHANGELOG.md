@@ -44,6 +44,7 @@ Requires RivetCore 1.0.0-rc.60 (CSS/JS and agent fixes; its migration 0049, the 
 - **Tickets: a ticket in a Resolved or Closed status is no longer counted or listed as unresolved.** The open/closed split also looks at the status name, so tickets moved to Resolved by the API, the Kanban board or an older version leave the Unresolved tile, the Open count and the open list.
 - **Ticket status pills** use a light tint of the status colour with a darker shade for the text (deep tint, light text in dark mode), so neon, near-black and pastel status colours stay readable.
 - **Empty ticket lists say why.** The empty state names the applied filters (including a saved default view) and offers "Show all open tickets", "Include closed" or "Clear filters".
+- **Fix: beta log noise and missing compliance tables.** `includes/rmm_bootstrap.php` only reads the compliance retention floors when the compliance tables exist (every check-in on a database without Core migration 0046 logged "compliance retention floors unavailable" every few minutes). New DB step 2.6.234 re-runs RivetCore's migrations (idempotent), so a database whose step 2.6.199 ran against an older Core now gets 0045 to 0048.
 
 ## [26.10.84] - 2026-11-06
 
