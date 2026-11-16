@@ -7,9 +7,16 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/session_init.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/webauthn.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_policy.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_sessions.php';
 ob_end_clean();
 
 header('Content-Type: application/json');
+
+// IT-DS-23: idle timeout, absolute lifetime and revocation apply here like on every other agent request
+if (!empty($_SESSION['logged'])) {
+    secSessionEnforce($mysqli);
+}
 
 // Auth check — return JSON instead of redirect for AJAX
 if (empty($_SESSION['logged']) || empty($_SESSION['user_id'])) {
@@ -28,6 +35,27 @@ if (!$userRow) {
 }
 $session_name  = $userRow['user_name'];
 $session_email = $userRow['user_email'];
+
+// IT-DS-23: a new passkey is a permanent sign-in credential, so it needs a POST with the CSRF token and the account password
+// (accounts that sign in through an identity provider have no local password to confirm).
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    echo json_encode(['error' => 'Method not allowed']);
+    exit;
+}
+if (!hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csrf_token'] ?? ''))) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Invalid CSRF token']);
+    exit;
+}
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/reauth_throttle.php';
+$pkAuth = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password, user_auth_method FROM users WHERE user_id = $session_user_id LIMIT 1"));
+if ((string) ($pkAuth['user_password'] ?? '') !== '' && strtolower((string) ($pkAuth['user_auth_method'] ?? 'local')) === 'local'
+    && reauthCheckPassword($mysqli, $session_user_id, (string) $pkAuth['user_password'], (string) ($_POST['current_password'] ?? ''), 'passkey enrolment') !== 'ok') {
+    http_response_code(401);
+    echo json_encode(['error' => 'Current password is incorrect']);
+    exit;
+}
 
 $challenge = random_bytes(32);
 $_SESSION['passkey_register_challenge'] = wa_b64u_encode($challenge);
