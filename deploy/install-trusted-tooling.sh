@@ -17,8 +17,10 @@ DEST="/usr/local/lib/rivetit"
 REPOINT=0
 SRC_ARG=""
 WEB_USER_ARG=""
+FIX_GIT=0
+APP_ARG=""
 UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
-for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; -h|--help) sed -n 2,16p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
+for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; -h|--help) sed -n 2,16p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 [[ ! -L "${SRC}" ]] || { echo "refusing: source is a symlink" >&2; exit 1; }
@@ -35,14 +37,39 @@ rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "$
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
 # The web user (IT-DS-twin-RR1): record the account application code runs as in the root-owned directory, so root-run tooling takes it from
 # here and never from the owner of a file in the web-writable tree. --web-user=NAME, else the owner of the application directory.
-WEB_USER="${WEB_USER_ARG:-$(stat -c '%U' -- "$(dirname "${SRC}")" 2>/dev/null || true)}"
-if [[ "${WEB_USER}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${WEB_USER}" != "root" ]] && id -u -- "${WEB_USER}" >/dev/null 2>&1; then
+# --web-user=NAME is REQUIRED for the record (never inferred from the owner of the application directory: that may be a sudo-capable operator).
+# shellcheck source=./lib/common.sh
+source "${SRC}/lib/common.sh"
+WEB_USER="${WEB_USER_ARG}"
+if [[ -z "${WEB_USER}" ]]; then
+    echo "WARNING: no --web-user=NAME given; no web-user record written. Root tooling will refuse to run application code until you run: sudo $0 --web-user=www-data" >&2
+elif ! [[ "${WEB_USER}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${WEB_USER}" != "root" ]] || ! id -u -- "${WEB_USER}" >/dev/null 2>&1 || [[ "$(id -u -- "${WEB_USER}")" == "0" ]]; then
+    echo "ERROR: '${WEB_USER}' is not an existing non-root account." >&2; exit 1
+elif why="$(rivetit_user_sudo_capable "${WEB_USER}")"; then
+    echo "ERROR: refusing to record '${WEB_USER}' as the web user: ${why}. Use a dedicated unprivileged account." >&2; exit 1
+else
     printf '%s\n' "${WEB_USER}" > "${DEST}/web-user.new" && chmod 0644 "${DEST}/web-user.new"
     if [[ "${EUID}" -eq 0 ]]; then chown root:root "${DEST}/web-user.new"; fi
     mv -f "${DEST}/web-user.new" "${DEST}/web-user"
     echo "Recorded web user '${WEB_USER}' in ${DEST}/web-user."
-else
-    echo "WARNING: could not determine a non-root web user (got '${WEB_USER}'); root tooling will refuse to run application code. Re-run with --web-user=NAME." >&2
+fi
+# The update git guard (IT-DS-twin-RR2) refuses to run git when .git or its config is not owned by the update user or is group/other-writable.
+# This always PRINTS what would change; it changes it only with --fix-git-perms (and only when run as root).
+APP="${APP_ARG:-$(dirname "${SRC}")}"
+if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
+    GOWNER="$(stat -c '%U' -- "${APP}/scripts/update_cli.php")"
+    mapfile -t BADGIT < <(find -P "${APP}/.git" \( ! -user "${GOWNER}" -o -perm /022 \) ! -type l -print 2>/dev/null | head -n 2000)
+    if [[ "${#BADGIT[@]}" -gt 0 ]]; then
+        echo "Git guard: ${#BADGIT[@]}+ entries under ${APP}/.git are not owned by '${GOWNER}' or are group/other-writable (Update App and update.sh will refuse)."
+        echo "  Would run: chown -R -h ${GOWNER} '${APP}/.git' && find -P '${APP}/.git' ! -type l -exec chmod go-w {} +"
+        if [[ "${FIX_GIT}" -eq 1 && "${EUID}" -eq 0 ]]; then
+            chown -R -h "${GOWNER}" "${APP}/.git" && find -P "${APP}/.git" ! -type l -exec chmod go-w {} + && echo "  Done."
+        else
+            echo "  Not changed. Re-run as root with --fix-git-perms to apply it."
+        fi
+    else
+        echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
+    fi
 fi
 # The vendor RMM PostgreSQL scripts (only when rivet-core ships them): a root-owned copy outside the app tree.
 RMM_SRC="$(dirname "${SRC}")/vendor/rivet/rivet-core/scripts"

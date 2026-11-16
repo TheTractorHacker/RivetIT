@@ -195,14 +195,43 @@ _rivetit_is_root() {
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ]]
 }
 
-# rivetit_web_user APP_DIR (IT-DS-twin-RR1): the account application code must run as when this shell is root, taken ONLY from sources
-# the web user cannot write: (1) <tooling root>/web-user, written by install-trusted-tooling.sh into the root-owned tooling directory;
-# (2) /etc/rivetit/web-user; (3) for installs made before the record existed, the owner of APP_DIR itself provided APP_DIR's parent is
-# root-owned and not group/other-writable (the web user cannot swap the directory). It is never derived from config.php, which the web user
-# can rename away or replace with a root-owned file moved in from backups/. Prints the name; dies when none gives a non-root, existing account.
+# rivetit_user_sudo_capable USER: succeeds (prints why) when USER can become root: member of sudo/admin/wheel, or named (directly or through one
+# of its groups) in sudoers with the ALL command or a NOPASSWD ALL rule. A narrow NOPASSWD rule for one named script (the web-update.sh rule)
+# is not "sudo-capable". (Test hooks: RIVETIT_SUDOERS_FILE / RIVETIT_SUDOERS_DIR name the sudoers locations; RIVETIT_USER_GROUPS replaces `id -nG`.)
+rivetit_user_sudo_capable() {
+    local u="$1" groups g f line tok rest
+    groups="${RIVETIT_USER_GROUPS:-$(id -nG -- "${u}" 2>/dev/null || true)}"
+    for g in ${groups}; do
+        case "${g}" in sudo|admin|wheel) echo "${u} is a member of the '${g}' group"; return 0 ;; esac
+    done
+    local -a files=("${RIVETIT_SUDOERS_FILE:-/etc/sudoers}")
+    local d="${RIVETIT_SUDOERS_DIR:-/etc/sudoers.d}"
+    if [[ -d "${d}" ]]; then for f in "${d}"/*; do [[ -f "${f}" ]] && files+=("${f}"); done; fi
+    for f in "${files[@]}"; do
+        [[ -r "${f}" ]] || continue
+        while IFS= read -r line; do
+            line="${line%%#*}"; [[ -n "${line//[[:space:]]/}" ]] || continue
+            read -r tok rest <<< "${line}"
+            [[ "${tok}" == "Defaults"* || "${tok}" == *_Alias || "${tok}" == "@include"* || "${tok}" == "#include"* ]] && continue
+            local match=0
+            [[ "${tok}" == "${u}" ]] && match=1
+            if [[ "${tok}" == %* ]]; then for g in ${groups}; do [[ "${tok}" == "%${g}" ]] && match=1; done; fi
+            [[ "${match}" -eq 1 ]] || continue
+            # the command list is what follows the (runas) / tag part of "host=(runas) TAGS: cmds"
+            if [[ "${rest}" =~ (\)|:|=)[[:space:]]*ALL[[:space:]]*$ || "${rest}" =~ ,[[:space:]]*ALL[[:space:]]*$ ]]; then echo "${u} may run ALL commands through sudo (${f})"; return 0; fi
+        done < "${f}"
+    done
+    return 1
+}
+
+# rivetit_web_user APP_DIR (IT-DS-twin-RR1): the account application code must run as when this shell is root, taken ONLY from a record root owns:
+# <tooling root>/web-user (written by install-trusted-tooling.sh --web-user=NAME into the root-owned tooling directory) or /etc/rivetit/web-user,
+# each root-owned and not group/other-writable. NOT derived from config.php (the web user can rename it away or move a root-owned file onto it)
+# and NOT from the owner of APP_DIR (that may be a sudo-capable operator account). The account must exist, must not be uid 0 and must not be
+# sudo-capable. Prints the name; dies otherwise, so no caller ever runs application code as root or as a root-equivalent user.
 # (Test hook with RIVETIT_TRUST_TEST_NONROOT=1: RIVETIT_WEB_USER_FILE names the record.)
 rivetit_web_user() {
-    local app="$1" f u="" lib root
+    local app="$1" f u="" lib root why
     lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
     local -a cands=("${root}/web-user" "/etc/rivetit/web-user")
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_WEB_USER_FILE:-}" ]] && cands=("${RIVETIT_WEB_USER_FILE}")
@@ -212,13 +241,11 @@ rivetit_web_user() {
         u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
         [[ -n "${u}" ]] && break
     done
-    if [[ -z "${u}" && -d "${app}" && ! -L "${app}" ]]; then
-        if rivetit_path_trusted "$(dirname -- "$(readlink -f -- "${app}")")" >/dev/null 2>&1; then u="$(stat -c '%U' -- "${app}")"; fi
-    fi
-    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "Cannot determine the web user from a root-controlled source (looked at ${root}/web-user, /etc/rivetit/web-user, the owner of ${app}). Re-run deploy/install-trusted-tooling.sh, or write the account name to /etc/rivetit/web-user (root-owned). Refusing to run application code as root."
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
     [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
     id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
     [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
+    if why="$(rivetit_user_sudo_capable "${u}")"; then die "The web user '${u}' is sudo-capable (${why}); refusing to run application code as a root-equivalent account. Use a dedicated unprivileged web account."; fi
     printf '%s' "${u}"
 }
 
@@ -228,7 +255,15 @@ rivetit_web_user() {
 as_app_user() {
     local app="$1" owner; shift
     if _rivetit_is_root; then
-        owner="$(rivetit_web_user "${app}")" || exit 1
+        local errf; errf="$(mktemp)"
+        if ! owner="$(rivetit_web_user "${app}" 2>"${errf}")"; then
+            # loud, like the trusted-tooling refusal: syslog + the script's log file (no app step: there is no safe account to run it as)
+            local why; why="$(sed 's/^[0-9: -]*\[FAIL\] //' "${errf}" | head -c 600)"
+            cat "${errf}" >&2; rm -f "${errf}"
+            rivetit_report_refusal "${0:-unknown}" "Refusing to run application code: ${why}"
+            exit 1
+        fi
+        rm -f "${errf}"
         command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
         runuser -u "${owner}" -- "$@"
         return
