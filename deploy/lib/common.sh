@@ -195,11 +195,48 @@ _rivetit_is_root() {
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ]]
 }
 
-# rivetit_user_sudo_capable USER: succeeds (prints why) when USER can become root: member of sudo/admin/wheel, or named (directly or through one
-# of its groups) in sudoers with the ALL command or a NOPASSWD ALL rule. A narrow NOPASSWD rule for one named script (the web-update.sh rule)
-# is not "sudo-capable". (Test hooks: RIVETIT_SUDOERS_FILE / RIVETIT_SUDOERS_DIR name the sudoers locations; RIVETIT_USER_GROUPS replaces `id -nG`.)
+# _rsc_token_matches TOKEN: (helper of rivetit_user_sudo_capable; reads the caller's locals u, uid, groups and matched_aliases by dynamic scope)
+_rsc_token_matches() {
+    local t="$1" g a
+    [[ "${t}" == "${u}" || "${t}" == "ALL" || "${t}" == "#${uid}" ]] && return 0
+    if [[ "${t}" == %* ]]; then for g in ${groups}; do [[ "${t}" == "%${g}" || "${t}" == "%:${g}" ]] && return 0; done; fi
+    for a in ${matched_aliases}; do [[ "${t}" == "${a}" ]] && return 0; done
+    return 1
+}
+
+# _rsc_item_dangerous ITEM: one entry of a sudoers command list (runas and NOPASSWD:-style tags already removed): true when it hands out a root
+# shell or an unbounded command: ALL; a shell, interpreter, `env`, su/sudo, editor, pager or file-copy/permission tool that can be turned into one;
+# a whole directory (trailing /); or a wildcard in the command path. Anything that cannot be classified by looking at the path counts as dangerous.
+_rsc_item_dangerous() {
+    local item="$1" cmd base
+    item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+    [[ -n "${item}" ]] || return 1
+    [[ "${item}" == "ALL" ]] && return 0
+    [[ "${item}" == '!'* ]] && return 1
+    cmd="${item%%[[:space:]]*}"
+    [[ "${cmd}" == *[\*\?\[]* ]] && return 0
+    [[ "${cmd}" == */ ]] && return 0
+    [[ "${cmd}" == ALL ]] && return 0
+    base="${cmd##*/}"
+    case "${base}" in
+        sh|bash|dash|zsh|ksh|csh|tcsh|fish|ash|busybox|rbash|env|su|sudo|sudoedit|pkexec|doas|runuser|setpriv|nsenter|chroot|unshare|script|screen|tmux|\
+        python|python2|python3|python3.*|perl|ruby|php|php[0-9]*|node|nodejs|lua|tclsh|awk|gawk|mawk|nawk|expect|\
+        vi|vim|view|nano|ed|ex|emacs|less|more|man|pg|find|xargs|tee|cp|mv|ln|install|rsync|dd|chmod|chown|chgrp|mount|umount|\
+        tar|zip|unzip|git|ssh|scp|ftp|nc|ncat|socat|curl|wget|systemctl|service|journalctl|mysql|mariadb|psql|visudo|useradd|usermod|passwd|chpasswd|adduser|crontab|at|batch|apt|apt-get|dpkg|snap|pip|pip3|gdb|strace|ltrace|nmap|tcpdump|env|time|timeout|nice|nohup|watch|stdbuf|taskset|ionice|flock|setsid)
+            return 0 ;;
+    esac
+    return 1
+}
+
+# rivetit_user_sudo_capable USER: succeeds (prints why) when USER can become root, judged conservatively (in doubt: sudo-capable). True for: a member
+# of sudo/admin/wheel; a name matched in sudoers (the user, a user list `a, b`, %group, #uid, ALL, or a User_Alias that contains one of those, including
+# nested aliases) with a command list that contains ALL (negations like `!/bin/su` do not take it back), a shell/interpreter/editor/env, a whole
+# directory, a wildcard command or a Cmnd_Alias that expands to any of those. A narrow NOPASSWD rule for one named, non-shell program
+# (/usr/local/sbin/rivetit-cron-schedule, the web-update.sh rule) is not "sudo-capable". Backslash line continuations are joined.
+# (Test hooks: RIVETIT_SUDOERS_FILE / RIVETIT_SUDOERS_DIR name the sudoers locations; RIVETIT_USER_GROUPS replaces `id -nG`.)
 rivetit_user_sudo_capable() {
-    local u="$1" groups g f line tok rest
+    local u="$1" groups g f line uid matched_aliases="" a body name changed pass
+    uid="$(id -u -- "${u}" 2>/dev/null || echo -1)"
     groups="${RIVETIT_USER_GROUPS:-$(id -nG -- "${u}" 2>/dev/null || true)}"
     for g in ${groups}; do
         case "${g}" in sudo|admin|wheel) echo "${u} is a member of the '${g}' group"; return 0 ;; esac
@@ -207,19 +244,78 @@ rivetit_user_sudo_capable() {
     local -a files=("${RIVETIT_SUDOERS_FILE:-/etc/sudoers}")
     local d="${RIVETIT_SUDOERS_DIR:-/etc/sudoers.d}"
     if [[ -d "${d}" ]]; then for f in "${d}"/*; do [[ -f "${f}" ]] && files+=("${f}"); done; fi
+    # logical lines of all files, comments dropped (a '#' followed by a digit is a uid, not a comment)
+    local -a lines=() lfiles=()
+    local cur
     for f in "${files[@]}"; do
         [[ -r "${f}" ]] || continue
-        while IFS= read -r line; do
-            line="${line%%#*}"; [[ -n "${line//[[:space:]]/}" ]] || continue
-            read -r tok rest <<< "${line}"
-            [[ "${tok}" == "Defaults"* || "${tok}" == *_Alias || "${tok}" == "@include"* || "${tok}" == "#include"* ]] && continue
-            local match=0
-            [[ "${tok}" == "${u}" ]] && match=1
-            if [[ "${tok}" == %* ]]; then for g in ${groups}; do [[ "${tok}" == "%${g}" ]] && match=1; done; fi
-            [[ "${match}" -eq 1 ]] || continue
-            # the command list is what follows the (runas) / tag part of "host=(runas) TAGS: cmds"
-            if [[ "${rest}" =~ (\)|:|=)[[:space:]]*ALL[[:space:]]*$ || "${rest}" =~ ,[[:space:]]*ALL[[:space:]]*$ ]]; then echo "${u} may run ALL commands through sudo (${f})"; return 0; fi
+        cur=""
+        while IFS= read -r line || [[ -n "${line}" ]]; do
+            line="$(printf '%s' "${line}" | sed -E 's/(^|[[:space:]])#([^0-9].*|$)//')"
+            if [[ "${line}" == *\\ ]]; then cur+="${line%\\} "; continue; fi
+            cur+="${line}"
+            if [[ -n "${cur//[[:space:]]/}" ]]; then lines+=("${cur}"); lfiles+=("${f}"); fi
+            cur=""
         done < "${f}"
+    done
+    local -A UA=() CA=()
+    local i part
+    for i in "${!lines[@]}"; do
+        line="${lines[$i]}"
+        if [[ "${line}" =~ ^[[:space:]]*(User_Alias|Cmnd_Alias|Cmd_Alias)[[:space:]]+(.*)$ ]]; then
+            local kind="${BASH_REMATCH[1]}"
+            while IFS= read -r part; do
+                [[ "${part}" == *=* ]] || continue
+                name="${part%%=*}"; name="${name//[[:space:]]/}"; body="${part#*=}"
+                [[ -n "${name}" ]] || continue
+                if [[ "${kind}" == User_Alias ]]; then UA["${name}"]+="${body},"; else CA["${name}"]+="${body},"; fi
+            done < <(printf '%s\n' "${BASH_REMATCH[2]}" | tr ':' '\n')
+        fi
+    done
+    # resolve the User_Aliases that name this user, to a fixed point (nested aliases)
+    changed=1; pass=0
+    while [[ "${changed}" -eq 1 && "${pass}" -lt 10 ]]; do
+        changed=0; pass=$((pass+1))
+        for name in "${!UA[@]}"; do
+            [[ " ${matched_aliases} " == *" ${name} "* ]] && continue
+            while IFS= read -r part; do
+                part="${part//[[:space:]]/}"; [[ -n "${part}" && "${part}" != '!'* ]] || continue
+                if _rsc_token_matches "${part}"; then matched_aliases+=" ${name}"; changed=1; break; fi
+            done < <(printf '%s\n' "${UA[${name}]}" | tr ',' '\n')
+        done
+    done
+    local lhs rhs userlist hostword item tok k
+    for i in "${!lines[@]}"; do
+        line="${lines[$i]}"; f="${lfiles[$i]}"
+        [[ "${line}" =~ ^[[:space:]]*(Defaults|User_Alias|Cmnd_Alias|Cmd_Alias|Host_Alias|Runas_Alias|@include|@includedir) ]] && continue
+        [[ "${line}" == *=* ]] || continue
+        lhs="${line%%=*}"; rhs="${line#*=}"
+        lhs="${lhs%"${lhs##*[![:space:]]}"}"
+        [[ "${lhs}" == *[[:space:]]* ]] || continue         # "user host" needs at least two words
+        hostword="${lhs##*[[:space:]]}"; userlist="${lhs%"${hostword}"}"
+        local hit=0
+        while IFS= read -r tok; do
+            tok="${tok//[[:space:]]/}"; [[ -n "${tok}" && "${tok}" != '!'* ]] || continue
+            if _rsc_token_matches "${tok}"; then hit=1; break; fi
+        done < <(printf '%s\n' "${userlist}" | tr ',' '\n')
+        [[ "${hit}" -eq 1 ]] || continue
+        # every entry of the command list; a Cmnd_Alias name is replaced by its members (bounded work queue, so a loop cannot spin)
+        rhs="${rhs//\\,/ }"
+        local -a queue=(); local budget=400
+        while IFS= read -r item; do queue+=("${item}"); done < <(printf '%s\n' "${rhs}" | tr ',' '\n')
+        while [[ ${#queue[@]} -gt 0 && ${budget} -gt 0 ]]; do
+            budget=$((budget-1)); item="${queue[0]}"; queue=("${queue[@]:1}")
+            # strip "(runas)" and "TAG:" prefixes (NOPASSWD:, SETENV:, NOEXEC:, ...)
+            while [[ "${item}" =~ ^[[:space:]]*(\([^\)]*\)|[A-Z_]+:)[[:space:]]*(.*)$ ]]; do item="${BASH_REMATCH[2]}"; done
+            item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+            [[ "${item}" == '!'* ]] && continue
+            if [[ "${item}" =~ ^[A-Za-z][A-Za-z0-9_]*$ && -n "${CA[${item}]:-}" ]]; then
+                while IFS= read -r k; do queue+=("${k}"); done < <(printf '%s\n' "${CA[${item}]}" | tr ',' '\n')
+                continue
+            fi
+            if _rsc_item_dangerous "${item}"; then echo "${u} may run '${item%%[[:space:]]*}' (a root shell or an unbounded command) through sudo (${f})"; return 0; fi
+        done
+        if [[ ${budget} -le 0 ]]; then echo "${u}: sudoers rule in ${f} is too deeply nested to judge (treated as sudo-capable)"; return 0; fi
     done
     return 1
 }
