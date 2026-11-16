@@ -127,8 +127,12 @@ if ($resource === 'outtakes' && $id !== null && $sub === 'sign' && $method === '
             outtake_signed_at   = NOW(),
             $esc_sig
             outtake_id          = outtake_id
-         WHERE outtake_id = $id"
+         WHERE outtake_id = $id AND outtake_signed_at IS NULL"
     );
+    // IT-DS-112: a form that is already signed keeps its signature, signer and time, as in signOuttakeForm() (web and guest link).
+    if (mysqli_affected_rows($mysqli) < 1) {
+        api_error(409, 'This form has already been signed');
+    }
 
     $ot = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT outtake_ticket_id FROM ticket_outtake_forms WHERE outtake_id = $id"));
@@ -137,7 +141,7 @@ if ($resource === 'outtakes' && $id !== null && $sub === 'sign' && $method === '
         $msg = mysqli_real_escape_string($mysqli, "Outtake form signed by $signed_name");
         mysqli_query($mysqli,
             "INSERT INTO ticket_replies (ticket_reply, ticket_reply_type, ticket_reply_by, ticket_reply_ticket_id)
-             VALUES ('$msg', 'note', $uid, $ticket_id)"
+             VALUES ('$msg', 'Internal', $uid, $ticket_id)"
         );
     }
 
