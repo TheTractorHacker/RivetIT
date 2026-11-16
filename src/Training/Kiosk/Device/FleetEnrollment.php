@@ -48,21 +48,8 @@ final class FleetEnrollment
     public static function redeem(KioskCtx $k, mixed $token, mixed $serial): array
     {
         $db = $k->db();
-        $pause = Db::one($db, 'SELECT config_training_enroll_pause_until_utc AS p FROM settings WHERE company_id = 1');
-        if (KTime::isFuture($pause['p'] ?? null)) {
-            throw new ApiException(429, 'enroll_paused', 'Device setup is paused for a few minutes.', [], ['minutes' => KTime::minutesUntil($pause['p'])]);
-        }
-        if (!RateLimiter::hit($db, 'fleet_try:all', 60, self::TRY_PER_MIN)) {
-            throw new ApiException(429, 'rate_limited', 'Too many tries. Wait a minute.');
-        }
-        $sn = null;
-        if ($serial !== null && $serial !== '') {
-            if (!is_string($serial) || preg_match(FleetLinks::SERIAL_RE, $serial) !== 1) {
-                throw new ApiException(422, 'fleet_serial_invalid', 'This link did not receive a valid serial number from the device manager.', ['sn' => 'Invalid.']);
-            }
-            $sn = $serial;
-        }
-        // Already set up (the Web Clip re-opens the fleet URL on every launch): nothing to do.
+        // IT-DS-71: a device that is already set up (or waiting for approval) is answered before the setup-code pause and the anonymous
+        // 'fleet_try:all' bucket, so an anonymous flood cannot make every enrolled tablet's Web Clip open on an error screen.
         if ($k->device !== null) {
             return ['state' => 'enrolled', 'label' => (string) $k->device['kiosk_label'], 'next' => '/kiosk/', 'already' => true];
         }
@@ -73,10 +60,25 @@ final class FleetEnrollment
                 return ['state' => 'pending', 'label' => (string) $wait['kiosk_label'], 'next' => '/kiosk/', 'already' => true];
             }
         }
+        $pause = Db::one($db, 'SELECT config_training_enroll_pause_until_utc AS p FROM settings WHERE company_id = 1');
+        if (KTime::isFuture($pause['p'] ?? null)) {
+            throw new ApiException(429, 'enroll_paused', 'Device setup is paused for a few minutes.', [], ['minutes' => KTime::minutesUntil($pause['p'])]);
+        }
+        $sn = null;
+        if ($serial !== null && $serial !== '') {
+            if (!is_string($serial) || preg_match(FleetLinks::SERIAL_RE, $serial) !== 1) {
+                throw new ApiException(422, 'fleet_serial_invalid', 'This link did not receive a valid serial number from the device manager.', ['sn' => 'Invalid.']);
+            }
+            $sn = $serial;
+        }
         $link = is_string($token) && preg_match(FleetLinks::TOKEN_RE, $token) === 1
             ? Db::one($db, 'SELECT fleet_id FROM training_fleet_links WHERE fleet_token_hash = ?', 's', [FleetLinks::tokenHash($token)]) : null;
         unset($token);
         if ($link === null) {
+            // IT-DS-71: the global try bucket counts only unknown tokens, so junk traffic cannot refuse a valid fleet link.
+            if (!RateLimiter::hit($db, 'fleet_try:all', 60, self::TRY_PER_MIN)) {
+                throw new ApiException(429, 'rate_limited', 'Too many tries. Wait a minute.');
+            }
             self::miss($k, null, 'unknown');
         }
         $fleetId = (int) $link['fleet_id'];
