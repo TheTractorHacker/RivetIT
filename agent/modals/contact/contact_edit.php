@@ -439,7 +439,7 @@ function generatePassword() {
             get_readable_pass: 'true'
         },
         function(data) {
-            const password = JSON.parse(data);
+            const password = data; // jQuery already parsed the application/json response (IT-DS-3)
             document.getElementById("password").value = password;
         }
     );
