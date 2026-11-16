@@ -12,7 +12,9 @@ $uid = intval($api_user_id);
 // Same module gates as the web pages: catalog approvals = Support (agent/service_catalog_approvals.php), workflow
 // approvals = Departments (agent/workflow_run.php). Holding neither means there is nothing this user can ever decide.
 $can_catalog  = api_has_module_permission($mysqli, $uid, 'module_support', 1);
-$can_workflow = api_has_module_permission($mysqli, $uid, 'module_client', 1);
+// IR24 / IT-DS-158: deciding a workflow approval needs Departments level 2 (edit), the same as agent/post/workflow_run.php and the chat
+// decision path. This list is "what you may decide now", so it uses the same level.
+$can_workflow = api_has_module_permission($mysqli, $uid, 'module_client', 2);
 if (!$can_catalog && !$can_workflow) {
     api_error(403, 'Insufficient permissions');
 }
