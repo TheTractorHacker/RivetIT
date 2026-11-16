@@ -193,9 +193,10 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             // Resolved is an immediate alias for Closed everywhere else in this
             // app - match that here too instead of leaving the ticket stuck at
             // status 4 relying on the slow cron-based auto-close.
-            $sid = resolveTicketStatusId(intval($aval));
-            if ($sid == 5) {
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW() WHERE ticket_id = $tid");
+            require_once __DIR__ . '/ticket_outtake_gate.php';
+            $sid = ticketCloseTargetStatusId($mysqli, intval($aval));   // RR4-1: by NAME (Resolved -> the install's Closed), not the literal ids 4/5
+            if (ticketStatusClosesTicket($mysqli, $sid)) {
+                mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $sid) . " WHERE ticket_id = $tid");
                 slaStampResponseIfMissing($mysqli, $tid);
             } else {
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $sid WHERE ticket_id = $tid");
@@ -337,6 +338,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
 
         case 'close_ticket':
             if (!$tid) return null;
+            require_once __DIR__ . '/ticket_outtake_gate.php';
             $assigned_to = intval($context['assigned_to'] ?? 0);
             $closer = $assigned_to > 0 ? $assigned_to : 1;
             // ticket_resolved_at was missing from this SET list - every other close
@@ -346,7 +348,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             // in any view/report that filters on it, and its Resolution SLA would
             // never resolve to met/breached either.
             mysqli_query($mysqli,
-                "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $closer
+                "UPDATE tickets SET " . ticketCloseSetSql($mysqli, $closer) . "
                  WHERE ticket_id = $tid AND ticket_resolved_at IS NULL"
             );
             slaStampResponseIfMissing($mysqli, $tid);

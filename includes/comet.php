@@ -494,8 +494,9 @@ function comet_process_job(array $job): array {
         // Resolved is an immediate alias for Closed everywhere else in this app -
         // match that here too instead of leaving the ticket stuck at status 4
         // relying on the slow cron-based auto-close.
-        $comet_resolved_status_id = resolveTicketStatusId(4);
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $comet_resolved_status_id, ticket_resolved_at = NOW(), ticket_closed_at = NOW() WHERE ticket_id = $tid");
+        require_once __DIR__ . '/ticket_outtake_gate.php';
+        $comet_resolved_status_id = ticketClosedStatusId($mysqli);   // RR4-2: by NAME, not the literal id 4
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $comet_resolved_status_id) . " WHERE ticket_id = $tid");
         slaStampResponseIfMissing($mysqli, $tid);
 
         return ['action' => 'ticket_resolved', 'ticket_id' => $tid, 'device_name' => $dev_name];

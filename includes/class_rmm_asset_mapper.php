@@ -218,13 +218,10 @@ class RmmAssetMapper {
             return;
         }
 
-        // No human activity → auto-close (status 5 = Closed), system-attributed.
+        // No human activity → auto-close (the install's Closed status, by name), system-attributed.
+        require_once __DIR__ . '/ticket_outtake_gate.php';
         mysqli_query($m,
-            "UPDATE tickets SET
-             ticket_status = 5,
-             ticket_resolved_at = NOW(),
-             ticket_closed_at = NOW(),
-             ticket_closed_by = 0
+            "UPDATE tickets SET " . ticketCloseSetSql($m, 0) . "
              WHERE ticket_id = $ticket_id
                AND ticket_resolved_at IS NULL AND ticket_closed_at IS NULL"
         );

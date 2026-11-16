@@ -4,7 +4,7 @@
 isset($mysqli) || die("Direct file access is not allowed");
 
 // Fetch statuses
-$status_sql = mysqli_query($mysqli, "SELECT * FROM ticket_statuses WHERE ticket_status_active = 1 AND ticket_status_id != 5 ORDER BY ticket_status_order");
+$status_sql = mysqli_query($mysqli, "SELECT * FROM ticket_statuses WHERE ticket_status_active = 1 AND ticket_status_id != " . ticketClosedStatusId($mysqli) . " ORDER BY ticket_status_order");
 
 $statuses = array();
 

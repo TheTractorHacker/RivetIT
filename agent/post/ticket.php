@@ -1252,6 +1252,23 @@ if (isset($_POST['assign_ticket'])) {
         $ticket_status = 2;
     }
 
+    // RR4-3: the posted status must be a real, active status, and one that closes the ticket (Resolved, Closed or "Counts as closed",
+    // as chosen or after the Resolved->Closed alias) obeys the same outtake gate as resolve_ticket / close_ticket.
+    require_once __DIR__ . '/../../includes/ticket_outtake_gate.php';
+    if (!ticketStatusIdIsActive($mysqli, $ticket_status)) {
+        flash_alert("Invalid ticket status!", 'error');
+        redirect();
+    }
+    $assign_closes_ticket = ticketSelectionClosesTicket($mysqli, $ticket_status);
+    if ($assign_closes_ticket) {
+        $assign_block = ticketOuttakeBlockReason($mysqli, $ticket_id);
+        if ($assign_block !== null) {
+            flash_alert("Cannot resolve or close this ticket while " . htmlspecialchars($assign_block, ENT_QUOTES, 'UTF-8') . ".", 'error');
+            redirect();
+        }
+        $ticket_status = ticketCloseTargetStatusId($mysqli, $ticket_status);
+    }
+
     // Allow for un-assigning tickets
     if ($assigned_to == 0) {
         $ticket_reply = "Ticket unassigned.";
@@ -1272,7 +1289,7 @@ if (isset($_POST['assign_ticket'])) {
     }
 
     // Get & verify ticket details
-    $ticket_details_sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_subject, ticket_client_id, client_name FROM tickets LEFT JOIN clients ON ticket_client_id = client_id WHERE ticket_id = '$ticket_id' AND ticket_status != 5");
+    $ticket_details_sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_subject, ticket_client_id, client_name FROM tickets LEFT JOIN clients ON ticket_client_id = client_id WHERE ticket_id = '$ticket_id' AND ticket_status != " . ticketClosedStatusId($mysqli));
     $ticket_details = mysqli_fetch_assoc($ticket_details_sql);
 
     $ticket_prefix = sanitizeInput($ticket_details['ticket_prefix']);
@@ -1298,7 +1315,11 @@ if (isset($_POST['assign_ticket'])) {
     }
 
     // Update ticket & insert reply
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $assigned_to, ticket_status = '$ticket_status' WHERE ticket_id = $ticket_id");
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $assigned_to, ticket_status = $ticket_status WHERE ticket_id = $ticket_id");
+    if ($assign_closes_ticket) {
+        // stamp resolved/closed like the close handlers do (a "Counts as closed" status included)
+        mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW()), ticket_closed_by = IF(ticket_closed_by = 0, " . intval($session_user_id) . ", ticket_closed_by) WHERE ticket_id = $ticket_id");
+    }
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$ticket_reply', ticket_reply_type = 'Internal', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
@@ -1734,7 +1755,7 @@ if (isset($_POST['bulk_merge_tickets'])) {
                     mysqli_query($mysqli, "UPDATE tickets SET ticket_first_response_at = NOW() WHERE ticket_id = $ticket_id");
                 }
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number bulk merged into <a href=\"ticket.php?ticket_id=$merge_into_ticket_id\">$ticket_prefix$merge_into_ticket_number</a>. Comment: $merge_comment', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = '5', ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
 
                 // Update new parent ticket
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number was bulk merged into this ticket with comment: $merge_comment.<br><br><b>$ticket_subject</b><br>$ticket_details', ticket_reply_time_worked = '00:00:00', ticket_reply_type = 'System', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $merge_into_ticket_id");
@@ -2768,7 +2789,7 @@ if (isset($_POST['merge_ticket'])) {
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number merged into <a href=\"ticket.php?ticket_id=$merge_into_ticket_id\">$ticket_prefix$merge_into_ticket_number</a>. Comment: $merge_comment', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = '5', ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
 
     //Update new parent ticket
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number was merged into this ticket with comment: $merge_comment.<br><br><b>$ticket_subject</b><br>$ticket_details', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $merge_into_ticket_id");

@@ -2387,7 +2387,7 @@ function getCsatReport(mysqli $mysqli, $date_from, $date_to, $client_id = null, 
     $followup_row = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT COUNT(ticket_id) AS c FROM tickets
          WHERE ticket_csat_rating IS NOT NULL AND ticket_csat_rating <= " . intval($low_rating_threshold) . "
-           AND ticket_status != 5 AND ticket_archived_at IS NULL$client_clause"));
+           AND ticket_status != " . ticketClosedStatusId($mysqli) . " AND ticket_archived_at IS NULL$client_clause"));
 
     $summary = [
         'total_closed'          => $total_closed,
@@ -4592,7 +4592,9 @@ function ticketSyncClosingStatus($mysqli, int $ticket_id, int $old_status_id, in
 
         return true;
     }
-    if (in_array($old_status_id, $closing, true) && !in_array($new_status_id, [4, 5], true)) {
+    // RR4: Resolved/Closed are decided by NAME (ticketStatusClosesTicket), the literal ids 4/5 only when that helper is not loaded
+    $newCloses = function_exists('ticketStatusClosesTicket') ? ticketStatusClosesTicket($mysqli, $new_status_id) : in_array($new_status_id, [4, 5], true);
+    if (in_array($old_status_id, $closing, true) && !$newCloses) {
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_resolved_at = NULL, ticket_closed_at = NULL, ticket_closed_by = 0 WHERE ticket_id = " . intval($ticket_id));
     }
 
@@ -4919,7 +4921,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
         }
         $client_name = cleanInput($row['client_name']);
 
-        if ($ticket_status == 5) {
+        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status)) {
             $config_ticket_prefix_esc = mysqli_real_escape_string($mysqli, $config_ticket_prefix);
             $ticket_number_esc2 = mysqli_real_escape_string($mysqli, $ticket_number);
 

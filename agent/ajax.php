@@ -582,7 +582,25 @@ if (isset($_GET['share_generate_link'])) {
             $item_encrypted_otp = $iv_otp . $otp_ct;
         }
 
-        \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $item_id, 'shared', "$session_name generated a share link exposing credential $item_name");
+        // RR4-7: the share's counted reveal event is recorded under the per-user lock, after a fresh count (the check above was lock-free for
+        // this path, so a racing reveal/export could have used the room since); fail closed.
+        require_once __DIR__ . '/../includes/vault_reveal.php';
+        $share_reveal_ok = false;
+        if (vaultRevealLockAcquire($mysqli, (int) $session_user_id)) {
+            try {
+                if (vaultRevealCount($mysqli, (int) $session_user_id) < secSettingInt('vault_reveal_limit', $mysqli)) {
+                    \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $item_id, 'shared', "$session_name generated a share link exposing credential $item_name");
+                    $share_reveal_ok = true;
+                }
+            } finally {
+                vaultRevealLockRelease($mysqli, (int) $session_user_id);
+            }
+        }
+        if (!$share_reveal_ok) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Reveal limit reached (10 minutes). Try again shortly.']);
+            exit;
+        }
     }
 
     // Insert entry into DB
@@ -1283,22 +1301,22 @@ if (isset($_POST['update_kanban_ticket'])) {
         $ticketWasMoved = !($oldStatusRaw === false || $oldStatusRaw === 'false' || $oldStatusRaw === '');
         $oldStatus = $ticketWasMoved ? intval($oldStatusRaw) : false;
 
-        $statuses['Closed'] = 5;
-        $statuses['Resolved'] = 4;
+        // RR4-3: Closed / Resolved are decided by status NAME (and "Counts as closed"), never by the literal ids 4/5
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        $statuses['Closed'] = ticketClosedStatusId($mysqli);
 
         // Continue if status is null / Closed
         if ($status === null || $status === $statuses['Closed']) {
             continue;
         }
 
-
-        // IT-DS-85: a moved card needs a real, active status; resolving through the board obeys the outtake gate like resolve_ticket
-        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        // IT-DS-85: a moved card needs a real, active status; resolving or closing through the board obeys the outtake gate like resolve_ticket
+        // (any status that closes: Resolved, Closed or a "Counts as closed" one, as chosen or after the Resolved->Closed alias)
         if ($oldStatus !== false) {
             if (!ticketStatusIdIsActive($mysqli, $status)) {
                 continue;
             }
-            if ($status === $statuses['Resolved'] && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+            if (ticketSelectionClosesTicket($mysqli, $status) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
                 continue;
             }
         }
@@ -1313,11 +1331,12 @@ if (isset($_POST['update_kanban_ticket'])) {
             customAction('ticket_update', $ticket_id);
         } else {
             // If the ticket was moved from a resolved status to another status, we need to update ticket_resolved_at
-            if ($oldStatus === $statuses['Resolved']) {
+            if (ticketStatusIsResolvedAlias($mysqli, (int) $oldStatus)) {
                 mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_order = $kanban, ticket_status = $status, ticket_resolved_at = NULL, ticket_closed_at = NULL, ticket_closed_by = 0 WHERE ticket_id = $ticket_id");
+                ticketSyncClosingStatus($mysqli, $ticket_id, (int) $oldStatus, (int) $status, (int) $session_user_id);   // moved on into a "Counts as closed" status: stays closed
                 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/sla_functions.php'; slaSyncPause($mysqli, $ticket_id);
                 customAction('ticket_update', $ticket_id);
-            } elseif ($status === $statuses['Resolved']) {
+            } elseif (ticketStatusIsResolvedAlias($mysqli, $status)) {
                 // Resolved is an immediate alias for Closed everywhere else in this
                 // app (reply form, quick-status, status dropdown, bulk reply) - match
                 // that here too instead of leaving the ticket at status 4 relying on
