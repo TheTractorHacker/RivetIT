@@ -1,6 +1,7 @@
 <?php
 
 require_once __DIR__ . '/includes/vault_reveal_guard.php';   // IT-DS-20: the one guard every plaintext credential disclosure calls
+require_once __DIR__ . '/includes/upload_extension.php';   // IT-DS-94
 require_once __DIR__ . '/includes/campaign_claim.php';   // IT-DS-91
 require_once __DIR__ . '/includes/recurring_validation.php';   // IT-DS-7
 require_once __DIR__ . '/includes/time_worked.php';   // IT-DS-41
