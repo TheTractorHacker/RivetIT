@@ -50,3 +50,23 @@ function reauthCheckPassword(mysqli $mysqli, int $userId, string $storedHash, st
     reauthRecordFailure($userId, $action);
     return 'wrong';
 }
+
+
+if (!function_exists('passkeyEnrolFreshSignIn')) {
+    /**
+     * IR27: an account that signs in through an identity provider (azure / oidc / odoo) or has no local password cannot confirm a password
+     * when it adds a passkey. A passkey is a permanent sign-in credential that keeps working after the IdP account is disabled, so a live
+     * session alone (a stolen cookie, same-origin script) must not be enough: the session must come from a FRESH sign-in. The sign-in
+     * paths stamp $_SESSION['agent_auth_time'] (login.php, includes/oidc_portal.php, passkey_auth_complete.php); an old or missing stamp
+     * means the user has to sign in again first.
+     *
+     * @param array $session $_SESSION
+     */
+    function passkeyEnrolFreshSignIn(array $session, ?int $now = null, int $windowSeconds = 600): bool
+    {
+        $at = (int) ($session['agent_auth_time'] ?? 0);
+        $now ??= time();
+
+        return $at > 0 && $at <= $now + 5 && ($now - $at) <= $windowSeconds;
+    }
+}

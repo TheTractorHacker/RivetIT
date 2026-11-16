@@ -50,10 +50,16 @@ if (!hash_equals((string) ($_SESSION['csrf_token'] ?? ''), (string) ($_POST['csr
 }
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/reauth_throttle.php';
 $pkAuth = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password, user_auth_method FROM users WHERE user_id = $session_user_id LIMIT 1"));
-if ((string) ($pkAuth['user_password'] ?? '') !== '' && strtolower((string) ($pkAuth['user_auth_method'] ?? 'local')) === 'local'
-    && reauthCheckPassword($mysqli, $session_user_id, (string) $pkAuth['user_password'], (string) ($_POST['current_password'] ?? ''), 'passkey enrolment') !== 'ok') {
+if ((string) ($pkAuth['user_password'] ?? '') !== '' && strtolower((string) ($pkAuth['user_auth_method'] ?? 'local')) === 'local') {
+    if (reauthCheckPassword($mysqli, $session_user_id, (string) $pkAuth['user_password'], (string) ($_POST['current_password'] ?? ''), 'passkey enrolment') !== 'ok') {
+        http_response_code(401);
+        echo json_encode(['error' => 'Current password is incorrect']);
+        exit;
+    }
+} elseif (!passkeyEnrolFreshSignIn($_SESSION)) {
+    // IR27: identity-provider accounts (and accounts without a local password) have no password to confirm: require a recent sign-in instead.
     http_response_code(401);
-    echo json_encode(['error' => 'Current password is incorrect']);
+    echo json_encode(['error' => 'To add a passkey, sign out and sign in again with your company account, then add the passkey within 10 minutes.']);
     exit;
 }
 
