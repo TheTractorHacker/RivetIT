@@ -602,6 +602,12 @@ if (isset($_POST['export_credentials_csv'])) {
 
         //output each row of the data, format line as csv and write to file pointer
         while($row = mysqli_fetch_assoc($sql)){
+            // IT-DS-20: every exported credential is one counted reveal behind the step-up window and the 30-per-10-minutes cap.
+            $row_cid = intval($row['credential_id'] ?? 0);
+            if (!vaultRevealAllowed($mysqli, $row_cid, intval($row['credential_client_id'] ?? $client_id), 'credential_csv_export')) {
+                fputcsv($f, array($row['credential_name'], $row['credential_description'], '[withheld]', '[withheld]', '', $row['credential_uri'] ?? ''), $delimiter, $enclosure, $escape);
+                continue;
+            }
             $credential_username = decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username');
             $credential_password = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
             $lineData = array($row['credential_name'], $row['credential_description'], $credential_username, $credential_password, decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null), $row['credential_uri']);

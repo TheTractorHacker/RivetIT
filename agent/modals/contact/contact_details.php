@@ -1,6 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
+require_once '../../../includes/vault_reveal_guard.php';
 
 enforceUserPermission('module_client');
 
@@ -445,16 +446,16 @@ $has_contact_facts = $contact_email || $contact_phone || $contact_mobile || $loc
                                 $credential_uri = nullable_htmlentities($row['credential_uri']);
                                 $credential_uri_display = empty($credential_uri) ? "-" : $credential_uri;
 
-                                $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'username'));
+                                $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'username', 'contact_modal', false));
                                 if (empty($credential_username)) {
                                     $credential_username_display = "-";
                                 } else {
                                     $credential_username_display = "$credential_username <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
                                 }
 
-                                $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'password'));
+                                $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'password', 'contact_modal', false));
 
-                                $credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null)));
+                                $credential_otp_secret = nullable_htmlentities(vaultGuardedDecryptOtp($mysqli, (string) ($row['credential_otp_secret'] ?? ''), (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'contact_modal', false));
                                 if (empty($credential_otp_secret)) {
                                     $otp_display = "-";
                                 } else {

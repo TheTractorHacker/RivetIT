@@ -1,6 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
+require_once '../../../includes/vault_reveal_guard.php';
 
 enforceUserPermission('module_credential');
 
@@ -17,6 +18,7 @@ $credential_uri          = nullable_htmlentities($row['credential_uri']);
 $credential_uri_2        = nullable_htmlentities($row['credential_uri_2']);
 $credential_uri_link     = sanitize_url($row['credential_uri']);
 $credential_uri_2_link   = sanitize_url($row['credential_uri_2']);
+vaultRevealRequireOrDenyModal($mysqli, $credential_id, $client_id, 'credential_view');   // IT-DS-20: step-up window + reveal cap (one reveal for this view)
 $credential_username     = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
 $credential_password_raw = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
 $credential_password     = nullable_htmlentities($credential_password_raw);

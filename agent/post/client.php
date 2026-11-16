@@ -1879,9 +1879,15 @@ if (isset($_POST["export_client_pdf"])) {
         while ($row = mysqli_fetch_assoc($sql_credentials)) {
             $credential_name = nullable_htmlentities($row["credential_name"]);
             $credential_description = getFallback(nullable_htmlentities($row["credential_description"]));
-            $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
-            $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
-            $credential_totp_secret = getFallback(nullable_htmlentities($row['credential_otp_secret']));
+            // IT-DS-20: each credential in the PDF is one counted reveal (step-up window + reveal cap); IT-DS-92: the TOTP seed is decrypted, not printed as ciphertext.
+            if (vaultRevealAllowed($mysqli, intval($row['credential_id'] ?? 0), intval($row['credential_client_id'] ?? $client_id), 'client_pdf_export')) {
+                $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
+                $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
+                $credential_totp_secret = getFallback(nullable_htmlentities(decryptOtpSecret((string) ($row['credential_otp_secret'] ?? ''), $row['credential_id'] ?? null)));
+            } else {
+                $credential_username = $credential_password = '[withheld]';
+                $credential_totp_secret = getFallback('');
+            }
             $credential_uri = getFallback(nullable_htmlentities($row["credential_uri"]));
             $html .= "
             <tr>

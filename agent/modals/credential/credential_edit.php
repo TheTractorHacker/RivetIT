@@ -1,6 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
+require_once '../../../includes/vault_reveal_guard.php';
 
 enforceUserPermission('module_credential', 2);
 
@@ -17,6 +18,7 @@ $credential_uri = nullable_htmlentities($row['credential_uri']);
 $credential_uri_2 = nullable_htmlentities($row['credential_uri_2']);
 $credential_uri_link = sanitize_url($row['credential_uri']);
 $credential_uri_2_link = sanitize_url($row['credential_uri_2']);
+vaultRevealRequireOrDenyModal($mysqli, $credential_id, $client_id, 'credential_edit');   // IT-DS-20 (also stops a blank form from overwriting the stored secrets)
 $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
 $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
 $credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null));
