@@ -142,8 +142,8 @@ $rmm_client_stats = null;
 if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
     $rmm_client_stats = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT SUM(arl.rmm_status='online') as online_cnt, SUM(arl.rmm_status='offline') as offline_cnt, COUNT(arl.id) as total_cnt,
-                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status='new' AND ra.severity IN ('critical','error')) as crit_alerts,
-                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status='new') as total_alerts
+                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status IN ('new','ticket_failed') AND ra.severity IN ('critical','error')) as crit_alerts,
+                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status IN ('new','ticket_failed')) as total_alerts
          FROM asset_rmm_links arl JOIN assets a ON a.asset_id=arl.asset_id WHERE a.asset_client_id=$client_id AND a.asset_archived_at IS NULL"
     ));
 }

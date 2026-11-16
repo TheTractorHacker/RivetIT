@@ -2564,13 +2564,15 @@ function getContractIncludedIssuesUsage(mysqli $mysqli, int $contract_id, ?int $
     $included_onsite = ($contract_row && $contract_row['contract_support_hours_included_onsite'] !== null)
         ? floatval($contract_row['contract_support_hours_included_onsite']) : null;
 
+    // IR35 / IT-DS-117: only tickets still in the contract's own department count (a ticket moved to another department no longer draws on it)
     $counts_row = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT
             SUM(CASE WHEN ticket_delivery_method = 'Remote' THEN 1 ELSE 0 END) AS remote_count,
             SUM(CASE WHEN ticket_delivery_method = 'Onsite' THEN 1 ELSE 0 END) AS onsite_count
          FROM tickets
          WHERE ticket_contract_id = " . intval($contract_id) . "
-           AND ticket_created_at BETWEEN '$from_dt' AND '$to_dt'"));
+           AND ticket_created_at BETWEEN '$from_dt' AND '$to_dt'
+           AND EXISTS (SELECT 1 FROM contracts c WHERE c.contract_id = tickets.ticket_contract_id AND (c.contract_client_id IS NULL OR c.contract_client_id = 0 OR c.contract_client_id = tickets.ticket_client_id))"));
     $used_remote = intval($counts_row['remote_count'] ?? 0) * INCLUDED_HOURS_PER_TICKET_REMOTE;
     $used_onsite = intval($counts_row['onsite_count'] ?? 0) * INCLUDED_HOURS_PER_TICKET_ONSITE;
 

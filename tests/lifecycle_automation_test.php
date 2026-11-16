@@ -95,7 +95,10 @@ class MockOdoo implements \ITFlow\Integrations\Odoo\OdooConnectorInterface
         $this->calls[] = [$model, $method, $kwargs];
         if ($method === 'search_read') {
             $email = '';
-            foreach ($kwargs['domain'] as $d) { if ($d[0] === 'work_email') { $email = $d[2]; } }
+            foreach ($kwargs['domain'] as $d) {
+                if ($d[0] === 'id') { return array_values(array_filter($this->employees, fn ($e) => $e['id'] === $d[2])); }   // IR9: the linked employee is read by id
+                if ($d[0] === 'work_email') { $email = $d[2]; }
+            }
             // emulate =ilike: unescaped % and _ are wildcards, backslash escapes (IT-DS-164)
             $re = '';
             for ($i = 0, $n = strlen($email); $i < $n; $i++) {
@@ -385,6 +388,7 @@ ok($odoo->calls === [], 'dry run calls nothing');
 $db->query("UPDATE settings SET config_lifecycle_odoo_actions = 1 WHERE company_id = 1");
 $owf->retryAction((int) q1($db, "SELECT run_task_id FROM workflow_run_tasks WHERE run_id=$ro"), 1);
 ok(taskStatus($db, $ro, 'Odoo create') === 'completed' && count($odoo->employees) === 1, 'setting on: hr.employee created via the mock');
+$db->query("INSERT INTO contact_odoo_links SET contact_id=$o1, odoo_integration_id=1, odoo_employee_id=" . (int) $odoo->employees[0]['id']);   // IR9: the person is linked to that employee by the Odoo sync
 ok(end($odoo->calls)[1] === 'create' && end($odoo->calls)[2]['vals_list'][0]['job_title'] === 'Buyer', 'create carries name, work email and job title');
 $odoo->calls = [];
 $og->odooProvisionEmployee(['name' => 'Olga Odoo', 'email' => "olga.$suffix@example.test", 'title' => 'Buyer'], 1);
@@ -393,6 +397,11 @@ ok(count($odoo->employees) === 1 && !in_array('create', array_column($odoo->call
 $odoo->employees[] = ['id' => 500, 'active' => true, 'work_email' => "victim.$suffix@example.test", 'department_id' => [8, 'Finance']];
 $mis = newContact($db, 'Mallory', "victim.$suffix@example.test", $deptSales);
 $rm = $owf->startRun($ot2, $mis, null);
+ok(taskStatus($db, $rm, 'Odoo archive') === 'action_failed' && end($odoo->employees)['active'] === true && str_contains((string) q1($db, "SELECT last_error FROM workflow_run_tasks WHERE run_id=$rm"), 'not linked'), 'IR9: a contact that is only e-mail-matched (no Odoo link) cannot archive someone else\'s employee, even with the right department name');
+$db->query("INSERT INTO contact_odoo_links SET contact_id=$mis, odoo_integration_id=1, odoo_employee_id=500");
+$odoo->employees[count($odoo->employees) - 1]['department_id'] = [8, 'Finance'];
+$mgrOk = true;
+$owf->retryAction((int) q1($db, "SELECT run_task_id FROM workflow_run_tasks WHERE run_id=$rm"), 1);
 ok(taskStatus($db, $rm, 'Odoo archive') === 'action_failed' && end($odoo->employees)['active'] === true && str_contains((string) q1($db, "SELECT last_error FROM workflow_run_tasks WHERE run_id=$rm"), 'department'), 'IT-DS-164: an Odoo employee of another department is not archived');
 $wild = newContact($db, 'Wild', "vic_im.$suffix@example.test", $deptFinanceName ?? $deptSales);
 $wc = $og->odooProvisionEmployee(['name' => 'W', 'email' => "vic_im.$suffix@example.test", 'title' => 't'], 1);
@@ -401,6 +410,7 @@ $ro2 = $owf->startRun($ot2, $o1, null);
 ok(taskStatus($db, $ro2, 'Odoo archive') === 'completed' && $odoo->employees[0]['active'] === false, 'archive sets active=false (never unlink)');
 ok(!in_array('unlink', array_column($odoo->calls, 1), true), 'no unlink call was ever made');
 $o2 = newContact($db, 'Ghost Odoo', "ghost.$suffix@example.test", $deptSales);
+$db->query("INSERT INTO contact_odoo_links SET contact_id=$o2, odoo_integration_id=1, odoo_employee_id=9999");
 $ro3 = $owf->startRun($ot2, $o2, null);
 ok(taskStatus($db, $ro3, 'Odoo archive') === 'action_failed', 'an employee missing in Odoo is a failure, not a silent success');
 $db->query("UPDATE settings SET config_lifecycle_odoo_actions = 0 WHERE company_id = 1");
@@ -444,6 +454,8 @@ file_put_contents($store, json_encode([['id' => 'u-1', 'userPrincipalName' => "e
 $proc = proc_open(['php', '-S', "127.0.0.1:$port", $ROOT . '/tests/support/graph_mock_router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $ROOT, ['GRAPH_MOCK_STORE' => $store, 'GRAPH_MOCK_LOG' => $glog, 'PATH' => getenv('PATH')]);
 usleep(600000);
 $db->query("INSERT INTO microsoft_integrations SET tenant_id='tenant-x', client_id='client-x', client_secret_enc='" . $db->real_escape_string(encryptSetting('not-a-real-secret')) . "', enabled=1");
+$mi = (int) $db->insert_id;
+$db->query("INSERT INTO microsoft_directory_users SET microsoft_integration_id=$mi, entra_id='u-1', contact_id=$emp, last_seen_at=NOW()");   // IR9: the directory sync linked this account to the person
 $gopts = ['graph_base' => "http://127.0.0.1:$port/v1.0", 'authority' => "http://127.0.0.1:$port", 'sleep' => static function ($s) {}];
 $mt = newTemplate($db, 'M365 ' . $suffix, 'onboarding');
 $svc->add($mt, ['title' => 'Give licence', 'task_type' => 'action', 'action_type' => 'entra_assign_license', 'action_config' => ['skus' => $sku]]);

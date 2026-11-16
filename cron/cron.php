@@ -805,12 +805,14 @@ try {
 // recent jobs as a fallback, so a failed backup always raises an alert even
 // if the webhook was never set up or didn't fire.
 try {
-$config_comet_enabled    = intval($row['config_comet_enabled'] ?? 0);
-$config_comet_auto_ticket = intval($row['config_comet_auto_ticket'] ?? 0);   // read by comet_auto_ticket_enabled()
-$config_comet_totp_secret = decryptSetting($row['config_comet_totp_secret'] ?? '');
-$config_comet_server_url  = $row['config_comet_server_url'] ?? '';
-$config_comet_admin_user  = $row['config_comet_admin_user'] ?? '';
-$config_comet_admin_pass  = decryptSetting($row['config_comet_admin_pass'] ?? '');
+// IR40 / IT-DS-136: $row is null here (the loops above leave it that way); the stable copy of the settings row holds these. This turns the
+// Comet polling fallback (and the TLS-off warning, IT-DS-12/31) on for installs that have Comet enabled.
+$config_comet_enabled    = intval($settings_row['config_comet_enabled'] ?? 0);
+$config_comet_auto_ticket = intval($settings_row['config_comet_auto_ticket'] ?? 0);   // read by comet_auto_ticket_enabled()
+$config_comet_totp_secret = decryptSetting($settings_row['config_comet_totp_secret'] ?? '');
+$config_comet_server_url  = $settings_row['config_comet_server_url'] ?? '';
+$config_comet_admin_user  = $settings_row['config_comet_admin_user'] ?? '';
+$config_comet_admin_pass  = decryptSetting($settings_row['config_comet_admin_pass'] ?? '');
 
 if ($config_comet_enabled && !empty($config_comet_server_url)) {
     require_once dirname(__DIR__) . '/includes/comet.php';
@@ -1490,9 +1492,14 @@ if ($config_module_enable_rmm && !empty($config_rmm_auto_ticket_severities)) {
             } catch (\Throwable $e) {
                 // One alert that cannot be ticketed must not stop the other alerts or the jobs after this section (IT-DS-13).
                 cronSectionFailed('rmm auto-ticket for alert ' . intval($alert['id'] ?? 0), $e);
-                // Mark it so the same alert is not retried (and failed) on every run for ever; it stays visible in the alert list.
+                // Mark it so the same alert is not retried (and failed) on every run for ever. IR42: 'ticket_failed' is treated as an open, new alert
+                // everywhere alerts are listed and counted (alerts page, dashboards, asset and department panels) and carries an "Auto-ticket failed"
+                // marker; the Ticket button on the alerts page is the retry path.
                 try {
                     mysqli_query($mysqli, "UPDATE rmm_alerts SET status = 'ticket_failed' WHERE id = " . intval($alert['id'] ?? 0) . " AND ticket_id IS NULL AND status = 'new'");
+                    if (mysqli_affected_rows($mysqli) === 1) {
+                        appNotify('RMM Alert', 'Automatic ticket creation failed for an alert; it needs a manual ticket (alerts page, Ticket button): ' . mb_substr((string) ($alert['message'] ?? ''), 0, 200), '/agent/alerts.php', intval($alert['client_id'] ?? 0), intval($alert['id'] ?? 0));
+                    }
                 } catch (\Throwable $e2) {
                     cronSectionFailed('rmm auto-ticket bookkeeping', $e2);
                 }

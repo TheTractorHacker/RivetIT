@@ -183,7 +183,7 @@ if ($f['group'] !== '') {
                 <td style="min-width:9rem"><?php if ($a['subject_url']) { ?><a href="<?= rmmxH($a['subject_url']) ?>" class="rmmx-mono"><?= rmmxH($a['subject']) ?></a><?php } elseif ($a['subject']) { ?><span class="rmmx-mono"><?= rmmxH($a['subject']) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
                 <td><?php if ($a['client_id']) { ?><a href="/agent/client_overview.php?client_id=<?= (int) $a['client_id'] ?>"><?= rmmxH($a['client_name']) ?></a><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
                 <td><?php if ($checkOf($a) !== '') { ?><span class="rmmx-tag rmmx-mono"><?= rmmxH($checkOf($a)) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                <td class="rmmx-msg" title="<?= rmmxH($a['message']) ?>"><?= rmmxH(mb_strimwidth($msg, 0, 160, '…')) ?></td>
+                <td class="rmmx-msg" title="<?= rmmxH($a['message']) ?>"><?= rmmxH(mb_strimwidth($msg, 0, 160, '…')) ?><?php if (!empty($a['auto_ticket_failed'])) { ?> <span class="rmmx-tag" title="Automatic ticket creation failed for this alert. Use Ticket to retry, or Acknowledge it."><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Auto-ticket failed</span><?php } ?></td>
                 <td><?= rmmxWhen($a['created_at']) ?></td>
                 <td><span class="rmmx-tag" title="<?= rmmxH($src) ?>"><i class="fas <?= $icon ?>" aria-hidden="true"></i><span class="alert-src-label ms-1"><?= rmmxH(mb_strimwidth($src, 0, 22, '…')) ?></span></span></td>
                 <td class="text-end text-nowrap">

@@ -260,7 +260,14 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
     }
     $reply_raw  = trim($body['reply'] ?? '');
-    $time_w_raw = trim($body['time_worked'] ?? '');
+    $time_w_raw = trim((string) ($body['time_worked'] ?? ''));
+    // IR21 / IT-DS-41: one entry is 00:00:00 .. 23:59:59 (HH:MM or HH:MM:SS); a negative or 24h+ value is refused, never stored
+    if ($time_w_raw !== '') {
+        require_once dirname(__DIR__, 2) . '/includes/time_worked.php';
+        $time_w_norm = timeWorkedNormalize($time_w_raw);
+        if ($time_w_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
+        $time_w_raw = $time_w_norm;
+    }
     $reply      = mysqli_real_escape_string($mysqli, $reply_raw);
     $time_w     = mysqli_real_escape_string($mysqli, $time_w_raw);
     $onsite     = isset($body['onsite']) ? intval($body['onsite']) : 0;
@@ -277,6 +284,12 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $status_id_check = mysqli_fetch_assoc(mysqli_query($mysqli,
             "SELECT ticket_status_id, ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $status_id_raw LIMIT 1"));
         if (!$status_id_check) api_error(400, 'invalid status_id');
+        // IR22 / IT-DS-85: a reply that closes the ticket (Resolved, Closed, "Counts as closed") follows the outtake rule; refused before anything is saved
+        if (ticketStatusClosesTicket($mysqli, $status_id_raw) || in_array($status_id_check['ticket_status_name'], ['Resolved', 'Closed'], true)) {
+            if (($outtake_block = ticketOuttakeBlockReason($mysqli, $id)) !== null) {
+                api_error(409, "Cannot resolve ticket - $outtake_block. Complete the outtake first.");
+            }
+        }
     }
 
     // Normalize type: Customer/Client/Portal/Website all mean a client-side reply.
@@ -469,7 +482,15 @@ if ($method === 'DELETE' && $id !== null && $sub === 'reply') {
 // LOG TIME
 if ($method === 'POST' && $id !== null && $sub === 'time') {
     $body       = json_decode(file_get_contents('php://input'), true) ?? [];
-    $time_worked = mysqli_real_escape_string($mysqli, trim($body['time_worked'] ?? ''));
+    $time_worked_raw = trim((string) ($body['time_worked'] ?? ''));
+    if ($time_worked_raw !== '') {
+        // IR21 / IT-DS-41: same range as the web handlers: HH:MM or HH:MM:SS, 00:00:00 .. 23:59:59
+        require_once dirname(__DIR__, 2) . '/includes/time_worked.php';
+        $time_worked_norm = timeWorkedNormalize($time_worked_raw);
+        if ($time_worked_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
+        $time_worked_raw = $time_worked_norm;
+    }
+    $time_worked = mysqli_real_escape_string($mysqli, $time_worked_raw);
     $note        = mysqli_real_escape_string($mysqli, trim($body['note'] ?? 'Time logged via mobile app'));
 
     if (!$time_worked) api_error(400, 'time_worked required (HH:MM:SS)');
@@ -818,6 +839,11 @@ if ($method === 'POST' && $id !== null && $sub === 'status') {
 
     $status_name_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $status"));
     if (!$status_name_row) api_error(400, 'invalid status_id');
+
+    // IR22 / IT-DS-85: closing (Closed, Resolved or a "Counts as closed" status) follows the outtake rule
+    if (ticketStatusClosesTicket($mysqli, (int) $status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $id)) !== null) {
+        api_error(409, "Cannot resolve ticket - $outtake_block. Complete the outtake first.");
+    }
 
     // Mirror the web app's close-ticket behavior exactly (ticket_status +
     // ticket_resolved_at + ticket_closed_at + ticket_closed_by all together) -

@@ -14,6 +14,8 @@ dsF_ok($a !== false && $b !== false && $a < $b, 'found the token-transport block
 $block = substr($src, $a, $b - $a);
 $block = str_replace(['header(', 'exit;', 'error_log('], ['k_test_header(', 'return;', 'k_test_log('], $block);
 $block = 'use ITFlow\Training\Kiosk\Core\KioskAuth; ' . $block;
+$block = str_replace('$k_src = null;', '$k_src = null; $kctx = $GLOBALS["T_kctx"];', $block);   // the page's $kctx (device or null)
+$GLOBALS['T_kctx'] = (object) ['device' => null];
 $GLOBALS['hdr'] = []; $GLOBALS['logs'] = [];
 function k_test_header(string $h, bool $replace = true, int $code = 0): void { $GLOBALS['hdr'][] = [$h, $code]; }
 function k_test_log(string $m): void { $GLOBALS['logs'][] = $m; }
@@ -38,9 +40,28 @@ dsF_ok($loc === "/kiosk/#d=$tok" && $code === 303 && $log === [], 'POST body d= 
 [$loc, $code, $log] = $run('POST', [], ['e' => $fleet, 'sn' => 'Z9'], []);
 dsF_ok($loc === "/kiosk/#e=$fleet&sn=Z9" && $code === 303 && $log === [], 'POST body e= + sn redirects');
 [$loc, $code, $log] = $run('GET', [], [], ['HTTP_X_KIOSK_DEVICE_TOKEN' => $tok]);
-dsF_ok($loc === "/kiosk/#d=$tok" && $code === 302 && $log === [], 'X-Kiosk-Device-Token header redirects, no deprecation');
+dsF_ok($loc === "/kiosk/?hdr=1#d=$tok" && $code === 302 && $log === [], 'X-Kiosk-Device-Token header redirects once (marker ?hdr=1), no deprecation');
 [$loc, $code, $log] = $run('GET', [], [], ['HTTP_X_KIOSK_FLEET_TOKEN' => $fleet, 'HTTP_X_KIOSK_SERIAL' => 'S1']);
-dsF_ok($loc === "/kiosk/#e=$fleet&sn=S1" && $log === [], 'X-Kiosk-Fleet-Token header redirects');
+dsF_ok($loc === "/kiosk/?hdr=1#e=$fleet&sn=S1" && $log === [], 'X-Kiosk-Fleet-Token header redirects once');
+// IR33: a client that sends the header on EVERY request must not loop
+[$loc] = $run('GET', ['hdr' => '1'], [], ['HTTP_X_KIOSK_DEVICE_TOKEN' => $tok]);
+dsF_ok($loc === '', 'IR33: the follow-up request (?hdr=1, header again) is NOT redirected again: the page renders and adopts the token');
+$GLOBALS['T_kctx'] = (object) ['device' => ['kiosk_id' => 1]];
+[$loc] = $run('GET', [], [], ['HTTP_X_KIOSK_DEVICE_TOKEN' => $tok]);
+dsF_ok($loc === '', 'IR33: once the browser holds a device the header is ignored (no redirect)');
+$GLOBALS['T_kctx'] = (object) ['device' => null];
+[$loc] = $run('GET', [], [], ['HTTP_X_KIOSK_DEVICE_TOKEN' => 'bad token']);
+dsF_ok($loc === '', 'IR33: a malformed header token is ignored, not redirected to the same URL');
+// simulated browser: follows redirects, always sends the header, adopts the token from the fragment (sets a device)
+$hops = 0; $url = '/kiosk/'; $get = []; $device = null;
+while ($hops < 10) {
+    $GLOBALS['T_kctx'] = (object) ['device' => $device];
+    [$loc] = $run('GET', $get, [], ['HTTP_X_KIOSK_DEVICE_TOKEN' => $tok]);
+    if ($loc === '') { break; }
+    $hops++;
+    $get = str_contains($loc, '?hdr=1') ? ['hdr' => '1'] : [];
+}
+dsF_ok($hops === 1 && $loc === '', "IR33: a header-always client reaches the page after exactly one redirect (hops=$hops)");
 [$loc] = $run('POST', [], ['d' => 'bad token'], []);
 dsF_ok($loc === '/kiosk/', 'a malformed token just goes home');
 [$loc] = $run('GET', ['d' => ['x']], [], []);

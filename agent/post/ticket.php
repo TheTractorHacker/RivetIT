@@ -556,7 +556,7 @@ if (isset($_POST['edit_ticket_status'])) {
     }
 
     // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
-    if ($new_status_id == 5 && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+    if (ticketStatusClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
         flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first.", "error");
         redirect();
     }
@@ -1192,7 +1192,7 @@ if (isset($_POST['quick_status_ticket'])) {
     if ($new_status_id == 4) { $new_status_id = 5; }
 
     // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
-    if ($new_status_id == 5 && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+    if (ticketStatusClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
         echo json_encode(['ok' => false, 'error' => "Cannot resolve ticket - $outtake_block."]);
         exit;
     }
@@ -1977,7 +1977,7 @@ if (isset($_POST['bulk_ticket_reply'])) {
             }
 
             // IT-DS-85: a reply that resolves the ticket follows the outtake rule; this ticket is skipped, the rest go on
-            if (in_array($ticket_status, [4, 5], true) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+            if (ticketStatusClosesTicket($mysqli, (int) $ticket_status) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
                 continue;
             }
 
@@ -2370,7 +2370,7 @@ if (isset($_POST['add_ticket_reply'])) {
     $ticket_reply = mysqli_escape_string($mysqli, $ticket_reply); // SQL Escape Ticket Reply
 
     // IT-DS-85: "Submit & Resolved" follows the same outtake rule as resolve_ticket; nothing is saved when it is blocked.
-    if (in_array($ticket_status, [4, 5], true) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+    if (ticketStatusClosesTicket($mysqli, (int) $ticket_status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
         flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first (nothing was saved).", "error");
         redirect();
     }
@@ -2824,7 +2824,8 @@ if (isset($_POST['change_client_ticket'])) {
 
     // Update ticket client & contact (IT-DS-twin-R14: the previous contact's emailed guest link stops working)
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id WHERE ticket_id = $ticket_id LIMIT 1");
+    // IR35 / IT-DS-117: the ticket keeps its contract only when that contract belongs to the new department (or to none); otherwise it is detached
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL) WHERE ticket_id = $ticket_id LIMIT 1");
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);
     }

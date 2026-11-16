@@ -313,13 +313,26 @@ class OdooDirectoryMapper {
                 if (intval($cands[0]['contact_user_id']) > 0 && !intval($cands[0]['has_link'])) {
                     return ['skipped', null];
                 }
+                // IR8: Step 1 has shown nobody holds this employee id, so a candidate that already carries a link in this integration is
+                // linked to a DIFFERENT employee. An e-mail match is never proof of identity, so an existing identity link is never moved
+                // from here (a login-owning peer with a known e-mail could otherwise take over a new hire's employee id). Skip it; an
+                // administrator relinks a genuine rehire in Odoo link checks.
+                if (intval($cands[0]['has_link'])) {
+                    if (function_exists('logApp')) {
+                        logApp('Odoo', 'warning', "Odoo employee #$odoo_employee_id matches contact #" . (int) $cands[0]['contact_id'] . " by e-mail, but that contact is already linked to another employee; not relinked (use Odoo link checks).");
+                    }
+                    return ['skipped', null];
+                }
                 $contact_id = intval($cands[0]['contact_id']);
             }
         }
 
         if ($contact_id !== null) {
+            // IR8: write the identity link first; only a contact that really holds it takes the employee's name, status and department.
+            if (!$this->upsertEmployeeLink($contact_id, $odoo_employee_id)) {
+                return ['skipped', null];
+            }
             $this->applyEmployeeFields($contact_id, $name_esc, $email, $email_esc, $employment_status, $active, $contact_client_id, $mapped_set_sql);
-            $this->upsertEmployeeLink($contact_id, $odoo_employee_id);
             return ['matched', $contact_id];
         }
 
@@ -417,7 +430,8 @@ class OdooDirectoryMapper {
         return $has;
     }
 
-    private function upsertEmployeeLink(int $contactId, int $odooEmployeeId): void {
+    /** @return bool true when the contact now holds the link for this employee id */
+    private function upsertEmployeeLink(int $contactId, int $odooEmployeeId): bool {
         $m       = $this->mysqli;
         $intg_id = $this->odooIntegrationId;
 
@@ -438,7 +452,7 @@ class OdooDirectoryMapper {
             if (function_exists('logApp')) {
                 logApp('Odoo', 'warning', "Odoo employee #$odooEmployeeId is already linked to contact #" . (int) $holder['contact_id'] . "; contact #$contactId was not linked to it.");
             }
-            return;
+            return false;
         }
 
         try {
@@ -454,7 +468,10 @@ class OdooDirectoryMapper {
             if (function_exists('logApp')) {
                 logApp('Odoo', 'warning', "Odoo employee #$odooEmployeeId link for contact #$contactId was refused by the unique key (another contact holds it).");
             }
+            return false;
         }
+
+        return true;
     }
 
     // client_currency_code/client_net_terms are NOT NULL with no DB default,

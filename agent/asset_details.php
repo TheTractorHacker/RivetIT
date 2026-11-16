@@ -348,7 +348,7 @@ if (isset($_GET['asset_id'])) {
                 if ($rmm_link['rmm_status'] === 'online')       { $rmm_badge = 'text-bg-success'; $rmm_border = '#28a745'; }
                 elseif ($rmm_link['rmm_status'] === 'offline')  { $rmm_badge = 'text-bg-danger';  $rmm_border = '#dc3545'; }
                 $rmm_alerts_count = intval((mysqli_fetch_assoc(mysqli_query($mysqli,
-                    "SELECT COUNT(*) as c FROM rmm_alerts WHERE asset_id=$asset_id AND status='new'"
+                    "SELECT COUNT(*) as c FROM rmm_alerts WHERE asset_id=$asset_id AND status IN ('new','ticket_failed')"
                 )) ?: ['c'=>0])['c']);
             }
         }
@@ -1186,7 +1186,7 @@ if (isset($_GET['asset_id'])) {
                                     <td><span class="badge <?= $ral_status_badge ?>"><?= nullable_htmlentities($ral['status']) ?></span></td>
                                     <td class="text-muted small"><?= nullable_htmlentities(substr($ral['created_at'], 0, 16)) ?></td>
                                     <td class="text-end pe-2">
-                                        <?php if ($ral['status'] === 'new' && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
+                                        <?php if (in_array($ral['status'], ['new', 'ticket_failed'], true) && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
                                         <button class="btn btn-xs btn-warning" data-rmm-action="alert" data-alert-id="<?= $ral_id ?>" data-alert-action="acknowledge">Ack</button>
                                         <?php endif; ?>
                                         <?php if ($ral['status'] !== 'resolved' && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>

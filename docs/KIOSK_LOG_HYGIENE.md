@@ -10,6 +10,8 @@ Both tokens are credentials. A query string is written to the web server's acces
   * a request header `X-Kiosk-Device-Token: <token>` or `X-Kiosk-Fleet-Token: <fleet token>` (optionally `X-Kiosk-Serial: <serial>`),
   
   and answers with the same bare redirect to the fragment form (`/kiosk/#d=...`, `/kiosk/#e=...`), which no server sees. A POST gets a 303.
+  The header is for enrolling a browser that has no device yet: the answer is a single redirect to `/kiosk/?hdr=1#d=...`, and once the browser holds
+  a device (or the request already carries `?hdr=1`) the header is ignored, so a client that adds it to every request does not loop.
 * The query form keeps working for tablets that were enrolled with it. Each use writes one line to the PHP error log starting with
   `RivetIT kiosk: DEPRECATED token in the query string` (never the token itself). Re-issue the start URL as the fragment form
   (`https://<host>/kiosk/#d=<token>`) when you can; the generator still hands out `?d=` because Windows kiosk mode needs a plain URL.

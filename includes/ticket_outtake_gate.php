@@ -22,6 +22,19 @@ function ticketOuttakeBlockReason(mysqli $mysqli, int $ticketId): ?string
     return null;
 }
 
+/**
+ * IR22: does applying this status close or resolve the ticket? Resolved (4), Closed (5) and every status marked "Counts as closed"
+ * (ticket_status_closes_ticket) do; each of those paths must pass ticketOuttakeBlockReason() first.
+ */
+function ticketStatusClosesTicket(mysqli $mysqli, int $statusId): bool
+{
+    if ($statusId === 4 || $statusId === 5) {
+        return true;
+    }
+
+    return function_exists('ticketClosingStatusIds') && in_array($statusId, ticketClosingStatusIds($mysqli), true);
+}
+
 /** Is this an existing, active ticket status id? */
 function ticketStatusIdIsActive(mysqli $mysqli, int $statusId): bool
 {

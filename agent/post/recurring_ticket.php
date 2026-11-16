@@ -266,6 +266,13 @@ if (isset($_GET['force_recurring_ticket'])) {
         $frequency = sanitizeInput(strtolower($row['recurring_ticket_frequency']));
         $billable = intval($row['recurring_ticket_billable']);
         $old_next_recurring_date = sanitizeInput($row['recurring_ticket_next_run']);
+        // IR25 / IR41 (IT-DS-7): the same guard as the bulk handler, BEFORE the ticket number is reserved, the ticket raised or any mail
+        // queued: a legacy row whose frequency or run date cannot be read would otherwise raise the ticket and e-mail the customer
+        // and then fail on the next-run arithmetic, so every retry raised another one.
+        if (recurringTicketFrequencyCanonical($frequency) === null || recurringTicketDateValid($old_next_recurring_date) === null) {
+            flash_alert("Recurring Ticket Force failed - its frequency or next run date is not readable. Edit the recurring ticket and save it first.", 'error');
+            redirect();
+        }
         $created_id = intval($row['recurring_ticket_created_by']);
         $assigned_id = resolveTicketAssignee(intval($row['recurring_ticket_assigned_to']));
         $contact_id = intval($row['recurring_ticket_contact_id']);

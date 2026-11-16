@@ -402,7 +402,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             if (empty($context['alert_id'])) return null;
             $aid = intval($context['alert_id']);
             mysqli_query($mysqli,
-                "UPDATE rmm_alerts SET status = 'acknowledged', acknowledged_at = NOW() WHERE id = $aid AND status = 'new'"
+                "UPDATE rmm_alerts SET status = 'acknowledged', acknowledged_at = NOW() WHERE id = $aid AND status IN ('new','ticket_failed')"
             );
             return "acknowledged alert #$aid";
 

@@ -34,5 +34,15 @@ $ok($r['skipped'] === 1 && $link(103) === 0, 'two contacts with the same email: 
 $id = (int) $m->query("SELECT contact_id FROM contacts WHERE contact_email='login@x.test'")->fetch_row()[0];
 $m->query("INSERT INTO contact_odoo_links SET contact_id=$id, odoo_integration_id=7, odoo_employee_id=50");
 $r = $sync(104, 'login@x.test');
-$ok($r['matched'] === 1 && $link(104) === 1, 'a contact already linked in this integration (rehire, new employee id) is relinked');
+// IR8: an e-mail match must never move an existing identity link (a login-owning, linked peer must not take a new hire's employee id)
+$ok($r['skipped'] === 1 && $link(104) === 0, 'IR8: a contact already linked to another employee is NOT relinked to a new employee id by an email match');
+$ok($link(50) === 1, 'IR8: its original link is untouched');
+$ok($m->query("SELECT contact_name FROM contacts WHERE contact_id=$id")->fetch_row()[0] === 'Login', 'IR8: and it is not renamed / moved to the new hire');
+// the employee id held by another contact is refused as well
+$m->query("INSERT INTO contacts SET contact_name='Holder', contact_email='holder@x.test', contact_created_at=NOW()");
+$hid = (int) $m->insert_id;
+$m->query("INSERT INTO contact_odoo_links SET contact_id=$hid, odoo_integration_id=7, odoo_employee_id=60");
+$m->query("INSERT INTO contacts SET contact_name='Thief', contact_email='thief@x.test', contact_created_at=NOW()");
+$r = $sync(60, 'thief@x.test');
+$ok($r['updated'] === 1 && (int) $m->query("SELECT contact_id FROM contact_odoo_links WHERE odoo_employee_id=60")->fetch_row()[0] === $hid, 'IR8: an employee id held by another contact stays with its holder');
 exit($fails ? 1 : 0);

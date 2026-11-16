@@ -238,6 +238,14 @@ function projectTaskContext($mysqli, int $task_id): ?array
  * SET fragment (no leading comma) that moves a task into a lane with the same rules as the Kanban drag in agent/ajax.php:
  * Done completes it (keeping an earlier completion time/author), any other lane clears completion. Returns '' for an unknown lane.
  */
+/** IR20 / IT-DS-99: true when this task has a pending or declined approval, so no path may complete it. */
+function projectTaskDoneBlocked($mysqli, int $task_id): bool
+{
+    require_once __DIR__ . '/task_approval_guard.php';
+
+    return taskApprovalBlocks($mysqli, $task_id);
+}
+
 function projectTaskStatusSql($mysqli, string $status, int $user_id): string
 {
     if (!in_array($status, projectTaskLanes(), true)) {
@@ -452,7 +460,8 @@ function projectTaskApplyPostedExtras($mysqli, int $task_id, int $project_id, in
     }
     // Only a lane the person actually changed is applied (an untouched lane must not undo a progress they typed)
     $became_done = false;
-    if (!empty($_POST['status']) && (string) $_POST['status'] !== (string) ($_POST['status_orig'] ?? '')) {
+    if (!empty($_POST['status']) && (string) $_POST['status'] !== (string) ($_POST['status_orig'] ?? '')
+        && !((string) $_POST['status'] === 'Done' && projectTaskDoneBlocked($mysqli, $task_id))) {   // IR20: a task waiting for approval is not completed from the form
         $status_sql = projectTaskStatusSql($mysqli, (string) $_POST['status'], $user_id);
         if ($status_sql !== '') {
             mysqli_query($mysqli, "UPDATE tasks SET $status_sql WHERE task_id = $task_id");
