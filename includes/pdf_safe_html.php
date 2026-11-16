@@ -32,6 +32,18 @@ function rivetPdfSafeHtml(string $html): string
     // would end the wrapper early and everything after it would silently vanish. The wrapper tags are ours, so the user's are removed.
     $html = (string) preg_replace('~</?(?:html|body)\b[^>]*>~i', '', $html);
 
+    // (IR4) libxml parses xmp, plaintext, noembed, noframes (and iframe, noscript, template, textarea, title, style, script) as RAW TEXT: the
+    // markup inside never becomes elements, so walk() cannot see it, saveHTML() writes it back verbatim and TCPDF's regex passes then fetch the
+    // <img src> / <link href> found inside. Remove each of these elements together with their content BEFORE the parse. An unclosed one (and
+    // <plaintext>, which has no end tag) swallows the rest of the document, exactly as a browser would, so it is removed to the end. Repeat until
+    // stable so a fragment cannot be rebuilt out of the pieces left around a removed element.
+    $rawText = 'xmp|plaintext|noembed|noframes|iframe|noscript|template|textarea|title|style|script|listing|math|svg';
+    do {
+        $before = $html;
+        $html = (string) preg_replace('~<\s*(' . $rawText . ')\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>.*?(?:<\s*/\s*\1\b[^>]*>|\z)~is', '', $html);
+        $html = (string) preg_replace('~<\s*/?\s*(?:' . $rawText . ')\b[^>]*>?~i', '', $html);
+    } while ($html !== $before);
+
     $prev = libxml_use_internal_errors(true);
     $dom = new DOMDocument();
     $dom->loadHTML('<?xml encoding="UTF-8"><html><body>' . $html . '</body></html>', LIBXML_NOWARNING | LIBXML_NOERROR | LIBXML_NONET);
@@ -114,6 +126,11 @@ function rivetPdfSafeHtml(string $html): string
     $out = '';
     foreach ($body->childNodes as $c) {
         $out .= $dom->saveHTML($c);
+    }
+
+    // Last guard: text nodes are re-escaped by saveHTML(), so a literal <link / <style / raw-text opener left in the output would be a real tag.
+    if (preg_match('~<\s*(?:link|style|script|' . $rawText . ')\b~i', $out) === 1) {
+        return '';
     }
 
     return $out;
