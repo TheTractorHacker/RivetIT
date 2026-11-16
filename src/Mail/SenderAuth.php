@@ -43,16 +43,17 @@ final class SenderAuth
      * @param string $raw        the original message bytes ('' when unavailable)
      * @param list<string> $trustedAuthservIds
      * @param bool $holdUnenforcedFailures opt-in: evidence of failure holds the mail even when the From domain's DMARC policy is not enforcing
+     * @param int|null $evaluateAt unix time the DKIM x= expiry is judged against: null = now; a RECHECK passes the time the message was received (RR4-6)
      * @return 'pass'|'fail'|'unauthenticated'|'dns_error'|'unverified'|'none'
      */
-    public function evaluate(string $raw, string $fromEmail, array $trustedAuthservIds = [], bool $mxTrusted = false, bool $holdUnenforcedFailures = false): string
+    public function evaluate(string $raw, string $fromEmail, array $trustedAuthservIds = [], bool $mxTrusted = false, bool $holdUnenforcedFailures = false, ?int $evaluateAt = null): string
     {
-        $v = $this->decide($raw, $fromEmail, $trustedAuthservIds, $mxTrusted, $holdUnenforcedFailures);
+        $v = $this->decide($raw, $fromEmail, $trustedAuthservIds, $mxTrusted, $holdUnenforcedFailures, $evaluateAt);
         $this->last['verdict'] = $v;
         return $v;
     }
 
-    private function decide(string $raw, string $fromEmail, array $trustedIds, bool $mxTrusted, bool $holdUnenforced): string
+    private function decide(string $raw, string $fromEmail, array $trustedIds, bool $mxTrusted, bool $holdUnenforced, ?int $evaluateAt = null): string
     {
         $fromDomain = strtolower(trim((string) substr(strrchr('@' . $fromEmail, '@') ?: '', 1)));
         $this->last = ['verdict' => 'none', 'source' => '', 'detail' => ''];
@@ -63,6 +64,7 @@ final class SenderAuth
         [$rawHeaders] = $raw !== '' && strlen($raw) <= DkimVerifier::MAX_MESSAGE_BYTES ? DkimVerifier::splitMessage($raw) : [[]];
         $headers = $raw !== '' ? RawHeaders::parse(substr($raw, 0, 262144)) : [];
         $evidenceOfFailure = false;
+        $dkimKeyTemperror = false;
 
         // 0. the From domain's DMARC policy, FIRST: an attacker-controlled SPF record or DKIM key chain must not be able to use up the
         //    resolver's per-message query budget before this lookup is made (RR2-2). 'error' = the lookup failed.
@@ -88,7 +90,7 @@ final class SenderAuth
 
         // 2. DKIM
         if ($raw !== '') {
-            foreach ((new DkimVerifier($this->dns))->verify($raw) as $r) {
+            foreach ((new DkimVerifier($this->dns))->verify($raw, $evaluateAt) as $r) {
                 if ($r['result'] === 'pass' && self::aligned($fromDomain, $r['domain'])) {
                     $this->last['source'] = 'dkim';
                     $this->last['detail'] = 'DKIM pass for ' . $r['domain'];
@@ -96,6 +98,10 @@ final class SenderAuth
                 }
                 if ($r['result'] === 'fail' && self::aligned($fromDomain, $r['domain'])) {
                     $evidenceOfFailure = true;
+                    $this->last['detail'] = trim($this->last['detail'] . ' DKIM ' . $r['domain'] . ': ' . $r['reason'] . '.');
+                }
+                if ($r['result'] === 'temperror' && self::aligned($fromDomain, $r['domain'])) {   // RR4-6: the key lookup failed: not a verdict on the signature
+                    $dkimKeyTemperror = true;
                     $this->last['detail'] = trim($this->last['detail'] . ' DKIM ' . $r['domain'] . ': ' . $r['reason'] . '.');
                 }
             }
@@ -122,6 +128,11 @@ final class SenderAuth
         if ($policy === 'error') {   // RR2-2 / RR3-3: never "no policy"; held under its own reason and re-checked when DNS recovers
             $this->last['source'] = 'dmarc';
             $this->last['detail'] = trim($this->last['detail'] . ' DNS error: the DMARC policy of the From domain could not be looked up, so the sender cannot be authenticated yet.');
+            return 'dns_error';
+        }
+        if ($dkimKeyTemperror && ($enforcing || $holdUnenforced)) {   // RR4-6: partial outage (DMARC answered, the DKIM key did not): same hold + alert + recheck as a DMARC error
+            $this->last['source'] = 'dkim';
+            $this->last['detail'] = trim($this->last['detail'] . ' DNS error: the DKIM key of an aligned signature could not be looked up, so the sender cannot be authenticated yet.');
             return 'dns_error';
         }
         if ($evidenceOfFailure) {
