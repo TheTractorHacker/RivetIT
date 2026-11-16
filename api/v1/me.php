@@ -125,24 +125,44 @@ if ($method === 'PUT' && isset(json_decode(file_get_contents('php://input'), tru
 
 if ($method === 'PUT' || $method === 'POST') {
     $body     = json_decode(file_get_contents('php://input'), true) ?? [];
-    $name     = mysqli_real_escape_string($mysqli, trim($body['name'] ?? ''));
-    $email    = mysqli_real_escape_string($mysqli, trim($body['email'] ?? ''));
+    $name_raw  = trim((string) ($body['name'] ?? ''));
+    $email_raw = trim((string) ($body['email'] ?? ''));
     $cur_pass = trim($body['current_password'] ?? '');
     $new_pass = trim($body['new_password'] ?? '');
 
-    if (!$name || !$email) api_error(400, 'name and email required');
+    if ($name_raw === '' || $email_raw === '') api_error(400, 'name and email required');
+    // Same limits and format as the account itself (IT-DS-167): a free-form name or e-mail is what let one agent shadow a colleague's login.
+    if (mb_strlen($name_raw) > 200 || mb_strlen($email_raw) > 200) api_error(400, 'name or email too long');
+    if (!filter_var($email_raw, FILTER_VALIDATE_EMAIL)) api_error(400, 'email is not a valid address');
+    $name  = mysqli_real_escape_string($mysqli, $name_raw);
+    $email = mysqli_real_escape_string($mysqli, $email_raw);
+
+    require_once __DIR__ . '/../../includes/api_account_proof.php';
+    $me_row = mysqli_fetch_assoc(mysqli_query($mysqli,
+        "SELECT user_email, user_password, user_token FROM users WHERE user_id = $api_user_id LIMIT 1"));
+    $email_changed = strcasecmp($email_raw, (string) ($me_row['user_email'] ?? '')) !== 0;
+
+    // Neither the new e-mail nor the new name may be another account's e-mail: the mobile sign-in matches name OR e-mail.
+    $clash = mysqli_fetch_row(mysqli_query($mysqli,
+        "SELECT 1 FROM users WHERE user_id <> $api_user_id AND (user_email = '$email' OR user_email = '$name') LIMIT 1"));
+    if ($clash) api_error(409, 'name or email is already used by another account');
 
     $updates = ["user_name = '$name'", "user_email = '$email'"];
 
-    if ($new_pass) {
+    if ($new_pass || $email_changed) {
         require_once __DIR__ . '/../../includes/security_policy.php';
         require_once __DIR__ . '/../../includes/security_sessions.php';
         require_once __DIR__ . '/../../includes/security_crypto.php';
         require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
-        // Verify current password
-        $user = mysqli_fetch_assoc(mysqli_query($mysqli,
-            "SELECT user_password, user_token FROM users WHERE user_id = $api_user_id LIMIT 1"));
-        if (!password_verify($cur_pass, $user['user_password'])) {
+        // The current password is the proof for both a password change and a change of the sign-in e-mail (IT-DS-110). Attempts are
+        // counted in the audit trail (works without Redis) and one generic answer is given for any failed proof, so this is not an oracle.
+        if (apiAccountProofLocked($mysqli, (int) $api_user_id) || !api_rate_limit('me_proof:' . intval($api_user_id), 10, 600)) {
+            header('Retry-After: ' . api_rate_limit_retry_after());
+            api_error(429, 'Too many attempts. Try again later.');
+        }
+        $user = $me_row;
+        if ($cur_pass === '' || !password_verify($cur_pass, (string) $user['user_password'])) {
+            apiAccountProofDenied((int) $api_user_id, 'current password missing or wrong');
             api_error(401, 'Current password is incorrect');
         }
         // A valid API bearer token alone used to be enough to change the account password - the token was only
@@ -157,22 +177,31 @@ if ($method === 'PUT' || $method === 'POST') {
                 || (secLooksLikeRecoveryCode($totp_code) && secRecoveryCodeConsume($mysqli, (int) $api_user_id, $totp_code, (string) ($_SERVER['REMOTE_ADDR'] ?? '')))
             );
             if (!$totp_ok) {
+                apiAccountProofDenied((int) $api_user_id, 'MFA code missing or wrong');
                 api_error(401, 'MFA code required to change your password');
             }
         }
+    }
+    if ($new_pass) {
         // Staff password policy (length from Admin > Settings > Security, not the name or email, optional breach check)
-        $policy_error = secPasswordPolicyError($new_pass, ['name' => trim($body['name'] ?? ''), 'email' => trim($body['email'] ?? ''), 'username' => trim($body['email'] ?? '')], $mysqli);
+        $policy_error = secPasswordPolicyError($new_pass, ['name' => $name_raw, 'email' => $email_raw, 'username' => $email_raw], $mysqli);
         if ($policy_error !== null) api_error(400, $policy_error);
         $hash = secPasswordHash($new_pass);
         $esc_hash = mysqli_real_escape_string($mysqli, $hash);
         $updates[] = "user_password = '$esc_hash'";
+        // The credential vault key is sealed under the password: seal it under the new one too (IT-DS-111), as the web change does.
+        $new_wrap = apiRewrapUserVaultKey($mysqli, (int) $api_user_id, $cur_pass, $new_pass);
+        if ($new_wrap !== null) {
+            $updates[] = "user_specific_encryption_ciphertext = '" . mysqli_real_escape_string($mysqli, $new_wrap) . "'";
+        }
     }
 
     $set = implode(', ', $updates);
     mysqli_query($mysqli, "UPDATE users SET $set WHERE user_id = $api_user_id");
     if ($new_pass) {
         // A changed password signs every browser session out and ends remember-me cookies.
-        secSessionsOnPasswordChange($mysqli, intval($api_user_id), null);
+        $sessions_ended = secSessionsOnPasswordChange($mysqli, intval($api_user_id), null);
+        \ITFlow\Audit\AuditService::record('auth.password_changed', (int) $api_user_id, 'user', (int) $api_user_id, 'success', ($session_name ?? 'User') . ' changed their password (mobile API)', ['sessions_revoked' => $sessions_ended, 'via' => 'api']);
     }
     api_response(200, ['ok' => true]);
 }
