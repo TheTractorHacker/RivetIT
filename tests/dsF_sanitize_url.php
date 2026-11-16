@@ -8,8 +8,8 @@ foreach (["javascript:alert(1)", "java\tscript:alert(1)", "java\nscript:alert(1)
     $o = sanitize_url($bad);
     dsF_ok(!preg_match('/^\s*java\s*script:/i', html_entity_decode($o)) && !preg_match('/^data:|^vbscript:/i', $o) && str_starts_with($o, 'unsupported://') || str_contains($bad, '&#x09;'), 'blocked: ' . json_encode($bad) . ' -> ' . json_encode($o));
 }
-dsF_ok(sanitize_url("jav&#x09;ascript:x") === "jav&amp;#x09;ascript:x", 'an entity-looking value stays inert text (escaped, no scheme)');
-foreach (['https://example.com/a?b=1&c=2' => 'https://example.com/a?b=1&amp;c=2', 'rdp://host' => 'rdp://host', 'example.com' => 'example.com', '/relative/path' => '/relative/path', 'ssh://u@h:22' => 'ssh://u@h:22', '' => '', 'localhost:8080' => 'localhost:8080', 'host:3389/path' => 'host:3389/path'] as $in => $out) {
+dsF_ok(str_starts_with(sanitize_url("jav&#x09;ascript:x"), 'unsupported://'), 'IR28: an entity-obfuscated scheme is refused, not left as text');
+foreach (['https://example.com/a?b=1&c=2' => 'https://example.com/a?b=1&amp;c=2', 'rdp://host' => 'rdp://host', 'example.com' => 'example.com', '/relative/path' => '/relative/path', 'ssh://u@h:22' => 'ssh://u@h:22', '' => '', 'localhost:8080' => 'localhost:8080', 'host.example.com:3389/path' => 'host.example.com:3389/path'] as $in => $out) {
     dsF_ok(sanitize_url($in) === $out, 'unchanged: ' . json_encode($in));
 }
 dsF_ok(sanitize_url(null) === '', 'null');

@@ -5502,18 +5502,32 @@ function sanitize_url($url) {
     $allowed = ['http', 'https', 'file', 'ftp', 'ftps', 'sftp', 'dav', 'webdav', 'caldav', 'carddav',  'ssh', 'telnet', 'smb', 'rdp', 'vnc', 'rustdesk', 'anydesk', 'connectwise', 'splashtop', 'sip', 'sips', 'ldap', 'ldaps'];
     $url = (string) ($url ?? '');
 
-    // IT-DS-170: browsers drop TAB / CR / LF and leading control characters before reading the scheme ("java\tscript:" is javascript:).
-    // Judge the scheme on the value with every control character and space removed, not on what parse_url() makes of the raw text.
-    $norm = preg_replace('/[\x00-\x20\x7f]+/', '', $url) ?? '';
+    // IT-DS-170 / IR28 / IR32: judge the scheme the way a browser will read it. Decode HTML entities first (jav&#x09;ascript:, java&Tab;script:,
+    // javascript&colon;), then drop every control character and space (browsers ignore TAB / CR / LF inside and before the scheme), then lowercase.
+    $norm = $url;
+    for ($i = 0; $i < 3; $i++) {
+        $decoded = html_entity_decode($norm, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if ($decoded === $norm) {
+            break;
+        }
+        $norm = $decoded;
+    }
+    $norm_cs = preg_replace('/[\x00-\x20\x7f]+/u', '', $norm) ?? preg_replace('/[\x00-\x20\x7f]+/', '', $norm) ?? '';
+    $norm = strtolower($norm_cs);
     $scheme = null;
-    if (preg_match('/^([a-z][a-z0-9+.\-]*):/i', $norm, $m) && !preg_match('/^[^:\/]+:\d+(?:[\/?#]|$)/', $norm)) {   // host:port is not a scheme
-        $scheme = strtolower($m[1]);
+    if (preg_match('/^([a-z][a-z0-9+.\-]*):/', $norm, $m)) {
+        $scheme = $m[1];
+        // "host:port" is not a scheme, but only when the part before the colon really is a host name (it contains a dot, or it is
+        // localhost) AND what follows is a port: digits, then / ? # or the end. A bare "javascript:1/alert(1)" or "data:1" never qualifies.
+        if (($m[1] === 'localhost' || str_contains($m[1], '.')) && preg_match('/^[a-z0-9.\-]+:\d{1,5}(?:[\/?#]|$)/', $norm)) {
+            $scheme = null;
+        }
     }
 
     if ($scheme !== null && !in_array($scheme, $allowed, true)) {
         // Remove the scheme and colon
         $pos = strpos($norm, ':');
-        $without_scheme = substr($norm, $pos + 1); // This keeps slashes (e.g. //pizza.com)
+        $without_scheme = substr($norm_cs, $pos + 1); // This keeps slashes (e.g. //pizza.com)
         // Prepend 'unsupported://' (strip any leading slashes from $without_scheme to avoid triple slashes)
         $unsupported = 'unsupported://' . ltrim($without_scheme, '/');
         return htmlspecialchars($unsupported, ENT_QUOTES, 'UTF-8');
