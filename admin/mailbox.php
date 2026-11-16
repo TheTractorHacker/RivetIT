@@ -263,6 +263,14 @@ $quarantine_sql = mysqli_query($mysqli, "SELECT s.*, m.mailbox_name, m.mailbox_e
                     </div>
                     <div class="form-text">Turn on only when true: the sending IP is read from that header for the SPF check.</div>
                 </div>
+                <div class="col-md-12 mb-3">
+                    <label class="form-label">Failed checks on domains without an enforcing DMARC policy</label>
+                    <div class="form-check form-switch">
+                        <input type="checkbox" class="form-check-input" name="mail_auth_hold_unenforced_failures" value="1" id="holdUnenforcedSwitch" <?= \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_hold_unenforced_failures') ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="holdUnenforcedSwitch">Hold the mail under Mail requests when its DKIM or SPF check failed</label>
+                    </div>
+                    <div class="form-text">Off (recommended): mail from a sender whose domain publishes no DMARC policy (or p=none) is processed normally and an internal note "Sender not verified" is added, because list footers, link-rewriting gateways and Exchange/Graph re-encoding break valid signatures. Mail from domains that publish DMARC quarantine or reject is always held when it fails.</div>
+                </div>
             </div>
             <button type="submit" name="save_mail_intake_settings" class="btn btn-primary"><i class="fas fa-check me-2"></i>Save</button>
         </form>

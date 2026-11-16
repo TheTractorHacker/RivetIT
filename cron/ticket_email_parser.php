@@ -300,6 +300,8 @@ function processInboundMessage(
     $mail_log_ticket_id = null;
     $mail_log_mail_request_id = null;
 
+    $sender_unverified = false;   // RR3-1: processed, but the sender's DKIM/SPF check failed on a domain with no enforcing DMARC policy
+
     $norm = $intake['norm'] ?? null;
     $prep = $intake['prep'] ?? null;
     $mail_message_id = (string) ($norm['message_id'] ?? '');
@@ -364,17 +366,26 @@ function processInboundMessage(
                 $auth_raw,
                 $from_email,
                 \ITFlow\Mail\SenderAuth::parseIdList(\ITFlow\Platform\PlatformSettings::get($mysqli, 'mail_auth_authserv_ids')),
-                \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_mx_trusted')
+                \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_mx_trusted'),
+                \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_hold_unenforced_failures')
             );
-            if ($auth_verdict === 'fail' || $auth_verdict === 'unauthenticated') {
+            if ($auth_verdict === 'fail' || $auth_verdict === 'unauthenticated' || $auth_verdict === 'dns_error') {
+                $hold_reason = ['fail' => 'auth_failed', 'unauthenticated' => 'unauthenticated', 'dns_error' => 'dns_error'][$auth_verdict];
+                $hold_label = ['fail' => 'Sender failed authentication', 'unauthenticated' => 'Sender could not be authenticated', 'dns_error' => 'Sender could not be verified (DNS error)'][$auth_verdict];
                 $quarantine_id = null;
                 if ($store->quarantinedForSender($from_email) < 50) {
-                    $quarantine_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, substr($message_body, 0, 20000), [], $original_message_file, $mail_message_id, $auth_verdict === 'fail' ? 'auth_failed' : 'unauthenticated');
+                    $quarantine_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, substr($message_body, 0, 20000), [], $original_message_file, $mail_message_id, $hold_reason);
                 }
                 $why = $sender_auth->lastDetail()['detail'];
-                logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'mail_request', ($auth_verdict === 'fail' ? 'Sender failed authentication' : 'Sender could not be authenticated') . ' (DKIM/SPF/DMARC): held for review, not matched to any contact. ' . mb_substr($why, 0, 300), null, $quarantine_id);
+                if ($auth_verdict === 'dns_error') {
+                    // RR3-3: a resolver outage must not silently hold every inbound message: tell the administrators (at most once an hour)
+                    // and let the cron re-check the held mail when DNS recovers (\ITFlow\Mail\DnsErrorRecheck).
+                    MailHealth::alert($mysqli, 'sender_auth_dns_error', 'Sender verification DNS errors', 'Inbound mail is being held under Mail requests (reason: DNS error) because the sender domain DMARC lookups are failing (resolver outage or a broken sender DNS). Held messages are re-checked automatically when DNS recovers. Latest: ' . $from_email, '/admin/mail_requests.php', 1);
+                }
+                logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'mail_request', $hold_label . ' (DKIM/SPF/DMARC): held for review, not matched to any contact. ' . mb_substr($why, 0, 300), null, $quarantine_id);
                 return true;
             }
+            $sender_unverified = $auth_verdict === 'unverified';
         }
 
         switch ($route['action']) {
@@ -522,7 +533,7 @@ function processInboundMessage(
         if (!preg_match($bad_from_pattern, $from_email)) {
             // Queue for review instead of ticketing immediately - see admin/mail_requests.php.
             // The mailbox's default client (if any) is applied later, at convert time.
-            $new_mail_request_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, $message_body, $attachments, $original_message_file, $mail_message_id, 'unknown_sender');
+            $new_mail_request_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, $message_body, $attachments, $original_message_file, $mail_message_id, $sender_unverified ? 'unverified' : 'unknown_sender');
             $email_processed = (bool) $new_mail_request_id;
             if ($email_processed) {
                 $mail_log_outcome = 'mail_request';
@@ -543,6 +554,13 @@ function processInboundMessage(
         $mail_log_detail = $mailbox_parse_unknown_senders
             ? 'Unknown sender - did not match a ticket, contact, or domain'
             : 'Unknown sender - mailbox does not queue unknown senders';
+    }
+
+    // RR3-1: the mail was processed although its DKIM/SPF check failed on a domain without an enforcing DMARC policy: say so, internally.
+    if ($sender_unverified && $email_processed && $mail_log_ticket_id) {
+        $unverified_note = mysqli_real_escape_string($mysqli, \ITFlow\Mail\SenderAuth::unverifiedNote());
+        mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$unverified_note', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($mail_log_ticket_id));
+        $mail_log_detail = trim((string) $mail_log_detail . ' (sender not verified: flagged on the ticket)');
     }
 
     logMailEvent($mailbox_id, $from_email, $from_name, $subject, $mail_log_outcome, $mail_log_detail, $mail_log_ticket_id, $mail_log_mail_request_id);
@@ -1142,6 +1160,13 @@ foreach ($mailboxes as $mailbox) {
         logApp("Cron-Email-Parser", "error", $err_message);
         MailHealth::recordPollFailure($mysqli, $mailbox_id, $e->getMessage());
     }
+}
+
+// RR3-3: mail held for a DNS error is re-checked here, so it is released (or kept, with its true reason) once DNS answers again.
+try {
+    \ITFlow\Mail\DnsErrorRecheck::run($mysqli, new \ITFlow\Mail\SystemDnsResolver());
+} catch (\Throwable $e) {
+    logApp("Cron-Email-Parser", "warning", "DNS-error re-check failed: " . $e->getMessage());
 }
 
 // Standing mail checks (mailbox unreachable N times, poller silent, exhausted outbound retries). Never allowed to break polling.

@@ -11,11 +11,16 @@ namespace ITFlow\Mail;
  *   2. our own DKIM verification of the raw message (DkimVerifier), aligned with the From domain;
  *   3. our own SPF check (SpfChecker) of the envelope sender, ONLY when the install says its MX is trusted, because the connecting IP is
  *      read from the topmost Received header and that is only true when the hop that wrote it is ours.
- * An aligned pass from 1-3 is 'pass'. Otherwise: evidence of failure (an aligned DKIM fail, an SPF hard fail, a trusted-header fail) holds
- * the mail as 'fail' whatever the From domain's DMARC policy is (RR2-5); with no such evidence the DMARC policy decides: p=none or no
- * record leaves behaviour unchanged ('none'); quarantine/reject holds it as 'unauthenticated'. A DMARC lookup that ERRORS is never read as
- * "no policy": the mail is held as 'unauthenticated' (RR2-2). The DMARC lookup is made FIRST, before any DKIM or SPF query can use up the
- * resolver's per-message budget. Held mail goes to Mail requests, never dropped.
+ * An aligned pass from 1-3 is 'pass'. Otherwise the From domain's DMARC policy decides what evidence of failure (an aligned DKIM fail,
+ * an ALIGNED SPF hard fail, a header fail) means (RR3-1, RR3-2):
+ *   - enforcing policy (quarantine/reject): evidence of failure -> 'fail', no evidence -> 'unauthenticated' (both held);
+ *   - p=none or no record: evidence of failure -> 'unverified' (the mail is PROCESSED and flagged with an internal note; a signature that broke
+ *     in transit through a list footer, a Safe-Links rewrite or MIME regeneration is not a forgery) unless the administrator opted in to
+ *     $holdUnenforcedFailures, which holds it as 'fail'; no evidence -> 'none' (unchanged).
+ * An SPF fail on an envelope domain that is NOT aligned with From says nothing about the From address (ESP, forwarding) and is not evidence.
+ * A DMARC lookup that ERRORS is never read as "no policy" (RR2-2): the verdict is 'dns_error' (held, re-checked when DNS recovers, RR3-3).
+ * The DMARC lookup is made FIRST, before any DKIM or SPF query can use up the resolver's per-message budget. Held mail goes to Mail
+ * requests, never dropped.
  *
  * Pure given a DnsResolver: no network, no database.
  */
@@ -37,16 +42,17 @@ final class SenderAuth
     /**
      * @param string $raw        the original message bytes ('' when unavailable)
      * @param list<string> $trustedAuthservIds
-     * @return 'pass'|'fail'|'unauthenticated'|'none'
+     * @param bool $holdUnenforcedFailures opt-in: evidence of failure holds the mail even when the From domain's DMARC policy is not enforcing
+     * @return 'pass'|'fail'|'unauthenticated'|'dns_error'|'unverified'|'none'
      */
-    public function evaluate(string $raw, string $fromEmail, array $trustedAuthservIds = [], bool $mxTrusted = false): string
+    public function evaluate(string $raw, string $fromEmail, array $trustedAuthservIds = [], bool $mxTrusted = false, bool $holdUnenforcedFailures = false): string
     {
-        $v = $this->decide($raw, $fromEmail, $trustedAuthservIds, $mxTrusted);
+        $v = $this->decide($raw, $fromEmail, $trustedAuthservIds, $mxTrusted, $holdUnenforcedFailures);
         $this->last['verdict'] = $v;
         return $v;
     }
 
-    private function decide(string $raw, string $fromEmail, array $trustedIds, bool $mxTrusted): string
+    private function decide(string $raw, string $fromEmail, array $trustedIds, bool $mxTrusted, bool $holdUnenforced): string
     {
         $fromDomain = strtolower(trim((string) substr(strrchr('@' . $fromEmail, '@') ?: '', 1)));
         $this->last = ['verdict' => 'none', 'source' => '', 'detail' => ''];
@@ -61,6 +67,7 @@ final class SenderAuth
         // 0. the From domain's DMARC policy, FIRST: an attacker-controlled SPF record or DKIM key chain must not be able to use up the
         //    resolver's per-message query budget before this lookup is made (RR2-2). 'error' = the lookup failed.
         $policy = $this->dmarcPolicy($fromDomain);
+        $enforcing = $policy === 'quarantine' || $policy === 'reject';
 
         // 1. Authentication-Results
         $ar = MailAuthentication::verdict($headers, $fromEmail);
@@ -69,13 +76,14 @@ final class SenderAuth
             $this->last['source'] = 'authentication-results';
             return 'pass';
         }
-        if ($ar === 'fail' && ($trusted || $trustedIds === [])) {
+        if ($ar === 'fail' && ($trusted || $trustedIds === []) && ($enforcing || $holdUnenforced)) {
             $this->last['source'] = 'authentication-results';
             $this->last['detail'] = 'the receiving server reported the sender failed';
             return 'fail';
         }
         if ($ar === 'fail') {
             $evidenceOfFailure = true;
+            $this->last['detail'] = 'The receiving server reported the sender failed.';
         }
 
         // 2. DKIM
@@ -103,31 +111,42 @@ final class SenderAuth
                     $this->last['detail'] = 'SPF pass for ' . $ctx['domain'];
                     return 'pass';
                 }
-                if ($spf === 'fail') {
+                if ($spf === 'fail' && self::aligned($fromDomain, $ctx['domain'])) {   // RR3-2: an unaligned envelope domain proves nothing about From
                     $evidenceOfFailure = true;
                     $this->last['detail'] = trim($this->last['detail'] . ' SPF fail for ' . $ctx['domain'] . '.');
                 }
             }
         }
 
-        // 4. nothing aligned passed. Proof the sender is wrong holds the mail whatever the policy says (RR2-5: p=none or no DMARC record
-        //    does not make a failed DKIM / SPF check acceptable); a failed DMARC lookup also holds (RR2-2).
-        if ($evidenceOfFailure) {
-            $this->last['source'] = $policy === 'quarantine' || $policy === 'reject' ? 'dmarc' : 'dkim/spf';
-            $this->last['detail'] = trim($this->last['detail'] . ($policy === 'none' ? ' (the From domain publishes no enforcing DMARC policy, but the check failed)' : " DMARC p=$policy."));
-            return 'fail';
+        // 4. nothing aligned passed.
+        if ($policy === 'error') {   // RR2-2 / RR3-3: never "no policy"; held under its own reason and re-checked when DNS recovers
+            $this->last['source'] = 'dmarc';
+            $this->last['detail'] = trim($this->last['detail'] . ' DNS error: the DMARC policy of the From domain could not be looked up, so the sender cannot be authenticated yet.');
+            return 'dns_error';
         }
-        if ($policy === 'quarantine' || $policy === 'reject') {
+        if ($evidenceOfFailure) {
+            if ($enforcing || $holdUnenforced) {
+                $this->last['source'] = $enforcing ? 'dmarc' : 'dkim/spf';
+                $this->last['detail'] = trim($this->last['detail'] . ($enforcing ? " DMARC p=$policy." : ' (the From domain publishes no enforcing DMARC policy; held because the administrator chose to hold failures)'));
+                return 'fail';
+            }
+            // RR3-1: p=none / no DMARC record: a broken signature is not proof of forgery (list footers, link rewriting, MIME regeneration)
+            $this->last['source'] = 'dkim/spf';
+            $this->last['detail'] = trim($this->last['detail'] . ' The From domain publishes no enforcing DMARC policy, so the mail is processed but flagged as not verified.');
+            return 'unverified';
+        }
+        if ($enforcing) {
             $this->last['source'] = 'dmarc';
             $this->last['detail'] = trim($this->last['detail'] . " DMARC p=$policy and no aligned DKIM or SPF pass.");
             return 'unauthenticated';
         }
-        if ($policy === 'error') {
-            $this->last['source'] = 'dmarc';
-            $this->last['detail'] = trim($this->last['detail'] . ' The DMARC policy of the From domain could not be looked up, so the sender cannot be authenticated.');
-            return 'unauthenticated';
-        }
         return 'none';
+    }
+
+    /** The internal note text for a message processed with the 'unverified' verdict. */
+    public static function unverifiedNote(): string
+    {
+        return 'Sender not verified: DKIM signature did not validate (message may have been modified in transit). Do not rely on the From address for anything sensitive.';
     }
 
     /** The DMARC policy for the From domain: 'none' (no record, or p=none) | 'quarantine' | 'reject' | 'error' (a DNS lookup failed: callers must NOT treat it as 'none'). */

@@ -7,7 +7,7 @@ namespace ITFlow\Mail;
 /**
  * SPF evaluation (RFC 7208, the common subset): ip4, ip6, a, mx, include, redirect, all, with the qualifiers + - ~ ?.
  * At most 10 DNS-querying terms (a, mx, include, redirect, exists) are evaluated per check; more is a permerror, as the RFC says.
- * RR2-2: every resolver query an evaluation makes is also counted (TXT, MX = 1; the A + AAAA pair of a host = 2): more than MAX_QUERIES is a
+ * RR2-2: every resolver query an evaluation makes is also counted (TXT, MX = 1; the A + AAAA pair of one host = 1, RR3-4: RFC-valid records with 9 mechanisms and 5 MX hosts are not a permerror): more than MAX_QUERIES is a
  * permerror, and so are more than MAX_VOID_LOOKUPS lookups that answer nothing (RFC 7208 4.6.4), so a hostile record cannot burn the
  * per-message resolver budget that DKIM and DMARC lookups share.
  * Not supported, and answered conservatively: macros (permerror), ptr and exists (never match, still counted).
@@ -18,7 +18,7 @@ final class SpfChecker
     public const MAX_LOOKUPS = 10;
     public const MAX_MX_NAMES = 10;
     public const MAX_DEPTH = 6;
-    public const MAX_QUERIES = 20;
+    public const MAX_QUERIES = 30;
     public const MAX_VOID_LOOKUPS = 2;
 
     private int $lookups = 0;
@@ -159,7 +159,7 @@ final class SpfChecker
                     $hosts = $mx;
                 }
                 foreach ($hosts as $h) {
-                    $this->queries += 2;   // A + AAAA
+                    $this->queries += 1;   // the A + AAAA pair of ONE host is one query (RR3-4); the resolver's own 40-lookup budget still counts both
                     if ($this->queries > self::MAX_QUERIES) {
                         return 'permerror';
                     }
