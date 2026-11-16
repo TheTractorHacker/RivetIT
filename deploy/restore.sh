@@ -181,6 +181,7 @@ validate_args() {
 
     command_exists openssl || die "openssl is required to decrypt --backup but is not on PATH."
     command_exists mysql || die "The mysql client is required to import the database dump but is not on PATH."
+    mysql_require_sandbox
     command_exists rsync || die "rsync is required to restore uploads/ but is not on PATH. Install it: apt-get install rsync"
 }
 
@@ -292,7 +293,7 @@ user=${DB_USER}
 password=${DB_PASS}
 EOF
 
-    if ! mysql --defaults-extra-file="${defaults_file}" "${DB_NAME}" < "${SQL_FILE}"; then
+    if ! mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}" < "${SQL_FILE}"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored, and no pre-restore safety backup was taken. Investigate manually before running the app."
         else

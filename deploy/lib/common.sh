@@ -66,6 +66,28 @@ die() {
     exit 1
 }
 
+# ---------------------------------------------------------------------------
+# mysql client sandbox (IT-DS-8)
+# ---------------------------------------------------------------------------
+# The mysql/mariadb CLI executes client commands found in its input even in
+# batch mode: a "\!" line runs a shell command as the invoking user. Backup SQL
+# is untrusted (an admin zip is plain, unsigned), so every import goes through
+# a client with those commands turned off. MariaDB: --sandbox. MySQL 8.0.40+:
+# --commands=OFF. Fails closed when the installed client has neither.
+# Sets the global array MYSQL_SANDBOX_ARGS.
+MYSQL_SANDBOX_ARGS=()
+mysql_require_sandbox() {
+    local help_text
+    help_text="$(mysql --help 2>/dev/null || true)"
+    if printf '%s\n' "${help_text}" | grep -q -- '--sandbox'; then
+        MYSQL_SANDBOX_ARGS=(--sandbox)
+    elif printf '%s\n' "${help_text}" | grep -q -- '--commands'; then
+        MYSQL_SANDBOX_ARGS=(--commands=OFF)
+    else
+        die "This mysql client has neither --sandbox (MariaDB 10.5.25+/11.x) nor --commands=OFF (MySQL 8.0.40+/8.4.3+), so it cannot safely import a backup whose SQL is not authenticated (a \\! line would run a shell command as root). Upgrade the client package and retry."
+    fi
+}
+
 # announce(): for invasive/hard-to-reverse steps (service restarts, ufw
 # enable, cert issuance, destructive file writes). Prints what is ABOUT to
 # happen, distinctly from routine info(), before the caller does it.

@@ -323,6 +323,7 @@ validate_args() {
 
     command_exists openssl || die "openssl is required (manifest decryption / the pre-restore safety backup) but is not on PATH."
     command_exists mysql || die "The mysql client is required to import the database dump but is not on PATH."
+    mysql_require_sandbox
     command_exists rsync || die "rsync is required to restore uploads/ but is not on PATH. Install it: apt-get install rsync"
     command_exists php || die "php is required (safe zip extraction, manifest parsing, and --admin-user's auth/key-recovery shim) but is not on PATH."
     [[ -f "${PHP_SAFE_ZIP_EXTRACT}" ]] || die "Internal error: ${PHP_SAFE_ZIP_EXTRACT} is missing."
@@ -553,14 +554,14 @@ EOF
         drop_count="$(printf '%s\n' "${drop_sql}" | grep -c '^DROP' || true)"
         info "Dropping ${drop_count} existing table(s)/view(s)/routine(s) in '${DB_NAME}' before import..."
         if ! { printf 'SET FOREIGN_KEY_CHECKS = 0;\n%s\nSET FOREIGN_KEY_CHECKS = 1;\n' "${drop_sql}" \
-            | mysql --defaults-extra-file="${defaults_file}" "${DB_NAME}"; }; then
+            | mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}"; }; then
             die "Failed while dropping ${DB_NAME}'s existing tables/views/routines ahead of import. The database may now be partially dropped — investigate manually, or restore the pre-restore safety backup taken at the start of this run."
         fi
     else
         info "No existing tables, views or routines in '${DB_NAME}' to drop."
     fi
 
-    if ! mysql --defaults-extra-file="${defaults_file}" "${DB_NAME}" < "${EXTRACT_DIR}/db.sql"; then
+    if ! mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}" < "${EXTRACT_DIR}/db.sql"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored (every old table was already dropped), and no pre-restore safety backup was taken. Investigate manually before running the app."
         else
