@@ -171,7 +171,14 @@ $ok((new SpfChecker($vd))->check('203.0.113.1', 'void.test') === 'permerror', 'R
 $vd2 = new FakeDns(); $vd2->txt['void2.test'] = ['v=spf1 a:n1.void.test a:n2.void.test -all'];
 $ok((new SpfChecker($vd2))->check('203.0.113.1', 'void2.test') === 'fail', 'RR2-2: two void lookups are still allowed');
 
-
+// RR2-5: evidence of failure holds the mail whatever the DMARC policy is
+$ok($eval(str_replace('Please help.', 'Send money.', $good), 'john@example.com', [], false, $relaxedDns = (function () use ($pubB64) { $d = new FakeDns(); $d->txt['sel._domainkey.example.com'] = ["v=DKIM1; k=rsa; p=$pubB64"]; $d->txt['_dmarc.example.com'] = ['v=DMARC1; p=none']; return $d; })()) === 'fail', 'RR2-5: tampered DKIM from a p=none domain -> fail (held)');
+$nod = new FakeDns(); $nod->txt['sel._domainkey.example.com'] = ["v=DKIM1; k=rsa; p=$pubB64"];
+$ok($eval(str_replace('Please help.', 'Send money.', $good), 'john@example.com', [], false, $nod) === 'fail', 'RR2-5: tampered DKIM from a domain with NO DMARC record -> fail (held)');
+$nod->txt['example.com'] = ['v=spf1 ip4:203.0.113.0/24 -all'];
+$spfFailMsg = "Return-Path: <bounce@example.com>\r\nReceived: from x (x [198.51.100.99]) by mx.msp.test with ESMTPS; Mon, 16 Nov 2026 10:00:00 +0000\r\nFrom: John <john@example.com>\r\n\r\nhi\r\n";
+$ok($eval($spfFailMsg, 'john@example.com', [], true, $nod) === 'fail', 'RR2-5: trusted-MX SPF hard fail, no DMARC record -> fail (held)');
+$ok($eval($spfFailMsg, 'john@example.com', [], false, $nod) === 'none', 'RR2-5: unauthenticated but no evidence of failure and no enforcing DMARC -> unchanged (none)');
 $ok($eval('', 'john@example.com') === 'unauthenticated', 'verdict: missing raw message cannot be verified -> held on a p=reject domain, not waved through');
 $ok(SenderAuth::parseIdList("Mx.One.test, mx2.test;evil'x") === ['mx.one.test', 'mx2.test'] || SenderAuth::parseIdList("Mx.One.test, mx2.test") === ['mx.one.test', 'mx2.test'], 'authserv-id list parsing');
 // wiring

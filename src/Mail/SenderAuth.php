@@ -112,10 +112,15 @@ final class SenderAuth
 
         // 4. nothing aligned passed. Proof the sender is wrong holds the mail whatever the policy says (RR2-5: p=none or no DMARC record
         //    does not make a failed DKIM / SPF check acceptable); a failed DMARC lookup also holds (RR2-2).
+        if ($evidenceOfFailure) {
+            $this->last['source'] = $policy === 'quarantine' || $policy === 'reject' ? 'dmarc' : 'dkim/spf';
+            $this->last['detail'] = trim($this->last['detail'] . ($policy === 'none' ? ' (the From domain publishes no enforcing DMARC policy, but the check failed)' : " DMARC p=$policy."));
+            return 'fail';
+        }
         if ($policy === 'quarantine' || $policy === 'reject') {
             $this->last['source'] = 'dmarc';
             $this->last['detail'] = trim($this->last['detail'] . " DMARC p=$policy and no aligned DKIM or SPF pass.");
-            return $evidenceOfFailure ? 'fail' : 'unauthenticated';
+            return 'unauthenticated';
         }
         if ($policy === 'error') {
             $this->last['source'] = 'dmarc';
