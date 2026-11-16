@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /* RR4-1/2/3 (these finish RR3-5): nothing closes a ticket by a LITERAL status id (4 / 5) any more.
  *  1. SCAN of the source tree for literal closing ids (allow-list: the helper definitions and their documented stock-id fallbacks, and migrations).
