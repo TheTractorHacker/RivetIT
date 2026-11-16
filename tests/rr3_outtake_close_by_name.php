@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /* RR3-5: the web close branches decide "Resolved"/"Closed" by status NAME, never by the literal ids 4/5, so the outtake gate always runs.
  * Private scratch DB: DSC_SOCK DSC_DB (must contain 'scratch') [DSC_USER=root]. */
 require __DIR__ . '/dsF_lib.php';

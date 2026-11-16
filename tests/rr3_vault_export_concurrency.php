@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /* RR3-6: the bulk-export cap check (count + N <= limit) and the N reveal events are atomic per user: 8 parallel exports of the same user (8 sessions)
  * with limit 30 and N = 10 grant AT MOST 3. A control run with the lock stubbed out shows the race this closes.
  * Private scratch DB: DSC_SOCK DSC_DB (contains 'scratch') [DSC_USER=root]. Creates and drops its own audit_events table. */
