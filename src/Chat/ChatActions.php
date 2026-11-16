@@ -557,7 +557,7 @@ final class ChatActions
     /** @return array{ok:bool,text:string} */
     public function decideWorkflow(array $actor, int $taskId, bool $approve, string $comment = '', string $via = 'Chat'): array
     {
-        // IT-DS-158: deciding needs module_client level 2 (owner's call; the web page asks level 1 plus the department check) AND the run's department
+        // IT-DS-158: deciding needs module_client level 2 (owner's call; the web page asks level 2 as well) AND the run's department
         if ($actor['kind'] !== 'agent' || !$this->agentAllowed((int) $actor['user_id'], 0, 2, 'module_client')) {
             return ['ok' => false, 'text' => 'Your role does not allow you to decide workflow approvals.'];
         }
