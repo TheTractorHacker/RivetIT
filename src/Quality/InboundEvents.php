@@ -91,7 +91,21 @@ final class InboundEvents
                 QualityLog::record($db, 'inbound', 'event_id_reuse', 'An inbound event id was reused with a different body.', null, null, null, $id);
                 return $deny(409, 'event_id_reuse', 'That event id was already used with a different body.');
             }
-            return ['http' => 200, 'body' => ['status' => 'duplicate', 'id' => $id]];
+            // IT-DS-68: only an event that was really applied (or deliberately ignored) is a duplicate. A row left 'failed', or 'received'
+            // by a worker that died, is claimed again (one atomic UPDATE, so two retries cannot both run it) and processed below.
+            if (!$prev || in_array((string) $prev['qi_status'], ['processed', 'ignored'], true)) {
+                return ['http' => 200, 'body' => ['status' => 'duplicate', 'id' => $id]];
+            }
+            $st = $db->prepare("UPDATE quality_inbound_events SET qi_status = 'received', qi_error = NULL, qi_received_at = NOW()
+                WHERE qi_source = ? AND qi_event_id = ? AND (qi_status = 'failed' OR (qi_status = 'received' AND qi_received_at < (NOW() - INTERVAL 60 SECOND)))");
+            $st->bind_param('ss', $source, $id);
+            $st->execute();
+            $claimed = $st->affected_rows === 1;
+            $st->close();
+            if (!$claimed) {
+                // another request is processing it right now: tell the sender to retry rather than claim success
+                return $deny(503, 'event_in_progress', 'That event is being processed; retry shortly.');
+            }
         }
 
         [$status, $err] = self::process($db, $type, $j['data']);
