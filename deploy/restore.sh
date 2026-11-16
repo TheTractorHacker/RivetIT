@@ -251,7 +251,7 @@ decrypt_and_extract() {
     register_tmpfile "${EXTRACT_DIR}"
 
     info "Extracting archive..."
-    if ! tar -xzf "${combined}" -C "${EXTRACT_DIR}"; then
+    if ! tar -xzf "${combined}" -C "${EXTRACT_DIR}" --no-same-owner; then
         die "tar extraction failed. ${BACKUP_FILE} may be corrupt, or --passphrase-file decrypted it into garbage (wrong passphrase can produce a file that 'looks' decrypted but isn't valid gzip)."
     fi
 
@@ -311,19 +311,7 @@ restore_uploads() {
     fi
 
     announce "Replacing ${APP_DIR}/uploads with the backup's uploads/ (rsync --delete — anything added since the backup that isn't in it will be removed)."
-    mkdir -p "${APP_DIR}/uploads"
-    if ! rsync -a --delete "${src_uploads}/" "${APP_DIR}/uploads/"; then
-        die "rsync failed while restoring uploads/. The database has already been imported at this point — investigate the uploads/ mismatch manually."
-    fi
-
-    info "Restoring ownership (www-data:www-data) and permissions under ${APP_DIR}/uploads..."
-    chown -R www-data:www-data "${APP_DIR}/uploads"
-    find "${APP_DIR}/uploads" -type d -exec chmod 750 {} +
-    find "${APP_DIR}/uploads" -type f -exec chmod 640 {} +
-    # Same widening install.sh applies: uploads/ needs to stay writable by
-    # the www-data group for the app to save new files into it.
-    chmod -R u+rwX,g+rwX "${APP_DIR}/uploads"
-    success "uploads/ restored."
+    rivetit_sync_uploads "${src_uploads}" "${APP_DIR}"
 }
 
 # restore_postgres(): RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8.3. Only when THIS archive's manifest

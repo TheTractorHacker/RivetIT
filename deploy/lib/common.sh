@@ -682,6 +682,41 @@ load_settings_key_file() {
     success "Settings-encryption key read from ${path}$( [[ -n "${want_fp}" ]] && printf ' (fingerprint matches the backup)' ) - will apply it to config.php after import."
 }
 
+# rivetit_sync_uploads SRC_DIR APP_DIR (IT-DS-twin-RR4): replace APP_DIR/uploads with SRC_DIR's contents as root WITHOUT following anything the web
+# user controls. The web user owns APP_DIR, so it can swap uploads/ for a symlink (ln -s /etc/profile.d uploads) at any time; `rsync --delete src/
+# APP_DIR/uploads/` would then delete into and write through it as root. Here: (1) APP_DIR/uploads must not be a symlink and must be a directory
+# owned by the web user or root (created by root when missing); (2) the directory is OPENED, the opened inode is compared with the one that was
+# checked, and rsync/chown/chmod then work through /proc/self/fd/N, so a swap after the check changes nothing; (3) rsync gets -rlptD --safe-links
+# --no-owner --no-group (symlinks it copies are never ones pointing outside the tree), chown -R/find -H never traverse a link inside it.
+# The web user comes from rivetit_web_user when this shell is root; chown is skipped for a non-root caller (tests).
+rivetit_sync_uploads() {
+    local src="$1" app="$2" up ist type owner id1 id2 fd wu="" wg="" fdp
+    up="${app}/uploads"
+    if [[ ! -e "${up}" && ! -L "${up}" ]]; then mkdir -- "${up}" || die "Cannot create ${up}."; fi
+    ist="$(stat -c "%F|%U|%d:%i" -- "${up}" 2>/dev/null)" || die "Cannot inspect ${up}."
+    type="${ist%%|*}"; owner="${ist#*|}"; id1="${owner#*|}"; owner="${owner%%|*}"
+    [[ ! -L "${up}" && "${type}" == "directory" ]] || die "Refusing to restore uploads: ${up} is a ${type} (a symlink or non-directory); root will not write through it. Remove it and re-run."
+    if _rivetit_is_root; then
+        wu="$(rivetit_web_user "${app}")" || exit 1; wg="$(id -gn -- "${wu}")"
+        [[ "${owner}" == "${wu}" || "${owner}" == "root" ]] || die "Refusing to restore uploads: ${up} is owned by '${owner}', not the web user '${wu}' or root."
+    fi
+    exec {fd}< "${up}" || die "Cannot open ${up}."
+    id2="$(stat -L -c '%d:%i' -- "/proc/self/fd/${fd}" 2>/dev/null || true)"
+    if [[ "${id1}" != "${id2}" ]]; then exec {fd}<&-; die "Refusing to restore uploads: ${up} changed while it was being opened."; fi
+    fdp="/proc/self/fd/${fd}"
+    if ! rsync -rlptD --safe-links --no-owner --no-group --delete "${src}/" "${fdp}/"; then
+        exec {fd}<&-; die "rsync failed while restoring uploads/. The database has already been imported at this point - investigate the uploads/ mismatch manually."
+    fi
+    info "Restoring ownership${wu:+ (${wu}:${wg})} and permissions under ${up}..."
+    if [[ -n "${wu}" ]]; then chown -R -H "${wu}:${wg}" "${fdp}" || { exec {fd}<&-; die "chown failed under ${up}."; }; fi
+    find -H "${fdp}" -type d -exec chmod 750 {} +
+    find -H "${fdp}" -type f -exec chmod 640 {} +
+    # uploads/ must stay writable by the web group for the app to save new files into it (same widening install.sh applies); links are skipped.
+    find -H "${fdp}" \( -type d -o -type f \) -exec chmod u+rwX,g+rwX {} +
+    exec {fd}<&-
+    success "uploads/ restored."
+}
+
 # apply_settings_enc_key(config_file, key): rewrites config.php's
 # $config_settings_enc_key line in place to `key` (typically
 # MANIFEST_SETTINGS_ENC_KEY from read_manifest_dir above), so every secret
@@ -699,6 +734,9 @@ apply_settings_enc_key() {
         return 0
     fi
 
+    # (IT-DS-twin-RR4) root rewrites this file in a directory the web user owns: never through a symlink or an aliased hard link.
+    [[ ! -L "${config_file}" && -f "${config_file}" ]] || die "Refusing to rewrite ${config_file}: it is a symlink or not a regular file (root will not follow it)."
+    [[ "$(stat -c '%h' -- "${config_file}")" == "1" ]] || die "Refusing to rewrite ${config_file}: it has more than one hard link."
     if ! grep -q '^\$config_settings_enc_key = ' "${config_file}"; then
         warn "${config_file} has no \$config_settings_enc_key line to replace; leaving it untouched. This instance's config.php may predate that setting — investigate before trusting restored SMTP/IMAP/RMM/webhook secrets."
         return 0
