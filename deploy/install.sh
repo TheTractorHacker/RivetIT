@@ -1176,22 +1176,28 @@ install_cron_manager_helper() {
     install -o root -g root -m 0755 "${APP_DIR}/deploy/cron_schedule.py" /usr/local/sbin/rivetit-cron-schedule
     install -d -o root -g root -m 0755 /etc/rivetit
     config_temp="$(mktemp)"
-    python3 - "${APP_DIR}" > "${config_temp}" <<'PY'
+    python3 - "${APP_DIR}" "${safe_name}" > "${config_temp}" <<'PY'
 import json
 import os
 import sys
-print(json.dumps({'app_root': os.path.realpath(sys.argv[1])}))
+print(json.dumps({'app_root': os.path.realpath(sys.argv[1]), 'instance': sys.argv[2]}))
 PY
     install -o root -g root -m 0644 "${config_temp}" "${config_file}"
     rm -f "${config_temp}"
 
     sudoers_temp="$(mktemp)"
-    printf 'www-data ALL=(root) NOPASSWD: /usr/local/sbin/rivetit-cron-schedule --set %s *, /usr/local/sbin/rivetit-cron-schedule --check %s *\n' "${safe_name}" "${safe_name}" > "${sudoers_temp}"
+    # One argument-free rule: the helper validates every argument itself (deploy/cron_schedule.py), so no
+    # sudoers wildcard is needed. Same file name as older installs, so a re-run replaces the old '--set <site> *' rule.
+    {
+        printf 'Defaults!/usr/local/sbin/rivetit-cron-schedule env_reset, !setenv\n'
+        printf 'www-data ALL=(root) NOPASSWD: /usr/local/sbin/rivetit-cron-schedule\n'
+    } > "${sudoers_temp}"
     chmod 0440 "${sudoers_temp}"
     visudo -cf "${sudoers_temp}" || die "Invalid Cron Manager sudoers rule"
     install -o root -g root -m 0440 "${sudoers_temp}" "${sudoers_file}"
     rm -f "${sudoers_temp}"
     success "Cron Manager can edit schedules for ${DOMAIN}."
+    info "Existing hosts: re-run the installer (sudo deploy/install.sh, same options as the original install) once to replace the old Cron Manager sudoers rule and registration; until then schedule editing is refused."
 }
 
 # ---------------------------------------------------------------------------

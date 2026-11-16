@@ -478,6 +478,16 @@ sudo deploy/update.sh
 > commands above. Re-run `install-trusted-tooling.sh` after any later change to `deploy/` (update.sh does it for you). Run manual
 > backups and restores from `/usr/local/lib/rivetit/deploy/`.
 
+> **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
+> `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
+> needs the installation name in `/etc/rivetit/cron-manager-<site>.json`. Until you re-run the installer on each existing host, schedule editing on
+> the Cron page is refused (the old registration lacks the name) and the old wildcard sudoers rule stays in place:
+>
+> ```bash
+> sudo deploy/install.sh   # same options as the original install; idempotent. Rewrites /usr/local/sbin/rivetit-cron-schedule,
+>                          # /etc/rivetit/cron-manager-<site>.json and /etc/sudoers.d/rivetit-cron-<site> (validated with visudo -cf)
+> ```
+
 Wraps `scripts/update_cli.php`: pulls application code updates, then runs any pending database
 migrations from `admin/database_updates.php` up to `includes/database_version.php`'s
 `LATEST_DATABASE_VERSION`.

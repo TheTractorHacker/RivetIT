@@ -207,3 +207,13 @@ sudo systemctl daemon-reload
 
 `deploy/update.sh` does this for you when it finds units still pointing into the app folder; the in-app Update App page cannot (it runs as
 the web user). Docker installs have no systemd units and are not affected. See `deploy/README.md`.
+
+> **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
+> `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
+> needs the installation name in `/etc/rivetit/cron-manager-<site>.json`. Until you re-run the installer on each existing host, schedule editing on
+> the Cron page is refused (the old registration lacks the name) and the old wildcard sudoers rule stays in place:
+>
+> ```bash
+> sudo deploy/install.sh   # same options as the original install; idempotent. Rewrites /usr/local/sbin/rivetit-cron-schedule,
+>                          # /etc/rivetit/cron-manager-<site>.json and /etc/sudoers.d/rivetit-cron-<site> (validated with visudo -cf)
+> ```
