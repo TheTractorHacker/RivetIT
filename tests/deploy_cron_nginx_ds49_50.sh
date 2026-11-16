@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IT-DS-49: cron schedule validator rejects non-ASCII digits. IT-DS-50: docker nginx serves barcode.php through FPM, denies other plugin PHP.
+# IT-DS-49: cron schedule validator rejects non-ASCII digits. IT-DS-50 (+IR43): docker nginx denies every plugin PHP (barcode.php is a library, no FastCGI exception).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; fail=0
 ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
@@ -13,11 +13,11 @@ P
 )"
 [[ "$r" == "ok rej rej ok ok" ]] && ok "validate_schedule: ASCII ok, full-width/Arabic-Indic digits rejected ($r)" || bad "validate_schedule: $r"
 n="$ROOT/docker/nginx.conf"
-python3 - "$n" <<'P' && ok "docker nginx: barcode.php fastcgi block inside /plugins/, other .php denied" || bad "docker nginx blocks"
+python3 - "$n" <<'P' && ok "docker nginx: no fastcgi exception under /plugins/, every .php denied" || bad "docker nginx blocks"
 import sys,re
 s=open(sys.argv[1]).read()
 i=s.index('location ^~ /plugins/ {'); blk=s[i:i+1800]
-assert re.search(r'location ~ \^/plugins/barcode/barcode\\\.php\$ \{[^}]*fastcgi_pass',blk,re.S)
+assert 'fastcgi_pass' not in blk[:blk.index('deny all')]
 assert 'location ~ \\.php$ { deny all; }' in blk
 P
 exit $fail

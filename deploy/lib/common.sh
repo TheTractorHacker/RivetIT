@@ -103,7 +103,7 @@ announce() {
 # EUID 0. Every script in deploy/ that touches system packages, /etc, or
 # service state should call this before doing anything else.
 require_root() {
-    if [[ "${EUID}" -ne 0 ]]; then
+    if ! _rivetit_is_root; then
         die "This script must be run as root. Re-run with: sudo $0 $*"
     fi
     require_trusted_tooling "${BASH_SOURCE[1]:-}" "$@"
@@ -133,6 +133,141 @@ rivetit_path_trusted() {
     return 0
 }
 
+# ---------------------------------------------------------------------------
+# Bootstrap from a reviewed clone (review IR14)
+# ---------------------------------------------------------------------------
+# The documented bare-metal and disaster-recovery flows run install.sh / full-restore-deploy.sh / harden.sh from a git clone the OPERATOR owns
+# (there is no web tree yet, or it is gone). The normal gate (require_trusted_tooling) wants root-owned tooling, which does not exist on a fresh
+# box. So these three bootstrap scripts call rivetit_bootstrap_root instead of require_root:
+#   1. it refuses a clone the web user or another account could have changed (not owned by root or by the invoking sudo user, group/other
+#      writable anywhere in deploy/ or above it, owned by the web user, symlinks/special files in deploy/);
+#   2. it prints exactly what is being trusted (path, owner, a fingerprint of deploy/) before using it;
+#   3. it copies deploy/ into the root-owned tooling directory FIRST (install-trusted-tooling.sh) and re-runs the script from that copy, so
+#      everything after this first step executes from /usr/local/lib/rivetit/deploy, not from the clone.
+# The clone itself is still used as DATA (install.sh copies it into the new web root instead of cloning from GitHub): RIVETIT_BOOTSTRAP_CLONE.
+
+# rivetit_bootstrap_clone_reason DEPLOY_DIR [WEB_UID...]: succeeds (prints nothing) when DEPLOY_DIR and everything above it is acceptable as a
+# bootstrap source; otherwise prints why and returns 1. Accepted owners: root, and the account that ran sudo (SUDO_UID). Test hooks (only with
+# RIVETIT_TRUST_TEST_NONROOT=1 and a non-root user): RIVETIT_BOOTSTRAP_ROOT_UID replaces uid 0, RIVETIT_TRUST_STOP ends the walk upwards.
+rivetit_bootstrap_clone_reason() {
+    local src="$1"; shift
+    local rootuid=0 stop="/" sudo_uid="${SUDO_UID:-}" u m path w d
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 ]]; then rootuid="${RIVETIT_BOOTSTRAP_ROOT_UID:-0}"; stop="${RIVETIT_TRUST_STOP:-/}"; fi
+    [[ "${sudo_uid}" =~ ^[0-9]+$ ]] || sudo_uid=""
+    [[ "${sudo_uid}" == "0" ]] && sudo_uid=""
+    [[ -d "${src}" && ! -L "${src}" ]] || { echo "${src} is not a directory"; return 1; }
+    src="$(cd "${src}" && pwd -P)"
+    local -a extra=("${src}")
+    [[ -d "$(dirname "${src}")/vendor/rivet/rivet-core/scripts" ]] && extra+=("$(dirname "${src}")/vendor/rivet/rivet-core/scripts")
+    local root_dir
+    for root_dir in "${extra[@]}"; do
+        local odd; odd="$(find -P "${root_dir}" -xdev \( -type l -o -type p -o -type s -o -type b -o -type c \) -print -quit 2>/dev/null)"
+        [[ -z "${odd}" ]] || { echo "${odd} is a symlink or special file"; return 1; }
+        while IFS= read -r -d '' rec; do
+            u="${rec%% *}"; rec="${rec#* }"; m="${rec%% *}"; path="${rec#* }"
+            for w in "$@"; do [[ -n "${w}" && "${u}" == "${w}" ]] && { echo "${path} is owned by the web user (uid ${u})"; return 1; }; done
+            if [[ "${u}" != "${rootuid}" && ( -z "${sudo_uid}" || "${u}" != "${sudo_uid}" ) ]]; then echo "${path} is owned by uid ${u}, which is neither root nor the account that ran sudo"; return 1; fi
+            if (( (8#${m} & 8#022) != 0 )); then echo "${path} is writable by group or others (mode ${m})"; return 1; fi
+        done < <(find -P "${root_dir}" -xdev -printf '%U %m %p\0' 2>/dev/null)
+    done
+    d="$(dirname "${src}")"
+    while :; do
+        read -r u m < <(stat -c '%u %a' -- "${d}")
+        for w in "$@"; do [[ -n "${w}" && "${u}" == "${w}" ]] && { echo "${d} is owned by the web user (uid ${u})"; return 1; }; done
+        if [[ "${u}" != "${rootuid}" && ( -z "${sudo_uid}" || "${u}" != "${sudo_uid}" ) ]]; then echo "${d} is owned by uid ${u}, which is neither root nor the account that ran sudo"; return 1; fi
+        # a sticky, root-owned directory (/tmp) is fine: others cannot rename or delete what is inside
+        if (( (8#${m} & 8#022) != 0 )) && ! { (( (8#${m} & 8#1000) != 0 )) && [[ "${u}" == "${rootuid}" ]]; }; then echo "${d} is writable by group or others (mode ${m})"; return 1; fi
+        [[ "${d}" == "/" || "${d}" == "${stop}" ]] && break
+        d="$(dirname -- "${d}")"
+    done
+    return 0
+}
+
+# rivetit_bootstrap_root CALLER WEB_USER DRY_RUN ARGS...: replaces require_root in the bootstrap scripts. CALLER is the script (BASH_SOURCE[0]),
+# WEB_USER the account the script configures (may be empty; it is also recorded when the account already exists), DRY_RUN 1 = validate and
+# print only (no copy, no re-exec). Returns normally when the script is running from a root-protected tree; otherwise it either re-executes
+# the script from the root-owned copy (never returns) or dies.
+rivetit_bootstrap_root() {
+    local caller="$1" web_user="$2" dry="$3"; shift 3
+    if [[ "${EUID}" -ne 0 ]] && ! _rivetit_is_root; then die "This script must be run as root. Re-run with: sudo ${caller} $*"; fi
+    local lib src dest why webuids=() bn fp w caller_dir
+    caller_dir="$(cd "$(dirname "${caller}")" && pwd)"; bn="$(basename "${caller}")"; caller="${caller_dir}/${bn}"
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; src="$(dirname "${lib}")"
+    dest="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && dest="${RIVETIT_TRUSTED_DIR}"
+    # already the root-owned copy (or any root-protected tree): the normal gate. A re-exec'd copy must pass it too; the flag only prevents a loop.
+    if rivetit_path_trusted "${lib}/common.sh" >/dev/null 2>&1 && rivetit_path_trusted "${caller}" >/dev/null 2>&1; then
+        [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && { rivetit_bootstrap_clone_reason "${RIVETIT_BOOTSTRAP_CLONE}/deploy" >/dev/null 2>&1 || { warn "Ignoring RIVETIT_BOOTSTRAP_CLONE: the clone is no longer acceptable."; unset RIVETIT_BOOTSTRAP_CLONE; }; }
+        [[ "${RIVETIT_BOOTSTRAPPED:-}" == "1" ]] || unset RIVETIT_BOOTSTRAP_CLONE
+        require_trusted_tooling "${caller}" "$@"; return
+    fi
+    [[ "${RIVETIT_BOOTSTRAPPED:-}" != "1" ]] || die "The re-executed copy ${caller} is not root-protected; refusing to loop. Check ${dest}."
+    [[ "${caller_dir}" == "${src}" ]] || die "${caller} is not in ${src}; cannot bootstrap."
+    # the web user(s): the account this script configures and, by default, www-data
+    for w in "${web_user}" www-data; do [[ -n "${w}" ]] && id -u -- "${w}" >/dev/null 2>&1 && webuids+=("$(id -u -- "${w}")"); done
+    if ! why="$(rivetit_bootstrap_clone_reason "${src}" "${webuids[@]:-}")"; then
+        local msg="Refusing to run as root from ${src}: ${why}. The deploy scripts run as root, so they may only come from a clone owned by root, or by the account that ran sudo, that nobody else (and not the web user) can write. Fix: clone the repository as your own user into a private directory (git clone ... ~/RivetIT) and run it with sudo from there; if the tree is an installed web root, use the root-owned copy instead: sudo ${dest}/deploy/${bn} (install it with: sudo deploy/install-trusted-tooling.sh --web-user=www-data after reviewing the tree)."
+        rivetit_report_refusal "${caller}" "${msg}" "$@"
+        die "${msg}"
+    fi
+    fp="$( (cd "${src}" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum) 2>/dev/null | cut -c1-16 )"
+    announce "This script is running from ${src}, which is not root-owned tooling. It trusts that clone: owner uid $(stat -c %u -- "${src}") (root, or the account that ran sudo: ${SUDO_USER:-unknown}), not writable by group/others, not owned by the web user, no symlinks. deploy/ fingerprint (sha256 of all file hashes, first 16 hex): ${fp:-unknown}. Review the clone before relying on it."
+    if [[ "${dry}" == "1" ]]; then
+        warn "Dry run: nothing is copied; continuing from ${src} only to preview."
+        return 0
+    fi
+    announce "Copying ${src} to ${dest}/deploy (root-owned) and re-running ${bn} from there; everything after this step runs from the copy."
+    local -a inst=(--src="${src}" --dest="${dest}" --app-dir="$(dirname "${src}")")
+    [[ -n "${web_user}" ]] && id -u -- "${web_user}" >/dev/null 2>&1 && inst+=(--web-user="${web_user}")
+    bash "${src}/install-trusted-tooling.sh" "${inst[@]}" || die "install-trusted-tooling.sh failed; not continuing."
+    [[ -f "${dest}/deploy/${bn}" ]] || die "${dest}/deploy/${bn} does not exist after the copy; not continuing."
+    local -a reexec_env=(RIVETIT_BOOTSTRAPPED=1 RIVETIT_BOOTSTRAP_CLONE="$(dirname "${src}")")
+    # test hook: the copy is owned by the test user, not by root
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_BOOTSTRAP_REEXEC_TRUST_UID:-}" ]] && reexec_env+=(RIVETIT_TRUST_UID="${RIVETIT_BOOTSTRAP_REEXEC_TRUST_UID}")
+    exec env "${reexec_env[@]}" bash "${dest}/deploy/${bn}" "$@"
+}
+
+# rivetit_extract_deploy_from_commit REPO SHA OUTDIR (review IR16): extract deploy/ of ONE commit into OUTDIR (created, owner = the caller).
+# SHA must be the full 40-hex id the operator typed. The checkout's .git is web-writable, so nothing in it is trusted as-is: git never re-hashes
+# a loose object it reads, so a planted file named after the sha would be accepted by a plain read. Instead the commit is FETCHED into a
+# private root-owned scratch repository with fsck enabled (every object is re-hashed on arrival; an object whose content does not hash to its
+# name is rejected), `git fsck --strict` then checks the closure of the commit, and the id git reports must equal the typed id. No alternates
+# are ever used (a source repo that has objects/info/alternates is refused), and the checkout's own config/hooks/working tree are never read
+# by the scratch repo. System/global git config are off. Only then is `git archive` run, from the scratch repo. The archive is listed before
+# it is unpacked (no absolute or `..` names, no links or special files) and unpacked without owners/modes taken from it. The commit (id, author,
+# date, subject) is printed so the operator sees what is being trusted.
+rivetit_extract_deploy_from_commit() {
+    local repo="$1" sha="$2" out="$3" tmp objdir resolved names
+    [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { error "The commit must be the full 40-character lowercase hex id (got '${sha}')."; return 1; }
+    objdir="${repo}/.git/objects"
+    [[ -d "${objdir}" && ! -L "${repo}/.git" && ! -L "${objdir}" ]] || { error "${repo}/.git/objects is not a plain directory."; return 1; }
+    if [[ -e "${objdir}/info/alternates" || -L "${objdir}/info/alternates" ]]; then error "${objdir}/info/alternates exists; refusing a repository that borrows objects from elsewhere."; return 1; fi
+    tmp="$(mktemp -d)" || return 1; chmod 700 "${tmp}"
+    local -a G=(env -i "PATH=${PATH}" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C "GIT_DIR=${tmp}/g" git)
+    if ! "${G[@]}" init -q --bare --template= "${tmp}/g" >/dev/null 2>&1; then rm -rf "${tmp}"; error "Could not create a scratch git repository."; return 1; fi
+    if ! "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
+            fetch -q --no-tags --no-recurse-submodules "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
+        rm -rf "${tmp}"; error "Commit ${sha} could not be fetched with verification from ${repo} (missing, or an object does not match its name)."; return 1
+    fi
+    if ! "${G[@]}" fsck --strict --connectivity-only "${sha}" >"${tmp}/fsck.log" 2>&1; then
+        rm -rf "${tmp}"; error "git fsck rejected commit ${sha}."; return 1
+    fi
+    resolved="$("${G[@]}" rev-parse --verify --quiet "${sha}^{commit}" 2>/dev/null || true)"
+    if [[ "${resolved}" != "${sha}" ]]; then rm -rf "${tmp}"; error "Commit ${sha} did not verify (git resolved '${resolved}')."; return 1; fi
+    "${G[@]}" log -1 --format='Trusting commit %H%n  author: %an  date: %ad%n  subject: %s' "${sha}" 2>/dev/null || true
+    if ! "${G[@]}" archive --format=tar -o "${tmp}/deploy.tar" "${sha}" deploy 2>/dev/null; then rm -rf "${tmp}"; error "Commit ${sha} has no deploy/ directory."; return 1; fi
+    names="$(tar -tf "${tmp}/deploy.tar" 2>/dev/null)" || { rm -rf "${tmp}"; error "The archive could not be listed."; return 1; }
+    local longnames; longnames="$(tar -tvf "${tmp}/deploy.tar" 2>/dev/null)" || true   # captured, not piped into grep -q: SIGPIPE would trip pipefail
+    if grep -Eq '(^/|(^|/)\.\.(/|$))' <<< "${names}" || grep -Eq '^[lhcbps]' <<< "${longnames}"; then
+        rm -rf "${tmp}"; error "The archive of ${sha} contains an absolute or '..' path, a link or a special file; refusing it."; return 1
+    fi
+    install -d -m 0700 "${out}"
+    if ! tar -xf "${tmp}/deploy.tar" --no-same-owner --no-same-permissions --no-overwrite-dir -C "${out}"; then rm -rf "${tmp}"; error "Could not unpack the archive."; return 1; fi
+    rm -rf "${tmp}"
+    [[ -f "${out}/deploy/install-trusted-tooling.sh" && -f "${out}/deploy/lib/common.sh" ]] || { error "Commit ${sha} has no deploy/install-trusted-tooling.sh and deploy/lib/common.sh."; return 1; }
+    return 0
+}
+
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
 # It goes to syslog/journal (auth.err), to the log the script normally writes, and, for backup.sh, into the app as a FAILED backup
 # run (so Admin > Backup shows it, the failure alert fires and the "backup is stale" age keeps growing). The app step runs as the
@@ -151,7 +286,7 @@ rivetit_report_refusal() {
     logf="${RIVETIT_REFUSAL_LOG:-${logf}}"
     { printf '%s [REFUSED] %s: %s\n' "$(_ts)" "${name}" "${msg}" >> "${logf}"; chmod 640 "${logf}"; } 2>/dev/null || true
     for a in "$@"; do [[ "${a}" == --app-dir=* ]] && app="${a#--app-dir=}"; done
-    if [[ "${name}" == "backup" && -n "${app}" && -f "${app}/config.php" && "${EUID}" -eq 0 ]]; then
+    if [[ "${name}" == "backup" && -n "${app}" && -f "${app}/config.php" ]] && _rivetit_is_root; then
         local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
         as_app_user "${app}" php "${lib}/backup_status.php" --app-dir="${app}" --ok=0 --started="$(date +%s)" \
             --error="Backup refused: deploy tooling is writable by the web user (run deploy/install-trusted-tooling.sh)" >/dev/null 2>&1 || true
@@ -195,11 +330,48 @@ _rivetit_is_root() {
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ]]
 }
 
-# rivetit_user_sudo_capable USER: succeeds (prints why) when USER can become root: member of sudo/admin/wheel, or named (directly or through one
-# of its groups) in sudoers with the ALL command or a NOPASSWD ALL rule. A narrow NOPASSWD rule for one named script (the web-update.sh rule)
-# is not "sudo-capable". (Test hooks: RIVETIT_SUDOERS_FILE / RIVETIT_SUDOERS_DIR name the sudoers locations; RIVETIT_USER_GROUPS replaces `id -nG`.)
+# _rsc_token_matches TOKEN: (helper of rivetit_user_sudo_capable; reads the caller's locals u, uid, groups and matched_aliases by dynamic scope)
+_rsc_token_matches() {
+    local t="$1" g a
+    [[ "${t}" == "${u}" || "${t}" == "ALL" || "${t}" == "#${uid}" ]] && return 0
+    if [[ "${t}" == %* ]]; then for g in ${groups}; do [[ "${t}" == "%${g}" || "${t}" == "%:${g}" ]] && return 0; done; fi
+    for a in ${matched_aliases}; do [[ "${t}" == "${a}" ]] && return 0; done
+    return 1
+}
+
+# _rsc_item_dangerous ITEM: one entry of a sudoers command list (runas and NOPASSWD:-style tags already removed): true when it hands out a root
+# shell or an unbounded command: ALL; a shell, interpreter, `env`, su/sudo, editor, pager or file-copy/permission tool that can be turned into one;
+# a whole directory (trailing /); or a wildcard in the command path. Anything that cannot be classified by looking at the path counts as dangerous.
+_rsc_item_dangerous() {
+    local item="$1" cmd base
+    item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+    [[ -n "${item}" ]] || return 1
+    [[ "${item}" == "ALL" ]] && return 0
+    [[ "${item}" == '!'* ]] && return 1
+    cmd="${item%%[[:space:]]*}"
+    [[ "${cmd}" == *[\*\?\[]* ]] && return 0
+    [[ "${cmd}" == */ ]] && return 0
+    [[ "${cmd}" == ALL ]] && return 0
+    base="${cmd##*/}"
+    case "${base}" in
+        sh|bash|dash|zsh|ksh|csh|tcsh|fish|ash|busybox|rbash|env|su|sudo|sudoedit|pkexec|doas|runuser|setpriv|nsenter|chroot|unshare|script|screen|tmux|\
+        python|python2|python3|python3.*|perl|ruby|php|php[0-9]*|node|nodejs|lua|tclsh|awk|gawk|mawk|nawk|expect|\
+        vi|vim|view|nano|ed|ex|emacs|less|more|man|pg|find|xargs|tee|cp|mv|ln|install|rsync|dd|chmod|chown|chgrp|mount|umount|\
+        tar|zip|unzip|git|ssh|scp|ftp|nc|ncat|socat|curl|wget|systemctl|service|journalctl|mysql|mariadb|psql|visudo|useradd|usermod|passwd|chpasswd|adduser|crontab|at|batch|apt|apt-get|dpkg|snap|pip|pip3|gdb|strace|ltrace|nmap|tcpdump|env|time|timeout|nice|nohup|watch|stdbuf|taskset|ionice|flock|setsid)
+            return 0 ;;
+    esac
+    return 1
+}
+
+# rivetit_user_sudo_capable USER: succeeds (prints why) when USER can become root, judged conservatively (in doubt: sudo-capable). True for: a member
+# of sudo/admin/wheel; a name matched in sudoers (the user, a user list `a, b`, %group, #uid, ALL, or a User_Alias that contains one of those, including
+# nested aliases) with a command list that contains ALL (negations like `!/bin/su` do not take it back), a shell/interpreter/editor/env, a whole
+# directory, a wildcard command or a Cmnd_Alias that expands to any of those. A narrow NOPASSWD rule for one named, non-shell program
+# (/usr/local/sbin/rivetit-cron-schedule, the web-update.sh rule) is not "sudo-capable". Backslash line continuations are joined.
+# (Test hooks: RIVETIT_SUDOERS_FILE / RIVETIT_SUDOERS_DIR name the sudoers locations; RIVETIT_USER_GROUPS replaces `id -nG`.)
 rivetit_user_sudo_capable() {
-    local u="$1" groups g f line tok rest
+    local u="$1" groups g f line uid matched_aliases="" a body name changed pass
+    uid="$(id -u -- "${u}" 2>/dev/null || echo -1)"
     groups="${RIVETIT_USER_GROUPS:-$(id -nG -- "${u}" 2>/dev/null || true)}"
     for g in ${groups}; do
         case "${g}" in sudo|admin|wheel) echo "${u} is a member of the '${g}' group"; return 0 ;; esac
@@ -207,25 +379,85 @@ rivetit_user_sudo_capable() {
     local -a files=("${RIVETIT_SUDOERS_FILE:-/etc/sudoers}")
     local d="${RIVETIT_SUDOERS_DIR:-/etc/sudoers.d}"
     if [[ -d "${d}" ]]; then for f in "${d}"/*; do [[ -f "${f}" ]] && files+=("${f}"); done; fi
+    # logical lines of all files, comments dropped (a '#' followed by a digit is a uid, not a comment)
+    local -a lines=() lfiles=()
+    local cur
     for f in "${files[@]}"; do
         [[ -r "${f}" ]] || continue
-        while IFS= read -r line; do
-            line="${line%%#*}"; [[ -n "${line//[[:space:]]/}" ]] || continue
-            read -r tok rest <<< "${line}"
-            [[ "${tok}" == "Defaults"* || "${tok}" == *_Alias || "${tok}" == "@include"* || "${tok}" == "#include"* ]] && continue
-            local match=0
-            [[ "${tok}" == "${u}" ]] && match=1
-            if [[ "${tok}" == %* ]]; then for g in ${groups}; do [[ "${tok}" == "%${g}" ]] && match=1; done; fi
-            [[ "${match}" -eq 1 ]] || continue
-            # the command list is what follows the (runas) / tag part of "host=(runas) TAGS: cmds"
-            if [[ "${rest}" =~ (\)|:|=)[[:space:]]*ALL[[:space:]]*$ || "${rest}" =~ ,[[:space:]]*ALL[[:space:]]*$ ]]; then echo "${u} may run ALL commands through sudo (${f})"; return 0; fi
+        cur=""
+        while IFS= read -r line || [[ -n "${line}" ]]; do
+            line="$(printf '%s' "${line}" | sed -E 's/(^|[[:space:]])#([^0-9].*|$)//')"
+            if [[ "${line}" == *\\ ]]; then cur+="${line%\\} "; continue; fi
+            cur+="${line}"
+            if [[ -n "${cur//[[:space:]]/}" ]]; then lines+=("${cur}"); lfiles+=("${f}"); fi
+            cur=""
         done < "${f}"
+    done
+    local -A UA=() CA=()
+    local i part
+    for i in "${!lines[@]}"; do
+        line="${lines[$i]}"
+        if [[ "${line}" =~ ^[[:space:]]*(User_Alias|Cmnd_Alias|Cmd_Alias)[[:space:]]+(.*)$ ]]; then
+            local kind="${BASH_REMATCH[1]}"
+            while IFS= read -r part; do
+                [[ "${part}" == *=* ]] || continue
+                name="${part%%=*}"; name="${name//[[:space:]]/}"; body="${part#*=}"
+                [[ -n "${name}" ]] || continue
+                if [[ "${kind}" == User_Alias ]]; then UA["${name}"]+="${body},"; else CA["${name}"]+="${body},"; fi
+            done < <(printf '%s\n' "${BASH_REMATCH[2]}" | tr ':' '\n')
+        fi
+    done
+    # resolve the User_Aliases that name this user, to a fixed point (nested aliases)
+    changed=1; pass=0
+    while [[ "${changed}" -eq 1 && "${pass}" -lt 10 ]]; do
+        changed=0; pass=$((pass+1))
+        for name in "${!UA[@]}"; do
+            [[ " ${matched_aliases} " == *" ${name} "* ]] && continue
+            while IFS= read -r part; do
+                part="${part//[[:space:]]/}"; [[ -n "${part}" && "${part}" != '!'* ]] || continue
+                if _rsc_token_matches "${part}"; then matched_aliases+=" ${name}"; changed=1; break; fi
+            done < <(printf '%s\n' "${UA[${name}]}" | tr ',' '\n')
+        done
+    done
+    local lhs rhs userlist hostword item tok k
+    for i in "${!lines[@]}"; do
+        line="${lines[$i]}"; f="${lfiles[$i]}"
+        [[ "${line}" =~ ^[[:space:]]*(Defaults|User_Alias|Cmnd_Alias|Cmd_Alias|Host_Alias|Runas_Alias|@include|@includedir) ]] && continue
+        [[ "${line}" == *=* ]] || continue
+        lhs="${line%%=*}"; rhs="${line#*=}"
+        lhs="${lhs%"${lhs##*[![:space:]]}"}"
+        [[ "${lhs}" == *[[:space:]]* ]] || continue         # "user host" needs at least two words
+        hostword="${lhs##*[[:space:]]}"; userlist="${lhs%"${hostword}"}"
+        local hit=0
+        while IFS= read -r tok; do
+            tok="${tok//[[:space:]]/}"; [[ -n "${tok}" && "${tok}" != '!'* ]] || continue
+            if _rsc_token_matches "${tok}"; then hit=1; break; fi
+        done < <(printf '%s\n' "${userlist}" | tr ',' '\n')
+        [[ "${hit}" -eq 1 ]] || continue
+        # every entry of the command list; a Cmnd_Alias name is replaced by its members (bounded work queue, so a loop cannot spin)
+        rhs="${rhs//\\,/ }"
+        local -a queue=(); local budget=400
+        while IFS= read -r item; do queue+=("${item}"); done < <(printf '%s\n' "${rhs}" | tr ',' '\n')
+        while [[ ${#queue[@]} -gt 0 && ${budget} -gt 0 ]]; do
+            budget=$((budget-1)); item="${queue[0]}"; queue=("${queue[@]:1}")
+            # strip "(runas)" and "TAG:" prefixes (NOPASSWD:, SETENV:, NOEXEC:, ...)
+            while [[ "${item}" =~ ^[[:space:]]*(\([^\)]*\)|[A-Z_]+:)[[:space:]]*(.*)$ ]]; do item="${BASH_REMATCH[2]}"; done
+            item="${item#"${item%%[![:space:]]*}"}"; item="${item%"${item##*[![:space:]]}"}"
+            [[ "${item}" == '!'* ]] && continue
+            if [[ "${item}" =~ ^[A-Za-z][A-Za-z0-9_]*$ && -n "${CA[${item}]:-}" ]]; then
+                while IFS= read -r k; do queue+=("${k}"); done < <(printf '%s\n' "${CA[${item}]}" | tr ',' '\n')
+                continue
+            fi
+            if _rsc_item_dangerous "${item}"; then echo "${u} may run '${item%%[[:space:]]*}' (a root shell or an unbounded command) through sudo (${f})"; return 0; fi
+        done
+        if [[ ${budget} -le 0 ]]; then echo "${u}: sudoers rule in ${f} is too deeply nested to judge (treated as sudo-capable)"; return 0; fi
     done
     return 1
 }
 
 # rivetit_web_user APP_DIR (IT-DS-twin-RR1): the account application code must run as when this shell is root, taken ONLY from a record root owns:
-# <tooling root>/web-user (written by install-trusted-tooling.sh --web-user=NAME into the root-owned tooling directory) or /etc/rivetit/web-user,
+# <tooling root>/web-user (written by install-trusted-tooling.sh --web-user=NAME into the root-owned tooling directory), /usr/local/lib/rivetit/web-user
+# (the same record, found from a script that runs elsewhere) or /etc/rivetit/web-user,
 # each root-owned and not group/other-writable. NOT derived from config.php (the web user can rename it away or move a root-owned file onto it)
 # and NOT from the owner of APP_DIR (that may be a sudo-capable operator account). The account must exist, must not be uid 0 and must not be
 # sudo-capable. Prints the name; dies otherwise, so no caller ever runs application code as root or as a root-equivalent user.
@@ -233,7 +465,12 @@ rivetit_user_sudo_capable() {
 rivetit_web_user() {
     local app="$1" f u="" lib root why
     lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
-    local -a cands=("${root}/web-user" "/etc/rivetit/web-user")
+    # The record lives in the root-owned tooling directory. A script run from the (web-writable) application tree has a different <root>,
+    # so the installed tooling directory is looked at too: that is how a refused/stale backup still finds the account to report as, and how
+    # restore.sh run from an install clone finds the record install-trusted-tooling.sh wrote (review IR15/IR37).
+    local trusted="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && trusted="${RIVETIT_TRUSTED_DIR}"
+    local -a cands=("${root}/web-user" "${trusted}/web-user" "/etc/rivetit/web-user")
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_WEB_USER_FILE:-}" ]] && cands=("${RIVETIT_WEB_USER_FILE}")
     for f in "${cands[@]}"; do
         [[ -f "${f}" && ! -L "${f}" ]] || continue
@@ -241,12 +478,30 @@ rivetit_web_user() {
         u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
         [[ -n "${u}" ]] && break
     done
-    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user, ${trusted}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
     [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
     id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
     [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
     if why="$(rivetit_user_sudo_capable "${u}")"; then die "The web user '${u}' is sudo-capable (${why}); refusing to run application code as a root-equivalent account. Use a dedicated unprivileged web account."; fi
     printf '%s' "${u}"
+}
+
+# rivetit_record_web_user NAME DEST: write the web-user record (DEST/web-user, root:root 0644) that root-run tooling takes the application
+# account from (rivetit_web_user). NAME must be an existing, non-root, non-sudo-capable account. Returns 1 (message on stderr) otherwise.
+# Callers pass the account THEY configured (install.sh: the PHP-FPM pool user), never one inferred from who owns a file (review IR15).
+rivetit_record_web_user() {
+    local name="$1" dest="$2" why
+    if ! [[ "${name}" =~ ^[a-z_][a-z0-9_-]{0,31}$ && "${name}" != "root" ]] || ! id -u -- "${name}" >/dev/null 2>&1 || [[ "$(id -u -- "${name}")" == "0" ]]; then
+        echo "ERROR: '${name}' is not an existing non-root account." >&2; return 1
+    fi
+    if why="$(rivetit_user_sudo_capable "${name}")"; then
+        echo "ERROR: refusing to record '${name}' as the web user: ${why}. Use a dedicated unprivileged account." >&2; return 1
+    fi
+    [[ -d "${dest}" ]] || install -d -m 0755 "${dest}"
+    printf '%s\n' "${name}" > "${dest}/web-user.new" && chmod 0644 "${dest}/web-user.new"
+    if [[ "${EUID}" -eq 0 ]]; then chown root:root "${dest}/web-user.new"; fi
+    mv -f "${dest}/web-user.new" "${dest}/web-user"
+    echo "Recorded web user '${name}' in ${dest}/web-user."
 }
 
 # as_app_user APP_DIR CMD...: run CMD as the web user when this shell is root, so application PHP (config.php, vendor/, includes/) never

@@ -600,6 +600,27 @@ provision_app_code() {
     fi
 }
 
+# detect_web_user(): the account the PHP-FPM pool this installer set up runs as (the account that owns the application tree and that
+# application code must be dropped to), from the pool file, defaulting to the Debian/Ubuntu www-data. Never from file ownership.
+detect_web_user() {
+    local pool="/etc/php/${PHP_VERSION}/fpm/pool.d/www.conf" u=""
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_PHP_POOL_FILE:-}" ]] && pool="${RIVETIT_PHP_POOL_FILE}"   # test hook
+    [[ -r "${pool}" ]] && u="$(sed -n -E 's/^[[:space:]]*user[[:space:]]*=[[:space:]]*([A-Za-z_][A-Za-z0-9_-]*)[[:space:]]*$/\1/p' "${pool}" | head -n 1)"
+    [[ -n "${u}" ]] || u="www-data"
+    [[ "${u}" == "www-data" ]] || warn "The PHP-FPM pool runs as '${u}', but this installer owns the application tree as www-data; recording '${u}' as the web user."
+    printf '%s' "${u}"
+}
+
+# record_web_user(): write the root-owned web-user record that backup.sh / restore*.sh / the drill read (deploy/install-trusted-tooling.sh
+# --web-user), as soon as the account exists. Without it every root-run tool refuses to run application code (review IR15).
+record_web_user() {
+    local u; u="$(detect_web_user)"
+    id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist (is php-fpm installed?); cannot record it for the backup/restore tooling."
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user-only --web-user="${u}" \
+        || die "Could not record '${u}' as the web user (see above); the backup and restore tools would refuse to run."
+    success "Recorded '${u}' as the application account for the root-run tooling."
+}
+
 setup_upload_dirs() {
     info "Ensuring uploads/ and backups/ directories exist..."
     local d
@@ -1154,7 +1175,7 @@ install_backup_timers() {
     fi
 
     # The timers run as root: they execute a root-owned copy, never the web-user-writable app tree (IT-DS-28).
-    bash "${SCRIPT_DIR}/install-trusted-tooling.sh"
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user="$(detect_web_user)" --app-dir="${APP_DIR}"
 
     local unit
     for unit in backup restore-drill; do
@@ -1447,7 +1468,10 @@ main() {
     fi
     validate_domain "${DOMAIN}"
 
-    require_root "$@"
+    # Bootstrap from a reviewed clone: validate it, copy deploy/ to the root-owned tooling dir and continue from that copy (review IR14/IR15).
+    rivetit_bootstrap_root "${BASH_SOURCE[0]}" www-data 0 "$@"
+    # The clone the operator started from (validated above) is still the SOURCE of the application code (not a fresh GitHub clone).
+    [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && REPO_ROOT="${RIVETIT_BOOTSTRAP_CLONE}"
     detect_os
 
     if [[ -z "${APP_DIR}" ]]; then
@@ -1506,6 +1530,7 @@ main() {
     setup_upload_dirs
     set_file_permissions
     ignore_git_filemode "${APP_DIR}" www-data
+    record_web_user
 
     # set -x is already active here (setup_logging above) — disable tracing
     # for exactly this assignment so the secret never lands in the terminal

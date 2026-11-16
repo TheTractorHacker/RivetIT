@@ -97,6 +97,15 @@ cd RivetIT
 sudo deploy/install.sh --domain=rivetit.example.com
 ```
 
+Run it with `sudo` from a clone **you own** (as above). Because these scripts run as root, `install.sh`, `full-restore-deploy.sh` and the
+first run of `harden.sh` first check the clone: it must be owned by root or by the account that ran `sudo` (`SUDO_UID`; a plain `su -` root
+shell loses it), must not be owned by the web user, and nothing in `deploy/` or above it may be group- or world-writable or a symlink;
+otherwise they refuse and say why. They then **print what they trust** (path, owner rule and a fingerprint of `deploy/`), copy `deploy/`
+into the root-owned `/usr/local/lib/rivetit/deploy`, and **re-run themselves from that copy**, so everything after the first step runs from
+the root-owned tooling. The clone is still the source of the application code (it is copied to the web root instead of cloning from GitHub).
+`install.sh` also records the PHP-FPM account in `/usr/local/lib/rivetit/web-user` for the backup and restore tools. To add another company
+from an installed web root (owned by the web user) run `sudo /usr/local/lib/rivetit/deploy/install.sh ...` instead (that clones from GitHub).
+
 This provisions the whole box — packages, database, TLS/vhost, PHP-FPM/MariaDB hardening, `ufw`,
 `fail2ban`, a cron entry — then runs the app's own first-run setup. See
 [`deploy/README.md`](../deploy/README.md) for the full flag reference, worked examples (including adding
@@ -156,7 +165,7 @@ the scheduled timer.
 `?restore` form does not accept this format):
 
 ```bash
-sudo deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/path/to/backup-itflow-<timestamp>.tar.gz.enc \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -190,7 +199,7 @@ throwaway `install.sh` run with `--skip-tls --skip-firewall --skip-fail2ban`, or
 ## 5. Updating
 
 - **Docker Compose:** `git pull` then `docker compose up -d --build`.
-- **Bare-metal:** `sudo deploy/update.sh` — pulls code and runs any pending database migrations. Always
+- **Bare-metal:** `sudo /usr/local/lib/rivetit/deploy/update.sh` — pulls code and runs any pending database migrations. Always
   take a fresh backup (or confirm the scheduled timer ran recently) before updating a production
   instance.
 
@@ -224,7 +233,7 @@ the web user). Docker installs have no systemd units and are not affected. See `
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (update.sh does this for you)
+> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 

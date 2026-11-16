@@ -62,7 +62,7 @@ if (isset($_POST['save_release_channel'])) {
     $old_channel = releaseChannelConfigured($mysqli, dirname(__DIR__, 2));
     if ($new_channel !== $old_channel) {
         if (releaseGitRepoGuard(dirname(__DIR__, 2)) === null) {
-            exec("timeout 15 " . releaseGitCmd() . " " . releaseGitFetchArgs() . " 2>&1");
+            exec("timeout 15 " . releaseGitCmdIn(dirname(__DIR__, 2)) . " " . releaseGitFetchArgs() . " 2>&1");
         }
         $status = releaseChannelStatus(dirname(__DIR__, 2), $new_channel);
         if (!$status['ref_exists'] || !$status['can_switch']) {

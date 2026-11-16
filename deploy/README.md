@@ -323,7 +323,7 @@ sudo systemctl enable --now itflow-backup.timer
 sudo systemctl list-timers itflow-backup.timer     # confirm the next scheduled run
 ```
 
-Run `deploy/backup.sh` once by hand first (`sudo deploy/backup.sh`) to confirm it succeeds and to see
+Run `deploy/backup.sh` once by hand first (`sudo /usr/local/lib/rivetit/deploy/backup.sh`) to confirm it succeeds and to see
 where it writes output, before trusting the timer to run it unattended.
 
 One app-specific wrinkle worth knowing: credential vault data in the database is encrypted with each
@@ -354,7 +354,7 @@ it into an already-installed instance (run `install.sh` first on a fresh box —
 `--restore-from`/`--restore-passphrase-file` to do both in one step, see below).
 
 ```bash
-sudo deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/path/to/backup-itflow-20260101T000000Z.tar.gz.enc \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -407,7 +407,7 @@ backup of the target's current state by default, root-required). It replaces the
 setup_functions.php`'s `safeExtractZip()`) rather than reimplementing it.
 
 ```bash
-sudo deploy/restore_admin_zip.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/var/www/rivetit.example.com/backups/itflow_20260101000001_auto.zip \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -438,7 +438,7 @@ against the fingerprint). Pass `--no-pre-restore-backup-confirmed` to skip the a
 `restore.sh`.
 
 Full flag reference, exact steps performed and in what order, and what each master-key-recovery mode can
-and cannot guarantee: `sudo deploy/restore_admin_zip.sh --help`, and the doc comments at the top of
+and cannot guarantee: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --help`, and the doc comments at the top of
 `restore_admin_zip.sh` and `deploy/lib/admin_auth_check.php` themselves.
 
 **Standing up a brand-new server straight from an in-app backup:** `install.sh --restore-from` accepts a
@@ -459,7 +459,7 @@ the quickest) and inspect/throw it away afterward.
 ## update.sh
 
 ```bash
-sudo deploy/update.sh
+sudo /usr/local/lib/rivetit/deploy/update.sh
 ```
 
 > **REQUIRED host step after updating to a version with the root-owned tooling copy (IT-DS-28).**
@@ -473,9 +473,9 @@ sudo deploy/update.sh
 > sudo systemctl daemon-reload
 > ```
 >
-> `deploy/update.sh` detects units that still point into the app tree, prints a loud warning and runs the first command for you when
-> it is run as root. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
-> commands above. Re-run `install-trusted-tooling.sh` after any later change to `deploy/` (update.sh does it for you). Run manual
+> `deploy/update.sh` (run it from `/usr/local/lib/rivetit/deploy/update.sh`: as root it **refuses to run from the web folder**) detects units that
+> still point into the app tree, prints a loud warning and repoints them at the root-owned copy. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
+> commands above. After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
 > backups and restores from `/usr/local/lib/rivetit/deploy/`.
 
 > **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
@@ -494,7 +494,7 @@ sudo deploy/update.sh
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (update.sh does this for you)
+> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 

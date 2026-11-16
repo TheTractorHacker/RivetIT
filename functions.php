@@ -3761,10 +3761,10 @@ function fetchUpdates() {
     $update_remote = RELEASE_REMOTE;
     $update_ref    = escapeshellarg("$update_remote/$repo_branch");
     if (releaseGitRepoGuard(__DIR__) === null) {
-        exec("timeout 15 " . releaseGitCmd() . " " . releaseGitFetchArgs() . " 2>&1", $output, $result);
+        exec("timeout 15 " . releaseGitCmdIn(__DIR__) . " " . releaseGitFetchArgs() . " 2>&1", $output, $result);
     }
-    $latest_version  = exec(releaseGitCmd() . " rev-parse $update_ref");
-    $current_version = exec(releaseGitCmd() . " rev-parse HEAD");
+    $latest_version  = exec(releaseGitCmdIn(__DIR__) . " rev-parse $update_ref");
+    $current_version = exec(releaseGitCmdIn(__DIR__) . " rev-parse HEAD");
 
     // Human-readable tag-based versions (e.g. v2.6.0)
     // (app release tags only: see releaseDescribeTag(); the agent's agent-v* tags must never show up here)
