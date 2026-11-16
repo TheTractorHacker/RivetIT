@@ -188,17 +188,85 @@ require_trusted_tooling() {
     return 0
 }
 
-# as_app_user APP_DIR CMD...: run CMD as the owner of APP_DIR/config.php when this shell is root, so application PHP (config.php,
-# vendor/, includes/) never executes with root rights. A config.php owned by root is trusted and run directly.
+# _rivetit_is_root: true when this shell is root. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1 and a non-root user:
+# RIVETIT_TEST_AS_ROOT=1 makes the root-only branches run, with runuser stubbed by the test.)
+_rivetit_is_root() {
+    [[ "${EUID}" -eq 0 ]] && return 0
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ]]
+}
+
+# rivetit_user_sudo_capable USER: succeeds (prints why) when USER can become root: member of sudo/admin/wheel, or named (directly or through one
+# of its groups) in sudoers with the ALL command or a NOPASSWD ALL rule. A narrow NOPASSWD rule for one named script (the web-update.sh rule)
+# is not "sudo-capable". (Test hooks: RIVETIT_SUDOERS_FILE / RIVETIT_SUDOERS_DIR name the sudoers locations; RIVETIT_USER_GROUPS replaces `id -nG`.)
+rivetit_user_sudo_capable() {
+    local u="$1" groups g f line tok rest
+    groups="${RIVETIT_USER_GROUPS:-$(id -nG -- "${u}" 2>/dev/null || true)}"
+    for g in ${groups}; do
+        case "${g}" in sudo|admin|wheel) echo "${u} is a member of the '${g}' group"; return 0 ;; esac
+    done
+    local -a files=("${RIVETIT_SUDOERS_FILE:-/etc/sudoers}")
+    local d="${RIVETIT_SUDOERS_DIR:-/etc/sudoers.d}"
+    if [[ -d "${d}" ]]; then for f in "${d}"/*; do [[ -f "${f}" ]] && files+=("${f}"); done; fi
+    for f in "${files[@]}"; do
+        [[ -r "${f}" ]] || continue
+        while IFS= read -r line; do
+            line="${line%%#*}"; [[ -n "${line//[[:space:]]/}" ]] || continue
+            read -r tok rest <<< "${line}"
+            [[ "${tok}" == "Defaults"* || "${tok}" == *_Alias || "${tok}" == "@include"* || "${tok}" == "#include"* ]] && continue
+            local match=0
+            [[ "${tok}" == "${u}" ]] && match=1
+            if [[ "${tok}" == %* ]]; then for g in ${groups}; do [[ "${tok}" == "%${g}" ]] && match=1; done; fi
+            [[ "${match}" -eq 1 ]] || continue
+            # the command list is what follows the (runas) / tag part of "host=(runas) TAGS: cmds"
+            if [[ "${rest}" =~ (\)|:|=)[[:space:]]*ALL[[:space:]]*$ || "${rest}" =~ ,[[:space:]]*ALL[[:space:]]*$ ]]; then echo "${u} may run ALL commands through sudo (${f})"; return 0; fi
+        done < "${f}"
+    done
+    return 1
+}
+
+# rivetit_web_user APP_DIR (IT-DS-twin-RR1): the account application code must run as when this shell is root, taken ONLY from a record root owns:
+# <tooling root>/web-user (written by install-trusted-tooling.sh --web-user=NAME into the root-owned tooling directory) or /etc/rivetit/web-user,
+# each root-owned and not group/other-writable. NOT derived from config.php (the web user can rename it away or move a root-owned file onto it)
+# and NOT from the owner of APP_DIR (that may be a sudo-capable operator account). The account must exist, must not be uid 0 and must not be
+# sudo-capable. Prints the name; dies otherwise, so no caller ever runs application code as root or as a root-equivalent user.
+# (Test hook with RIVETIT_TRUST_TEST_NONROOT=1: RIVETIT_WEB_USER_FILE names the record.)
+rivetit_web_user() {
+    local app="$1" f u="" lib root why
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
+    local -a cands=("${root}/web-user" "/etc/rivetit/web-user")
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_WEB_USER_FILE:-}" ]] && cands=("${RIVETIT_WEB_USER_FILE}")
+    for f in "${cands[@]}"; do
+        [[ -f "${f}" && ! -L "${f}" ]] || continue
+        rivetit_path_trusted "${f}" >/dev/null || continue
+        u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
+        [[ -n "${u}" ]] && break
+    done
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
+    [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
+    id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
+    [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
+    if why="$(rivetit_user_sudo_capable "${u}")"; then die "The web user '${u}' is sudo-capable (${why}); refusing to run application code as a root-equivalent account. Use a dedicated unprivileged web account."; fi
+    printf '%s' "${u}"
+}
+
+# as_app_user APP_DIR CMD...: run CMD as the web user when this shell is root, so application PHP (config.php, vendor/, includes/) never
+# executes with root rights. The account comes from rivetit_web_user (a root-controlled source), never from the owner of config.php, and a
+# root caller NEVER runs the command without dropping privileges: no web user means die. A non-root caller runs CMD as itself.
 as_app_user() {
     local app="$1" owner; shift
-    if [[ "${EUID}" -eq 0 && -f "${app}/config.php" ]]; then
-        owner="$(stat -c '%U' "${app}/config.php")"
-        if [[ "${owner}" != "root" ]]; then
-            command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
-            runuser -u "${owner}" -- "$@"
-            return
+    if _rivetit_is_root; then
+        local errf; errf="$(mktemp)"
+        if ! owner="$(rivetit_web_user "${app}" 2>"${errf}")"; then
+            # loud, like the trusted-tooling refusal: syslog + the script's log file (no app step: there is no safe account to run it as)
+            local why; why="$(sed 's/^[0-9: -]*\[FAIL\] //' "${errf}" | head -c 600)"
+            cat "${errf}" >&2; rm -f "${errf}"
+            rivetit_report_refusal "${0:-unknown}" "Refusing to run application code: ${why}"
+            exit 1
         fi
+        rm -f "${errf}"
+        command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
+        runuser -u "${owner}" -- "$@"
+        return
     fi
     "$@"
 }
@@ -556,6 +624,64 @@ read_manifest_dir() {
     success "Found this backup's settings-encryption key in its manifest (installation_id=${MANIFEST_INSTALLATION_ID:-N/A}, taken ${MANIFEST_BACKUP_TIMESTAMP:-N/A}) — will apply it to config.php after import."
 }
 
+# rivetit_safe_read_file PATH [MAXBYTES] (IT-DS-twin-RR3): print a file that lives in a directory the web user can write, as root, without
+# the hazards of a plain open: lstat FIRST (refuse anything but a regular, non-symlink file with one hard link: a planted FIFO would
+# hang root forever, a device node would be opened), open with O_NOFOLLOW|O_NONBLOCK (dd iflag=nofollow,nonblock) under `timeout`, and
+# compare dev:inode (and type) before and after so a swap during the read is refused. At most MAXBYTES (default 65536) are read; a larger file is
+# refused. Returns non-zero (message on stderr) rather than dying so callers choose; use `|| die`.
+rivetit_safe_read_file() {
+    local p="$1" max="${2:-65536}" t before after out rc
+    [[ -n "${p}" ]] || { echo "rivetit_safe_read_file: empty path" >&2; return 1; }
+    [[ ! -L "${p}" ]] || { echo "'${p}' is a symlink; refusing to follow it as root." >&2; return 1; }
+    # ONE lstat gives type and identity together, so the identity compared after the read is the one the type check was made on.
+    before="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null)" || { echo "'${p}' does not exist." >&2; return 1; }
+    t="${before%%|*}"; before="${before#*|}"
+    [[ "${t}" == "regular file" || "${t}" == "regular empty file" ]] || { echo "'${p}' is a ${t}, not a regular file; refusing to open it as root." >&2; return 1; }
+    [[ "${before}" == *:1:* ]] || { echo "'${p}' has more than one hard link; refusing it." >&2; return 1; }
+    (( ${before##*:} <= max )) || { echo "'${p}' is larger than ${max} bytes; refusing it." >&2; return 1; }
+    out="$(mktemp)" || return 1
+    timeout 10 dd if="${p}" of="${out}" bs=$((max + 1)) count=1 iflag=nofollow,nonblock status=none 2>/dev/null; rc=$?
+    after="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null || true)"
+    if [[ "${rc}" -ne 0 || "${after}" != "${t}|${before}" || -L "${p}" ]]; then
+        rm -f "${out}"; echo "'${p}' could not be read safely (timed out, changed or was replaced while being read)." >&2; return 1
+    fi
+    cat -- "${out}"; rm -f "${out}"
+}
+
+# rivetit_stage_root (IT-DS-twin-R11 follow-up): the directory root stages backups in. It lives in a root-owned place the web user cannot write
+# (<tooling root>/stage when the tooling root is root-protected, else /var/lib/rivetit/stage; created root:root 0711 when missing) and is checked
+# with rivetit_path_trusted on every use. Staging inside the web-writable backups/ directory let the web user rename or replace the (root-owned)
+# stage directory with a symlink between mktemp and use. 0711: traversable (names are random, unlistable) so a per-run subdirectory handed to
+# the web user (table snapshot) can be reached; nothing in it is readable by the web user. Prints the path. (Test hook with
+# RIVETIT_TRUST_TEST_NONROOT=1: RIVETIT_STAGE_ROOT.)
+rivetit_stage_root() {
+    local lib root d why
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; root="$(dirname "$(dirname "${lib}")")"
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_STAGE_ROOT:-}" ]]; then d="${RIVETIT_STAGE_ROOT}"
+    elif rivetit_path_trusted "${root}" >/dev/null 2>&1; then d="${root}/stage"
+    else d="/var/lib/rivetit/stage"; fi
+    if [[ ! -d "${d}" && ! -L "${d}" ]]; then
+        { mkdir -p -- "$(dirname "${d}")" && mkdir -m 0711 -- "${d}"; } 2>/dev/null || die "Cannot create the root-owned staging directory ${d}. Run deploy/install-trusted-tooling.sh."
+    fi
+    [[ ! -L "${d}" && -d "${d}" ]] || die "Staging directory ${d} is not a plain directory; refusing it."
+    if ! why="$(rivetit_path_trusted "${d}")"; then die "Refusing to stage root-written backup files in ${d}: ${why}. Run deploy/install-trusted-tooling.sh."; fi
+    printf '%s' "${d}"
+}
+
+# rivetit_publish SRC DEST (IT-DS-twin-R11 follow-up): put a finished root-owned file at DEST in a directory the web user can write. A fresh
+# random sibling is created (mktemp, O_EXCL), filled with dd oflag=nofollow (a symlink swapped onto that name makes the write fail instead of being
+# followed), must still be a regular root-owned file, and is renamed over DEST with mv -f -T: rename replaces a planted symlink entry at DEST,
+# it never writes through it.
+rivetit_publish() {
+    local src="$1" dest="$2" tmp u
+    [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."
+    tmp="$(mktemp "${dest}.part.XXXXXXXX")" || die "Cannot create a temporary name next to ${dest}."
+    if ! dd if="${src}" of="${tmp}" bs=1M oflag=nofollow status=none 2>/dev/null; then rm -f -- "${tmp}"; die "Could not publish ${dest}: the temporary name was replaced while it was being written."; fi
+    u="$(stat -c '%u|%F' -- "${tmp}" 2>/dev/null || true)"
+    if [[ "${u}" != "${EUID}|regular file" && "${u}" != "${EUID}|regular empty file" ]] || [[ -L "${tmp}" ]]; then rm -f -- "${tmp}"; die "Could not publish ${dest}: the temporary name is no longer a plain file owned by this user."; fi
+    mv -f -T -- "${tmp}" "${dest}"
+}
+
 # rivetit_check_key_file PATH [LABEL] (IT-DS-twin-R2): a key file named on the command line, or auto-discovered next to an archive in a directory the
 # web user can write, is only accepted as a regular file that is NOT a symlink, has a single hard link, is small, and is owned by root, the
 # application's owner, the user who ran sudo, or the current user. Root never reads or copies through a planted symlink/hardlink
@@ -564,11 +690,14 @@ rivetit_check_key_file() {
     local p="$1" label="${2:-key file}" uid nlink size owner_uid="" ok=0 u
     [[ -n "${p}" ]] || die "${label}: empty path."
     [[ ! -L "${p}" ]] || die "${label} '${p}' is a symlink; refusing to follow it as root. Pass the real file."
-    [[ -f "${p}" ]] || die "${label} '${p}' does not exist or is not a regular file."
+    [[ -e "${p}" ]] || die "${label} '${p}' does not exist or is not a regular file."
+    # lstat-type BEFORE anything opens the path: a FIFO planted here would hang root, a device node would be opened (IT-DS-twin-RR3).
+    [[ "$(stat -c '%F' -- "${p}" 2>/dev/null)" == regular*file ]] || die "${label} '${p}' is not a regular file ($(stat -c '%F' -- "${p}" 2>/dev/null)); refusing to open it as root."
     read -r uid nlink size < <(stat -c '%u %h %s' -- "${p}")
     [[ "${nlink}" == 1 ]] || die "${label} '${p}' has ${nlink} hard links; refusing it (a hard link can alias a root-only file)."
     (( size <= 65536 )) || die "${label} '${p}' is larger than 64 KiB; not a key file."
-    if [[ -n "${APP_DIR:-}" && -f "${APP_DIR}/config.php" ]]; then owner_uid="$(stat -c '%u' -- "${APP_DIR}/config.php")"; fi
+    if [[ -n "${APP_DIR:-}" ]] && _rivetit_is_root; then owner_uid="$(id -u -- "$(rivetit_web_user "${APP_DIR}")" 2>/dev/null || true)"
+    elif [[ -n "${APP_DIR:-}" && -f "${APP_DIR}/config.php" ]]; then owner_uid="$(stat -c '%u' -- "${APP_DIR}/config.php")"; fi
     for u in 0 "${owner_uid}" "${SUDO_UID:-}" "${EUID}"; do
         [[ -n "${u}" && "${uid}" == "${u}" ]] && { ok=1; break; }
     done
@@ -582,7 +711,7 @@ install_key_file() {
     rivetit_check_key_file "${src}" "--key-file"
     local kids
     # The app's vendor/ autoloader is application code: it runs as the web user, never root (IT-DS-28); the key file goes in on stdin.
-    kids="$(as_app_user "${APP_DIR}" php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) stream_get_contents(STDIN)); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" < "${src}")" \
+    kids="$(as_app_user "${APP_DIR}" php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) stream_get_contents(STDIN)); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" < <(rivetit_safe_read_file "${src}" 65536))" \
         || die "${src} is not a usable key file."
     if [[ -f "${dest}" ]] && ! cmp -s "${src}" "${dest}"; then
         local keep="${dest}.pre-restore-$(date +%Y%m%d%H%M%S)"
@@ -610,7 +739,8 @@ load_settings_key_file() {
         warn "${path} has permissions ${perm}; it holds a secret and should be 600."
     fi
     local key
-    key="$(grep -v '^[[:space:]]*#' "${path}" | grep -v '^[[:space:]]*$' | tail -n 1 | tr -d '[:space:]')"
+    key="$(rivetit_safe_read_file "${path}" 65536 | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' | tail -n 1 | tr -d '[:space:]')" \
+        || die "${path} could not be read safely (it must stay a plain regular file while it is read)."
     [[ "${key}" =~ ^[0-9a-fA-F]{32,128}$ ]] || die "${path} does not contain a hex settings-encryption key."
     if [[ -n "${want_fp}" ]]; then
         local got_fp
@@ -619,6 +749,45 @@ load_settings_key_file() {
     fi
     MANIFEST_SETTINGS_ENC_KEY="${key}"
     success "Settings-encryption key read from ${path}$( [[ -n "${want_fp}" ]] && printf ' (fingerprint matches the backup)' ) - will apply it to config.php after import."
+}
+
+# rivetit_sync_uploads SRC_DIR APP_DIR (IT-DS-twin-RR4): replace APP_DIR/uploads with SRC_DIR's contents as root WITHOUT following anything the web
+# user controls. The web user owns APP_DIR, so it can swap uploads/ for a symlink (ln -s /etc/profile.d uploads) at any time; `rsync --delete src/
+# APP_DIR/uploads/` would then delete into and write through it as root. Here: (1) APP_DIR/uploads must not be a symlink and must be a directory
+# owned by the web user or root (created by root when missing); (2) the directory is OPENED, the opened inode is compared with the one that was
+# checked, and rsync/chown/chmod then work through /proc/self/fd/N, so a swap after the check changes nothing; (3) rsync gets -rlptD --safe-links
+# --no-owner --no-group (symlinks it copies are never ones pointing outside the tree), chown -R/find -H never traverse a link inside it.
+# The web user comes from rivetit_web_user when this shell is root; chown is skipped for a non-root caller (tests).
+rivetit_sync_uploads() {
+    local src="$1" app="$2" up ist type owner id1 id2 fd wu="" wg="" fdp
+    up="${app}/uploads"
+    if [[ ! -e "${up}" && ! -L "${up}" ]]; then mkdir -- "${up}" || die "Cannot create ${up}."; fi
+    ist="$(stat -c "%F|%U|%d:%i" -- "${up}" 2>/dev/null)" || die "Cannot inspect ${up}."
+    type="${ist%%|*}"; owner="${ist#*|}"; id1="${owner#*|}"; owner="${owner%%|*}"
+    [[ ! -L "${up}" && "${type}" == "directory" ]] || die "Refusing to restore uploads: ${up} is a ${type} (a symlink or non-directory); root will not write through it. Remove it and re-run."
+    if _rivetit_is_root; then
+        wu="$(rivetit_web_user "${app}")" || exit 1; wg="$(id -gn -- "${wu}")"
+        [[ "${owner}" == "${wu}" || "${owner}" == "root" ]] || die "Refusing to restore uploads: ${up} is owned by '${owner}', not the web user '${wu}' or root."
+    fi
+    exec {fd}< "${up}" || die "Cannot open ${up}."
+    id2="$(stat -L -c '%d:%i' -- "/proc/self/fd/${fd}" 2>/dev/null || true)"
+    if [[ "${id1}" != "${id2}" ]]; then exec {fd}<&-; die "Refusing to restore uploads: ${up} changed while it was being opened."; fi
+    fdp="/proc/self/fd/${fd}"
+    # Ownership and modes are applied BY rsync (--chown, --chmod), in the same pass that creates each entry: there is no separate chown/chmod
+    # walk afterwards that a link planted between the passes could redirect (chmod has no no-dereference mode). 770/660 = the 750/640
+    # base plus the group write install.sh gives uploads/.
+    local -a own=()
+    [[ -n "${wu}" ]] && own=("--chown=${wu}:${wg}")
+    info "Restoring uploads into ${up}${wu:+ as ${wu}:${wg}}..."
+    if ! rsync -rlptD --safe-links --no-owner --no-group "${own[@]}" --chmod=D770,F660 --delete "${src}/" "${fdp}/"; then
+        exec {fd}<&-; die "rsync failed while restoring uploads/. The database has already been imported at this point - investigate the uploads/ mismatch manually."
+    fi
+    # No symlink may remain in a tree root has just written (a planted one is refused loudly, not followed or chown'd).
+    if [[ -n "$(find -P "${fdp}/" -type l -print -quit 2>/dev/null)" ]]; then
+        exec {fd}<&-; die "A symlink exists inside ${up} after the restore (planted during it, or present in the backup); refusing to continue. Inspect ${up} before using the instance."
+    fi
+    exec {fd}<&-
+    success "uploads/ restored."
 }
 
 # apply_settings_enc_key(config_file, key): rewrites config.php's
@@ -638,6 +807,9 @@ apply_settings_enc_key() {
         return 0
     fi
 
+    # (IT-DS-twin-RR4) root rewrites this file in a directory the web user owns: never through a symlink or an aliased hard link.
+    [[ ! -L "${config_file}" && -f "${config_file}" ]] || die "Refusing to rewrite ${config_file}: it is a symlink or not a regular file (root will not follow it)."
+    [[ "$(stat -c '%h' -- "${config_file}")" == "1" ]] || die "Refusing to rewrite ${config_file}: it has more than one hard link."
     if ! grep -q '^\$config_settings_enc_key = ' "${config_file}"; then
         warn "${config_file} has no \$config_settings_enc_key line to replace; leaving it untouched. This instance's config.php may predate that setting — investigate before trusting restored SMTP/IMAP/RMM/webhook secrets."
         return 0

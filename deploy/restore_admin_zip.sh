@@ -599,19 +599,7 @@ restore_uploads() {
         die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). The database has already been imported at this point — investigate the uploads mismatch manually."
     fi
 
-    mkdir -p "${APP_DIR}/uploads"
-    if ! rsync -a --delete "${uploads_extract}/" "${APP_DIR}/uploads/"; then
-        die "rsync failed while restoring uploads/. The database has already been imported at this point — investigate the uploads/ mismatch manually."
-    fi
-
-    info "Restoring ownership (www-data:www-data) and permissions under ${APP_DIR}/uploads..."
-    chown -R www-data:www-data "${APP_DIR}/uploads"
-    find "${APP_DIR}/uploads" -type d -exec chmod 750 {} +
-    find "${APP_DIR}/uploads" -type f -exec chmod 640 {} +
-    # Same widening install.sh/restore.sh apply: uploads/ needs to stay
-    # writable by the www-data group for the app to save new files into it.
-    chmod -R u+rwX,g+rwX "${APP_DIR}/uploads"
-    success "uploads/ restored."
+    rivetit_sync_uploads "${uploads_extract}" "${APP_DIR}"
 }
 
 # read_manifest_or_skip(): calls lib/common.sh's read_manifest_dir(), except

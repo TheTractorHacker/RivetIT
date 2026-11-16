@@ -225,6 +225,8 @@ cleanup_old_backups() {
     # The settings-key files that belong to those archives age out with them.
     find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete
     # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
+    # (the stage root is root-owned and web-unwritable; the old location inside ${DEST} is swept too, root-owned entries only)
+    find "$(rivetit_stage_root)" -maxdepth 1 -type d -user root \( -name '.stage.*' -o -name '.snap.*' \) -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
     find "${DEST}" -maxdepth 1 -type d -user root -name '.stage.*' -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
 }
 
@@ -241,7 +243,8 @@ do_backup() {
     # O_EXCL semantics, mode 0700, owned by root: the web user cannot enter it, and it also cannot hold a snapshot written as the web user
     # (backup_make_snapshot hands the app a temp file of its own for that instead).
     local stage
-    stage="$(mktemp -d -p "${DEST}" .stage.XXXXXXXXXX)"
+    STAGE_ROOT="$(rivetit_stage_root)"
+    stage="$(mktemp -d -p "${STAGE_ROOT}" .stage.XXXXXXXXXX)"
     chmod 700 "${stage}"
     register_tmpfile "${stage}"
 
@@ -375,11 +378,11 @@ EOF
     chmod 600 "${staged_enc}"
     chown root:root "${staged_enc}"
     # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
-    mv -f -T -- "${staged_enc}" "${encrypted}"
+    rivetit_publish "${staged_enc}" "${encrypted}"
 
     write_settings_key_file "${staged_key}"
     if [[ -f "${staged_key}" ]]; then
-        mv -f -T -- "${staged_key}" "${keyfile}"
+        rivetit_publish "${staged_key}" "${keyfile}"
     fi
 
     end_ts="$(date +%s)"

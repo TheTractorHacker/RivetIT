@@ -47,15 +47,88 @@ function releaseChannelFromBranch(string $branch): string
 }
 
 /**
- * The git command line every update path uses (IT-DS-twin-R12). The checkout's own .git/config and .git/hooks are writable by
- * whoever owns or shares the checkout, and `git fetch`/`pull`/`checkout` run the configured fsmonitor command and the hooks: with the
- * update run as a more privileged user than the web user (deploy/update.sh runs scripts/update_cli.php as the checkout's owner) that
- * would be a code-execution path. These -c options sit above the repository config, so neither can be switched on from there, and
- * the `ext::` remote helper (which runs a command) is refused.
+ * The git command line every update path uses (IT-DS-twin-R12, RR2). The checkout's own .git/config, .git/hooks and .git/info are writable
+ * by whoever owns or shares the checkout, and git runs code named there (hooks, core.fsmonitor, core.sshCommand, remote.*.uploadpack,
+ * filter.*.smudge/clean, credential.helper, include.path, ext:: URLs). With the update run as a more privileged user than the web user,
+ * that would be a code-execution path. Nothing here can list every key that executes, so this is defence in depth: system and global
+ * config are not read at all, the known command-running keys are pinned from the command line (which outranks the repository config), and
+ * releaseGitRepoGuard() refuses to run git at all when the repository is not protected or its config names a command.
+ * GIT_SSH_COMMAND / GIT_ASKPASS in the process environment (root-controlled, e.g. a deploy-key wrapper) are left alone.
  */
 function releaseGitCmd(): string
 {
-    return 'git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never';
+    return 'env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git'
+        . ' -c core.sshCommand=ssh -c credential.helper= -c protocol.ext.allow=never'
+        . ' -c core.hooksPath=/dev/null -c core.fsmonitor=false';
+}
+
+/**
+ * Config keys in a checkout's own .git/config that make git run a command (or pull one in from another file). Matched against the
+ * lower-cased `section.[subsection.]key` names `git config --list` prints.
+ */
+const RELEASE_GIT_FORBIDDEN_KEYS = '/^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)'
+    . '|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)'
+    . '|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$/';
+
+/**
+ * Refuse-to-run check before git is started as the checkout's owner (IT-DS-twin-RR2): null when safe, otherwise the reason.
+ * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by group or others (a shared
+ * writable .git lets another account plant config), and the local config must not carry any command-running key. The git calls themselves
+ * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: the fix for a refused repository is the host step
+ * `chmod -R go-w .git` (deploy/README.md).
+ */
+function releaseGitRepoGuard(string $dir): ?string
+{
+    $git = rtrim($dir, '/') . '/.git';
+    $uid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+    foreach ([[$git, true], [$git . '/config', false]] as [$path, $isDir]) {
+        $st = @lstat($path);
+        if ($st === false) {
+            return "$path is missing";
+        }
+        if (is_link($path) || ($isDir ? !is_dir($path) : !is_file($path))) {
+            return "$path is a symlink or not a " . ($isDir ? 'directory' : 'regular file');
+        }
+        if ($uid !== null && $st['uid'] !== $uid) {
+            return "$path is owned by uid {$st['uid']}, not the user running the update (uid $uid). Fix on the host: sudo chown -R <the update user> " . escapeshellarg($git);
+        }
+        if (($st['mode'] & 0022) !== 0) {
+            return sprintf('%s is writable by group or others (mode %04o); other accounts could plant git config that runs code. Fix on the host: sudo chmod -R go-w %s && sudo chown -R <the update user> %s (or run deploy/install-trusted-tooling.sh --fix-git-perms)', $path, $st['mode'] & 07777, escapeshellarg($git), escapeshellarg($git));
+        }
+    }
+    $out = [];
+    $code = 1;
+    exec('timeout 10 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' config --local --list 2>&1', $out, $code);
+    if ($code !== 0) {
+        return 'could not read the repository config: ' . trim(implode(' ', array_slice($out, 0, 2)));
+    }
+    foreach ($out as $line) {
+        $key = strtolower(explode('=', $line, 2)[0]);
+        if (preg_match(RELEASE_GIT_FORBIDDEN_KEYS, $key) === 1) {
+            return "the repository config sets '$key', which can make git run a command; remove it from $git/config";
+        }
+    }
+
+    return null;
+}
+
+/**
+ * The `fetch` arguments (already shell-escaped) for the release remote. When /etc/rivetit/update-url (root-owned, not group/other-writable)
+ * names the update URL, git is given that URL and an explicit refspec, so the web-writable remote.<name>.url / uploadpack settings are
+ * not consulted; otherwise it is the remote name (the guard above has already refused command-running remote keys).
+ */
+function releaseGitFetchArgs(): string
+{
+    $f = '/etc/rivetit/update-url';
+    $st = @lstat($f);
+    if ($st !== false && is_file($f) && !is_link($f) && $st['uid'] === 0 && ($st['mode'] & 0022) === 0) {
+        $url = trim((string) @file_get_contents($f, false, null, 0, 1024));
+        if (preg_match('#^(https://[A-Za-z0-9._~:/@%-]+|ssh://[A-Za-z0-9._~:/@%-]+|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[A-Za-z0-9._~/%-]+)$#', $url) === 1) {
+            return 'fetch ' . escapeshellarg($url) . ' ' . escapeshellarg('+refs/heads/*:refs/remotes/' . RELEASE_REMOTE . '/*');
+        }
+    }
+
+    return 'fetch ' . escapeshellarg(RELEASE_REMOTE);
 }
 
 /** Run a git command in $dir. @return array{0:int,1:list<string>} exit code and output lines */
@@ -208,14 +281,16 @@ function releaseChannelEnsureBranch(string $dir, string $channel): array
 function releaseApplyUpdate(string $dir, string $channel, bool $force, callable $postUpdate): array
 {
     $post = ['ok' => false, 'message' => 'not run'];
+    $res = [];
     try {
         $res = releaseApplyUpdateGit($dir, $channel, $force);
     } finally {
-        try {
+        // A refused update (unprotected .git, command-running config) must not go on to run composer from that checkout either.
+        if (($res['refused'] ?? false) !== true) { try {
             $post = $postUpdate();
         } catch (\Throwable $e) {
             $post = ['ok' => false, 'message' => 'post-update step threw: ' . $e->getMessage()];
-        }
+        } }
     }
     $res['post'] = $post;
 
@@ -228,8 +303,14 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
     $res = ['ok' => false, 'switched' => false, 'message' => '', 'git_message' => '', 'post' => ['ok' => false, 'message' => 'not run']];
     $branch = releaseChannelBranch($channel);
     $ref = RELEASE_REMOTE . '/' . $branch;
+    $refuse = releaseGitRepoGuard($dir);
+    if ($refuse !== null) {
+        $res['message'] = 'Update refused: ' . $refuse . '. Nothing was changed.';
+        $res['refused'] = true;
+        return $res;
+    }
     $fetch_out = [];
-    exec('timeout 60 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' fetch ' . escapeshellarg(RELEASE_REMOTE) . ' 2>&1', $fetch_out, $fetch_code);
+    exec('timeout 60 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' ' . releaseGitFetchArgs() . ' 2>&1', $fetch_out, $fetch_code);
 
     $ensure = releaseChannelEnsureBranch($dir, $channel);
     if (!$ensure['ok']) {

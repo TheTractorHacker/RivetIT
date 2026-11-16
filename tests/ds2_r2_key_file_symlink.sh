@@ -21,7 +21,7 @@ head -c 70000 /dev/zero | tr '\0' a > "$T/big"; o="$(chk "$T/big" k)"; grep -q "
 mkdir -p "$T/shim"; printf '#!/bin/bash\nif [[ "$*" == *"%%u %%h %%s"* ]]; then echo "4242 1 100"; else exec /usr/bin/stat "$@"; fi\n' > "$T/shim/stat"; chmod +x "$T/shim/stat"
 out="$(PATH="$T/shim:$PATH" chk "$good" k)"; grep -q "neither root" <<<"$out" && ok "file owned by an unrelated uid refused" || bad "foreign owner accepted: $out"
 # call sites
-grep -q 'cp --no-dereference' "$ROOT/deploy/restore_drill.sh" && ! grep -qE '^\s*mkdir -p "\$\{WORK\}/key"; cp -- ' "$ROOT/deploy/restore_drill.sh" && ok "restore_drill.sh copies the key with --no-dereference" || bad "restore_drill.sh copy"
+grep -q 'rivetit_safe_read_file "${KEY_FILE}"' "$ROOT/deploy/restore_drill.sh" && ! grep -qE '^\s*mkdir -p "\$\{WORK\}/key"; cp -- ' "$ROOT/deploy/restore_drill.sh" && ok "restore_drill.sh reads the key through rivetit_safe_read_file (RR3)" || bad "restore_drill.sh copy"
 grep -q 'rivetit_check_key_file "${KEY_FILE}"' "$ROOT/deploy/restore_drill.sh" && ok "restore_drill.sh validates the key file" || bad "restore_drill.sh validation"
 grep -q '! -L "${cand}"' "$ROOT/deploy/restore_drill.sh" && ok "restore_drill.sh ignores a symlinked sidecar" || bad "sidecar autodiscovery follows links"
 awk '/^load_settings_key_file\(\)/,/^}/' "$ROOT/deploy/lib/common.sh" | grep -q rivetit_check_key_file && awk '/^install_key_file\(\)/,/^}/' "$ROOT/deploy/lib/common.sh" | grep -q rivetit_check_key_file && ok "load_settings_key_file and install_key_file validate" || bad "common.sh validation"

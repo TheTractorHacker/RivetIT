@@ -3760,7 +3760,9 @@ function fetchUpdates() {
     // "origin" (public HTTPS, no credentials needed) unless an install changes it.
     $update_remote = RELEASE_REMOTE;
     $update_ref    = escapeshellarg("$update_remote/$repo_branch");
-    exec("timeout 15 " . releaseGitCmd() . " fetch " . escapeshellarg($update_remote) . " 2>&1", $output, $result);
+    if (releaseGitRepoGuard(__DIR__) === null) {
+        exec("timeout 15 " . releaseGitCmd() . " " . releaseGitFetchArgs() . " 2>&1", $output, $result);
+    }
     $latest_version  = exec(releaseGitCmd() . " rev-parse $update_ref");
     $current_version = exec(releaseGitCmd() . " rev-parse HEAD");
 

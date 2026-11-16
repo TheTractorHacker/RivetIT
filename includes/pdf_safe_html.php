@@ -28,6 +28,10 @@ function rivetPdfSafeHtml(string $html): string
     $keepAttrs = ['width', 'height', 'align', 'valign', 'colspan', 'rowspan', 'cellpadding', 'cellspacing', 'border', 'bgcolor', 'color', 'size', 'face',
         'dir', 'lang', 'start', 'type', 'alt', 'title', 'nowrap', 'scope', 'span', 'cols', 'rows', 'class'];
 
+    // (IT-DS-twin-RR7) The fragment is wrapped in <html><body>: a stray </body> or </html> (or a second <body>/<html>) inside the user's HTML
+    // would end the wrapper early and everything after it would silently vanish. The wrapper tags are ours, so the user's are removed.
+    $html = (string) preg_replace('~</?(?:html|body)\b[^>]*>~i', '', $html);
+
     $prev = libxml_use_internal_errors(true);
     $dom = new DOMDocument();
     $dom->loadHTML('<?xml encoding="UTF-8"><html><body>' . $html . '</body></html>', LIBXML_NOWARNING | LIBXML_NOERROR | LIBXML_NONET);
@@ -79,12 +83,18 @@ function rivetPdfSafeHtml(string $html): string
                 $lname = strtolower($name);
                 $val = $child->getAttribute($name);
                 $keep = false;
+                // (IT-DS-twin-RR8) libxml writes < and > in an attribute value out unescaped, and TCPDF's regex pre-pass (<style>, <cssarray>,
+                // <link>) reads the raw string ignoring quotes: no kept attribute may carry them.
+                if (str_contains($val, '<') || str_contains($val, '>')) {
+                    $child->removeAttribute($name);
+                    continue;
+                }
                 if ($lname === 'src') {
                     $keep = $tag === 'img';
                 } elseif ($lname === 'style') {
                     $keep = $safeStyle($val);
                 } elseif ($lname === 'href') {
-                    $keep = $tag === 'a' && preg_match('#^(https?://|mailto:|\#)#i', trim($val)) === 1;
+                    $keep = $tag === 'a' && preg_match('#^(https?://|mailto:|tel:|\#)[^<>"\'`\s]*$#i', trim($val)) === 1;
                 } else {
                     $keep = in_array($lname, $keepAttrs, true);
                 }

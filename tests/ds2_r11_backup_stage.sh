@@ -15,9 +15,10 @@ mkdir -p "$T/stub/lib"; echo "<?php" > "$T/stub/lib/pg_dump_env.php"
 cat > "$T/stub/lib/table_snapshot.php" <<'P'
 <?php file_put_contents($argv[2], '{"tables":{"a":1}}');
 P
+mkdir -p "$T/stage"; chmod 711 "$T/stage"; chmod 755 "$T"
 victim="$T/victim"; echo "ORIGINAL" > "$victim"; chmod 644 "$victim"
 run(){ # $1 = snapshot stub dir
-  PATH="$T/bin:$PATH" bash -c '
+  PATH="$T/bin:$PATH" RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_STAGE_ROOT="$T/stage" bash -c '
     source "'"$ROOT"'/deploy/backup.sh"
     SCRIPT_DIR="'"$1"'"; APP_DIR="'"$T"'/app"; DEST="'"$T"'/app/backups"; PASSPHRASE_FILE="'"$T"'/pp"; RETENTION_DAYS=14
     DB_NAME=db; DB_HOST=h; DB_USER=u; DB_PASS=p; INSTALLATION_ID=iid; SETTINGS_ENC_KEY="$(head -c16 /dev/urandom | xxd -p)"
@@ -41,7 +42,7 @@ res="$(sed -n 's/^RESULT=\(.*\) SNAPMISS=.*/\1/p' <<<"$out")"
 key="${res%.tar.gz.enc}.settings-key"
 [[ -f "$key" && ! -L "$key" ]] && ok "settings-key sidecar is a regular file" || bad "settings-key sidecar"
 [[ -f "$res.sha256" && ! -L "$res.sha256" ]] && ok "checksum sidecar is a regular file" || bad "sha256 sidecar"
-ls -A "$T/app/backups" | grep -q '^\.stage\.' && bad "staging directory left behind" || ok "staging directory removed after the run"
+ls -A "$T/app/backups" "$T/stage" | grep -q '^\.\(stage\|snap\)\.' && bad "staging directory left behind" || ok "staging directory removed after the run"
 grep -q 'SNAPMISS=0' <<<"$out" && ok "snapshot produced when the app side can write it" || bad "snapshot flagged missing: $out"
 # the snapshot really is in the archive
 tmpd="$T/x"; mkdir "$tmpd"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$res" -pass file:"$T/pp" 2>/dev/null | tar -xz -C "$tmpd" 2>/dev/null
