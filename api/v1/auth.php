@@ -189,6 +189,7 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
 
 // ── Password login ────────────────────────────────────────────────────────────
 // IT-DS-147: the login key is checked BEFORE any password is looked at (header X-Login-Key or `login_key` in the body), answer identical to a bad login.
+require_once __DIR__ . '/../../includes/load_global_settings.php';
 require_once __DIR__ . '/../../includes/security_policy.php';
 if (!secLoginKeyAllows(secLoginKeyFromRequest($body))) {
     api_error(401, 'Invalid credentials');

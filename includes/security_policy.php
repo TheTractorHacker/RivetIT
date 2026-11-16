@@ -490,10 +490,24 @@ if (!function_exists('secSetting')) {
      */
     function secLoginKeyAllows(?string $provided): bool
     {
-        if (empty($GLOBALS['config_login_key_required'])) {
+        if (!array_key_exists('config_login_key_required', $GLOBALS)) {
+            // The global settings were never loaded in this request: do NOT read that as "not required". Read the setting from the database;
+            // if that is impossible, fail closed.
+            $db = $GLOBALS['mysqli'] ?? null;
+            $res = $db instanceof mysqli ? @mysqli_query($db, 'SELECT config_login_key_required, config_login_key_secret FROM settings WHERE company_id = 1') : false;
+            $row = $res ? mysqli_fetch_assoc($res) : null;
+            if (!$row) {
+                return false;
+            }
+            $required = (int) $row['config_login_key_required'];
+            $secret = $required ? (function_exists('decryptSetting') ? (string) decryptSetting((string) ($row['config_login_key_secret'] ?? '')) : '') : '';
+        } else {
+            $required = (int) $GLOBALS['config_login_key_required'];
+            $secret = (string) ($GLOBALS['config_login_key_secret'] ?? '');
+        }
+        if (!$required) {
             return true;
         }
-        $secret = (string) ($GLOBALS['config_login_key_secret'] ?? '');
 
         return $secret !== '' && $provided !== null && $provided !== '' && hash_equals($secret, $provided);
     }

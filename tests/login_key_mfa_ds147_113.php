@@ -24,4 +24,21 @@ foreach (['passkey_auth_begin.php', 'passkey_auth_complete.php'] as $w) { $ok(st
 $ok(str_contains((string) file_get_contents($root . '/js/webauthn_signin.js'), 'keyQuery()'), 'passkey JS forwards ?key=');
 $lg = (string) file_get_contents($root . '/login.php');
 $ok(preg_match('/empty\(\$token\) && \(string\) \(\$selectedRow\[\'user_token\'\] \?\? \'\'\) !== \'\'\) \{[^}]*redirect\(\)/s', $lg) === 1, 'login.php: stored seed that decrypts to nothing -> sign-in refused (not "no MFA")');
+// settings NOT loaded (no config_login_key_required global): must read the DB, never treat the gap as "not required"
+unset($GLOBALS['config_login_key_required'], $GLOBALS['config_login_key_secret']);
+$ok(secLoginKeyAllows('anything') === false, 'settings never loaded and no DB: fail closed');
+if (getenv('RIVETIT_TEST_DB') === '1' && preg_match('/scratch|test/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) {
+    mysqli_report(MYSQLI_REPORT_OFF);
+    $m = new mysqli('localhost', getenv('RIVETIT_TEST_DB_USER'), getenv('RIVETIT_TEST_DB_PASS'), getenv('RIVETIT_TEST_DB_NAME'));
+    $GLOBALS['mysqli'] = $m;
+    $m->query("INSERT INTO settings SET company_id = 1 ON DUPLICATE KEY UPDATE company_id = 1");
+    $m->query("UPDATE settings SET config_login_key_required = 1, config_login_key_secret = '' WHERE company_id = 1");
+    $ok(secLoginKeyAllows('x') === false && secLoginKeyAllows(null) === false, 'settings not loaded + key required in the DB: denied');
+    $m->query("UPDATE settings SET config_login_key_required = 0 WHERE company_id = 1");
+    $ok(secLoginKeyAllows(null) === true, 'settings not loaded + key NOT required in the DB: allowed');
+    $GLOBALS['config_login_key_required'] = 0;
+    $ok(secLoginKeyAllows(null) === true, 'settings loaded + key not required: allowed');
+    $GLOBALS['config_login_key_required'] = 1; $GLOBALS['config_login_key_secret'] = 'S3cret';
+    $ok(secLoginKeyAllows('wrong') === false && secLoginKeyAllows('S3cret') === true, 'settings loaded + required: wrong key denied, right key allowed');
+} else { echo "SKIP  DB cases (set RIVETIT_TEST_DB=1 and a scratch DB)\n"; }
 exit($f ? 1 : 0);
