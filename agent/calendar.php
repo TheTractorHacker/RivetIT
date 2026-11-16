@@ -94,10 +94,12 @@ if (isset($_GET['calendar_id'])) {
 
         <!-- Outlook / Calendar Sync -->
         <?php
-        // Stable per-user calendar token — HMAC of user_id with installation_id as key
-        $cal_token  = hash_hmac('sha256', $session_user_id, $installation_id);
+        // IT-DS-88: random per-user secret (created on first view), not a hash of the guessable user id
+        require_once dirname(__DIR__) . '/includes/calendar_token.php';
+        $cal_token  = calendarFeedToken($mysqli, (int) $session_user_id);
         $feed_url   = "https://$config_base_url/agent/calendar_feed.php?token=$cal_token";
         $webcal_url = "webcal://$config_base_url/agent/calendar_feed.php?token=$cal_token";
+        if ($cal_token === '') { $feed_url = $webcal_url = 'Calendar link unavailable: run the database update (Admin > Updates)'; }
         ?>
         <div class="card">
             <div class="card-header" role="button" tabindex="0" data-bs-toggle="collapse" data-bs-target="#calSyncBody" aria-expanded="false" aria-controls="calSyncBody" style="cursor:pointer;">
@@ -131,7 +133,14 @@ if (isset($_GET['calendar_id'])) {
                         <button class="btn btn-outline-secondary copy-btn" type="button" data-target="cal_https_url">Copy</button>
                     </div>
                 </div>
-                <p class="text-muted mb-0" style="font-size:.8rem;">Settings &rarr; Add calendar &rarr; From URL &rarr; paste above</p>
+                <p class="text-muted mb-3" style="font-size:.8rem;">Settings &rarr; Add calendar &rarr; From URL &rarr; paste above</p>
+
+                <!-- IT-DS-88: the link is a password for your schedule; regenerating it stops every calendar app that still uses the old one -->
+                <form action="post.php" method="post" onsubmit="return confirm('Regenerate your calendar link? Every calendar app subscribed with the current link stops updating until you paste the new one.');">
+                    <input type="hidden" name="csrf_token" value="<?= nullable_htmlentities($_SESSION['csrf_token']) ?>">
+                    <button type="submit" name="regenerate_calendar_link" class="btn btn-sm btn-outline-danger btn-block"><i class="fas fa-redo me-1"></i>Regenerate calendar link</button>
+                </form>
+                <p class="text-muted mt-1 mb-0" style="font-size:.75rem;">Anyone with this link can read your scheduled tickets. Regenerate it if it was shared or leaked.</p>
             </div>
         </div>
     </div>

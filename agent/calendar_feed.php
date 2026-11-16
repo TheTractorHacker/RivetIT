@@ -2,7 +2,7 @@
 /**
  * iCal subscription feed for Outlook / Apple Calendar / Google Calendar.
  * URL: /agent/calendar_feed.php?token=HMAC_TOKEN
- * Token = hash_hmac('sha256', user_id, installation_id)
+ * Token = random per-user secret (user_calendar_tokens, includes/calendar_token.php); "Regenerate calendar link" replaces it
  */
 
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
@@ -13,34 +13,18 @@ $tz_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_timezone FROM 
 $tz_id  = ($tz_row && $tz_row['config_timezone']) ? $tz_row['config_timezone'] : 'America/Chicago';
 date_default_timezone_set($tz_id);
 
-$token = isset($_GET['token']) ? preg_replace('/[^a-zA-Z0-9]/', '', $_GET['token']) : '';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/calendar_token.php';
 
-if (!$token || strlen($token) < 32) {
+// IT-DS-88: the token is a random per-user secret looked up in user_calendar_tokens (it used to be HMAC(user_id, installation_id), which anyone could compute)
+$token = isset($_GET['token']) ? strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string) $_GET['token'])) : '';
+
+$cal_user = $token !== '' ? calendarFeedUserForToken($mysqli, $token) : null;
+if ($cal_user === null) {
     http_response_code(401);
     exit('Unauthorized');
 }
-
-// Verify HMAC token against all active users
-$users_result = mysqli_query($mysqli,
-    "SELECT user_id, user_name FROM users
-     WHERE user_status = 1 AND user_archived_at IS NULL AND user_type = 1"
-);
-
-$user_id   = 0;
-$user_name = '';
-while ($u = mysqli_fetch_assoc($users_result)) {
-    $expected = hash_hmac('sha256', intval($u['user_id']), $installation_id);
-    if (hash_equals($expected, $token)) {
-        $user_id   = intval($u['user_id']);
-        $user_name = $u['user_name'];
-        break;
-    }
-}
-
-if (!$user_id) {
-    http_response_code(401);
-    exit('Unauthorized');
-}
+$user_id   = intval($cal_user['user_id']);
+$user_name = (string) $cal_user['user_name'];
 
 // Fetch this user's scheduled tickets (upcoming + past 30 days)
 $cutoff = date('Y-m-d H:i:s', strtotime('-30 days'));
