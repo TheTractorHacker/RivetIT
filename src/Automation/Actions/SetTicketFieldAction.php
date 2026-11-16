@@ -147,6 +147,9 @@ class SetTicketFieldAction extends AbstractAction
                 \ticketCategoryApplyOnCategoryChange($mysqli, $tid, (int) $t['ticket_category'], (int) $val, $oldBillable, $oldBillable, (int) ($b['ticket_billable_overridden'] ?? 0));
             }
         }
+        if ($newStatus !== null && \ticketSelectionClosesTicket($mysqli, (int) $newStatus) && \ticketSystemCloseBlocked($mysqli, $tid)) {
+            $newStatus = null;   // RR4-2b: an unsigned outtake form / unfinalized outtake worksheet: the automation never closes the ticket
+        }
         if ($newStatus !== null) {
             mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $newStatus WHERE ticket_id = $tid");
             if (\ticketStatusClosesTicket($mysqli, $newStatus)) {

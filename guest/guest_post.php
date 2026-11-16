@@ -47,6 +47,10 @@ if (isset($_POST['close_ticket'], $_POST['url_key'])) {
 
         // Update the ticket
         require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        if (ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {   // RR4-2b
+            flash_alert('This ticket is waiting on equipment return paperwork; your technician will close it.', 'warning');
+            redirect();
+        }
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli) . " WHERE ticket_id = $ticket_id AND ticket_url_key = '$url_key'");
 
         // Add reply

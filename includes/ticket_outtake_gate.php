@@ -147,3 +147,27 @@ function ticketResolvedIdsCsv(mysqli $mysqli): string
 
     return $ids ? implode(',', array_map('intval', $ids)) : '0';
 }
+
+/**
+ * RR4-2b: the system-side closers (cron auto-close, Comet, RMM, automation) never close a ticket whose outtake form is unsigned or whose
+ * outtake worksheet is not finalized. Returns true when the ticket is blocked: it is then left open, and ONE internal 'Auto-close skipped'
+ * note plus a log entry are recorded (never duplicated on a later run). Returns false when the ticket may be closed.
+ */
+function ticketSystemCloseBlocked(mysqli $mysqli, int $ticketId): bool
+{
+    $reason = ticketOuttakeBlockReason($mysqli, $ticketId);
+    if ($reason === null) {
+        return false;
+    }
+    $marker = "Auto-close skipped: $reason. The ticket stays open until the outtake is completed.";
+    $marker_sql = mysqli_real_escape_string($mysqli, $marker);
+    $already = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM ticket_replies WHERE ticket_reply_ticket_id = $ticketId AND ticket_reply = '$marker_sql' LIMIT 1"));
+    if (!$already) {
+        mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$marker_sql', ticket_reply_type = 'Internal', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = $ticketId");
+        $t = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_client_id FROM tickets WHERE ticket_id = $ticketId LIMIT 1")) ?: [];
+        $ref = (string) ($t['ticket_prefix'] ?? '') . (int) ($t['ticket_number'] ?? 0);
+        logAction("Ticket", "Auto-close skipped", "$ref was not auto closed: $reason", (int) ($t['ticket_client_id'] ?? 0), $ticketId);
+    }
+
+    return true;
+}

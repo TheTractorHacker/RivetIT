@@ -196,6 +196,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             require_once __DIR__ . '/ticket_outtake_gate.php';
             $sid = ticketCloseTargetStatusId($mysqli, intval($aval));   // RR4-1: by NAME (Resolved -> the install's Closed), not the literal ids 4/5
             if (ticketStatusClosesTicket($mysqli, $sid)) {
+                if (ticketSystemCloseBlocked($mysqli, (int) $tid)) return null;   // RR4-2b
                 mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $sid) . " WHERE ticket_id = $tid");
                 slaStampResponseIfMissing($mysqli, $tid);
             } else {
@@ -341,6 +342,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             require_once __DIR__ . '/ticket_outtake_gate.php';
             $assigned_to = intval($context['assigned_to'] ?? 0);
             $closer = $assigned_to > 0 ? $assigned_to : 1;
+            if (ticketSystemCloseBlocked($mysqli, (int) $tid)) return null;   // RR4-2b
             // ticket_resolved_at was missing from this SET list - every other close
             // path in the app sets it alongside ticket_closed_at (the web "is this
             // open" queries key off ticket_resolved_at, not ticket_status), so a

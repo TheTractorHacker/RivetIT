@@ -485,6 +485,10 @@ function comet_process_job(array $job): array {
             // Alert was recorded with auto-ticketing off: nothing to reply to or close.
             return ['action' => 'alert_resolved', 'ticket_id' => 0, 'device_name' => $dev_name];
         }
+        require_once __DIR__ . '/ticket_outtake_gate.php';
+        if (ticketSystemCloseBlocked($mysqli, (int) $tid)) {
+            return ['action' => 'ticket_close_skipped', 'ticket_id' => $tid, 'device_name' => $dev_name];   // RR4-2b: unsigned outtake, stays open
+        }
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET
             ticket_reply = 'Backup succeeded — device is healthy again. Ticket auto-resolved by Comet integration.',
             ticket_reply_type = 'Internal',

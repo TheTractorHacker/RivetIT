@@ -567,15 +567,7 @@ while ($row = mysqli_fetch_assoc($sql_resolved_tickets_to_close)) {
     $ticket_assigned_to = intval($row['ticket_assigned_to']);
     $client_id = intval($row['ticket_client_id']);
 
-    $cron_block = ticketOuttakeBlockReason($mysqli, intval($ticket_id));
-    if ($cron_block !== null) {
-        $marker = "Auto-close skipped: $cron_block. The ticket stays open until the outtake is completed.";
-        $marker_sql = mysqli_real_escape_string($mysqli, $marker);
-        $already = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM ticket_replies WHERE ticket_reply_ticket_id = " . intval($ticket_id) . " AND ticket_reply = '$marker_sql' LIMIT 1"));
-        if (!$already) {
-            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$marker_sql', ticket_reply_type = 'Internal', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($ticket_id));
-            logAction("Ticket", "Auto-close skipped", "$ticket_prefix$ticket_number was not auto closed: $cron_block", $client_id, $ticket_id);
-        }
+    if (ticketSystemCloseBlocked($mysqli, intval($ticket_id))) {
         continue;
     }
 

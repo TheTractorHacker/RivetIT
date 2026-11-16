@@ -520,6 +520,10 @@ if (isset($_GET['resolve_ticket'])) {
         // match that here too instead of leaving the ticket stuck at status 4
         // relying on the slow cron-based auto-close.
         require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        if (ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {   // RR4-2b
+            flash_alert('This ticket is waiting on equipment return paperwork; your technician will close it.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
         $resolved_status_id = ticketClosedStatusId($mysqli);   // RR4-2: the install's Closed status by name, not the literal id 4
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $resolved_status_id) . " WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
         slaStampResponseIfMissing($mysqli, $ticket_id);
@@ -621,6 +625,10 @@ if (isset($_GET['close_ticket'])) {
 
         // Fully close ticket
         require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        if (ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {   // RR4-2b
+            flash_alert('This ticket is waiting on equipment return paperwork; your technician will close it.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
         $close_status_id = ticketClosedStatusId($mysqli);
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $close_status_id) . " WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
 

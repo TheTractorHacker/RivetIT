@@ -195,12 +195,20 @@ class RmmAssetMapper {
         $asset_id  = intval($ticket['ticket_asset_id']);
         $tref      = $ticket['ticket_prefix'] . $ticket['ticket_number'];
 
+        // RR4-2b: an unsigned outtake form / unfinalized outtake worksheet: left open with ONE internal note (checked before the activity guard, so a
+        // repeat run neither duplicates the note nor treats it as human activity).
+        require_once __DIR__ . '/ticket_outtake_gate.php';
+        if (ticketSystemCloseBlocked($m, (int) $ticket_id)) {
+            return;   // RR4-2b: unsigned outtake form / unfinalized outtake worksheet: left open, one internal note
+        }
+
         // Conservative guard: has anyone actually worked this ticket? Any reply
         // that isn't a System note counts as human activity.
         $non_system = intval(mysqli_fetch_assoc(mysqli_query($m,
             "SELECT COUNT(*) AS c FROM ticket_replies
              WHERE ticket_reply_ticket_id=$ticket_id
                AND ticket_reply_type <> 'System'
+               AND ticket_reply NOT LIKE 'Auto-close skipped:%'
                AND ticket_reply_archived_at IS NULL"
         ))['c']);
 
