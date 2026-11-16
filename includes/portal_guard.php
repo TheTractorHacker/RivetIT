@@ -115,3 +115,14 @@ function portalQrDataUri(string $data): string
 
     return 'data:image/png;base64,' . base64_encode($png);
 }
+
+/**
+ * IR36: does the address typed on the portal reset form belong to the stored login? Both sides are RAW values. The form value is first
+ * run through sanitizeInput() for the SQL lookup (which adds a backslash before an apostrophe); comparing THAT with the stored address
+ * made "o'neil@corp.com" never match, so no token was written and no mail sent. Compare the raw text, case-insensitively, escape once
+ * (at the SQL sink).
+ */
+function portalResetEmailMatches(string $storedEmail, string $postedRaw): bool
+{
+    return $storedEmail !== '' && strcasecmp($storedEmail, trim($postedRaw)) === 0;
+}

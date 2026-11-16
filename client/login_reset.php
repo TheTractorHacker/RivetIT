@@ -9,6 +9,7 @@ header("Content-Security-Policy: default-src 'self'");
 require_once '../config.php';
 require_once '../functions.php';
 require_once '../includes/load_global_settings.php';
+require_once '../includes/portal_guard.php';
 
 
 if (empty($config_smtp_host)) {
@@ -61,13 +62,14 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
      */
     if (isset($_POST['password_reset_email_request'])) {
 
-        $email = sanitizeInput($_POST['email'] ?? '');
+        $email_raw = trim((string) ($_POST['email'] ?? ''));   // raw value: compared and mailed as-is; $email below is the SQL-escaped copy (IR36)
+        $email = sanitizeInput($email_raw);
 
         // Throttle (IT-DS-121): a request mails the account and replaces its reset token, so an unthrottled caller could flood an inbox or
         // keep every pending link of an account dead. Per address and per account; the answer shown never changes, so this is no oracle.
         require_once '../includes/redis_guards.php';
         $reset_ip_ok = rivetRateLimit('portal_reset:ip:' . getIP(), 20, 900)['allowed'];
-        $reset_acct_ok = rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email)), 3, 900)['allowed'];
+        $reset_acct_ok = rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email_raw)), 3, 900)['allowed'];
 
         $row = null;
         if ($reset_ip_ok && $reset_acct_ok) {
@@ -75,7 +77,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $row = mysqli_fetch_assoc($sql);
         }
 
-        if ($row && $row['user_email'] == $email) {
+        if ($row && portalResetEmailMatches((string) $row['user_email'], $email_raw)) {
             $id = intval($row['contact_id']);
             $user_id = intval($row['user_id']);
             $name = sanitizeInput($row['contact_name']);
@@ -101,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                     [
                         'from' => $config_mail_from_email,
                         'from_name' => $config_mail_from_name,
-                        'recipient' => $email,
+                        'recipient' => $row['user_email'],
                         'recipient_name' => $name,
                         'subject' => $subject,
                         'body' => $body
@@ -179,7 +181,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                     [
                         'from' => $config_mail_from_email,
                         'from_name' => $config_mail_from_name,
-                        'recipient' => $email,
+                        'recipient' => (string) ($user_row['user_email'] ?? ''),
                         'recipient_name' => $name,
                         'subject' => $subject,
                         'body' => $body
@@ -340,7 +342,7 @@ reset_page:
                         </div>
 
                         <input type="hidden" name="token" value="<?php echo nullable_htmlentities($token); ?>">
-                        <input type="hidden" name="email" value="<?php echo nullable_htmlentities($email); ?>">
+                        <input type="hidden" name="email" value="<?php echo nullable_htmlentities((string) $user_row['user_email']); ?>">
                         <input type="hidden" name="client" value="<?php echo $client; ?>">
 
                         <button type="submit" class="btn btn-primary w-100 mb-3" name="password_reset_set_password">Reset password</button>
