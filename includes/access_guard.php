@@ -71,6 +71,20 @@ if (!function_exists('userMayAccessClient')) {
     }
 
     /**
+     * IT-DS-93: the contact archive / restore / delete / anonymise actions touch a linked login only when it is a plain department
+     * (portal) login: user_type 2 and no agent role. Returns the user id to act on, or 0 (leave the user alone).
+     */
+    function contactPlainPortalLogin(\mysqli $mysqli, int $userId): int
+    {
+        if ($userId <= 0) {
+            return 0;
+        }
+        $r = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_type, user_role_id FROM users WHERE user_id = $userId"));
+
+        return (is_array($r) && (int) $r['user_type'] === 2 && (int) $r['user_role_id'] === 0) ? $userId : 0;
+    }
+
+    /**
      * IT-DS-93: may the contact form rewrite this linked login? Only a department login (user_type 2); one that also holds an agent role
      * (user_role_id > 0) only for an administrator.
      *

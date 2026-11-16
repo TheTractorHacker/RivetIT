@@ -137,10 +137,13 @@ if (isset($_POST['edit_contact'])) {
     if ($contact_user_id > 0) {
         // IT-DS-93: this form may only edit a department login (user_type 2). A login that also carries an agent role is changed by
         // an administrator only, otherwise a department editor could reset the password of an agent-role account and sign in as it.
-        $linked_login = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_type, user_role_id FROM users WHERE user_id = $contact_user_id"));
+        $linked_login = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_type, user_role_id, user_auth_method FROM users WHERE user_id = $contact_user_id"));
         $login_editable = contactLoginEditable($linked_login, !empty($session_is_admin));
         if ($login_editable) {
             mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id AND user_type = 2");
+            if (strtolower((string) ($linked_login['user_auth_method'] ?? '')) !== strtolower((string) $auth_method)) {
+                portalApiRevokeTokens($mysqli, (int) $contact_user_id);   // IT-DS-109: a changed sign-in method ends employee API tokens
+            }
 
             // Set password
             if ($_POST['contact_password']) {
@@ -719,7 +722,9 @@ if (isset($_POST['bulk_archive_contacts'])) {
             enforceClientAccess();
 
             // Archive Contact User
+            $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
             if ($contact_user_id > 0) {
+                userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
                 mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
             }
 
@@ -770,6 +775,7 @@ if (isset($_POST['bulk_restore_contacts'])) {
             enforceClientAccess();
 
             // unArchive Contact User
+            $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
             if ($contact_user_id > 0) {
                 mysqli_query($mysqli,"UPDATE users SET user_archived_at = NULL WHERE user_id = $contact_user_id");
             }
@@ -821,7 +827,9 @@ if (isset($_POST['bulk_delete_contacts'])) {
             }
 
             // Delete Contact User
+            $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
             if ($contact_user_id > 0) {
+                userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
                 mysqli_query($mysqli,"DELETE FROM users WHERE user_id = $contact_user_id");
             }
 
@@ -890,7 +898,9 @@ if (isset($_GET['anonymize_contact'])) {
     mysqli_query($mysqli,"UPDATE contacts SET contact_important = 0, contact_billing = 0, contact_technical = 0 WHERE contact_id = $contact_id");
 
     // Archive Contact User
+    $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
     if ($contact_user_id > 0) {
+        userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
         $unix_timestamp = time();
 
         mysqli_query($mysqli,"UPDATE users SET user_name = 'Archived - $unix_timestamp', user_email = 'Archived - $unix_timestamp', user_archived_at = NOW() WHERE user_id = $contact_user_id");
@@ -1036,7 +1046,9 @@ if (isset($_GET['archive_contact'])) {
     enforceClientAccess();
 
     // Archive Contact User
+    $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
     if ($contact_user_id > 0) {
+        userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
         mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
     }
 
@@ -1068,6 +1080,7 @@ if (isset($_GET['restore_contact'])) {
     enforceClientAccess();
 
     // unArchive Contact User
+    $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
     if ($contact_user_id > 0) {
         mysqli_query($mysqli,"UPDATE users SET user_archived_at = NULL WHERE user_id = $contact_user_id");
     }
@@ -1101,7 +1114,9 @@ if (isset($_GET['delete_contact'])) {
     if (class_exists(\ITFlow\Training\Records\RecordGuard::class) && \ITFlow\Training\Records\RecordGuard::contactHasRecords($mysqli, $contact_id)) { flash_alert('This person has training records. Archive the contact instead of deleting it.', 'error'); redirect(); }
 
     // Delete User
+    $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
     if ($contact_user_id > 0) {
+        userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
         mysqli_query($mysqli,"DELETE FROM users WHERE user_id = $contact_user_id");
     }
 
