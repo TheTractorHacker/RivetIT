@@ -10,7 +10,7 @@ function itflowAdminNavAreas(): array
         ],
         'ticketing_setup' => [
             'title' => 'Ticketing', 'icon' => 'fa-life-ring',
-            'pages' => ['ticketing_setup.php', 'ticket_status.php', 'labor_type.php', 'ticket_automation.php', 'mailbox.php', 'mail_requests.php', 'sla_calendars.php', 'sla_policies.php', 'holidays.php'],
+            'pages' => ['ticketing_setup.php', 'ticket_status.php', 'labor_type.php', 'ticket_automation.php', 'mailbox.php', 'mail_requests.php', 'mail_domain_routing.php', 'sla_calendars.php', 'sla_policies.php', 'holidays.php'],
         ],
         'template_library' => [
             'title' => 'Templates', 'icon' => 'fa-copy',

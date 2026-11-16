@@ -31,8 +31,8 @@ function mailAddressesMatchExactly(string $a, string $b): bool
 
 /**
  * May mail from an UNKNOWN sender at $domain be filed straight into department $clientId (a new contact and ticket)? Only when an
- * administrator listed that department and domain in the platform setting 'mail_domain_routing_allow' (JSON list of
- * {"client_id":N,"domain":"example.com"}), and never for a public mailbox provider. A domain merely recorded on a department (agent/domain.php
+ * administrator listed that department and domain in Admin > Ticketing > Mail domain routing (table mail_domain_routing; the older JSON platform
+ * setting 'mail_domain_routing_allow' is read only while that table is missing), and never for a public mailbox provider. A domain merely recorded on a department (agent/domain.php
  * lets any department technician add one) is not consent. Everything else goes to the unknown-sender review queue.
  *
  * @param array<int,array<string,mixed>>|null $allowList decoded setting (tests); null reads it from platform_settings
@@ -44,12 +44,31 @@ function mailDomainRoutingAllowed(?\mysqli $db, int $clientId, string $domain, ?
         return false;
     }
     if ($allowList === null) {
-        $raw = '';
-        if ($db !== null && class_exists(\ITFlow\Platform\PlatformSettings::class)) {
-            $raw = \ITFlow\Platform\PlatformSettings::get($db, 'mail_domain_routing_allow', '');
+        // IT-DS-27: the allow list is the table mail_domain_routing (Admin > Ticketing > Mail domain routing). Only when that table does not
+        // exist yet (code deployed before the database update) is the older JSON platform setting read.
+        $allowList = [];
+        $fromTable = false;
+        if ($db !== null) {
+            try {
+                $r = mysqli_query($db, "SELECT routing_client_id, routing_domain FROM mail_domain_routing WHERE routing_client_id = $clientId");
+                if ($r) {
+                    $fromTable = true;
+                    while ($row = mysqli_fetch_assoc($r)) {
+                        $allowList[] = ['client_id' => (int) $row['routing_client_id'], 'domain' => (string) $row['routing_domain']];
+                    }
+                }
+            } catch (\Throwable $e) {
+                $fromTable = false;
+            }
         }
-        $decoded = $raw === '' ? [] : json_decode($raw, true);
-        $allowList = is_array($decoded) ? $decoded : [];
+        if (!$fromTable) {
+            $raw = '';
+            if ($db !== null && class_exists(\ITFlow\Platform\PlatformSettings::class)) {
+                $raw = \ITFlow\Platform\PlatformSettings::get($db, 'mail_domain_routing_allow', '');
+            }
+            $decoded = $raw === '' ? [] : json_decode($raw, true);
+            $allowList = is_array($decoded) ? $decoded : [];
+        }
     }
     foreach ($allowList as $entry) {
         if (is_array($entry) && (int) ($entry['client_id'] ?? 0) === $clientId && strtolower(trim((string) ($entry['domain'] ?? ''))) === $domain) {
