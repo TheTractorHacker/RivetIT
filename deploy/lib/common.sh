@@ -203,6 +203,72 @@ as_app_user() {
     "$@"
 }
 
+# rivetit_rmm_script NAME: path of a root-owned copy of one of rivet-core's RMM PostgreSQL scripts, installed by
+# deploy/install-trusted-tooling.sh to <install root>/rmm (next to the deploy/ tree this script runs from). Root never runs the copy
+# under vendor/, which the web user can rewrite (IT-DS-28). Prints the path; dies loudly when the copy is missing or not root-protected.
+# RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 falls back to the application's copy with a warning, as for the rest of the tooling.
+# (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1 and a non-root user: RIVETIT_RMM_DIR names the directory.)
+rivetit_rmm_script() {
+    local name="$1" dir why
+    case "${name}" in rmm-postgres-backup.sh|rmm-postgres-restore.sh) ;; *) die "internal error: '${name}' is not a trusted RMM script name." ;; esac
+    dir="$(dirname -- "${SCRIPT_DIR}")/rmm"
+    if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_RMM_DIR:-}" ]]; then dir="${RIVETIT_RMM_DIR}"; fi
+    if why="$(rivetit_path_trusted "${dir}/${name}")"; then
+        printf '%s' "${dir}/${name}"; return 0
+    fi
+    if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -x "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
+        warn "No root-owned copy of ${name} (${why}); using the application's copy because RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set." >&2
+        printf '%s' "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}"; return 0
+    fi
+    die "Refusing to run ${name} as root from the application tree (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units (it installs a root-owned copy in ${dir})."
+}
+
+# rivetit_pg_with_env ENV_LINES CMD...: runs CMD with the RMM PostgreSQL connection that pg_dump_env.php (run as the web user) described.
+# Everything in ENV_LINES is VALUES only: a strict allow-list of names and shapes, no path, command or variable name outside it is ever
+# accepted; the pgpass file is created here, by root, in a root-owned 0700 directory, and only that file and directory are removed
+# afterwards. stdin/stdout of the call are CMD's.
+rivetit_pg_with_env() {
+    local env_lines="$1"; shift
+    local -A pgv=()
+    local line k v pgpassfile="" pgdir=""
+    local val_re='^[A-Za-z0-9_.$@+-]{0,128}$'   # in a variable: an inline $@ inside [[ =~ ]] would expand to the function's arguments
+    while IFS= read -r line; do
+        [[ -z "${line}" ]] && continue
+        [[ "${line}" =~ ^export\ (RIVETCORE_PG_(DATABASE|USER|HOST|PORT|SSLMODE|SCHEMA|PASSWORD_B64))=\'([^\'\\]*)\'$ ]] \
+            || die "pg_dump_env.php produced an unexpected line; refusing to use it."
+        k="${BASH_REMATCH[1]}"; v="${BASH_REMATCH[3]}"
+        case "${k}" in
+            RIVETCORE_PG_PORT) [[ "${v}" =~ ^[0-9]{1,5}$ ]] || die "pg_dump_env.php: invalid port." ;;
+            RIVETCORE_PG_HOST) [[ "${v}" =~ ^[A-Za-z0-9._/:-]{1,255}$ ]] || die "pg_dump_env.php: invalid host." ;;
+            RIVETCORE_PG_PASSWORD_B64)
+                [[ "${v}" =~ ^[A-Za-z0-9+/=]{1,1024}$ ]] || die "pg_dump_env.php: invalid password encoding."
+                v="$(printf '%s' "${v}" | base64 -d 2>/dev/null)" || die "pg_dump_env.php: invalid password encoding."
+                [[ ${#v} -ge 1 && ${#v} -le 512 && "${v}" != *[[:cntrl:]]* ]] || die "pg_dump_env.php: invalid password (empty, too long or control characters)."
+                k="RIVETCORE_PG_PASSWORD" ;;
+            *) [[ "${v}" =~ ${val_re} ]] || die "pg_dump_env.php: invalid value for ${k}." ;;
+        esac
+        pgv["${k}"]="${v}"
+    done <<< "${env_lines}"
+    if [[ -n "${pgv[RIVETCORE_PG_PASSWORD]:-}" ]]; then
+        pgdir="$(mktemp -d)"; chmod 700 "${pgdir}"
+        pgpassfile="${pgdir}/pgpass"
+        ( umask 077; : > "${pgpassfile}" ); chmod 600 "${pgpassfile}"
+        local e_host e_db e_user e_pw
+        esc_pgpass() { local x="$1"; x="${x//\\/\\\\}"; x="${x//:/\\:}"; printf '%s' "${x}"; }
+        e_host="$(esc_pgpass "${pgv[RIVETCORE_PG_HOST]:-}")"; e_db="$(esc_pgpass "${pgv[RIVETCORE_PG_DATABASE]:-}")"
+        e_user="$(esc_pgpass "${pgv[RIVETCORE_PG_USER]:-}")"; e_pw="$(esc_pgpass "${pgv[RIVETCORE_PG_PASSWORD]}")"
+        printf '%s:%s:%s:%s:%s\n' "${e_host}" "${pgv[RIVETCORE_PG_PORT]:-5432}" "${e_db}" "${e_user}" "${e_pw}" > "${pgpassfile}"
+    fi
+    (
+        for k in RIVETCORE_PG_DATABASE RIVETCORE_PG_USER RIVETCORE_PG_HOST RIVETCORE_PG_PORT RIVETCORE_PG_SSLMODE RIVETCORE_PG_SCHEMA; do
+            [[ -n "${pgv[${k}]+x}" ]] && export "${k}=${pgv[${k}]}"
+        done
+        [[ -n "${pgpassfile}" ]] && export PGPASSFILE="${pgpassfile}"
+        trap '[[ -n "${pgpassfile}" ]] && { shred -u "${pgpassfile}" 2>/dev/null || rm -f "${pgpassfile}"; rmdir "${pgdir}" 2>/dev/null || true; }' EXIT
+        "$@"
+    )
+}
+
 # detect_os(): dies cleanly on anything that isn't a Debian/Ubuntu apt-based
 # system — that's the only target this tooling supports in v1. On success,
 # exports OS_ID / OS_VERSION_ID / OS_CODENAME / OS_PRETTY_NAME for callers
@@ -460,7 +526,8 @@ install_key_file() {
     local src="$1" dest="$2"
     [[ -f "${src}" ]] || die "--key-file '${src}' does not exist."
     local kids
-    kids="$(php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) file_get_contents($argv[2])); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" "${src}")" \
+    # The app's vendor/ autoloader is application code: it runs as the web user, never root (IT-DS-28); the key file goes in on stdin.
+    kids="$(as_app_user "${APP_DIR}" php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) stream_get_contents(STDIN)); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" < "${src}")" \
         || die "${src} is not a usable key file."
     if [[ -f "${dest}" ]] && ! cmp -s "${src}" "${dest}"; then
         local keep="${dest}.pre-restore-$(date +%Y%m%d%H%M%S)"

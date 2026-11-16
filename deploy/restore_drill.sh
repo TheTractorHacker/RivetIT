@@ -78,7 +78,8 @@ info "=== restore drill: ${NAME} ==="
 
 drill_fail() {   # record "this archive cannot be restored" as the drill result and stop
     error "$1"
-    "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --fail="$1" --source-name="${NAME}" || true
+    # The drill is application code (config.php, vendor/, src/): it runs as the web user, never as root (IT-DS-28).
+    as_app_user "${APP_DIR}" "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --fail="$1" --source-name="${NAME}" || true
     exit 1
 }
 
@@ -115,12 +116,20 @@ success "Decrypted and unpacked."
 # The settings key travels apart from the archive (backup-<db>-<ts>.settings-key, see backup.sh); use it when it is next to the archive.
 [[ -n "${KEY_FILE}" ]] || { cand="${BACKUP_FILE%.tar.gz.enc}.settings-key"; [[ -f "${cand}" ]] && KEY_FILE="${cand}"; }
 KEY_ARGS=()
+# The web user runs the drill, so it gets its own copy of the unpacked archive and of the key file (root-only originals stay root-only);
+# the private work directory is only traversable by it. Everything is shredded by the EXIT trap as before.
+APP_OWNER="$(stat -c '%U' "${APP_DIR}/config.php")"
 if [[ -n "${KEY_FILE}" ]]; then
     [[ -f "${KEY_FILE}" ]] || die "--settings-key-file '${KEY_FILE}' does not exist."
-    KEY_ARGS=(--settings-key-file="${KEY_FILE}")
+    mkdir -p "${WORK}/key"; cp -- "${KEY_FILE}" "${WORK}/key/settings-key"; chmod 600 "${WORK}/key/settings-key"
+    KEY_ARGS=(--settings-key-file="${WORK}/key/settings-key")
+fi
+if [[ "${EUID}" -eq 0 && "${APP_OWNER}" != "root" ]]; then
+    chown -R -h "${APP_OWNER}" "${UNPACKED}" "${WORK}/key" 2>/dev/null || chown -R -h "${APP_OWNER}" "${UNPACKED}"
+    chmod 711 "${WORK}"
 fi
 set +e
-"${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --extracted-dir="${UNPACKED}" --source-name="${NAME}" --source-mtime="${MTIME}" "${KEY_ARGS[@]}"
+as_app_user "${APP_DIR}" "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --extracted-dir="${UNPACKED}" --source-name="${NAME}" --source-mtime="${MTIME}" "${KEY_ARGS[@]}"
 rc=$?
 set -e
 exit "${rc}"

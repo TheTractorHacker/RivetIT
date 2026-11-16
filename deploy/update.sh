@@ -384,7 +384,13 @@ main() {
     apply_web_routes
     # deploy/ itself may have changed in this update: refresh the root-owned copy the timers run.
     if [[ -d "${RIVETIT_TRUSTED_DIR}/deploy" ]]; then
-        bash "${APP_DIR}/deploy/install-trusted-tooling.sh" --src="${APP_DIR}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" >/dev/null || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy; run deploy/install-trusted-tooling.sh by hand."
+        # Run the installer from the root-owned copy when it is protected (not from the web-writable tree); it copies the new deploy/ and
+        # the vendor RMM scripts (IT-DS-28).
+        inst="${APP_DIR}/deploy/install-trusted-tooling.sh"
+        if [[ -f "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" ]] && rivetit_path_trusted "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" >/dev/null; then
+            inst="${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh"
+        fi
+        bash "${inst}" --src="${APP_DIR}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" >/dev/null || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy; run deploy/install-trusted-tooling.sh by hand."
     fi
 
     success "=== Update complete for ${APP_DIR} ==="

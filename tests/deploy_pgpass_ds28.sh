@@ -4,17 +4,17 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
-APP="$T/app"; mkdir -p "$APP/vendor/rivet/rivet-core/scripts"
-cat > "$APP/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh" <<'S'
+chmod 755 "$T"; APP="$T/app"; mkdir -p "$APP" "$T/rmm"; chmod 755 "$T/rmm"
+cat > "$T/rmm/rmm-postgres-backup.sh" <<'S'
 #!/bin/bash
 echo "PGPASSFILE=$PGPASSFILE" > "$STUB_LOG"
 echo "MODE=$(stat -c %a "$PGPASSFILE")" >> "$STUB_LOG"
 echo "CONTENT=$(cat "$PGPASSFILE")" >> "$STUB_LOG"
 echo dumpdata
 S
-chmod +x "$APP/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh"
+chmod 755 "$T/rmm/rmm-postgres-backup.sh"
 run(){ # $1 = helper output (printf-style)
-  STUB_LOG="$T/log" HELPER="$1" bash -c '
+  STUB_LOG="$T/log" HELPER="$1" RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_RMM_DIR="$T/rmm" bash -c '
     source "'"$ROOT"'/deploy/lib/common.sh"
     SCRIPT_DIR="'"$ROOT"'/deploy"; APP_DIR="'"$APP"'"; DEST="'"$T"'"; RETENTION_DAYS=1; OFFSITE_ENABLED=0
     source "'"$ROOT"'/deploy/lib/backup_extras.sh"

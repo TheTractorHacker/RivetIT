@@ -382,8 +382,9 @@ verify_admin_auth() {
     local out_file err_file
     out_file="$(mktemp)"; register_tmpfile "${out_file}"
     err_file="$(mktemp)"; register_tmpfile "${err_file}"
-    php "${PHP_ADMIN_AUTH_SHIM}" verify "${APP_DIR}" "${ADMIN_USER}" "${ADMIN_PASSWORD_RESOLVED_FILE}" \
-        1>"${out_file}" 2>"${err_file}" || rc=$?
+    # Runs as the web user (it loads the app's config.php/functions.php); the password goes in on stdin because only root can read its file.
+    as_app_user "${APP_DIR}" php "${PHP_ADMIN_AUTH_SHIM}" verify "${APP_DIR}" "${ADMIN_USER}" - \
+        <"${ADMIN_PASSWORD_RESOLVED_FILE}" 1>"${out_file}" 2>"${err_file}" || rc=$?
     local shim_stderr
     shim_stderr="$(cat "${err_file}" 2>/dev/null || true)"
 
@@ -418,8 +419,8 @@ recover_master_key_via_admin() {
     local out_file err_file
     out_file="$(mktemp)"; register_tmpfile "${out_file}"
     err_file="$(mktemp)"; register_tmpfile "${err_file}"
-    php "${PHP_ADMIN_AUTH_SHIM}" recover "${APP_DIR}" "${ADMIN_USER}" "${ADMIN_PASSWORD_RESOLVED_FILE}" \
-        1>"${out_file}" 2>"${err_file}" || rc=$?
+    as_app_user "${APP_DIR}" php "${PHP_ADMIN_AUTH_SHIM}" recover "${APP_DIR}" "${ADMIN_USER}" - \
+        <"${ADMIN_PASSWORD_RESOLVED_FILE}" 1>"${out_file}" 2>"${err_file}" || rc=$?
     local shim_stderr
     shim_stderr="$(cat "${err_file}" 2>/dev/null || true)"
 
@@ -490,13 +491,13 @@ run_pre_restore_backup() {
 }
 
 extract_zip() {
-    announce "Extracting ${BACKUP_FILE} (boundary/symlink-checked via setup_functions.php's safeExtractZip())..."
+    announce "Extracting ${BACKUP_FILE} (boundary/symlink-checked by the root-owned safe_zip_extract.php)..."
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"
 
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${APP_DIR}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
         die "Safe extraction of ${BACKUP_FILE} failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt, contain a path-traversal or symlink entry (rejected for safety), or not actually be an admin-panel backup zip."
     fi
 
@@ -572,7 +573,7 @@ EOF
 }
 
 restore_uploads() {
-    announce "Extracting the backup's uploads.zip (boundary/symlink-checked via setup_functions.php's safeExtractZip()) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
+    announce "Extracting the backup's uploads.zip (boundary/symlink-checked by the root-owned safe_zip_extract.php) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
     local uploads_extract
     uploads_extract="$(mktemp -d)"
     register_tmpfile "${uploads_extract}"
@@ -587,7 +588,7 @@ restore_uploads() {
     # extension/content/size checks are deliberately NOT used here.
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${APP_DIR}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
         die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). The database has already been imported at this point — investigate the uploads mismatch manually."
     fi
 
