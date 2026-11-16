@@ -293,11 +293,27 @@ class OdooDirectoryMapper {
         // ----- Step 2: match by email among non-archived contacts -----
         $contact_id = null;
         if ($email !== '') {
-            $matched = mysqli_fetch_assoc(mysqli_query($m,
-                "SELECT contact_id FROM contacts WHERE contact_email='$email_esc' AND contact_archived_at IS NULL LIMIT 1"
-            ));
-            if ($matched) {
-                $contact_id = intval($matched['contact_id']);
+            // IT-DS-33: contact_email is free text that department contacts and restricted agents can edit, so an email match must never
+            // mint an identity link on its own. Link only when exactly ONE live contact has that email, and never to a contact that owns a
+            // portal login unless it is already linked in this integration (a rehire under a new employee id). Anything else is skipped
+            // (the admin links it by hand in Odoo link checks) instead of guessing.
+            $cands = [];
+            $res = mysqli_query($m,
+                "SELECT c.contact_id, c.contact_user_id,
+                        EXISTS (SELECT 1 FROM contact_odoo_links l WHERE l.contact_id = c.contact_id AND l.odoo_integration_id = $intg_id) AS has_link
+                 FROM contacts c WHERE c.contact_email='$email_esc' AND c.contact_archived_at IS NULL LIMIT 2"
+            );
+            while ($res && ($row = mysqli_fetch_assoc($res))) {
+                $cands[] = $row;
+            }
+            if (count($cands) > 1) {
+                return ['skipped', null];
+            }
+            if (count($cands) === 1) {
+                if (intval($cands[0]['contact_user_id']) > 0 && !intval($cands[0]['has_link'])) {
+                    return ['skipped', null];
+                }
+                $contact_id = intval($cands[0]['contact_id']);
             }
         }
 
