@@ -87,7 +87,7 @@ function comet_api(string $endpoint, array $extra = []): ?array {
         $auth = ['Username' => $config_comet_admin_user, 'AuthType' => 'SessionKey', 'SessionKey' => $session_key];
     } elseif (!empty($config_comet_totp_secret)) {
         // Authenticate with password + TOTP code, then get and cache a session key
-        require_once $_SERVER['DOCUMENT_ROOT'] . '/plugins/totp/totp.php';
+        require_once dirname(__DIR__) . '/plugins/totp/totp.php';
         $code = TokenAuth6238::getTokenCode($config_comet_totp_secret);
         $auth = ['Username' => $config_comet_admin_user, 'AuthType' => 'PasswordTOTP',
                  'Password' => $config_comet_admin_pass, 'TOTP' => $code];
@@ -141,7 +141,7 @@ function comet_start_session(): bool {
     }
 
     if (!empty($config_comet_totp_secret)) {
-        require_once $_SERVER['DOCUMENT_ROOT'] . '/plugins/totp/totp.php';
+        require_once dirname(__DIR__) . '/plugins/totp/totp.php';
         $code = TokenAuth6238::getTokenCode($config_comet_totp_secret);
         $auth = ['Username' => $config_comet_admin_user, 'AuthType' => 'PasswordTOTP',
                  'Password' => $config_comet_admin_pass, 'TOTP' => $code];
@@ -217,7 +217,23 @@ function comet_get_jobs_for_user(string $username): ?array {
 }
 
 function comet_get_jobs_recent(): ?array {
-    return comet_api('/api/v1/admin/get-jobs-recent');
+    $jobs = comet_api('/api/v1/admin/get-jobs-recent');
+    return is_array($jobs) ? comet_newest_job_per_device($jobs) : $jobs;
+}
+
+// get-jobs-recent returns every job of the last ~24 h. Feeding all of them to comet_process_job() made a
+// failed job followed by a later success open and close a ticket on every cron run (IT-DS-31), so the polling
+// fallback only looks at the newest job of each (user, device): that one decides whether the device is failing.
+function comet_newest_job_per_device(array $jobs): array {
+    $newest = [];
+    foreach ($jobs as $j) {
+        if (!is_array($j)) continue;
+        $key = (string) ($j['Username'] ?? '') . "\0" . (string) ($j['DeviceID'] ?? '');
+        if (!isset($newest[$key]) || (int) ($j['StartTime'] ?? 0) > (int) ($newest[$key]['StartTime'] ?? 0)) {
+            $newest[$key] = $j;
+        }
+    }
+    return array_values($newest);
 }
 
 // ── Status helpers ────────────────────────────────────────────────────────────

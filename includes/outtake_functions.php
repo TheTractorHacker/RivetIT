@@ -68,6 +68,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature) {
     $sql_replies = mysqli_query($mysqli, "SELECT tr.ticket_reply, tr.ticket_reply_type, tr.ticket_reply_created_at, u.user_name
         FROM ticket_replies tr LEFT JOIN users u ON tr.ticket_reply_by = u.user_id
         WHERE tr.ticket_reply_ticket_id = $ticket_id AND tr.ticket_reply_archived_at IS NULL
+          AND tr.ticket_reply_type IN ('Public', 'Client')   /* IT-DS-32: the signed PDF is listed in the portal, so customer-visible replies only */
         ORDER BY tr.ticket_reply_id ASC LIMIT 10");
     while ($r = mysqli_fetch_assoc($sql_replies)) {
         $by   = htmlspecialchars($r['user_name'] ?: 'Department');

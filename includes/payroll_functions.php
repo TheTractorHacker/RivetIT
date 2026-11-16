@@ -21,18 +21,27 @@
  */
 function payrollGetWeekBuckets(string $period_start, string $period_end): array {
     $buckets = [];
-    $cursor = strtotime($period_start);
-    $end_ts = strtotime($period_end);
-    if ($cursor === false || $end_ts === false || $cursor > $end_ts) {
+    // Calendar-date arithmetic (IT-DS-59): adding 86400 s to a local timestamp lands on 23:00 of the same date on a
+    // fall-back DST day and shifted every later bucket by one day.
+    try {
+        $cursor = new DateTimeImmutable(date('Y-m-d', (int) strtotime($period_start)), new DateTimeZone('UTC'));
+        $end = new DateTimeImmutable(date('Y-m-d', (int) strtotime($period_end)), new DateTimeZone('UTC'));
+    } catch (Exception $e) {
         return $buckets;
     }
-    while ($cursor <= $end_ts) {
-        $bucket_end_ts = min($cursor + 6 * 86400, $end_ts);
+    if (strtotime($period_start) === false || strtotime($period_end) === false || $cursor > $end) {
+        return $buckets;
+    }
+    while ($cursor <= $end) {
+        $bucket_end = $cursor->modify('+6 days');
+        if ($bucket_end > $end) {
+            $bucket_end = $end;
+        }
         $buckets[] = [
-            'start' => date('Y-m-d', $cursor),
-            'end'   => date('Y-m-d', $bucket_end_ts),
+            'start' => $cursor->format('Y-m-d'),
+            'end'   => $bucket_end->format('Y-m-d'),
         ];
-        $cursor = $bucket_end_ts + 86400;
+        $cursor = $bucket_end->modify('+1 day');
     }
     return $buckets;
 }
