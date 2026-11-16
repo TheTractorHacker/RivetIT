@@ -1,7 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
-require_once '../../../includes/vault_reveal_guard.php';
+require_once '../../../includes/credential_reveal_markup.php';
 
 enforceUserPermission('module_credential', 2);
 
@@ -27,10 +27,10 @@ $credential_uri = nullable_htmlentities($row['credential_uri']);
 $credential_uri_2 = nullable_htmlentities($row['credential_uri_2']);
 $credential_uri_link = sanitize_url($row['credential_uri']);
 $credential_uri_2_link = sanitize_url($row['credential_uri_2']);
-vaultRevealRequireOrDenyModal($mysqli, $credential_id, $client_id, 'credential_edit');   // IT-DS-20 (also stops a blank form from overwriting the stored secrets)
-$credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
-$credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
-$credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null));
+// IT-DS-20: no secret is decrypted into this form. The username, password and OTP seed inputs start empty and a blank input keeps the stored
+// value (keep_* flags, cleared client-side as soon as the field is typed in); the current username / password can be revealed on demand
+// through agent/credential_reveal.php (step-up, reveal cap and audit apply there).
+$credential_has_otp = trim((string) ($row['credential_otp_secret'] ?? '')) !== '';
 $credential_note = nullable_htmlentities($row['credential_note']);
 $credential_created_at = nullable_htmlentities($row['credential_created_at']);
 $credential_archived_at = nullable_htmlentities($row['credential_archived_at']);
@@ -136,24 +136,25 @@ ob_start();
                         <div class="input-group-prepend">
                             <span class="input-group-text"><i class="fa fa-fw fa-user"></i></span>
                         </div>
-                        <input type="text" class="form-control" name="username" placeholder="Username or ID" maxlength="350" value="<?php echo $credential_username; ?>">
+                        <input type="hidden" name="keep_username" value="1">
+                        <input type="text" class="form-control" name="username" placeholder="Unchanged (type to replace)" maxlength="350" autocomplete="off" data-credx-keep="username">
                     </div>
+                    <div class="small mt-1">Current: <?= credentialRevealControl($credential_id, 'username') ?></div>
                 </div>
 
                 <div class="form-group">
-                    <label class="js-credential-password-label">Password / Key <strong class="text-danger">*</strong></label>
+                    <label class="js-credential-password-label">Password / Key</label>
                     <div class="input-group">
                         <div class="input-group-prepend">
                             <span class="input-group-text"><i class="fa fa-fw fa-lock"></i></span>
                         </div>
-                        <input type="password" class="form-control" data-toggle="password" name="password" placeholder="Password or Key" maxlength="350" value="<?php echo $credential_password; ?>" required autocomplete="new-password">
+                        <input type="hidden" name="keep_password" value="1">
+                        <input type="password" class="form-control" data-toggle="password" name="password" placeholder="Unchanged (type to replace)" maxlength="350" autocomplete="new-password" data-credx-keep="password">
                         <div class="input-group-append">
                             <span class="input-group-text"><i class="fa fa-fw fa-eye"></i></span>
                         </div>
-                        <div class="input-group-append">
-                            <button class="btn btn-default clipboardjs" type="button" data-clipboard-text="<?php echo $credential_password; ?>"><i class="fa fa-fw fa-copy"></i></button>
-                        </div>
                     </div>
+                    <div class="small mt-1">Current: <?= credentialRevealControl($credential_id, 'password') ?></div>
                 </div>
 
                 <div class="form-group">
@@ -172,7 +173,8 @@ ob_start();
                         <div class="input-group-prepend">
                             <span class="input-group-text"><i class="fa fa-fw fa-key"></i></span>
                         </div>
-                        <input type="password" class="form-control" data-toggle="password" name="otp_secret" maxlength="200" value="<?php echo $credential_otp_secret; ?>" placeholder="Insert secret key">
+                        <input type="hidden" name="keep_otp_secret" value="1">
+                        <input type="password" class="form-control" data-toggle="password" name="otp_secret" maxlength="200" placeholder="<?php echo $credential_has_otp ? 'Unchanged (type to replace)' : 'Insert secret key'; ?>" autocomplete="off" data-credx-keep="otp_secret">
                         <div class="input-group-append">
                             <span class="input-group-text"><i class="fa fa-fw fa-eye"></i></span>
                         </div>

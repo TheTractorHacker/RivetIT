@@ -42,8 +42,9 @@ foreach (['agent/modals', 'agent/post'] as $dir) {
 dsF_ok($bad === [], 'every agent/modals and agent/post file that decrypts credentials calls the guard' . ($bad ? ': ' . implode(', ', $bad) : ''));
 $cr = (string) file_get_contents("$root/agent/post/credential.php");
 dsF_ok(str_contains($cr, "vaultBulkExportGate(\$mysqli,") && str_contains($cr, "'credential_csv_export'"), 'CSV export is gated once for the whole file (IR2/IR7)');
-foreach (['credential_view' => 'vaultRevealRequireOrDenyModal', 'credential_edit' => 'vaultRevealRequireOrDenyModal'] as $m => $fn) {
-    dsF_ok(str_contains((string) file_get_contents("$root/agent/modals/credential/$m.php"), $fn), "$m modal wired");
+foreach (['credential_view', 'credential_edit'] as $m) {
+    $mod = (string) file_get_contents("$root/agent/modals/credential/$m.php");
+    dsF_ok(!preg_match('/\bdecrypt(CredentialEntry|OtpSecret)\(/', $mod) && str_contains($mod, 'credentialRevealControl('), "$m modal decrypts nothing (IT-DS-20 complete: masked placeholders, reveal on demand)");
 }
 $cl = (string) file_get_contents("$root/agent/post/client.php");
 dsF_ok(str_contains($cl, "'client_pdf_export'") && str_contains($cl, 'decryptOtpSecret((string) ($row[\'credential_otp_secret\']'), 'PDF export gated once (IR2) and prints the decrypted TOTP seed (IT-DS-92), not the ciphertext');

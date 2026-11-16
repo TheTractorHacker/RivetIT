@@ -1,7 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
-require_once '../../../includes/vault_reveal_guard.php';
+require_once '../../../includes/credential_reveal_markup.php';
 
 enforceAssetPermission(1);   // Assets (module_assets, DB 2.6.95+) or Tickets, assets & docs (roles audit P4)
 
@@ -542,15 +542,8 @@ ob_start();
                         } else {
                             $credential_uri_display = "$credential_uri";
                         }
-                        $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'username', 'asset_modal', false));
-                        if (empty($credential_username)) {
-                            $credential_username_display = "-";
-                        } else {
-                            $credential_username_display = "$credential_username <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                        }
-                        $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'password', 'asset_modal', false));
-                        $credential_otp_secret = nullable_htmlentities(vaultGuardedDecryptOtp($mysqli, (string) ($row['credential_otp_secret'] ?? ''), (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'asset_modal', false));
-                        $credential_id_with_secret = '"' . $row['credential_id'] . '","' . vaultGuardedDecryptOtp($mysqli, (string) ($row['credential_otp_secret'] ?? ''), (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) ($row['credential_client_id'] ?? $client_id), 'asset_modal', false) . '"';
+                        $credential_username_display = credentialRevealControl($credential_id, 'username');
+                        $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                         if (empty($credential_otp_secret)) {
                             $otp_display = "-";
                         } else {
@@ -590,10 +583,7 @@ ob_start();
                                 <?php echo $credential_name; ?>
                             </td>
                             <td><?php echo $credential_username_display; ?></td>
-                            <td>
-                                <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?php echo $credential_password; ?>"><i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i></button>
-                                <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='<?php echo $credential_password; ?>'><i class='far fa-copy text-secondary'></i></button>
-                            </td>
+                            <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                             <td><?php echo $otp_display; ?></td>
                             <td><?php echo $credential_uri_display; ?></td>
                         </tr>

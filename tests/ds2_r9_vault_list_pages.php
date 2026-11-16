@@ -10,15 +10,10 @@ $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) { $fails++; } };
 $guard = (string) file_get_contents("$root/includes/vault_reveal_guard.php");
 $ok(!preg_match('/\b(exit|die|denyAccess)\s*[(;]/', preg_replace('#/\*.*?\*/#s', '', substr($guard, 0, strpos($guard, 'function vaultRevealRequireOrDenyModal')) ?: '') ?? ''), 'guard core and helpers never exit or call denyAccess (only the single-credential modal helper does)');
-$loopPages = ['agent/modals/asset/asset_details.php', 'agent/modals/contact/contact_details.php'];
-foreach ($loopPages as $p) {
+// IT-DS-20 (complete): list pages and modals decrypt nothing; the guard-free placeholder is covered by ds2_r6_vault_no_raw_decrypt.php
+foreach (['agent/modals/asset/asset_details.php', 'agent/modals/contact/contact_details.php', 'agent/modals/credential/credential_view.php', 'agent/modals/credential/credential_edit.php'] as $p) {
     $src = (string) file_get_contents("$root/$p");
-    preg_match_all('/vault(?:Guarded(?:Decrypt|DecryptOtp)|RevealAllowed)\(([^;]*)\);/', $src, $m);
-    $counted = array_filter($m[1], fn ($a) => !preg_match("/,\s*false\)+\s*$/", trim($a)) && !preg_match("/,\s*false\)+\)?\s*\.?/", trim($a)));
-    $ok($m[1] !== [] && $counted === [], "$p: every guard call inside the credential loop is check-only (count:false)");
-}
-foreach (['agent/modals/credential/credential_view.php', 'agent/modals/credential/credential_edit.php'] as $p) {
-    $ok(substr_count((string) file_get_contents("$root/$p"), 'vaultRevealRequireOrDenyModal(') === 1, "$p: one counted reveal for the single credential shown");
+    $ok(!preg_match('/\b(decrypt(CredentialEntry|OtpSecret)|vaultGuardedDecrypt(Otp)?)\s*\(/', $src), "$p decrypts nothing into the page");
 }
 // the exports count per row and answer per row, never abort the file
 $csv = (string) file_get_contents("$root/agent/post/credential.php");

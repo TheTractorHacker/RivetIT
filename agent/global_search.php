@@ -1,7 +1,7 @@
 <?php
 
 require_once "includes/inc_all.php";
-require_once __DIR__ . '/../includes/vault_reveal_guard.php'; // IT-DS-20
+require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
 
 // Initialize the HTML Purifier to prevent XSS
 require "../plugins/htmlpurifier/HTMLPurifier.standalone.php";
@@ -607,8 +607,7 @@ if (isset($_GET['query'])) {
                                 $credential_name = nullable_htmlentities($row['credential_name']);
                                 $credential_description = nullable_htmlentities($row['credential_description']);
                                 $credential_client_id = intval($row['credential_client_id']);
-                                $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) $row['credential_id'], $credential_client_id, 'username', 'global_search', false));
-                                $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) $row['credential_id'], $credential_client_id, 'password', 'global_search', false));
+                                $credential_id = (int) $row['credential_id'];
                                 $client_id = intval($row['client_id']);
                                 $client_name = nullable_htmlentities($row['client_name']);
 
@@ -616,9 +615,8 @@ if (isset($_GET['query'])) {
                                 <tr>
                                     <td><a href="credentials.php?client_id=<?php echo $credential_client_id ?>&q=<?php echo $q ?>"><?php echo $credential_name; ?></a></td>
                                     <td><?php echo $credential_description; ?></td>
-                                    <td><?php echo $credential_username; ?></td>
-                                    <td><a tabindex="0" class="btn btn-sm" data-bs-toggle="popover" data-trigger="focus" data-placement="left" data-content="<?php echo $credential_password; ?>"><i class="far fa-eye text-secondary"></i></a><button class="btn btn-sm clipboardjs" data-clipboard-text="<?php echo $credential_password; ?>"><i class="far fa-copy text-secondary"></i></button>
-                                    </td>
+                                    <td><?php echo credentialRevealControl($credential_id, 'username'); ?></td>
+                                    <td><?php echo credentialRevealControl($credential_id, 'password'); ?></td>
                                     <td><a href="credentials.php?client_id=<?php echo $client_id; ?>"><?php echo $client_name; ?></a></td>
                                 </tr>
 

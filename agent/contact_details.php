@@ -10,7 +10,7 @@ if (isset($_GET['client_id'])) {
     $client_query = '';
     $client_url = '';
 }
-require_once __DIR__ . '/../includes/vault_reveal_guard.php'; // IT-DS-20: credential values only through the guard
+require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
 
 // People are Departments data (roles audit P1b/F2): the company-wide branch used to check no module at all.
 enforceUserPermission('module_client');
@@ -840,15 +840,8 @@ if (isset($_GET['contact_id'])) {
                                     $credential_uri_display = "$credential_uri<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_uri'><i class='far fa-copy text-secondary'></i></button><a href='$credential_uri' target='_blank'><i class='fa fa-external-link-alt text-secondary'></i></a>";
                                 }
                                 $credential_uri_2 = nullable_htmlentities($row['credential_uri_2']);
-                                $credential_username = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_username'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) $client_id, 'username', 'contact_page', false));
-                                if (empty($credential_username)) {
-                                    $credential_username_display = "-";
-                                } else {
-                                    $credential_username_display = "$credential_username<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                                }
-                                $credential_password = nullable_htmlentities(vaultGuardedDecrypt($mysqli, $row['credential_password'], (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) $client_id, 'password', 'contact_page', false));
-                                $credential_otp_secret = nullable_htmlentities(vaultGuardedDecryptOtp($mysqli, (string) ($row['credential_otp_secret'] ?? ''), (int) ($row['credentials_credential_id'] ?? $row['credential_id'] ?? 0), (int) $client_id, 'contact_page', false));
-                                $credential_id_with_secret = '"' . $row['credential_id'] . '"';
+                                $credential_username_display = credentialRevealControl($credential_id, 'username');
+                                $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                                 if (empty($credential_otp_secret)) {
                                     $otp_display = "-";
                                 } else {
@@ -892,9 +885,7 @@ if (isset($_GET['contact_id'])) {
                                     </td>
                                     <td><?php echo $credential_description; ?></td>
                                     <td><?php echo $credential_username_display; ?></td>
-                                    <td>
-                                        <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?php echo $credential_password; ?>"><i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i></button><button class="btn btn-sm clipboardjs" data-clipboard-text="<?php echo $credential_password; ?>"><i class="far fa-copy text-secondary"></i></button>
-                                    </td>
+                                    <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                                     <td><?php echo $otp_display; ?></td>
                                     <td><?php echo $credential_uri_display; ?></td>
                                     <td>
