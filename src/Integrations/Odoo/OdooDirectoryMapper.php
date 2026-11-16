@@ -429,10 +429,31 @@ class OdooDirectoryMapper {
             "SELECT id FROM contact_odoo_links WHERE contact_id=$contactId AND odoo_integration_id=$intg_id LIMIT 1"
         ));
 
-        if ($existing_link) {
-            mysqli_query($m, "UPDATE contact_odoo_links SET odoo_employee_id=$odooEmployeeId WHERE id=" . intval($existing_link['id']));
-        } else {
-            mysqli_query($m, "INSERT INTO contact_odoo_links SET contact_id=$contactId, odoo_integration_id=$intg_id, odoo_employee_id=$odooEmployeeId");
+        // UNIQUE(odoo_integration_id, odoo_employee_id) (DB 2.6.237, IT-DS-33): an Odoo employee belongs to one contact. If another contact already
+        // holds this employee id, leave that link alone and report it instead of letting the duplicate-key error abort the whole sync.
+        $holder = mysqli_fetch_assoc(mysqli_query($m,
+            "SELECT contact_id FROM contact_odoo_links WHERE odoo_integration_id=$intg_id AND odoo_employee_id=$odooEmployeeId AND contact_id<>$contactId LIMIT 1"
+        ));
+        if ($holder) {
+            if (function_exists('logApp')) {
+                logApp('Odoo', 'warning', "Odoo employee #$odooEmployeeId is already linked to contact #" . (int) $holder['contact_id'] . "; contact #$contactId was not linked to it.");
+            }
+            return;
+        }
+
+        try {
+            if ($existing_link) {
+                mysqli_query($m, "UPDATE contact_odoo_links SET odoo_employee_id=$odooEmployeeId WHERE id=" . intval($existing_link['id']));
+            } else {
+                mysqli_query($m, "INSERT INTO contact_odoo_links SET contact_id=$contactId, odoo_integration_id=$intg_id, odoo_employee_id=$odooEmployeeId");
+            }
+        } catch (\mysqli_sql_exception $e) {
+            if ((int) $e->getCode() !== 1062) {
+                throw $e;
+            }
+            if (function_exists('logApp')) {
+                logApp('Odoo', 'warning', "Odoo employee #$odooEmployeeId link for contact #$contactId was refused by the unique key (another contact holds it).");
+            }
         }
     }
 
