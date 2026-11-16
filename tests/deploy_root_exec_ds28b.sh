@@ -63,8 +63,8 @@ RIVETIT_TRUST_TEST_NONROOT=1 bash "$D/install-trusted-tooling.sh" --src="$T/src/
 [[ -x "$T/dest/rmm/rmm-postgres-backup.sh" && -x "$T/dest/rmm/rmm-postgres-restore.sh" && "$(stat -c %a "$T/dest/rmm/rmm-postgres-backup.sh")" == 755 && -f "$T/dest/deploy/lib/x.php" ]] && ok "installer places deploy/ and rmm/ copies" || bad "installer rmm"
 rm -rf "$T/src/vendor"; out="$(RIVETIT_TRUST_TEST_NONROOT=1 bash "$D/install-trusted-tooling.sh" --src="$T/src/deploy" --dest="$T/dest2" 2>&1)"
 [[ "$out" == *"not installed"* ]] && ok "no vendor scripts: stated, not fatal" || bad "absent vendor: $out"
-# update.sh refreshes through the installer (prefers the root-owned installer when protected)
-grep -q 'install-trusted-tooling.sh' "$D/update.sh" && grep -q 'rivetit_path_trusted "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh"' "$D/update.sh" && ok "update.sh refreshes via the root-owned installer when protected" || bad "update.sh refresh"
+# update.sh refreshes the root-owned copy only from a verified git commit (review IR16), never from the web-writable tree
+grep -q 'rivetit_extract_deploy_from_commit' "$D/update.sh" && ! grep -q -- '--src="${APP_DIR}/deploy"' "$D/update.sh" && ok "update.sh refreshes from a verified commit, not from the working tree" || bad "update.sh refresh"
 # 6. a manifest-named PG member cannot be a path
 grep -q 'unusable PostgreSQL dump member' "$D/restore.sh" && ok "restore.sh: manifest dump member must be a plain file name" || bad "member check missing"
 for f in "$D"/*.sh "$D"/lib/*.sh; do bash -n "$f" || bad "bash -n $f"; done

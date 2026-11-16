@@ -103,7 +103,7 @@ announce() {
 # EUID 0. Every script in deploy/ that touches system packages, /etc, or
 # service state should call this before doing anything else.
 require_root() {
-    if [[ "${EUID}" -ne 0 ]]; then
+    if ! _rivetit_is_root; then
         die "This script must be run as root. Re-run with: sudo $0 $*"
     fi
     require_trusted_tooling "${BASH_SOURCE[1]:-}" "$@"
@@ -225,6 +225,38 @@ rivetit_bootstrap_root() {
     # test hook: the copy is owned by the test user, not by root
     [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_BOOTSTRAP_REEXEC_TRUST_UID:-}" ]] && reexec_env+=(RIVETIT_TRUST_UID="${RIVETIT_BOOTSTRAP_REEXEC_TRUST_UID}")
     exec env "${reexec_env[@]}" bash "${dest}/deploy/${bn}" "$@"
+}
+
+# rivetit_extract_deploy_from_commit REPO SHA OUTDIR (review IR16): extract deploy/ of ONE commit, taken from the repository's object database and
+# never from its working tree, into OUTDIR (created, owner = the caller). SHA must be the full 40-hex id the operator typed; it is only used when
+# it names a commit and git resolves it to exactly that id (a branch, tag, abbreviation or ref name is refused). The checkout's own .git/config,
+# hooks, attributes and filters are web-writable and are NEVER read: git runs against a fresh private bare repository whose only link to the
+# checkout is a read-only `objects/info/alternates` entry, with system/global config off. The archive is listed before it is unpacked (no
+# absolute or `..` names, no symlinks), and unpacked without owners or permission bits taken from it. Prints the commit (id, author, date,
+# subject) so the operator sees exactly what is being trusted.
+rivetit_extract_deploy_from_commit() {
+    local repo="$1" sha="$2" out="$3" tmp objdir resolved names
+    [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { error "The commit must be the full 40-character lowercase hex id (got '${sha}')."; return 1; }
+    objdir="${repo}/.git/objects"
+    [[ -d "${objdir}" && ! -L "${repo}/.git" && ! -L "${objdir}" ]] || { error "${repo}/.git/objects is not a plain directory."; return 1; }
+    tmp="$(mktemp -d)" || return 1; chmod 700 "${tmp}"
+    local -a G=(env -i "PATH=${PATH}" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C "GIT_DIR=${tmp}/g" git)
+    if ! "${G[@]}" init -q --bare --template= "${tmp}/g" >/dev/null 2>&1; then rm -rf "${tmp}"; error "Could not create a scratch git repository."; return 1; fi
+    printf '%s\n' "${objdir}" > "${tmp}/g/objects/info/alternates"
+    resolved="$("${G[@]}" rev-parse --verify --quiet "${sha}^{commit}" 2>/dev/null || true)"
+    if [[ "${resolved}" != "${sha}" ]]; then rm -rf "${tmp}"; error "Commit ${sha} is not in ${repo}'s object database (fetch it first, or check the id)."; return 1; fi
+    "${G[@]}" log -1 --format='Trusting commit %H%n  author: %an  date: %ad%n  subject: %s' "${sha}" 2>/dev/null || true
+    if ! "${G[@]}" archive --format=tar -o "${tmp}/deploy.tar" "${sha}" deploy 2>/dev/null; then rm -rf "${tmp}"; error "Commit ${sha} has no deploy/ directory."; return 1; fi
+    names="$(tar -tf "${tmp}/deploy.tar" 2>/dev/null)" || { rm -rf "${tmp}"; error "The archive could not be listed."; return 1; }
+    local longnames; longnames="$(tar -tvf "${tmp}/deploy.tar" 2>/dev/null)" || true   # captured, not piped into grep -q: SIGPIPE would trip pipefail
+    if grep -Eq '(^/|(^|/)\.\.(/|$))' <<< "${names}" || grep -Eq '^[lhcbps]' <<< "${longnames}"; then
+        rm -rf "${tmp}"; error "The archive of ${sha} contains an absolute or '..' path, a link or a special file; refusing it."; return 1
+    fi
+    install -d -m 0700 "${out}"
+    if ! tar -xf "${tmp}/deploy.tar" --no-same-owner --no-same-permissions --no-overwrite-dir -C "${out}"; then rm -rf "${tmp}"; error "Could not unpack the archive."; return 1; fi
+    rm -rf "${tmp}"
+    [[ -f "${out}/deploy/install-trusted-tooling.sh" && -f "${out}/deploy/lib/common.sh" ]] || { error "Commit ${sha} has no deploy/install-trusted-tooling.sh and deploy/lib/common.sh."; return 1; }
+    return 0
 }
 
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).

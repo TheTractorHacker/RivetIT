@@ -473,9 +473,9 @@ sudo deploy/update.sh
 > sudo systemctl daemon-reload
 > ```
 >
-> `deploy/update.sh` detects units that still point into the app tree, prints a loud warning and runs the first command for you when
-> it is run as root. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
-> commands above. Re-run `install-trusted-tooling.sh` after any later change to `deploy/` (update.sh does it for you). Run manual
+> `deploy/update.sh` (run it from `/usr/local/lib/rivetit/deploy/update.sh`: as root it **refuses to run from the web folder**) detects units that
+> still point into the app tree, prints a loud warning and repoints them at the root-owned copy. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
+> commands above. After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
 > backups and restores from `/usr/local/lib/rivetit/deploy/`.
 
 > **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
@@ -494,7 +494,7 @@ sudo deploy/update.sh
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (update.sh does this for you)
+> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 

@@ -44,19 +44,28 @@ set -euo pipefail
 # hardcoded name).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RIVETIT_TRUSTED_DIR="${RIVETIT_TRUSTED_DIR:-/usr/local/lib/rivetit}"
+# Root runs ONLY the root-owned copy of this tooling (review IR16). This check comes before any library is sourced, so nothing from a
+# web-writable tree ever executes as root here. The copy is refreshed from a git commit the operator names (--trust-commit), never from the
+# working tree. (Test hook: RIVETIT_TRUST_TEST_NONROOT=1 with RIVETIT_TEST_AS_ROOT=1 makes a non-root test take the root branch.)
+if [[ "${EUID}" -eq 0 || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ) ]]; then
+    if [[ "$(readlink -f -- "${SCRIPT_DIR}")" != "$(readlink -f -- "${RIVETIT_TRUSTED_DIR}")/deploy" ]]; then
+        _msg="update.sh must be run from the root-owned copy of the deploy tooling, not from ${SCRIPT_DIR}: root would execute files the web user can rewrite. Run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh $*  -- If that copy does not exist yet, install it from a clone you own and have reviewed: sudo <your clone>/deploy/install-trusted-tooling.sh --web-user=www-data --repoint-units (see deploy/README.md)."
+        command -v logger >/dev/null 2>&1 && logger -t rivetit-deploy -p auth.err -- "update: ${_msg}" 2>/dev/null || true
+        echo "[FAIL] ${_msg}" >&2
+        exit 1
+    fi
+fi
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
 LOG_FILE="/var/log/itflow-update.log"
 
-# update.sh is the tool that installs the root-owned tooling copy (IT-DS-28), so it warns instead of refusing when it is itself
-# run from the web-user-writable tree.
-export RIVETIT_TOOLING_BOOTSTRAP=1
-RIVETIT_TRUSTED_DIR="${RIVETIT_TRUSTED_DIR:-/usr/local/lib/rivetit}"
 RIVETIT_UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
 
 # ensure_trusted_tooling(): a backup/restore-drill unit whose ExecStart still points into the app tree will REFUSE to run once this
-# version is installed, and the nightly backup would stop. Say so loudly, install the root-owned copy and repoint the units.
+# version is installed, and the nightly backup would stop. Say so loudly and repoint the units at this (root-owned) copy. The copy itself is
+# only ever refreshed from a verified git commit (refresh_trusted_copy), never from the web-writable tree.
 ensure_trusted_tooling() {
     local u stale=()
     for u in "${RIVETIT_UNIT_DIR}"/rivetit-backup-*.service "${RIVETIT_UNIT_DIR}"/rivetit-restore-drill-*.service "${RIVETIT_UNIT_DIR}"/itflow-backup*.service "${RIVETIT_UNIT_DIR}"/itflow-restore-drill*.service; do
@@ -69,15 +78,41 @@ ensure_trusted_tooling() {
         warn "HOST STEP REQUIRED: these systemd units still run the backup tooling from the web folder:"
         for u in "${stale[@]}"; do warn "  ${u}"; done
         warn "That tooling now refuses to run as root from a web-user-writable tree, so the nightly backup would FAIL."
-        warn "Installing the root-owned copy and repointing the units now (same as: sudo deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload)."
+        warn "Repointing the units at the root-owned copy now (same as: sudo ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload)."
         warn "################################################################"
-        logger -t rivetit-deploy -p auth.warning -- "update.sh: backup units pointed into the app tree; installing the root-owned tooling copy" 2>/dev/null || true
+        logger -t rivetit-deploy -p auth.warning -- "update.sh: backup units pointed into the app tree; repointing them at the root-owned tooling copy" 2>/dev/null || true
         bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --src="${SCRIPT_DIR}" --dest="${RIVETIT_TRUSTED_DIR}" --repoint-units \
-            || die "install-trusted-tooling.sh failed; run it by hand before the next backup."
+            || die "install-trusted-tooling.sh --repoint-units failed; run it by hand before the next backup."
     fi
 }
 
+# refresh_trusted_copy(): replace the root-owned copy of deploy/ with deploy/ of the commit the operator typed (--trust-commit), extracted from
+# the repository's object database (rivetit_extract_deploy_from_commit); the installer that then runs is that commit's own, not the working
+# tree's. Without --trust-commit nothing is copied: the copy may be older than the code just pulled, and the operator is told how to refresh it.
+refresh_trusted_copy() {
+    local stage rc=0 head=""
+    if [[ -z "${TRUST_COMMIT}" ]]; then
+        [[ -n "${OWNER}" ]] && head="$(sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse HEAD 2>/dev/null || true)"
+        warn "The root-owned tooling copy in ${RIVETIT_TRUSTED_DIR}/deploy was NOT refreshed (it is only refreshed from a commit you name, never from the web folder)."
+        warn "If deploy/ changed in this update, verify the commit (the checkout is now at: ${head:-unknown}) against the project's release, then run:"
+        warn "  sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh --app-dir=${APP_DIR} --refresh-tooling --trust-commit=<that 40-character commit id>"
+        return 0
+    fi
+    stage="$(mktemp -d)"; chmod 700 "${stage}"
+    if ! rivetit_extract_deploy_from_commit "${APP_DIR}" "${TRUST_COMMIT}" "${stage}"; then
+        rm -rf "${stage}"; return 1
+    fi
+    local -a inst_args=(--src="${stage}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" --app-dir="${APP_DIR}")
+    [[ -n "${WEB_USER_ARG}" ]] && inst_args+=(--web-user="${WEB_USER_ARG}")
+    bash "${stage}/deploy/install-trusted-tooling.sh" "${inst_args[@]}" >/dev/null || rc=$?
+    rm -rf "${stage}"
+    return "${rc}"
+}
+
 APP_DIR=""
+TRUST_COMMIT=""
+REFRESH_ONLY=0
+WEB_USER_ARG=""
 PASSPHRASE_FILE=""
 NO_BACKUP_CONFIRMED=0
 UNATTENDED=0
@@ -104,6 +139,14 @@ Backup (pass exactly one; the script refuses to run with neither):
                               recent backup from elsewhere.
 
 Options:
+  --trust-commit=<sha>        After the update, replace the root-owned copy of the deploy tooling
+                              (/usr/local/lib/rivetit/deploy) with deploy/ of THIS commit, read from the
+                              repository's object database (never from the web folder). Give the full
+                              40-character id of a commit you verified against the project's release; it is
+                              printed before use. Without it the copy is left alone and a stale-copy
+                              warning shows the checkout's commit.
+  --refresh-tooling           With --trust-commit: only refresh that copy, then exit (no backup, no update).
+  --web-user=<name>           Also (re)record the application account in /usr/local/lib/rivetit/web-user.
   --unattended                 Cron-friendly: output goes to
                               /var/log/itflow-update.log only, not the
                               terminal (there usually isn't one). Without
@@ -126,6 +169,9 @@ parse_args() {
             --app-dir=*)             APP_DIR="${arg#*=}" ;;
             --passphrase-file=*)     PASSPHRASE_FILE="${arg#*=}" ;;
             --no-backup-confirmed)   NO_BACKUP_CONFIRMED=1 ;;
+            --trust-commit=*)        TRUST_COMMIT="${arg#*=}" ;;
+            --refresh-tooling)       REFRESH_ONLY=1 ;;
+            --web-user=*)            WEB_USER_ARG="${arg#*=}" ;;
             --unattended)             UNATTENDED=1 ;;
             --help|-h)
                 print_help
@@ -397,6 +443,13 @@ apply_web_routes() {
 main() {
     parse_args "$@"
     require_root "$@"
+    if [[ "${REFRESH_ONLY}" -eq 1 ]]; then
+        [[ -n "${APP_DIR}" && "${APP_DIR}" == /* && -d "${APP_DIR}" ]] || die "--refresh-tooling needs an existing absolute --app-dir."
+        [[ -n "${TRUST_COMMIT}" ]] || die "--refresh-tooling needs --trust-commit=<40-character commit id>."
+        refresh_trusted_copy || die "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; nothing was changed."
+        success "Refreshed ${RIVETIT_TRUSTED_DIR}/deploy from commit ${TRUST_COMMIT}."
+        exit 0
+    fi
     validate_args
     setup_logging
     ensure_trusted_tooling
@@ -419,16 +472,8 @@ main() {
     ensure_rivetit_redis "${SCRIPT_DIR}/templates"
     reload_php_fpm
     apply_web_routes
-    # deploy/ itself may have changed in this update: refresh the root-owned copy the timers run.
-    if [[ -d "${RIVETIT_TRUSTED_DIR}/deploy" ]]; then
-        # Run the installer from the root-owned copy when it is protected (not from the web-writable tree); it copies the new deploy/ and
-        # the vendor RMM scripts (IT-DS-28).
-        inst="${APP_DIR}/deploy/install-trusted-tooling.sh"
-        if [[ -f "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" ]] && rivetit_path_trusted "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" >/dev/null; then
-            inst="${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh"
-        fi
-        bash "${inst}" --src="${APP_DIR}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" >/dev/null || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy; run deploy/install-trusted-tooling.sh by hand."
-    fi
+    # deploy/ itself may have changed in this update. The root-owned copy the timers run is refreshed ONLY from the commit the operator named.
+    refresh_trusted_copy || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; the update itself is done. Re-run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh --app-dir=${APP_DIR} --refresh-tooling --trust-commit=<id>"
 
     success "=== Update complete for ${APP_DIR} ==="
 }
