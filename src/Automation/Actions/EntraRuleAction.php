@@ -66,7 +66,16 @@ abstract class EntraRuleAction extends AbstractAction
 
             return $this->inner()->describe($config, $ctx);
         }
-        $result = $this->inner()->execute($config, $ctx, $gateway);
+        if (method_exists($gateway, 'bindContact')) {
+            $gateway->bindContact($cid);   // IR9: the Entra account must be the directory account linked to THIS contact
+        }
+        try {
+            $result = $this->inner()->execute($config, $ctx, $gateway);
+        } finally {
+            if (method_exists($gateway, 'bindContact')) {
+                $gateway->bindContact(0);
+            }
+        }
         $gateway->audit('automation.' . $this->key(), null, 'contact', $cid, 'update', mb_substr("Rule '" . $rule['name'] . "': " . $this->label() . ' for ' . (string) $c['contact_email'], 0, 480), ['rule_id' => (int) ($rule['rule_id'] ?? 0)]);
 
         return $result;
