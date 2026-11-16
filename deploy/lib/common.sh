@@ -589,6 +589,30 @@ read_manifest_dir() {
     success "Found this backup's settings-encryption key in its manifest (installation_id=${MANIFEST_INSTALLATION_ID:-N/A}, taken ${MANIFEST_BACKUP_TIMESTAMP:-N/A}) — will apply it to config.php after import."
 }
 
+# rivetit_safe_read_file PATH [MAXBYTES] (IT-DS-twin-RR3): print a file that lives in a directory the web user can write, as root, without
+# the hazards of a plain open: lstat FIRST (refuse anything but a regular, non-symlink file with one hard link: a planted FIFO would
+# hang root forever, a device node would be opened), open with O_NOFOLLOW|O_NONBLOCK (dd iflag=nofollow,nonblock) under `timeout`, and
+# compare dev:inode (and type) before and after so a swap during the read is refused. At most MAXBYTES (default 65536) are read; a larger file is
+# refused. Returns non-zero (message on stderr) rather than dying so callers choose; use `|| die`.
+rivetit_safe_read_file() {
+    local p="$1" max="${2:-65536}" t before after out rc
+    [[ -n "${p}" ]] || { echo "rivetit_safe_read_file: empty path" >&2; return 1; }
+    [[ ! -L "${p}" ]] || { echo "'${p}' is a symlink; refusing to follow it as root." >&2; return 1; }
+    # ONE lstat gives type and identity together, so the identity compared after the read is the one the type check was made on.
+    before="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null)" || { echo "'${p}' does not exist." >&2; return 1; }
+    t="${before%%|*}"; before="${before#*|}"
+    [[ "${t}" == "regular file" || "${t}" == "regular empty file" ]] || { echo "'${p}' is a ${t}, not a regular file; refusing to open it as root." >&2; return 1; }
+    [[ "${before}" == *:1:* ]] || { echo "'${p}' has more than one hard link; refusing it." >&2; return 1; }
+    (( ${before##*:} <= max )) || { echo "'${p}' is larger than ${max} bytes; refusing it." >&2; return 1; }
+    out="$(mktemp)" || return 1
+    timeout 10 dd if="${p}" of="${out}" bs=$((max + 1)) count=1 iflag=nofollow,nonblock status=none 2>/dev/null; rc=$?
+    after="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null || true)"
+    if [[ "${rc}" -ne 0 || "${after}" != "${t}|${before}" || -L "${p}" ]]; then
+        rm -f "${out}"; echo "'${p}' could not be read safely (timed out, changed or was replaced while being read)." >&2; return 1
+    fi
+    cat -- "${out}"; rm -f "${out}"
+}
+
 # rivetit_check_key_file PATH [LABEL] (IT-DS-twin-R2): a key file named on the command line, or auto-discovered next to an archive in a directory the
 # web user can write, is only accepted as a regular file that is NOT a symlink, has a single hard link, is small, and is owned by root, the
 # application's owner, the user who ran sudo, or the current user. Root never reads or copies through a planted symlink/hardlink
@@ -597,7 +621,9 @@ rivetit_check_key_file() {
     local p="$1" label="${2:-key file}" uid nlink size owner_uid="" ok=0 u
     [[ -n "${p}" ]] || die "${label}: empty path."
     [[ ! -L "${p}" ]] || die "${label} '${p}' is a symlink; refusing to follow it as root. Pass the real file."
-    [[ -f "${p}" ]] || die "${label} '${p}' does not exist or is not a regular file."
+    [[ -e "${p}" ]] || die "${label} '${p}' does not exist or is not a regular file."
+    # lstat-type BEFORE anything opens the path: a FIFO planted here would hang root, a device node would be opened (IT-DS-twin-RR3).
+    [[ "$(stat -c '%F' -- "${p}" 2>/dev/null)" == regular*file ]] || die "${label} '${p}' is not a regular file ($(stat -c '%F' -- "${p}" 2>/dev/null)); refusing to open it as root."
     read -r uid nlink size < <(stat -c '%u %h %s' -- "${p}")
     [[ "${nlink}" == 1 ]] || die "${label} '${p}' has ${nlink} hard links; refusing it (a hard link can alias a root-only file)."
     (( size <= 65536 )) || die "${label} '${p}' is larger than 64 KiB; not a key file."
@@ -616,7 +642,7 @@ install_key_file() {
     rivetit_check_key_file "${src}" "--key-file"
     local kids
     # The app's vendor/ autoloader is application code: it runs as the web user, never root (IT-DS-28); the key file goes in on stdin.
-    kids="$(as_app_user "${APP_DIR}" php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) stream_get_contents(STDIN)); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" < "${src}")" \
+    kids="$(as_app_user "${APP_DIR}" php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) stream_get_contents(STDIN)); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" < <(rivetit_safe_read_file "${src}" 65536))" \
         || die "${src} is not a usable key file."
     if [[ -f "${dest}" ]] && ! cmp -s "${src}" "${dest}"; then
         local keep="${dest}.pre-restore-$(date +%Y%m%d%H%M%S)"
@@ -644,7 +670,8 @@ load_settings_key_file() {
         warn "${path} has permissions ${perm}; it holds a secret and should be 600."
     fi
     local key
-    key="$(grep -v '^[[:space:]]*#' "${path}" | grep -v '^[[:space:]]*$' | tail -n 1 | tr -d '[:space:]')"
+    key="$(rivetit_safe_read_file "${path}" 65536 | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' | tail -n 1 | tr -d '[:space:]')" \
+        || die "${path} could not be read safely (it must stay a plain regular file while it is read)."
     [[ "${key}" =~ ^[0-9a-fA-F]{32,128}$ ]] || die "${path} does not contain a hex settings-encryption key."
     if [[ -n "${want_fp}" ]]; then
         local got_fp

@@ -71,7 +71,7 @@ touch "${LOG_FILE}" 2>/dev/null && chmod 640 "${LOG_FILE}" && exec > >(tee -a "$
 if [[ -z "${BACKUP_FILE}" ]]; then
     BACKUP_FILE="$(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.tar.gz.enc' -printf '%T@ %p\n' | sort -rn | head -n1 | cut -d' ' -f2-)"
 fi
-[[ -n "${BACKUP_FILE}" && -f "${BACKUP_FILE}" ]] || die "No backup-*.tar.gz.enc found in ${DEST}."
+[[ -n "${BACKUP_FILE}" && -f "${BACKUP_FILE}" && ! -L "${BACKUP_FILE}" ]] || die "No backup-*.tar.gz.enc found in ${DEST} (it must be a plain regular file, not a symlink)."
 NAME="$(basename "${BACKUP_FILE}")"
 MTIME="$(stat -c '%Y' "${BACKUP_FILE}")"
 info "=== restore drill: ${NAME} ==="
@@ -85,7 +85,7 @@ drill_fail() {   # record "this archive cannot be restored" as the drill result 
 
 # 2. checksum file
 if [[ -f "${BACKUP_FILE}.sha256" ]]; then
-    want="$(awk '{print $1}' "${BACKUP_FILE}.sha256")"
+    want="$(rivetit_safe_read_file "${BACKUP_FILE}.sha256" 4096 | awk '{print $1}')" || drill_fail "${NAME}.sha256 is not a plain regular file (a symlink, FIFO or device was planted there)"
     got="$(sha256sum "${BACKUP_FILE}" | awk '{print $1}')"
     [[ "${want}" == "${got}" ]] || drill_fail "${NAME} does not match its .sha256 checksum file (the archive is damaged or was altered)"
     success "Checksum matches ${NAME}.sha256"
@@ -123,8 +123,9 @@ KEY_ARGS=()
 APP_OWNER=""; if _rivetit_is_root; then APP_OWNER="$(rivetit_web_user "${APP_DIR}")" || exit 1; fi
 if [[ -n "${KEY_FILE}" ]]; then
     rivetit_check_key_file "${KEY_FILE}" "--settings-key-file"
-    # --no-dereference: even if the file were swapped for a symlink after the check, the copy is the link itself, not its target.
-    mkdir -p "${WORK}/key"; cp --no-dereference -- "${KEY_FILE}" "${WORK}/key/settings-key"
+    # rivetit_safe_read_file: lstat first, O_NOFOLLOW|O_NONBLOCK under a timeout, same-inode re-check (a planted FIFO/device/symlink never
+    # reaches an open() by root; IT-DS-twin-R2, RR3). The copy is made from what it printed.
+    mkdir -p "${WORK}/key"; rivetit_safe_read_file "${KEY_FILE}" 65536 > "${WORK}/key/settings-key" || die "The settings-key file could not be read safely; refusing it."
     [[ -f "${WORK}/key/settings-key" && ! -L "${WORK}/key/settings-key" ]] || die "The settings-key file changed while it was being copied; refusing it."
     chmod 600 "${WORK}/key/settings-key"
     KEY_ARGS=(--settings-key-file="${WORK}/key/settings-key")
