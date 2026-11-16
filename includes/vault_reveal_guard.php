@@ -88,6 +88,73 @@ if (!function_exists('vaultRevealGuardCore')) {
         return $memo[$key] = $res['allowed'];
     }
 
+    /**
+     * IR2 / IR7: decide ONCE, before anything is written, whether a bulk export (credential CSV, department PDF) may include the plaintext
+     * secrets of $credentials. The per-row guard (vaultRevealAllowed) counts one reveal per credential against the 10-minute cap, so a
+     * 31st credential was written as a '[withheld]' placeholder - silent data loss in a file that is also the import format. The bulk
+     * path instead needs (a) a fresh step-up, (b) the user not already at the cap, (c) access to every department involved; if any
+     * of these fails the WHOLE export is refused with a message. An allowed export is recorded as ONE reveal that names all N
+     * credentials (vault.credential_revealed, so the cap still sees it) - it does not drain the cap by N.
+     *
+     * @param array<int, array{id: int, client_id: int}> $credentials
+     * @param callable|null $canAccess fn(int $clientId): bool (default: vaultUserCanAccessClient for the actor)
+     * @param callable|null $record    fn(string $summary, array $meta): void
+     * @return array{allowed: bool, reason: string, error: string}
+     */
+    function vaultBulkExportGateCore(\mysqli $mysqli, array $session, array $actor, array $credentials, string $via, int $stepMinutes, int $limit, ?int $now = null, ?callable $record = null, ?callable $canAccess = null): array
+    {
+        $userId = (int) $actor['id'];
+        $deny = static fn (string $reason, string $error): array => ['allowed' => false, 'reason' => $reason, 'error' => $error];
+        $canAccess ??= static fn (int $cid): bool => vaultUserCanAccessClient($mysqli, $userId, !empty($actor['is_admin']), $cid);
+        foreach ($credentials as $c) {
+            if (!$canAccess((int) $c['client_id'])) {
+                return $deny('access', 'The export includes credentials of a department you do not have access to. Nothing was exported.');
+            }
+        }
+        $decision = vaultGateDecision($mysqli, $session, $userId, !empty($actor['has_password']), $stepMinutes, $limit, $now);
+        if ($decision === 'stepup') {
+            return $deny('stepup', 'Confirm your password before exporting credentials: reveal any value in the Credentials list first, then repeat the export. Nothing was exported.');
+        }
+        if ($decision === 'rate_limited') {
+            return $deny('rate_limited', 'You have reached the credential reveal limit (10 minutes). Try the export again shortly. Nothing was exported.');
+        }
+        $ids = array_map(static fn (array $c): int => (int) $c['id'], $credentials);
+        $summary = $actor['name'] . ' exported ' . count($ids) . " credential(s) via $via";
+        $meta = ['field' => 'all', 'mode' => 'export', 'via' => $via, 'count' => count($ids), 'credential_ids' => $ids];
+        if ($record !== null) {
+            $record($summary, $meta);
+        } elseif (class_exists(\ITFlow\Audit\AuditService::class)) {
+            \ITFlow\Audit\AuditService::record('vault.credential_revealed', $userId, 'credential', 0, 'export', $summary, $meta);
+        }
+
+        return ['allowed' => true, 'reason' => '', 'error' => ''];
+    }
+
+    /**
+     * Request-level wrapper for the exports. Returns null when the export may proceed (and has been recorded), or the message to
+     * flash when it is refused. Call it before opening any output.
+     *
+     * @param array<int, array{id: int, client_id: int}> $credentials
+     */
+    function vaultBulkExportGate(\mysqli $mysqli, array $credentials, string $via): ?string
+    {
+        if ($credentials === []) {
+            return null;
+        }
+        global $session_user_id, $session_name, $session_is_admin;
+        $userId = (int) $session_user_id;
+        $own = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_auth_method FROM users WHERE user_id = $userId"));
+        $actor = [
+            'id'           => $userId,
+            'name'         => (string) $session_name,
+            'is_admin'     => !empty($session_is_admin),
+            'has_password' => strtolower((string) ($own['user_auth_method'] ?? 'local')) === 'local',
+        ];
+        $res = vaultBulkExportGateCore($mysqli, $_SESSION ?? [], $actor, $credentials, $via, secSettingInt('vault_stepup_minutes', $mysqli), secSettingInt('vault_reveal_limit', $mysqli));
+
+        return $res['allowed'] ? null : $res['error'];
+    }
+
     /** Text to show where a value was withheld. HTML-safe (no user data). */
     function vaultRevealDeniedText(): string
     {

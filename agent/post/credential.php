@@ -611,6 +611,18 @@ if (isset($_POST['export_credentials_csv'])) {
         $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Credentials-" . date('Y-m-d_H-i-s') . ".csv");
 
+        // IR2/IR7: gate the WHOLE export once, before the file exists. A refused export never writes placeholder rows
+        // (this file is also the import format) and a permitted one is recorded as a single reveal naming every credential.
+        $export_rows = [];
+        while ($row = mysqli_fetch_assoc($sql)) {
+            $export_rows[] = $row;
+        }
+        $gate_error = vaultBulkExportGate($mysqli, array_map(static fn (array $r): array => ['id' => intval($r['credential_id'] ?? 0), 'client_id' => intval($r['credential_client_id'] ?? 0)], $export_rows), 'credential_csv_export');
+        if ($gate_error !== null) {
+            flash_alert($gate_error, 'error');
+            redirect();
+        }
+
         //create a file pointer
         $f = fopen('php://memory', 'w');
 
@@ -619,16 +631,15 @@ if (isset($_POST['export_credentials_csv'])) {
         fputcsv($f, $fields, $delimiter, $enclosure, $escape);
 
         //output each row of the data, format line as csv and write to file pointer
-        while($row = mysqli_fetch_assoc($sql)){
-            // IT-DS-20: every exported credential is one counted reveal behind the step-up window and the 30-per-10-minutes cap.
-            $row_cid = intval($row['credential_id'] ?? 0);
-            if (!vaultRevealAllowed($mysqli, $row_cid, intval($row['credential_client_id'] ?? $client_id), 'credential_csv_export')) {
-                fputcsv($f, array($row['credential_name'], $row['credential_description'], '[withheld]', '[withheld]', '', $row['credential_uri'] ?? ''), $delimiter, $enclosure, $escape);
-                continue;
-            }
+        foreach ($export_rows as $row) {
             $credential_username = decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username');
             $credential_password = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
-            $lineData = array($row['credential_name'], $row['credential_description'], $credential_username, $credential_password, decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null), $row['credential_uri']);
+            // IR29: formula guard on the human-readable columns only (Name, Description, URI), written with the same ReportExport::cell()
+            // convention every other export uses. Username, Password and TOTP stay RAW on purpose: this file is also the import
+            // format, and an apostrophe prefixed to a password that starts with = + - @ would silently change the stored secret.
+            // Tradeoff: a name/description/URI that really starts with one of those characters gains a leading apostrophe after a
+            // round trip; the secret columns never change.
+            $lineData = array(\ITFlow\Reports\ReportExport::cell($row['credential_name']), \ITFlow\Reports\ReportExport::cell($row['credential_description']), $credential_username, $credential_password, decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null), \ITFlow\Reports\ReportExport::cell($row['credential_uri']));
             fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
         }
 

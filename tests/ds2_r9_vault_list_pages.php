@@ -22,9 +22,9 @@ foreach (['agent/modals/credential/credential_view.php', 'agent/modals/credentia
 }
 // the exports count per row and answer per row, never abort the file
 $csv = (string) file_get_contents("$root/agent/post/credential.php");
-$ok(str_contains($csv, "'[withheld]', '[withheld]'") && str_contains($csv, 'continue;'), 'credential CSV export withholds the row and carries on when the cap is reached');
+$ok(str_contains($csv, 'vaultBulkExportGate(') && !str_contains($csv, "'[withheld]', '[withheld]'"), 'credential CSV export is refused as a whole (never placeholder rows) when the gate says no (IR2/IR7)');
 $pdf = (string) file_get_contents("$root/agent/post/client.php");
-$ok(str_contains($pdf, "'client_pdf_export')) {") && str_contains($pdf, '$credential_username = $credential_password = \'[withheld]\';'), 'client PDF export tests the guard per credential and prints [withheld] otherwise (no abort)');
+$ok(str_contains($pdf, "'client_pdf_export')") && !str_contains($pdf, '$credential_username = $credential_password = \'[withheld]\';'), 'client PDF export gates the credentials section once (IR2), no placeholder rows');
 // guard memoises: decrypting username+password+otp of one credential counts once
 $ok(str_contains($guard, 'static $memo = [];') && str_contains($guard, 'isset($memo[$key])'), 'repeat calls for one credential in a request are memoised');
 exit($fails === 0 ? 0 : 1);
