@@ -62,6 +62,15 @@ final class KioskAdminActions
             LEFT JOIN clients cl ON cl.client_id = k.kiosk_default_client_id
             WHERE k.kiosk_hidden_at_utc IS NULL AND (k.kiosk_enroll_method IS NULL OR k.kiosk_enroll_method <> 'portal') AND NOT (k.kiosk_enroll_method = 'fleet' AND k.kiosk_status = 'pending') AND (k.kiosk_status IN ('active','pending') OR k.kiosk_revoked_at_utc >= ?)
             ORDER BY FIELD(k.kiosk_status, 'active', 'pending', 'revoked'), k.kiosk_label, k.kiosk_id", 's', [KTime::plus(-30 * 86400)]);
+        // IT-DS-161: a department-scoped user lists only the devices of their departments (null scope = every department)
+        $scope = \ITFlow\Training\Kiosk\Pin\Seam::scopeClientIds($c);
+        if ($scope !== null) {
+            $rows = array_values(array_filter($rows, static function (array $r) use ($scope): bool {
+                $dept = (int) $r['kiosk_default_client_id'] > 0 ? (int) $r['kiosk_default_client_id'] : (int) ($r['asset_client_id'] ?? 0);
+
+                return $dept > 0 && in_array($dept, $scope, true);
+            }));
+        }
         $open = [];
         foreach (Db::all($db, 'SELECT ksess_kiosk_id, ksess_role FROM training_kiosk_sessions WHERE ksess_open_guard = 1') as $s) {
             $open[(int) $s['ksess_kiosk_id']] = (string) $s['ksess_role'];

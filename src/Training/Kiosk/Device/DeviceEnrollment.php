@@ -4,6 +4,7 @@ namespace ITFlow\Training\Kiosk\Device;
 
 use ITFlow\Audit\AuditService;
 use ITFlow\Training\Api\ApiException;
+use ITFlow\Training\Kiosk\Pin\Seam;
 use ITFlow\Training\Core\Ctx;
 use ITFlow\Training\Core\Db;
 use ITFlow\Training\Core\Ledger;
@@ -78,6 +79,16 @@ final class DeviceEnrollment
             $sql .= ' AND (a.asset_name LIKE ? OR a.asset_serial LIKE ? OR a.asset_tag LIKE ?)';
             $typesStr .= 'sss';
             array_push($params, $like, $like, $like);
+        }
+        // IT-DS-161: a department-scoped user sees only their departments' assets (null scope = every department; [] = none)
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope !== null) {
+            if ($scope === []) {
+                return [];
+            }
+            $sql .= ' AND a.asset_client_id IN (' . implode(',', array_fill(0, count($scope), '?')) . ')';
+            $typesStr .= str_repeat('i', count($scope));
+            array_push($params, ...$scope);
         }
         $sql .= ' ORDER BY a.asset_name, a.asset_id LIMIT 25';
         $rows = Db::all($this->c->db, $sql, $typesStr, $params);
@@ -296,9 +307,34 @@ final class DeviceEnrollment
         return Scratch::take(self::SCRATCH_KIND, $token, $c->userId) !== null;
     }
 
+    /** True when the user's department scope covers this device's department (its default department, else its asset's). null scope = everything. */
+    private function kioskInScope(int $kioskId): bool
+    {
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope === null) {
+            return true;
+        }
+        $k = Db::one($this->c->db, 'SELECT k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k LEFT JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_id = ?', 'i', [$kioskId]);
+        if ($k === null) {
+            return true; // not found: the caller answers 404 itself
+        }
+        $dept = (int) $k['d'] > 0 ? (int) $k['d'] : (int) ($k['a'] ?? 0);
+
+        return $dept > 0 && in_array($dept, $scope, true);
+    }
+
+    /** IT-DS-161: refuse (as "not found") a device outside the user's department scope. */
+    private function guardKiosk(int $kioskId): void
+    {
+        if (!$this->kioskInScope($kioskId)) {
+            throw ApiException::notFound('That device was not found.');
+        }
+    }
+
     /** Revoke: status revoked, token (and any code) NULL, open kiosk session ended 'revoked'. */
     public function revoke(int $kioskId, string $reason): void
     {
+        $this->guardKiosk($kioskId);
         $db = $this->c->db;
         $base = $this->eventBase();
         $label = Db::tx($db, function () use ($db, $kioskId, $reason, $base): string {
@@ -324,6 +360,8 @@ final class DeviceEnrollment
      */
     public function hide(array $kioskIds): int
     {
+        $kioskIds = array_values(array_filter($kioskIds, fn($id) => $this->kioskInScope((int) $id)));
+
         return DeviceLifecycle::hide($this->c->db, $kioskIds, $this->eventBase());
     }
 
@@ -336,6 +374,7 @@ final class DeviceEnrollment
      */
     public function setExpiry(int $kioskId, ?string $expiresAt): array
     {
+        $this->guardKiosk($kioskId);
         if ($expiresAt !== null && !KTime::isFuture($expiresAt)) {
             throw ApiException::validation(['expires' => 'That time has already passed.']);
         }
@@ -381,6 +420,7 @@ final class DeviceEnrollment
      */
     public function setForcedShared(int $kioskId, bool $forced): array
     {
+        $this->guardKiosk($kioskId);
         $db = $this->c->db;
         $base = $this->eventBase();
         $r = Db::tx($db, function () use ($db, $kioskId, $forced, $base): array {
@@ -427,6 +467,7 @@ final class DeviceEnrollment
      */
     public function endNow(int $kioskId): void
     {
+        $this->guardKiosk($kioskId);
         $k = Db::one($this->c->db, 'SELECT kiosk_expires_at_utc FROM training_kiosks WHERE kiosk_id = ?', 'i', [$kioskId]);
         if ($k === null) {
             throw ApiException::notFound('That device was not found.');
@@ -440,6 +481,7 @@ final class DeviceEnrollment
     /** New start URL (the old token stops working); re-snapshots the personal owner (A19). */
     public function reissue(int $kioskId): array
     {
+        $this->guardKiosk($kioskId);
         $db = $this->c->db;
         $token = KioskAuth::newToken();
         $hash = KioskAuth::tokenHash($token);
@@ -499,6 +541,10 @@ final class DeviceEnrollment
         if ($label === '' || mb_strlen($label, 'UTF-8') > self::LABEL_MAX) {
             throw ApiException::validation(['label' => 'Give the device a name (up to ' . self::LABEL_MAX . ' characters).']);
         }
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope !== null && $defaultClientId > 0 && !in_array($defaultClientId, $scope, true)) {
+            throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']); // IT-DS-161: outside the user's scope
+        }
         if ($defaultClientId > 0 && Db::one($db, 'SELECT client_id FROM clients WHERE client_id = ? AND client_archived_at IS NULL', 'i', [$defaultClientId]) === null) {
             throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']);
         }
@@ -507,12 +553,12 @@ final class DeviceEnrollment
         }
         $base = $this->eventBase();
         $userId = $this->c->userId;
-        return Db::tx($db, function () use ($db, $assetId, $label, $defaultClientId, $replace, $method, $tokenHash, $code, $expiresAt, $base, $userId): array {
+        return Db::tx($db, function () use ($db, $assetId, $label, $defaultClientId, $replace, $method, $tokenHash, $code, $expiresAt, $base, $userId, $scope): array {
             $asset = null;
             $personal = null;
             if ($assetId !== null) {
-                $asset = Db::one($db, 'SELECT asset_id, asset_type, asset_serial, asset_archived_at, asset_contact_id FROM assets WHERE asset_id = ? FOR UPDATE', 'i', [$assetId]);
-                if ($asset === null || $asset['asset_archived_at'] !== null) {
+                $asset = Db::one($db, 'SELECT asset_id, asset_type, asset_serial, asset_archived_at, asset_contact_id, asset_client_id FROM assets WHERE asset_id = ? FOR UPDATE', 'i', [$assetId]);
+                if ($asset === null || $asset['asset_archived_at'] !== null || ($scope !== null && !in_array((int) $asset['asset_client_id'], $scope, true))) {
                     throw ApiException::notFound('That asset was not found.');
                 }
                 if (!in_array((string) $asset['asset_type'], KioskSettings::ASSET_TYPES, true)) {
