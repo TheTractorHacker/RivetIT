@@ -227,12 +227,12 @@ final class ChatActions
     {
         $this->db->begin_transaction();
         try {
-            $row = mysqli_fetch_assoc(mysqli_query($this->db, 'SELECT config_ticket_prefix, config_ticket_default_technician_id FROM settings WHERE company_id = 1')) ?: [];
+            $row = mysqli_fetch_assoc(mysqli_query($this->db, 'SELECT config_ticket_prefix, config_ticket_default_technician_id, config_ticket_default_status_id FROM settings WHERE company_id = 1')) ?: [];
             $prefix = (string) ($row['config_ticket_prefix'] ?? '');
             $assigned = (int) ($row['config_ticket_default_technician_id'] ?? 0);
             mysqli_query($this->db, 'UPDATE settings SET config_ticket_next_number = LAST_INSERT_ID(config_ticket_next_number), config_ticket_next_number = config_ticket_next_number + 1 WHERE company_id = 1');
             $number = (int) mysqli_insert_id($this->db);
-            $status = $assigned > 0 ? 2 : 1;
+            $status = TicketStatusResolver::resolve($this->db, $assigned, (int) ($row['config_ticket_default_status_id'] ?? 0));
             $source = mb_substr($via, 0, 100);
             $key = bin2hex(random_bytes(16));
             $stmt = mysqli_prepare($this->db, 'INSERT INTO tickets SET ticket_prefix = ?, ticket_number = ?, ticket_subject = ?, ticket_details = ?, ticket_status = ?, ticket_priority = ?, ticket_source = ?, ticket_client_id = ?, ticket_contact_id = ?, ticket_created_by = ?, ticket_assigned_to = ?, ticket_url_key = ?, ticket_created_at = NOW()');
@@ -244,6 +244,9 @@ final class ChatActions
         } catch (\Throwable $e) {
             $this->db->rollback();
             return 0;
+        }
+        if ($id > 0 && function_exists('recalculateTicketSla')) {
+            try { \recalculateTicketSla($this->db, $id); } catch (\Throwable $e) { /* no SLA tables */ }
         }
         if ($id > 0 && function_exists('slaSyncPause')) {
             try { \slaSyncPause($this->db, $id); } catch (\Throwable $e) { /* no SLA tables */ }
