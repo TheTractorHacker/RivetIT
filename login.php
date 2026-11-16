@@ -184,6 +184,12 @@ function portalCompleteLogin(int $user_id, int $client_id, int $contact_id, stri
     $_SESSION['portal_auth_time'] = time();
     $_SESSION['portal_amr']       = str_contains($extended_log, 'MFA') ? 'pwd,otp,mfa' : 'pwd';
 
+    // IT-DS-twin-R31: start THIS sign-in's idle/absolute clocks and Active-sessions row. session_regenerate_id() keeps $_SESSION, so the
+    // clocks of whoever used this browser before (still in the session) would otherwise sign the new person out on their first request.
+    unset($_SESSION['sec_row'], $_SESSION['sec_seen_db']);
+    $_SESSION['sec_created'] = time();
+    $_SESSION['sec_last']    = time();
+
     // Keep consistent with agent flow (helps any shared session checks)
     $_SESSION['logged']     = true;
     session_regenerate_id(true);

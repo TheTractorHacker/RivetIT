@@ -1638,16 +1638,15 @@ function report_send_csv(string $filename, array $header, array $rows)
     // One escaping rule for every report export (src/Reports/ReportExport.php); marks the request as already exported
     // so the generic table-to-CSV fallback in agent/reports/includes/inc_all_reports.php stands down.
     $GLOBALS['report_csv_sent'] = true;
-    $sanitize = [\ITFlow\Reports\ReportExport::class, 'cell'];
 
     $out = fopen('php://output', 'w');
     // UTF-8 BOM so Excel opens accented characters correctly.
     fwrite($out, "\xEF\xBB\xBF");
     if (!empty($header)) {
-        fputcsv($out, array_map($sanitize, $header));
+        \ITFlow\Reports\ReportExport::putRow($out, $header);
     }
     foreach ($rows as $row) {
-        fputcsv($out, array_map($sanitize, (array) $row));
+        \ITFlow\Reports\ReportExport::putRow($out, (array) $row);
     }
     fclose($out);
     exit;
@@ -3761,9 +3760,9 @@ function fetchUpdates() {
     // "origin" (public HTTPS, no credentials needed) unless an install changes it.
     $update_remote = RELEASE_REMOTE;
     $update_ref    = escapeshellarg("$update_remote/$repo_branch");
-    exec("timeout 15 git fetch " . escapeshellarg($update_remote) . " 2>&1", $output, $result);
-    $latest_version  = exec("git rev-parse $update_ref");
-    $current_version = exec("git rev-parse HEAD");
+    exec("timeout 15 " . releaseGitCmd() . " fetch " . escapeshellarg($update_remote) . " 2>&1", $output, $result);
+    $latest_version  = exec(releaseGitCmd() . " rev-parse $update_ref");
+    $current_version = exec(releaseGitCmd() . " rev-parse HEAD");
 
     // Human-readable tag-based versions (e.g. v2.6.0)
     // (app release tags only: see releaseDescribeTag(); the agent's agent-v* tags must never show up here)
@@ -5543,6 +5542,19 @@ function flash_alert(string $message, string $type = 'success'): void {
 }
 
 // Sanitize File Names
+/**
+ * IT-DS-twin-R14 (IT-DS-100): replace a ticket's guest-link key. Call it whenever the ticket's contact or department changes or a
+ * watcher is removed: the previous contact/watcher was emailed the guest link and must not keep reading, replying to or closing the
+ * ticket with it. Returns the new key (already safe to embed in SQL / URLs: hex-free alphanumerics from randomString()).
+ */
+function ticketRotateGuestKey($mysqli, int $ticket_id): string
+{
+    $key = randomString(32);
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '" . mysqli_real_escape_string($mysqli, $key) . "' WHERE ticket_id = $ticket_id");
+
+    return $key;
+}
+
 function sanitize_filename($filename, $strict = false) {
     // Remove path information and dots around the filename
     $filename = basename($filename);

@@ -46,12 +46,24 @@ function releaseChannelFromBranch(string $branch): string
     return $branch === RELEASE_BRANCH_BETA ? 'beta' : 'production';
 }
 
+/**
+ * The git command line every update path uses (IT-DS-twin-R12). The checkout's own .git/config and .git/hooks are writable by
+ * whoever owns or shares the checkout, and `git fetch`/`pull`/`checkout` run the configured fsmonitor command and the hooks: with the
+ * update run as a more privileged user than the web user (deploy/update.sh runs scripts/update_cli.php as the checkout's owner) that
+ * would be a code-execution path. These -c options sit above the repository config, so neither can be switched on from there, and
+ * the `ext::` remote helper (which runs a command) is refused.
+ */
+function releaseGitCmd(): string
+{
+    return 'git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never';
+}
+
 /** Run a git command in $dir. @return array{0:int,1:list<string>} exit code and output lines */
 function releaseGit(string $dir, string $args): array
 {
     $out = [];
     $code = 1;
-    exec('git -C ' . escapeshellarg($dir) . ' ' . $args . ' 2>&1', $out, $code);
+    exec(releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' ' . $args . ' 2>&1', $out, $code);
 
     return [$code, $out];
 }
@@ -217,7 +229,7 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
     $branch = releaseChannelBranch($channel);
     $ref = RELEASE_REMOTE . '/' . $branch;
     $fetch_out = [];
-    exec('timeout 60 git -C ' . escapeshellarg($dir) . ' fetch ' . escapeshellarg(RELEASE_REMOTE) . ' 2>&1', $fetch_out, $fetch_code);
+    exec('timeout 60 ' . releaseGitCmd() . ' -C ' . escapeshellarg($dir) . ' fetch ' . escapeshellarg(RELEASE_REMOTE) . ' 2>&1', $fetch_out, $fetch_code);
 
     $ensure = releaseChannelEnsureBranch($dir, $channel);
     if (!$ensure['ok']) {

@@ -556,11 +556,30 @@ read_manifest_dir() {
     success "Found this backup's settings-encryption key in its manifest (installation_id=${MANIFEST_INSTALLATION_ID:-N/A}, taken ${MANIFEST_BACKUP_TIMESTAMP:-N/A}) — will apply it to config.php after import."
 }
 
+# rivetit_check_key_file PATH [LABEL] (IT-DS-twin-R2): a key file named on the command line, or auto-discovered next to an archive in a directory the
+# web user can write, is only accepted as a regular file that is NOT a symlink, has a single hard link, is small, and is owned by root, the
+# application's owner, the user who ran sudo, or the current user. Root never reads or copies through a planted symlink/hardlink
+# (the web user could otherwise aim `.settings-key` at /etc/shadow or a root-only passphrase and get a readable copy). Dies otherwise.
+rivetit_check_key_file() {
+    local p="$1" label="${2:-key file}" uid nlink size owner_uid="" ok=0 u
+    [[ -n "${p}" ]] || die "${label}: empty path."
+    [[ ! -L "${p}" ]] || die "${label} '${p}' is a symlink; refusing to follow it as root. Pass the real file."
+    [[ -f "${p}" ]] || die "${label} '${p}' does not exist or is not a regular file."
+    read -r uid nlink size < <(stat -c '%u %h %s' -- "${p}")
+    [[ "${nlink}" == 1 ]] || die "${label} '${p}' has ${nlink} hard links; refusing it (a hard link can alias a root-only file)."
+    (( size <= 65536 )) || die "${label} '${p}' is larger than 64 KiB; not a key file."
+    if [[ -n "${APP_DIR:-}" && -f "${APP_DIR}/config.php" ]]; then owner_uid="$(stat -c '%u' -- "${APP_DIR}/config.php")"; fi
+    for u in 0 "${owner_uid}" "${SUDO_UID:-}" "${EUID}"; do
+        [[ -n "${u}" && "${uid}" == "${u}" ]] && { ok=1; break; }
+    done
+    [[ "${ok}" -eq 1 ]] || die "${label} '${p}' is owned by uid ${uid}, which is neither root, the application's owner nor the invoking user."
+}
+
 # install_key_file(src, dest): validates the key file with the app's own loader (no key material is printed), keeps any file already at dest as
 # <dest>.pre-restore-<ts>, and installs it 0640 (root:www-data when run as root and the group exists).
 install_key_file() {
     local src="$1" dest="$2"
-    [[ -f "${src}" ]] || die "--key-file '${src}' does not exist."
+    rivetit_check_key_file "${src}" "--key-file"
     local kids
     # The app's vendor/ autoloader is application code: it runs as the web user, never root (IT-DS-28); the key file goes in on stdin.
     kids="$(as_app_user "${APP_DIR}" php -r 'require $argv[1] . "/vendor/autoload.php"; try { $r = RivetCore\Crypto\KeyFile::ringFromJson((string) stream_get_contents(STDIN)); echo implode(",", $r->kids()), " active=", $r->activeKid(); } catch (Throwable $e) { fwrite(STDERR, $e->getMessage()); exit(1); }' -- "${APP_DIR}" < "${src}")" \
@@ -584,7 +603,7 @@ install_key_file() {
 # applying the wrong key would make every stored secret unreadable.
 load_settings_key_file() {
     local path="$1" want_fp="${2:-}"
-    [[ -f "${path}" ]] || die "--settings-key-file '${path}' does not exist."
+    rivetit_check_key_file "${path}" "--settings-key-file"
     local perm
     perm="$(stat -c '%a' "${path}")"
     if [[ "${perm}" =~ [0-7][0-7][1-7]$ || "${perm}" =~ [0-7][1-7][0-7]$ ]]; then
@@ -718,8 +737,8 @@ _cleanup_tmpfiles() {
 ignore_git_filemode() {
     local app="${1:?app dir}" owner="${2:-}"
     [[ -d "${app}/.git" ]] || return 0
-    local -a g=(git -C "${app}")
-    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" git -C "${app}")
+    local -a g=(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
+    [[ -n "${owner}" ]] && g=(sudo -u "${owner}" git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.ext.allow=never -C "${app}")
     [[ "$("${g[@]}" config --get core.fileMode 2>/dev/null || true)" == "false" ]] && return 0
     "${g[@]}" config core.fileMode false || warn "Could not set core.fileMode=false in ${app}; a later update may be blocked by file-mode differences."
 }

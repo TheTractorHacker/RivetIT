@@ -14,16 +14,29 @@ BACKUP_STATUS_SENT=0
 BACKUP_OFFSITE_RESULT=""
 BACKUP_PG_INCLUDED=0
 
-# backup_make_snapshot <dest-file>: table snapshot (names + counts, no data) for the restore drill; silently absent on failure.
+# backup_make_snapshot <dest-file>: table snapshot (names + counts, no data) for the restore drill. App code runs as the web user (IT-DS-28),
+# so the file it writes is a fresh root-created temp file handed to the application's owner with mode 0600 (not world-writable: nobody
+# else can alter what ends up in the archive); root copies the content into <dest-file> (root-only, in the staging directory) and removes it.
+# Returns 1 when no snapshot could be made. That is LOUD (IT-DS-twin-R11): a warning in the log now, and backup_post_steps turns it into a
+# failed unit (exit 4) after the otherwise good archive is recorded - the drill's row-count check silently vanishing is what this prevents.
+BACKUP_SNAPSHOT_MISSING=0
 backup_make_snapshot() {
-    local out="$1"
-    local tmp
-    tmp="$(mktemp)"; chmod 666 "${tmp}"   # app code runs as the web user (IT-DS-28): it writes here, root copies it out
+    local out="$1" tmp owner
+    tmp="$(mktemp)"; chmod 600 "${tmp}"
+    if [[ "${EUID}" -eq 0 && -f "${APP_DIR}/config.php" ]]; then
+        owner="$(stat -c '%U' "${APP_DIR}/config.php")"
+        [[ "${owner}" == "root" ]] || chown "${owner}" "${tmp}" || chmod 666 "${tmp}"
+    fi
     as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/table_snapshot.php" "${APP_DIR}" "${tmp}" || true
     : > "${out}"; chmod 600 "${out}"
-    [[ -s "${tmp}" ]] && cat "${tmp}" > "${out}"
+    [[ -s "${tmp}" && ! -L "${tmp}" ]] && cat "${tmp}" > "${out}"
     rm -f "${tmp}"
-    [[ -s "${out}" ]]
+    if [[ ! -s "${out}" ]]; then
+        BACKUP_SNAPSHOT_MISSING=1
+        warn "TABLE SNAPSHOT MISSING: lib/table_snapshot.php produced no file. This archive has no table-snapshot.json, so restore drills cannot check row counts for it."
+        return 1
+    fi
+    return 0
 }
 
 # backup_postgres_dump <dest-file>: RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8. Only when the RMM data store
@@ -60,8 +73,13 @@ backup_postgres_dump() {
 backup_write_checksum() {
     local enc="$1" hash
     hash="$(sha256sum "${enc}" | awk '{print $1}')"
-    printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${enc}.sha256"
-    chmod 600 "${enc}.sha256"; chown root:root "${enc}.sha256" 2>/dev/null || true
+    # A random sibling name (O_EXCL) renamed over the final name: a symlink planted at <enc>.sha256 in the web-writable backup directory
+    # is replaced, never written through (IT-DS-twin-R11).
+    local tmp
+    tmp="$(mktemp "${enc}.sha256.XXXXXXXX")"
+    printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${tmp}"
+    chmod 600 "${tmp}"; chown root:root "${tmp}" 2>/dev/null || true
+    mv -f -T -- "${tmp}" "${enc}.sha256"
     printf '%s' "${hash}"
 }
 
@@ -135,6 +153,10 @@ backup_post_steps() {
     else
         BACKUP_OFFSITE_RESULT="not configured"
         warn "No off-site copy (create ${OFFSITE_CONFIG} from deploy/etc/offsite.conf.example, or pass --offsite=<config>). Copies on this disk share its fate."
+    fi
+    if [[ "${BACKUP_SNAPSHOT_MISSING}" -eq 1 ]]; then
+        error "This backup has NO table snapshot (see the TABLE SNAPSHOT MISSING warning above): the archive is usable but restore drills will skip the row-count check."
+        [[ "${rc}" -eq 0 ]] && rc=4
     fi
     backup_report_status 1
     return "${rc}"

@@ -237,7 +237,11 @@ if (isset($_POST['edit_user'])) {
     // current password / a code is asked for. A stolen admin session must not be able to take the account over from here (IT-DS-80).
     if ($user_id === intval($session_user_id)) {
         $own_email_now = (string) getFieldById('users', $user_id, 'user_email', 'raw');
-        if ($new_password !== '' || (isset($_POST['2fa']) && $_POST['2fa'] === 'disable') || strcasecmp($own_email_now, trim((string) ($_POST['email'] ?? ''))) !== 0) {
+        // IT-DS-twin-R23: switching OFF the "require MFA" policy on one's own account is the same kind of weakening
+        $own_force_mfa_row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT user_config_force_mfa FROM user_settings WHERE user_id = $user_id LIMIT 1"));
+        $own_force_mfa_now = intval($own_force_mfa_row[0] ?? 0);
+        $own_force_mfa_off = $own_force_mfa_now === 1 && intval($_POST['force_mfa'] ?? 0) !== 1;
+        if ($new_password !== '' || (isset($_POST['2fa']) && $_POST['2fa'] === 'disable') || $own_force_mfa_off || strcasecmp($own_email_now, trim((string) ($_POST['email'] ?? ''))) !== 0) {
             flash_alert("Change your own password, two-factor authentication and sign-in e-mail from your profile page, where your current password is asked for. Nothing was changed.", 'error');
             redirect();
         }
@@ -528,7 +532,7 @@ if (isset($_POST['export_users_csv'])) {
     if ($count > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = "Users-" . date('Y-m-d') . ".csv";
 
         //create a file pointer
@@ -552,8 +556,8 @@ if (isset($_POST['export_users_csv'])) {
                 $user_status_display = "Disabled";
             }
 
-            $lineData = array_map(['\\ITFlow\\Reports\\ReportExport', 'cell'], array($row['user_name'], $row['user_email'], $row['role_name'], $user_status_display, $row['user_created_at']));   // formula guard (IT-DS-83)
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            // formula guard (IT-DS-83) with an empty escape character (IT-DS-twin-R21): one call does both
+            \ITFlow\Reports\ReportExport::putRow($f, array($row['user_name'], $row['user_email'], $row['role_name'], $user_status_display, $row['user_created_at']));
         }
 
         //move back to beginning of file

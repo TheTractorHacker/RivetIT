@@ -758,7 +758,10 @@ if (isset($_GET['export_document'])) {
     $pdf->SetFont('helvetica', '', 12);
 
     // Write HTML content to the PDF
-    $pdf->writeHTML($document_content, true, false, true, false, '');
+    // TCPDF fetches whatever URL it finds (<img src>, <link href>, CSS url()); stored HTML may come from a portal contact or predate the
+    // portal purifier, so it is rebuilt from the parsed document with an allow-list first (IT-DS-twin-R8 / R28).
+    require_once __DIR__ . '/../../includes/pdf_safe_html.php';
+    $pdf->writeHTML(rivetPdfSafeHtml((string) $document_content), true, false, true, false, '');
 
     // Output PDF to browser
     $pdf->Output("$document_name.pdf", 'I'); // 'I' for inline display, 'D' for download

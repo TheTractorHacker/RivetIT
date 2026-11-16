@@ -31,10 +31,10 @@ function _api_decrypt(string $ciphertext, string $raw_token, array $token_row, $
 }
 
 // Extract raw token from Authorization header for decryption
-$raw_token = '';
-if (preg_match('/^Bearer\s+(\S+)$/i', $_SERVER['HTTP_AUTHORIZATION'] ?? '', $bm)) {
-    $raw_token = $bm[1];
-}
+// IT-DS-twin-R24: the token index.php authenticated with (it also reads REDIRECT_HTTP_AUTHORIZATION and getallheaders(), which is the only
+// place the header arrives on Apache without CGIPassAuth). Re-reading $_SERVER['HTTP_AUTHORIZATION'] alone left it empty there, so every
+// decrypt returned ''.
+$raw_token = (string) ($raw_token ?? '');
 
 if ($id === null) {
     $page      = max(1, intval($_GET['page'] ?? 1));

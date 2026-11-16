@@ -114,14 +114,18 @@ success "Decrypted and unpacked."
 
 # 4. the drill itself (PHP does the restore into the scratch database and every check)
 # The settings key travels apart from the archive (backup-<db>-<ts>.settings-key, see backup.sh); use it when it is next to the archive.
-[[ -n "${KEY_FILE}" ]] || { cand="${BACKUP_FILE%.tar.gz.enc}.settings-key"; [[ -f "${cand}" ]] && KEY_FILE="${cand}"; }
+# DEST is writable by the web user: only a plain regular file (never a symlink it planted) is picked up, and it is checked again below.
+[[ -n "${KEY_FILE}" ]] || { cand="${BACKUP_FILE%.tar.gz.enc}.settings-key"; [[ -f "${cand}" && ! -L "${cand}" ]] && KEY_FILE="${cand}"; }
 KEY_ARGS=()
 # The web user runs the drill, so it gets its own copy of the unpacked archive and of the key file (root-only originals stay root-only);
 # the private work directory is only traversable by it. Everything is shredded by the EXIT trap as before.
 APP_OWNER="$(stat -c '%U' "${APP_DIR}/config.php")"
 if [[ -n "${KEY_FILE}" ]]; then
-    [[ -f "${KEY_FILE}" ]] || die "--settings-key-file '${KEY_FILE}' does not exist."
-    mkdir -p "${WORK}/key"; cp -- "${KEY_FILE}" "${WORK}/key/settings-key"; chmod 600 "${WORK}/key/settings-key"
+    rivetit_check_key_file "${KEY_FILE}" "--settings-key-file"
+    # --no-dereference: even if the file were swapped for a symlink after the check, the copy is the link itself, not its target.
+    mkdir -p "${WORK}/key"; cp --no-dereference -- "${KEY_FILE}" "${WORK}/key/settings-key"
+    [[ -f "${WORK}/key/settings-key" && ! -L "${WORK}/key/settings-key" ]] || die "The settings-key file changed while it was being copied; refusing it."
+    chmod 600 "${WORK}/key/settings-key"
     KEY_ARGS=(--settings-key-file="${WORK}/key/settings-key")
 fi
 if [[ "${EUID}" -eq 0 && "${APP_OWNER}" != "root" ]]; then
