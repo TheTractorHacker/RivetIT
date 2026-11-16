@@ -5180,6 +5180,9 @@ function ticketReferenceOutsideClient($client_id, $contact_id = 0, $asset_id = 0
         }
         $in = implode(',', $ids);
         $allowed = $allow_global ? "($client_col = $client_id OR $client_col = 0)" : "$client_col = $client_id";
+        if ($table === 'locations') {
+            $allowed = "($client_col = $client_id OR $client_col = 0 OR EXISTS (SELECT 1 FROM department_sites ds WHERE ds.location_id = locations.location_id AND ds.client_id = $client_id))";
+        }
         $ok_count = intval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM $table WHERE $id_col IN ($in) AND $allowed"))[0] ?? 0);
         if ($ok_count !== count($ids)) {
             return $label;

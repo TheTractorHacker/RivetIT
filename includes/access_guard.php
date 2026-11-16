@@ -143,6 +143,10 @@ if (!function_exists('userMayAccessClient')) {
             }
             $in = implode(',', $ids);
             $allowed = $allowGlobal ? "($clientCol = $clientId OR $clientCol = 0)" : "$clientCol = $clientId";
+            if ($table === 'locations') {
+                // IT-DS-98 / IR1: same rule as contact.php (and the asset modals' dropdown): own, company-wide (0) or shared through department_sites
+                $allowed = "($clientCol = $clientId OR $clientCol = 0 OR EXISTS (SELECT 1 FROM department_sites ds WHERE ds.location_id = locations.location_id AND ds.client_id = $clientId))";
+            }
             $ok = (int) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM $table WHERE $idCol IN ($in) AND $allowed"))[0] ?? 0);
             if ($ok !== count($ids)) {
                 return (string) $label;
@@ -150,6 +154,16 @@ if (!function_exists('userMayAccessClient')) {
         }
 
         return null;
+    }
+
+    /** IR1: an id the target department cannot use becomes 0 (cleared); an id it can use is returned unchanged. */
+    function assetMoveClearForeign(\mysqli $mysqli, int $clientId, string $table, string $idCol, string $clientCol, int $id, bool $allowGlobal): int
+    {
+        if ($id === 0) {
+            return 0;
+        }
+
+        return referencesOutsideClient($mysqli, $clientId, ['x' => [$table, $idCol, $clientCol, [$id], $allowGlobal]]) === null ? $id : 0;
     }
 
     /** The references a service form can link, in the shape referencesOutsideClient() takes. */

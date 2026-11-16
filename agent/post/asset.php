@@ -146,7 +146,15 @@ if (isset($_POST['edit_asset'])) {
         }
     }
 
-    // IT-DS-98: contact, location, vendor (global allowed) and network ids come straight from the form: they must be in this department
+    // IR1: when the asset moves department, the location / network / vendor posted still belong to the OLD department:
+    // clear the ones the new department cannot use instead of refusing the move (the contact is the reason for the move and stays checked).
+    if ($client_id !== $original_client_id) {
+        $location = assetMoveClearForeign($mysqli, $client_id, 'locations', 'location_id', 'location_client_id', intval($location), false);
+        $network  = assetMoveClearForeign($mysqli, $client_id, 'networks', 'network_id', 'network_client_id', intval($network), false);
+        $vendor   = assetMoveClearForeign($mysqli, $client_id, 'vendors', 'vendor_id', 'vendor_client_id', intval($vendor), true);
+    }
+
+    // IT-DS-98: contact, location (own, company-wide or shared site), vendor (global allowed) and network ids come straight from the form: they must be in this department
     if (($foreign = referencesOutsideClient($mysqli, $client_id, [
         'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
         'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
