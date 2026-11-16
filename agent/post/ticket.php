@@ -344,7 +344,14 @@ if (isset($_POST['edit_ticket'])) {
     $old_billable = intval($old_ticket_row['ticket_billable'] ?? 0);
     $old_billable_overridden = intval($old_ticket_row['ticket_billable_overridden'] ?? 0);
 
+    // IT-DS-twin-R14: a different contact must not keep the previous contact's emailed guest link
+    $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+
+    if ($previous_contact_id !== $contact_id) {
+        ticketRotateGuestKey($mysqli, $ticket_id);   // the notification below reads the key back, so the new contact gets the new link
+    }
 
     // Category actually changed: apply the new category's SLA-exempt / Non-billable rules (this form does not edit billable itself).
     ticketCategoryApplyOnCategoryChange($mysqli, $ticket_id, $old_category_id, $category_id, $old_billable, $old_billable, $old_billable_overridden);
@@ -625,8 +632,7 @@ if (isset($_POST['edit_ticket_contact'])) {
     // IT-DS-100: the previous contact's emailed guest link must stop working when the contact changes
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
     if ($previous_contact_id !== $contact_id) {
-        $url_key = randomString(32);
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '$url_key' WHERE ticket_id = $ticket_id");
+        $url_key = ticketRotateGuestKey($mysqli, $ticket_id);
     }
 
     // Update the contact
@@ -875,7 +881,7 @@ if (isset($_GET['delete_ticket_watcher'])) {
     mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_id = $watcher_id");
 
     // IT-DS-100: the removed watcher received the ticket's guest link by email: rotate the key so it stops working
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '" . randomString(32) . "' WHERE ticket_id = $ticket_id");
+    ticketRotateGuestKey($mysqli, $ticket_id);
 
     // History
     mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed ticket $watcher_email as a watcher', ticket_history_ticket_id = $ticket_id");
@@ -2760,8 +2766,12 @@ if (isset($_POST['change_client_ticket'])) {
     // Set any/all existing replies to internal
     mysqli_query($mysqli, "UPDATE ticket_replies SET ticket_reply_type = 'Internal' WHERE ticket_reply_ticket_id = $ticket_id");
 
-    // Update ticket client & contact
+    // Update ticket client & contact (IT-DS-twin-R14: the previous contact's emailed guest link stops working)
+    $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
     mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id WHERE ticket_id = $ticket_id LIMIT 1");
+    if ($previous_contact_id !== $contact_id) {
+        ticketRotateGuestKey($mysqli, $ticket_id);
+    }
 
     logAction("Ticket", "Change", "$session_name changed ticket client", $client_id, $ticket_id);
 

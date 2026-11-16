@@ -5446,6 +5446,19 @@ function flash_alert(string $message, string $type = 'success'): void {
 }
 
 // Sanitize File Names
+/**
+ * IT-DS-twin-R14 (IT-DS-100): replace a ticket's guest-link key. Call it whenever the ticket's contact or department changes or a
+ * watcher is removed: the previous contact/watcher was emailed the guest link and must not keep reading, replying to or closing the
+ * ticket with it. Returns the new key (already safe to embed in SQL / URLs: hex-free alphanumerics from randomString()).
+ */
+function ticketRotateGuestKey($mysqli, int $ticket_id): string
+{
+    $key = randomString(32);
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '" . mysqli_real_escape_string($mysqli, $key) . "' WHERE ticket_id = $ticket_id");
+
+    return $key;
+}
+
 function sanitize_filename($filename, $strict = false) {
     // Remove path information and dots around the filename
     $filename = basename($filename);
