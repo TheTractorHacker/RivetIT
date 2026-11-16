@@ -805,12 +805,14 @@ try {
 // recent jobs as a fallback, so a failed backup always raises an alert even
 // if the webhook was never set up or didn't fire.
 try {
-$config_comet_enabled    = intval($row['config_comet_enabled'] ?? 0);
-$config_comet_auto_ticket = intval($row['config_comet_auto_ticket'] ?? 0);   // read by comet_auto_ticket_enabled()
-$config_comet_totp_secret = decryptSetting($row['config_comet_totp_secret'] ?? '');
-$config_comet_server_url  = $row['config_comet_server_url'] ?? '';
-$config_comet_admin_user  = $row['config_comet_admin_user'] ?? '';
-$config_comet_admin_pass  = decryptSetting($row['config_comet_admin_pass'] ?? '');
+// IR40 / IT-DS-136: $row is null here (the loops above leave it that way); the stable copy of the settings row holds these. This turns the
+// Comet polling fallback (and the TLS-off warning, IT-DS-12/31) on for installs that have Comet enabled.
+$config_comet_enabled    = intval($settings_row['config_comet_enabled'] ?? 0);
+$config_comet_auto_ticket = intval($settings_row['config_comet_auto_ticket'] ?? 0);   // read by comet_auto_ticket_enabled()
+$config_comet_totp_secret = decryptSetting($settings_row['config_comet_totp_secret'] ?? '');
+$config_comet_server_url  = $settings_row['config_comet_server_url'] ?? '';
+$config_comet_admin_user  = $settings_row['config_comet_admin_user'] ?? '';
+$config_comet_admin_pass  = decryptSetting($settings_row['config_comet_admin_pass'] ?? '');
 
 if ($config_comet_enabled && !empty($config_comet_server_url)) {
     require_once dirname(__DIR__) . '/includes/comet.php';
