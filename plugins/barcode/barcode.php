@@ -169,16 +169,16 @@ class barcode_generator {
 	private function encode_and_calculate_size($symbology, $data, $options) {
 		$code = $this->dispatch_encode($symbology, $data, $options);
 		$widths = array(
-			(isset($options['wq']) ? self::clamp_num((int)$options['wq'], 0, 10) : 1),
-			(isset($options['wm']) ? self::clamp_num((int)$options['wm'], 0, 10) : 1),
-			(isset($options['ww']) ? self::clamp_num((int)$options['ww'], 0, 10) : 3),
-			(isset($options['wn']) ? self::clamp_num((int)$options['wn'], 0, 10) : 1),
-			(isset($options['w4']) ? self::clamp_num((int)$options['w4'], 0, 10) : 1),
-			(isset($options['w5']) ? self::clamp_num((int)$options['w5'], 0, 10) : 1),
-			(isset($options['w6']) ? self::clamp_num((int)$options['w6'], 0, 10) : 1),
-			(isset($options['w7']) ? self::clamp_num((int)$options['w7'], 0, 10) : 1),
-			(isset($options['w8']) ? self::clamp_num((int)$options['w8'], 0, 10) : 1),
-			(isset($options['w9']) ? self::clamp_num((int)$options['w9'], 0, 10) : 1),
+			(isset($options['wq']) ? self::clamp_num((int)$options['wq'], 1, 10) : 1),
+			(isset($options['wm']) ? self::clamp_num((int)$options['wm'], 1, 10) : 1),
+			(isset($options['ww']) ? self::clamp_num((int)$options['ww'], 1, 10) : 3),
+			(isset($options['wn']) ? self::clamp_num((int)$options['wn'], 1, 10) : 1),
+			(isset($options['w4']) ? self::clamp_num((int)$options['w4'], 1, 10) : 1),
+			(isset($options['w5']) ? self::clamp_num((int)$options['w5'], 1, 10) : 1),
+			(isset($options['w6']) ? self::clamp_num((int)$options['w6'], 1, 10) : 1),
+			(isset($options['w7']) ? self::clamp_num((int)$options['w7'], 1, 10) : 1),
+			(isset($options['w8']) ? self::clamp_num((int)$options['w8'], 1, 10) : 1),
+			(isset($options['w9']) ? self::clamp_num((int)$options['w9'], 1, 10) : 1),
 		);
 		$size = $this->dispatch_calculate_size($code, $widths, $options);
 		$dscale = ($code && isset($code['g']) && $code['g'] == 'm') ? 4 : 1;
