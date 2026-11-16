@@ -54,6 +54,7 @@ final class AwardActions
             throw ApiException::notFound('That person was not found.');
         }
 
+        \ITFlow\Training\Records\RecordRules::notOwn($c, $c->db, $contactId, $reason); // IT-DS-163
         $award = AwardEngine::awardManual($c->db, $achievementId, $contactId, $reason, [
             'actor_type' => 'user',
             'actor_user_id' => $c->userId,
