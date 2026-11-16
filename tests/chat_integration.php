@@ -337,6 +337,13 @@ $r = $app->interaction(null, $click('rivet_approve', 'workflow_task:2', 'UCAROL'
 $ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 2") === 'pending', 'a contact can never decide a workflow approval');
 $r = $app->interaction(null, $click('rivet_reject', 'workflow_task:2', 'UBOBB'));
 $ok($r['acted'] === true && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 2") === 'rejected' && $one("SELECT status FROM workflow_runs WHERE run_id = 1") === 'paused', 'Deny rejects the workflow approval and pauses the run');
+// IT-DS-158: an approval for a person in a department the agent cannot open is neither listed nor decidable (Bob is limited to Dept A)
+$q("INSERT INTO workflow_runs SET run_id = 2, contact_id = 51, type = 'onboarding', status = 'in_progress', started_by = 10");
+$q("INSERT INTO workflow_run_tasks SET run_task_id = 3, run_id = 2, title = 'Approve Dept B laptop', task_type = 'approval', status = 'pending', approval_status = 'pending', approver_type = 'user', approver_user_id = 11, sort_order = 1");
+$p = (new ChatActions($db, $auditFn, new ChatSettings($db), $gw))->pendingApprovals($agentBob);
+$ok(!array_filter($p, fn ($x) => $x['kind'] === 'workflow_task' && $x['id'] === 3), 'IT-DS-158: another department\'s workflow approval is not listed');
+$r = $app->interaction(null, $click('rivet_approve', 'workflow_task:3', 'UBOBB'));
+$ok($r['acted'] === false && $one("SELECT approval_status FROM workflow_run_tasks WHERE run_task_id = 3") === 'pending', 'IT-DS-158: and cannot be approved from chat');
 // one-click "Request this" on virtual agent catalog results
 $res1 = $va->searchCatalog($agentBob, 'VPN');
 $ok(count(array_filter($res1, fn ($x) => !empty($x['request_item']))) >= 1, 'catalog search rows carry the item id');

@@ -522,9 +522,10 @@ final class ChatActions
         }
         if ($actor['kind'] === 'agent' && $this->agentAllowed((int) $actor['user_id'], 0, 1, 'module_client')) {
             $wf = new WorkflowService($this->db, $this->workflowGateway);
-            $res = mysqli_query($this->db, "SELECT t.run_task_id, t.title, c.contact_name FROM workflow_run_tasks t JOIN workflow_runs r ON r.run_id = t.run_id LEFT JOIN contacts c ON c.contact_id = r.contact_id WHERE t.task_type = 'approval' AND t.status = 'pending' AND t.approval_status = 'pending' AND r.status NOT IN ('cancelled','paused') ORDER BY t.run_task_id ASC LIMIT 100");
+            $res = mysqli_query($this->db, "SELECT t.run_task_id, t.title, c.contact_name, c.contact_client_id FROM workflow_run_tasks t JOIN workflow_runs r ON r.run_id = t.run_id LEFT JOIN contacts c ON c.contact_id = r.contact_id WHERE t.task_type = 'approval' AND t.status = 'pending' AND t.approval_status = 'pending' AND r.status NOT IN ('cancelled','paused') ORDER BY t.run_task_id ASC LIMIT 100");
             while ($res && ($r = mysqli_fetch_assoc($res))) {
-                if ($wf->canDecide((int) $r['run_task_id'], (int) $actor['user_id'])) {
+                // IT-DS-158: only runs for people in departments this agent may open (the web page and the API enforce the same)
+                if ($this->agentAllowed((int) $actor['user_id'], (int) $r['contact_client_id'], 1, 'module_client') && $wf->canDecide((int) $r['run_task_id'], (int) $actor['user_id'])) {
                     $out[] = ['kind' => 'workflow_task', 'id' => (int) $r['run_task_id'], 'title' => (string) $r['title'], 'detail' => 'for ' . ($r['contact_name'] ?: 'an employee')];
                 }
             }
@@ -558,6 +559,11 @@ final class ChatActions
     {
         if ($actor['kind'] !== 'agent' || !$this->agentAllowed((int) $actor['user_id'], 0, 1, 'module_client')) {
             return ['ok' => false, 'text' => 'Your role does not allow you to decide workflow approvals.'];
+        }
+        $dept = mysqli_fetch_row(mysqli_query($this->db, 'SELECT COALESCE(c.contact_client_id, 0) FROM workflow_run_tasks t JOIN workflow_runs r ON r.run_id = t.run_id LEFT JOIN contacts c ON c.contact_id = r.contact_id WHERE t.run_task_id = ' . (int) $taskId));
+        if (!$dept || !$this->agentAllowed((int) $actor['user_id'], (int) $dept[0], 1, 'module_client')) {
+            // IT-DS-158: same answer for a missing task and one in a department this agent cannot open
+            return ['ok' => false, 'text' => 'I could not find that approval.'];
         }
         $wf = new WorkflowService($this->db, $this->workflowGateway);
         try {
