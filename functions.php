@@ -3956,6 +3956,11 @@ function lookupUserPermission($module) {
 // relying on the slow cron-based auto-close instead - route every status
 // write through this instead of hand-rolling the check again.
 function resolveTicketStatusId(int $status_id): int {
+    // RR3-5: by NAME (the status called Resolved becomes the status called Closed), not by the literal ids 4/5, which differ per install
+    $db = $GLOBALS['mysqli'] ?? null;
+    if ($db instanceof mysqli && function_exists('ticketCloseTargetStatusId')) {
+        return ticketCloseTargetStatusId($db, $status_id);
+    }
     return $status_id == 4 ? 5 : $status_id;
 }
 

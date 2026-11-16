@@ -540,8 +540,8 @@ if (isset($_POST['edit_ticket_status'])) {
     $ticket_id = intval($_POST['ticket_id']);
     $new_status_id = intval($_POST['ticket_status_id']);
     $client_id = intval($_POST['client_id']);
-    $is_resolving = ($new_status_id == 4);
-    if ($is_resolving) { $new_status_id = 5; }
+    $is_resolving = ticketStatusIsResolvedAlias($mysqli, $new_status_id);   // by name (RR3-5), not the literal id 4
+    if ($is_resolving) { $new_status_id = ticketClosedStatusId($mysqli); }
 
     $sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_status, ticket_status_name, ticket_client_id FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id");
     $row = mysqli_fetch_assoc($sql);
@@ -556,7 +556,7 @@ if (isset($_POST['edit_ticket_status'])) {
     }
 
     // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
-    if (ticketStatusClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+    if (ticketSelectionClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
         flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first.", "error");
         redirect();
     }
@@ -567,7 +567,7 @@ if (isset($_POST['edit_ticket_status'])) {
     $new_status_color = sanitizeInput($new_status_row['ticket_status_color']);
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $ticket_id");
-    if ($new_status_id == 5) {
+    if (ticketStatusIsClosedName($mysqli, (int) $new_status_id)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id AND ticket_resolved_at IS NULL");
         slaStampResponseIfMissing($mysqli, $ticket_id);
     } elseif (ticketSyncClosingStatus($mysqli, $ticket_id, $old_status_id, $new_status_id, (int) $session_user_id)) {
@@ -1189,7 +1189,7 @@ if (isset($_POST['quick_status_ticket'])) {
     $ns = mysqli_fetch_assoc($sql_ns);
     if (!$ns) { echo json_encode(['ok' => false]); exit; }
 
-    if ($new_status_id == 4) { $new_status_id = 5; }
+    $new_status_id = ticketCloseTargetStatusId($mysqli, (int) $new_status_id);   // Resolved -> Closed by name (RR3-5)
 
     // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
     if (ticketStatusClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
@@ -1207,7 +1207,7 @@ if (isset($_POST['quick_status_ticket'])) {
     $new_status_color = sanitizeInput($ns_final['ticket_status_color']);
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $ticket_id");
-    if ($new_status_id == 5) {
+    if (ticketStatusIsClosedName($mysqli, (int) $new_status_id)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
         slaStampResponseIfMissing($mysqli, $ticket_id);
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
@@ -1822,7 +1822,7 @@ if (isset($_POST['bulk_resolve_tickets'])) {
                 }
 
                 // Update ticket & insert reply
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
 
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$details', ticket_reply_type = '$ticket_reply_type', ticket_reply_time_worked = '$ticket_reply_time_worked', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id, ticket_reply_emailed = " . ($private_note == 0 && (!empty($config_smtp_host) || !empty($config_smtp_provider)) ? 1 : 0));
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
@@ -1977,7 +1977,7 @@ if (isset($_POST['bulk_ticket_reply'])) {
             }
 
             // IT-DS-85: a reply that resolves the ticket follows the outtake rule; this ticket is skipped, the rest go on
-            if (ticketStatusClosesTicket($mysqli, (int) $ticket_status) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+            if (ticketSelectionClosesTicket($mysqli, (int) $ticket_status) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
                 continue;
             }
 
@@ -2004,8 +2004,8 @@ if (isset($_POST['bulk_ticket_reply'])) {
             }
 
             // Resolve the ticket, if set
-            if ($ticket_status == 4) {
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+            if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
+                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
                 logAction("Ticket", "Resolved", "$session_name resolved Ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
@@ -2370,7 +2370,7 @@ if (isset($_POST['add_ticket_reply'])) {
     $ticket_reply = mysqli_escape_string($mysqli, $ticket_reply); // SQL Escape Ticket Reply
 
     // IT-DS-85: "Submit & Resolved" follows the same outtake rule as resolve_ticket; nothing is saved when it is blocked.
-    if (ticketStatusClosesTicket($mysqli, (int) $ticket_status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+    if (ticketSelectionClosesTicket($mysqli, (int) $ticket_status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
         flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first (nothing was saved).", "error");
         redirect();
     }
@@ -2389,8 +2389,8 @@ if (isset($_POST['add_ticket_reply'])) {
     ticketSyncClosingStatus($mysqli, $ticket_id, $sla_old_status_id, (int) $ticket_status, (int) $session_user_id);   // "Counts as closed" statuses
 
     // Resolve the ticket, if set
-    if ($ticket_status == 4) {
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+    if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
+        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
         // Belt-and-suspenders alongside the Public-reply-gated stamp further down
         // this handler (idempotent - a no-op if that one already fired): an
         // Internal-only reply (or no reply text at all) submitted together with
@@ -2409,7 +2409,7 @@ if (isset($_POST['add_ticket_reply'])) {
     // Broadcast the FINAL status (a "Resolved" selection immediately becomes
     // "Closed" above - broadcasting before that remap told other live viewers
     // the wrong status name/color).
-    $final_ticket_status_id = ($ticket_status == 4) ? 5 : $ticket_status;
+    $final_ticket_status_id = ticketCloseTargetStatusId($mysqli, (int) $ticket_status);
     $reply_status_info = getTicketStatusInfo($mysqli, $final_ticket_status_id);
     publishTicketEvent($ticket_id, 'status', ['status_id' => $reply_status_info['id'], 'status_name' => $reply_status_info['name'], 'status_color' => $reply_status_info['color'], 'by' => $session_name]);
 
@@ -2492,7 +2492,7 @@ if (isset($_POST['add_ticket_reply'])) {
                 'company_name' => $company_name, 'company_phone' => $company_phone, 'from_email' => $config_ticket_from_email,
                 'ticket_reply' => $ticket_reply,
             ];
-            if ($ticket_status == 4) {
+            if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
                 // Resolved and closed
                 $mt_vars['csat_rating_html'] = ($config_ticket_csat_enable == 1) ? csatEmailRatingLinksHtml($config_base_url, $ticket_id, $url_key) : '';
                 $mt = renderMailTemplate($mysqli, 'ticket_resolved', $mt_vars);
@@ -2880,7 +2880,7 @@ if (isset($_GET['resolve_ticket'])) {
     }
 
     // Resolve and immediately close
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
     logAction("Ticket", "Resolved", "$session_name resolved ticket $ticket_prefix$ticket_number (ID: $ticket_id)", $client_id, $ticket_id);
@@ -3010,7 +3010,7 @@ if (isset($_GET['close_ticket'])) {
         redirect();
     }
 
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
     slaStampResponseIfMissing($mysqli, $ticket_id);
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
