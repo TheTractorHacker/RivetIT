@@ -79,7 +79,7 @@ class SetTicketFieldAction extends AbstractAction
         $ref = $this->ticketRef($t);
         $sets = [];
         $changes = [];
-        $statusChanged = $assignedChanged = false;
+        $statusChanged = $assignedChanged = $statusBlocked = false;
         $newStatus = null;
 
         if (isset($config['status'])) {
@@ -91,9 +91,22 @@ class SetTicketFieldAction extends AbstractAction
             require_once dirname(__DIR__, 3) . '/includes/ticket_outtake_gate.php';
             $id = \ticketCloseTargetStatusId($mysqli, $id);
             if ($id !== (int) $t['ticket_status']) {
-                $newStatus = $id;
-                $changes[] = 'status ' . ($t['ticket_status_name'] ?? '?') . ' -> ' . $config['status'];
-                $statusChanged = true;
+                // RR4-2b / RR5-2: an unsigned outtake form / unfinalized outtake worksheet means the automation never closes the ticket. Decided
+                // HERE, before the change list, the dry-run answer, the note, record() and the events, so nothing reports a change that never
+                // happens (a dry run only READS the gate: ticketSystemCloseBlocked writes the one-time 'Auto-close skipped' note).
+                $closeBlocked = false;
+                if (\ticketSelectionClosesTicket($mysqli, $id)) {
+                    $closeBlocked = $dry
+                        ? \ticketOuttakeBlockReason($mysqli, (int) $t['ticket_id']) !== null
+                        : \ticketSystemCloseBlocked($mysqli, (int) $t['ticket_id']);
+                }
+                if ($closeBlocked) {
+                    $statusBlocked = true;
+                } else {
+                    $newStatus = $id;
+                    $changes[] = 'status ' . ($t['ticket_status_name'] ?? '?') . ' -> ' . $config['status'];
+                    $statusChanged = true;
+                }
             }
         }
         if (isset($config['priority']) && $config['priority'] !== $t['ticket_priority']) {
@@ -124,7 +137,9 @@ class SetTicketFieldAction extends AbstractAction
             $assignedChanged = true;
         }
         if (!$changes) {
-            return "ticket $ref already matches; nothing to change";
+            return $statusBlocked
+                ? "ticket $ref: the status change was not applied (the outtake form is not complete); nothing else to change"
+                : "ticket $ref already matches; nothing to change";
         }
         if ($dry) {
             return "WOULD update ticket $ref: " . implode(', ', $changes);
@@ -146,9 +161,6 @@ class SetTicketFieldAction extends AbstractAction
                 $oldBillable = (int) ($b['ticket_billable'] ?? 0);
                 \ticketCategoryApplyOnCategoryChange($mysqli, $tid, (int) $t['ticket_category'], (int) $val, $oldBillable, $oldBillable, (int) ($b['ticket_billable_overridden'] ?? 0));
             }
-        }
-        if ($newStatus !== null && \ticketSelectionClosesTicket($mysqli, (int) $newStatus) && \ticketSystemCloseBlocked($mysqli, $tid)) {
-            $newStatus = null;   // RR4-2b: an unsigned outtake form / unfinalized outtake worksheet: the automation never closes the ticket
         }
         if ($newStatus !== null) {
             mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $newStatus WHERE ticket_id = $tid");
