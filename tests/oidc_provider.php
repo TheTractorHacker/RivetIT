@@ -1,6 +1,18 @@
 <?php
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
-if (getenv('OIDC_TEST_REDIS') === '1' && getenv('RIVETIT_REDIS_PORT') === false) { putenv('RIVETIT_REDIS_PORT=6399'); }   // the throwaway Redis the scratch settings point at (never the live 6380)
+// OIDC_TEST_REDIS=1 (RR4-10): this process starts a throwaway Redis on OIDC_TEST_REDIS_PORT (default 6399; never the live 6380) and the
+// router server MUST be started with the same RIVETIT_REDIS_PORT (see the header): the router now applies the isolation helper, so without
+// it the server uses the unreachable port 1 and the limiter check below fails open.
+if (getenv('OIDC_TEST_REDIS') === '1') {
+    $oidcRedisPort = (string) (getenv('OIDC_TEST_REDIS_PORT') ?: '6399');
+    if (rivetitTestIsLiveRedis('127.0.0.1', $oidcRedisPort)) { fwrite(STDERR, "Refusing: OIDC_TEST_REDIS_PORT=$oidcRedisPort is the live Redis\n"); exit(2); }
+    if (($c = @fsockopen('127.0.0.1', (int) $oidcRedisPort, $en, $es, 0.3)) !== false) { fclose($c); }   // already running: reuse it
+    else {
+        $oidcRedis = @proc_open(['redis-server', '--port', $oidcRedisPort, '--save', '', '--appendonly', 'no', '--bind', '127.0.0.1'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $oidcPipes);
+        if (is_resource($oidcRedis)) { register_shutdown_function(static function () use ($oidcRedis): void { proc_terminate($oidcRedis); }); usleep(500000); }
+    }
+    putenv("RIVETIT_REDIS_HOST=127.0.0.1"); putenv("RIVETIT_REDIS_PORT=$oidcRedisPort");
+}
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * SSO provider (issue #55) end-to-end tests. Needs the scratch environment (see the PR): a schema-only/demo scratch database whose name
@@ -8,6 +20,13 @@ require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach t
  *
  *   php -d session.save_path=$SESS -S 127.0.0.1:8765 -t <worktree> tests/support/oidc_router.php
  *   RIVETIT_TEST_DB=1 OIDC_TEST_SESSIONS=$SESS php tests/oidc_provider.php
+ *
+ * The optional Redis rate-limiter check (OIDC_TEST_REDIS=1) needs the SERVER to talk to the same throwaway Redis. The router applies
+ * tests/support/redis_isolation.php, which points the server at an unreachable port unless it is told otherwise, so start BOTH with the port
+ * (the test starts a throwaway redis-server on it, 6399 by default, never the live 6380):
+ *
+ *   RIVETIT_REDIS_PORT=6399 php -d session.save_path=$SESS -S 127.0.0.1:8765 -t <worktree> tests/support/oidc_router.php
+ *   OIDC_TEST_REDIS=1 RIVETIT_TEST_DB=1 OIDC_TEST_SESSIONS=$SESS php tests/oidc_provider.php   # OIDC_TEST_REDIS_PORT=<n> to change it
  *
  * It MUTATES the scratch database (fixtures, contact status changes). The relying party side uses firebase/php-jwt on its own, as a
  * stand-in for Datum: it knows nothing but the discovery document, the JWKS and the client credentials.
