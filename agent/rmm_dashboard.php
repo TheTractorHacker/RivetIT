@@ -895,7 +895,7 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'line',
             data: {
-                labels: <?php echo json_encode($alert_trend_labels); ?>,
+                labels: <?php echo json_encode($alert_trend_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
                     label: 'Alerts',
                     borderColor: '#ffc107',
@@ -903,7 +903,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     pointBackgroundColor: '#ffc107',
                     fill: true,
                     tension: 0.3,
-                    data: <?php echo json_encode($alert_trend_data); ?>
+                    data: <?php echo json_encode($alert_trend_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>
                 }]
             },
             options: {
@@ -925,10 +925,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'doughnut',
             data: {
-                labels: <?php echo json_encode($sev_labels); ?>,
+                labels: <?php echo json_encode($sev_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
-                    data: <?php echo json_encode($sev_counts); ?>,
-                    backgroundColor: <?php echo json_encode($sev_colors); ?>,
+                    data: <?php echo json_encode($sev_counts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
+                    backgroundColor: <?php echo json_encode($sev_colors, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                     borderColor: getComputedStyle(ctx.closest('.card') || document.body).backgroundColor,
                     borderWidth: 2
                 }]
@@ -944,10 +944,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($noisy_asset_labels); ?>,
+                labels: <?php echo json_encode($noisy_asset_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
                     label: 'Alerts',
-                    data: <?php echo json_encode($noisy_asset_counts); ?>,
+                    data: <?php echo json_encode($noisy_asset_counts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                     backgroundColor: '#17a2b8'
                 }]
             },
@@ -971,10 +971,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($noisy_client_labels); ?>,
+                labels: <?php echo json_encode($noisy_client_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
                     label: 'Alerts',
-                    data: <?php echo json_encode($noisy_client_counts); ?>,
+                    data: <?php echo json_encode($noisy_client_counts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                     backgroundColor: '#6f42c1'
                 }]
             },
