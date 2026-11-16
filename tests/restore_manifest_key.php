@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true)) { http_response_code(404); exit; }   // never run through a web server's PHP (IT-DS-72)
 /*
  * IT-WEB-4 regression: restore must not let a backup manifest inject PHP into config.php.
  * Covers the in-app path (applyManifestSettingsEncKey) and the shell path (deploy/lib/common.sh).
