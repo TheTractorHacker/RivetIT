@@ -1018,3 +1018,35 @@ ensure_rivetit_redis() {
     warn "rivetit-redis started but did not answer on 127.0.0.1:${port}. See: journalctl -u rivetit-redis"
     return 0
 }
+
+# rivetit_ae_decrypt ARCHIVE PASSFILE OUTDIR ALLOW_UNAUTH (IT-DS-8): turn a backup-*.tar.gz.enc into OUTDIR/combined.tar.gz. Archives written by
+# backup.sh since IT-DS-8 are encrypt-then-MAC (lib/backup_ae.php): the HMAC over the whole ciphertext is verified, in constant time, BEFORE a
+# single byte is decrypted, so a tampered or truncated archive never reaches gzip/tar. An archive in the old unauthenticated openssl-CBC format
+# is refused unless ALLOW_UNAUTH=1 (--allow-unauthenticated), and then only with a loud warning. Sets RIVETIT_AE_FORMAT=ae2|legacy.
+# Returns non-zero with a message on stderr instead of dying so the caller picks the wording (drill_fail / die).
+rivetit_ae_decrypt() {
+    local enc="$1" pass="$2" outdir="$3" allow="${4:-0}" lib rc extra
+    lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    RIVETIT_AE_FORMAT=""
+    local verr; rc=0
+    verr="$("${PHP_BIN:-php}" "${lib}/backup_ae.php" verify "${pass}" "${enc}" 2>&1)" || rc=$?
+    case "${rc}" in
+        0) "${PHP_BIN:-php}" "${lib}/backup_ae.php" decrypt "${pass}" "${enc}" "${outdir}/combined.tar.gz" || return 1
+           RIVETIT_AE_FORMAT="ae2"; return 0 ;;
+        3) ;;   # legacy format, below
+        *) echo "Refusing ${enc}: it failed authentication (${verr:-modified, truncated, or wrong passphrase}). Nothing was decrypted." >&2; return 1 ;;
+    esac
+    if [[ "${allow}" != "1" ]]; then
+        echo "Refusing ${enc}: it is in the old UNAUTHENTICATED backup format (openssl CBC with no integrity check), so a tampered archive could not be detected. Re-run with --allow-unauthenticated only if you created it yourself and trust where it has been; then take a fresh backup." >&2
+        return 1
+    fi
+    warn "WARNING: --allow-unauthenticated: ${enc} is an OLD-FORMAT archive with NO integrity protection. Anything that could write to it could have altered the database dump or uploads. Proceeding only because you asked."
+    for extra in "-iter 600000" ""; do
+        # shellcheck disable=SC2086
+        if openssl enc -d -aes-256-cbc -pbkdf2 ${extra} -in "${enc}" -out "${outdir}/combined.tar.gz" -pass file:"${pass}" 2>/dev/null && gzip -t "${outdir}/combined.tar.gz" 2>/dev/null; then
+            RIVETIT_AE_FORMAT="legacy"; return 0
+        fi
+        rm -f "${outdir}/combined.tar.gz"
+    done
+    echo "Decryption failed (wrong passphrase or damaged archive)." >&2; return 1
+}

@@ -67,7 +67,7 @@ APP_DIR=""
 BACKUP_FILE=""
 PASSPHRASE_FILE=""
 # SETTINGS_KEY_FILE is declared in lib/common.sh (read_manifest_dir uses it).
-CONFIRM_RESTORE=0
+CONFIRM_RESTORE=0; ALLOW_UNAUTH=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
 UNATTENDED=0
 
@@ -98,6 +98,8 @@ Required:
   --passphrase-file=<path>    600-permission file holding the decryption
                               passphrase. Also used for the pre-restore
                               safety backup unless opted out (see below).
+  --allow-unauthenticated      Accept an archive in the OLD unauthenticated format (written before IT-DS-8). New archives are
+                               integrity-checked before decrypting; this flag skips that for old ones, with a warning.
   --confirm-restore            Required acknowledgment that this overwrites
                               the target database and uploads/ entirely.
 
@@ -143,6 +145,7 @@ parse_args() {
             --key-file=*)             KEY_FILE_RESTORE="${arg#*=}" ;;
             --key-file-dest=*)        KEY_FILE_DEST="${arg#*=}" ;;
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
+            --allow-unauthenticated)   ALLOW_UNAUTH=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --unattended)               UNATTENDED=1 ;;
             --help|-h)
@@ -222,30 +225,15 @@ run_pre_restore_backup() {
 decrypt_and_extract() {
     announce "Decrypting ${BACKUP_FILE}..."
     local combined
-    combined="$(mktemp)"
-    chmod 600 "${combined}"
-    register_tmpfile "${combined}"
 
-    # Archives written by this version use 600000 PBKDF2 iterations; archives from before that used OpenSSL's
-    # default (10000). Try the new count first, then the old one. A wrong count or passphrase fails the openssl
-    # padding check (or, rarely, yields garbage that fails gzip -t), so both are checked before accepting a result.
-    local iter_label
-    DECRYPTED_WITH=""
-    for iter_label in 600000 default; do
-        local -a iter_args=()
-        [[ "${iter_label}" == "default" ]] || iter_args=(-iter "${iter_label}")
-        : > "${combined}"
-        if openssl enc -d -aes-256-cbc -pbkdf2 "${iter_args[@]}" \
-            -in "${BACKUP_FILE}" -out "${combined}" \
-            -pass file:"${PASSPHRASE_FILE}" 2>/dev/null && gzip -t "${combined}" 2>/dev/null; then
-            DECRYPTED_WITH="${iter_label}"
-            break
-        fi
-    done
-    if [[ -z "${DECRYPTED_WITH}" ]]; then
-        die "Decryption failed. Either --passphrase-file doesn't match the passphrase ${BACKUP_FILE} was encrypted with, or the file is corrupt."
+    # IT-DS-8: authenticated archives are verified (HMAC) before anything is decrypted; old ones need --allow-unauthenticated.
+    local aedir; aedir="$(mktemp -d)"; chmod 700 "${aedir}"; register_tmpfile "${aedir}"
+    if ! rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${aedir}" "${ALLOW_UNAUTH}"; then
+        die "Decryption refused. See the message above: the archive failed authentication, is an old unauthenticated one, or --passphrase-file is wrong."
     fi
-    success "Decrypted OK (PBKDF2 iterations: ${DECRYPTED_WITH})."
+    combined="${aedir}/combined.tar.gz"
+    DECRYPTED_WITH="${RIVETIT_AE_FORMAT}"
+    success "Decrypted OK (format: ${DECRYPTED_WITH})."
 
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"

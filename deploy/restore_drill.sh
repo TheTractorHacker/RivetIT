@@ -22,7 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
-APP_DIR=""; PASSPHRASE_FILE=""; BACKUP_FILE=""; DEST=""; PHP_BIN="php"; KEY_FILE=""
+APP_DIR=""; PASSPHRASE_FILE=""; BACKUP_FILE=""; DEST=""; PHP_BIN="php"; KEY_FILE=""; ALLOW_UNAUTH=0
 LOG_FILE="${DRILL_LOG_FILE:-/var/log/itflow-restore-drill.log}"
 
 print_help() {
@@ -41,6 +41,7 @@ Options:
                              same name next to the archive, if present. The drill checks that it matches the archive's manifest
                              fingerprint; without it the drill compares the manifest with this installation's current key.
   --php=<bin>                PHP CLI to use. Default: php.
+  --allow-unauthenticated    Accept an old-format (unauthenticated) archive; new ones are integrity-checked before decrypting.
 The scoped drill_% database account must be set up first: see docs/RECOVERY_RUNBOOK.md.
 HELP
 }
@@ -52,6 +53,7 @@ for arg in "$@"; do
         --backup=*)          BACKUP_FILE="${arg#*=}" ;;
         --dest=*)            DEST="${arg#*=}" ;;
         --php=*)             PHP_BIN="${arg#*=}" ;;
+        --allow-unauthenticated) ALLOW_UNAUTH=1 ;;
         --settings-key-file=*) KEY_FILE="${arg#*=}" ;;
         --help|-h)           print_help; exit 0 ;;
         *)                   print_help; die "Unknown option: ${arg}" ;;
@@ -96,17 +98,11 @@ fi
 # 3. decrypt + unpack into a private directory (shredded by the shared EXIT trap)
 WORK="$(mktemp -d)"; chmod 700 "${WORK}"; register_tmpfile "${WORK}"
 COMBINED="${WORK}/combined.tar.gz"
-# Same cipher as deploy/backup.sh / restore.sh: current archives use -iter 600000, archives from before that use openssl's default,
-# so try the known sets in that order.
-decrypted=0
-for extra in "-iter 600000" ""; do
-    # shellcheck disable=SC2086
-    if openssl enc -d -aes-256-cbc -pbkdf2 ${extra} -in "${BACKUP_FILE}" -out "${COMBINED}" -pass file:"${PASSPHRASE_FILE}" 2>/dev/null \
-        && tar -tzf "${COMBINED}" >/dev/null 2>&1; then
-        decrypted=1; break
-    fi
-done
-[[ "${decrypted}" -eq 1 ]] || drill_fail "${NAME} could not be decrypted and unpacked with the passphrase file (wrong passphrase, or a damaged archive)"
+# IT-DS-8: the archive's HMAC is verified before anything is decrypted (old-format archives only with --allow-unauthenticated).
+if ! aeerr="$(rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${WORK}" "${ALLOW_UNAUTH}" 2>&1)" || ! tar -tzf "${COMBINED}" >/dev/null 2>&1; then
+    drill_fail "${NAME} could not be authenticated, decrypted and unpacked: ${aeerr:-damaged archive}"
+fi
+[[ -z "${aeerr}" ]] || warn "${aeerr}"
 UNPACKED="${WORK}/unpacked"; mkdir -p "${UNPACKED}"
 tar -xzf "${COMBINED}" -C "${UNPACKED}" --no-same-owner --no-same-permissions
 shred -u "${COMBINED}" 2>/dev/null || rm -f "${COMBINED}"

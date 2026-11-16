@@ -361,14 +361,11 @@ EOF
     success "Archive bundled ($(du -h "${combined}" | awk '{print $1}'))."
 
     info "Encrypting archive..."
-    # -iter 600000: PBKDF2 work factor for the passphrase (the OpenSSL default is
-    # 10000). deploy/restore.sh tries this count first and falls back to the old
-    # default, so archives written by earlier versions still restore.
-    if ! openssl enc -aes-256-cbc -pbkdf2 -iter "${BACKUP_PBKDF2_ITER}" -salt \
-        -in "${combined}" -out "${staged_enc}" \
-        -pass file:"${PASSPHRASE_FILE}"; then
+    # Encrypt-then-MAC (IT-DS-8): AES-256-CBC + HMAC-SHA256 over the ciphertext, keys derived separately from the passphrase
+    # (PBKDF2, ${BACKUP_PBKDF2_ITER} iterations, then HKDF). restore.sh / restore_drill.sh verify the tag before decrypting anything.
+    if ! "${PHP_BIN:-php}" "${SCRIPT_DIR}/lib/backup_ae.php" encrypt "${PASSPHRASE_FILE}" "${combined}" "${staged_enc}" "${BACKUP_PBKDF2_ITER}"; then
         rm -f "${staged_enc}"
-        die "openssl encryption failed. No usable backup was produced this run; the unencrypted intermediates will be shredded on exit, nothing sensitive was left on disk."
+        die "Encryption failed. No usable backup was produced this run; the unencrypted intermediates will be shredded on exit, nothing sensitive was left on disk."
     fi
 
     # The unencrypted sql_file/combined are shredded by common.sh's shared
