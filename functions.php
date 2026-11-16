@@ -1,5 +1,6 @@
 <?php
 
+require_once __DIR__ . '/includes/worksheet_guard.php';   // IT-DS-22
 require_once __DIR__ . '/includes/access_guard.php';   // JSON-friendly department access checks (IT-DS-2 and others)
 require_once __DIR__ . '/includes/vault_key_guard.php';   // IT-DS-9: never encrypt with a missing vault key
 require_once __DIR__ . '/includes/branding.php';   // RivetIT product name and links (APP_NAME etc.)
