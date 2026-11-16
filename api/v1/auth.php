@@ -36,7 +36,7 @@ if ($method === 'GET') {
         'timeout'          => 60000,
         'rpId'             => wa_rp_id(),
         'allowCredentials' => [],
-        'userVerification' => 'preferred',
+        'userVerification' => 'required',   // IT-DS-106: same as the web passkey login (passkey_auth_begin.php)
         'challengeToken'   => $challenge_token,
     ]);
 }
@@ -115,7 +115,7 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
             intval($pkRow['passkey_sign_count']),
             $row['challenge_b64u'],
             $androidOrigins,
-            false   // requireUV=false — we ask for 'preferred', not 'required'
+            true    // requireUV (IT-DS-106): user verification is required, as for the web passkey login
         );
 
         $passkey_id = intval($pkRow['passkey_id']);
@@ -190,12 +190,14 @@ $esc_user = mysqli_real_escape_string($mysqli, $username);
 $sql      = mysqli_query($mysqli,
     "SELECT user_id, user_name, user_email, user_type, user_password,
             user_specific_encryption_ciphertext, user_token,
-            user_failed_login_count, user_failed_login_at
+            user_failed_login_count, user_failed_login_at,
+            TIMESTAMPDIFF(SECOND, user_failed_login_at, UTC_TIMESTAMP()) AS fail_age_seconds
      FROM users
      WHERE (user_name = '$esc_user' OR user_email = '$esc_user')
      AND user_type = 1
      AND user_status = 1
      AND user_archived_at IS NULL
+     ORDER BY (user_email = '$esc_user') DESC, user_id ASC
      LIMIT 1"
 );
 $user = mysqli_fetch_assoc($sql);
@@ -203,11 +205,13 @@ $user = mysqli_fetch_assoc($sql);
 // ── Rate limiting (5 failures → 5-minute lockout) ────────────────────────────
 if ($user) {
     $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    $fail_time  = strtotime($user['user_failed_login_at'] ?? '1970-01-01');
-    if ($fail_count >= 5 && (time() - $fail_time) < 300) {
+    // user_failed_login_at is written with UTC_TIMESTAMP(), so the age is computed by MySQL in UTC: strtotime() on the bare value
+    // would read it in PHP's own timezone (a 6 hour lockout west of UTC, none at all east of it).
+    $fail_age = ($user['fail_age_seconds'] ?? null) === null ? PHP_INT_MAX : intval($user['fail_age_seconds']);
+    if ($fail_count >= 5 && $fail_age < 300) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
-    if ($fail_count >= 5 && (time() - $fail_time) >= 300) {
+    if ($fail_count >= 5 && $fail_age >= 300) {
         // Reset after lockout window passes
         $uid_rl = intval($user['user_id']);
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid_rl");
@@ -251,6 +255,12 @@ $uid = intval($user['user_id']);
 require_once __DIR__ . '/../../includes/security_crypto.php';
 require_once __DIR__ . '/../../includes/security_policy.php';
 $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);   // wrapped or legacy plaintext
+// IT-DS-113: 2FA is on when a seed is STORED. A seed that cannot be read (key file unreadable, a rotation that dropped the old key)
+// decrypts to '' and must not turn into "no 2FA": refuse the sign-in instead of accepting the password alone.
+if (empty($totp_secret) && (string) ($user['user_token'] ?? '') !== '') {
+    logAction('Login', 'Failed', "{$user['user_name']} could not sign in on the mobile API: the stored 2FA seed cannot be read");
+    api_response(403, ['error' => 'Two-factor authentication is unavailable for this account. Contact an administrator.', 'code' => 'mfa_unavailable']);
+}
 if (!empty($totp_secret)) {
     if (empty($totp)) {
         api_response(200, ['requires_2fa' => true]);
@@ -272,6 +282,14 @@ if (!empty($totp_secret)) {
         );
         logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
         api_error(401, 'Invalid 2FA code');
+    }
+} else {
+    // IT-DS-24: no second factor is enrolled. When the global MFA policy or the user's own "require MFA" flag applies and the
+    // grace period is over, the web login confines this user to the enrolment page; a bearer token (which carries the vault key) must
+    // not be issued either. The app can show the message and send the user to the web app; a machine-readable code is added.
+    $mfa_state = secMfaEnforcementState($mysqli, $uid);
+    if ($mfa_state['blocked']) {
+        api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can sign in here.', 'code' => 'mfa_required']);
     }
 }
 
