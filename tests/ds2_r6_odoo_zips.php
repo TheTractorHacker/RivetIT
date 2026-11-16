@@ -4,7 +4,7 @@ declare(strict_types=1);
 $root = dirname(__DIR__);
 $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) { $fails++; } };
-preg_match("/'version': '([0-9.]+)'/", (string) file_get_contents("$root/odoo_addons/rivetit_sso/__manifest__.php") ?: (string) file_get_contents("$root/odoo_addons/rivetit_sso/__manifest__.py"), $m);
+preg_match("/'version': '([0-9.]+)'/", (string) file_get_contents("$root/odoo_addons/rivetit_sso/__manifest__.py"), $m);
 $v = $m[1] ?? '';
 $ok($v !== '', "manifest version $v");
 $srcMain = (string) file_get_contents("$root/odoo_addons/rivetit_sso/controllers/main.py");
