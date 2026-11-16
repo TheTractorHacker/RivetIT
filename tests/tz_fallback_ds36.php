@@ -4,7 +4,7 @@ declare(strict_types=1);
  * Scratch DB only: DSC_SOCK (private mariadb socket) DSC_DB (must contain 'scratch') [DSC_USER=root]. */
 $db = getenv('DSC_DB') ?: ''; if (!str_contains($db, 'scratch')) { fwrite(STDERR, "Refusing: scratch database required\n"); exit(1); }
 $mysqli = mysqli_connect(null, getenv('DSC_USER') ?: 'root', getenv('DSC_PASS') ?: '', $db, 0, getenv('DSC_SOCK') ?: null);
-mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS settings (company_id INT PRIMARY KEY, config_timezone VARCHAR(100))");
+mysqli_query($mysqli, "DROP TABLE IF EXISTS settings"); mysqli_query($mysqli, "CREATE TABLE settings (company_id INT PRIMARY KEY, config_timezone VARCHAR(100))");
 mysqli_query($mysqli, "REPLACE INTO settings VALUES (1, 'America/Chicago')");
 $logf = tempnam(sys_get_temp_dir(), 'tzlog'); ini_set('error_log', $logf); ini_set('log_errors', '1');
 $fails = 0; $ok = function (bool $c, string $m) use (&$fails) { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $fails++; } };
