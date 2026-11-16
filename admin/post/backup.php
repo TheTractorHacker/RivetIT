@@ -809,14 +809,27 @@ require_once __DIR__ . '/backup_recovery.php';
 // ── Master key reveal ─────────────────────────────────────────────────────────
 if (isset($_POST['backup_master_key'])) {
     validateCSRFToken($_POST['csrf_token']);
-    $password = $_POST['password'];
-    $sql = mysqli_query($mysqli, "SELECT * FROM users WHERE user_id = $session_user_id");
+    $password = (string) ($_POST['password'] ?? '');
+    $uid = intval($session_user_id);
+    // Password-guessing lock (IT-DS-74): five wrong passwords in 15 minutes stop this form for that account.
+    $recent_fail = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM logs WHERE log_type = 'Master Key' AND log_user_id = $uid AND log_description LIKE '%failed to retrieve%' AND log_created_at > (NOW() - INTERVAL 15 MINUTE)"));
+    if (intval($recent_fail[0] ?? 0) >= 5) {
+        flash_alert('Too many incorrect passwords. Try again in 15 minutes.', 'error');
+        redirect();
+    }
+    $sql = mysqli_query($mysqli, "SELECT * FROM users WHERE user_id = $uid");
     $row = mysqli_fetch_assoc($sql);
     if (password_verify($password, $row['user_password'])) {
         $site_encryption_master_key = decryptUserSpecificKey($row['user_specific_encryption_ciphertext'], $password);
+        if (!is_string($site_encryption_master_key) || $site_encryption_master_key === '') {
+            // Vault v3 wraps cannot be opened by this legacy path: never print an empty key and never log it as retrieved (IT-DS-75).
+            flash_alert('This account uses the newer credential vault key format, which cannot be exported here. Nothing was revealed. Use the key-file tooling (docs/KEY_MANAGEMENT.md) for disaster-recovery escrow.', 'error');
+            redirect();
+        }
         logAction('Master Key', 'Download', "$session_name retrieved the master encryption key");
         appNotify('Master Key', "$session_name retrieved the master encryption key");
-        echo "<div class='alert alert-warning mt-2'><strong>Master Encryption Key:</strong><br><code>$site_encryption_master_key</code></div>";
+        echo "<div class='alert alert-warning mt-2'><strong>Master Encryption Key:</strong><br><code>" . htmlspecialchars($site_encryption_master_key, ENT_QUOTES) . "</code></div>";
+        exit;
     } else {
         logAction('Master Key', 'Download', "$session_name failed to retrieve the master encryption key");
         flash_alert('Incorrect password.', 'error');
