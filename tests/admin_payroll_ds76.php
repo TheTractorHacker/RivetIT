@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-76: payroll period overlap, finalize into a locked period, hours into another period. SCRATCH DB. */
 $root = dirname(__DIR__);
 if (($argv[1] ?? '') === 'child') {

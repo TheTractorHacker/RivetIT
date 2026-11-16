@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Deep scan 2026-11-15, batch B (api/*, oauth/*, oidc/*, uploads/*): regression tests over REAL HTTP against `php -S` instances, on a SCRATCH
  * database that holds the schema (scripts/setup_cli.php). Covers IT-DS-5, 24, 25, 34, 61, 105, 106 (static), 107, 108, 109, 110, 111, 112, 113,

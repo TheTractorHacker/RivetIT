@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * IR4: raw-text elements (xmp, plaintext, noembed, noframes, ...) must not smuggle <img src>/<link href>/<style> past rivetPdfSafeHtml().
  * Real function, real TCPDF, a local listener that counts requests.   php tests/ds3G1_ir4_pdf_rawtext.php

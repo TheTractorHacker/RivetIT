@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Slack chat integration (issue #36) against the REAL src/Chat code, a scratch database and a LOCAL mock of the Slack Web API (tests/mock/chat_platforms.php).
  * Never contacts Slack. Requests are SIGNED by this test the way Slack signs them (v0 HMAC-SHA256), so signature checking, the 5 minute window and replay
@@ -587,7 +588,7 @@ if (!$httpDb) {
     $realEnc = fn (string $v): string => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/support/chat_enc.php') . ' ' . escapeshellarg($v)));
     $q("UPDATE settings SET config_slack_signing_secret = '" . $db->real_escape_string($realEnc($secret)) . "', config_slack_bot_token = '" . $db->real_escape_string($realEnc('xoxb-test-token-1234')) . "' WHERE company_id = 1");
     $hp = random_int(41000, 49000);
-    $hproc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH'), 'RIVETIT_TEST_ALLOW_LOCAL' => '1']);
+    $hproc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH'), 'RIVETIT_TEST_ALLOW_LOCAL' => '1'] + rivetitTestRedisEnv());
     register_shutdown_function(function () use ($hproc) { proc_terminate($hproc); });
     for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $hp)) break; usleep(100000); }
     $post = function (string $path, string $raw, array $headers) use ($hp): array {

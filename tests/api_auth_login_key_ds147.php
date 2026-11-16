@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-147: api/v1/auth.php honours the login key on PASSWORD login and on PASSKEY begin/complete, answers like a failed login without it, and
  * fails closed when the settings are not loaded. Runs the REAL api/v1/auth.php behind php -S with a shim, against a scratch DB.
  * Scratch DB only: DSC_SOCK DSC_DB (contains 'scratch') [DSC_USER=root] */
@@ -45,7 +46,7 @@ mysqli_query($m, "SET SESSION sql_mode=''");
 mysqli_query($m, "INSERT INTO settings SET company_id = 1, config_current_database_version = '2.6.237', config_login_key_required = 1, config_login_key_secret = 'S3cretKey'");
 mysqli_query($m, "INSERT INTO users SET user_name = 'agent1', user_email = 'a1@example.test', user_type = 1, user_status = 1, user_password = '" . password_hash('Correct-Horse-1!', PASSWORD_DEFAULT) . "', user_role_id = 1");
 $port = random_int(20000, 40000);
-$env = ['IT147_CHILD' => '1', 'IT147_NO_SETTINGS' => '1', 'IT147_ROOT' => $root, 'DSC_DB' => $db, 'DSC_SOCK' => $sock, 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'DSC_PASS' => getenv('DSC_PASS') ?: '', 'PATH' => getenv('PATH')];
+$env = ['IT147_CHILD' => '1', 'IT147_NO_SETTINGS' => '1', 'IT147_ROOT' => $root, 'DSC_DB' => $db, 'DSC_SOCK' => $sock, 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'DSC_PASS' => getenv('DSC_PASS') ?: '', 'PATH' => getenv('PATH')] + rivetitTestRedisEnv();
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", __FILE__], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, $root, $env);
 for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) { usleep(100000); }
 $call = function (string $verb, array $body, array $headers = [], string $qs = '') use ($port): array {

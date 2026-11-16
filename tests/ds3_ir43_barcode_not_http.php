@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Review IR43 (replaces barcode_xss_ds1.php and ds2_r13_barcode_clamps.php, which exercised barcode.php over HTTP):
  * plugins/barcode/barcode.php is a library for includes/qr_data_uri.php and includes/portal_guard.php. It is NOT removed (both include it

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Deep-scan batch A regressions that need a database: IT-DS-18 21 85 104 134 and the department-scope helpers.
  *   RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=<scratch db> RIVETIT_TEST_DB_USER=... RIVETIT_TEST_DB_PASS=... php tests/ds_a_pages_db.php

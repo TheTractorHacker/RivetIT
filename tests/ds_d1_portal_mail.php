@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * IT-DS-6, 10, 26, 27, 44, 45, 47, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 129, 130, 168, 175 on the customer portal and the mail parser.

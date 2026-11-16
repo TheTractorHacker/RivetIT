@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * IT-DS-151/152/153/63: setup wizard hardening. Needs a SCRATCH database (name must contain "scratch"):
  *   DSC_DB=... DSC_USER=... DSC_PASS=... php tests/setup_wizard_ds151.php

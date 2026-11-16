@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-172: 'update vendors' with no field ticked must not fire `UPDATE vendors SET  WHERE`. SCRATCH DB. */
 $root = dirname(__DIR__);
 if (($argv[1] ?? '') === 'child') {

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Automation engine against the REAL src/Automation code on a scratch database:
  *   conditions (every operator, AND/OR groups, legacy rows, malformed input), each new action incl. dry-run purity (nothing written,

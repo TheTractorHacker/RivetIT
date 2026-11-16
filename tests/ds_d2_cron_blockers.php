@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * IT-DS-11 / 12 / 13 / 31: the includes/ defects that stop cron.php. Needs a THROWAWAY schema-only database (db.sql imported):
  *   source env with RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=...scratch... RIVETIT_TEST_DB_USER=... RIVETIT_TEST_DB_PASS=... php tests/ds_d2_cron_blockers.php

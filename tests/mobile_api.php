@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Mobile API (api/v1/approvals, service_catalog, workflow_tasks, ticket_attachments, notification routing), over REAL HTTP against
  * a `php -S` instance and real API tokens, on a SCRATCH database that holds the fully migrated schema.

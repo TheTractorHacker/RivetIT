@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Unified machine API authentication (DB 2.6.204): integration clients are the only machine credential; legacy API keys were converted
  * and still authenticate through the deprecated X-Api-Key header. Scratch database only (refuses unless the name contains "scratch").

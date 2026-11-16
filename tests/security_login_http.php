@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Wave 1 security end to end over HTTP (php -S, scratch database, real cookies): the sign-in page, the MFA step with a recovery code,
  * session cookies and the Active sessions row, idle expiry, revocation, remember-me for an admin, the MFA enforcement gate,

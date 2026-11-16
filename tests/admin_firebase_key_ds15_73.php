@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-15: the Firebase service-account key is written 0600 into a config/ that denies web access. IT-DS-73: .htaccess routes OIDC. No DB. */
 define('FROM_POST_HANDLER', 1);
 class StopRedirect extends Exception {}

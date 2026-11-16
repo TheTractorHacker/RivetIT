@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Review batch G2 API items (IR10 me password keeps own token, IR20 task toggle, IR21 time worked, IR22 outtake gate, IR23 signed worksheets, IR24 approvals level), over REAL HTTP against
  * a `php -S` instance and real API tokens, on a SCRATCH database that holds the fully migrated schema.
@@ -51,7 +52,7 @@ $q("INSERT INTO tickets SET ticket_id=500, ticket_prefix='T', ticket_number=500,
 $sock = stream_socket_server('tcp://127.0.0.1:0', $en, $es); $port = (int) explode(':', stream_socket_get_name($sock, false))[1]; fclose($sock);
 $logf = sys_get_temp_dir() . "/mobile_api_server_$port.log";
 $proc = proc_open([PHP_BINARY, '-d', 'upload_max_filesize=1M', '-d', 'post_max_size=3M', '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', "error_log=$logf",
-    '-S', "127.0.0.1:$port", "$root/tests/mobile_api_router.php"], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $logf, 'a'], 2 => ['file', $logf, 'a']], $pipes, $root);
+    '-S', "127.0.0.1:$port", "$root/tests/mobile_api_router.php"], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $logf, 'a'], 2 => ['file', $logf, 'a']], $pipes, $root, array_merge(getenv(), rivetitTestRedisEnv()));   // RR2-3: explicit env, never the live Redis
 register_shutdown_function(function () use ($proc) { if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); } });
 for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $port)) break; usleep(100000); }
 $base = "http://127.0.0.1:$port";

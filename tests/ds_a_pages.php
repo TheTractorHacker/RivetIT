@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Deep-scan batch A regressions (agent pages, guest, kiosk) that need no database:
  * IT-DS-3 4 19 20 21 23 40 42 43 56 85 89 90 102 103 104 135 166 183 and the static shape of the rest.

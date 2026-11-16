@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Issue #32 employee portal additions on a SCRATCH database (and a throwaway php -S server for the API):
  *   announcements (validation, department/all scoping, schedule/expiry/archive), KB popular + recent (visibility, dedupe), richer device facts,

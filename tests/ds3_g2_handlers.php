@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Review batch G2 (IR20, IR22, IR25/IR41, IR35, IR40, IR42): the REAL handler blocks / functions on a scratch DB (secauthz harness).
  *   RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=rivetit_scratch_... RIVETIT_TEST_DB_USER=... RIVETIT_TEST_DB_PASS=... php tests/ds3_g2_handlers.php

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Microsoft Teams bot (issue #36) against the REAL src/Chat code, a scratch database and LOCAL mocks of the Bot Framework (tests/mock/chat_platforms.php).
  * UNVERIFIED LIVE: a locally generated RSA key stands in for the Bot Framework signing key and a mock JWKS endpoint serves it; the token endpoint and the
@@ -289,7 +290,7 @@ if (!(is_file($cfgFile) && str_contains((string) file_get_contents($cfgFile), ge
     $setCfg(['config_teams_app_secret' => $realEnc('client-secret-value-123'), 'config_teams_bot_enabled' => 1, 'config_chat_commands_enabled' => 1]);
     $q("DELETE FROM chat_kv"); $q("DELETE FROM slack_interactive_seen");
     $hp = random_int(41000, 49000);
-    $hproc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$prep", '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH')]);
+    $hproc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$prep", '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH')] + rivetitTestRedisEnv());
     register_shutdown_function(function () use ($hproc, $prep) { proc_terminate($hproc); @unlink($prep); });
     for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $hp)) break; usleep(100000); }
     $post = function (array $a, ?string $auth) use ($hp): int {

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * IT-DS-7 / 11 / 12 / 13 / 31 / 46 / 128 / 168: cron/cron.php keeps running when a row or a section misbehaves.

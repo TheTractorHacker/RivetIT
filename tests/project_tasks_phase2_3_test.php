@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Project tasks, phases 2 and 3 (DB 2.6.208 / 2.6.209): checklists, subtasks, comments, several assignees, attachments, reminders, repeating
  * tasks, the pop-up panels, the Kanban card, the API sub-resources, the reminder cron function.

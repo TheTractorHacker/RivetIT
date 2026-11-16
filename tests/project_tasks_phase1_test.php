@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Project tasks, phase 1 (DB 2.6.207): priority, description, colour, labels, task detail pop-up, delete / duplicate / move, API fields.
  * Scratch database only (refuses unless the name contains "scratch"); starts and stops its own php -S server.

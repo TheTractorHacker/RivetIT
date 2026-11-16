@@ -1,4 +1,5 @@
 <?php
+require_once dirname(__DIR__) . '/support/redis_isolation.php';   // RR2-3: refuse the live Redis; unreachable port when none was given
 // Router for `php -S` in the employee portal tests: the same /api/v1/ mapping the nginx routes file does (deploy/templates/rivetit-locations.conf).
 $path = (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $root = dirname(__DIR__, 2);

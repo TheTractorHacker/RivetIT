@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /* IT-DS-twin-R5: ITFlow\Security\PlainText resolves through composer's PSR-4 map (ITFlow\ => src/) with NO web bootstrap and no private autoloader,
  * as it must for cron / sync entry points. */
 $root = dirname(__DIR__);

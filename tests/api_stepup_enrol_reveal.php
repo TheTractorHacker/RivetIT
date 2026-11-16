@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * IT-INJ-6 regression: the credential-reveal step-up key cannot be (re)enrolled with a bearer token alone, and API credential
  * reveals are audited and rate limited. Real HTTP against a php -S instance, on a SCRATCH database (full schema + setup_cli rows).

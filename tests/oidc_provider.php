@@ -1,4 +1,6 @@
 <?php
+if (getenv('OIDC_TEST_REDIS') === '1' && getenv('RIVETIT_REDIS_PORT') === false) { putenv('RIVETIT_REDIS_PORT=6399'); }   // the throwaway Redis the scratch settings point at (never the live 6380)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * SSO provider (issue #55) end-to-end tests. Needs the scratch environment (see the PR): a schema-only/demo scratch database whose name
  * contains "scratch", config.php pointing at it, and the router server running:
