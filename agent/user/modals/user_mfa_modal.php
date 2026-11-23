@@ -1,4 +1,5 @@
 <?php
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(403); exit; }   // IT-RT-IT-TENANT-11: a template included by a page, never a request target
 require_once '../../plugins/totp/totp.php';
 
 // Only generate the token once and store it in session:

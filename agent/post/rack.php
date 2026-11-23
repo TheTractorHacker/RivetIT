@@ -108,13 +108,17 @@ if (isset($_GET['archive_rack'])) {
 
     $rack_id = intval($_GET['archive_rack']);
 
-    enforceClientAccess();
-
-    // Get Name and Client ID for logging and alert message
+    // IT-RT-IT-TENANT-1: read the rack's department BEFORE the access check (it ran argument-less with $client_id still unset = global)
     $sql = mysqli_query($mysqli,"SELECT rack_name, rack_client_id FROM racks WHERE rack_id = $rack_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Rack not found.', 'error');
+        redirect();
+    }
     $rack_name = sanitizeInput($row['rack_name']);
     $client_id = intval($row['rack_client_id']);
+
+    enforceClientAccess($client_id);
 
     mysqli_query($mysqli,"UPDATE racks SET rack_archived_at = NOW() WHERE rack_id = $rack_id");
 
@@ -199,10 +203,23 @@ if (isset($_POST['add_rack_unit'])) {
     // Get Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT rack_name, rack_client_id FROM racks WHERE rack_id = $rack_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Rack not found.', 'error');
+        redirect();
+    }
     $rack_name = sanitizeInput($row['rack_name']);
     $client_id = intval($row['rack_client_id']);
 
-    enforceClientAccess();
+    enforceClientAccess($client_id);
+
+    // IT-RT-IT-TENANT-2: the linked asset must belong to the rack's department (or be global)
+    if ($asset) {
+        $asset_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_client_id FROM assets WHERE asset_id = $asset"));
+        if (!$asset_row || (intval($asset_row['asset_client_id']) !== $client_id && intval($asset_row['asset_client_id']) !== 0)) {
+            flash_alert('That asset does not belong to this rack\'s department.', 'error');
+            redirect();
+        }
+    }
 
     // **New Validation Check**
     if ($unit_start > $unit_end) {
@@ -239,19 +256,44 @@ if (isset($_POST['edit_rack_unit'])) {
     enforceUserPermission('module_support', 2);
 
     $unit_id = intval($_POST['unit_id']);
-    $rack_id = intval($_POST['rack_id']);
     $name = sanitizeInput($_POST['name']);
     $unit_start = intval($_POST['unit_start']);
     $unit_end = intval($_POST['unit_end']);
     $asset = intval($_POST['asset']);
 
-    // Get Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_client_id FROM racks WHERE rack_id = $rack_id");
+    // IT-RT-IT-TENANT-2: the rack and department come from the unit row itself, never from the POSTed rack_id
+    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_id, rack_client_id FROM rack_units JOIN racks ON unit_rack_id = rack_id WHERE unit_id = $unit_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Rack unit not found.', 'error');
+        redirect();
+    }
     $rack_name = sanitizeInput($row['rack_name']);
+    $rack_id = intval($row['rack_id']);
     $client_id = intval($row['rack_client_id']);
 
-    enforceClientAccess();
+    enforceClientAccess($client_id);
+
+    if ($unit_start > $unit_end) {
+        flash_alert("Unit Start number cannot be higher than Unit End number.", 'error');
+        redirect();
+    }
+
+    // The linked asset must belong to the rack's department (or be global)
+    if ($asset) {
+        $asset_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_client_id FROM assets WHERE asset_id = $asset"));
+        if (!$asset_row || (intval($asset_row['asset_client_id']) !== $client_id && intval($asset_row['asset_client_id']) !== 0)) {
+            flash_alert('That asset does not belong to this rack\'s department.', 'error');
+            redirect();
+        }
+    }
+
+    // Overlap with another device on the same rack (same rule as add_rack_unit)
+    $overlap = mysqli_query($mysqli, "SELECT unit_id FROM rack_units WHERE unit_rack_id = $rack_id AND unit_id != $unit_id AND unit_start_number <= $unit_end AND unit_end_number >= $unit_start");
+    if (mysqli_num_rows($overlap) > 0) {
+        flash_alert("Units $unit_start to $unit_end are already in use by another device.", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli,"UPDATE rack_units SET unit_device = '$name', unit_asset_id = $asset, unit_start_number = $unit_start, unit_end_number = $unit_end WHERE unit_id = $unit_id");
 

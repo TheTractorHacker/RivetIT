@@ -1,0 +1,42 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
+/* IT-RT IT-TENANT-5: the legacy RMM Scripts page and the RMM dashboard scope script runs / devices by department (scratch DB).
+ * Runs the page's real query blocks (extracted from agent/rmm_scripts.php) with the scope variables inc_all.php would set. */
+require __DIR__ . '/dsF_lib.php';
+$db = dsF_db(); $mysqli = $db;
+foreach (['rmm_script_runs', 'rmm_scripts', 'assets', 'asset_rmm_links'] as $t) { $db->query("DELETE FROM $t"); }
+$db->query("INSERT INTO rmm_scripts SET id = 1, name = 's1', category = 'Maintenance'");
+$db->query("INSERT INTO assets SET asset_id = 100, asset_name = 'a1', asset_client_id = 1");
+$db->query("INSERT INTO assets SET asset_id = 200, asset_name = 'b1', asset_client_id = 2");
+foreach ([[1, 100, 'own-output'], [2, 200, 'SECRET-foreign-output']] as [$id, $asset, $out]) {
+    $db->query("INSERT INTO rmm_script_runs SET id = $id, script_id = 1, asset_id = $asset, status = 'completed', output = '$out', started_at = NOW()");
+}
+$db->query("INSERT INTO asset_rmm_links SET id = 1, asset_id = 100, hostname = 'h-a', rmm_status = 'online', tactical_agent_id = 'x1'");
+$db->query("INSERT INTO asset_rmm_links SET id = 2, asset_id = 200, hostname = 'h-b', rmm_status = 'online', tactical_agent_id = 'x2'");
+$src = (string) file_get_contents(dirname(__DIR__) . '/agent/rmm_scripts.php');
+$grab = function (string $from, string $to) use ($src): string { $a = strpos($src, $from); $b = strpos($src, $to, $a); if ($a === false || $b === false) { throw new RuntimeException("marker $from"); } return substr($src, $a, $b - $a); };
+$scope_code = str_contains($src, '$rmm_scoped =') ? $grab('$rmm_scoped =', '$scripts_where') : '$rmm_scoped = false; $rmm_run_scope = \'\';';   // the unfixed page has no scope variables
+$picker_code = $grab('$sql_online_assets =', '// Recent runs');
+$runs_code = $grab('$sql_runs =', '?>');
+$scripts_code = $grab('$sql_scripts =', '// Category counts');
+$run = function (string $client_access_string, bool $session_is_admin) use ($db, $scope_code, $picker_code, $runs_code, $scripts_code, $mysqli): array {
+    $filter_cat = ''; $scripts_where = '1=1';
+    eval($scope_code); eval($picker_code); eval($runs_code); eval($scripts_code);
+    $runs = []; while ($r = mysqli_fetch_assoc($sql_runs)) { $runs[] = (int) $r['id']; }
+    $pick = []; while ($r = mysqli_fetch_assoc($sql_online_assets)) { $pick[] = (int) $r['asset_id']; }
+    $sc = mysqli_fetch_assoc($sql_scripts);
+    return [$runs, $pick, (int) $sc['run_count']];
+};
+[$runs, $pick, $cnt] = $run('1', false);
+dsF_ok($runs === [1], 'T5: restricted agent: Recent runs lists only own-department runs');
+dsF_ok($pick === [100], 'T5: restricted agent: Run-on-device picker lists only own-department devices');
+dsF_ok($cnt === 1, 'T5: restricted agent: per-script run counts exclude other departments');
+[$runs, $pick, $cnt] = $run('1', true);
+dsF_ok(count($runs) === 2 && count($pick) === 2 && $cnt === 2, 'T5: admin still sees everything');
+[$runs, $pick, $cnt] = $run('', false);
+dsF_ok(count($runs) === 2 && $cnt === 2, 'T5: unrestricted agent (no department rows) still sees everything');
+$dash = (string) file_get_contents(dirname(__DIR__) . '/agent/rmm_dashboard.php');
+dsF_ok(str_contains($dash, 'FROM rmm_script_runs WHERE started_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) $rmm_asset_scope'), 'T5: dashboard Script Runs 24h count is scoped');
+foreach (['rmm_script_runs', 'rmm_scripts', 'assets', 'asset_rmm_links'] as $t) { $db->query("DELETE FROM $t"); }
+dsF_done();

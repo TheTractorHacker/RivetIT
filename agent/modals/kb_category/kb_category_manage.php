@@ -2,7 +2,7 @@
 
 require_once '../../../includes/modal_header.php';
 
-$sql_categories = mysqli_query($mysqli, "SELECT * FROM kb_categories WHERE kb_category_archived_at IS NULL ORDER BY kb_category_name ASC");
+$sql_categories = mysqli_query($mysqli, "SELECT * FROM kb_categories WHERE kb_category_archived_at IS NULL" . clientAccessScopeSql('kb_category_client_id') . " ORDER BY kb_category_name ASC");
 
 ob_start();
 

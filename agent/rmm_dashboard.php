@@ -353,7 +353,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
             <div class="info-box-content">
                 <span class="info-box-text">Script Runs</span>
                 <?php
-                $run_count = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) as c FROM rmm_script_runs WHERE started_at > DATE_SUB(NOW(), INTERVAL 24 HOUR)"))['c']);
+                $run_count = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) as c FROM rmm_script_runs WHERE started_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) $rmm_asset_scope"))['c']);
                 ?>
                 <span class="info-box-number"><?= $run_count ?></span>
                 <span class="info-box-text" style="font-size:10px">last 24h</span>
