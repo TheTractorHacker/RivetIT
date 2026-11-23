@@ -459,7 +459,7 @@ if (isset($_POST['archive_user'])) {
 
     $user_id = intval($_POST['user_id']);
     $ticket_assign = intval($_POST['ticket_assign']);
-    $password = password_hash(randomString(), PASSWORD_DEFAULT);
+    $password = secPasswordHash(randomString());
 
     $user_name = sanitizeInput((string) getFieldById('users', $user_id, 'user_name', 'raw'));   // raw, then escaped once (IT-DS-81)
 

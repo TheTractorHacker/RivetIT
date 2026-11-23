@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . "/../../includes/security_policy.php";
+
 /*
  * RivetIT - POST/GET handler for department (portal) logins of supervisors and managers.
  * Every statement is scoped to user_type = 2 accounts that are linked to a contact; agent (user_type 1)
@@ -71,7 +73,7 @@ if (isset($_POST['add_portal_user'])) {
         }
     }
 
-    $password_hash = password_hash($password, PASSWORD_DEFAULT);
+    $password_hash = secPasswordHash($password);
     mysqli_query($mysqli, "INSERT INTO users SET user_name = '$name', user_email = '$email', user_password = '$password_hash', user_auth_method = 'local', user_type = 2, user_role_id = $agent_role_id");
     $user_id = mysqli_insert_id($mysqli);
     portalSetForceMfa($mysqli, $user_id, isset($_POST['force_mfa']) ? 1 : 0);

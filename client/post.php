@@ -1006,7 +1006,7 @@ if (isset($_POST['add_contact'])) {
     $contact_user_id = 0;
     if ($contact_name && $contact_email && $contact_auth_method) {
 
-        $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
+        $password_hash = secPasswordHash(randomString());
 
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 
@@ -1126,7 +1126,7 @@ if (isset($_POST['edit_contact'])) {
 
     // Else, create New User
     } elseif ($contact_user_id == 0 && $contact_name && $contact_email && $contact_auth_method) {
-        $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
+        $password_hash = secPasswordHash(randomString());
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 
         $contact_user_id = mysqli_insert_id($mysqli);
