@@ -19,6 +19,7 @@ if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
 }
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
+    ini_set('session.use_strict_mode', '1');   // IT-RT-IT-AUTH-9: never adopt a session id the browser made up
     session_set_cookie_params([
         'secure' => true,
         'httponly' => true,

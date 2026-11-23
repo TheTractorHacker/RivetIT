@@ -25,6 +25,7 @@ if($config_client_portal_enable == 0) {
 
 if (!isset($_SESSION)) {
     // HTTP Only cookies
+    ini_set('session.use_strict_mode', '1');   // IT-RT-IT-AUTH-9: never adopt a session id the browser made up
     ini_set("session.cookie_httponly", true);
     if ($config_https_only) {
         // Tell client to only send cookie(s) over HTTPS
