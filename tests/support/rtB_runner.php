@@ -20,6 +20,7 @@ $session_user_id = (int) $req['user_id'];
 $session_is_admin = (bool) $req['is_admin'];
 $session_name = 'tester';
 $session_ip = '127.0.0.1'; $session_user_agent = 'test'; $config_base_url = 'https://example.test';
+$_SERVER['DOCUMENT_ROOT'] = $root . '/tests/support/rtB_docroot'; chdir($root . '/agent');
 $_GET = $req['get'] ?? []; $_POST = $req['post'] ?? []; $_SERVER['HTTP_REFERER'] = '/back.php';
 $GLOBALS['rt'] = ['flashes' => [], 'logs' => [], 'extra' => []];
 function rt_emit(string $outcome): never { define('RT_DONE', 1); echo json_encode(['outcome' => $outcome] + $GLOBALS['rt']) . "\n"; exit(0); }
