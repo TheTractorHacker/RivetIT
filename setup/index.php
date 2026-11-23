@@ -12,11 +12,19 @@ require_once __DIR__ . "/../includes/setup_guard.php";
 // A fresh install has no database yet, so session_init.php runs with $mysqli unset.
 require_once __DIR__ . "/../includes/session_init.php";
 
-if (!isset($config_enable_setup)) {
+$setup_flag_was_unset = !isset($config_enable_setup);
+if ($setup_flag_was_unset) {
     $config_enable_setup = 1;
 }
 
 if ($config_enable_setup == 0) {
+    header("Location: /login.php");
+    exit;
+}
+
+// IT-RT-IT-DELTA-11: an install with no explicit flag (an install left mid-wizard, or one whose config.php never got the final-step line) that already
+// has staff users is a finished one: only the session that just created the first user may continue the wizard (company / localisation / final step).
+if ($setup_flag_was_unset && isset($mysqli) && $mysqli instanceof mysqli && empty($_SESSION['setup_user_created']) && setupInstallHasUsers($mysqli)) {
     header("Location: /login.php");
     exit;
 }
