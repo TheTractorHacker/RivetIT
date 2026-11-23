@@ -139,7 +139,10 @@ $cnt = mysqli_fetch_assoc(mysqli_query($mysqli,
        COALESCE(SUM(rmm_needs_reboot=1),0) as reboot,
        COALESCE(SUM(rmm_patches_pending=1),0) as patches,
        COUNT(*) as total
-     FROM asset_rmm_links WHERE integration_id=" . ($f_intg ?: 'integration_id')
+     FROM asset_rmm_links arl JOIN assets a ON a.asset_id = arl.asset_id
+     WHERE arl.integration_id=" . ($f_intg ?: 'arl.integration_id')
+     // IT-RT-IT-DELTA-14: the same department scoping as the row list above, so a restricted agent's tiles count only what they can see
+     . ($client_access_string && !$session_is_admin ? " AND a.asset_client_id IN ($client_access_string)" : '')
 ));
 
 $sql_integrations = mysqli_query($mysqli, "SELECT id, name FROM rmm_integrations WHERE enabled=1 ORDER BY name");
