@@ -53,6 +53,13 @@ if ($method === 'PUT' && isset(json_decode(file_get_contents('php://input'), tru
 
     // Brute-force guard on the password check: the app's API limiter (needs Redis; fails open without it) plus a count of
     // recent denied attempts from the audit trail, which works without Redis.
+    // IT-RT-IT-AUTH-4: the count, the password check and the denied-row write run under one per-user lock (parallel guesses used to all pass the count).
+    require_once __DIR__ . '/../../includes/api_account_proof.php';
+    if (!apiAccountProofLockAcquire($mysqli, (int) $api_user_id, 'stepupenrol')) {
+        $bio_audit('blocked', 'rate limited');
+        header('Retry-After: 5');
+        api_error(429, 'Too many attempts. Try again later.');
+    }
     $bio_denied = mysqli_fetch_row(mysqli_query($mysqli,
         "SELECT COUNT(*) FROM audit_events WHERE event_type = 'vault.api_stepup_key_enrol' AND action = 'denied' AND actor_user_id = " . intval($api_user_id) . " AND created_at > (NOW() - INTERVAL 10 MINUTE)"));
     if (!api_rate_limit('stepup_enrol:' . intval($api_user_id), 10, 600) || (int) ($bio_denied[0] ?? 0) >= 5) {
@@ -164,7 +171,7 @@ if ($method === 'PUT' || $method === 'POST') {
         require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
         // The current password is the proof for both a password change and a change of the sign-in e-mail (IT-DS-110). Attempts are
         // counted in the audit trail (works without Redis) and one generic answer is given for any failed proof, so this is not an oracle.
-        if (apiAccountProofLocked($mysqli, (int) $api_user_id) || !api_rate_limit('me_proof:' . intval($api_user_id), 10, 600)) {
+        if (!apiAccountProofLockAcquire($mysqli, (int) $api_user_id) || apiAccountProofLocked($mysqli, (int) $api_user_id) || !api_rate_limit('me_proof:' . intval($api_user_id), 10, 600)) {
             header('Retry-After: ' . api_rate_limit_retry_after());
             api_error(429, 'Too many attempts. Try again later.');
         }

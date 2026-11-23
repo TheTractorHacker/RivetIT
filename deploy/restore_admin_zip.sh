@@ -551,6 +551,8 @@ EOF
     # leftover from unrelated target-side work) would otherwise silently survive the
     # "restore" — not a true 1:1 result. Triggers are attached to their table and are
     # dropped automatically along with it, so they need no separate handling here.
+    sql_dump_preflight "${defaults_file}" "${EXTRACT_DIR}/db.sql" "${DB_NAME}"   # IT-RT-IT-DELTA-10: before anything is dropped
+
     local drop_sql
     drop_sql="$(mysql --defaults-extra-file="${defaults_file}" -N -B \
         -e "SELECT CONCAT('DROP ', IF(table_type='VIEW','VIEW','TABLE'), ' IF EXISTS \`', table_name, '\`;') FROM information_schema.tables WHERE table_schema = '${DB_NAME}'

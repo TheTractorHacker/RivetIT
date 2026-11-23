@@ -44,22 +44,24 @@ if (!isset($_SESSION['logged']) || !$_SESSION['logged']) {
         }
 
         if ($rm_allowed) {
-            $rm_row = ['remember_token_user_id' => $rm_uid_probe];
-            $_SESSION['user_id']    = intval($rm_row['remember_token_user_id']);
-            $_SESSION['logged']     = true;
-            $_SESSION['csrf_token'] = randomString(32);
-            session_regenerate_id(true);
-            secSessionStart($mysqli, intval($rm_row['remember_token_user_id']));
-
-            // Rotate the remember-me token on every use so a stolen cookie is a
-            // single-use secret rather than a durable bearer credential valid for
-            // the whole expiry window. The original issuance time is preserved
-            // (only the token value changes), so this doesn't extend the absolute
-            // expiry just because the cookie is actively used.
+            // IT-RT-IT-AUTH-1: rotate the token with ONE atomic UPDATE (keyed on the presented hash and the expiry window) BEFORE any session
+            // exists, and continue only when exactly one row changed. Parallel requests carrying the same cookie used to each pass the SELECT
+            // above and each get a session; now exactly one wins the rotation and the others fall through to the sign-in page.
+            // Rotating on every use makes a stolen cookie a single-use secret. The original issuance time is preserved (only the token value
+            // changes), so active use does not extend the absolute expiry.
             $new_raw_token = bin2hex(random_bytes(64));
             $new_hash      = hash('sha256', $new_raw_token);
-            mysqli_query($mysqli, "UPDATE remember_tokens SET remember_token_token = '$new_hash' WHERE remember_token_token = '$escaped_hash'");
-            setcookie('rememberme', $new_raw_token, time() + 86400 * $rm_expire, '/', null, true, true);
+            mysqli_query($mysqli, "UPDATE remember_tokens SET remember_token_token = '$new_hash'
+                WHERE remember_token_token = '$escaped_hash' AND remember_token_user_id = $rm_uid_probe
+                  AND remember_token_created_at > (NOW() - INTERVAL $rm_expire DAY)");
+            if (mysqli_affected_rows($mysqli) === 1) {
+                $_SESSION['user_id']    = $rm_uid_probe;
+                $_SESSION['logged']     = true;
+                $_SESSION['csrf_token'] = randomString(32);
+                session_regenerate_id(true);
+                secSessionStart($mysqli, $rm_uid_probe);
+                setcookie('rememberme', $new_raw_token, time() + 86400 * $rm_expire, '/', null, true, true);
+            }
         } elseif ($rm_uid_probe === 0) {
             setcookie('rememberme', '', time() - 3600, '/', null, true, true);
         }

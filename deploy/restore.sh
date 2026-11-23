@@ -281,6 +281,8 @@ user=${DB_USER}
 password=${DB_PASS}
 EOF
 
+    sql_dump_preflight "${defaults_file}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+
     if ! mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}" < "${SQL_FILE}"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored, and no pre-restore safety backup was taken. Investigate manually before running the app."

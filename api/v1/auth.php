@@ -18,23 +18,31 @@ if ($method === 'GET') {
         api_error(401, 'Invalid credentials');
     }
 
-    mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
-        challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
-        challenge_b64u  VARCHAR(100) NOT NULL,
-        created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-    mysqli_query($mysqli, "DELETE FROM api_passkey_challenges
-                           WHERE created_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
-
+    // IT-RT-IT-AUTH-11: no DDL and no purge on every request. The table ships in db.sql; the CREATE below only runs on an install that
+    // predates it (the INSERT failed), and the 5-minute purge runs on about 1 request in 20.
     $challenge       = random_bytes(32);
     $challenge_b64u  = wa_b64u_encode($challenge);
     $challenge_token = bin2hex(random_bytes(32));
     $esc_token       = mysqli_real_escape_string($mysqli, $challenge_token);
     $esc_challenge   = mysqli_real_escape_string($mysqli, $challenge_b64u);
 
-    mysqli_query($mysqli, "INSERT INTO api_passkey_challenges
-                           (challenge_token, challenge_b64u) VALUES ('$esc_token', '$esc_challenge')");
+    $ins_sql = "INSERT INTO api_passkey_challenges (challenge_token, challenge_b64u) VALUES ('$esc_token', '$esc_challenge')";
+    try {
+        $ins_ok = mysqli_query($mysqli, $ins_sql);
+    } catch (\Throwable $e) {
+        $ins_ok = false;
+    }
+    if (!$ins_ok) {
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
+            challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
+            challenge_b64u  VARCHAR(100) NOT NULL,
+            created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        mysqli_query($mysqli, $ins_sql);
+    }
+    if (random_int(1, 20) === 1) {
+        mysqli_query($mysqli, "DELETE FROM api_passkey_challenges WHERE created_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
+    }
 
     api_response(200, [
         'challenge'        => $challenge_b64u,
@@ -217,19 +225,39 @@ $sql      = mysqli_query($mysqli,
 );
 $user = mysqli_fetch_assoc($sql);
 
-// ── Rate limiting (5 failures → 5-minute lockout) ────────────────────────────
+// ── Rate limiting ────────────────────────────────────────────────────────────
+// IT-RT-IT-AUTH-3: the lockout used to be one counter per account, so anyone could lock a named user out by sending 5 wrong passwords. Now
+//  - 5 failures from the SAME address for the SAME account (counted from the 'Login / Failed' log rows) lock that address out for 5 minutes;
+//  - the account-wide counter (users.user_failed_login_count) is a higher ceiling (25 failures in 5 minutes, i.e. guessing spread over many
+//    addresses) and an address that has signed in to this account before is exempt from it.
+$auth_ip = (string) getIP();
 if ($user) {
+    $uid_pair = intval($user['user_id']);
+    $pair_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_type = 'Login' AND log_action = 'Failed' AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
+    $pair_fails = 0;
+    if ($pair_stmt) {
+        $pair_stmt->bind_param('is', $uid_pair, $auth_ip);
+        $pair_stmt->execute();
+        $pair_stmt->bind_result($pair_fails);
+        $pair_stmt->fetch();
+        $pair_stmt->close();
+    }
+    if ((int) $pair_fails >= 5) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    }
     $fail_count = intval($user['user_failed_login_count'] ?? 0);
     // user_failed_login_at is written with UTC_TIMESTAMP(), so the age is computed by MySQL in UTC: strtotime() on the bare value
     // would read it in PHP's own timezone (a 6 hour lockout west of UTC, none at all east of it).
     $fail_age = ($user['fail_age_seconds'] ?? null) === null ? PHP_INT_MAX : intval($user['fail_age_seconds']);
-    if ($fail_count >= 5 && $fail_age < 300) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    if ($fail_count >= 25 && $fail_age < 300) {
+        require_once __DIR__ . '/../../includes/redis_guards.php';
+        if (!rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
+            api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+        }
     }
-    if ($fail_count >= 5 && $fail_age >= 300) {
+    if ($fail_count >= 25 && $fail_age >= 300) {
         // Reset after lockout window passes
-        $uid_rl = intval($user['user_id']);
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid_rl");
+        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid_pair");
         $user['user_failed_login_count'] = 0;
     }
 }
@@ -259,6 +287,8 @@ if (!$user || !$password_ok) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid_fail"
         );
+        $session_user_id = $uid_fail; $session_ip = $auth_ip;
+        logAction('Login', 'Failed', "{$user['user_name']} failed password on mobile API login");
     }
     api_error(401, 'Invalid credentials');
 }
@@ -295,6 +325,7 @@ if (!empty($totp_secret)) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid"
         );
+        $session_user_id = $uid; $session_ip = $auth_ip;
         logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
         api_error(401, 'Invalid 2FA code');
     }
@@ -314,6 +345,10 @@ secUserTotpRewrap($mysqli, $uid, $user['user_token'] ?? null);
 
 // ── Reset failure counter on success (password and, when enabled, 2FA both passed) ─────
 mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid");
+
+// A successful sign-in marks this address as one the account has used (exempt from the account-wide ceiling above).
+$session_user_id = $uid; $session_ip = $auth_ip;
+logAction('Login', 'Success', "{$user['user_name']} logged in via password (mobile API)");
 
 // ── Issue token ───────────────────────────────────────────────────────────────
 $raw_token  = bin2hex(random_bytes(32));

@@ -99,6 +99,15 @@ $config_login_remember_me_expire = max(30, intval($row['config_login_remember_me
 $config_login_key_required = $row['config_login_key_required'];
 $config_login_key_secret   = decryptSetting((string) ($row['config_login_key_secret'] ?? ''));
 
+// IT-RT-IT-AUTH-8: a valid post-sign-out pass cookie (post/logout.php) counts as the key having been presented, without it being in the URL.
+if ($config_login_key_required && !isset($_GET['key']) && !empty($_COOKIE['rivet_lk'])) {
+    require_once __DIR__ . '/includes/security_policy.php';
+    if (secLoginKeyPassValid((string) $config_login_key_secret, (string) $_COOKIE['rivet_lk'])) {
+        $_GET['key'] = (string) $config_login_key_secret;
+        secLoginKeyPassSet((string) $config_login_key_secret);   // sliding: stays good while the page is in use
+    }
+}
+
 $azure_client_id = $row['config_azure_client_id'] ?? null;
 $oidc_enabled = intval($row['config_oidc_enabled'] ?? 0) === 1
     && !empty($row['config_oidc_issuer']) && !empty($row['config_oidc_client_id'])
@@ -252,7 +261,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
 
         $pm_code = trim((string) ($_POST['current_code'] ?? ''));
 
-        if (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
+        // IT-RT-IT-AUTH-10: a fresh password POST makes fresh pending state, so the 5 attempts per pending session alone allowed about 50 guesses per
+        // 5 minutes. Same per-account and per-address throttle as the agent MFA step, under a key of its own ('pmfa:') so the two lockouts stay separate.
+        $pm_wait = 0;
+        if ($pm_row && $pm_code !== '') {
+            require_once __DIR__ . '/includes/redis_guards.php';
+            $pm_wait = rivetLoginThrottle('pmfa:' . (string) $pm_row['user_email'], (string) getIP());
+        }
+
+        if ($pm_wait > 0) {
+            header("HTTP/1.1 429 Too Many Requests");
+            header("Retry-After: $pm_wait");
+            logAction("Login", "Throttled", "Too many department MFA attempts for " . sanitizeInput($pm_row['user_email']));
+            $response = "
+              <div class='alert alert-danger'>
+                Too many attempts. Please wait a few minutes and try again.
+              </div>";
+            $show_portal_mfa_form = true;
+        } elseif (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
             unset($_SESSION['pending_portal_mfa']);
             header("HTTP/1.1 401 Unauthorized");
             $response = "

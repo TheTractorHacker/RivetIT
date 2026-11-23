@@ -699,7 +699,7 @@ if (isset($_POST['edit_profile'])) {
     }
 
     $password_hash = mysqli_real_escape_string($mysqli, secPasswordHash($new_password));
-    mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $session_user_id");
+    mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $session_user_id");
     // Every other portal session of this login (and its remember-me tokens) ends; this browser stays signed in (IT-DS-118).
     require_once __DIR__ . '/../includes/security_sessions.php';
     secSessionsOnPasswordChange($mysqli, $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null);
@@ -1006,7 +1006,7 @@ if (isset($_POST['add_contact'])) {
     $contact_user_id = 0;
     if ($contact_name && $contact_email && $contact_auth_method) {
 
-        $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
+        $password_hash = secPasswordHash(randomString());
 
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 
@@ -1126,7 +1126,7 @@ if (isset($_POST['edit_contact'])) {
 
     // Else, create New User
     } elseif ($contact_user_id == 0 && $contact_name && $contact_email && $contact_auth_method) {
-        $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
+        $password_hash = secPasswordHash(randomString());
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 
         $contact_user_id = mysqli_insert_id($mysqli);

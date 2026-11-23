@@ -25,6 +25,7 @@ if($config_client_portal_enable == 0) {
 
 if (!isset($_SESSION)) {
     // HTTP Only cookies
+    ini_set('session.use_strict_mode', '1');   // IT-RT-IT-AUTH-9: never adopt a session id the browser made up
     ini_set("session.cookie_httponly", true);
     if ($config_https_only) {
         // Tell client to only send cookie(s) over HTTPS
@@ -77,7 +78,12 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $row = mysqli_fetch_assoc($sql);
         }
 
+        // IT-RT-IT-AUTH-7: the token write, the log row, the template render and the mail-queue insert only happen for a real account, so they would
+        // make a known address slower to answer than an unknown one. They run after the answer is sent (a shutdown function that ends the
+        // request first with fastcgi_finish_request() where PHP-FPM provides it), so both cases answer after the same single SELECT.
+        $reset_job = null;
         if ($row && portalResetEmailMatches((string) $row['user_email'], $email_raw)) {
+          $reset_job = static function () use ($mysqli, $row, $email, $email_raw, $ip, $user_agent, $config_base_url, $company_name, $company_phone, $config_ticket_from_email, $config_mail_from_email, $config_mail_from_name): void {
             $id = intval($row['contact_id']);
             $user_id = intval($row['user_id']);
             $name = sanitizeInput($row['contact_name']);
@@ -87,7 +93,8 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $token_hash = hash('sha256', $token);
             // http_build_query: a '+' (plus-addressing), '&' or '#' in the address must survive the round trip (IT-DS-122). $email is SQL-escaped, so use the stored value.
             $url = "https://$config_base_url/client/login_reset.php?" . http_build_query(['email' => $row['user_email'], 'token' => $token, 'client' => $client]);
-            mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash' WHERE user_id = $user_id LIMIT 1");
+            // IT-RT-IT-AUTH-2: the link is good for one hour (the nightly cron still clears every token as a backstop).
+            mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash', user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = $user_id LIMIT 1");
             mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client");
 
             // Send reset email
@@ -120,9 +127,23 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                 mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Mail', log_action = 'Error', log_description = 'Failed to send email to $email regarding $subject. $mail'");
             }
             //End Mail IF
+          };
         }
 
         $_SESSION['login_message'] = "If your account exists, a reset link is on its way. Please allow a few minutes for it to reach you.";
+        if ($reset_job !== null) {
+            register_shutdown_function(static function () use ($reset_job): void {
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_write_close();
+                }
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                }
+                try {
+                    $reset_job();
+                } catch (\Throwable $e) { /* nothing to show the visitor; the mail queue / log rows are the record */ }
+            });
+        }
 
     /*
      * Link is being used - Perform password reset
@@ -140,7 +161,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
         $client = intval($_POST['client'] ?? 0);
 
         // Query user
-        $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash' AND contact_client_id = $client AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
+        $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash' AND user_password_reset_token_expire > NOW() AND contact_client_id = $client AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
         $user_row = mysqli_fetch_assoc($sql);
         $contact_id = intval($user_row['contact_id'] ?? 0);
         $user_id = intval($user_row['user_id'] ?? 0);
@@ -159,9 +180,15 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                 goto reset_page;
             }
 
-            // Set password, invalidate token, logging
+            // Set password, invalidate token, logging. IT-RT-IT-AUTH-2: the UPDATE is keyed on the token itself and spends it in the same statement, so of
+            // several parallel POSTs with one link exactly one changes the password (the others see 0 affected rows and are refused).
             $password = secPasswordHash($reset_password);
-            mysqli_query($mysqli, "UPDATE users SET user_password = '$password', user_password_reset_token = NULL WHERE user_id = $user_id LIMIT 1");
+            $spent_hash = mysqli_real_escape_string($mysqli, hash('sha256', $token));
+            mysqli_query($mysqli, "UPDATE users SET user_password = '$password', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $user_id AND user_password_reset_token = '$spent_hash' AND user_password_reset_token_expire > NOW() LIMIT 1");
+            if (mysqli_affected_rows($mysqli) !== 1) {
+                $_SESSION['login_message'] = WORDING_ERROR;
+                goto reset_page;
+            }
             // A reset ends every existing session of this login and its remember-me tokens (IT-DS-118).
             require_once '../includes/security_sessions.php';
             secSessionsOnPasswordChange($mysqli, $user_id, null);
@@ -324,7 +351,7 @@ reset_page:
                     $client = intval($_GET['client']);
 
                     $token_hash_get = mysqli_real_escape_string($mysqli, hash('sha256', $token));
-                    $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash_get' AND contact_client_id = $client LIMIT 1");
+                    $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash_get' AND user_password_reset_token_expire > NOW() AND contact_client_id = $client LIMIT 1");
                     $user_row = mysqli_fetch_assoc($sql);
 
                     // Sanity check

@@ -40,7 +40,10 @@ if (isset($_GET['logout'])) {
     session_destroy();
 
     if ($config_login_key_required == 1) {
-        header('Location: ../../login.php?key=' . $config_login_key_secret);
+        // IT-RT-IT-AUTH-8: the key stays out of the URL; a short-lived HttpOnly cookie tells login.php the key was presented.
+        require_once __DIR__ . '/../includes/security_policy.php';
+        secLoginKeyPassSet((string) $config_login_key_secret);
+        header('Location: ../../login.php');
     } else {
         header('Location: ../../login.php');
     }
