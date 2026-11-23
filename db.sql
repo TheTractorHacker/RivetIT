@@ -5013,7 +5013,7 @@ CREATE TABLE `settings` (
   `config_whitelabel_key` text DEFAULT NULL,
   `config_ticket_default_view` tinyint(1) NOT NULL DEFAULT 0,
   `config_ticket_ordering` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 1,
+  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 0,
   `config_comet_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `config_comet_server_url` varchar(500) NOT NULL DEFAULT 'http://10.1.0.35:8060',
   `config_comet_admin_user` varchar(200) NOT NULL DEFAULT '',
