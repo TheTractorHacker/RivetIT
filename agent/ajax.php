@@ -1213,7 +1213,15 @@ if (isset($_POST['update_kanban_status_position'])) {
     validateCSRFToken($_POST['csrf_token']);
     enforceUserPermission('module_support', 2);
 
-    $positions = $_POST['positions'];
+    // IT-RT-IT-TENANT-8: the status order is install-wide, so only the board setting an administrator turned on ("Allow moving
+    // columns", the same flag the board's drag handle honours) lets an agent change it
+    if (empty($session_is_admin) && intval($config_ticket_moving_columns ?? 0) !== 1) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'error' => 'Moving kanban columns is turned off.']);
+        exit;
+    }
+
+    $positions = is_array($_POST['positions'] ?? null) ? $_POST['positions'] : [];
 
     foreach ($positions as $position) {
         $status_id = intval($position['status_id']);
@@ -1475,6 +1483,13 @@ if (isset($_POST['update_task_templates_order'])) {
 
     enforceUserPermission('module_support', 2);
 
+    // IT-RT-IT-TENANT-8: template order is shared by everyone; the only pages that reorder it are administrator pages
+    if (empty($session_is_admin)) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'error' => 'Only an administrator can reorder templates.']);
+        exit;
+    }
+
     $positions = $_POST['positions'];
     $ticket_template_id = intval($_POST['ticket_template_id']);
 
@@ -1495,6 +1510,13 @@ if (isset($_POST['update_project_template_ticket_order'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     enforceUserPermission('module_support', 2);
+
+    // IT-RT-IT-TENANT-8: template order is shared by everyone; the only pages that reorder it are administrator pages
+    if (empty($session_is_admin)) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'error' => 'Only an administrator can reorder templates.']);
+        exit;
+    }
 
     $positions = $_POST['positions'];
     $project_template_id = intval($_POST['project_template_id']);

@@ -31,3 +31,34 @@ function rtB_load_functions(string $file, array $names): void
         eval($code);
     }
 }
+/** Source of the `if (isset($_POST['x'])) { ... }` / `if (isset($_GET['x'])) { ... }` block of a handler file, by token-aware brace matching. */
+function rtB_handler_block(string $file, string $needle): string
+{
+    $src = (string) file_get_contents($file);
+    $a = strpos($src, $needle);
+    if ($a === false) { throw new RuntimeException("handler $needle not found"); }
+    $open = strpos($src, '{', $a);
+    $tok = token_get_all('<?php ' . substr($src, $open)); $d = 0; $out = '';
+    foreach ($tok as $t) {
+        $txt = is_array($t) ? $t[1] : $t;
+        if ($txt === '<?php ') { continue; }
+        $out .= $txt;
+        if ($txt === '{' || (is_array($t) && in_array($t[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) { $d++; } elseif ($txt === '}') { $d--; if ($d === 0) { break; } }
+    }
+    return substr($src, $a, $open - $a) . $out;
+}
+/** Run PHP statements in a child process against the scratch DB ($mysqli, stubbed CSRF/permission); returns [exit-code, stdout, http status]. */
+function rtB_run_code(string $code, array $post = [], array $get = [], array $vars = []): array
+{
+    $tmp = tempnam(sys_get_temp_dir(), 'rtb') . '.php';
+    $pre = '<?php require_once ' . var_export(__DIR__ . '/support/test_bootstrap.php', true) . ';'
+        . 'mysqli_report(MYSQLI_REPORT_OFF); $mysqli = new mysqli("localhost", getenv("RIVETIT_TEST_DB_USER"), getenv("RIVETIT_TEST_DB_PASS"), getenv("RIVETIT_TEST_DB_NAME"));'
+        . 'if (!preg_match("/scratch/i", (string) getenv("RIVETIT_TEST_DB_NAME"))) { exit(2); }'
+        . 'function validateCSRFToken($t) {} function enforceUserPermission($m, $l = 1) {} function sanitizeInput($i) { global $mysqli; return mysqli_real_escape_string($mysqli, trim(strip_tags((string) $i))); }'
+        . '$_POST = ' . var_export($post, true) . '; $_GET = ' . var_export($get, true) . ';';
+    foreach ($vars as $k => $v) { $pre .= '$' . $k . ' = ' . var_export($v, true) . ';'; }
+    file_put_contents($tmp, $pre . $code . "\necho 'RT-FELL-THROUGH';");
+    $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . (getenv('RIVETIT_TEST_DB_SOCKET') ?: ini_get('mysqli.default_socket')), $tmp], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); $rc = proc_close($p); @unlink($tmp);
+    return [$rc, $out];
+}
