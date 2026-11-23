@@ -18,23 +18,31 @@ if ($method === 'GET') {
         api_error(401, 'Invalid credentials');
     }
 
-    mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
-        challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
-        challenge_b64u  VARCHAR(100) NOT NULL,
-        created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-    mysqli_query($mysqli, "DELETE FROM api_passkey_challenges
-                           WHERE created_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
-
+    // IT-RT-IT-AUTH-11: no DDL and no purge on every request. The table ships in db.sql; the CREATE below only runs on an install that
+    // predates it (the INSERT failed), and the 5-minute purge runs on about 1 request in 20.
     $challenge       = random_bytes(32);
     $challenge_b64u  = wa_b64u_encode($challenge);
     $challenge_token = bin2hex(random_bytes(32));
     $esc_token       = mysqli_real_escape_string($mysqli, $challenge_token);
     $esc_challenge   = mysqli_real_escape_string($mysqli, $challenge_b64u);
 
-    mysqli_query($mysqli, "INSERT INTO api_passkey_challenges
-                           (challenge_token, challenge_b64u) VALUES ('$esc_token', '$esc_challenge')");
+    $ins_sql = "INSERT INTO api_passkey_challenges (challenge_token, challenge_b64u) VALUES ('$esc_token', '$esc_challenge')";
+    try {
+        $ins_ok = mysqli_query($mysqli, $ins_sql);
+    } catch (\Throwable $e) {
+        $ins_ok = false;
+    }
+    if (!$ins_ok) {
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
+            challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
+            challenge_b64u  VARCHAR(100) NOT NULL,
+            created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        mysqli_query($mysqli, $ins_sql);
+    }
+    if (random_int(1, 20) === 1) {
+        mysqli_query($mysqli, "DELETE FROM api_passkey_challenges WHERE created_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
+    }
 
     api_response(200, [
         'challenge'        => $challenge_b64u,
