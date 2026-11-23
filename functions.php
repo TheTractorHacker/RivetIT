@@ -2859,20 +2859,10 @@ function checkFileUpload($file, $allowed_extensions)
         return "File size exceeds the limit.";
     }
 
-    // Read the file content
-    /* md5_file() streams the file in fixed-size chunks. This used to be
-       file_get_contents() + hash('md5', ...), which pulled the ENTIRE upload into
-       memory purely to name it - so with memory_limit 128M and the 500 MB ceiling
-       enforced just above, any large upload died with an allocation fatal before
-       the caller ever saw the file. Same digest, constant memory. All 31
-       checkFileUpload() call sites benefit, not just the KB importer that exposed
-       it. */
-
-    // Hash the file content using SHA-256
-    $hashedContent = md5_file($tmp);
-
-    // Generate a secure filename using the hashed content
-    $secureFilename = $hashedContent . randomString(2) . '.' . $extension;
+    // IT-DATA-1: the name is 128 random bits, NOT derived from the content. It used to be md5(content) + 12 random bits, so anyone holding the
+    // file's exact bytes could compute the name and probe at most 4096 URLs on the statically served upload directories. Nothing reads the
+    // old md5 prefix (no dedup, no content lookup); files already on disk keep their names, which isUploadReferenceName() still accepts.
+    $secureFilename = bin2hex(random_bytes(16)) . '.' . $extension;
 
     return $secureFilename;
 }

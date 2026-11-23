@@ -24,4 +24,17 @@ final class ScriptLibraryPolicy
     {
         return hash('sha256', $body);
     }
+
+    /**
+     * IT-RMM-4 (interim, until RivetCore 0215a7e ships in a release): library scripts are fleet-wide, so a technician restricted to some clients
+     * (EndpointTenancy::visibleClientIds() returned a list, not null) may not create them. Core already refuses edit/retire (fleetWide());
+     * this closes POST scripts (createScript).
+     *
+     * @param list<string|int> $segments path after endpoint_devices
+     * @param list<int>|null   $visibleClientIds null = unrestricted
+     */
+    public static function blocksRestrictedWrite(string $method, array $segments, ?array $visibleClientIds): bool
+    {
+        return $visibleClientIds !== null && strtoupper($method) === 'POST' && count($segments) === 1 && (string) $segments[0] === 'scripts';
+    }
 }
