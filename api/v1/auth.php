@@ -177,7 +177,9 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
         mysqli_query($mysqli, "UPDATE api_tokens SET token_enc_dek = '$esc_tok_dek' WHERE token_hash = '$esc_hash'");
     }
     
-        logAction('Login', 'Success', "{$userRow['user_name']} logged in via passkey (mobile API)");
+        // IT-RT2: the row carries the user and the address (it used to carry neither), so this sign-in shows in the user's activity and makes the address recognised.
+        $session_user_id = $uid; $session_ip = (string) getIP();
+        logAction('Login', 'Success', "{$userRow['user_name']} logged in via passkey (mobile API)", 0, $uid);
 
         api_response(200, [
             'token' => $raw_token,
@@ -190,7 +192,8 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
         ]);
     } catch (Throwable $e) {
         $err = preg_replace("/['\\']/", '', $e->getMessage());
-        logAction('Login', 'Failed', "Mobile passkey auth failed for user $userId: $err");
+        $session_user_id = $userId; $session_ip = (string) getIP();
+        logAction('API Login', 'Failed', "Mobile passkey auth failed for user $userId: $err", 0, $userId);
         api_error(401, 'Passkey authentication failed');
     }
 }
@@ -208,6 +211,12 @@ $totp     = trim($body['totp_code'] ?? '');
 $device   = trim($body['device_name'] ?? 'Mobile App');
 
 if (!$username || !$password) api_error(400, 'username and password required');
+
+// IT-RT2: the sign-in failure rows below are written as 'API Login' (not 'Login'), so the web sign-in page's address lockout (login.php counts
+// 'Login' rows) no longer sees mobile failures; and this connection stamps times in the company zone like the web does, so rows from both
+// sides compare on one clock.
+require_once __DIR__ . '/../../includes/redis_guards.php';
+rivetDbUseCompanyTimezone($mysqli);
 
 $esc_user = mysqli_real_escape_string($mysqli, $username);
 $sql      = mysqli_query($mysqli,
@@ -231,12 +240,29 @@ $user = mysqli_fetch_assoc($sql);
 //  - the account-wide counter (users.user_failed_login_count) is a higher ceiling (25 failures in 5 minutes, i.e. guessing spread over many
 //    addresses) and an address that has signed in to this account before is exempt from it.
 $auth_ip = (string) getIP();
+if (!$user) {
+    // IT-RT2: the same per-address limit for a name that does not exist (counted on user id 0), so a 429 after five failures no longer tells a real account name from an invented one.
+    $unk_fails = 0;
+    $unk_floor = rivetLogsFloorId($mysqli);
+    $unk_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action = 'Failed' AND log_user_id = 0 AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
+    if ($unk_stmt) {
+        $unk_stmt->bind_param('is', $unk_floor, $auth_ip);
+        $unk_stmt->execute();
+        $unk_stmt->bind_result($unk_fails);
+        $unk_stmt->fetch();
+        $unk_stmt->close();
+    }
+    if ((int) $unk_fails >= 5) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    }
+}
 if ($user) {
     $uid_pair = intval($user['user_id']);
-    $pair_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_type = 'Login' AND log_action = 'Failed' AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
     $pair_fails = 0;
+    $pair_floor = rivetLogsFloorId($mysqli);   // IT-RT2: a bounded primary-key range, not a scan of every log row
+    $pair_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
     if ($pair_stmt) {
-        $pair_stmt->bind_param('is', $uid_pair, $auth_ip);
+        $pair_stmt->bind_param('iis', $pair_floor, $uid_pair, $auth_ip);
         $pair_stmt->execute();
         $pair_stmt->bind_result($pair_fails);
         $pair_stmt->fetch();
@@ -245,20 +271,10 @@ if ($user) {
     if ((int) $pair_fails >= 5) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
-    $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    // user_failed_login_at is written with UTC_TIMESTAMP(), so the age is computed by MySQL in UTC: strtotime() on the bare value
-    // would read it in PHP's own timezone (a 6 hour lockout west of UTC, none at all east of it).
-    $fail_age = ($user['fail_age_seconds'] ?? null) === null ? PHP_INT_MAX : intval($user['fail_age_seconds']);
-    if ($fail_count >= 25 && $fail_age < 300) {
-        require_once __DIR__ . '/../../includes/redis_guards.php';
-        if (!rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
-            api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-        }
-    }
-    if ($fail_count >= 25 && $fail_age >= 300) {
-        // Reset after lockout window passes
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid_pair");
-        $user['user_failed_login_count'] = 0;
+    // IT-RT2: the account-wide ceiling is counted from the failure rows of the last 5 minutes (a real window: failures spaced under the
+    // per-address limit age out; it used to be a counter that restarted on every failure and so never decayed) and is shared with the web.
+    if (rivetAccountFailures((string) $user['user_email'], 'password') >= 25 && !rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
 }
 
@@ -288,7 +304,10 @@ if (!$user || !$password_ok) {
              WHERE user_id = $uid_fail"
         );
         $session_user_id = $uid_fail; $session_ip = $auth_ip;
-        logAction('Login', 'Failed', "{$user['user_name']} failed password on mobile API login");
+        logAction('API Login', 'Failed', "{$user['user_name']} failed password on mobile API login", 0, $uid_fail);
+    } else {
+        $session_user_id = 0; $session_ip = $auth_ip;
+        logAction('API Login', 'Failed', 'Mobile API sign-in failed for an unknown account');
     }
     api_error(401, 'Invalid credentials');
 }
@@ -303,12 +322,18 @@ $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);   // wrapped 
 // IT-DS-113: 2FA is on when a seed is STORED. A seed that cannot be read (key file unreadable, a rotation that dropped the old key)
 // decrypts to '' and must not turn into "no 2FA": refuse the sign-in instead of accepting the password alone.
 if (empty($totp_secret) && (string) ($user['user_token'] ?? '') !== '') {
-    logAction('Login', 'Failed', "{$user['user_name']} could not sign in on the mobile API: the stored 2FA seed cannot be read");
+    $session_user_id = $uid; $session_ip = $auth_ip;
+    logAction('API Login', 'Failed', "{$user['user_name']} could not sign in on the mobile API: the stored 2FA seed cannot be read", 0, $uid);
     api_response(403, ['error' => 'Two-factor authentication is unavailable for this account. Contact an administrator.', 'code' => 'mfa_unavailable']);
 }
 if (!empty($totp_secret)) {
     if (empty($totp)) {
         api_response(200, ['requires_2fa' => true]);
+    }
+    // IT-RT2: a tight account-wide budget for second-factor guesses (10 failed codes per 5 minutes, web and mobile together), exempt for an address
+    // that has signed in to this account before. The per-address 5 above still applies to every address.
+    if (rivetAccountFailures((string) $user['user_email'], 'mfa') >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA && !rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
     // A single-use recovery code (xxxxx-xxxxx) is accepted in place of the six digit code.
     $totp_via_recovery = secLooksLikeRecoveryCode($totp) && !ctype_digit($totp) && secRecoveryCodeConsume($mysqli, $uid, $totp, (string) getIP());
@@ -326,7 +351,7 @@ if (!empty($totp_secret)) {
              WHERE user_id = $uid"
         );
         $session_user_id = $uid; $session_ip = $auth_ip;
-        logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
+        logAction('API Login', 'MFA Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)", 0, $uid);
         api_error(401, 'Invalid 2FA code');
     }
 } else {

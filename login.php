@@ -443,6 +443,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
         }
 
+        $failed_account_id = 0;   // IT-RT2: an existing account that this password attempt failed against (its failure row carries the id, for the per-account counter)
         while ($r = mysqli_fetch_assoc($sql)) {
 
             $ut = intval($r['user_type']);
@@ -453,14 +454,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 if ($ut === 1 && $config_login_key_required
                     && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']))) {
                     secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
+                    $failed_account_id = $failed_account_id ?: intval($r['user_id']);
                     continue;
                 }
                 // Only Step 1 checks password
                 if (!password_verify($password, $r['user_password'])) {
+                    $failed_account_id = $failed_account_id ?: intval($r['user_id']);
                     continue;
                 }
                 // Staff hashes move to Argon2id (and stronger parameters) on the first successful sign-in after the change.
-                if ($ut === 1) {
+                // IT-RT2-AUTH-6: portal (user_type 2) hashes too, so the old bcrypt rows stop being a timing oracle for which contacts exist.
+                if ($ut === 1 || $ut === 2) {
                     secPasswordRehashIfNeeded($mysqli, intval($r['user_id']), $password, (string) $r['user_password']);
                 }
             } else {
@@ -485,7 +489,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             header("HTTP/1.1 401 Unauthorized");
 
             // Option B not possible here (we don't know user_id reliably)
-            logAction("Login", "Failed", "Failed login attempt using $email");
+            $session_user_id = $failed_account_id;   // 0 when the e-mail matches no account
+            logAction("Login", "Failed", "Failed login attempt using $email", 0, 0);
             \ITFlow\Audit\AuditService::record('auth.login_failed', null, 'user', null, 'failed', "Failed login attempt using $email");
 
             $response = "

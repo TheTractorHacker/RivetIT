@@ -46,34 +46,28 @@ $user = mysqli_fetch_assoc(mysqli_query($mysqli,
      WHERE u.user_email = '$esc_user' AND u.user_type = 2 AND u.user_status = 1 AND u.user_archived_at IS NULL AND u.user_auth_method = 'local'
      LIMIT 1"));
 
-if ($user) {
-    // IT-RT-IT-AUTH-3: 5 failures from the same address for this account lock that address; the account-wide counter is a 25-failure ceiling an
-    // address that has signed in before is exempt from (so a stranger cannot lock the real user out).
-    $pa_ip = (string) getIP();
-    $pa_uid = intval($user['user_id']);
-    $pa_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_type = 'Login' AND log_action = 'Failed' AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
-    $pa_fails = 0;
-    if ($pa_stmt) {
-        $pa_stmt->bind_param('is', $pa_uid, $pa_ip);
-        $pa_stmt->execute();
-        $pa_stmt->bind_result($pa_fails);
-        $pa_stmt->fetch();
-        $pa_stmt->close();
-    }
-    if ((int) $pa_fails >= 5) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
-    $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    $fail_time = strtotime(($user['user_failed_login_at'] ?? '1970-01-01') . ' UTC');
-    if ($fail_count >= 25 && (time() - $fail_time) < 300) {
-        require_once __DIR__ . '/../../includes/redis_guards.php';
-        if (!rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
-            api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-        }
-    }
-    if ($fail_count >= 25 && (time() - $fail_time) >= 300) {
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $pa_uid");
-    }
+require_once __DIR__ . '/../../includes/redis_guards.php';
+rivetDbUseCompanyTimezone($mysqli);   // IT-RT2: one clock with the web (see api/v1/auth.php)
+$pa_ip = (string) getIP();
+$pa_floor = rivetLogsFloorId($mysqli);
+$pa_uid = $user ? intval($user['user_id']) : 0;
+// IT-RT2: 5 failures from the same address for this account lock that address (an unknown name is counted on user id 0, so the 429 does not reveal
+// which names exist); the failure rows are 'API Login', not 'Login', so the web sign-in page's address lockout never sees them.
+$pa_fails = 0;
+$pa_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
+if ($pa_stmt) {
+    $pa_stmt->bind_param('iis', $pa_floor, $pa_uid, $pa_ip);
+    $pa_stmt->execute();
+    $pa_stmt->bind_result($pa_fails);
+    $pa_stmt->fetch();
+    $pa_stmt->close();
+}
+if ((int) $pa_fails >= 5) {
+    api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+}
+// The account-wide ceiling (25 failed passwords in 5 minutes, web and mobile together, from the failure rows: a real window) an address that has signed in before is exempt from.
+if ($user && rivetAccountFailures((string) $user['user_email'], 'password') >= 25 && !rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
+    api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
 
 // Always verify a hash (a dummy one for an unknown login) so a wrong login and a wrong password take the same time.
@@ -84,7 +78,10 @@ if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) 
     if ($user && !$password_ok) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . intval($user['user_id']));
         $session_user_id = intval($user['user_id']); $session_ip = (string) getIP();
-        logAction('Login', 'Failed', "{$user['user_name']} failed password on the employee API");
+        logAction('API Login', 'Failed', "{$user['user_name']} failed password on the employee API", 0, $session_user_id);
+    } elseif (!$user) {
+        $session_user_id = 0; $session_ip = $pa_ip;
+        logAction('API Login', 'Failed', 'Employee API sign-in failed for an unknown account');
     }
     api_error(401, 'Invalid credentials');
 }
@@ -99,10 +96,13 @@ if (!empty($totp_secret)) {
     if ($totp === '') {
         api_response(200, ['requires_2fa' => true]);
     }
+    if (rivetAccountFailures((string) $user['user_email'], 'mfa') >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA && !rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');   // IT-RT2: tight account-wide budget for second-factor guesses
+    }
     if (!(strlen($totp) === 6 && ctype_digit($totp) && TokenAuth6238::verifyOnce($totp_secret, $totp, 1))) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = $uid");
         $session_user_id = $uid; $session_ip = (string) getIP();
-        logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on the employee API");
+        logAction('API Login', 'MFA Failed', "{$user['user_name']} failed 2FA on the employee API", 0, $uid);
         api_error(401, 'Invalid 2FA code');
     }
 } elseif (intval($user['user_config_force_mfa'] ?? 0) === 1) {
@@ -111,6 +111,8 @@ if (!empty($totp_secret)) {
 }
 
 mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid");
+// IT-RT2-AUTH-6: a portal bcrypt hash moves to Argon2id now that the password is known to be right (the web sign-in does the same).
+secPasswordRehashIfNeeded($mysqli, $uid, $password, (string) $user['user_password']);
 
 $raw_token = bin2hex(random_bytes(32));
 $esc_hash = mysqli_real_escape_string($mysqli, hash('sha256', $raw_token));

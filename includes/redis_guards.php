@@ -104,9 +104,83 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
 }
 
 /**
+ * IT-RT2-AUTH-DB: the lowest `logs`.log_id worth looking at for a "recent failures" question. `logs` has no index on type, user or address (only
+ * client + time), so every sign-in-path count used to scan the whole table. log_id is the primary key and grows with time, so a window of the
+ * newest $rows rows is a bounded range scan. A flood that writes more than $rows log rows inside the window can push the oldest failures out
+ * of it, which only ever makes the guards a little more lenient than their nominal numbers, never stricter.
+ */
+function rivetLogsFloorId(\mysqli $db, int $rows = 50000): int
+{
+    try {
+        $res = $db->query('SELECT MAX(log_id) AS m FROM logs');
+        $row = $res ? $res->fetch_assoc() : null;
+
+        return max(0, (int) ($row['m'] ?? 0) - $rows);
+    } catch (\Throwable $e) {
+        return 0;
+    }
+}
+
+/**
+ * IT-RT2-AUTH-DB: make this connection stamp times in the company zone, as the web app does (includes/inc_set_timezone.php). The API otherwise
+ * runs in the database server's own zone, so a row written by the API and read by the web (or the reverse) compared two different clocks.
+ */
+function rivetDbUseCompanyTimezone(\mysqli $db): void
+{
+    try {
+        $res = $db->query('SELECT config_timezone FROM settings WHERE company_id = 1');
+        $row = $res ? $res->fetch_assoc() : null;
+        $tz = (string) ($row['config_timezone'] ?? '');
+        $offset = (new \DateTime('now', new \DateTimeZone($tz !== '' ? $tz : 'UTC')))->format('P');
+        $db->query("SET time_zone = '" . $offset . "'");
+    } catch (\Throwable $e) {
+        // an unknown zone name: leave the connection as it is (the web falls back to UTC; the window checks still work on one clock)
+    }
+}
+
+/**
+ * IT-RT2-AUTH-DB: failed sign-in rows for the account(s) that use $email, inside the last $windowSeconds, from the web ('Login') and the mobile /
+ * employee API ('API Login'). $kind 'password' counts 'Failed' rows, 'mfa' counts 'MFA Failed' rows. This is the per-account counter that does
+ * not depend on Redis. Bounded by rivetLogsFloorId().
+ */
+function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 300): int
+{
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli)) {
+        return 0;
+    }
+    $action = $kind === 'mfa' ? 'MFA Failed' : 'Failed';
+    $floor = rivetLogsFloorId($db);
+    $e = strtolower($email);
+    $win = max(1, $windowSeconds);
+    try {
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type IN ('Login','API Login') AND log_action = ? AND log_created_at > (NOW() - INTERVAL $win SECOND)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?)");
+        if (!$stmt) {
+            return 0;
+        }
+        $stmt->bind_param('iss', $floor, $action, $e);
+        $stmt->execute();
+        $n = 0;
+        $stmt->bind_result($n);
+        $stmt->fetch();
+        $stmt->close();
+
+        return (int) $n;
+    } catch (\Throwable $ex) {
+        return 0;
+    }
+}
+
+/** Per-account failure budget inside one 5-minute window. The password ceiling stays high (it guards against spread-out password guessing); the second factor gets a tight one, a 6-digit code must not be guessable at that rate. */
+const RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD = 60;
+const RIVET_LOGIN_ACCOUNT_BUDGET_MFA = 10;
+
+/**
  * IT-RT-IT-AUTH-3: true when $ip has completed a successful sign-in for an account with this e-mail in the last 30 days (web, department portal or
  * mobile API; all of them write a Login / Department Login "Success" row with the address). A recognised address is never throttled by the
  * account-wide ceiling below, so someone guessing from elsewhere cannot lock the real user out of their usual network.
+ * IT-RT2: bounded to the newest 400000 log rows, so it is a range scan of the primary key and not a scan of the whole table.
  */
 function rivetLoginRecognisedIp(string $email, string $ip): bool
 {
@@ -114,14 +188,17 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     if (!($db instanceof \mysqli) || $ip === '') {
         return false;
     }
+    // the 'mfa:' / 'pmfa:' key prefixes of rivetLoginThrottle() are not part of the address
+    $email = (string) preg_replace('/^p?mfa:/', '', $email);
     try {
-        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_type IN ('Login','Department Login') AND log_action = 'Success' AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 30 DAY)
+        $floor = rivetLogsFloorId($db, 400000);
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action = 'Success' AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 30 DAY)
             AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
         if (!$stmt) {
             return false;
         }
         $e = strtolower($email);
-        $stmt->bind_param('ss', $ip, $e);
+        $stmt->bind_param('iss', $floor, $ip, $e);
         $stmt->execute();
         $found = $stmt->get_result();
 
@@ -132,15 +209,19 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
 }
 
 /**
- * Sign-in throttle (Redis, through RivetCore; open if Redis is down). A guard against password guessing, on top of the per-account lockout.
+ * Sign-in throttle (Redis, through RivetCore, for the address buckets; the per-account ceiling is also kept in the database, so it holds with
+ * Redis down). A guard against password guessing, on top of the per-account lockout.
  *  - 30 attempts per address every 5 minutes;
  *  - 10 attempts per (account, address) every 5 minutes: a guesser is stopped from ITS address and cannot lock the real user out;
- *  - 60 attempts per account (any address) every 5 minutes, the ceiling against guessing spread over many addresses; an address that has
- *    signed in to the account before is exempt from this one.
+ *  - the account-wide ceiling against guessing spread over many addresses, an address that has signed in to the account before is exempt: 60
+ *    failed passwords per 5 minutes, but only 10 failed second-factor codes ($email prefixed 'mfa:' or 'pmfa:'). Counted from the failed-sign-in
+ *    rows in the database (web + mobile API together), so it does not fail open without Redis.
  * Requests already refused by an earlier bucket do not count against the later ones. @return int 0 when allowed, otherwise seconds to wait
  */
 function rivetLoginThrottle(string $email, string $ip): int
 {
+    $isMfa = (bool) preg_match('/^p?mfa:/', $email);
+    $budget = $isMfa ? RIVET_LOGIN_ACCOUNT_BUDGET_MFA : RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD;
     $byIp = rivetRateLimit('login:ip:' . $ip, 30, 300);
     if (!$byIp['allowed']) {
         return max(1, (int) $byIp['retry_after']);
@@ -150,9 +231,10 @@ function rivetLoginThrottle(string $email, string $ip): int
     if (!$byPair['allowed']) {
         return max(1, (int) $byPair['retry_after']);
     }
-    $byAccount = rivetRateLimit('login:acct:' . $acct, 60, 300);
-    if (!$byAccount['allowed'] && !rivetLoginRecognisedIp($email, $ip)) {
-        return max(1, (int) $byAccount['retry_after']);
+    $byAccount = rivetRateLimit('login:acct:' . $acct, $budget, 300);
+    $overDb = rivetAccountFailures($email === '' ? '' : (string) preg_replace('/^p?mfa:/', '', $email), $isMfa ? 'mfa' : 'password') >= $budget;
+    if ((!$byAccount['allowed'] || $overDb) && !rivetLoginRecognisedIp($email, $ip)) {
+        return max(1, (int) ($byAccount['retry_after'] ?: 300));
     }
 
     return 0;
