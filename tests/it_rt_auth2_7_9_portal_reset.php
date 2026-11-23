@@ -50,7 +50,7 @@ $g = itrtHttp($url . '?' . http_build_query(['token' => $raw, 'email' => 'pr1@ex
 itrtOk(str_contains($g['body'], 'name="new_password"'), '2: a live link shows the form');
 
 // 9
-$fixed = 'attackerchosensessionid0123456789';
+$fixed = 'atk' . bin2hex(random_bytes(14));   // a fresh id each run: a session file with that id must not exist
 $r = itrtHttp($url, 'GET', null, ["Cookie: PHPSESSID=$fixed"]);
 preg_match('/Set-Cookie: PHPSESSID=([^;]+)/i', $r['headers'], $mm);
 itrtOk(!empty($mm[1]) && $mm[1] !== $fixed, '9: a browser-chosen session id is not adopted (a new id is issued)');
