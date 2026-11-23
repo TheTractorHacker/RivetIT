@@ -88,6 +88,35 @@ mysql_require_sandbox() {
     fi
 }
 
+# IT-RT-IT-DELTA-10: check a dump BEFORE anything in the target database is dropped. The sandboxed client already refuses client commands, but
+# it does so mid-import, after restore_admin_zip.sh has dropped every table. Two steps, both run before the first destructive statement:
+#  1. refuse (text check) a line that begins with a backslash (a client command: "\!", "\." ...) and any USE / CREATE DATABASE / DROP DATABASE
+#     line (the dump would write somewhere other than the database named on the command line). A real dump has neither: values are escaped, so
+#     a literal newline never starts a line inside a string, and the app's dump is for one database.
+#  2. when the database user may create schemas, import the dump (sandboxed) into a throwaway schema and drop it again, so a rejection,
+#     a syntax error or a DEFINER problem surfaces while the real data is still intact. When the user cannot, this step is skipped with a note;
+#     the real import is sandboxed either way.
+# $1 = mysql --defaults-extra-file, $2 = dump file, $3 = target database name. Needs mysql_require_sandbox to have run.
+sql_dump_preflight() {
+    local defaults_file="$1" dump="$2" db="$3"
+    if grep -nE '^[[:space:]]*\\|^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE|ALTER[[:space:]]+DATABASE)[[:space:]]' "${dump}" >/dev/null 2>&1; then
+        local first
+        first="$(grep -nE '^[[:space:]]*\\|^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE|ALTER[[:space:]]+DATABASE)[[:space:]]' "${dump}" | head -1 | cut -c1-120)"
+        die "Refusing to import ${dump}: it contains a client command or a database-switching statement (first hit: ${first}). Nothing in '${db}' was changed."
+    fi
+    local scratch="${db}_rcheck_$$"
+    scratch="${scratch:0:60}"
+    if mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch}\`" >/dev/null 2>&1; then
+        local rc=0
+        mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${scratch}" < "${dump}" >/dev/null 2>&1 || rc=$?
+        mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${scratch}\`" >/dev/null 2>&1 || true
+        [[ ${rc} -eq 0 ]] || die "Test import of ${dump} into a throwaway schema failed (mysql exit ${rc}); nothing in '${db}' was changed."
+        info "Test import into a throwaway schema passed."
+    else
+        warn "The database user cannot create a throwaway schema, so the dump was only text-checked before import (the real import is still sandboxed)."
+    fi
+}
+
 # announce(): for invasive/hard-to-reverse steps (service restarts, ufw
 # enable, cert issuance, destructive file writes). Prints what is ABOUT to
 # happen, distinctly from routine info(), before the caller does it.
