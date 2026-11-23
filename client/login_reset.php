@@ -130,6 +130,17 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
           };
         }
 
+        // IT-RT2-AUTH-7: without fastcgi_finish_request() (php -S, Apache mod_php) the deferred job still delays the response of a known address. An unknown
+        // (or throttled) address then runs a decoy of the same shape: the same kinds of statement against user 0, which change nothing.
+        if ($reset_job === null && !function_exists('fastcgi_finish_request')) {
+            $reset_job = static function () use ($mysqli, $company_name, $company_phone, $config_ticket_from_email): void {
+                $dummy = hash('sha256', randomString(32));
+                mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$dummy', user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = 0 LIMIT 1");
+                mysqli_query($mysqli, "INSERT INTO logs (log_type, log_action, log_description) SELECT 'Contact', 'Modify', 'decoy' FROM DUAL WHERE 1 = 0");
+                renderMailTemplate($mysqli, 'password_reset', ['contact_name' => 'x', 'company_name' => $company_name, 'company_phone' => $company_phone, 'from_email' => $config_ticket_from_email, 'portal_link' => 'https://example.invalid/']);
+                mysqli_query($mysqli, "SELECT COUNT(*) FROM email_queue WHERE email_id = 0");
+            };
+        }
         $_SESSION['login_message'] = "If your account exists, a reset link is on its way. Please allow a few minutes for it to reach you.";
         if ($reset_job !== null) {
             register_shutdown_function(static function () use ($reset_job): void {
