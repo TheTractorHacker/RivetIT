@@ -261,7 +261,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
 
         $pm_code = trim((string) ($_POST['current_code'] ?? ''));
 
-        if (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
+        // IT-RT-IT-AUTH-10: a fresh password POST makes fresh pending state, so the 5 attempts per pending session alone allowed about 50 guesses per
+        // 5 minutes. Same per-account and per-address throttle as the agent MFA step, under a key of its own ('pmfa:') so the two lockouts stay separate.
+        $pm_wait = 0;
+        if ($pm_row && $pm_code !== '') {
+            require_once __DIR__ . '/includes/redis_guards.php';
+            $pm_wait = rivetLoginThrottle('pmfa:' . (string) $pm_row['user_email'], (string) getIP());
+        }
+
+        if ($pm_wait > 0) {
+            header("HTTP/1.1 429 Too Many Requests");
+            header("Retry-After: $pm_wait");
+            logAction("Login", "Throttled", "Too many department MFA attempts for " . sanitizeInput($pm_row['user_email']));
+            $response = "
+              <div class='alert alert-danger'>
+                Too many attempts. Please wait a few minutes and try again.
+              </div>";
+            $show_portal_mfa_form = true;
+        } elseif (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
             unset($_SESSION['pending_portal_mfa']);
             header("HTTP/1.1 401 Unauthorized");
             $response = "
