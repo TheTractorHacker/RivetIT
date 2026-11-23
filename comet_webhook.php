@@ -25,13 +25,31 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 // request rather than treat "no secret set" as "no auth required" - this is a
 // public, unauthenticated-by-default endpoint otherwise.
 $received = $_SERVER['HTTP_X_COMET_SECRET'] ?? '';
+// IT-RMM-6: throttle per source IP before the compare (fails open if Redis is down), and log wrong-secret attempts (at most one row per IP per minute).
+require_once __DIR__ . '/includes/redis_guards.php';
+$comet_ip = getIP();
+if (!rivetRateLimit('comet_ip:' . $comet_ip, 30, 60)['allowed']) {
+    http_response_code(429);
+    header('Retry-After: 60');
+    echo json_encode(['error' => 'Too many requests']);
+    exit;
+}
 if (empty($config_comet_webhook_secret) || !hash_equals($config_comet_webhook_secret, $received)) {
+    if (rivetRateLimit('comet_fail_log:' . $comet_ip, 1, 60)['allowed']) {
+        logApp('Webhook', 'warning', 'Comet webhook: wrong or missing X-Comet-Secret from ' . $comet_ip);
+    }
     http_response_code(401);
     echo json_encode(['error' => 'Unauthorized']);
     exit;
 }
 
-$body = json_decode(file_get_contents('php://input'), true);
+$raw_body = file_get_contents('php://input', false, null, 0, 1048577);
+if ($raw_body === false || strlen($raw_body) > 1048576) {
+    http_response_code(413);
+    echo json_encode(['error' => 'Payload too large']);
+    exit;
+}
+$body = json_decode($raw_body, true);
 if (!$body) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid JSON']);
