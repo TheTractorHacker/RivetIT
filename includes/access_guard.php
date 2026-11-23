@@ -114,6 +114,37 @@ if (!function_exists('userMayAccessClient')) {
         return $parentClient === 0 || $parentClient === $clientId;
     }
 
+    /**
+     * IT-RT2 (IT-TENANT-6): which category may an article be filed under? Returns the category id to store, or null to refuse.
+     * A category is usable when it is global or in a department the caller may access. A restricted agent never sees a category of
+     * another department in the picker, so a posted 0 on an edit keeps the article's current (hidden) category instead of wiping it,
+     * and posting the current category back unchanged is allowed.
+     */
+    function kbArticleCategoryResolve(\mysqli $mysqli, int $userId, bool $isAdmin, int $posted, int $current = 0): ?int
+    {
+        $accessible = function (int $categoryId) use ($mysqli, $userId, $isAdmin): ?bool {
+            $row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT kb_category_client_id FROM kb_categories WHERE kb_category_id = $categoryId"));
+            if (!$row) {
+                return null;
+            }
+
+            return userMayAccessClient($mysqli, $userId, $isAdmin, (int) $row[0]);
+        };
+        if ($posted > 0) {
+            $ok = $accessible($posted);
+            if ($ok === null) {
+                return null;
+            }
+
+            return ($ok || $posted === $current) ? $posted : null;
+        }
+        if ($current > 0 && $accessible($current) === false) {
+            return $current;
+        }
+
+        return 0;
+    }
+
     /** IT-DS-97: an administrator, or an agent with no department restriction rows (may reach every department). */
     function userIsDepartmentUnrestricted(\mysqli $mysqli, int $userId, bool $isAdmin): bool
     {

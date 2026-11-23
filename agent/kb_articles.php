@@ -54,7 +54,7 @@ $sql = mysqli_query(
     "SELECT SQL_CALC_FOUND_ROWS kb_articles.*, clients.client_name, kb_categories.kb_category_name
      FROM kb_articles
      LEFT JOIN clients ON clients.client_id = kb_articles.kb_article_client_id
-     LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id
+     LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id" . clientAccessScopeSql('kb_categories.kb_category_client_id') . "
      WHERE 1=1
      $kb_search_query
      AND kb_article_archived_at IS NULL
