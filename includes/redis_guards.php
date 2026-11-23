@@ -74,6 +74,28 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
     if ($limiter === null) {
         return $unavailable;
     }
+    if ($failClosed) {
+        // IT-RT-IT-AUTH-5: RivetCore's RateLimiter::hit() swallows every Redis error (and a missing client) and answers "allowed", so the
+        // $unavailable branch below was never reached and "fail closed" did nothing with Redis down. For a fail-closed caller the same
+        // fixed-window counter (identical key layout and Lua) is run here directly, so a missing client or any Redis error refuses.
+        try {
+            $client = rivetRedisProvider()->client();
+            if (!$client) {
+                return $unavailable;
+            }
+            [$count, $ttl] = $client->eval(
+                "local c = redis.call('incr', KEYS[1]) if c == 1 then redis.call('expire', KEYS[1], ARGV[1]) end return {c, redis.call('ttl', KEYS[1])}",
+                1,
+                rivetRedisKeyPrefix() . 'rl:' . $bucket,
+                (string) max(1, $windowSeconds)
+            );
+            $count = (int) $count;
+
+            return ['allowed' => $count <= $limit, 'remaining' => max(0, $limit - $count), 'retry_after' => $count <= $limit ? 0 : max(1, (int) $ttl)];
+        } catch (\Throwable $e) {
+            return $unavailable;
+        }
+    }
     try {
         return $limiter->hit($bucket, $limit, $windowSeconds);
     } catch (\Throwable $e) {
