@@ -17,7 +17,11 @@ if (isset($_POST['add_task'])) {
     $ticket_id = intval($_POST['ticket_id']);
     $task_name = sanitizeInput($_POST['name']);
 
-    // Get Client ID from tickets using the ticket_id
+    // Get Client ID from tickets using the ticket_id (IT-RT2: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        flash_alert("Cannot find that ticket", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 
@@ -239,11 +243,13 @@ if (isset($_POST['edit_ticket_task'])) {
     $task_order = intval($_POST['order']);
     $task_completion_estimate = intval($_POST['completion_estimate']);
 
-    // Get Client ID
-    $sql = mysqli_query($mysqli, "SELECT * FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id WHERE task_id = $task_id");
-    $row = mysqli_fetch_assoc($sql);
-    $client_id = intval($row['ticket_client_id']);
-    enforceClientAccess($client_id);
+    // IT-RT2: department from the task's ticket AND its project (a project-only task has no ticket)
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("That task no longer exists", 'error');
+        redirect();
+    }
+    $client_id = $ctx['client_id'];
 
     mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name', task_order = $task_order, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
 
@@ -260,6 +266,9 @@ if (isset($_POST['edit_ticket_template_task'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     enforceUserPermission('module_support', 2);
+
+    // IT-RT2: template tasks are global and shared by every department; only an administrator edits them (the admin pages already require it)
+    enforceAdminPermission();
 
     $task_template_id = intval($_POST['task_template_id']);
     $task_name = sanitizeInput($_POST['name']);
@@ -312,9 +321,13 @@ if (isset($_GET['complete_task'])) {
 
     $task_id = intval($_GET['complete_task']);
 
-    // Task may be ticket-linked or project-only (no ticket)
-    $sql = mysqli_query($mysqli, "SELECT * FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id WHERE task_id = $task_id");
-    $row = mysqli_fetch_assoc($sql);
+    // Task may be ticket-linked or project-only (no ticket); IT-RT2: department checked against the ticket and the project
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("That task no longer exists", 'error');
+        redirect();
+    }
+    $row = $ctx['row'];
     $task_name = sanitizeInput($row['task_name']);
     $task_completion_estimate = intval($row['task_completion_estimate']);
     $ticket_id = intval($row['task_ticket_id']);
@@ -371,9 +384,13 @@ if (isset($_GET['undo_complete_task'])) {
 
     $task_id = intval($_GET['undo_complete_task']);
 
-    // Task may be ticket-linked or project-only (no ticket)
-    $sql = mysqli_query($mysqli, "SELECT * FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id WHERE task_id = $task_id");
-    $row = mysqli_fetch_assoc($sql);
+    // Task may be ticket-linked or project-only (no ticket); IT-RT2: department checked against the ticket and the project
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("That task no longer exists", 'error');
+        redirect();
+    }
+    $row = $ctx['row'];
     $task_name = sanitizeInput($row['task_name']);
     $ticket_id = intval($row['task_ticket_id']);
     $task_project_id = intval($row['task_project_id']);
@@ -715,7 +732,11 @@ if (isset($_GET['complete_all_tasks'])) {
 
     $ticket_id = intval($_GET['complete_all_tasks']);
 
-    // Get Client ID
+    // Get Client ID (IT-RT2: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        flash_alert("Cannot find that ticket", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 
@@ -743,7 +764,11 @@ if (isset($_GET['undo_complete_all_tasks'])) {
 
     $ticket_id = intval($_GET['undo_complete_all_tasks']);
 
-    // Get Client ID
+    // Get Client ID (IT-RT2: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        flash_alert("Cannot find that ticket", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 
