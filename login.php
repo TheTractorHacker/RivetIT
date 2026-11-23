@@ -99,6 +99,15 @@ $config_login_remember_me_expire = max(30, intval($row['config_login_remember_me
 $config_login_key_required = $row['config_login_key_required'];
 $config_login_key_secret   = decryptSetting((string) ($row['config_login_key_secret'] ?? ''));
 
+// IT-RT-IT-AUTH-8: a valid post-sign-out pass cookie (post/logout.php) counts as the key having been presented, without it being in the URL.
+if ($config_login_key_required && !isset($_GET['key']) && !empty($_COOKIE['rivet_lk'])) {
+    require_once __DIR__ . '/includes/security_policy.php';
+    if (secLoginKeyPassValid((string) $config_login_key_secret, (string) $_COOKIE['rivet_lk'])) {
+        $_GET['key'] = (string) $config_login_key_secret;
+        secLoginKeyPassSet((string) $config_login_key_secret);   // sliding: stays good while the page is in use
+    }
+}
+
 $azure_client_id = $row['config_azure_client_id'] ?? null;
 $oidc_enabled = intval($row['config_oidc_enabled'] ?? 0) === 1
     && !empty($row['config_oidc_issuer']) && !empty($row['config_oidc_client_id'])

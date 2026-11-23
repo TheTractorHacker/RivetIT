@@ -536,6 +536,33 @@ if (!function_exists('secSetting')) {
         return $secret !== '' && $provided !== null && $provided !== '' && hash_equals($secret, $provided);
     }
 
+    /**
+     * IT-RT-IT-AUTH-8: after a sign-out the person lands on a sign-in page that is hidden behind the login key. The key used to be put in the
+     * redirect URL (history, referrer, proxy logs, and readable by a session that never presented it). Now a short-lived HttpOnly cookie carries
+     * a MAC of an expiry time under the key, and login.php treats a valid cookie as "the key was presented". The key itself is never echoed.
+     */
+    function secLoginKeyPassValue(string $secret, ?int $expires = null): string
+    {
+        $expires ??= time() + 900;
+
+        return $expires . '.' . hash_hmac('sha256', 'rivetit-login-key-pass:' . $expires, $secret);
+    }
+
+    function secLoginKeyPassValid(string $secret, string $value): bool
+    {
+        if ($secret === '' || !preg_match('/^(\d{9,12})\.([0-9a-f]{64})$/', $value, $m) || (int) $m[1] < time()) {
+            return false;
+        }
+
+        return hash_equals(secLoginKeyPassValue($secret, (int) $m[1]), $value);
+    }
+
+    function secLoginKeyPassSet(string $secret): void
+    {
+        $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
+        setcookie('rivet_lk', secLoginKeyPassValue($secret), ['expires' => time() + 900, 'path' => '/', 'secure' => $https, 'httponly' => true, 'samesite' => 'Lax']);
+    }
+
     /** The login key a non-browser client sent: the X-Login-Key header, else `login_key` in the (already parsed) JSON body, else ?key= (what the web page uses). */
     function secLoginKeyFromRequest(array $body = []): ?string
     {
