@@ -55,6 +55,9 @@ function rivetRmmAutoApi(\mysqli $mysqli, int $userId, string $userName, string 
         rewind($stream);
         $len = strlen($json);
     }
+    if (rivetRmmScriptCreateBlocked($mysqli, $userId, $method, $segments)) { // IT-RMM-4 interim guard
+        return ['status' => 403, 'ok' => false, 'data' => [], 'error' => 'Library scripts are fleet-wide: a client-restricted account cannot create them.', 'code' => 'forbidden'];
+    }
     $req = new RmmRequest(strtoupper($method), 'endpoint_devices', array_map('strval', $segments), $query, ['content-type' => 'application/json'],
         function_exists('getIP') ? (string) getIP() : '127.0.0.1', isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : null, true, $len, $stream);
     $resp = rivetRmmModule($mysqli)->technicianApi()->handle($req, rivetRmmPrincipal($userId, $userName));
