@@ -232,17 +232,6 @@ $user = mysqli_fetch_assoc($sql);
 //    addresses) and an address that has signed in to this account before is exempt from it.
 $auth_ip = (string) getIP();
 if ($user) {
-    $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    // user_failed_login_at is written with UTC_TIMESTAMP(), so the age is computed by MySQL in UTC: strtotime() on the bare value
-    // would read it in PHP's own timezone (a 6 hour lockout west of UTC, none at all east of it).
-    $fail_age = ($user['fail_age_seconds'] ?? null) === null ? PHP_INT_MAX : intval($user['fail_age_seconds']);
-    if ($fail_count >= 25 && $fail_age < 300) {
-        require_once __DIR__ . '/../../includes/redis_guards.php';
-        if (!rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
-            api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-        }
-    }
-    if ($fail_count >= 25 && $fail_age >= 300) {
     $uid_pair = intval($user['user_id']);
     $pair_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_type = 'Login' AND log_action = 'Failed' AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
     $pair_fails = 0;
@@ -256,6 +245,17 @@ if ($user) {
     if ((int) $pair_fails >= 5) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
+    $fail_count = intval($user['user_failed_login_count'] ?? 0);
+    // user_failed_login_at is written with UTC_TIMESTAMP(), so the age is computed by MySQL in UTC: strtotime() on the bare value
+    // would read it in PHP's own timezone (a 6 hour lockout west of UTC, none at all east of it).
+    $fail_age = ($user['fail_age_seconds'] ?? null) === null ? PHP_INT_MAX : intval($user['fail_age_seconds']);
+    if ($fail_count >= 25 && $fail_age < 300) {
+        require_once __DIR__ . '/../../includes/redis_guards.php';
+        if (!rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
+            api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+        }
+    }
+    if ($fail_count >= 25 && $fail_age >= 300) {
         // Reset after lockout window passes
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid_pair");
         $user['user_failed_login_count'] = 0;
@@ -287,6 +287,8 @@ if (!$user || !$password_ok) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid_fail"
         );
+        $session_user_id = $uid_fail; $session_ip = $auth_ip;
+        logAction('Login', 'Failed', "{$user['user_name']} failed password on mobile API login");
     }
     api_error(401, 'Invalid credentials');
 }
@@ -295,8 +297,6 @@ if (!$user || !$password_ok) {
 // The failure counter is NOT reset by a correct password alone: with 2FA enabled the second factor must pass first,
 // otherwise the TOTP code could be brute-forced with no counting, logging or lockout (pentest IT-2).
 $uid = intval($user['user_id']);
-        $session_user_id = $uid_fail; $session_ip = $auth_ip;
-        logAction('Login', 'Failed', "{$user['user_name']} failed password on mobile API login");
 require_once __DIR__ . '/../../includes/security_crypto.php';
 require_once __DIR__ . '/../../includes/security_policy.php';
 $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);   // wrapped or legacy plaintext
@@ -325,6 +325,7 @@ if (!empty($totp_secret)) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid"
         );
+        $session_user_id = $uid; $session_ip = $auth_ip;
         logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
         api_error(401, 'Invalid 2FA code');
     }
@@ -333,7 +334,6 @@ if (!empty($totp_secret)) {
     // grace period is over, the web login confines this user to the enrolment page; a bearer token (which carries the vault key) must
     // not be issued either. The app can show the message and send the user to the web app; a machine-readable code is added.
     $mfa_state = secMfaEnforcementState($mysqli, $uid);
-        $session_user_id = $uid; $session_ip = $auth_ip;
     if ($mfa_state['blocked']) {
         api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can sign in here.', 'code' => 'mfa_required']);
     }
@@ -346,6 +346,10 @@ secUserTotpRewrap($mysqli, $uid, $user['user_token'] ?? null);
 // ── Reset failure counter on success (password and, when enabled, 2FA both passed) ─────
 mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid");
 
+// A successful sign-in marks this address as one the account has used (exempt from the account-wide ceiling above).
+$session_user_id = $uid; $session_ip = $auth_ip;
+logAction('Login', 'Success', "{$user['user_name']} logged in via password (mobile API)");
+
 // ── Issue token ───────────────────────────────────────────────────────────────
 $raw_token  = bin2hex(random_bytes(32));
 $token_hash = hash('sha256', $raw_token);
@@ -354,10 +358,6 @@ $esc_device = mysqli_real_escape_string($mysqli, substr($device, 0, 100));
 
 // Derive and store master encryption key. The 'itflow_enc' salt predates the RivetIT name and must never
 // change: every issued token's wrapped vault key (credentials.php) is derived with it.
-// A successful sign-in marks this address as one the account has used (exempt from the account-wide ceiling above).
-$session_user_id = $uid; $session_ip = $auth_ip;
-logAction('Login', 'Success', "{$user['user_name']} logged in via password (mobile API)");
-
 $master_key  = vaultLoginMasterKey($mysqli, $uid, $user['user_specific_encryption_ciphertext'] ?? '', $password);
 $enc_key     = substr(hash('sha256', $raw_token . 'itflow_enc', true), 0, 16);
 $enc_iv      = random_bytes(16);
