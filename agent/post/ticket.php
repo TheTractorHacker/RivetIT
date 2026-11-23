@@ -941,7 +941,7 @@ if (isset($_GET['delete_ticket_additional_asset'])) {
         enforceClientAccess($client_id);
     }
 
-    $asset_name = sanitizeInput((string) getFieldById('assets', $asset_id, 'asset_name'));
+    $asset_name = sanitizeInput((string) getFieldById('assets', $asset_id, 'asset_name', 'raw'));
 
     mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $asset_id");
 
