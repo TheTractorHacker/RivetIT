@@ -699,7 +699,7 @@ if (isset($_POST['edit_profile'])) {
     }
 
     $password_hash = mysqli_real_escape_string($mysqli, secPasswordHash($new_password));
-    mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $session_user_id");
+    mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $session_user_id");
     // Every other portal session of this login (and its remember-me tokens) ends; this browser stays signed in (IT-DS-118).
     require_once __DIR__ . '/../includes/security_sessions.php';
     secSessionsOnPasswordChange($mysqli, $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null);

@@ -147,8 +147,8 @@ if (isset($_POST['edit_contact'])) {
 
             // Set password
             if ($_POST['contact_password']) {
-                $password_hash = password_hash(trim($_POST['contact_password']), PASSWORD_DEFAULT);
-                mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $contact_user_id AND user_type = 2");
+                $password_hash = secPasswordHash(trim($_POST['contact_password']));
+                mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $contact_user_id AND user_type = 2");
                 require_once __DIR__ . '/../../includes/security_sessions.php';
                 secSessionsOnPasswordChange($mysqli, (int) $contact_user_id, null);   // an agent-set portal password ends that login's sessions (IT-DS-17)
                 userRevokeBearerCredentials($mysqli, (int) $contact_user_id);   // IT-DS-109

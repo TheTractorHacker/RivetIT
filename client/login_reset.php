@@ -87,7 +87,8 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $token_hash = hash('sha256', $token);
             // http_build_query: a '+' (plus-addressing), '&' or '#' in the address must survive the round trip (IT-DS-122). $email is SQL-escaped, so use the stored value.
             $url = "https://$config_base_url/client/login_reset.php?" . http_build_query(['email' => $row['user_email'], 'token' => $token, 'client' => $client]);
-            mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash' WHERE user_id = $user_id LIMIT 1");
+            // IT-RT-IT-AUTH-2: the link is good for one hour (the nightly cron still clears every token as a backstop).
+            mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash', user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = $user_id LIMIT 1");
             mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client");
 
             // Send reset email
@@ -140,7 +141,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
         $client = intval($_POST['client'] ?? 0);
 
         // Query user
-        $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash' AND contact_client_id = $client AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
+        $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash' AND user_password_reset_token_expire > NOW() AND contact_client_id = $client AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
         $user_row = mysqli_fetch_assoc($sql);
         $contact_id = intval($user_row['contact_id'] ?? 0);
         $user_id = intval($user_row['user_id'] ?? 0);
@@ -159,9 +160,15 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                 goto reset_page;
             }
 
-            // Set password, invalidate token, logging
+            // Set password, invalidate token, logging. IT-RT-IT-AUTH-2: the UPDATE is keyed on the token itself and spends it in the same statement, so of
+            // several parallel POSTs with one link exactly one changes the password (the others see 0 affected rows and are refused).
             $password = secPasswordHash($reset_password);
-            mysqli_query($mysqli, "UPDATE users SET user_password = '$password', user_password_reset_token = NULL WHERE user_id = $user_id LIMIT 1");
+            $spent_hash = mysqli_real_escape_string($mysqli, hash('sha256', $token));
+            mysqli_query($mysqli, "UPDATE users SET user_password = '$password', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $user_id AND user_password_reset_token = '$spent_hash' AND user_password_reset_token_expire > NOW() LIMIT 1");
+            if (mysqli_affected_rows($mysqli) !== 1) {
+                $_SESSION['login_message'] = WORDING_ERROR;
+                goto reset_page;
+            }
             // A reset ends every existing session of this login and its remember-me tokens (IT-DS-118).
             require_once '../includes/security_sessions.php';
             secSessionsOnPasswordChange($mysqli, $user_id, null);
@@ -324,7 +331,7 @@ reset_page:
                     $client = intval($_GET['client']);
 
                     $token_hash_get = mysqli_real_escape_string($mysqli, hash('sha256', $token));
-                    $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash_get' AND contact_client_id = $client LIMIT 1");
+                    $sql = mysqli_query($mysqli, "SELECT * FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_password_reset_token = '$token_hash_get' AND user_password_reset_token_expire > NOW() AND contact_client_id = $client LIMIT 1");
                     $user_row = mysqli_fetch_assoc($sql);
 
                     // Sanity check

@@ -212,8 +212,8 @@ if (isset($_POST['edit_portal_user'])) {
 
     // Local password only; an SSO login has no password to set (the form does not offer the field either).
     if ($new_password !== '' && $auth_method === 'local') {
-        $password_hash = password_hash($new_password, PASSWORD_DEFAULT);
-        mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $user_id AND user_type = 2");
+        $password_hash = secPasswordHash($new_password);
+        mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $user_id AND user_type = 2");
         // An administrator-set password ends every portal session, remember-me cookie and API token of that login (IT-DS-17)
         require_once __DIR__ . '/../../includes/security_sessions.php';
         secSessionsOnPasswordChange($mysqli, $user_id, null);
