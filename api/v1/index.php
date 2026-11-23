@@ -5,9 +5,9 @@ define('FROM_API', true);
 require __DIR__ . '/rmm_gate.php';
 
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Authorization, Content-Type, X-Biometric, Idempotency-Key, X-Correlation-Id');
+// IT-DATA-3: no wildcard CORS; same-origin plus the RIVETIT_API_CORS_ORIGINS allow-list only.
+require_once __DIR__ . '/../../includes/api_cors.php';
+rivetApiSendCorsHeaders();
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
