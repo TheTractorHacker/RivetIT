@@ -4,7 +4,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT2 IT-TENANT (task edit): every task handler resolves the department through the ticket AND the project; template tasks are admin-only (scratch DB). */
 require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
-$clean = function () use ($db) { foreach (['tasks', 'tickets', 'projects', 'task_templates', 'user_client_permissions', 'users'] as $t) { $db->query("DELETE FROM $t"); } };
+$clean = function () use ($db) { foreach (['tasks', 'tickets', 'projects', 'task_templates', 'user_client_permissions', 'users', 'task_approvals'] as $t) { $db->query("DELETE FROM $t"); } };
 $clean();
 $db->query("INSERT INTO users SET user_id = 5, user_name = 'restricted', user_email = 'r@example.test'");
 $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_subject = 'own'");
@@ -59,5 +59,22 @@ $r = $run([], ['add_task' => 1, 'csrf_token' => 'x', 'ticket_id' => 99999, 'name
 dsF_ok((int) $db->query("SELECT COUNT(*) FROM tasks")->fetch_row()[0] === $n0, 'add_task: unknown ticket creates nothing');
 $r = $run([], ['add_task' => 1, 'csrf_token' => 'x', 'ticket_id' => 2, 'name' => 'x']);
 dsF_ok($r['outcome'] === 'denied' && (int) $db->query("SELECT COUNT(*) FROM tasks")->fetch_row()[0] === $n0, 'add_task: foreign ticket is denied');
+// specific approver eligibility (IT-TENANT-10 follow-up): active agent with a role who can open the task's department
+$mk = fn(int $id, int $type, int $status, int $role) => $db->query("INSERT INTO users SET user_id = $id, user_name = 'u$id', user_email = 'u$id@example.test', user_type = $type, user_status = $status, user_role_id = $role");
+$mk(30, 1, 0, 2); $mk(31, 2, 1, 0); $mk(32, 1, 1, 0); $mk(33, 1, 1, 2); $mk(34, 1, 1, 2); $mk(35, 1, 1, 2);
+$db->query("INSERT INTO user_client_permissions SET user_id = 33, client_id = 2");
+$db->query("INSERT INTO user_client_permissions SET user_id = 34, client_id = 1");
+$cnt = fn() => (int) $db->query("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 11")->fetch_row()[0];
+$spec = fn(int $u) => ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 11, 'approval_scope' => 'internal', 'approval_type' => 'specific', 'approval_required_user_id' => $u];
+foreach ([30 => 'disabled agent', 31 => 'portal login', 32 => 'service account (no role)', 33 => 'agent without access to the department'] as $u => $why) {
+    $n = $cnt(); $run([], $spec($u));
+    dsF_ok($cnt() === $n, "approver: $why is refused");
+}
+$n = $cnt(); $run([], $spec(34)); dsF_ok($cnt() === $n + 1, 'approver: an agent with access to the department is accepted');
+$n = $cnt(); $run([], $spec(35)); dsF_ok($cnt() === $n + 1, 'approver: an unrestricted agent is accepted');
+$n = (int) $db->query("SELECT COUNT(*) FROM task_approvals")->fetch_row()[0];
+$r = $run([], ['task_id' => 99999] + $spec(34));
+dsF_ok(($r['flashes'][0][1] ?? '') === 'Cannot find that task' && (int) $db->query("SELECT COUNT(*) FROM task_approvals")->fetch_row()[0] === $n, 'add approver: a missing task is refused before any field is read');
+$db->query("DELETE FROM task_approvals");
 $clean();
 dsF_done();

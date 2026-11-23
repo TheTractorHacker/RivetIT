@@ -7,6 +7,7 @@
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
 require_once __DIR__ . '/../../includes/project_tasks.php';
+require_once __DIR__ . '/../../includes/task_approval_guard.php';
 
 if (isset($_POST['add_task'])) {
 
@@ -440,19 +441,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
         redirect();
     }
 
-    $required_user_id = "NULL";
-    if ($type == 'specific') {
-        $required_user_id = intval($_POST['approval_required_user_id']);
-        // A specific approver must be a real, active agent and cannot be the person asking for the approval
-        $approver_ok = $required_user_id > 0 && $required_user_id !== (int) $session_user_id
-            && mysqli_num_rows(mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_id = $required_user_id AND user_archived_at IS NULL")) > 0;
-        if (!$approver_ok) {
-            flash_alert("Choose a different agent to approve this task", 'error');
-            redirect();
-        }
-    }
-
-    // Task/Ticket Info
+    // Task/Ticket Info (IT-RT2: a missing task is refused before any field is read)
     $tt_row = mysqli_fetch_assoc(mysqli_query($mysqli, "
         SELECT * FROM tasks
         LEFT JOIN tickets ON ticket_id = task_ticket_id
@@ -460,6 +449,10 @@ if (isset($_POST['add_ticket_task_approver'])) {
         WHERE task_id = $task_id LIMIT 1
         ")
     );
+    if (!$tt_row) {
+        flash_alert("Cannot find that task", 'error');
+        redirect();
+    }
     $task_name = sanitizeInput($tt_row['task_name']);
     $ticket_id = intval($tt_row['task_ticket_id']);
     $ticket_prefix = sanitizeInput($tt_row['ticket_prefix']);
@@ -468,10 +461,6 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $ticket_status = sanitizeInput($tt_row['ticket_status_name']);
     $ticket_url_key = sanitizeInput($tt_row['ticket_url_key']);
     $ticket_contact_id = intval($tt_row['ticket_contact_id']);
-    if (!$tt_row) {
-        flash_alert("Cannot find that task", 'error');
-        redirect();
-    }
     // Ticket-linked task: the ticket's department; project-only task: the project's department
     if ($ticket_id) {
         $client_id = intval($tt_row['ticket_client_id']);
@@ -479,6 +468,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
         $client_id = intval(getFieldById('projects', intval($tt_row['task_project_id']), 'project_client_id'));
     }
     enforceClientAccess($client_id);
+
+    $required_user_id = "NULL";
+    if ($type == 'specific') {
+        $required_user_id = intval($_POST['approval_required_user_id']);
+        // A specific approver must be an active agent who can open this task's department, and cannot be the person asking
+        if ($required_user_id === (int) $session_user_id || !taskApproverEligible($mysqli, $required_user_id, $client_id)) {
+            flash_alert("Choose a different agent to approve this task", 'error');
+            redirect();
+        }
+    }
 
     mysqli_query($mysqli, "INSERT INTO task_approvals SET approval_scope = '$scope', approval_type = '$type', approval_required_user_id = $required_user_id, approval_status = 'pending', approval_created_by = $session_user_id, approval_url_key = '$approval_url_key', approval_task_id = $task_id");
 

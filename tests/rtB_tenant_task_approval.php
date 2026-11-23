@@ -7,7 +7,7 @@ $db = dsF_db();
 $clean = function () use ($db) { foreach (['tasks', 'tickets', 'projects', 'task_approvals', 'user_client_permissions', 'users'] as $t) { $db->query("DELETE FROM $t"); } };
 $clean();
 $db->query("INSERT INTO users SET user_id = 5, user_name = 'restricted', user_email = 'r@example.test'");
-$db->query("INSERT INTO users SET user_id = 6, user_name = 'other', user_email = 'o@example.test'");
+$db->query("INSERT INTO users SET user_id = 6, user_name = 'other', user_email = 'o@example.test', user_type = 1, user_status = 1, user_role_id = 2");
 $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_subject = 'own'");
 $db->query("INSERT INTO tickets SET ticket_id = 2, ticket_client_id = 2, ticket_subject = 'foreign'");
 $db->query("INSERT INTO projects SET project_id = 7, project_name = 'pb', project_client_id = 2");

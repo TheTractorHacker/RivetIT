@@ -9,3 +9,4 @@ function customAction($t, $e) { return null; }
 $config_smtp_host = '';
 function enforceAdminPermission() { global $session_is_admin; if (empty($session_is_admin)) { rt_emit('denied'); } return true; }
 require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';
+require_once dirname(__DIR__, 2) . '/includes/access_guard.php';
