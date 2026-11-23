@@ -77,7 +77,12 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $row = mysqli_fetch_assoc($sql);
         }
 
+        // IT-RT-IT-AUTH-7: the token write, the log row, the template render and the mail-queue insert only happen for a real account, so they would
+        // make a known address slower to answer than an unknown one. They run after the answer is sent (a shutdown function that ends the
+        // request first with fastcgi_finish_request() where PHP-FPM provides it), so both cases answer after the same single SELECT.
+        $reset_job = null;
         if ($row && portalResetEmailMatches((string) $row['user_email'], $email_raw)) {
+          $reset_job = static function () use ($mysqli, $row, $email, $email_raw, $ip, $user_agent, $config_base_url, $company_name, $company_phone, $config_ticket_from_email, $config_mail_from_email, $config_mail_from_name): void {
             $id = intval($row['contact_id']);
             $user_id = intval($row['user_id']);
             $name = sanitizeInput($row['contact_name']);
@@ -121,9 +126,23 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
                 mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Mail', log_action = 'Error', log_description = 'Failed to send email to $email regarding $subject. $mail'");
             }
             //End Mail IF
+          };
         }
 
         $_SESSION['login_message'] = "If your account exists, a reset link is on its way. Please allow a few minutes for it to reach you.";
+        if ($reset_job !== null) {
+            register_shutdown_function(static function () use ($reset_job): void {
+                if (session_status() === PHP_SESSION_ACTIVE) {
+                    session_write_close();
+                }
+                if (function_exists('fastcgi_finish_request')) {
+                    fastcgi_finish_request();
+                }
+                try {
+                    $reset_job();
+                } catch (\Throwable $e) { /* nothing to show the visitor; the mail queue / log rows are the record */ }
+            });
+        }
 
     /*
      * Link is being used - Perform password reset
