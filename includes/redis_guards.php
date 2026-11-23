@@ -82,8 +82,40 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
 }
 
 /**
- * Sign-in throttle: at most 30 attempts per address and 10 per account every 5 minutes (Redis, through RivetCore; open if Redis is down).
- * A guard against password guessing, on top of the per-account lockout. @return int 0 when allowed, otherwise seconds to wait
+ * IT-RT-IT-AUTH-3: true when $ip has completed a successful sign-in for an account with this e-mail in the last 30 days (web, department portal or
+ * mobile API; all of them write a Login / Department Login "Success" row with the address). A recognised address is never throttled by the
+ * account-wide ceiling below, so someone guessing from elsewhere cannot lock the real user out of their usual network.
+ */
+function rivetLoginRecognisedIp(string $email, string $ip): bool
+{
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli) || $ip === '') {
+        return false;
+    }
+    try {
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_type IN ('Login','Department Login') AND log_action = 'Success' AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 30 DAY)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
+        if (!$stmt) {
+            return false;
+        }
+        $e = strtolower($email);
+        $stmt->bind_param('ss', $ip, $e);
+        $stmt->execute();
+        $found = $stmt->get_result();
+
+        return $found && $found->num_rows > 0;
+    } catch (\Throwable $e) {
+        return false;
+    }
+}
+
+/**
+ * Sign-in throttle (Redis, through RivetCore; open if Redis is down). A guard against password guessing, on top of the per-account lockout.
+ *  - 30 attempts per address every 5 minutes;
+ *  - 10 attempts per (account, address) every 5 minutes: a guesser is stopped from ITS address and cannot lock the real user out;
+ *  - 60 attempts per account (any address) every 5 minutes, the ceiling against guessing spread over many addresses; an address that has
+ *    signed in to the account before is exempt from this one.
+ * Requests already refused by an earlier bucket do not count against the later ones. @return int 0 when allowed, otherwise seconds to wait
  */
 function rivetLoginThrottle(string $email, string $ip): int
 {
@@ -91,9 +123,17 @@ function rivetLoginThrottle(string $email, string $ip): int
     if (!$byIp['allowed']) {
         return max(1, (int) $byIp['retry_after']);
     }
-    $byAccount = rivetRateLimit('login:acct:' . hash('sha256', strtolower($email)), 10, 300);
+    $acct = hash('sha256', strtolower($email));
+    $byPair = rivetRateLimit('login:pair:' . $acct . ':' . $ip, 10, 300);
+    if (!$byPair['allowed']) {
+        return max(1, (int) $byPair['retry_after']);
+    }
+    $byAccount = rivetRateLimit('login:acct:' . $acct, 60, 300);
+    if (!$byAccount['allowed'] && !rivetLoginRecognisedIp($email, $ip)) {
+        return max(1, (int) $byAccount['retry_after']);
+    }
 
-    return $byAccount['allowed'] ? 0 : max(1, (int) $byAccount['retry_after']);
+    return 0;
 }
 
 /** Requests per minute allowed for each authenticated REST API token / key / user (Administration > Redis). Default 300. */

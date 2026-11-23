@@ -47,13 +47,32 @@ $user = mysqli_fetch_assoc(mysqli_query($mysqli,
      LIMIT 1"));
 
 if ($user) {
-    $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    $fail_time = strtotime(($user['user_failed_login_at'] ?? '1970-01-01') . ' UTC');
-    if ($fail_count >= 5 && (time() - $fail_time) < 300) {
+    // IT-RT-IT-AUTH-3: 5 failures from the same address for this account lock that address; the account-wide counter is a 25-failure ceiling an
+    // address that has signed in before is exempt from (so a stranger cannot lock the real user out).
+    $pa_ip = (string) getIP();
+    $pa_uid = intval($user['user_id']);
+    $pa_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_type = 'Login' AND log_action = 'Failed' AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
+    $pa_fails = 0;
+    if ($pa_stmt) {
+        $pa_stmt->bind_param('is', $pa_uid, $pa_ip);
+        $pa_stmt->execute();
+        $pa_stmt->bind_result($pa_fails);
+        $pa_stmt->fetch();
+        $pa_stmt->close();
+    }
+    if ((int) $pa_fails >= 5) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
-    if ($fail_count >= 5) {
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = " . intval($user['user_id']));
+    $fail_count = intval($user['user_failed_login_count'] ?? 0);
+    $fail_time = strtotime(($user['user_failed_login_at'] ?? '1970-01-01') . ' UTC');
+    if ($fail_count >= 25 && (time() - $fail_time) < 300) {
+        require_once __DIR__ . '/../../includes/redis_guards.php';
+        if (!rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
+            api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+        }
+    }
+    if ($fail_count >= 25 && (time() - $fail_time) >= 300) {
+        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $pa_uid");
     }
 }
 
@@ -64,6 +83,8 @@ $password_ok = password_verify($password, $user ? (string) $user['user_password'
 if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) {
     if ($user && !$password_ok) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . intval($user['user_id']));
+        $session_user_id = intval($user['user_id']); $session_ip = (string) getIP();
+        logAction('Login', 'Failed', "{$user['user_name']} failed password on the employee API");
     }
     api_error(401, 'Invalid credentials');
 }
@@ -80,6 +101,8 @@ if (!empty($totp_secret)) {
     }
     if (!(strlen($totp) === 6 && ctype_digit($totp) && TokenAuth6238::verifyOnce($totp_secret, $totp, 1))) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = $uid");
+        $session_user_id = $uid; $session_ip = (string) getIP();
+        logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on the employee API");
         api_error(401, 'Invalid 2FA code');
     }
 } elseif (intval($user['user_config_force_mfa'] ?? 0) === 1) {
