@@ -41,6 +41,29 @@ function apiRewrapUserVaultKey(mysqli $mysqli, int $userId, string $oldPassword,
     return $ct === false ? null : 'V2:' . $salt . $iv . $ct;
 }
 
+/**
+ * IT-RT-IT-AUTH-4: serialise the "count denied attempts, verify the password, record the failure" sequence per user. Without it, parallel
+ * guesses all read the same count and all get verified (40 parallel guesses checked 11 passwords instead of 5). The lock is a MariaDB
+ * named lock on this connection, so it is also dropped if the request dies; $name separates unrelated proof surfaces' lock names.
+ * @return bool false when the lock could not be taken within $waitSeconds (the caller answers 429)
+ */
+function apiAccountProofLockAcquire(mysqli $mysqli, int $userId, string $name = 'acctproof', int $waitSeconds = 5): bool
+{
+    $key = $name . ':' . $userId;
+    $r = mysqli_query($mysqli, "SELECT GET_LOCK('" . mysqli_real_escape_string($mysqli, $key) . "', " . max(0, $waitSeconds) . ')');
+    $row = $r instanceof mysqli_result ? mysqli_fetch_row($r) : null;
+    if ((int) ($row[0] ?? 0) !== 1) {
+        return false;
+    }
+    register_shutdown_function(static function () use ($mysqli, $key): void {
+        try {
+            @mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . mysqli_real_escape_string($mysqli, $key) . "')");
+        } catch (\Throwable $e) { /* the connection closing releases it */ }
+    });
+
+    return true;
+}
+
 /** True when the user has had 5 or more denied account-proof attempts through the API in the last 10 minutes (works without Redis). */
 function apiAccountProofLocked(mysqli $mysqli, int $userId): bool
 {
