@@ -578,17 +578,21 @@ if (isset($_POST['bulk_edit_recurring_ticket_priority'])) {
 
             $sql = mysqli_query($mysqli, "SELECT * FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
+            if (!$row) {
+                continue;
+            }
 
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
             $original_recurring_ticket_priority = sanitizeInput($row['recurring_ticket_priority']);
-            $client_id = intval($row['ticket_client_id']);
+            // IT-RT-IT-TENANT-3: the column is recurring_ticket_client_id (ticket_client_id does not exist here, so the check always saw "global")
+            $client_id = intval($row['recurring_ticket_client_id']);
 
             enforceClientAccess();
 
             // Update recurring ticket
             mysqli_query($mysqli, "UPDATE recurring_tickets SET recurring_ticket_priority = '$priority' WHERE recurring_ticket_id = $recurring_ticket_id");
 
-            logAction("Ticket", "Edit", "$session_name updated the priority on recurring ticket $ticket_subject from $original_recurring_ticket_priority to $priority", $client_id, $recurring_ticket_id);
+            logAction("Ticket", "Edit", "$session_name updated the priority on recurring ticket $recurring_ticket_subject from $original_recurring_ticket_priority to $priority", $client_id, $recurring_ticket_id);
 
             customAction('recurring_ticket_update', $recurring_ticket_id);
         } // End For Each Recurring Ticket ID Loop
