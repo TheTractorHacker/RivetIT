@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-10: the department-portal MFA step is throttled per account and address like the agent step, under its own key ('pmfa:'),
  * so a fresh password POST (fresh pending state) no longer resets the guess budget. Private redis; the login.php branch is checked in source. */

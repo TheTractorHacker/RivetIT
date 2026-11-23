@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-2 / -7 / -9 on the REAL client/login_reset.php (php -S, 12 workers, scratch DB; needs config.php pointing at it):
  *  2: a reset link is single-use under parallel POSTs and expires after an hour;

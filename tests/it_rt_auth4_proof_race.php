@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-4: the account-proof throttle on PUT /api/v1/me (and the biometric key enrolment) is serialised per user: 40 parallel wrong
  * passwords verify at most 5 (they used to verify 11+). Runs the REAL api/v1/me.php behind php -S (12 workers) against a scratch DB. */

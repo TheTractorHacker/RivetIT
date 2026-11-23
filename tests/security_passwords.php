@@ -96,7 +96,7 @@ foreach ($expect as $file => $needles) {
     $missing = array_filter($needles, fn($n) => !str_contains($s, $n));
     $ok($missing === [], "$file uses " . implode(', ', $needles));
 }
-$ok(substr_count(file_get_contents("$root/admin/post/users.php"), 'password_hash(') === 1, 'admin/post/users.php only keeps password_hash() for the random password of an archived account');
+$ok(substr_count(file_get_contents("$root/admin/post/users.php"), 'password_hash(') === 0, 'admin/post/users.php hashes every password (including the random one of an archived account) through secPasswordHash()');
 
 // the real setup CLI refuses a short password before it writes anything. Run it from a skeleton directory with no config.php
 // (with one, setup is "disabled"), the real code symlinked in.

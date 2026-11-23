@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-3: a stranger cannot lock a named user out. Web sign-in throttle (rivetLoginThrottle, private Redis) and the mobile API
  * lockout (real api/v1/auth.php behind php -S) are scoped to (account, address); an address that has signed in before is exempt from the

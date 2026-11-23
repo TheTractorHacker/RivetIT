@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-8: sign-out never puts the login key in the redirect URL; a short-lived HttpOnly cookie (MAC under the key) lets login.php
  * show the hidden form instead. Real post/logout.php (shim) and the real login.php over php -S on a scratch DB (config.php -> scratch). */

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-11: GET /api/v1/auth runs no DDL and no purge per request (the table ships in db.sql); an install that predates the table
  * still works (created lazily on the first failed insert). Real api/v1/auth.php behind php -S, scratch DB (config.php -> scratch). */

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-DELTA-11: a finished install (staff users exist) whose config.php carries no explicit $config_enable_setup line is not a live setup
  * wizard for a visitor without the first-user session: GET and every POST step are refused (403, no redirect: login.php sends such an install to /setup), nothing is changed.

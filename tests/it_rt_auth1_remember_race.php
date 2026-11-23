@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT-IT-AUTH-1: remember-me rotation is one atomic UPDATE; N parallel requests carrying one cookie yield exactly one session.
  * Runs the REAL includes/auth_check.php behind php -S (12 workers) against a scratch DB. */
