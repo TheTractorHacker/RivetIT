@@ -416,9 +416,23 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $type = sanitizeInput($_POST['approval_type']);
     $approval_url_key = randomString(32);
 
+    // IT-RT-IT-TENANT-10: allowlist scope and type. Internal approvals (the four-eyes control among agents) accept only 'any' and 'specific'.
+    $allowed_types = ($scope === 'internal') ? ['any', 'specific'] : ['any', 'technical', 'billing'];
+    if (!in_array($scope, ['client', 'internal'], true) || !in_array($type, $allowed_types, true)) {
+        flash_alert("That approval type is not valid for this scope", 'error');
+        redirect();
+    }
+
     $required_user_id = "NULL";
     if ($type == 'specific') {
         $required_user_id = intval($_POST['approval_required_user_id']);
+        // A specific approver must be a real, active agent and cannot be the person asking for the approval
+        $approver_ok = $required_user_id > 0 && $required_user_id !== (int) $session_user_id
+            && mysqli_num_rows(mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_id = $required_user_id AND user_archived_at IS NULL")) > 0;
+        if (!$approver_ok) {
+            flash_alert("Choose a different agent to approve this task", 'error');
+            redirect();
+        }
     }
 
     // Task/Ticket Info
@@ -437,7 +451,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $ticket_status = sanitizeInput($tt_row['ticket_status_name']);
     $ticket_url_key = sanitizeInput($tt_row['ticket_url_key']);
     $ticket_contact_id = intval($tt_row['ticket_contact_id']);
-    $client_id = intval($tt_row['ticket_client_id']);
+    if (!$tt_row) {
+        flash_alert("Cannot find that task", 'error');
+        redirect();
+    }
+    // Ticket-linked task: the ticket's department; project-only task: the project's department
+    if ($ticket_id) {
+        $client_id = intval($tt_row['ticket_client_id']);
+    } else {
+        $client_id = intval(getFieldById('projects', intval($tt_row['task_project_id']), 'project_client_id'));
+    }
     enforceClientAccess($client_id);
 
     mysqli_query($mysqli, "INSERT INTO task_approvals SET approval_scope = '$scope', approval_type = '$type', approval_required_user_id = $required_user_id, approval_status = 'pending', approval_created_by = $session_user_id, approval_url_key = '$approval_url_key', approval_task_id = $task_id");
@@ -603,6 +626,12 @@ if (isset($_GET['approve_ticket_task'])) {
 
     $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_scope = 'internal'"));
 
+    if (!$approval_row) {
+        flash_alert("Cannot find/approve that task", 'error');
+        redirect();
+        exit;
+    }
+
     $task_name = nullable_htmlentities($approval_row['task_name']);
     $scope = nullable_htmlentities($approval_row['approval_scope']);
     $type = nullable_htmlentities($approval_row['approval_type']);
@@ -610,19 +639,22 @@ if (isset($_GET['approve_ticket_task'])) {
     $created_by = intval($approval_row['approval_created_by']);
     $ticket_id = intval($approval_row['task_ticket_id']);
 
-    if (!$approval_row) {
-        flash_alert("Cannot find/approve that task", 'error');
-        redirect();
-        exit;
+    // IT-RT-IT-TENANT-4: the task's department (ticket, else project) must be one this user may access
+    if ($ticket_id) {
+        $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
+    } else {
+        $client_id = intval(getFieldById('projects', intval($approval_row['task_project_id']), 'project_client_id'));
     }
+    enforceClientAccess($client_id);
 
     // Validate approver (deny)
-    if ($required_user > 0 && $required_user !== $session_user_id) {
+    if ($required_user > 0 && $required_user !== (int) $session_user_id) {
         flash_alert("You cannot approve that task", 'error');
         redirect();
         exit;
     }
-    if ($required_user == 0 && $type == 'any' && $created_by == $session_user_id) {
+    // IT-RT-IT-TENANT-10: nobody approves their own request, whatever the type
+    if ($created_by === (int) $session_user_id) {
         flash_alert("You cannot approve your own task", 'error');
         redirect();
         exit;
@@ -632,11 +664,11 @@ if (isset($_GET['approve_ticket_task'])) {
     mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = $session_user_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_scope = 'internal'");
 
     // Notify
-    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_name approved ticket task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_client_id = 0, notification_user_id = $created_by");
+    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_name approved ticket task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_client_id = $client_id, notification_user_id = $created_by");
     // TODO: Email agent
 
     // Logging
-    logAction("Task", "Edit", "$session_name approved task $task_name (approval $approval_id)", 0, $task_id);
+    logAction("Task", "Edit", "$session_name approved task $task_name (approval $approval_id)", $client_id, $task_id);
 
     flash_alert("Approved");
     redirect();
@@ -651,9 +683,23 @@ if (isset($_GET['delete_ticket_task_approver'])) {
 
     $approval_id = intval($_GET['delete_ticket_task_approver']);
 
+    // IT-RT-IT-TENANT-4: resolve the approval's task and department first; a missing approval is an error, not a global one
+    $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT approval_task_id, task_ticket_id, task_project_id FROM task_approvals LEFT JOIN tasks ON task_id = approval_task_id WHERE approval_id = $approval_id"));
+    if (!$approval_row) {
+        flash_alert("Cannot find that approval request", 'error');
+        redirect();
+        exit;
+    }
+    if (intval($approval_row['task_ticket_id'])) {
+        $client_id = intval(getFieldById('tickets', intval($approval_row['task_ticket_id']), 'ticket_client_id'));
+    } else {
+        $client_id = intval(getFieldById('projects', intval($approval_row['task_project_id']), 'project_client_id'));
+    }
+    enforceClientAccess($client_id);
+
     mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $approval_id");
 
-    logAction("Task", "Delete", "$session_name deleted task approval request ($approval_id)", 0, 0);
+    logAction("Task", "Delete", "$session_name deleted task approval request ($approval_id)", $client_id, intval($approval_row['approval_task_id']));
 
     flash_alert("Approval request deleted", 'error');
 
