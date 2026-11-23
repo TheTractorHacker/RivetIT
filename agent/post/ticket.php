@@ -919,33 +919,40 @@ if (isset($_GET['delete_ticket_additional_asset'])) {
     $asset_id = intval($_GET['delete_ticket_additional_asset']);
     $ticket_id = intval($_GET['ticket_id']);
 
-    // Get ticket / asset details for logging
-    $sql = mysqli_query($mysqli, "SELECT asset_name, ticket_prefix, ticket_number, ticket_status_name, ticket_client_id FROM assets
-        JOIN tickets ON ticket_id = $ticket_id
+    // IT-RT-IT-TENANT-9: the ticket (and so its department) is looked up directly, not through the asset id - a nonexistent asset
+    // used to give client 0 and skip the department check while still writing history on the POSTed ticket
+    $sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_status_name, ticket_client_id FROM tickets
         JOIN ticket_statuses ON ticket_status = ticket_status_id
-        WHERE asset_id = $asset_id"
+        WHERE ticket_id = $ticket_id"
     );
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Ticket not found.', 'error');
+        redirect();
+    }
 
     $ticket_prefix = sanitizeInput($row['ticket_prefix']);
     $ticket_number = intval($row['ticket_number']);
     $ticket_status_name = sanitizeInput($row['ticket_status_name']);
-    $asset_name = sanitizeInput($row['asset_name']);
     $client_id = intval($row['ticket_client_id']);
 
     // Don't Enforce Client Access if Ticket doesn't have an assigned client
     if ($client_id) {
-        enforceClientAccess();
+        enforceClientAccess($client_id);
     }
+
+    $asset_name = sanitizeInput((string) getFieldById('assets', $asset_id, 'asset_name'));
 
     mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $asset_id");
 
-    // History
-    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed additional asset $asset_name', ticket_history_ticket_id = $ticket_id");
+    // History and log only when a link was actually removed (no forged history lines for a ticket/asset pair that was never linked)
+    if (mysqli_affected_rows($mysqli) > 0) {
+        mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed additional asset $asset_name', ticket_history_ticket_id = $ticket_id");
 
-    logAction("Ticket", "Edit", "$session_name removed asset $asset_name from ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+        logAction("Ticket", "Edit", "$session_name removed asset $asset_name from ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
 
-    flash_alert("Removed asset <strong>$asset_name</strong> from ticket.", 'error');
+        flash_alert("Removed asset <strong>$asset_name</strong> from ticket.", 'error');
+    }
 
     redirect();
 
