@@ -4174,7 +4174,7 @@ function customAction($trigger, $entity) {
     chdir($original_dir); // Restore original working directory
 }
 
-function appNotify($type, $details, $action = null, $client_id = 0, $entity_id = 0, $push = true) {
+function appNotify($type, $details, $action = null, $client_id = 0, $entity_id = 0, $push = true, $admins_only = false) {   // IT-RT9: $admins_only keeps a security notice to administrators
     global $mysqli;
 
     $push_action = $action;
@@ -4197,6 +4197,10 @@ function appNotify($type, $details, $action = null, $client_id = 0, $entity_id =
 
     while ($row = mysqli_fetch_assoc($sql)) {
         $user_id = intval($row['user_id']);
+
+        if ($admins_only && (int) $row['is_admin'] !== 1) {
+            continue;
+        }
 
         // IT-DS-30: a department-scoped notice (ticket subject, sender, asset/domain name) goes only to agents who may reach that
         // department: the same rule as enforceClientAccess() (administrators and unrestricted agents still get everything).

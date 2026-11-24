@@ -1250,13 +1250,15 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
             logAction('API Login', 'Throttled', $note);
         }
         // IT-RT8: ONE audit event and ONE alert per account and window (it was one per attacking bucket, up to 400, and named the victim as the actor)
-        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300)['allowed']) {
+        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300, false, true)['allowed']) {   // IT-RT9: local counter when Redis is down (the dedupe failed open: an audit event per refused request)
             try {
                 \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
             } catch (\Throwable $e) { /* the log row above is the record */ }
-            if ($uid > 0 && function_exists('appNotify')) {
+            // IT-RT9: ONE bell notice per 10 minutes for the whole install (it was one per targeted account and window, to every agent, naming the e-mail: N accounts x A
+            // agents rows every 5 minutes), to administrators only; the accounts are in the audit events above
+            if (function_exists('appNotify') && rivetRateLimit('apisignin-alert', 1, 600, false, true)['allowed']) {
                 try {
-                    appNotify('Security', 'Repeated failed mobile / employee API sign-ins for ' . ($email !== '' ? $email : 'an account') . ': further guesses from addresses it does not use are answered as a wrong password without being checked', null, 0, $uid, false);
+                    appNotify('Security', 'Repeated failed mobile / employee API sign-ins: one or more accounts are being guessed. Further guesses from addresses an account does not use are answered as a wrong password without being checked. See the audit log (auth.api_signin_ceiling) for the accounts.', null, 0, 0, false, true);
                 } catch (\Throwable $e) { /* the audit event is the record */ }
             }
         }

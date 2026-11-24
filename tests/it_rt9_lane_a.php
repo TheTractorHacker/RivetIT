@@ -174,3 +174,32 @@ $reset(); $t = microtime(true); $r2 = $gate('198.19.94.50'); $refusedT = microti
 itrtOk($r > 0 && $answered >= 0.45 && $r2 === 0 && $refusedT < 0.25, sprintf('D1: an answered attempt waits (%.0f ms) and a 429 refusal does not (%.0f ms): the delay is after the refusal checks and the lock, nothing to hold workers with', $answered * 1000, $refusedT * 1000));
 itrtOk(!str_contains((string) file_get_contents($root . '/includes/redis_guards.php'), 'silentPre'), 'D2 (static): the unused pre-lock account decision (an extra recognition lookup per attempt) is gone');
 $cleanD(); $wipeRl();
+
+// ---- E: the API ceiling alert: one admin-only notice per window; the dedupe holds with Redis down
+mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9e.test'");
+mysqli_query($m, "INSERT INTO user_roles SET role_name='R9 admin', role_is_admin=1, role_description='x'");
+$roleAdmin = (int) mysqli_insert_id($m);
+mysqli_query($m, "INSERT INTO user_roles SET role_name='R9 tech', role_is_admin=0, role_description='x'");
+$roleTech = (int) mysqli_insert_id($m);
+foreach ([['adm', $roleAdmin], ['t1', $roleTech], ['t2', $roleTech]] as [$n, $rl]) { mysqli_query($m, "INSERT INTO users SET user_name='R9 $n', user_email='$n@r9e.test', user_type=1, user_status=1, user_role_id=$rl, user_password='x'"); }
+$victims = [];
+foreach (['v1', 'v2', 'v3'] as $n) { mysqli_query($m, "INSERT INTO users SET user_name='R9 $n', user_email='$n@r9e.test', user_type=1, user_status=1, user_role_id=$roleTech, user_password='x'"); $victims[$n] = (int) mysqli_insert_id($m); }
+mysqli_query($m, "DELETE FROM notifications WHERE notification_type = 'Security'");
+mysqli_query($m, "DELETE FROM audit_events WHERE event_type = 'auth.api_signin_ceiling'");   // scratch DB only
+$cleanE = function () use ($m, $victims): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.95.%'"); };
+$cleanE(); $wipeRl(); $reset();
+$GLOBALS['session_user_id'] = 0;
+foreach ($victims as $n => $uid) {
+    for ($i = 0; $i < RIVET_API_SIGNIN_ACCOUNT_LIMIT; $i++) { $ins('API Login', 'Failed', "R9 $n failed password [k:seed$n$i]", '198.19.95.' . (10 + $i), $uid); }
+    for ($k = 0; $k < 3; $k++) { $reset(); rivetApiSigninGate($m, '198.19.95.200', "$n@r9e.test", $uid, "$n@r9e.test", 'password', "R9 $n failed password"); }
+}
+$notes = (int) $val("SELECT COUNT(*) FROM notifications WHERE notification_type = 'Security'");
+$toNonAdmin = (int) $val("SELECT COUNT(*) FROM notifications n JOIN users u ON u.user_id = n.notification_user_id JOIN user_roles r ON r.role_id = u.user_role_id WHERE n.notification_type = 'Security' AND r.role_is_admin = 0");
+$events = (int) $val("SELECT COUNT(*) FROM audit_events WHERE event_type = 'auth.api_signin_ceiling' AND created_at > NOW() - INTERVAL 1 HOUR");
+$adminCount = (int) $val("SELECT COUNT(*) FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE r.role_is_admin = 1 AND u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL");
+itrtOk($notes === $adminCount && $toNonAdmin === 0, "E1: 3 targeted accounts raised $notes bell rows (one per administrator = $adminCount), $toNonAdmin to non-administrators (it was one per account per agent, naming the e-mail)");
+itrtOk($events === 3, "E2: the audit event is still one per targeted account ($events) with Redis down (the dedupe had no local counter)");
+$cleanE(); $wipeRl();
+mysqli_query($m, "DELETE FROM notifications WHERE notification_type = 'Security'");
+mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9e.test'"); mysqli_query($m, "DELETE FROM user_roles WHERE role_name LIKE 'R9 %'");
+itrtDone();
