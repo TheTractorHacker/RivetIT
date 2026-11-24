@@ -358,6 +358,14 @@ if (isset($_POST['restore'])) {
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
     $sqlPath = "$tempDir/db.sql";
     if (file_exists($sqlPath)) {
+        // IT-RT8: BEFORE anything is dropped: the account must be confined to the application schema and the dump must pass the exact-allowlist filter
+        // (the same gates as deploy/restore_admin_zip.sh and the restore drill); a refusal leaves the install untouched
+        try {
+            setupCheckRestoreSql($mysqli, $sqlPath);
+        } catch (Throwable $e) {
+            deleteDir($tempDir);
+            die("Restore refused; nothing was changed: " . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+        }
         // Drop-all first (foreign key safe). SHOW TABLES lists views too, but
         // `DROP TABLE IF EXISTS` on a VIEW's name is a silent no-op in
         // MySQL/MariaDB - a leftover view on the TARGET that isn't in the

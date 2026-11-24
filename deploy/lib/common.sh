@@ -168,6 +168,14 @@ _preflight_tail() {
     dd if="$1" iflag=nofollow,nonblock bs=64k count=1 2>/dev/null | tail -n 6 | tr -cd '[:print:]\n' | sed 's/^/    /' || true
 }
 
+# _preflight_errlines FILE: the error lines of a server / installer log (IT-RT8: its last lines are generic help text), falling back to the tail.
+_preflight_errlines() {
+    local e
+    [[ -f "$1" && ! -L "$1" ]] || return 0
+    e="$(dd if="$1" iflag=nofollow,nonblock bs=64k count=1 2>/dev/null | tr -cd '[:print:]\n' | grep -E '\[ERROR\]|error: [0-9]+|^ERROR' | head -n 5 | sed 's/^/    /')" || true
+    if [[ -n "${e}" ]]; then printf '%s\n' "${e}"; else _preflight_tail "$1"; fi
+}
+
 # _preflight_pick_svc_user [LIVE_DATADIR]: sets _PREFLIGHT_SVC_USER to the unprivileged system account the temporary server runs as, or returns 1
 # with the reason in _PREFLIGHT_TEMP_ERR. IT-RT5: the account is resolved to a UID and refused when it is root, owns the live server's data
 # directory (or /var/lib/mysql), owns the application folder, is the web user, or has a login shell; "nobody" is no longer a fallback (a shared
@@ -238,6 +246,7 @@ _preflight_start_temp_instance() {
     register_exit_hook _preflight_drop_scratch
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP   # IT-RT8: a dropped SSH session ends the restore through the exit hooks too
     if _rivetit_is_root; then
         if [[ -n "${target_defaults}" ]]; then
             datadir="$(mysql --defaults-extra-file="${target_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@datadir' 2>/dev/null || true)"
@@ -263,15 +272,21 @@ _preflight_start_temp_instance() {
     [[ "${RIVETIT_RESTORE_TEMP_AUTH:-socket}" != "normal" ]] || inst_auth=(--rt6-force-the-fallback)
     "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" "${inst_auth[@]}" --skip-test-db >"${c}/install.log" 2>&1 \
         || {
+            # IT-RT8: fall back to password authentication ONLY when the server did not know the socket-auth option; any other failure (AppArmor, a locked
+            # file, no disk) would fail the same way again after another 30 s, and its real message is in the [ERROR] lines, not in the closing help text
+            if ! grep -qiE 'unknown (variable|option)|unrecognized option|unrecognised option' "${c}/install.log" 2>/dev/null; then
+                _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_errlines "${c}/install.log" | tr '\n' ' ') (the directory ${base} must be writable by the server and allowed by its AppArmor profile; /tmp and /var/tmp are, set RIVETIT_RESTORE_TMPDIR to one of them)"
+                return 1
+            fi
             auth="normal"
             find "${d}/data" -mindepth 1 -delete 2>/dev/null || true
             "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >>"${c}/install.log" 2>&1 \
-                || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_tail "${c}/install.log" | tr '\n' ' ')"; return 1; }
+                || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_errlines "${c}/install.log" | tr '\n' ' ')"; return 1; }
         }
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
     # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).
     "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
-        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet=1G \
+        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
         --local-infile=0 --secure-file-priv="${d}/tmp" >"${c}/err.log" 2>&1 &
     _PREFLIGHT_TEMP_PID=$!
     # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it. An
@@ -279,7 +294,7 @@ _preflight_start_temp_instance() {
     local sql_user="root" start_s="${RIVETIT_RESTORE_TEMP_START_TIMEOUT:-180}"
     [[ "${auth}" == "socket" ]] && sql_user="${sock_user}"
     [[ "${start_s}" =~ ^[0-9]+$ && "${start_s}" -ge 10 ]] || start_s=180
-    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=\nmax_allowed_packet=1G\n' "${d}/run/s.sock" "${sql_user}" > "${c}/client.cnf"
+    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=\nmax_allowed_packet=%s\n' "${d}/run/s.sock" "${sql_user}" "${_PREFLIGHT_PKT:-1073741824}" > "${c}/client.cnf"
     chmod 600 "${c}/client.cnf"
     # Wait for the socket (as long as the server is alive: a slow disk needs minutes), then take the folder away from the server's account: it can no
     # longer swap s.sock for a link to another server (the root client would log in there as SQL root), and what is left is a socket that account owns.
@@ -309,7 +324,7 @@ _preflight_start_temp_instance() {
         # root-only client file knows. The statement goes in on STDIN: an -e argument is readable by every local user in /proc/<pid>/cmdline.
         pw="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
         if [[ ${#pw} -ge 16 ]] && printf "ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';\n" "${pw}" | mysql --defaults-file="${c}/client.cnf" >/dev/null 2>&1; then
-            printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\npassword=%s\nmax_allowed_packet=1G\n' "${d}/run/s.sock" "${pw}" > "${c}/client.cnf"
+            printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\npassword=%s\nmax_allowed_packet=%s\n' "${d}/run/s.sock" "${pw}" "${_PREFLIGHT_PKT:-1073741824}" > "${c}/client.cnf"
             chmod 600 "${c}/client.cnf"
         else
             _PREFLIGHT_TEMP_ERR="could not set a password on the temporary server"; return 1
@@ -355,13 +370,18 @@ _restore_account_reason() {
     local gf rc=0
     gf="$(mktemp)" || { echo "cannot create a temporary file"; return 1; }
     _restore_account_reason_in "$1" "$2" "$3" "${4:-}" "${gf}" || rc=$?
-    rm -f -- "${gf}"
+    # the grant lines carry the account's password hash (IT-RT8: shredded like the other secret-bearing temp files)
+    shred -u -- "${gf}" 2>/dev/null || rm -f -- "${gf}"
     return "${rc}"
 }
 _restore_account_reason_in() {
     local defaults_file="$1" db="$2" schemas_file="$3" privs_out="$4" grants_file="$5" out role roles extra
     command_exists php || { echo "php is needed to read the account's grants"; return 1; }
-    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR CURRENT_USER()' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
+    # IT-RT8: plain SHOW GRANTS (the account's own and its roles' lines) PLUS the grants made TO PUBLIC (MariaDB >= 10.11 only; the statement fails on other
+    # servers, which have no PUBLIC): FOR CURRENT_USER() left them out, so an account holding only a schema grant looked confined while PUBLIC gave it
+    # FILE / CREATE USER / SELECT on mysql.global_priv
+    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
+    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' >> "${grants_file}" 2>/dev/null || true
     out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" --check-account --target-db="${db}" --deny-schemas-file="${schemas_file}" "${grants_file}" 2>&1)" || { echo "${out}"; return 1; }
     role="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(CURRENT_ROLE(), '')" 2>/dev/null || true)"
     if [[ -n "${role}" && "${role}" != "NONE" ]]; then echo "the restore session has an active role (${role}), which carries privileges SHOW GRANTS does not list"; return 1; fi
@@ -373,16 +393,49 @@ _restore_account_reason_in() {
     return 0
 }
 
+# _restore_target_packet DEFAULTS_FILE: the TARGET server's max_allowed_packet (IT-RT8). The test import used to run with a fixed 1G, so a statement bigger than
+# the target accepts (a 20 MB pasted-image row on a 16 MB server) passed the preflight and failed in the real import, after the drops. Clipped to the server's
+# own range; 16 MB (the default) when it cannot be read.
+_restore_target_packet() {
+    local v
+    v="$(mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.max_allowed_packet' 2>/dev/null | head -n1 || true)"
+    [[ "${v}" =~ ^[0-9]+$ ]] || v=16777216
+    [[ "${v}" -ge 1024 ]] || v=1024
+    [[ "${v}" -le 1073741824 ]] || v=1073741824
+    printf '%s' "${v}"
+}
+
 # rivetit_restore_import DEFAULTS_FILE DB DUMP: the REAL import, under the same overall time limit as the test import (RIVETIT_RESTORE_IMPORT_TIMEOUT, default
 # 14400 s; the per-statement limit is in the pinned session). Returns the client's status (124 / 137 = time limit).
 rivetit_restore_import() {
-    local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}"
+    local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}" pkt
+    pkt="$(_restore_target_packet "$1")"
     [[ "${limit}" =~ ^[0-9]+$ && "${limit}" -ge 1 ]] || limit=14400
-    timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" "$2" < "$3" || rc=$?
+    # IT-RT8: --foreground keeps timeout and the client in the terminal's foreground process group: without it timeout puts itself and mysql in a NEW group,
+    # so Ctrl-C and a hang-up never reached the import (it ran to the end after the script was gone, or was orphaned writing to the live schema)
+    timeout --foreground --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" < "$3" || rc=$?
     if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
         warn "The import did not finish within ${limit} s (RIVETIT_RESTORE_IMPORT_TIMEOUT) and was stopped."
     fi
+    # a killed client does not end the statement it started on the server (a MySQL server has no per-statement limit; SLEEP / GET_LOCK keep a thread and
+    # its metadata locks alive): kill what this account still runs for this schema
+    if [[ ${rc} -eq 124 || ${rc} -eq 137 || ${rc} -eq 129 || ${rc} -eq 130 || ${rc} -eq 143 ]]; then
+        _restore_kill_import_threads "$1" "$2"
+    fi
     return "${rc}"
+}
+
+# _restore_kill_import_threads DEFAULTS_FILE DB: KILL CONNECTION for the statements the restore account still runs in DB for 30 s or more (the import's own,
+# after its client was stopped; a short query of the application is left alone). Best effort, never fatal.
+_restore_kill_import_threads() {
+    local db="${2//\'/\'\'}" ids
+    ids="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND DB = '${db}' AND COMMAND = 'Query' AND TIME >= 30 AND ID <> CONNECTION_ID()" 2>/dev/null || true)"
+    local id
+    for id in ${ids}; do
+        [[ "${id}" =~ ^[0-9]+$ ]] || continue
+        timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -e "KILL CONNECTION ${id}" >/dev/null 2>&1 || true
+    done
+    return 0
 }
 
 # _preflight_make_confined_account PRIVS_CSV DEFINERS_FILE: on the private temporary server, create an account that holds exactly the restore account's
@@ -391,7 +444,7 @@ rivetit_restore_import() {
 # the temporary server's root, which passes every privilege and DEFINER error the confined account of the REAL import would hit. Prints the defaults file
 # path; returns 1 (with nothing created that matters: the server is thrown away) when the account cannot be built, and the caller then falls back to root.
 _preflight_make_confined_account() {
-    local privs_csv="$1" definers_file="$2" acct pw pw2 plist="" pv sql="" du dh d q bs sq
+    local privs_csv="$1" definers_file="$2" acct pw pw2 plist="" pv sql="" du dh d q bs sq need_set_user=0
     bs='\'; sq="'"
     [[ -n "${_PREFLIGHT_TEMP_PID}" && -n "${_PREFLIGHT_CTL_DIR}" && -n "${_PREFLIGHT_TEMP_DEFAULTS}" ]] || return 1
     acct="rcheck_u${RANDOM}${RANDOM}"
@@ -410,6 +463,8 @@ _preflight_make_confined_account() {
     unset IFS
     [[ -n "${plist}" ]] || return 1
     q="\`${_PREFLIGHT_SCRATCH_DB}\`"
+    local dplist="${plist}"
+    [[ "${plist}" == *"ALL PRIVILEGES"* ]] || dplist="${plist}, EXECUTE, ALTER ROUTINE"
     sql="CREATE USER '${acct}'@'localhost' IDENTIFIED BY '${pw}';
 GRANT ${plist} ON ${q}.* TO '${acct}'@'localhost';
 "
@@ -418,18 +473,30 @@ GRANT ${plist} ON ${q}.* TO '${acct}'@'localhost';
             [[ "${d}" == *@* ]] || continue
             du="${d%@*}"; dh="${d##*@}"
             du="${du//${bs}/${bs}${bs}}"; du="${du//${sq}/${sq}${sq}}"; dh="${dh//${bs}/${bs}${bs}}"; dh="${dh//${sq}/${sq}${sq}}"
-            sql+="CREATE USER IF NOT EXISTS '${du}'@'${dh}' IDENTIFIED BY '${pw2}';
-GRANT ${plist} ON ${q}.* TO '${du}'@'${dh}';
+            # IT-RT8: ACCOUNT LOCK (nobody logs in as a definer; a trigger or routine of a locked definer still runs). The definer also gets EXECUTE and
+            # ALTER ROUTINE on the scratch schema: in the REAL import the creator is the definer, and automatic_sp_privileges gives the creator those two on
+            # every routine it creates; here the creator is the test account, so without them a view or trigger that calls the dump's own routine failed
+            # the test import (ERROR 1370) although the real import works
+            sql+="CREATE USER IF NOT EXISTS '${du}'@'${dh}' IDENTIFIED BY '${pw2}' ACCOUNT LOCK;
+GRANT ${dplist} ON ${q}.* TO '${du}'@'${dh}';
 "
+            need_set_user=1
         done < "${definers_file}"
     fi
-    # the account may create objects for the definers above (the real account is one of them, or the dump has none)
-    sql+="GRANT SET USER ON *.* TO '${acct}'@'localhost';
+    # the account may create objects for the definers above (the real account is one of them); not needed, so not granted, when the dump names no definer
+    [[ ${need_set_user} -eq 0 ]] || sql+="GRANT SET USER ON *.* TO '${acct}'@'localhost';
 "
     printf '%s' "${sql}" | mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" --force >/dev/null 2>"${_PREFLIGHT_CTL_DIR}/acct.err" || true
     # a bad CREATE/GRANT must not be hidden by --force: prove the account holds what was asked
-    mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" -N -B -e "SHOW GRANTS FOR '${acct}'@'localhost'" 2>/dev/null | grep -q -F "${q}" || return 1
-    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=%s\nmax_allowed_packet=1G\n' "${_PREFLIGHT_TEMP_DIR}/run/s.sock" "${acct}" "${pw}" > "${_PREFLIGHT_CTL_DIR}/acct.cnf"
+    local got
+    got="$(mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" -N -B -e "SHOW GRANTS FOR '${acct}'@'localhost'" 2>/dev/null)" || return 1
+    grep -q -F "${q}" <<< "${got}" || return 1
+    if [[ ${need_set_user} -eq 1 ]] && ! grep -q -E 'SET USER|SUPER|ALL PRIVILEGES ON \*\.\*' <<< "${got}"; then
+        # IT-RT8: a server older than MariaDB 10.5.2 has no SET USER privilege (the GRANT above failed under --force): SUPER does the same job, and this
+        # server is thrown away. If that fails too the caller falls back to root with its warning, instead of refusing a valid restore.
+        printf "GRANT SUPER ON *.* TO '%s'@'localhost';\n" "${acct}" | mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" >/dev/null 2>&1 || return 1
+    fi
+    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=%s\nmax_allowed_packet=%s\n' "${_PREFLIGHT_TEMP_DIR}/run/s.sock" "${acct}" "${pw}" "${_PREFLIGHT_PKT:-1073741824}" > "${_PREFLIGHT_CTL_DIR}/acct.cnf"
     chmod 600 "${_PREFLIGHT_CTL_DIR}/acct.cnf"
     mysql --defaults-file="${_PREFLIGHT_CTL_DIR}/acct.cnf" -e 'SELECT 1' >/dev/null 2>&1 || return 1
     printf '%s' "${_PREFLIGHT_CTL_DIR}/acct.cnf"
@@ -484,6 +551,11 @@ sql_dump_preflight() {
         local cur_user
         cur_user="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null || true)"
         confined=1
+        # IT-RT8: binary log on + log_bin_trust_function_creators=0 + an account without SUPER (a confined account never has it): a trigger or function in
+        # the dump cannot be created by the real import (ERROR 1419 / 1418), which the SUPER-less private test server (no binlog) does not show
+        local binlog_v
+        binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
+        [[ "${binlog_v}" != $'1\t0' ]] || filter_args+=(--binlog-no-trust)
         filter_args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
         [[ -z "${cur_user}" ]] || filter_args+=(--current-user="${cur_user}")
     fi
@@ -511,6 +583,7 @@ sql_dump_preflight() {
         fi
     fi
 
+    _PREFLIGHT_PKT="$(_restore_target_packet "${defaults_file}")"   # IT-RT8: the test import has the target's packet limit
     local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-extra-file"
     if [[ -z "${scratch_defaults}" ]]; then
         if [[ "${RESTORE_SKIP_TEST_IMPORT:-0}" == "1" || "${RIVETIT_RESTORE_SKIP_TEST_IMPORT:-0}" == "1" ]]; then
@@ -563,6 +636,7 @@ sql_dump_preflight() {
     register_exit_hook _preflight_drop_scratch
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP   # IT-RT8: a dropped SSH session ends the restore through the exit hooks too
     mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${_PREFLIGHT_SCRATCH_DB}\`" >/dev/null 2>&1 \
         || die "Cannot create a throwaway schema on the scratch instance. Nothing in '${db}' was changed."
     rc=0
@@ -584,7 +658,7 @@ sql_dump_preflight() {
     else
         warn "The test import does not run as the restore account (it runs as the scratch server's own account): privilege and DEFINER errors are judged by the checker above only."
     fi
-    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${imp_opt}=${imp_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet=1G "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
+    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${imp_opt}=${imp_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
     _PREFLIGHT_CHILD=$!
     wait "${_PREFLIGHT_CHILD}" || rc=$?
     _PREFLIGHT_CHILD=""

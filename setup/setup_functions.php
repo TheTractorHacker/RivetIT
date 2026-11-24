@@ -47,6 +47,69 @@ if (!function_exists('deleteDir')) {
 }
 
 // ------------------------------
+// setupCheckRestoreSql (IT-RT8)
+// ------------------------------
+if (!function_exists('setupCheckRestoreSql')) {
+    /**
+     * IT-RT8: the wizard restore used to feed db.sql to the server as config.php's account with no check at all (importSqlFile has no allowlist, no pinned session,
+     * no account check). Same gates as deploy/restore_admin_zip.sh and the restore drill: the account must be confined to its own schema (RivetRestoreAccount,
+     * the SHOW GRANTS allowlist, PUBLIC grants included) and the whole file must pass the exact-allowlist dump filter (deploy/lib/sql_dump_filter.php), which refuses
+     * other schemas, GRANT / USE / CREATE USER, LOAD_FILE, SLEEP and the rest. Throws RuntimeException with the reason; nothing has been changed when it does.
+     * The session is then pinned the way the filter models it (utf8mb4, plain sql_mode, a per-statement limit on MariaDB).
+     */
+    function setupCheckRestoreSql(object $mysqli, string $sqlPath, ?string $filterPath = null): void {
+        $filterPath = $filterPath ?? (__DIR__ . '/../deploy/lib/sql_dump_filter.php');
+        if (!is_file($filterPath)) {
+            throw new RuntimeException('the dump checker (deploy/lib/sql_dump_filter.php) is missing, so db.sql is not imported');
+        }
+        require_once $filterPath;
+        $row = $mysqli->query('SELECT DATABASE()');
+        $db = $row ? (string) ($row->fetch_row()[0] ?? '') : '';
+        if ($db === '') {
+            throw new RuntimeException('no database is selected');
+        }
+        $schemas = [];
+        $res = $mysqli->query('SHOW DATABASES');
+        while ($res && ($r = $res->fetch_row())) {
+            $schemas[] = (string) $r[0];
+        }
+        $grants = [];
+        $res = $mysqli->query('SHOW GRANTS');
+        while ($res && ($r = $res->fetch_row())) {
+            $grants[] = (string) $r[0];
+        }
+        // MariaDB >= 10.11: grants made TO PUBLIC apply to every account; the statement fails on other servers
+        $res = @$mysqli->query('SHOW GRANTS FOR PUBLIC');
+        while ($res && ($r = $res->fetch_row())) {
+            $grants[] = (string) $r[0];
+        }
+        [$why, $privs] = RivetRestoreAccount::judge($grants, $db, $schemas);
+        if ($why !== null) {
+            throw new RuntimeException('the database account in config.php is not limited to the application schema (' . $why . '); restore with deploy/restore_admin_zip.sh instead, or use the account install.sh created');
+        }
+        $cu = $mysqli->query('SELECT CURRENT_USER()');
+        $cur = $cu ? (string) ($cu->fetch_row()[0] ?? '') : '';
+        $fh = @fopen($sqlPath, 'rb');
+        if (!$fh) {
+            throw new RuntimeException('cannot read db.sql');
+        }
+        try {
+            $f = new RivetSqlDumpFilter($schemas, (string) $mysqli->server_info, $cur, $privs);
+            $f->run($fh);
+        } catch (RuntimeException $e) {
+            throw new RuntimeException('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300));
+        } finally {
+            fclose($fh);
+        }
+        $mysqli->query("SET NAMES utf8mb4");
+        $mysqli->query("SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
+        if (stripos((string) $mysqli->server_info, 'mariadb') !== false) {
+            @$mysqli->query('SET SESSION max_statement_time = 900');
+        }
+    }
+}
+
+// ------------------------------
 // importSqlFile
 // ------------------------------
 if (!function_exists('importSqlFile')) {
@@ -54,7 +117,7 @@ if (!function_exists('importSqlFile')) {
      * Import a SQL file via mysqli, supporting custom DELIMITER and multi statements.
      * Executes a trailing, non-delimited statement at EOF (if present).
      */
-    function importSqlFile(mysqli $mysqli, string $path): void {
+    function importSqlFile(object $mysqli, string $path): void {
         if (!is_file($path) || !is_readable($path)) {
             throw new RuntimeException("SQL file not found or unreadable: $path");
         }
@@ -67,13 +130,14 @@ if (!function_exists('importSqlFile')) {
         while (($line = fgets($fh)) !== false) {
             $trim = trim($line);
 
-            // skip comments and empty lines
-            if ($trim === '' || str_starts_with($trim, '--') || str_starts_with($trim, '#')) {
+            // skip comments and empty lines (IT-RT8: only BETWEEN statements; inside one the line is part of it, as the server reads it: a line that starts
+            // with "--" inside a multi-line string used to be dropped here, so this importer and the dump filter could disagree about where a string ends)
+            if ($statement === '' && ($trim === '' || str_starts_with($trim, '--') || str_starts_with($trim, '#'))) {
                 continue;
             }
 
-            // handle DELIMITER changes
-            if (preg_match('/^DELIMITER\s+(.+)$/i', $trim, $m)) {
+            // handle DELIMITER changes (only between statements, as the client does)
+            if ($statement === '' && preg_match('/^DELIMITER\s+(.+)$/i', $trim, $m)) {
                 $delimiter = $m[1];
                 continue;
             }
