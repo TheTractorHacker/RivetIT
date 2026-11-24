@@ -20,9 +20,9 @@ foreach ($files as $f) {
 }
 dsF_ok($leaky === [], 'T11: a direct request to ' . count($files) . ' static pop-up templates prints nothing' . ($leaky ? ' (leaks: ' . implode(', ', $leaky) . ')' : ''));
 // included by a page (script is a different file): the template still renders
-$wrapper = tempnam(sys_get_temp_dir(), 'rtbw') . '.php';
+$wrapper0 = tempnam(sys_get_temp_dir(), 'rtbw'); $wrapper = $wrapper0 . '.php';   // IT-RT9: the base file is removed too
 file_put_contents($wrapper, '<?php $client_id = 1; $asset_id = 1; $asset_name = "x"; $device_icon = "x"; $file_id = 1; include ' . var_export("$root/agent/modals/client/client_delete.php", true) . ';');
-$out = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=0 ' . escapeshellarg($wrapper) . ' 2>/dev/null'); @unlink($wrapper);
+$out = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=0 ' . escapeshellarg($wrapper) . ' 2>/dev/null'); @unlink($wrapper); @unlink($wrapper0);
 dsF_ok(str_contains($out, 'deleteClientModal1'), 'T11: the same template renders normally when a page includes it');
 $trust = (string) file_get_contents($root . '/trust.php');
 dsF_ok(str_contains($trust, "preg_replace('/^(\\d+\\.\\d+)\\..*\$/', '\$1', APP_VERSION)"), 'T11: trust.php passes only the release series');

@@ -16,7 +16,7 @@ require_once $root . '/vendor/autoload.php';
 require_once $root . '/functions.php';
 $GLOBALS['mysqli'] = null;
 require_once $root . '/includes/redis_guards.php';
-if (!rivetRedisGuardsOn()) { echo "SKIP: RivetCore redis module not available\n"; proc_terminate($proc); exit(0); }
+if (!rivetRedisGuardsOn()) { echo "SKIP: RivetCore redis module not available\n"; proc_terminate($proc); exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 $a = [];
 for ($i = 0; $i < 4; $i++) { $a[] = rivetRateLimit('it_rt_auth5:t', 3, 60, true)['allowed']; }
 $ok($a === [true, true, true, false], 'with Redis up the fail-closed limiter counts normally (3 allowed, 4th refused)');

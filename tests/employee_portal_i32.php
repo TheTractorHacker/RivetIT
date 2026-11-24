@@ -15,7 +15,7 @@ if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
 // IT-RT2: these tests drive the REAL mobile / employee sign-in over HTTP, which FAILS CLOSED when Redis is unreachable (IT-RT-IT-AUTH-5), so they need a
 // Redis of their own: a throwaway redis-server on a free port (never the live one). Without redis-server on PATH they skip, loudly, instead of failing.
 if (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1') {
-    if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(0); }
+    if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 }
 if (!preg_match('/scratch/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain scratch\n"); exit(2); }
 $root = dirname(__DIR__);

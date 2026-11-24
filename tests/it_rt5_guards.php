@@ -31,7 +31,7 @@ $up = $mode === 'up';
 if (!$up) { putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1'; }   // IT-RT7: the 'down' sub-modes really have no Redis, whatever the environment offers
 if ($up) {
     $redis = rivetitTestStartRedis();
-    if ($redis === null) { echo "SKIP  redis-server is not available here; the Redis-up guard checks did not run\n"; exit(0); }
+    if ($redis === null) { echo "SKIP  redis-server is not available here; the Redis-up guard checks did not run\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 }
 $m = itrtDb();   // session zone +00:00 = the "database clock"
 $GLOBALS['mysqli'] = $m;
@@ -134,6 +134,16 @@ foreach ([1, 2] as $k) {   // twelve requests from ONE address: 3 + 3, then more
     $clean();
 }
 itrtOk($real === $ghost, 'B3: mixing e-mail and display name from one address: real ' . implode('', array_map(fn($c) => $c === 200 ? 'o' : 'X', $real)) . ' = invented ' . implode('', array_map(fn($c) => $c === 200 ? 'o' : 'X', $ghost)));
+// IT-RT9 B3c: $gate folds the silent refusal (-2) into 'proceeds'. Keep the RAW kinds too (o = answered, s = silent -2, X = 429) over 40 failures spread over addresses and both identifiers, so a
+// regression that makes a real account answer differently from an invented name (429 instead of the plain wrong-password answer, or the reverse) fails here.
+$raw = fn(string $ip, string $n, int $uid, string $em): string => (function (int $r): string { return $r > 0 ? 'o' : ($r === -2 ? 's' : 'X'); })(rivetApiSigninGate($m, $ip, $n, $uid, $em, 'password', $uid > 0 ? 'Tech failed password on mobile API login' : 'Mobile API sign-in failed for an unknown account'));
+$kinds = function (array $names, int $uid, string $em, string $base) use ($raw, $clean): string { $o = ''; for ($i = 0; $i < 40; $i++) { $o .= $raw($base . ($i % 4) . '.' . ($i + 1), $names[$i % 2], $uid, $em); } $clean(); return $o; };
+$kReal = $kinds(['tech5@example.test', 'Scratch Tech5'], $u, 'tech5@example.test', '198.18.10.');
+$kGhost = $kinds(['ghost5@example.test', 'Ghost Five'], 0, '', '198.18.10.');
+// The raw strings DIFFER by design after the account ceiling (only a real account has one: it gets 's', the silent refusal, which a client sees as a plain wrong password; the side-channel
+// part of that is the round-7 timing item owned by the gate). What must never differ is what the client sees: answered (o/s) versus 429 (X), and where the 429s start.
+$seen = fn(string $k): string => strtr($k, 's', 'o');
+itrtOk($seen($kReal) === $seen($kGhost), "B3c: client-visible verdicts over 40 failures (answered / 429) are identical for a real account and an invented name (raw: real $kReal / invented $kGhost)");
 // B3b: account-wide failures spread over addresses and both identifiers (the old uid-keyed 25 ceiling) do not refuse a real name sooner than an invented one
 foreach ([['tech5@example.test', $u, 'tech5@example.test'], ['Scratch Tech5', $u, 'tech5@example.test'], ['ghost5@example.test', 0, ''], ['Ghost Five', 0, '']] as $j => [$n, $uid, $em]) {
     for ($a = 0; $a < 3; $a++) { for ($i = 0; $i < 5; $i++) { $gate("198.18.7.$j$a", $n, $uid, $em); } }   // 15 failures for each name over 3 addresses

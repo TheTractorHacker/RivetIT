@@ -295,7 +295,7 @@ if ($id !== null && in_array($sub, ['checklist', 'subtasks', 'comments', 'attach
         if ($method === 'POST' && $sub_id === null) {
             $new = projectTaskAddSubtask($mysqli, $ctx, (string) ($body['name'] ?? ''));
             if (!$new) api_error(400, 'name is required (and a subtask cannot have subtasks)');
-            logAction('Task', 'Create', 'API added a subtask to task ' . $tname, $ctx['client_id'], $new);
+            logAction('Task', 'Create', 'API added a subtask to task ' . logPlain($tname), $ctx['client_id'], $new);
             api_response(201, api_task_payload($mysqli, $new));
         }
     } elseif ($sub === 'comments') {
@@ -303,7 +303,7 @@ if ($id !== null && in_array($sub, ['checklist', 'subtasks', 'comments', 'attach
         if ($method === 'POST' && $sub_id === null) {
             $new = projectTaskCommentAdd($mysqli, $id, $uid, (string) ($body['body'] ?? ''));
             if (!$new) api_error(400, 'body is required');
-            logAction('Task', 'Edit', 'API commented on task ' . $tname, $ctx['client_id'], $id);
+            logAction('Task', 'Edit', 'API commented on task ' . logPlain($tname), $ctx['client_id'], $id);
             api_response(201, ['id' => $new]);
         }
         if (in_array($method, ['PATCH', 'PUT'], true) && $sub_id !== null) {
@@ -327,7 +327,7 @@ if ($id !== null && in_array($sub, ['checklist', 'subtasks', 'comments', 'attach
             if (projectTaskPostTooLarge()) api_error(413, 'That upload is larger than the server allows (the limit is ' . projectTaskHumanBytes(projectTaskUploadLimit()) . ')');
             $res = projectTaskAttachmentStore($mysqli, $ctx, $_FILES['file'] ?? [], $uid);
             if (!$res['ok']) api_error(400, $res['error']);
-            logAction('Task', 'Edit', 'API attached a file to task ' . $tname, $ctx['client_id'], $id);
+            logAction('Task', 'Edit', 'API attached a file to task ' . logPlain($tname), $ctx['client_id'], $id);
             api_response(201, ['id' => $res['id']]);
         }
         if ($method === 'DELETE' && $sub_id !== null) {
@@ -435,7 +435,7 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
     api_task_apply($mysqli, $id, $scope_project, $body, $uid, false);
     api_task_tx_commit($mysqli);
 
-    logAction('Task', 'Edit', 'API edited task ' . sanitizeInput($ctx['row']['task_name']), $ctx['client_id'], $id);
+    logAction('Task', 'Edit', 'API edited task ' . logPlain(sanitizeInput($ctx['row']['task_name'])), $ctx['client_id'], $id);
 
     api_response(200, api_task_payload($mysqli, $id));
 }
@@ -447,7 +447,7 @@ if ($method === 'DELETE' && $id !== null && $sub === null) {
     $ctx = api_task_context($mysqli, $id);
     projectTaskDelete($mysqli, $id);
 
-    logAction('Task', 'Delete', 'API deleted task ' . sanitizeInput($ctx['row']['task_name']), $ctx['client_id'], $id);
+    logAction('Task', 'Delete', 'API deleted task ' . logPlain(sanitizeInput($ctx['row']['task_name'])), $ctx['client_id'], $id);
 
     api_response(200, ['deleted' => true, 'id' => $id]);
 }

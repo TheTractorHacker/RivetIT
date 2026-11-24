@@ -827,8 +827,13 @@ ok((int) q1($db, "SELECT COUNT(*) FROM integration_legacy_keys WHERE lk_api_key_
 ok((int) q1($db, "SELECT COUNT(*) FROM integration_clients WHERE client_name = 'key to delete'") === 0 && (int) q1($db, "SELECT COUNT(*) FROM integration_clients WHERE client_name = 'key to delete'") === 0, 'no client reappears for it (no first-use conversion)');
 [$st] = api('GET', 'tickets', bearer($delTok));
 ok($st === 401, 'an access token issued before the delete stops working at the next request', "HTTP $st");
-[$st] = http('POST', '/api/v1/oauth/token', ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query(['grant_type' => 'client_credentials', 'client_id' => $delUid, 'client_secret' => $delSecretNew]));
-ok($st === 401, 'the deleted key\'s Client ID and secret no longer get a token', "HTTP $st");
+// IT-RT9: the sections above send well over 30 token requests a minute from 127.0.0.1, so with Redis down the token endpoint's own per-address limit (30 per 60 s, a
+// local counter) would answer 429 here instead of the 401 this asserts. Clear this run's local counters first, and assert that no token is issued whatever the status.
+foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/*/*') as $rlf) {
+    @unlink($rlf);
+}
+[$st, , $tj] = http('POST', '/api/v1/oauth/token', ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query(['grant_type' => 'client_credentials', 'client_id' => $delUid, 'client_secret' => $delSecretNew]));
+ok($st === 401 && !isset($tj['access_token']), 'the deleted key\'s Client ID and secret no longer get a token', "HTTP $st");
 ok(kbMediaResolvePrincipal('k' . $delId) === null && kbMediaResolvePrincipal('i' . $delClient) === null, 'signed media URLs of the deleted key stop resolving');
 $line = q($db, "SELECT log_description FROM logs WHERE log_type = 'Integration' AND log_action = 'Client Delete' ORDER BY log_id DESC LIMIT 1")[0]['log_description'] ?? '';
 ok((int) q1($db, "SELECT COUNT(*) FROM logs WHERE log_type = 'Integration' AND log_action = 'Client Delete'") === $logsBefore + 1 && str_contains($line, 'key to delete') && str_contains($line, (string) $delClient)

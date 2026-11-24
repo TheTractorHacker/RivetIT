@@ -19,6 +19,8 @@ require_once $root . '/functions.php';
 require_once $root . '/includes/redis_guards.php';
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC' WHERE company_id = 1");
+// IT-RT9: a setup INSERT that fails (full scratch disk, bad row) is a SETUP error (exit 2), not a logic failure of the assertion that counts the rows.
+$must = function (string $sql) use ($m): void { if (!mysqli_query($m, $sql) || mysqli_affected_rows($m) < 1) { fwrite(STDERR, "SETUP FAILED (" . substr($sql, 0, 60) . "...): " . mysqli_error($m) . "\n"); exit(2); } };
 $clean = function () use ($m, $redis): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.18.9%' OR log_ip LIKE '2001:db8:79%' OR log_ip LIKE '::ffff:198.18.9%' OR log_type = 'RT7 Room'"); if ($redis !== null) { rivetRedisProvider()->client()->flushdb(); } foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/rivetit-rl-*/*.rl') as $lf) { @unlink($lf); } /* IT-RT8: the local counters (Redis down) are state too */ };
 $clean();
 $GLOBALS['session_user_agent'] = 'x';
@@ -40,8 +42,8 @@ itrtOk($ok, 'A1: the SQL bucket condition agrees with rivetAddressBucket() for I
 // one row, many addresses
 $vals = [];
 for ($i = 0; $i < 3000; $i++) { $vals[] = "('Login','Failed','Failed login attempt using x','2001:db8:79:" . dechex(0x100 + $i) . "::1',0,UTC_TIMESTAMP())"; }
-mysqli_query($m, "INSERT INTO logs (log_type,log_action,log_description,log_ip,log_user_id,log_created_at) VALUES " . implode(',', $vals));
-mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Failed', log_description='Failed login attempt using x', log_ip='2001:db8:79:105::99', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
+$must("INSERT INTO logs (log_type,log_action,log_description,log_ip,log_user_id,log_created_at) VALUES " . implode(',', $vals));
+$must("INSERT INTO logs SET log_type='Login', log_action='Failed', log_description='Failed login attempt using x', log_ip='2001:db8:79:105::99', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
 $floor = rivetLogsFloorIdSince($m, 600);
 $t = microtime(true);
 $n = rivetLoginAddressFailures($m, '2001:db8:79:105::5', $floor, 600);
@@ -50,9 +52,9 @@ itrtOk($n === 2, "A2: rivetLoginAddressFailures counts the /64 only ($n of 3001 
 $c = rivetApiSigninCounts($m, '2001:db8:79:105::5', 0, '[k:abc]');
 itrtOk(is_array($c) && $c['addr'] === 0, 'A3: rivetApiSigninCounts runs on the new single-row query (API rows only: 0 here)');
 mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '2001:db8:79%'");
-mysqli_query($m, "INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x [k:abc]', log_ip='2001:db8:79:7::1', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
-mysqli_query($m, "INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x [k:abc]', log_ip='2001:db8:79:7::2', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
-mysqli_query($m, "INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x [k:abc]', log_ip='2001:db8:79:8::2', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
+$must("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x [k:abc]', log_ip='2001:db8:79:7::1', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
+$must("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x [k:abc]', log_ip='2001:db8:79:7::2', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
+$must("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x [k:abc]', log_ip='2001:db8:79:8::2', log_user_id=0, log_created_at=UTC_TIMESTAMP()");
 $c = rivetApiSigninCounts($m, '2001:db8:79:7::99', 0, '[k:abc]');
 itrtOk($c['addr'] === 2 && $c['ident'] === 2 && $c['identAll'] === 3, "A4: per-bucket and all-address counts come from one query (addr {$c['addr']} ident {$c['ident']} identAll {$c['identAll']})");
 $clean();
@@ -90,10 +92,10 @@ if ($redis !== null) {
 
 // ---- C: the recognised-address lookups are bounded by time (30 days), not by the newest 400000 rows
 mysqli_query($m, "DELETE FROM users WHERE user_email = 'rec7@example.test'");
-mysqli_query($m, "INSERT INTO users SET user_name='Rec Seven', user_email='rec7@example.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
+$must("INSERT INTO users SET user_name='Rec Seven', user_email='rec7@example.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
 $ru = (int) mysqli_insert_id($m);
-mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='2001:db8:79:3::5', log_user_id=$ru, log_created_at=UTC_TIMESTAMP() - INTERVAL 2 DAY");
-mysqli_query($m, "INSERT INTO logs (log_type,log_action,log_description,log_ip,log_user_id,log_created_at) SELECT 'RT7 Filler','x','x','198.18.99.1',0,UTC_TIMESTAMP() - INTERVAL 1 DAY FROM seq_1_to_450000");
+$must("INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='2001:db8:79:3::5', log_user_id=$ru, log_created_at=UTC_TIMESTAMP() - INTERVAL 2 DAY");
+$must("INSERT INTO logs (log_type,log_action,log_description,log_ip,log_user_id,log_created_at) SELECT 'RT7 Filler','x','x','198.18.99.1',0,UTC_TIMESTAMP() - INTERVAL 1 DAY FROM seq_1_to_450000");
 $cnt = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type = 'RT7 Filler'"))[0];
 unset($GLOBALS['rivet_addr_recognised']);
 itrtOk($cnt === 450000 && rivetLoginRecognisedIp('rec7@example.test', '2001:db8:79:3::99'), "C1 [$mode]: a success row 2 days old is still found under $cnt newer rows from other traffic (was: lost after 400000)");

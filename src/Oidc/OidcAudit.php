@@ -41,10 +41,18 @@ final class OidcAudit
         // flood used to write two rows per request with no limit at all.
         // IT-RT9: the same budgets cover the 'info' rows (a well-formed authorize request with no session wrote an info row, a log row and a pending row each, from any
         // number of addresses). 'ok' rows (a person who really signed in) are never dropped.
-        if ($result !== 'ok' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
+        // IT-RT9: the rows allow() COUNTS (a failed client authentication on the token endpoint) are exempt from both budgets: cheap refusals (authorize with an unknown
+        // client, which needs no secret) used to spend the budgets and so switch the database lockout off for the endpoint that checks a bcrypt secret. Those rows
+        // are bounded by the lockout itself (allow() answers 429 before another guess is checked). When the budget does suppress a row, ONE summary row per
+        // window says so, so the admin page is never blind.
+        $counted = $type === 'token' && ($reason === 'client_auth_failed' || $reason === 'client_not_sso');
+        if ($result !== 'ok' && !$counted && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
             $b = rivetAddressBucket($ip);
             $fam = $result === 'refused' ? 'oidc-rows' : 'oidc-rows-info';
             if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true)['allowed'] || !rivetRateLimit($fam . '-all', 600, 300, false, true)['allowed']) {
+                if ($result === 'refused' && rivetRateLimit('oidc-rows-summary', 1, 300, false, true)['allowed']) {
+                    self::record($db, 'budget', 'info', 'refused_rows_suppressed', 0, 0, 'refused-event rows are being dropped (flood); the lockout still counts failed client authentication');
+                }
                 return;
             }
         }

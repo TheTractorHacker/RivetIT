@@ -72,8 +72,11 @@ itrtOk($r === -2, "A6: an address recognised only for another account does not e
 $clean();
 
 // ---- B: an invented name behaves the same: same answers, same number of statements, same audit rows
-mysqli_query($m, "SET GLOBAL log_output = 'TABLE'");
-mysqli_query($m, "SET GLOBAL general_log = 1");
+// IT-RT9: this part needs the general log of the PRIVATE server (SET GLOBAL): without the privilege it is SKIPPED (exit 77), not a die further down, and the server's own settings
+// are put back at exit whatever happens (the log used to stay on when a later assertion died).
+$prevLog = mysqli_fetch_row(mysqli_query($m, "SELECT @@global.log_output, @@global.general_log")) ?: ['FILE', 0];
+if (!mysqli_query($m, "SET GLOBAL log_output = 'TABLE'") || !mysqli_query($m, "SET GLOBAL general_log = 1")) { echo "SKIP  the general-log half needs SET GLOBAL on the private test server (" . mysqli_error($m) . ")\n"; exit(77); }
+register_shutdown_function(static function () use ($prevLog): void { try { $c = itrtDb(); mysqli_query($c, "SET GLOBAL general_log = " . (int) $prevLog[1]); mysqli_query($c, "SET GLOBAL log_output = '" . mysqli_real_escape_string($c, (string) $prevLog[0]) . "'"); } catch (\Throwable $e) {} });
 $tid = (int) $val('SELECT CONNECTION_ID()');
 $stmts = function () use ($m, $tid): int {
     $r = mysqli_query($m, "SELECT COUNT(*) FROM mysql.general_log WHERE thread_id = $tid AND command_type IN ('Query','Execute') AND argument NOT LIKE '%general_log%' AND argument NOT LIKE 'SELECT log_id, log_created_at >= (%'");   // the log-window binary search (rivetLogsFloorIdSince) takes as many probes as the table's shape needs, whoever asks
