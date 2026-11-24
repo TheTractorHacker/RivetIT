@@ -104,6 +104,7 @@ rt8_accept('DELIMITER ;;<spaces><CR>', "DELIMITER ;;  \r\nSET @a=1;;\r\nDELIMITE
 // --- IT-RT8-view-order: a column alias that equals another view's name is not a dependency -----------------------------------------------------------------
 $src = (string) file_get_contents(__DIR__ . '/../admin/post/backup.php');
 if (preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm)) {
+    if (preg_match('/function backup_view_sql_skeleton\(.*?\n}\n/s', $src, $m2)) { eval($m2[0]); }
     eval($mm[0]);
     $o = backup_order_views(['v1' => 'CREATE VIEW `v1` AS select `t`.`id` AS `v2` from `t`', 'v2' => 'CREATE VIEW `v2` AS select `v1`.`v2` AS `x` from `v1`']);
     if ($o === ['v1', 'v2']) { echo "ok    alias `v2` in v1 does not reverse v2's dependency on v1\n"; } else { echo 'FAIL  alias order: ' . implode(',', $o) . "\n"; $fail++; }
@@ -126,7 +127,7 @@ foreach (['p1_nbsp_comment', 'p1b_nbsp_trigger', 'temp_escape', 'temp_frm'] as $
     elseif (stripos($r, 'latin1') !== false) { echo "FAIL  corpus $n with the latin1 header is refused only for the header: $r\n"; $fail++; }
     else { echo "ok    corpus $n + latin1 header: refused for its payload ($r)\n"; }
 }
-rt8_refuse('a comment inside an executable comment says it is a mariadb-dump limitation', "/*!50003 CREATE*/ /*!50003 trigger tr before insert on t for each row begin /* hello */ set new.a=1; end */;;\n", 'cannot load that file either');
+rt8_refuse('a comment inside an executable comment says it is a mariadb-dump limitation', "/*!50003 CREATE*/ /*!50003 trigger tr before insert on t for each row begin /* hello */ set new.a=1; end */;;\n", 'cannot be restored as it is');
 
 echo $fail === 0 ? "\nALL OK\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
