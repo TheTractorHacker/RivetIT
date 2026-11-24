@@ -31,15 +31,18 @@ require_once $root . '/config.php'; $GLOBALS['config_settings_enc_key'] = $confi
 require_once $root . '/includes/security_policy.php';
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 mysqli_query($m, "UPDATE settings SET config_login_key_required = 1, config_login_key_secret = 'S3cretKey' WHERE company_id = 1");
-$ck = 'Cookie: rivet_lk=' . urlencode(secLoginKeyPassValue('S3cretKey'));
+$ck = 'Cookie: rivet_lk=' . urlencode(secLoginKeyPassValue('S3cretKey'));   // MACed with the web install's key (config.php)
+$GLOBALS['config_settings_enc_key'] = str_repeat('k', 32);   // the API child's key
+$ckApi = 'Cookie: rivet_lk=' . urlencode(secLoginKeyPassValue('S3cretKey'));
+$GLOBALS['config_settings_enc_key'] = $config_settings_enc_key;
 [$web] = itrtStartServer('', [], $root);
 [$api] = itrtStartServer(__FILE__, ['ITRT_CHILD' => '1', 'ITRT_ROOT' => $root, 'RIVETIT_REDIS_PORT' => '1']);
 itrtOk(itrtHttp("http://127.0.0.1:$web/passkey_auth_begin.php", 'POST', '', [$ck])['code'] === 200, 'web passkey begin: the pass cookie opens it');
 itrtOk(itrtHttp("http://127.0.0.1:$web/passkey_auth_begin.php", 'POST', '', [])['code'] === 403, 'web passkey begin: no key, no cookie: refused');
 // the web request re-wraps the stored secret; the API child stubs decryptSetting(), so put the plain value back
 mysqli_query($m, "UPDATE settings SET config_login_key_secret = 'S3cretKey' WHERE company_id = 1");
-itrtOk(itrtHttp("http://127.0.0.1:$api/auth.php", 'GET', null, [$ck])['code'] === 401, 'API passkey begin: the pass cookie alone is refused (401)');
+itrtOk(itrtHttp("http://127.0.0.1:$api/auth.php", 'GET', null, [$ckApi])['code'] === 401, 'API passkey begin: the pass cookie alone is refused (401)');
 itrtOk(itrtHttp("http://127.0.0.1:$api/auth.php", 'GET', null, ['X-Login-Key: S3cretKey'])['code'] === 200, 'API passkey begin: the key itself still works');
-itrtOk(itrtHttp("http://127.0.0.1:$api/auth.php", 'POST', json_encode(['username' => 'x@example.test', 'password' => 'y']), [$ck, 'Content-Type: application/json'])['code'] === 401, 'API password sign-in: the pass cookie alone is refused (401, before any password is looked at)');
+itrtOk(itrtHttp("http://127.0.0.1:$api/auth.php", 'POST', json_encode(['username' => 'x@example.test', 'password' => 'y']), [$ckApi, 'Content-Type: application/json'])['code'] === 401, 'API password sign-in: the pass cookie alone is refused (401, before any password is looked at)');
 mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_login_key_secret = NULL WHERE company_id = 1");
 itrtDone();
