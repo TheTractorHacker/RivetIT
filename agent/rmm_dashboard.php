@@ -7,18 +7,39 @@ enforceUserPermission('module_rmm');
 // they're scoped via a subquery against assets; rmm_alerts/rmm_remote_sessions/
 // tickets/clients carry their own client_id and are scoped directly.
 $rmm_scoped = ($client_access_string && !$session_is_admin);
+// IT-RT3-RMM-ALERT-SCOPE: alerts of a department-less device (client_id NULL) are in scope too, like the device lists
+require_once dirname(__DIR__) . '/includes/rmm_alert_scope.php';
+$rmm_alert_ids = $rmm_scoped ? array_values(array_filter(array_map('intval', explode(',', (string) $client_access_string)))) : null;
 $rmm_asset_scope = $rmm_scoped ? "AND asset_id IN (SELECT asset_id FROM assets WHERE (asset_client_id = 0 OR asset_client_id IN ($client_access_string)))" : '';
 
-// Stats
-$stats = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT
-       SUM(rmm_status='online')  as online,
-       SUM(rmm_status='offline') as offline,
-       SUM(rmm_status='unknown') as unknown,
-       COUNT(*)                  as total
-     FROM asset_rmm_links
-     WHERE 1=1 $rmm_asset_scope"
-));
+// STATS-BEGIN
+// IT-RT3 (tiles vs rows): counted per ASSET, one link per asset (the Tactical link when config_rmm_prefer_tactical is on, else the first), the same
+// rule RMM Assets uses. An asset linked to two integrations used to count twice in Managed/Online/Offline/Unknown and in the health rollup.
+$rmm_chosen_links = [];
+$sql_all_links = mysqli_query($mysqli,
+    "SELECT arl.asset_id, arl.rmm_status, arl.rmm_needs_reboot, arl.rmm_maintenance_mode, arl.rmm_patches_pending,
+            arl.rmm_cpu_percent, arl.rmm_ram_percent, arl.rmm_disk_percent, i.type AS integration_type
+     FROM asset_rmm_links arl
+     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
+     WHERE 1=1 " . str_replace('asset_id IN', 'arl.asset_id IN', $rmm_asset_scope) . "
+     ORDER BY arl.id"
+);
+while ($lk = mysqli_fetch_assoc($sql_all_links)) {
+    $laid = intval($lk['asset_id']);
+    if (!isset($rmm_chosen_links[$laid]) || ($config_rmm_prefer_tactical && $lk['integration_type'] === 'tactical_rmm' && $rmm_chosen_links[$laid]['integration_type'] !== 'tactical_rmm')) {
+        $rmm_chosen_links[$laid] = $lk;
+    }
+}
+$stats = ['online' => 0, 'offline' => 0, 'unknown' => 0, 'total' => count($rmm_chosen_links)];
+$health = ['needs_reboot' => 0, 'maintenance' => 0, 'patches_pending' => 0, 'patches_ok' => 0, 'patches_unknown' => 0, 'resource_pressure' => 0];
+foreach ($rmm_chosen_links as $lk) {
+    if (isset($stats[(string) $lk['rmm_status']]) && in_array($lk['rmm_status'], ['online', 'offline', 'unknown'], true)) { $stats[(string) $lk['rmm_status']]++; }
+    $health['needs_reboot'] += (int) ((int) $lk['rmm_needs_reboot'] === 1);
+    $health['maintenance'] += (int) ((int) $lk['rmm_maintenance_mode'] === 1);
+    if ($lk['rmm_patches_pending'] === null) { $health['patches_unknown']++; } elseif ((int) $lk['rmm_patches_pending'] === 1) { $health['patches_pending']++; } else { $health['patches_ok']++; }
+    $health['resource_pressure'] += (int) (($lk['rmm_cpu_percent'] !== null && (int) $lk['rmm_cpu_percent'] >= 90) || ($lk['rmm_ram_percent'] !== null && (int) $lk['rmm_ram_percent'] >= 90) || ($lk['rmm_disk_percent'] !== null && (int) $lk['rmm_disk_percent'] >= 90));
+}
+// STATS-END
 
 $alert_counts = mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT
@@ -26,21 +47,8 @@ $alert_counts = mysqli_fetch_assoc(mysqli_query($mysqli,
        SUM(status='acknowledged') as ack_cnt,
        SUM(status IN ('new','ticket_failed') AND severity IN ('critical','error')) as critical_cnt
      FROM rmm_alerts
-     WHERE 1=1" . ($rmm_scoped ? " AND client_id IN ($client_access_string)" : '')
+     WHERE 1=1" . rivetRmmAlertScopeSql('', $rmm_alert_ids)
 ));
-
-// Fleet live-health rollup (uses the cached columns synced onto asset_rmm_links)
-$health = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT
-       SUM(rmm_needs_reboot=1)                                              AS needs_reboot,
-       SUM(rmm_maintenance_mode=1)                                          AS maintenance,
-       SUM(rmm_patches_pending=1)                                           AS patches_pending,
-       SUM(rmm_patches_pending=0)                                           AS patches_ok,
-       SUM(rmm_patches_pending IS NULL)                                     AS patches_unknown,
-       SUM(rmm_cpu_percent>=90 OR rmm_ram_percent>=90 OR rmm_disk_percent>=90) AS resource_pressure
-     FROM asset_rmm_links
-     WHERE 1=1 $rmm_asset_scope"
-)) ?: ['needs_reboot'=>0,'maintenance'=>0,'patches_pending'=>0,'patches_ok'=>0,'patches_unknown'=>0,'resource_pressure'=>0];
 
 // Dedup helper: an asset can have simultaneous links to more than one RMM
 // integration (e.g. both Tactical RMM and Level.io tracking the same
@@ -132,7 +140,7 @@ $sql_new_alerts = mysqli_query($mysqli,
      LEFT JOIN assets ast ON ast.asset_id = a.asset_id
      LEFT JOIN clients c ON c.client_id = a.client_id
      WHERE a.status IN ('new','ticket_failed')"
-     . ($rmm_scoped ? " AND a.client_id IN ($client_access_string)" : '') . "
+     . rivetRmmAlertScopeSql('a.', $rmm_alert_ids) . "
      ORDER BY FIELD(a.severity,'critical','error','warning','info'), a.created_at DESC
      LIMIT 15"
 );
@@ -186,7 +194,7 @@ $default_intg = $config_rmm_default_integration_id ?: ($integrations[0]['id'] ??
 
 // ---- Analytics: alert volume trend, severity breakdown, noisiest assets/clients ----
 // All set-based; client-scoped identically to the alert counts above.
-$alert_scope = $rmm_scoped ? " AND client_id IN ($client_access_string)" : '';
+$alert_scope = rivetRmmAlertScopeSql('', $rmm_alert_ids);
 
 // Alert volume trend (last 30 days, grouped by day)
 $trend_map = [];
@@ -226,7 +234,7 @@ $sql_noisy_assets = mysqli_query($mysqli,
      FROM rmm_alerts ra
      LEFT JOIN assets ast ON ast.asset_id = ra.asset_id
      WHERE ra.created_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY) AND ra.asset_id IS NOT NULL"
-     . ($rmm_scoped ? " AND ra.client_id IN ($client_access_string)" : '') . "
+     . rivetRmmAlertScopeSql('ra.', $rmm_alert_ids) . "
      GROUP BY ra.asset_id, ast.asset_name
      ORDER BY cnt DESC
      LIMIT 10");
