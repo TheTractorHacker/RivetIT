@@ -400,6 +400,17 @@ This skips every company/localization/admin-user prompt (the restored data alrea
 `install.sh` provisions the box and an empty database exactly as it normally would, then hands off to
 `restore.sh` to fill it in.
 
+**What is checked before anything is dropped (both restore scripts).** The dump goes through `lib/sql_dump_filter.php`, an exact
+allowlist: anything it does not recognise (a comment that is not a plain `-- ` line or one of the executable comments mysqldump writes, a
+backslash command, a `DELIMITER` that is not on its own line, `SET` with hex values, `CREATE TABLE ... AS SELECT`, `ALTER ... RENAME`, a body
+that names another schema on the server, ...) is refused. Then the dump is **test-imported** on an isolated database server, so a dump that
+passes the filter but fails in the server never reaches the target: by default a private temporary `mariadbd` is started on a unix socket
+under `RIVETIT_RESTORE_TMPDIR` (default `/var/tmp`) and removed again on exit, interrupt and termination;
+`RIVETIT_RESTORE_SCRATCH_DEFAULTS=<mysql defaults file>` names your own isolated server instead (a root-owned file; the server must hold no
+schemas of its own and must not be the target or a replica of it); `--skip-test-import` goes without, with a warning. The statement filter is
+defence in depth: the real isolation is the sandboxed client (`--sandbox --binary-mode --local-infile=0`), the test import, and a restore
+account that has rights on the target schema only.
+
 **Testing a restore without touching a real instance:** point `--app-dir` at a disposable one instead —
 either `install.sh --domain=restore-test.local --skip-tls --skip-firewall --skip-fail2ban` on a spare box
 or VM, or just `scripts/setup_cli.php --config-only` against a scratch database on this one — then inspect

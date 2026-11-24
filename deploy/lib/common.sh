@@ -99,10 +99,14 @@ mysql_require_sandbox() {
 # Directory of this library (deploy/lib), for helpers that ship next to it.
 _COMMON_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-# Throwaway-schema state for the optional scratch import; cleaned from the single EXIT trap (and INT/TERM, which exit through it).
+# Throwaway-schema state for the scratch import; cleaned from the single EXIT trap (and INT/TERM, which exit through it).
 _PREFLIGHT_SCRATCH_DEFAULTS=""
 _PREFLIGHT_SCRATCH_DB=""
 _PREFLIGHT_CHILD=""
+_PREFLIGHT_TEMP_DIR=""
+_PREFLIGHT_TEMP_PID=""
+_PREFLIGHT_TEMP_DEFAULTS=""
+_PREFLIGHT_TEMP_ERR=""
 _preflight_drop_scratch() {
     if [[ -n "${_PREFLIGHT_CHILD}" ]]; then
         kill "${_PREFLIGHT_CHILD}" 2>/dev/null || true
@@ -113,17 +117,77 @@ _preflight_drop_scratch() {
         mysql --defaults-extra-file="${_PREFLIGHT_SCRATCH_DEFAULTS}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${_PREFLIGHT_SCRATCH_DB}\`" >/dev/null 2>&1 || true
         _PREFLIGHT_SCRATCH_DB=""
     fi
+    if [[ -n "${_PREFLIGHT_TEMP_PID}" ]]; then
+        local i
+        kill "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || true
+        for i in $(seq 1 60); do kill -0 "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || break; sleep 0.5; done
+        kill -9 "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || true
+        wait "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || true
+        _PREFLIGHT_TEMP_PID=""
+    fi
+    if [[ -n "${_PREFLIGHT_TEMP_DIR}" ]]; then
+        rm -rf -- "${_PREFLIGHT_TEMP_DIR}" 2>/dev/null || true
+        _PREFLIGHT_TEMP_DIR=""
+    fi
+}
+
+# _preflight_start_temp_instance DUMP: start a private, throwaway database server (no defaults file, unix socket only, its own datadir and tmpdir, no
+# file privileges) just for the test import, so the default restore still test-imports the untrusted dump without touching the live server (IT-RT3 /
+# round-3 #86). Sets _PREFLIGHT_TEMP_DIR / _PREFLIGHT_TEMP_PID and prints the path of a client defaults file on stdout. Returns 1 with a reason on
+# stderr when it cannot (no server binary, not enough disk, startup failed).
+_preflight_start_temp_instance() {
+    local dump="$1" server="" installer="" base d need_kb have_kb dump_kb user_arg=() i
+    for server in mariadbd mysqld; do command_exists "${server}" && break; server=""; done
+    [[ -n "${server}" ]] || { _PREFLIGHT_TEMP_ERR="no mariadbd/mysqld binary on PATH"; return 1; }
+    for installer in mariadb-install-db mysql_install_db; do command_exists "${installer}" && break; installer=""; done
+    [[ -n "${installer}" ]] || { _PREFLIGHT_TEMP_ERR="no mariadb-install-db on PATH"; return 1; }
+    base="${RIVETIT_RESTORE_TMPDIR:-${TMPDIR:-/var/tmp}}"
+    [[ -d "${base}" && -w "${base}" ]] || { _PREFLIGHT_TEMP_ERR="${base} is not a writable directory (set RIVETIT_RESTORE_TMPDIR)"; return 1; }
+    dump_kb=$(( ($(stat -c %s -- "${dump}") + 1023) / 1024 ))
+    need_kb=$(( dump_kb * 4 + 400 * 1024 ))
+    have_kb="$(df -Pk -- "${base}" | awk 'NR==2{print $4}')"
+    [[ "${have_kb:-0}" -ge "${need_kb}" ]] || { _PREFLIGHT_TEMP_ERR="not enough free space in ${base} for a test import (need about $(( need_kb / 1024 )) MB, have $(( ${have_kb:-0} / 1024 )) MB; set RIVETIT_RESTORE_TMPDIR to a bigger disk)"; return 1; }
+    d="$(mktemp -d "${base%/}/rivetit-restore-test.XXXXXX")" || { _PREFLIGHT_TEMP_ERR="cannot create a temporary directory in ${base}"; return 1; }
+    chmod 700 "${d}"
+    _PREFLIGHT_TEMP_DIR="${d}"
+    register_exit_hook _preflight_drop_scratch
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if _rivetit_is_root; then
+        id mysql >/dev/null 2>&1 || { _PREFLIGHT_TEMP_ERR="running as root needs a 'mysql' system user for the temporary server"; return 1; }
+        chown mysql: "${d}"
+        user_arg=(--user=mysql)
+    fi
+    mkdir -p "${d}/data" "${d}/tmp"
+    if _rivetit_is_root; then chown mysql: "${d}/data" "${d}/tmp"; fi
+    "${installer}" --no-defaults "${user_arg[@]}" --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >"${d}/install.log" 2>&1 \
+        || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed (see ${d}/install.log, removed on exit)"; return 1; }
+    "${server}" --no-defaults "${user_arg[@]}" --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/s.sock" --pid-file="${d}/s.pid" --skip-networking \
+        --log-error="${d}/err.log" --innodb-buffer-pool-size=128M --innodb-log-file-size=32M --local-infile=0 --secure-file-priv="${d}/tmp" >/dev/null 2>&1 &
+    _PREFLIGHT_TEMP_PID=$!
+    printf '[client]\nsocket=%s\nuser=root\n' "${d}/s.sock" > "${d}/client.cnf"
+    for i in $(seq 1 120); do
+        kill -0 "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || { _PREFLIGHT_TEMP_ERR="the temporary server exited at startup (see ${d}/err.log, removed on exit)"; return 1; }
+        mysql --defaults-extra-file="${d}/client.cnf" -e 'SELECT 1' >/dev/null 2>&1 && break
+        sleep 0.5
+    done
+    mysql --defaults-extra-file="${d}/client.cnf" -e 'SELECT 1' >/dev/null 2>&1 || { _PREFLIGHT_TEMP_ERR="the temporary server did not start answering within 60 s"; return 1; }
+    _PREFLIGHT_TEMP_DEFAULTS="${d}/client.cnf"
 }
 
 # sql_dump_preflight: check a dump BEFORE anything in the target database is dropped.
-#  1. The whole dump goes through deploy/lib/sql_dump_filter.php, a real tokenizer (strings, comments, executable comments, DELIMITER) with a
-#     statement allowlist: a backslash command, USE/CONNECT/SOURCE/LOAD DATA/SYSTEM/GRANT, CREATE/DROP DATABASE, a schema-qualified object
-#     in a statement header, LOAD_FILE/OUTFILE/DUMPFILE or a SQL mode that changes quoting is refused, however it is wrapped in comments or
-#     split over lines. (This replaces the old line-anchored grep, which a leading comment or a second statement on the line got past.)
-#  2. A test import (sandboxed) runs ONLY on an isolated scratch instance: set RIVETIT_RESTORE_SCRATCH_DEFAULTS to a mysql defaults file
-#     for a SEPARATE server that holds no data of yours. It is never run on the target's own server (the untrusted dump would run next to
-#     the live data), and it is refused when that file points at the same server as the target. The throwaway schema is dropped on exit,
-#     interrupt and termination. Without the variable the step is skipped with a note; the real import is sandboxed either way.
+#  1. The whole dump goes through deploy/lib/sql_dump_filter.php, an exact-allowlist tokenizer (strings, comments, executable comments, DELIMITER):
+#     anything it does not recognise is hostile (a backslash command, USE/CONNECT/SOURCE/LOAD DATA/SYSTEM/GRANT, CREATE/DROP DATABASE, a
+#     schema-qualified name, an executable comment that is not one mysqldump writes, a hex-built SQL mode ...). Bodies of views/triggers/routines may not
+#     name a schema that exists on the target's server (SHOW DATABASES is fed to the filter). The filter is defence in depth: the real isolation is the
+#     client flags (MYSQL_SANDBOX_ARGS), the test import below and, where you can, a restore account that only has rights on the target schema.
+#  2. A test import (sandboxed) always runs, ONLY on an isolated instance, never on the target's own server:
+#       - RIVETIT_RESTORE_SCRATCH_DEFAULTS=<mysql defaults file> names a SEPARATE server that holds no user schemas (root-owned file, not group/other
+#         writable; the server must be dedicated to this: it is refused when it holds any schema of its own, or the target's); or
+#       - unset (the default): a private temporary mariadbd is started on a unix socket in RIVETIT_RESTORE_TMPDIR (default /var/tmp), the dump is
+#         imported there and the server and its files are removed again on exit, interrupt and termination;
+#       - RESTORE_SKIP_TEST_IMPORT=1 (the scripts' --skip-test-import) skips it on purpose, with a warning. Nothing else skips it.
+#     The throwaway schema is dropped on exit, interrupt and termination.
 # $1 = mysql --defaults-extra-file of the TARGET, $2 = dump file, $3 = target database name. Needs mysql_require_sandbox to have run.
 sql_dump_preflight() {
     local defaults_file="$1" dump="$2" db="$3"
@@ -134,7 +198,7 @@ sql_dump_preflight() {
     deny_file="$(mktemp)"; register_tmpfile "${deny_file}"
     mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null \
         || die "Cannot list the schemas on the target server to check the dump against (SHOW DATABASES failed). Nothing in '${db}' was changed."
-    out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" "${dump}" 2>&1)" || rc=$?
+    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
     fi
@@ -142,15 +206,38 @@ sql_dump_preflight() {
 
     local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}"
     if [[ -z "${scratch_defaults}" ]]; then
-        info "No isolated scratch instance configured (RIVETIT_RESTORE_SCRATCH_DEFAULTS), so no test import was run; the real import is sandboxed (--sandbox --binary-mode --local-infile=0)."
-        return 0
+        if [[ "${RESTORE_SKIP_TEST_IMPORT:-0}" == "1" || "${RIVETIT_RESTORE_SKIP_TEST_IMPORT:-0}" == "1" ]]; then
+            warn "The test import was skipped on request (--skip-test-import): the dump was only checked by the statement allowlist; the real import is sandboxed (--sandbox --binary-mode --local-infile=0)."
+            return 0
+        fi
+        info "Starting a private temporary database server for the test import (set RIVETIT_RESTORE_SCRATCH_DEFAULTS to use your own isolated one, or pass --skip-test-import to skip it)..."
+        _preflight_start_temp_instance "${dump}" \
+            || die "Cannot run the test import on a temporary server: ${_PREFLIGHT_TEMP_ERR:-unknown reason}. Nothing in '${db}' was changed. Fix that, point RIVETIT_RESTORE_SCRATCH_DEFAULTS at an isolated server, or re-run with --skip-test-import to go without it."
+        scratch_defaults="${_PREFLIGHT_TEMP_DEFAULTS}"
+    else
+        [[ -r "${scratch_defaults}" ]] || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} is not readable. Nothing in '${db}' was changed."
+        # The defaults file decides which server the root-run client talks to and which plugins it loads: it must not be rewritable by anyone else.
+        local why
+        why="$(rivetit_path_trusted "${scratch_defaults}")" || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} is not trusted (${why}): it and its folders must be owned by root and not group/other writable. Nothing in '${db}' was changed."
+        if grep -qiE '^[[:space:]]*(plugin[-_]dir|default[-_]auth|plugin[-_]load|init[-_]command|pager|tee|local[-_]infile[[:space:]]*=[[:space:]]*(1|on|true))' "${scratch_defaults}"; then
+            die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} sets a plugin / init-command / pager / tee / local-infile option, which is refused. Nothing in '${db}' was changed."
+        fi
     fi
-    [[ -r "${scratch_defaults}" ]] || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} is not readable. Nothing in '${db}' was changed."
-    local ident_q="SELECT CONCAT_WS('|', @@hostname, @@port, @@socket, @@datadir)" id_target id_scratch
-    id_target="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)"
+    local ident_q="SELECT CONCAT_WS('|', @@hostname, @@port, @@socket, @@datadir)" id_target id_scratch wsrep_t wsrep_s
+    local wsrep_q="SHOW GLOBAL STATUS LIKE 'wsrep_cluster_state_uuid'"
+    wsrep_t="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${wsrep_q}" 2>/dev/null | awk '{print $2}' || true)"
+    wsrep_s="$(mysql --defaults-extra-file="${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${wsrep_q}" 2>/dev/null | awk '{print $2}' || true)"
+    id_target="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)|${wsrep_t}"
     id_scratch="$(mysql --defaults-extra-file="${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)"
-    [[ -n "${id_scratch}" ]] || die "Cannot connect to the scratch instance named by RIVETIT_RESTORE_SCRATCH_DEFAULTS. Nothing in '${db}' was changed."
-    [[ "${id_scratch}" != "${id_target}" ]] || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS points at the same server as the restore target; the test import must run on a separate instance. Nothing in '${db}' was changed."
+    [[ -n "${id_scratch}" ]] || die "Cannot connect to the scratch instance. Nothing in '${db}' was changed."
+    id_scratch="${id_scratch}|${wsrep_s}"
+    [[ "${id_scratch}" != "${id_target}" ]] || die "The scratch instance is the same server as the restore target; the test import must run on a separate instance. Nothing in '${db}' was changed."
+    # Not the same server under another name (a replica, a second endpoint of one Galera cluster, ...): a scratch server has NO user schemas at all, so the
+    # target's schema (and every other one) must be absent from it.
+    local user_schemas
+    user_schemas="$(mysql --defaults-extra-file="${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema','mysql','performance_schema','sys') AND SCHEMA_NAME NOT LIKE 'rcheck\\_%'" 2>/dev/null)" \
+        || die "Cannot list the schemas on the scratch instance. Nothing in '${db}' was changed."
+    [[ -z "${user_schemas}" ]] || die "The scratch instance holds schemas of its own ($(echo "${user_schemas}" | head -3 | tr '\n' ' ')...): a test import server must hold no data (it may be the target's server or a replica of it). Nothing in '${db}' was changed."
     _PREFLIGHT_SCRATCH_DEFAULTS="${scratch_defaults}"
     _PREFLIGHT_SCRATCH_DB="rcheck_$$_${RANDOM}"
     register_exit_hook _preflight_drop_scratch

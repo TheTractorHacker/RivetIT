@@ -116,6 +116,10 @@ Options:
   --no-pre-restore-backup-confirmed
                               Skip taking a safety backup of --app-dir's
                               current state before overwriting it.
+  --skip-test-import           Do not test-import the dump on an isolated database server before touching the
+                              target. Default: a private temporary server is started for it (or the one named
+                              by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
+                              but fails in the server is refused before anything is dropped.
   --unattended                 Cron-friendly: log file only, no terminal echo.
   --help                       Show this help and exit.
 
@@ -148,6 +152,7 @@ parse_args() {
             --allow-unauthenticated)   ALLOW_UNAUTH=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --unattended)               UNATTENDED=1 ;;
+            --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
             --help|-h)
                 print_help
                 exit 0

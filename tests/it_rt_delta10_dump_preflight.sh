@@ -16,6 +16,9 @@ mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$DB\`; CREATE DATABA
 printf '[client]\nsocket=%s\nuser=%s\npassword=%s\n' "$DSC_SOCK" "$DSC_USER" "${DSC_PASS:-}" > "$T/d.cnf"
 source "$ROOT/deploy/lib/common.sh"; set +e
 mysql_require_sandbox
+# the filter-focused runs below skip the test import (the default is a temporary server per run); the section further down turns it back on
+export RESTORE_SKIP_TEST_IMPORT=1 RIVETIT_RESTORE_TMPDIR="$T"
+export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T"   # the scratch defaults file must be "root-owned": this test stands in for root
 [[ " ${MYSQL_SANDBOX_ARGS[*]} " == *" --local-infile=0 "* && " ${MYSQL_SANDBOX_ARGS[*]} " == *" --binary-mode "* && " ${MYSQL_SANDBOX_ARGS[*]} " == *" --sandbox "* ]] && ok "client args: ${MYSQL_SANDBOX_ARGS[*]}" || bad "sandbox args: ${MYSQL_SANDBOX_ARGS[*]}"
 run(){ ( sql_dump_preflight "$T/d.cnf" "$1" "$DB" ) >"$T/out" 2>&1; echo $?; }
 SECRET="$T/rootonly.txt"; echo topsecret > "$SECRET"
@@ -157,10 +160,10 @@ printf "LOAD DATA LOCAL INFILE '%s' INTO TABLE lt;\n" "$SECRET" | mysql --defaul
 
 # the scratch-instance test import: a second private server
 if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; then
-  D2="$T/s2"; mkdir -p "$D2/data"; mariadb-install-db --no-defaults --datadir="$D2/data" --auth-root-authentication-method=normal >/dev/null 2>&1
+  D2="$T/s2"; mkdir -p "$D2/data"; mariadb-install-db --no-defaults --skip-test-db --datadir="$D2/data" --auth-root-authentication-method=normal >/dev/null 2>&1
   mariadbd --no-defaults --datadir="$D2/data" --socket="$D2/s.sock" --skip-networking --pid-file="$D2/p.pid" --user="$(id -un)" >"$D2/log" 2>&1 & S2PID=$!
   for _ in $(seq 1 40); do mariadb -S "$D2/s.sock" -uroot -e 'select 1' >/dev/null 2>&1 && break; sleep 0.5; done
-  printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"
+  printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
   [[ "$(run "$T/good.sql")" == 0 ]] && grep -q "scratch instance passed" "$T/out" && ok "test import on an isolated scratch instance passes" || { bad "scratch import"; cat "$T/out"; }
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
@@ -176,8 +179,32 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 1
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
   # a scratch file pointing at the target's own server is refused
-  RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/d.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "same server" "$T/out" && ok "a scratch file that points at the target's server is refused" || bad "same-server scratch accepted"
+  chmod 600 "$T/d.cnf"; RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/d.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "same server" "$T/out" && ok "a scratch file that points at the target's server is refused" || bad "same-server scratch accepted"
+  # IT-RT3: scratch defaults file must be trusted; plugin / init-command lines refused; a scratch server that holds schemas is refused
+  RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; chmod 666 "$T/scratch.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "not trusted" "$T/out" && ok "a group/other-writable scratch defaults file is refused" || bad "writable scratch defaults accepted (rc=$rc)"
+  chmod 600 "$T/scratch.cnf"; printf 'plugin-dir=/tmp/evil\n' >> "$T/scratch.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "plugin" "$T/out" && ok "a scratch defaults file with plugin-dir is refused" || bad "plugin-dir accepted (rc=$rc)"
+  printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
+  mariadb -S "$D2/s.sock" -uroot -e "CREATE DATABASE userdata_x"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "holds schemas of its own" "$T/out" && ok "a scratch server that holds a schema of its own is refused" || bad "scratch with user schemas accepted (rc=$rc)"
+  mariadb -S "$D2/s.sock" -uroot -e "DROP DATABASE userdata_x"
   unset RIVETIT_RESTORE_SCRATCH_DEFAULTS
+  # IT-RT3 (#86): with nothing configured the default is a private temporary server, not "skipped"
+  unset RESTORE_SKIP_TEST_IMPORT
+  runb(){ bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$1" "$DB" >"$T/out" 2>&1; echo $?; }
+  leftover(){ ls -d "$T"/rivetit-restore-test.* 2>/dev/null | head -1; }
+  [[ "$(runb "$T/good.sql")" == 0 ]] && grep -q "private temporary database server" "$T/out" && grep -q "scratch instance passed" "$T/out" && ok "default: the dump is test-imported on a private temporary server" || { bad "default test import"; cat "$T/out"; }
+  [[ -z "$(leftover)" ]] && ok "... which is gone again (no directory left behind)" || bad "temporary server directory left: $(leftover)"
+  printf 'CREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (2,3,4);\n' > "$T/trunc.sql"
+  rc="$(runb "$T/trunc.sql")"; [[ "$rc" != 0 ]] && grep -q "nothing in" "$T/out" && ok "default: a dump that passes the filter but fails in the server is refused before the target is touched (the #86 case)" || { bad "failing dump accepted (rc=$rc)"; cat "$T/out"; }
+  [[ -z "$(leftover)" ]] && ok "... and the temporary server is cleaned after the failure" || bad "left: $(leftover)"
+  rc="$(RESTORE_SKIP_TEST_IMPORT=1 runb "$T/trunc.sql")"; [[ "$rc" == 0 ]] && grep -q "skipped on request" "$T/out" && ok "--skip-test-import skips it on purpose, with a warning" || bad "skip flag (rc=$rc)"
+  # SIGTERM while the temporary server is up removes it
+  bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$T/slow.sql" "$DB" >/dev/null 2>&1 & p=$!
+  for _ in $(seq 1 120); do [[ -n "$(leftover)" ]] && break; sleep 0.25; done
+  [[ -n "$(leftover)" ]] && ok "the temporary server directory exists while the run is going" || bad "never saw the temporary directory"
+  sleep 4; kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 2
+  [[ -z "$(leftover)" ]] && ok "after SIGTERM the temporary server and its files are gone" || bad "left after SIGTERM: $(leftover)"
+  pgrep -f "rivetit-restore-test" >/dev/null && bad "a temporary mariadbd is still running" || ok "no temporary mariadbd process is left"
+  export RESTORE_SKIP_TEST_IMPORT=1
 else echo "SKIP scratch-instance tests: mariadbd / mariadb-install-db not available"; fi
 grep -q 'sql_dump_preflight' "$ROOT/deploy/restore_admin_zip.sh" && grep -q 'sql_dump_preflight' "$ROOT/deploy/restore.sh" && ok "both restore scripts call it" || bad "scripts do not call the preflight"
 awk '/sql_dump_preflight "/{p=NR} /drop_sql="\$\(mysql/{d=NR} END{exit !(p && d && p<d)}' "$ROOT/deploy/restore_admin_zip.sh" && ok "restore_admin_zip.sh: preflight runs before the DROP step" || bad "preflight not before drop"
