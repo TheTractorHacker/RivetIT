@@ -35,7 +35,7 @@ $ok($r['ok'] && is_file("$tmp/uploads2/scripts/run.ps1"), 'IT-DS-152: a stored .
 
 // ---- wizard over HTTP with a scratch DB ----
 file_put_contents("$root/config.php", "<?php\n\$dbhost='localhost';\n\$dbusername=" . var_export($user, true) . ";\n\$dbpassword=" . var_export($pass, true) . ";\n\$database=" . var_export($db, true) . ";\n\$mysqli=mysqli_connect(\$dbhost,\$dbusername,\$dbpassword,\$database) or die('x');\n\$config_enable_setup = 1;\n\$config_https_only = FALSE;\n\$config_base_url='localhost';\n");
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $pid = (int) trim((string) shell_exec(sprintf('php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!', $port, escapeshellarg($root))));
 register_shutdown_function(function () use ($root, $pid, $tmp) { @unlink("$root/config.php"); if ($pid > 0) { posix_kill($pid, SIGTERM); } shell_exec('rm -rf ' . escapeshellarg($tmp)); });
 usleep(700000);

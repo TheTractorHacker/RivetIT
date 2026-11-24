@@ -1,6 +1,7 @@
 <?php
 require_once "includes/inc_all.php";
 enforceUserPermission('module_rmm');
+require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/rmm_scr_ui.php';   // the one Scripts area: tab strip, provider name, the import into the library
 
 $categories = ['Maintenance', 'Repair', 'Inventory', 'Security', 'Software Install'];
@@ -20,6 +21,13 @@ if ($scripts_library_on && $_SERVER['REQUEST_METHOD'] === 'GET' && !rivetRmmScrL
 // Handle add/edit/delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
     if (!validateCSRFToken($_POST['csrf_token'])) { flash_alert('Invalid CSRF token', 'danger'); redirect(); }
+
+    // IT-RT2 (IT-RMM-4): these scripts are shared and run as SYSTEM; a technician restricted to some clients may not create, overwrite, import or delete them.
+    if ((isset($_POST['save_script']) || isset($_POST['import_legacy']) || isset($_POST['delete_script'])) && rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id)) {
+        logAction('RMM', 'Script Write Denied', "$session_name (restricted to some clients) tried to change the shared scripts");
+        flash_alert('Scripts are shared by every technician, so a technician restricted to some clients cannot add, change, import or delete them. Ask an administrator.', 'danger');
+        redirect();
+    }
 
     if (isset($_POST['save_script'])) {
         // IT-10: a saved script runs as SYSTEM on endpoints, so writing a body needs the same level as running a free-form script.
@@ -87,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
 // Build scripts query
 // IT-RT-IT-TENANT-5: a department-restricted agent only sees devices and runs of departments they may access (same rule as rmm_dashboard.php)
 $rmm_scoped = ($client_access_string && !$session_is_admin);
-$rmm_run_scope = $rmm_scoped ? " AND sr.asset_id IN (SELECT asset_id FROM assets WHERE asset_client_id IN ($client_access_string))" : '';
+$rmm_run_scope = $rmm_scoped ? " AND sr.asset_id IN (SELECT asset_id FROM assets WHERE (asset_client_id = 0 OR asset_client_id IN ($client_access_string)))" : '';
 
 $scripts_where = "1=1";
 if ($filter_cat)  { $scripts_where .= " AND s.category='" . mysqli_real_escape_string($mysqli, $filter_cat) . "'"; }
@@ -122,7 +130,7 @@ $sql_online_assets = mysqli_query($mysqli,
      JOIN assets a ON a.asset_id = arl.asset_id
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
      WHERE arl.rmm_status='online' AND arl.tactical_agent_id IS NOT NULL AND arl.tactical_agent_id != ''"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY c.client_name, arl.hostname"
 );
 
@@ -133,7 +141,7 @@ $sql_runs = mysqli_query($mysqli,
      LEFT JOIN rmm_scripts s ON s.id = sr.script_id
      LEFT JOIN assets a ON a.asset_id = sr.asset_id
      LEFT JOIN users u ON u.user_id = sr.user_id
-     WHERE 1=1" . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     WHERE 1=1" . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY sr.started_at DESC LIMIT 25"
 );
 ?>
@@ -348,7 +356,7 @@ if ($legacy_can_import): ?>
             <td><span class="badge badge-<?= $run_badge ?>"><?= $run['status'] ?></span></td>
             <td class="small text-muted" style="white-space:nowrap"><?= nullable_htmlentities(rivetFormatTime($run['started_at'], 'local', true, 'Y-m-d H:i')) ?></td>
             <td class="small" style="max-width:250px;overflow:hidden">
-                <?php if ($run['output']): ?>
+                <?php if ($run['output'] && lookupUserPermission('module_rmm_scripts') >= 1): // IT-RT2: previews need the scripts module, as the full output page does ?>
                 <code class="text-muted" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:250px;font-size:11px">
                     <?= nullable_htmlentities(substr(trim($run['output']), 0, 150)) ?>
                 </code>

@@ -74,7 +74,8 @@ $longopts = [
     "non-interactive",
     "config-only",
     "use-existing-keyfile",
-    "settings-enc-key:"
+    "settings-enc-key:",
+    "keyfile:"
 ];
 
 $options = getopt($shortopts, $longopts);
@@ -106,6 +107,9 @@ if (isset($options['help'])) {
     echo "  --use-existing-keyfile\tA database whose name contains 'scratch' or 'test' refuses to adopt an existing key file\n";
     echo "  \t\t\t(it would encrypt throwaway data under the REAL key ring, e.g. /etc/rivetit/keys.json);\n";
     echo "  \t\t\tpass this to allow it, or set RIVETIT_KEYFILE to a path of its own.\n";
+    echo "  --keyfile=<path>\tKey file for this install (also: RIVETIT_KEYFILE). Required for a\n";
+    echo "  \t\t\tscratch/test-looking database name, and it may not be the live\n";
+    echo "  \t\t\t/etc/rivetit/keys.json.\n";
     echo "  --help\t\tShow this help message\n\n";
     echo "If running interactively (without --non-interactive), any missing required arguments will be prompted.\n";
     echo "If running non-interactively, all required arguments must be provided.\n\n";
@@ -224,6 +228,20 @@ if (empty($host)) $host = "localhost";
 $username = getOptionOrPrompt('username', "Enter the database username", true);
 $password = getOptionOrPrompt('password', "Enter the database password", true);
 
+// IT-RT2: never let a scratch/test install adopt the host's live key ring.
+if (!$config_only) {
+    require_once __DIR__ . '/../includes/setup_keyfile_guard.php';
+    if (isset($options['keyfile']) && is_string($options['keyfile']) && $options['keyfile'] !== '') {
+        putenv('RIVETIT_KEYFILE=' . $options['keyfile']);
+        $_ENV['RIVETIT_KEYFILE'] = $options['keyfile'];
+    }
+    $kf_err = rivetSetupKeyfileGuard((string) $database, (string) (getenv('RIVETIT_KEYFILE') ?: ''));
+    if ($kf_err !== null) {
+        fwrite(STDERR, $kf_err);
+        exit(2);
+    }
+}
+
 // Base URL
 $base_url = getOptionOrPrompt('base-url', "Enter the base URL (e.g. rivetit.example.com)", true);
 $base_url = rtrim($base_url, '/');
@@ -316,6 +334,10 @@ $new_config .= "\$installation_id = '$installation_id';\n";
 // and before this line existed no code path ever created it, so every install
 // silently stored those columns in cleartext.
 $new_config .= "\$config_settings_enc_key = '$settings_enc_key';\n";
+if (!$config_only && (string) (getenv('RIVETIT_KEYFILE') ?: '') !== '') {
+    // IT-RT2: the key file chosen with --keyfile / RIVETIT_KEYFILE is also where the running app looks for it
+    $new_config .= "\$config_keyfile = " . var_export((string) getenv('RIVETIT_KEYFILE'), true) . ";\n";
+}
 
 if (file_put_contents("../config.php", $new_config) === false) {
     die("Failed to write config.php. Check file permissions.\n");

@@ -672,6 +672,7 @@ function projectTaskAttachmentStore($mysqli, array $ctx, array $file, int $user_
     if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
         return ['ok' => false, 'error' => 'The upload folder could not be created.'];
     }
+    if (function_exists('uploadFolderGuard')) { uploadFolderGuard($dir); }
     $reference = bin2hex(random_bytes(20));
     if (!move_uploaded_file($file['tmp_name'], $dir . $reference)) {
         return ['ok' => false, 'error' => 'The file could not be saved.'];

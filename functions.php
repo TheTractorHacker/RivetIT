@@ -161,6 +161,7 @@ function copyDirectory($src, $dst) {
 
     if (!is_dir($dst)) {
         mkdir($dst, 0775, true);
+        uploadFolderGuard($dst);
     }
 
     $items = scandir($src);
@@ -614,6 +615,17 @@ function formatPhoneNumber($phoneNumber, $country_code = '', $show_country_code 
     return $show_country_code && $country_code ? "+$country_code $formatted" : $formatted;
 }
 
+/**
+ * IT-RT2 (IT-RMM-5): json_encode() for a value printed inside a <script> block or a quoted HTML attribute. The HEX flags turn < > & ' " into
+ * \u003C \u003E \u0026 \u0027 \u0022, so a device or user supplied string such as "<!--<script>" or "</script>" can neither end the script
+ * block nor open an HTML comment, and cannot break out of an attribute. Use it for every inline-script value; plain json_encode() stays for
+ * API responses.
+ */
+function jsonForScript($value): string {
+    $json = json_encode($value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    return $json === false ? 'null' : $json;
+}
+
 function mkdirMissing($dir) {
     if (!is_dir($dir)) {
         mkdir($dir);
@@ -641,6 +653,11 @@ function uploadFolderGuard($dir): bool {
     }
     if (preg_match('#(^|/)uploads/(kb|training|task_attachments)(/|$)#', $d) && !is_file($dir . '/.htaccess')) {
         $ok = (@file_put_contents($dir . '/.htaccess', "# IT-DS-34: never served directly; files are delivered by a PHP script after an access check.\nRequire all denied\n") !== false) && $ok;
+    }
+    // IT-RT2 (IT-DELTA-13): a recursive mkdir() creates the parents too; guard every folder between uploads/ and this one.
+    $parent = str_replace('\\', '/', dirname($dir));
+    if (basename($dir) !== 'uploads' && preg_match('#(^|/)uploads(/|$)#', $parent) && is_dir($parent) && $parent !== $dir) {
+        $ok = uploadFolderGuard($parent) && $ok;
     }
     return $ok;
 }
@@ -2919,8 +2936,9 @@ function checkFileUpload($file, $allowed_extensions)
  *
  * Call sites re-validate the name before building a path from it, which is right -
  * but five of them had hand-rolled `/^[a-zA-Z0-9]+\.[a-zA-Z0-9]+$/`, and that
- * REJECTED VALID UPLOADS. checkFileUpload() above names files
- * md5_file() . randomString(2) . '.' . $extension, and randomString() (line 12) is
+ * REJECTED VALID UPLOADS. checkFileUpload() used to name files
+ * md5_file() . randomString(2) . '.' . $extension (files uploaded before IT-DATA-1 still carry such names; new ones are 32 hex
+ * characters from random_bytes), and randomString() (line 12) is
  * base64url - its alphabet includes '-' and '_'. So any upload whose two random
  * characters happened to include either was refused.
  *
@@ -4795,7 +4813,7 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
         $att_extension = strtolower(pathinfo($att_name, PATHINFO_EXTENSION));
 
         if (in_array($att_extension, $allowed_extensions)) {
-            $att_saved_filename = md5(uniqid(rand(), true)) . '.' . $att_extension;
+            $att_saved_filename = bin2hex(random_bytes(16)) . '.' . $att_extension;
             $att_saved_path = $att_dir . $att_saved_filename;
             file_put_contents($att_saved_path, $attachment['content']);
 
@@ -5060,7 +5078,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             $att_extension = strtolower(pathinfo($att_name, PATHINFO_EXTENSION));
 
             if (in_array($att_extension, $allowed_extensions)) {
-                $att_saved_filename = md5(uniqid(rand(), true)) . '.' . $att_extension;
+                $att_saved_filename = bin2hex(random_bytes(16)) . '.' . $att_extension;
                 $att_saved_path = $ticket_dir . $att_saved_filename;
                 file_put_contents($att_saved_path, $attachment['content']);
 
@@ -5180,7 +5198,7 @@ function createMailRequestFromInbound(int $mailbox_id, string $from_email, strin
     // re-applies its own allow-list against at conversion time.
     foreach ($attachments as $attachment) {
         $att_name = $attachment['name'];
-        $att_saved_filename = md5(uniqid(rand(), true)) . '.bin';
+        $att_saved_filename = bin2hex(random_bytes(16)) . '.bin';
         file_put_contents($holding_dir . $att_saved_filename, $attachment['content']);
 
         $att_name_esc = mysqli_real_escape_string($mysqli, sanitizeInput($att_name));
@@ -5398,9 +5416,7 @@ function moveAssetPhotoToClient($asset_id, $from_client_id, $to_client_id) {
     if (!is_file($source)) {
         return;
     }
-    if (!is_dir($target_dir)) {
-        mkdir($target_dir);
-    }
+    mkdirMissing($target_dir);
     if (!file_exists("$target_dir/$photo")) {
         rename($source, "$target_dir/$photo");
     }
@@ -5692,6 +5708,7 @@ function saveBase64Images(string $html, string $baseFsPath, string $baseWebPath,
                 if (!is_dir($targetDir)) {
                     mkdir($targetDir, 0775, true);
                 }
+                uploadFolderGuard($targetDir);
                 $folderCreated = true;
             }
 

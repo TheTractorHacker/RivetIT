@@ -173,7 +173,7 @@ s = http.server.HTTPServer(('127.0.0.1', int(sys.argv[3])), H)
 c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(sys.argv[1], sys.argv[2])
 s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()
 PY);
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $proc = proc_open(['python3', "$tmp/srv.py", "$tmp/c.pem", "$tmp/k.pem", (string) $port], [['pipe', 'r'], ['pipe', 'w'], ['pipe', 'w']], $pipes);
 usleep(800000);
 require_once $root . '/includes/comet.php';

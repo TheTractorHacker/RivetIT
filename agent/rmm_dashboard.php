@@ -7,7 +7,7 @@ enforceUserPermission('module_rmm');
 // they're scoped via a subquery against assets; rmm_alerts/rmm_remote_sessions/
 // tickets/clients carry their own client_id and are scoped directly.
 $rmm_scoped = ($client_access_string && !$session_is_admin);
-$rmm_asset_scope = $rmm_scoped ? "AND asset_id IN (SELECT asset_id FROM assets WHERE asset_client_id IN ($client_access_string))" : '';
+$rmm_asset_scope = $rmm_scoped ? "AND asset_id IN (SELECT asset_id FROM assets WHERE (asset_client_id = 0 OR asset_client_id IN ($client_access_string)))" : '';
 
 // Stats
 $stats = mysqli_fetch_assoc(mysqli_query($mysqli,
@@ -80,7 +80,7 @@ $sql_unhealthy_raw = mysqli_query($mysqli,
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
      LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
      WHERE (arl.rmm_needs_reboot=1 OR arl.rmm_cpu_percent>=90 OR arl.rmm_ram_percent>=90 OR arl.rmm_disk_percent>=90)"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY (arl.rmm_disk_percent>=90) DESC,
               GREATEST(COALESCE(arl.rmm_cpu_percent,0),COALESCE(arl.rmm_ram_percent,0),COALESCE(arl.rmm_disk_percent,0)) DESC
      LIMIT 40"
@@ -95,7 +95,7 @@ $sql_patch_pending_raw = mysqli_query($mysqli,
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
      LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
      WHERE arl.rmm_patches_pending=1"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY a.asset_name
      LIMIT 40"
 );
@@ -119,7 +119,7 @@ $sql_offline_raw = mysqli_query($mysqli,
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
      LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
      WHERE arl.rmm_status='offline'"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY arl.last_seen DESC
      LIMIT 60"
 );
@@ -155,7 +155,7 @@ $sql_recent_runs = mysqli_query($mysqli,
      LEFT JOIN rmm_scripts s ON s.id = sr.script_id
      JOIN assets a ON a.asset_id = sr.asset_id
      LEFT JOIN users u ON u.user_id = sr.user_id
-     WHERE 1=1" . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     WHERE 1=1" . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY sr.started_at DESC
      LIMIT 8"
 );

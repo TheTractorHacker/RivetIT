@@ -80,7 +80,7 @@ $ok($val($hs)['ok'] === false, 'algorithm confusion (HS256 signed with the publi
 $ok($val($tok(['exp' => null]))['ok'] === false, 'a token without an expiry is refused');
 
 // ======================================================= 2. keys: fetch, cache, rate limit, host restriction
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $mlog = sys_get_temp_dir() . '/chat_teams_mock_' . getmypid() . '.jsonl'; $jfile = sys_get_temp_dir() . '/chat_teams_jwks_' . getmypid() . '.json';
 file_put_contents($jfile, json_encode(['keys' => [$jwk($K1, 'kid1')]]));
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", __DIR__ . '/mock/chat_platforms.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, ['MOCK_LOG' => $mlog, 'MOCK_JWKS' => $jfile] + $_ENV + ['PATH' => getenv('PATH')]);
@@ -290,7 +290,7 @@ if (!(is_file($cfgFile) && str_contains((string) file_get_contents($cfgFile), ge
     $realEnc = fn (string $v): string => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/support/chat_enc.php') . ' ' . escapeshellarg($v)));
     $setCfg(['config_teams_app_secret' => $realEnc('client-secret-value-123'), 'config_teams_bot_enabled' => 1, 'config_chat_commands_enabled' => 1]);
     $q("DELETE FROM chat_kv"); $q("DELETE FROM slack_interactive_seen");
-    $hp = random_int(41000, 49000);
+    $hp = rivetitTestFreePort(41000, 49000);
     $hproc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$prep", '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH')] + rivetitTestRedisEnv());
     register_shutdown_function(function () use ($hproc, $prep) { proc_terminate($hproc); @unlink($prep); });
     for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $hp)) break; usleep(100000); }

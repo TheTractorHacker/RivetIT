@@ -418,7 +418,11 @@ if (!function_exists('isKnownSafeUploadsPlaceholder')) {
             // 'x' modifier: whitespace/newlines here are formatting only,
             // ignored by PCRE - no manual stripping needed before matching.
             $safe_line = '/^(
-                Options\s+-ExecCGI
+                Options(?:\s+-(?:ExecCGI|Indexes|Includes|MultiViews|FollowSymLinks))+
+                |\#.*
+                |<IfModule\s+!?mod_[\w.]+\.c>
+                |<\/IfModule>
+                |Order\s+deny,\s*allow
                 |php_flag\s+engine\s+off
                 |Remove(?:Handler|Type)(?:\s+\.\w+)+
                 |<FilesMatch\b[^>]*>

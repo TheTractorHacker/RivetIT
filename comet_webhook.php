@@ -25,21 +25,31 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 // request rather than treat "no secret set" as "no auth required" - this is a
 // public, unauthenticated-by-default endpoint otherwise.
 $received = $_SERVER['HTTP_X_COMET_SECRET'] ?? '';
-// IT-RMM-6: throttle per source IP before the compare (fails open if Redis is down), and log wrong-secret attempts (at most one row per IP per minute).
+// IT-RMM-6 / IT-RT2: the secret is compared FIRST. Only wrong-secret attempts count against the per-IP guess limit (30/min, answered 429 with
+// Retry-After once exceeded), so a legitimate burst of job events from the Comet server is never throttled by it and no job result is lost;
+// authenticated requests only meet a separate, generous flood ceiling (600/min). Both fail open when Redis is down. Wrong attempts are logged
+// (at most one row per IP per minute).
 require_once __DIR__ . '/includes/redis_guards.php';
 $comet_ip = getIP();
-if (!rivetRateLimit('comet_ip:' . $comet_ip, 30, 60)['allowed']) {
-    http_response_code(429);
-    header('Retry-After: 60');
-    echo json_encode(['error' => 'Too many requests']);
-    exit;
-}
-if (empty($config_comet_webhook_secret) || !hash_equals($config_comet_webhook_secret, $received)) {
+$comet_secret_ok = !empty($config_comet_webhook_secret) && hash_equals((string) $config_comet_webhook_secret, (string) $received);
+if (!$comet_secret_ok) {
+    if (!rivetRateLimit('comet_ip:' . $comet_ip, 30, 60)['allowed']) {
+        http_response_code(429);
+        header('Retry-After: 60');
+        echo json_encode(['error' => 'Too many requests']);
+        exit;
+    }
     if (rivetRateLimit('comet_fail_log:' . $comet_ip, 1, 60)['allowed']) {
         logApp('Webhook', 'warning', 'Comet webhook: wrong or missing X-Comet-Secret from ' . $comet_ip);
     }
     http_response_code(401);
     echo json_encode(['error' => 'Unauthorized']);
+    exit;
+}
+if (!rivetRateLimit('comet_ok:' . $comet_ip, 600, 60)['allowed']) {
+    http_response_code(429);
+    header('Retry-After: 60');
+    echo json_encode(['error' => 'Too many requests']);
     exit;
 }
 

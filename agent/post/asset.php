@@ -61,7 +61,7 @@ if (isset($_POST['add_asset'])) {
 
             // directory in which the uploaded file will be moved
             if (!file_exists("../uploads/clients/$client_id")) {
-                mkdir("../uploads/clients/$client_id");
+                mkdirMissing("../uploads/clients/$client_id");
             }
             $upload_file_dir = "../uploads/clients/$client_id/";
             $dest_path = $upload_file_dir . $new_file_name;

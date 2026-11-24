@@ -134,6 +134,7 @@ if (isset($_POST['upload_contract_document'])) {
 
     $upload_dir = $_SERVER['DOCUMENT_ROOT'] . "/uploads/contracts/$contract_id";
     if (!is_dir($upload_dir)) mkdir($upload_dir, 0750, true);
+    uploadFolderGuard($upload_dir);
 
     // Safe stored filename: doc_id will come from insert, use timestamp for now
     $stored   = time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;

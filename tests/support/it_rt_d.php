@@ -33,28 +33,25 @@ function itrtDb(): mysqli
 /** @return array{0:int,1:resource} port, process. $env is merged over the DSC_* / PATH / Redis-isolation environment. */
 function itrtStartServer(string $router, array $env = [], string $docroot = ''): array
 {
-    // IT-RT2: a random port is only used when nothing listens on it (a test must never talk to someone else's server).
-    $port = 0;
-    for ($try = 0; $try < 50 && $port === 0; $try++) {
-        $cand = random_int(20000, 40000);
-        $probe = @stream_socket_server("tcp://127.0.0.1:$cand");
-        if ($probe !== false) {
-            fclose($probe);
-            $port = $cand;
-        }
-    }
-    if ($port === 0) {
-        fwrite(STDERR, "no free port found\n");
-        exit(1);
-    }
     $base = ['DSC_DB' => itrtDbName(), 'DSC_SOCK' => getenv('DSC_SOCK') ?: '', 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'DSC_PASS' => getenv('DSC_PASS') ?: '',
         'PATH' => (string) getenv('PATH'), 'PHP_INI_SCAN_DIR' => (string) getenv('PHP_INI_SCAN_DIR'), 'PHP_CLI_SERVER_WORKERS' => '12'] + rivetitTestRedisEnv();
-    $proc = proc_open(array_values(array_filter([PHP_BINARY, '-S', "127.0.0.1:$port", $router === '' ? null : $router])), [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, $docroot ?: dirname(__DIR__, 2), $env + $base);
-    register_shutdown_function(static function () use ($proc): void { @proc_terminate($proc); });
-    for ($i = 0; $i < 60 && !@fsockopen('127.0.0.1', $port); $i++) {
+    // IT-RT2: a port that is free now (rivetitTestFreePort), and a check after the start that OUR php -S is the one running: if it lost a
+    // bind race the readiness loop would otherwise connect to somebody else's listener and the test would report bogus results.
+    for ($attempt = 0; $attempt < 5; $attempt++) {
+        $port = rivetitTestFreePort(20000, 40000);
+        $proc = proc_open(array_values(array_filter([PHP_BINARY, '-S', "127.0.0.1:$port", $router === '' ? null : $router])), [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, $docroot ?: dirname(__DIR__, 2), $env + $base);
+        register_shutdown_function(static function () use ($proc): void { @proc_terminate($proc); });
+        for ($i = 0; $i < 60 && !@fsockopen('127.0.0.1', $port); $i++) {
+            usleep(100000);
+        }
         usleep(100000);
+        if (is_resource($proc) && (proc_get_status($proc)['running'] ?? false)) {
+            return [$port, $proc];
+        }
+        @proc_terminate($proc);   // it did not stay up (port taken in the meantime): try another port
     }
-    return [$port, $proc];
+    fwrite(STDERR, "Could not start the test web server on a free port.\n");
+    exit(2);
 }
 
 /** Fire all requests at once. $reqs: list of ['url'=>, 'method'=>, 'body'=>string|array|null, 'headers'=>[...]] -> list of ['code'=>int,'body'=>string,'headers'=>string] */

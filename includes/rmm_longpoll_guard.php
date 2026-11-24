@@ -11,15 +11,49 @@
 const RIVET_RMM_LONGPOLL_SLOT_TTL = 10;
 
 /**
+ * The Authorization header the way the device API reads it: the server variables, then getallheaders() (the same order rivetRmmRequest() uses,
+ * so the long-poll gate and the authenticator always look at the same value).
+ */
+function rivetRmmRawAuthorization(): string
+{
+    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
+    if (!is_string($auth) || $auth === '') {
+        $auth = '';
+        if (function_exists('getallheaders')) {
+            $all = getallheaders();
+            $auth = $all['Authorization'] ?? $all['authorization'] ?? '';
+        }
+    }
+
+    return is_string($auth) ? $auth : '';
+}
+
+/**
+ * The device token inside an Authorization header, or null when it carries none (such a request is answered 401 before any wait). The scheme is
+ * matched case-insensitively and any whitespace around/after it is ignored, so "Bearer  T", "bearer\tT" and "Bearer T\n" all yield T (the
+ * authenticator accepts runs of whitespace after "Bearer"; the slot must not depend on how the header was spelled).
+ */
+function rivetRmmLongPollToken(string $authorization): ?string
+{
+    if (preg_match('/^\s*Bearer\s+([A-Za-z0-9]{64})\s*$/i', $authorization, $m) === 1) {
+        return $m[1];
+    }
+
+    return null;
+}
+
+/**
+ * @param string $authorization the raw Authorization header; the slot is keyed on the token inside it, never on the header text
  * @param object|null $locks object with acquire(string $name, int $ttl): object{held():bool, release():mixed}; null = use the product's lock manager
  * @return bool true = this request may long-poll (a release is registered at shutdown); false = no slot, the caller must not wait
  */
 function rivetRmmLongPollAcquire(string $authorization, ?object $locks = null): bool
 {
-    if ($authorization === '') {
-        return true; // no credential: the device API answers 401 before any wait
+    $token = rivetRmmLongPollToken($authorization);
+    if ($token === null) {
+        return true; // no (usable) credential: the device API answers 401 before any wait
     }
-    $name = 'rmm_longpoll:' . hash('sha256', $authorization);
+    $name = 'rmm_longpoll:' . hash('sha256', $token);
 
     $locks ??= function_exists('rivetLocks') ? rivetLocks() : null;
     if ($locks !== null) {

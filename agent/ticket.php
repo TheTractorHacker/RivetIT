@@ -2482,7 +2482,7 @@ require_once "../includes/footer.php";
 <?php if (empty($ticket_closed_at)) { ?>
     <!-- create js variable related to ticket timer setting -->
     <script type="text/javascript" nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-        var ticketAutoStart = <?php echo json_encode($config_ticket_timer_autostart); ?>;
+        var ticketAutoStart = <?php echo jsonForScript($config_ticket_timer_autostart); ?>;
     </script>
 
     <!-- Ticket Time Tracking JS -->

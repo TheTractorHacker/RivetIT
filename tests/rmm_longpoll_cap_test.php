@@ -20,18 +20,48 @@ $locks = new class($held) {
         };
     }
 };
-chk('first poll for credential A gets the slot', rivetRmmLongPollAcquire('Bearer A', $locks));
-chk('second concurrent poll for A is denied', !rivetRmmLongPollAcquire('Bearer A', $locks));
-chk('credential B is independent', rivetRmmLongPollAcquire('Bearer B', $locks));
+chk('first poll for credential A gets the slot', rivetRmmLongPollAcquire('Bearer ' . str_repeat('A', 64), $locks));
+chk('second concurrent poll for A is denied', !rivetRmmLongPollAcquire('Bearer ' . str_repeat('A', 64), $locks));
+chk('credential B is independent', rivetRmmLongPollAcquire('Bearer ' . str_repeat('B', 64), $locks));
 chk('no credential never waits for a slot', rivetRmmLongPollAcquire('', $locks));
 
 $_GET = ['wait' => '5'];
-rivetRmmLongPollGate('agent_jobs', 'GET', 'Bearer A', $locks ?? null);
+rivetRmmLongPollGate('agent_jobs', 'GET', 'Bearer ' . str_repeat('A', 64), $locks ?? null);
 chk('gate drops wait when slot is taken', !isset($_GET['wait']));
 $_GET = ['wait' => '5'];
-rivetRmmLongPollGate('agent_checkin', 'GET', 'Bearer A');
+rivetRmmLongPollGate('agent_checkin', 'GET', 'Bearer ' . str_repeat('A', 64));
 chk('gate ignores other endpoints', isset($_GET['wait']));
 $_GET = ['wait' => '5'];
-rivetRmmLongPollGate('agent_jobs', 'POST', 'Bearer A');
+rivetRmmLongPollGate('agent_jobs', 'POST', 'Bearer ' . str_repeat('A', 64));
 chk('gate ignores POST', isset($_GET['wait']));
+
+// IT-RT2 (IT-RMM-7): the slot is keyed on the token, so spelling the header differently does not give a second slot
+$T = str_repeat('C', 64);
+chk('token C first poll', rivetRmmLongPollAcquire("Bearer $T", $locks));
+foreach (['Bearer  ' . $T, "Bearer\t$T", "Bearer $T\n", "Bearer $T ", ' Bearer ' . $T, 'bearer ' . $T, 'BEARER ' . $T, "Bearer\n $T"] as $v) {
+    chk('variant ' . json_encode($v) . ' shares the slot (denied)', !rivetRmmLongPollAcquire($v, $locks));
+}
+chk('a different token is independent', rivetRmmLongPollAcquire('Bearer ' . str_repeat('D', 64), $locks));
+chk('the token is case sensitive (a different token)', rivetRmmLongPollAcquire('Bearer ' . strtolower($T), $locks));
+chk('garbage credential never waits for a slot', rivetRmmLongPollAcquire('Bearer short', $locks) && rivetRmmLongPollAcquire('Bearer short', $locks));
+chk('non-bearer scheme never takes a slot', rivetRmmLongPollAcquire('Basic ' . $T, $locks) && rivetRmmLongPollAcquire('Basic ' . $T, $locks));
+// rivetRmmRawAuthorization(): server variable, redirect variable, then getallheaders()
+unset($_SERVER['HTTP_AUTHORIZATION'], $_SERVER['REDIRECT_HTTP_AUTHORIZATION']);
+chk('no header: empty', rivetRmmRawAuthorization() === '');
+$_SERVER['REDIRECT_HTTP_AUTHORIZATION'] = 'Bearer R';
+chk('redirect variable is read', rivetRmmRawAuthorization() === 'Bearer R');
+$_SERVER['HTTP_AUTHORIZATION'] = 'Bearer H';
+chk('HTTP_AUTHORIZATION wins', rivetRmmRawAuthorization() === 'Bearer H');
+// the gate drops wait for a spelling variant of a held credential
+$_GET = ['wait' => '5'];
+rivetRmmLongPollGate('agent_jobs', 'GET', "bearer\t$T", $locks);
+chk('gate drops wait for a whitespace/case variant of a held credential', !isset($_GET['wait']));
+// the authenticator and the gate agree: the same regex family
+$core = '/home/sysadmin/rivet-core/src/Rmm/RmmProtocol.php';
+if (is_file($core) && preg_match("/DEVICE_TOKEN_BEARER_RE = '([^']+)'/", (string) file_get_contents($core), $mm)) {
+    foreach (["Bearer $T", "Bearer  $T", "Bearer\t$T", "Bearer $T\n"] as $v) {
+        $coreAccepts = preg_match($mm[1], $v, $m1) === 1;
+        chk('every spelling Core accepts the gate also keys by token: ' . json_encode($v), !$coreAccepts || rivetRmmLongPollToken($v) === $m1[1]);
+    }
+}
 exit($fail ? 1 : 0);

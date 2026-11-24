@@ -13,7 +13,7 @@ $root = dirname(__DIR__);
 $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) { $fails++; } };
 
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $pid = (int) trim((string) shell_exec(sprintf('php -S 127.0.0.1:%d -t %s >/dev/null 2>&1 & echo $!', $port, escapeshellarg($root))));
 usleep(600000);
 $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 10]]);

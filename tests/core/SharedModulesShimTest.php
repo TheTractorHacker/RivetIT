@@ -101,7 +101,7 @@ final class SharedModulesShimTest extends TestCase
     public function testWebhookShimMatchesEventsDecryptsSecretAndKeepsBothHeaderFamilies(): void
     {
         file_put_contents($this->dir . '/router.php', '<?php file_put_contents(__DIR__."/got.json", json_encode(["body"=>file_get_contents("php://input"),"h"=>getallheaders()])); http_response_code(200); echo "ok";');
-        $port = random_int(40001, 60000);
+        $port = rivetitTestFreePort(40001, 60000);
         $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", $this->dir . '/router.php'], [['pipe', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
         try {
             for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) {

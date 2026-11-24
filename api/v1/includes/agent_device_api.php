@@ -27,7 +27,7 @@ function ea_dispatch(string $endpoint): void
     mysqli_report(MYSQLI_REPORT_OFF);
 
     // IT-RMM-7: one concurrent long poll per device credential.
-    rivetRmmLongPollGate($endpoint, (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), (string) ($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? ''));
+    rivetRmmLongPollGate($endpoint, (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), rivetRmmRawAuthorization());
 
     try {
         // Compatibility answer: a disabled service still answers 403 forbidden here, as it always did (agents in the field). The 503 module_disabled

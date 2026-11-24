@@ -33,7 +33,7 @@ $q = fn(string $sql) => $db->query($sql);
 $one = fn(string $sql) => ($r = $db->query($sql)) ? ($r->fetch_row()[0] ?? null) : null;
 
 // ---- local mock Slack API
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $mlog = sys_get_temp_dir() . '/chat_mock_' . getmypid() . '.jsonl';
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", __DIR__ . '/mock/chat_platforms.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, ['MOCK_LOG' => $mlog] + $_ENV + ['PATH' => getenv('PATH')]);
 register_shutdown_function(function () use ($proc, $mlog) { proc_terminate($proc); foreach ([$mlog, "$mlog.n", "$mlog.t"] as $f) @unlink($f); });
@@ -588,7 +588,7 @@ if (!$httpDb) {
     // The server uses the app's REAL crypto, so the secret it reads must be sealed by it (this test process uses a reversible stand-in).
     $realEnc = fn (string $v): string => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/support/chat_enc.php') . ' ' . escapeshellarg($v)));
     $q("UPDATE settings SET config_slack_signing_secret = '" . $db->real_escape_string($realEnc($secret)) . "', config_slack_bot_token = '" . $db->real_escape_string($realEnc('xoxb-test-token-1234')) . "' WHERE company_id = 1");
-    $hp = random_int(41000, 49000);
+    $hp = rivetitTestFreePort(41000, 49000);
     $hproc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH'), 'RIVETIT_TEST_ALLOW_LOCAL' => '1'] + rivetitTestRedisEnv());
     register_shutdown_function(function () use ($hproc) { proc_terminate($hproc); });
     for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $hp)) break; usleep(100000); }

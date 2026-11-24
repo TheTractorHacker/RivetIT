@@ -430,7 +430,7 @@ while ($row = mysqli_fetch_assoc($sql)) {
         calendar.render();
 
         // Legend check boxes show/hide a calendar's events; the choice is remembered in this browser only.
-        var hiddenKey = 'rivetit_calendar_hidden_' + <?= json_encode((string) $session_user_id) ?>;
+        var hiddenKey = 'rivetit_calendar_hidden_' + <?= jsonForScript((string) $session_user_id) ?>;
         var hidden = [];
         try { hidden = JSON.parse(localStorage.getItem(hiddenKey) || '[]') || []; } catch (e) { hidden = []; }
         function applyHidden() {

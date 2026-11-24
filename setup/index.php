@@ -27,6 +27,14 @@ if ($config_enable_setup == 0) {
 if ($setup_flag_was_unset && isset($mysqli) && $mysqli instanceof mysqli && empty($_SESSION['setup_user_created']) && setupInstallHasUsers($mysqli)) {
     // (not a redirect to /login.php: login.php sends an install without the flag to /setup, which would loop)
     http_response_code(403);
+    // IT-RT2: say the truth on an install whose wizard never finished (no company row: the installing session was lost after the first user)
+    $setup_has_company = false;
+    if ($r_co = @mysqli_query($mysqli, 'SELECT 1 FROM companies LIMIT 1')) { $setup_has_company = mysqli_num_rows($r_co) > 0; }
+    if (!$setup_has_company) {
+        exit('Setup was started on this installation (a user exists) but not finished: the company step is missing, and only the browser session that created the first user can continue it. '
+            . 'To start over, delete the user from the database and reload this page, or finish from the command line (scripts/setup_cli.php), then run the database update. '
+            . 'Do not add  $config_enable_setup = 0;  to config.php until the company exists.');
+    }
     exit('Setup is finished for this installation. To close this page for good, add  $config_enable_setup = 0;  to config.php.');
 }
 
@@ -408,7 +416,7 @@ if (isset($_POST['restore'])) {
             $rel = substr($node->getPathname(), strlen($stageReal) + 1);
             $dest = $uploadDir . $rel;
             if ($node->isLink()) { continue; }
-            if ($node->isDir()) { @mkdir($dest, 0750, true); continue; }
+            if ($node->isDir()) { @mkdir($dest, 0750, true); uploadFolderGuard($dest); continue; }   // IT-RT2 (IT-DELTA-13): an old backup has no index.php guards
             @mkdir(dirname($dest), 0750, true);
             if (!copy($node->getPathname(), $dest)) {
                 deleteDir($tempDir);
@@ -417,6 +425,7 @@ if (isset($_POST['restore'])) {
             @chmod($dest, 0640);
         }
     }
+    uploadFolderGuard(rtrim($uploadDir, '/\\'));
 
     // Verify uploads isn’t empty
     $hasFiles = false;
@@ -520,6 +529,7 @@ if (isset($_POST['add_user'])) {
     // recover it otherwise. Must happen here, not later.
     setCanonicalVaultKey($mysqli, $site_encryption_master_key);
 
+    session_regenerate_id(true);   // IT-RT2: the marker below must not ride on a session id the visitor chose earlier
     $_SESSION['setup_user_created'] = true;   // company / localisation steps are only for the session that created the first user (IT-DS-151)
 
     mkdirMissing("../uploads/users/$first_user_id");
@@ -811,6 +821,12 @@ if (isset($_POST['add_localization_settings'])) {
 
 if (isset($_POST['add_telemetry'])) {
 
+    // IT-RT2: closing the wizard is only for the session that created the first user (it used to close setup for any visitor, even with no user yet)
+    if (empty($_SESSION['setup_user_created'])) {
+        http_response_code(403);
+        exit('Only the browser session that created the first user can finish the setup. If that session is gone, add  $config_enable_setup = 0;  to config.php by hand once the company and user exist.');
+    }
+
     // Telemetry was removed: this step used to POST installation/company details to the upstream
     // ITFlow project's telemetry.itflow.org, opt-in, if 'share_data' was checked. RivetIT sends
     // nothing anywhere. config_telemetry keeps its schema default (0); no migration needed.
@@ -823,6 +839,8 @@ if (isset($_POST['add_telemetry'])) {
     fwrite($myfile, $txt);
 
     fclose($myfile);
+
+    unset($_SESSION['setup_user_created']);   // IT-RT2: the marker is single use
 
     header("Location: ../login.php");
     exit;

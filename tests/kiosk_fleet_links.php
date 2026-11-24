@@ -432,7 +432,7 @@ $ok($res['state'] === 'enrolled' && (int) $one('SELECT COUNT(*) FROM training_ki
 // ---------------------------------------------------------------- the kiosk entry over real HTTP: /kiosk/?e=... -> 302 to the fragment form
 $q("UPDATE settings SET config_module_enable_training = 1 WHERE company_id = 1");
 $port = 0;
-for ($try = 0; $try < 20 && !$port; $try++) { $p = random_int(20000, 60000); $s = @stream_socket_server("tcp://127.0.0.1:$p"); if ($s) { fclose($s); $port = $p; } }
+for ($try = 0; $try < 20 && !$port; $try++) { $p = rivetitTestFreePort(20000, 60000); $s = @stream_socket_server("tcp://127.0.0.1:$p"); if ($s) { fclose($s); $port = $p; } }
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', $root], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root);
 $up = false;
 for ($i = 0; $i < 50 && !$up; $i++) { usleep(100000); $c = @fsockopen('127.0.0.1', $port, $en, $es, 0.2); if ($c) { fclose($c); $up = true; } }

@@ -15,9 +15,11 @@ foreach ($rows as [$id, $c, $st, $rb, $pp]) {
     $db->query("INSERT INTO asset_rmm_links SET asset_id = $id, integration_id = 1, rmm_status = '$st', rmm_needs_reboot = $rb, rmm_patches_pending = $pp");
 }
 $run = function (string $src, string $access, bool $admin, int $intg) use ($db): array {
-    if (!preg_match('/\$cnt = mysqli_fetch_assoc\(mysqli_query\(\$mysqli,.*?\n\)\);/s', $src, $m)) { throw new RuntimeException('tile statement not found'); }
-    $mysqli = $db; $client_access_string = $access; $session_is_admin = $admin; $f_intg = $intg;
-    eval($m[0]);
+    if (preg_match('~// TILES-BEGIN\n(.*?)// TILES-END~s', $src, $m)) { $code = $m[1]; }
+    elseif (preg_match('/\$cnt = mysqli_fetch_assoc\(mysqli_query\(\$mysqli,.*?\n\)\);/s', $src, $m)) { $code = $m[0]; }   // the older page (origin/beta) has no markers
+    else { throw new RuntimeException('tile statement not found'); }
+    $mysqli = $db; $client_access_string = $access; $session_is_admin = $admin; $f_intg = $intg; $config_rmm_prefer_tactical = 0;
+    eval($code);
     return array_map('intval', $cnt);
 };
 $sources = ['this branch' => (string) (getenv('RT_TILE_SOURCE') ? file_get_contents((string) getenv('RT_TILE_SOURCE')) : file_get_contents($root . '/agent/rmm_assets.php'))];
@@ -35,5 +37,13 @@ foreach ($sources as $name => $src) {
         dsF_ok($run($src, '1', false, 1)['total'] === 2 && $run($src, '1', false, 99)['total'] === 0, "$name: the integration filter still narrows the tiles");
     }
 }
+// IT-RT2: an asset linked to two integrations counts once, in both the total and its status (the rows list shows it once)
+$db->query("INSERT INTO asset_rmm_links SET asset_id = 3, integration_id = 2, rmm_status = 'offline', rmm_needs_reboot = 1, rmm_patches_pending = 0");
+$db->query("INSERT INTO rmm_integrations SET id = 1, name = 'one', type = 'tactical_rmm', enabled = 1");
+$db->query("INSERT INTO rmm_integrations SET id = 2, name = 'two', type = 'level', enabled = 1");
+$all = $run($sources['this branch'], '', true, 0);
+dsF_ok($all['total'] === 5, 'multi-link asset: total counts assets (5), not links (6): ' . $all['total']);
+dsF_ok($all['online'] + $all['offline'] + $all['unknown'] === $all['total'], 'multi-link asset: status counts add up to the total');
+$db->query("DELETE FROM rmm_integrations WHERE id IN (1, 2)");
 foreach (['assets', 'asset_rmm_links'] as $t) { $db->query("DELETE FROM $t"); }
 dsF_done();

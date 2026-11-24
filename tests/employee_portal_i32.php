@@ -142,7 +142,7 @@ $q("UPDATE settings SET config_portal_home_sections = 'requests,approvals,device
 $ok(H::parseSections('announcements,kb,bogus') === ['announcements', 'kb'] && count(H::SECTIONS) === 8, 'parseSections knows the new keys');
 
 // ---------------------------------------------------------------- API over HTTP
-$port = random_int(18700, 18999);
+$port = rivetitTestFreePort(18700, 18999);
 $router = $root . '/tests/browser/employee_portal_i32_router.php';
 $proc = proc_open(['php', '-S', "127.0.0.1:$port", $router], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root);
 register_shutdown_function(function () use ($proc) { if (is_resource($proc)) { proc_terminate($proc); } });

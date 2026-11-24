@@ -67,54 +67,101 @@ die() {
 }
 
 # ---------------------------------------------------------------------------
-# mysql client sandbox (IT-DS-8)
+# mysql client sandbox (IT-DS-8, IT-RT2 / IT-DELTA-10)
 # ---------------------------------------------------------------------------
-# The mysql/mariadb CLI executes client commands found in its input even in
-# batch mode: a "\!" line runs a shell command as the invoking user. Backup SQL
-# is untrusted (an admin zip is plain, unsigned), so every import goes through
-# a client with those commands turned off. MariaDB: --sandbox. MySQL 8.0.40+:
-# --commands=OFF. Fails closed when the installed client has neither.
-# Sets the global array MYSQL_SANDBOX_ARGS.
+# The mysql/mariadb CLI executes client commands found in its input even in batch mode: a "\!" line runs a shell command as the invoking
+# user, "source" reads a file, "connect" re-points the session at another server, and LOAD DATA LOCAL INFILE makes the client send ANY file
+# root can read to the server (where it lands in a table the web user can read). Backup SQL is untrusted (an admin zip is plain, unsigned),
+# so every import goes through a client with all of that turned off:
+#   MariaDB:  --sandbox (no file-system commands) --binary-mode (every other client command is parsed as SQL text, so "connect", "source",
+#             "system", "\g" ... are syntax errors; only DELIMITER stays) --local-infile=0 (the client refuses LOAD DATA LOCAL)
+#   MySQL 8.0.40+/8.4.3+:  --commands=OFF --binary-mode --local-infile=0
+# Fails closed when the installed client has neither --sandbox nor --commands. Sets the global array MYSQL_SANDBOX_ARGS.
+# (Only the MariaDB client is exercised by the tests; the MySQL flag set follows its documentation.)
 MYSQL_SANDBOX_ARGS=()
 mysql_require_sandbox() {
     local help_text
+    # No pipe into "grep -q": under pipefail a closed pipe (SIGPIPE) made this fail at random and blame the client.
     help_text="$(mysql --help 2>/dev/null || true)"
-    if printf '%s\n' "${help_text}" | grep -q -- '--sandbox'; then
+    if [[ "${help_text}" == *"--sandbox"* ]]; then
         MYSQL_SANDBOX_ARGS=(--sandbox)
-    elif printf '%s\n' "${help_text}" | grep -q -- '--commands'; then
+    elif [[ "${help_text}" == *"--commands"* ]]; then
         MYSQL_SANDBOX_ARGS=(--commands=OFF)
     else
         die "This mysql client has neither --sandbox (MariaDB 10.5.25+/11.x) nor --commands=OFF (MySQL 8.0.40+/8.4.3+), so it cannot safely import a backup whose SQL is not authenticated (a \\! line would run a shell command as root). Upgrade the client package and retry."
     fi
+    if [[ "${help_text}" != *"--binary-mode"* ]]; then
+        die "This mysql client has no --binary-mode, which is needed to stop it interpreting client commands in a backup's SQL. Upgrade the client package and retry."
+    fi
+    MYSQL_SANDBOX_ARGS+=(--binary-mode --local-infile=0)
 }
 
-# IT-RT-IT-DELTA-10: check a dump BEFORE anything in the target database is dropped. The sandboxed client already refuses client commands, but
-# it does so mid-import, after restore_admin_zip.sh has dropped every table. Two steps, both run before the first destructive statement:
-#  1. refuse (text check) a line that begins with a backslash (a client command: "\!", "\." ...) and any USE / CREATE DATABASE / DROP DATABASE
-#     line (the dump would write somewhere other than the database named on the command line). A real dump has neither: values are escaped, so
-#     a literal newline never starts a line inside a string, and the app's dump is for one database.
-#  2. when the database user may create schemas, import the dump (sandboxed) into a throwaway schema and drop it again, so a rejection,
-#     a syntax error or a DEFINER problem surfaces while the real data is still intact. When the user cannot, this step is skipped with a note;
-#     the real import is sandboxed either way.
-# $1 = mysql --defaults-extra-file, $2 = dump file, $3 = target database name. Needs mysql_require_sandbox to have run.
+# Directory of this library (deploy/lib), for helpers that ship next to it.
+_COMMON_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# Throwaway-schema state for the optional scratch import; cleaned from the single EXIT trap (and INT/TERM, which exit through it).
+_PREFLIGHT_SCRATCH_DEFAULTS=""
+_PREFLIGHT_SCRATCH_DB=""
+_PREFLIGHT_CHILD=""
+_preflight_drop_scratch() {
+    if [[ -n "${_PREFLIGHT_CHILD}" ]]; then
+        kill "${_PREFLIGHT_CHILD}" 2>/dev/null || true
+        wait "${_PREFLIGHT_CHILD}" 2>/dev/null || true
+        _PREFLIGHT_CHILD=""
+    fi
+    if [[ -n "${_PREFLIGHT_SCRATCH_DB}" && -n "${_PREFLIGHT_SCRATCH_DEFAULTS}" ]]; then
+        mysql --defaults-extra-file="${_PREFLIGHT_SCRATCH_DEFAULTS}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${_PREFLIGHT_SCRATCH_DB}\`" >/dev/null 2>&1 || true
+        _PREFLIGHT_SCRATCH_DB=""
+    fi
+}
+
+# sql_dump_preflight: check a dump BEFORE anything in the target database is dropped.
+#  1. The whole dump goes through deploy/lib/sql_dump_filter.php, a real tokenizer (strings, comments, executable comments, DELIMITER) with a
+#     statement allowlist: a backslash command, USE/CONNECT/SOURCE/LOAD DATA/SYSTEM/GRANT, CREATE/DROP DATABASE, a schema-qualified object
+#     in a statement header, LOAD_FILE/OUTFILE/DUMPFILE or a SQL mode that changes quoting is refused, however it is wrapped in comments or
+#     split over lines. (This replaces the old line-anchored grep, which a leading comment or a second statement on the line got past.)
+#  2. A test import (sandboxed) runs ONLY on an isolated scratch instance: set RIVETIT_RESTORE_SCRATCH_DEFAULTS to a mysql defaults file
+#     for a SEPARATE server that holds no data of yours. It is never run on the target's own server (the untrusted dump would run next to
+#     the live data), and it is refused when that file points at the same server as the target. The throwaway schema is dropped on exit,
+#     interrupt and termination. Without the variable the step is skipped with a note; the real import is sandboxed either way.
+# $1 = mysql --defaults-extra-file of the TARGET, $2 = dump file, $3 = target database name. Needs mysql_require_sandbox to have run.
 sql_dump_preflight() {
     local defaults_file="$1" dump="$2" db="$3"
-    if grep -nE '^[[:space:]]*\\|^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE|ALTER[[:space:]]+DATABASE)[[:space:]]' "${dump}" >/dev/null 2>&1; then
-        local first
-        first="$(grep -nE '^[[:space:]]*\\|^[[:space:]]*(USE|CREATE[[:space:]]+DATABASE|DROP[[:space:]]+DATABASE|ALTER[[:space:]]+DATABASE)[[:space:]]' "${dump}" | head -1 | cut -c1-120)"
-        die "Refusing to import ${dump}: it contains a client command or a database-switching statement (first hit: ${first}). Nothing in '${db}' was changed."
+    command_exists php || die "php is required to check the dump before import (deploy/lib/sql_dump_filter.php) but is not on PATH."
+    local out rc=0
+    out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" "${dump}" 2>&1)" || rc=$?
+    if [[ ${rc} -ne 0 ]]; then
+        die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
     fi
-    local scratch="${db}_rcheck_$$"
-    scratch="${scratch:0:60}"
-    if mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch}\`" >/dev/null 2>&1; then
-        local rc=0
-        mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${scratch}" < "${dump}" >/dev/null 2>&1 || rc=$?
-        mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${scratch}\`" >/dev/null 2>&1 || true
-        [[ ${rc} -eq 0 ]] || die "Test import of ${dump} into a throwaway schema failed (mysql exit ${rc}); nothing in '${db}' was changed."
-        info "Test import into a throwaway schema passed."
-    else
-        warn "The database user cannot create a throwaway schema, so the dump was only text-checked before import (the real import is still sandboxed)."
+    info "The dump passed the statement allowlist check."
+
+    local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}"
+    if [[ -z "${scratch_defaults}" ]]; then
+        info "No isolated scratch instance configured (RIVETIT_RESTORE_SCRATCH_DEFAULTS), so no test import was run; the real import is sandboxed (--sandbox --binary-mode --local-infile=0)."
+        return 0
     fi
+    [[ -r "${scratch_defaults}" ]] || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} is not readable. Nothing in '${db}' was changed."
+    local ident_q="SELECT CONCAT_WS('|', @@hostname, @@port, @@socket, @@datadir)" id_target id_scratch
+    id_target="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)"
+    id_scratch="$(mysql --defaults-extra-file="${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)"
+    [[ -n "${id_scratch}" ]] || die "Cannot connect to the scratch instance named by RIVETIT_RESTORE_SCRATCH_DEFAULTS. Nothing in '${db}' was changed."
+    [[ "${id_scratch}" != "${id_target}" ]] || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS points at the same server as the restore target; the test import must run on a separate instance. Nothing in '${db}' was changed."
+    _PREFLIGHT_SCRATCH_DEFAULTS="${scratch_defaults}"
+    _PREFLIGHT_SCRATCH_DB="rcheck_$$_${RANDOM}"
+    register_exit_hook _preflight_drop_scratch
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    mysql --defaults-extra-file="${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${_PREFLIGHT_SCRATCH_DB}\`" >/dev/null 2>&1 \
+        || die "Cannot create a throwaway schema on the scratch instance. Nothing in '${db}' was changed."
+    rc=0
+    # In the background and waited for, so a TERM/INT is handled at once (a foreground child would delay the trap until it finished).
+    mysql --defaults-extra-file="${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>&1 &
+    _PREFLIGHT_CHILD=$!
+    wait "${_PREFLIGHT_CHILD}" || rc=$?
+    _PREFLIGHT_CHILD=""
+    _preflight_drop_scratch
+    [[ ${rc} -eq 0 ]] || die "Test import of ${dump} on the scratch instance failed (mysql exit ${rc}); nothing in '${db}' was changed."
+    info "Test import on the isolated scratch instance passed."
 }
 
 # announce(): for invasive/hard-to-reverse steps (service restarts, ufw

@@ -57,7 +57,7 @@ function kbMediaFail(int $status, string $message): void
  * Composer autoloader (functions.php:3 -> includes/redis_functions.php:10), so
  * the class is loadable from every caller of this file.
  *
- * Deliberately the PERMISSIVE form. checkFileUpload() names files
+ * Deliberately the PERMISSIVE form. checkFileUpload() named files (before IT-DATA-1; legacy files keep these names)
  * md5 . randomString(2) . '.' . ext, and randomString() (functions.php:12) is
  * base64url, so '-' and '_' genuinely occur - measured 1-(62/64)^2 = 6.15% of
  * uploads. The SERVE path must be permissive or it would refuse to hand back

@@ -12,9 +12,9 @@
 define('FROM_API_V2', true);
 
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, OPTIONS');
-header('Access-Control-Allow-Headers: Authorization, Content-Type');
+// IT-RT2 (IT-DATA-3): no wildcard CORS; same-origin plus the RIVETIT_API_CORS_ORIGINS allow-list only, read-only methods.
+require_once __DIR__ . '/../../includes/api_cors.php';
+rivetApiSendCorsHeaders('GET, OPTIONS');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
