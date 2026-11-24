@@ -163,3 +163,33 @@ if (!function_exists('rivetitTestRedisEnv')) {
 
     rivetitTestRedisEnv();
 }
+
+if (!function_exists('rivetitTestFreePort')) {
+    /**
+     * A TCP port nothing listens on right now (IT-RT2): tests used to pick a random port in 20000-40000 without checking it and could end up talking to somebody
+     * else's server (another lane, a leftover process). Tries random ports in the range, checks each by connecting AND by binding, and
+     * returns the first that is free on 127.0.0.1. Exits with a clear message when none is found (never silently continues).
+     */
+    function rivetitTestFreePort(int $from = 20000, int $to = 40000): int
+    {
+        for ($i = 0; $i < 200; $i++) {
+            $p = random_int($from, $to);
+            $c = @fsockopen('127.0.0.1', $p, $en, $es, 0.05);
+            if ($c !== false) {
+                fclose($c);   // something answers: not free
+                continue;
+            }
+            $s = @stream_socket_server("tcp://127.0.0.1:$p", $en, $es);
+            if ($s !== false) {
+                fclose($s);
+
+                return $p;
+            }
+        }
+        $msg = "No free TCP port found in $from-$to for the test server.";
+        if (defined('STDERR')) {
+            fwrite(STDERR, $msg . "\n");
+        }
+        exit(2);
+    }
+}

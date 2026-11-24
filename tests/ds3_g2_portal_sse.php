@@ -6,7 +6,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common tes
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 
 $root = dirname(__DIR__);
-$port = (int) (getenv('T_PORT') ?: 6400 + random_int(0, 500));
+$port = (int) (getenv('T_PORT') ?: rivetitTestFreePort(6400, 6900));
 if (rivetitTestIsLiveRedis('127.0.0.1', (string) $port)) { fwrite(STDERR, "Refusing: T_PORT=$port is the live Redis (127.0.0.1:6380)\n"); exit(2); }   // RR4-10
 $fail = 0;
 $ok = function (bool $c, string $m) use (&$fail) { echo ($c ? "ok   " : "FAIL ") . $m . "\n"; if (!$c) { $fail++; } };

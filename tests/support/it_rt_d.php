@@ -33,7 +33,7 @@ function itrtDb(): mysqli
 /** @return array{0:int,1:resource} port, process. $env is merged over the DSC_* / PATH / Redis-isolation environment. */
 function itrtStartServer(string $router, array $env = [], string $docroot = ''): array
 {
-    $port = random_int(20000, 40000);
+    $port = rivetitTestFreePort(20000, 40000);
     $base = ['DSC_DB' => itrtDbName(), 'DSC_SOCK' => getenv('DSC_SOCK') ?: '', 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'DSC_PASS' => getenv('DSC_PASS') ?: '',
         'PATH' => (string) getenv('PATH'), 'PHP_INI_SCAN_DIR' => (string) getenv('PHP_INI_SCAN_DIR'), 'PHP_CLI_SERVER_WORKERS' => '12'] + rivetitTestRedisEnv();
     $proc = proc_open(array_values(array_filter([PHP_BINARY, '-S', "127.0.0.1:$port", $router === '' ? null : $router])), [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, $docroot ?: dirname(__DIR__, 2), $env + $base);

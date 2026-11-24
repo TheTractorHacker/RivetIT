@@ -15,7 +15,7 @@ $src = file_get_contents(__DIR__ . '/../cron/mail_queue.php');
 if (!preg_match('/^class StaticTokenProvider.*?^}\n/ms', $src, $c) || !preg_match('/^function sendQueueEmail\(.*?^}\n/ms', $src, $f)) { echo "FAIL  could not extract the mailer\n"; exit(1); }
 eval('use PHPMailer\PHPMailer\PHPMailer; use PHPMailer\PHPMailer\Exception; use PHPMailer\PHPMailer\OAuthTokenProvider; use ITFlow\Mail\AutoReplyDetector; use ITFlow\Mail\MessageId; ' . $c[0] . $f[0]);
 
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $out = sys_get_temp_dir() . '/i34_smtp_' . bin2hex(random_bytes(4)) . '.eml';
 $py = <<<'PY'
 import socket, sys

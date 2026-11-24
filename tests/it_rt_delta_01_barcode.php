@@ -14,7 +14,7 @@ dsF_ok(!str_contains($svg, '<script') && !str_contains($svg, 'onload'), 'hostile
 dsF_ok(preg_match('/fill="([^"]*)"/', $svg) === 1 && !preg_match('/fill="[^"#0-9A-Za-z]/', $svg), 'every fill attribute stays a plain colour');
 dsF_ok(microtime(true) - $t < 1.0 && str_contains($svg, 'width="1024"'), 'w/h/sf are clamped (no 4000px render)');
 // 2. direct HTTP request: 404 and an empty body (php built-in server, loopback only)
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', $root], [['pipe', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes);
 usleep(600000);
 $ctx = stream_context_create(['http' => ['ignore_errors' => true, 'timeout' => 10]]);

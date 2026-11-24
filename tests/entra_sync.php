@@ -41,7 +41,7 @@ $one = fn (string $sql) => ($r = $db->query($sql)) ? ($r->fetch_row()[0] ?? null
 $cnt = fn (string $sql) => (int) $one($sql);
 
 // ---- mock server
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $state = sys_get_temp_dir() . '/entra_sync_mock_' . getmypid() . '.json';
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", __DIR__ . '/mock/graph_mock.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, ['MOCK_STATE' => $state] + $_ENV + ['PATH' => getenv('PATH')]);
 register_shutdown_function(function () use ($proc, $state) { proc_terminate($proc); foreach ([$state, "$state.log", "$state.lock"] as $f) @unlink($f); });
