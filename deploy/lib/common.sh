@@ -168,6 +168,14 @@ _preflight_tail() {
     dd if="$1" iflag=nofollow,nonblock bs=64k count=1 2>/dev/null | tail -n 6 | tr -cd '[:print:]\n' | sed 's/^/    /' || true
 }
 
+# _preflight_errlines FILE: the error lines of a server / installer log (IT-RT8: its last lines are generic help text), falling back to the tail.
+_preflight_errlines() {
+    local e
+    [[ -f "$1" && ! -L "$1" ]] || return 0
+    e="$(dd if="$1" iflag=nofollow,nonblock bs=64k count=1 2>/dev/null | tr -cd '[:print:]\n' | grep -E '\[ERROR\]|error: [0-9]+|^ERROR' | head -n 5 | sed 's/^/    /')" || true
+    if [[ -n "${e}" ]]; then printf '%s\n' "${e}"; else _preflight_tail "$1"; fi
+}
+
 # _preflight_pick_svc_user [LIVE_DATADIR]: sets _PREFLIGHT_SVC_USER to the unprivileged system account the temporary server runs as, or returns 1
 # with the reason in _PREFLIGHT_TEMP_ERR. IT-RT5: the account is resolved to a UID and refused when it is root, owns the live server's data
 # directory (or /var/lib/mysql), owns the application folder, is the web user, or has a login shell; "nobody" is no longer a fallback (a shared
@@ -264,10 +272,16 @@ _preflight_start_temp_instance() {
     [[ "${RIVETIT_RESTORE_TEMP_AUTH:-socket}" != "normal" ]] || inst_auth=(--rt6-force-the-fallback)
     "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" "${inst_auth[@]}" --skip-test-db >"${c}/install.log" 2>&1 \
         || {
+            # IT-RT8: fall back to password authentication ONLY when the server did not know the socket-auth option; any other failure (AppArmor, a locked
+            # file, no disk) would fail the same way again after another 30 s, and its real message is in the [ERROR] lines, not in the closing help text
+            if ! grep -qiE 'unknown (variable|option)|unrecognized option|unrecognised option' "${c}/install.log" 2>/dev/null; then
+                _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_errlines "${c}/install.log" | tr '\n' ' ') (the directory ${base} must be writable by the server and allowed by its AppArmor profile; /tmp and /var/tmp are, set RIVETIT_RESTORE_TMPDIR to one of them)"
+                return 1
+            fi
             auth="normal"
             find "${d}/data" -mindepth 1 -delete 2>/dev/null || true
             "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >>"${c}/install.log" 2>&1 \
-                || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_tail "${c}/install.log" | tr '\n' ' ')"; return 1; }
+                || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_errlines "${c}/install.log" | tr '\n' ' ')"; return 1; }
         }
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
     # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).

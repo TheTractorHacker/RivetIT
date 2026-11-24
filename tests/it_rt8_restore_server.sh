@@ -136,5 +136,31 @@ out="$( ( mariadb --defaults-extra-file="$W/app.cnf" "$DB" < "$W/trg.sql" ) 2>&1
 echo "$out" | grep -q "ERROR 1419" && ok "(and the real import really does die with ERROR 1419 there)" || bad "expected ERROR 1419 from the real import: $out"
 $R -e 'SET GLOBAL log_bin_trust_function_creators=1'
 
+# --- temporary-server initialisation: no second install for an unrelated failure, and the real error is shown ---------------------------------------------
+mkdir -p "$W/fakebin"
+cat > "$W/fakebin/mariadb-install-db" <<EOF2
+#!/bin/sh
+echo run >> "$W/fake.calls"
+echo "2026-11-24 [ERROR] mariadbd: Can't lock aria control file '/x/aria_log_control' for exclusive use, error: 11" >&2
+echo "InnoDB: Unable to lock ./ibdata1 error: 13" >&2
+echo "Please check all of the above before submitting a bug report at https://mariadb.org/jira" >&2
+exit 1
+EOF2
+chmod +x "$W/fakebin/mariadb-install-db"; : > "$W/fake.calls"
+err="$( ( PATH="$W/fakebin:$PATH"; _preflight_start_temp_instance "$W/trg.sql" "$W/app.cnf" >/dev/null 2>&1; echo "$_PREFLIGHT_TEMP_ERR" ) 2>&1 )"
+calls="$(wc -l < "$W/fake.calls")"
+[[ "$calls" == 1 ]] && ok "an unrelated install failure is not retried with the password fallback (1 install attempt)" || bad "install attempts: $calls"
+[[ "$err" == *"Can't lock aria control file"* && "$err" != *"submitting a bug report"* ]] && ok "the message carries the real [ERROR] lines, not the closing help text" || bad "temp error: $err"
+# an unknown-option failure still falls back (the old server case)
+cat > "$W/fakebin/mariadb-install-db" <<EOF2
+#!/bin/sh
+echo run >> "$W/fake.calls"
+case "\$*" in *auth-root-socket-user*|*force-the-fallback*) echo "mariadb-install-db: unknown option '--auth-root-socket-user'" >&2; exit 1;; esac
+echo "[ERROR] second attempt reached" >&2; exit 1
+EOF2
+: > "$W/fake.calls"
+err="$( ( PATH="$W/fakebin:$PATH"; _preflight_start_temp_instance "$W/trg.sql" "$W/app.cnf" >/dev/null 2>&1; echo "$_PREFLIGHT_TEMP_ERR" ) 2>&1 )"
+[[ "$(wc -l < "$W/fake.calls")" == 2 && "$err" == *"second attempt reached"* ]] && ok "an unknown-option failure still falls back to the normal-auth install" || bad "fallback: calls=$(wc -l < "$W/fake.calls") err=$err"
+
 [[ $fail -eq 0 ]] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail
