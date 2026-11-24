@@ -17,7 +17,9 @@ if ($method !== 'POST') {
     ApiResponse::error(405, 'method_not_allowed', 'Use POST.', ['Allow' => 'POST']);
 }
 
-$oauth_ip = (string) getIP();
+$oauth_ip = (string) getIP();   // the raw address: audit rows and the allowed-IP check keep it
+// IT-RT6: every throttle below is keyed on the address BUCKET (an IPv6 client owns its whole /64), or one address per request inside a /64 dodged them all.
+$oauth_bucket = rivetAddressBucket($oauth_ip);
 $oauth_ctype = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''))[0]));
 if ($oauth_ctype !== 'application/x-www-form-urlencoded') {
     ApiResponse::error(400, 'invalid_request', 'Send application/x-www-form-urlencoded with grant_type, client_id and client_secret.');
@@ -43,10 +45,10 @@ if (strlen($oauth_client) > 64 || strlen($oauth_secret) > 256) {
 $oauth_known = $oauth_client !== '' ? mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT client_id FROM integration_clients WHERE client_uid = '" . mysqli_real_escape_string($mysqli, $oauth_client) . "'")) : null;
 $oauth_cid = $oauth_known ? (int) $oauth_known['client_id'] : 0;
-if (IntegrationAuth::recentFailures($mysqli, $oauth_ip, null) >= 20
-    || ($oauth_cid > 0 && IntegrationAuth::recentFailures($mysqli, $oauth_ip, $oauth_cid) >= 8)
-    || !api_rate_limit('oauth_ip:' . $oauth_ip, 30, 60)
-    || !api_rate_limit('oauth_client:' . substr(hash('sha256', $oauth_client . '|' . $oauth_ip), 0, 32), 10, 60)) {
+if (IntegrationAuth::recentFailures($mysqli, $oauth_bucket, null) >= 20
+    || ($oauth_cid > 0 && IntegrationAuth::recentFailures($mysqli, $oauth_bucket, $oauth_cid) >= 8)
+    || !api_rate_limit('oauth_ip:' . $oauth_bucket, 30, 60)
+    || !api_rate_limit('oauth_client:' . substr(hash('sha256', $oauth_client . '|' . $oauth_bucket), 0, 32), 10, 60)) {
     ApiResponse::error(429, 'rate_limited', 'Too many token requests. Try again later.', ['Retry-After' => '60']);
 }
 
@@ -56,7 +58,10 @@ if ($oauth_grant !== 'client_credentials') {
 
 $oauth_auth = $oauth_client !== '' && $oauth_secret !== '' ? IntegrationAuth::authenticate($mysqli, $oauth_client, $oauth_secret, $oauth_ip) : null;
 if ($oauth_auth === null) {
-    IntegrationAuth::audit($mysqli, 'Integration Token', 'Failed', 'Token request refused (invalid client credentials, revoked or expired client or secret, or IP not allowed)', $oauth_cid, $oauth_ip);
+    // IT-RT6: room-limited like the other refusal rows (per bucket, and a global ceiling), so a flood cannot write a log row per request
+    if (rivetLogRoom($mysqli, 'Integration Token', 'Failed', $oauth_ip, 25, 600, null, 400)) {
+        IntegrationAuth::audit($mysqli, 'Integration Token', 'Failed', 'Token request refused (invalid client credentials, revoked or expired client or secret, or IP not allowed)', $oauth_cid, $oauth_ip);
+    }
     ApiResponse::error(401, 'invalid_client', 'Client authentication failed.');
 }
 [$oauth_row, $oauth_secret_id] = $oauth_auth;

@@ -390,8 +390,8 @@ final class IntegrationAuth
      */
     public static function authenticate(\mysqli $db, string $clientUid, string $secret, string $ip): ?array
     {
-        static $dummy = null;
-        $dummy ??= password_hash('dummy-secret-for-timing', PASSWORD_DEFAULT);
+        // IT-RT6: a precomputed hash (bcrypt, the cost PASSWORD_DEFAULT gives real secrets): hashing a fresh dummy on every request doubled the cost of each refusal
+        $dummy = '$2y$12$JIlvHGfgGl2sY95rz3Zya.GAT0B6Ewtp5zSOnDI.pMHHVHSSW8DbO';
         $client = preg_match('/^ic_[0-9a-f]{20}$/D', $clientUid) === 1
             ? self::one($db, "SELECT * FROM integration_clients WHERE client_uid = ?", 's', [$clientUid]) : null;
         $secrets = $client === null ? [] : self::all($db, "SELECT secret_id, secret_hash FROM integration_client_secrets
@@ -413,19 +413,39 @@ final class IntegrationAuth
         return [$client, $matched];
     }
 
-    /** Failed token requests from this IP (optionally for one client) in the last 10 minutes; the throttle reads the audit log. */
+    /**
+     * Failed token requests from this address BUCKET (an IPv4 address, or an IPv6 /64) in the last 10 minutes, optionally for one client; the throttle reads
+     * the audit log. IT-RT6: $ip is the raw address or the bucket key; rows are matched by bucket, not by exact address.
+     */
     public static function recentFailures(\mysqli $db, string $ip, ?int $clientId): int
     {
-        $sql = "SELECT COUNT(*) AS n FROM logs WHERE log_type = 'Integration Token' AND log_action = 'Failed' AND log_ip = ?
+        $bucket = function_exists('rivetAddressBucket') ? rivetAddressBucket($ip) : $ip;
+        $v6 = str_ends_with($bucket, '/64');
+        $floor = function_exists('rivetLogsFloorIdSince') ? rivetLogsFloorIdSince($db, 600) : 0;
+        $sql = "SELECT log_ip, COUNT(*) AS n FROM logs WHERE log_id > ? AND log_type = 'Integration Token' AND log_action = 'Failed'
             AND log_created_at > (" . self::logNow($db) . " - INTERVAL 10 MINUTE)";
-        $types = 's';
-        $p = [substr($ip, 0, 45)];
+        $types = 'i';
+        $p = [$floor];
+        if ($v6) {
+            $sql .= " AND log_ip LIKE '%:%'";
+        } else {
+            $sql .= ' AND log_ip IN (?, ?)';
+            $types .= 'ss';
+            $p[] = substr($bucket, 0, 45);
+            $p[] = '::ffff:' . substr($bucket, 0, 38);
+        }
         if ($clientId !== null) {
             $sql .= ' AND log_entity_id = ?';
             $types .= 'i';
             $p[] = $clientId;
         }
-        return (int) (self::one($db, $sql, $types, $p)['n'] ?? 0);
+        $n = 0;
+        foreach (self::all($db, $sql . ' GROUP BY log_ip', $types, $p) ?: [] as $r) {
+            if (!$v6 || (function_exists('rivetAddressBucket') ? rivetAddressBucket((string) $r['log_ip']) : (string) $r['log_ip']) === $bucket) {
+                $n += (int) $r['n'];
+            }
+        }
+        return $n;
     }
 
     /** "now" on the clock the log rows are stamped with (the company zone), or NOW() when that cannot be resolved. */
