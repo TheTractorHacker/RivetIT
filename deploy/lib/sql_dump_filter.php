@@ -34,7 +34,7 @@ declare(strict_types=1);
  *   - raw NUL bytes anywhere and control bytes outside strings are refused; CREATE EVENT is refused.
  * The real isolation is still the client flags and, in the restore scripts, the least-privilege account; this is the checked-in allowlist.
  *
- * Usage:   php sql_dump_filter.php [--deny-schemas-file=<file>] [--server-version=<VERSION()>] [--current-user=<CURRENT_USER()> --account-privs=<A,B>] <file>   (or "-" for stdin)
+ * Usage:   php sql_dump_filter.php [--deny-schemas-file=<file>] [--server-version=<VERSION()>] [--current-user=<CURRENT_USER()> --account-privs=<A,B>] [--definers-file=<out>] <file>   (or "-" for stdin)
  *          php sql_dump_filter.php --check-account --target-db=<db> [--deny-schemas-file=<file>] <SHOW GRANTS output>    (IT-RT6: prints PRIVS=<list>, or the reason on stderr and exit 3)
  * Exit:    0 the dump passed; 3 refused (reason with a line number on stderr); 1 usage / read error.
  * Needs nothing from the application tree (it runs as root from the root-owned tooling copy).
@@ -52,7 +52,9 @@ final class RivetSqlDumpFilter
         'NO_AUTO_CREATE_USER', 'NO_ENGINE_SUBSTITUTION', 'TRADITIONAL', 'ONLY_FULL_GROUP_BY', 'ALLOW_INVALID_DATES', 'NO_UNSIGNED_SUBTRACTION', 'REAL_AS_FLOAT',
         'PAD_CHAR_TO_FULL_LENGTH', 'SIMULTANEOUS_ASSIGNMENT', 'TIME_ROUND_FRACTIONAL'];
     private const DENY_WORDS = ['LOAD_FILE', 'OUTFILE', 'DUMPFILE', 'INFILE', 'DIRECTORY', 'CONNECTION', 'DELIMITER', 'GRANT', 'REVOKE', 'PREPARE',
-        'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY', 'SLEEP', 'BENCHMARK', 'GET_LOCK'];
+        'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY', 'SLEEP', 'BENCHMARK', 'GET_LOCK',
+        // IT-RT7: functions that block for as long as they are told to (a trigger body calling one holds the import; the server thread outlives a killed client)
+        'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS'];
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -113,6 +115,8 @@ final class RivetSqlDumpFilter
     private bool $m100616 = false;
     /** IT-RT6: CURRENT_USER() of the restore account ('' = do not compare DEFINER clauses) */
     private string $currentUser = '';
+    /** @var array<string,true> IT-RT7: every DEFINER (user@host, host lower-cased) the dump names, for the caller to compare with the target's accounts */
+    private array $definers = [];
     /** @var list<string>|null IT-RT6: privileges the restore account holds on the target schema (upper case; "ALL" = all); null = do not check */
     private ?array $accountPrivs = null;
 
@@ -133,6 +137,23 @@ final class RivetSqlDumpFilter
             if ($n !== '') {
                 $this->deny[$n] = true;
             }
+        }
+    }
+
+    /** @return list<string> IT-RT7: the DEFINER accounts the dump creates objects for (user@host) */
+    public function definers(): array
+    {
+        return array_keys($this->definers);
+    }
+
+    /**
+     * IT-RT7: the real import runs as the confined account, so EVERY statement of the dump needs its privilege on the target schema, not only the
+     * CREATE TRIGGER / VIEW / ROUTINE ones (a missing INSERT / DROP / LOCK TABLES / ALTER / INDEX / CREATE failed midway, after the drop).
+     */
+    private function needPriv(string $priv, string $what): void
+    {
+        if ($this->accountPrivs !== null && !in_array('ALL', $this->accountPrivs, true) && !in_array($priv, $this->accountPrivs, true)) {
+            $this->fail('the dump needs ' . $priv . ' for ' . $what . ' but the restore account has no such privilege on the target schema; grant it, restore as a privileged account (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1) or leave it out; nothing was changed');
         }
     }
 
@@ -458,7 +479,9 @@ final class RivetSqlDumpFilter
                     if ($rawArg === '' || ($rawArg[0] !== ' ' && $rawArg[0] !== "\t")) {
                         $this->fail('DELIMITER must be followed by a space and ";" ";;" or "$$" (the client refuses "delimiter;" and keeps its old delimiter)');
                     }
-                    $arg = rtrim($rawArg, " \t\r");
+                    // IT-RT7: the client takes everything up to the end of the line as the delimiter, so a TAB (or VT / FF) after the argument is part
+                    // of ITS delimiter: only spaces and a CR may follow it (anything else leaves the argument off the list below).
+                    $arg = rtrim($rawArg, " \r");
                     $arg = ltrim($arg, " \t");
                     if (!in_array($arg, self::DELIMS, true)) {
                         $this->fail('DELIMITER may only be set to ";" ";;" or "$$"');
@@ -535,9 +558,8 @@ final class RivetSqlDumpFilter
             if (str_contains($sv, '.') || str_starts_with(strtolower($text), '@@global') || str_starts_with(strtolower($text), '@@persist')) {
                 $this->fail('a global or qualified system variable (' . substr($text, 0, 40) . ') is not accepted in a backup dump');
             }
-            if ($first === 'CREATE') {
-                $this->fail('a system variable (' . substr($text, 0, 40) . ') inside a view/trigger/routine body is not accepted in a backup dump');
-            }
+            // IT-RT7: a plain session READ inside a body or view is harmless and legitimate (SET x = @@session.sql_mode); every way to WRITE one is refused
+            // by checkBodySet() (only NEW.col / @user_var / a parameter / a DECLAREd local may be assigned, SET STATEMENT and SET CHARSET are refused).
         }
         if ($type === 'W' && $first === 'CREATE' && ($text === 'NAMES' || in_array($text, self::SYSVAR_RESTORE, true)) && !($l1 !== null && $l1[0] === 'P' && $l1[1] === '.')) {
             // IT-RT5: a body never sets the session's SQL mode / character sets (a server restores them after a trigger, but a dump has no reason to try)
@@ -811,6 +833,7 @@ final class RivetSqlDumpFilter
                 return;
             case 'DROP':
                 $this->need($t, 1, ['TABLE', 'VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION'], 'DROP');
+                $this->needPriv(['TRIGGER' => 'TRIGGER', 'PROCEDURE' => 'ALTER ROUTINE', 'FUNCTION' => 'ALTER ROUTINE'][$t[1][1]] ?? 'DROP', 'DROP ' . $t[1][1]);
                 if ($qual || $over > 0) {
                     $this->fail('a schema-qualified name (or an overlong list) in DROP');
                 }
@@ -827,6 +850,7 @@ final class RivetSqlDumpFilter
                 if (count($t) !== 5 || $over > 0 || ($t[1][1] ?? '') !== 'TABLE' || !in_array($t[2][0], ['Q', 'W'], true) || !in_array($t[3][1] ?? '', ['DISABLE', 'ENABLE'], true) || ($t[4][1] ?? '') !== 'KEYS') {
                     $this->fail('ALTER is only accepted as "ALTER TABLE name DISABLE KEYS" / "ENABLE KEYS"');
                 }
+                $this->needPriv('ALTER', 'ALTER TABLE ... DISABLE/ENABLE KEYS');
                 return;
             case 'INSERT':
             case 'REPLACE':
@@ -835,6 +859,10 @@ final class RivetSqlDumpFilter
                     $i++;
                 }
                 $this->noQualifiedAt($t, $i);
+                $this->needPriv('INSERT', $first);
+                if ($first === 'REPLACE') {
+                    $this->needPriv('DELETE', 'REPLACE');
+                }
                 if ($sel) {
                     $this->fail('SELECT inside ' . $first . ' (a backup dump only inserts literal rows)');
                 }
@@ -850,6 +878,8 @@ final class RivetSqlDumpFilter
                 return;
             case 'LOCK':
                 $this->need($t, 1, ['TABLES', 'TABLE'], 'LOCK');
+                $this->needPriv('LOCK TABLES', 'LOCK TABLES');
+                $this->needPriv('SELECT', 'LOCK TABLES');
                 if ($qual || $over > 0) {
                     $this->fail('a schema-qualified name (or an overlong list) in LOCK TABLES');
                 }
@@ -861,17 +891,29 @@ final class RivetSqlDumpFilter
                 return;
             case 'UNLOCK':
                 $this->need($t, 1, ['TABLES', 'TABLE'], 'UNLOCK');
+                $this->exactly($t, 2, 'UNLOCK TABLES');
                 return;
             case 'START':
                 $this->need($t, 1, ['TRANSACTION'], 'START');
+                $this->exactly($t, 2, 'START TRANSACTION');
                 return;
             case 'COMMIT':
             case 'ROLLBACK':
             case 'BEGIN':
+                // IT-RT7: nothing may follow ("COMMIT AND CHAIN", "ROLLBACK TO SAVEPOINT x", "COMMIT RELEASE", "BEGIN WORK" ...): a backup writes the bare word
+                $this->exactly($t, 1, $first);
                 return;
         }
         $shown = $first !== '' ? $first : $t[0][1];
         $this->fail('statement type "' . substr($shown, 0, 40) . '" is not allowed in a backup dump (started on line ' . ($startPos >= 0 ? $this->lineBase + substr_count($this->buf, "\n", 0, min($startPos, strlen($this->buf))) : $this->stmtLine) . ')');
+    }
+
+    /** @param list<array{0:string,1:string}> $t IT-RT7: the statement is exactly $n tokens (nothing follows)  */
+    private function exactly(array $t, int $n, string $what): void
+    {
+        if (count($t) !== $n) {
+            $this->fail($what . ' is only accepted as exactly that statement, with nothing after it');
+        }
     }
 
     /** @param list<array{0:string,1:string}> $t */
@@ -956,6 +998,11 @@ final class RivetSqlDumpFilter
         }
         $type = $t[$i][1];
         $this->checkObjectRights($type, $definer);
+        if ($type === 'TABLE') {
+            $this->needPriv('CREATE', 'CREATE TABLE');
+        } elseif ($type === 'INDEX') {
+            $this->needPriv('INDEX', 'CREATE INDEX');
+        }
         $j = $i + 1;
         if (($t[$j][1] ?? '') === 'IF' && ($t[$j + 1][1] ?? '') === 'NOT' && ($t[$j + 2][1] ?? '') === 'EXISTS') {
             $j += 3;
@@ -1006,6 +1053,9 @@ final class RivetSqlDumpFilter
      */
     private function checkObjectRights(string $type, string $definer): void
     {
+        if ($definer !== '' && in_array($type, ['TRIGGER', 'VIEW', 'PROCEDURE', 'FUNCTION'], true)) {
+            $this->definers[$definer] = true;
+        }
         if ($this->currentUser !== '' && $definer !== '' && in_array($type, ['TRIGGER', 'VIEW', 'PROCEDURE', 'FUNCTION'], true)) {
             $at = strrpos($this->currentUser, '@');
             $cur = $at === false ? $this->currentUser : substr($this->currentUser, 0, $at) . '@' . strtolower(substr($this->currentUser, $at + 1));
@@ -1432,6 +1482,9 @@ final class RivetSqlDumpFilter
             if ($name !== '@' && !in_array($name, self::SAFE_VARS, true)) {
                 $this->fail('SET of "' . substr($t[$i][1], 0, 40) . '" is not allowed in a backup dump');
             }
+            if ($name === 'SQL_LOG_BIN' && $this->accountPrivs !== null) {
+                $this->fail('SET SQL_LOG_BIN needs SUPER / BINLOG ADMIN, which a restore account limited to the target schema does not have (the real import would stop here, after the drop); restore as a privileged account (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1) or remove the line; nothing was changed');
+            }
             $i++;
             if (($t[$i][1] ?? '') === ':') {
                 $i++;
@@ -1481,16 +1534,16 @@ final class RivetSqlDumpFilter
                     }
                 }
                 if (str_starts_with($name, 'CHARACTER_SET')) {
-                    $this->charsetValue($t[$i]);
+                    $this->charsetValue($t[$i], true);
                 }
                 if ($name === 'COLLATION_CONNECTION') {
-                    $this->collationValue($t[$i][1]);
+                    $this->collationValue($t[$i][1], true);
                 }
             } elseif ($vt === 'W') {
                 if ($name === 'COLLATION_CONNECTION') {
-                    $this->collationValue($vx);
+                    $this->collationValue($vx, true);
                 } elseif (str_starts_with($name, 'CHARACTER_SET')) {
-                    $this->charsetValue($t[$i]);
+                    $this->charsetValue($t[$i], true);
                 } elseif (!preg_match('/^(ON|OFF|TRUE|FALSE|NULL|DEFAULT|\d+|[A-Z][A-Z0-9_]*)$/', $vx)) {
                     $this->fail('an unusual value in SET is not accepted (hex and bit literals are refused)');
                 }
@@ -1520,19 +1573,22 @@ final class RivetSqlDumpFilter
     }
 
     /** IT-RT6: a collation implies a character set; only the utf8 family, ascii and binary ones are accepted (28 / gbk_chinese_ci made a gbk session). */
-    private function collationValue(string $v): void
+    private function collationValue(string $v, bool $latin1 = false): void
     {
         $v = strtolower(trim($v, "'\" `"));
-        if (!preg_match('/^(utf8mb4|utf8mb3|utf8|ascii|binary)(_[a-z0-9_]+)?$/', $v)) {
+        if (!preg_match($latin1 ? '/^(utf8mb4|utf8mb3|utf8|ascii|binary|latin1)(_[a-z0-9_]+)?$/' : '/^(utf8mb4|utf8mb3|utf8|ascii|binary)(_[a-z0-9_]+)?$/', $v)) {
             $this->fail('collation "' . substr($v, 0, 30) . '" is not accepted (only utf8 / utf8mb3 / utf8mb4 / ascii / binary collations)');
         }
     }
 
     /** @param array{0:string,1:string} $t */
-    private function charsetValue(array $t): void
+    private function charsetValue(array $t, bool $latin1 = false): void
     {
         $v = strtoupper(trim($t[1], "'\" `"));
-        if (!in_array($v, self::SAFE_CHARSETS, true)) {
+        // IT-RT7: "SET character_set_client = latin1" is what mariadb-dump writes around a view / trigger / routine that was created over a latin1 client
+        // connection (a legitimate backup that was refused). latin1 is a single-byte set in which a quote, a backslash and "*/" are only themselves, and
+        // a byte >= 0x80 outside a string or `name` (where latin1 reads 0xA0 as a blank) is refused by the scan anyway. SET NAMES stays utf8-only.
+        if (!in_array($v, self::SAFE_CHARSETS, true) && !($latin1 && $v === 'LATIN1')) {
             $this->fail('character set "' . substr($v, 0, 20) . '" is not accepted (multi-byte sets can hide a backslash)');
         }
     }
@@ -1643,6 +1699,7 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
     $privs = null;
     $checkAccount = false;
     $targetDb = '';
+    $definersFile = '';
     foreach (array_slice($argv, 1) as $arg) {
         if ($arg === '--check-account') {
             $checkAccount = true;
@@ -1650,6 +1707,8 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
             $targetDb = substr($arg, 12);
         } elseif (str_starts_with($arg, '--server-version=')) {
             $serverVersion = substr($arg, 17);
+        } elseif (str_starts_with($arg, '--definers-file=')) {
+            $definersFile = substr($arg, 16);
         } elseif (str_starts_with($arg, '--current-user=')) {
             $currentUser = substr($arg, 15);
         } elseif (str_starts_with($arg, '--account-privs=')) {
@@ -1686,7 +1745,12 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
             echo 'PRIVS=' . implode(',', $got) . "\n";
             exit(0);
         }
-        (new RivetSqlDumpFilter($deny, $serverVersion, $currentUser, $privs))->run($fh);
+        $filter = new RivetSqlDumpFilter($deny, $serverVersion, $currentUser, $privs);
+        $filter->run($fh);
+        if ($definersFile !== '' && @file_put_contents($definersFile, implode("\n", $filter->definers()) . "\n") === false) {
+            fwrite(STDERR, "cannot write {$definersFile}\n");
+            exit(1);
+        }
     } catch (RuntimeException $e) {
         fwrite(STDERR, 'REFUSED: ' . $e->getMessage() . "\n");
         exit(3);

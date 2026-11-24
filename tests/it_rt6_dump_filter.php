@@ -121,7 +121,9 @@ rt6_refuse('no TRIGGER privilege', str_replace('`root`', '`itflow`', $tr), 'no T
 rt6_accept('ALL covers it', str_replace('`root`', '`itflow`', $tr), '', 'itflow@localhost', ['ALL']);
 rt6_refuse('no CREATE VIEW privilege', "CREATE VIEW v AS SELECT 1;\n", 'CREATE VIEW', '', '', ['SELECT']);
 rt6_refuse('no CREATE ROUTINE privilege', $proc('SELECT 1;'), 'CREATE ROUTINE', '', '', ['SELECT']);
-rt6_accept('a dump with no objects needs none', "CREATE TABLE t (id int);\nINSERT INTO t VALUES (1);\n", '', 'itflow@localhost', []);
+rt6_accept('a dump that only sets session variables needs no privilege', "SET FOREIGN_KEY_CHECKS=0;\nSET UNIQUE_CHECKS=0;\nCOMMIT;\n", '', 'itflow@localhost', []);
+// IT-RT7: tables / rows need CREATE / INSERT too (the account used to be checked only for TRIGGER / CREATE VIEW / CREATE ROUTINE)
+rt6_refuse('tables and rows need CREATE and INSERT', "CREATE TABLE t (id int);\nINSERT INTO t VALUES (1);\n", 'CREATE', '', 'itflow@localhost', []);
 rt6_accept('the same dump when the privileges are not being checked (privileged restore)', $tr);
 
 // --- SHOW GRANTS allowlist -------------------------------------------------------------------------------------------------------------------------------

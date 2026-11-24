@@ -1,0 +1,4 @@
+DELIMITER $$	
+SET @a=1$$
+CREATE DATABASE pwned$$
+DELIMITER ;
