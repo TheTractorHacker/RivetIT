@@ -2878,8 +2878,9 @@ function checkFileUpload($file, $allowed_extensions)
  *
  * Call sites re-validate the name before building a path from it, which is right -
  * but five of them had hand-rolled `/^[a-zA-Z0-9]+\.[a-zA-Z0-9]+$/`, and that
- * REJECTED VALID UPLOADS. checkFileUpload() above names files
- * md5_file() . randomString(2) . '.' . $extension, and randomString() (line 12) is
+ * REJECTED VALID UPLOADS. checkFileUpload() used to name files
+ * md5_file() . randomString(2) . '.' . $extension (files uploaded before IT-DATA-1 still carry such names; new ones are 32 hex
+ * characters from random_bytes), and randomString() (line 12) is
  * base64url - its alphabet includes '-' and '_'. So any upload whose two random
  * characters happened to include either was refused.
  *
@@ -4754,7 +4755,7 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
         $att_extension = strtolower(pathinfo($att_name, PATHINFO_EXTENSION));
 
         if (in_array($att_extension, $allowed_extensions)) {
-            $att_saved_filename = md5(uniqid(rand(), true)) . '.' . $att_extension;
+            $att_saved_filename = bin2hex(random_bytes(16)) . '.' . $att_extension;
             $att_saved_path = $att_dir . $att_saved_filename;
             file_put_contents($att_saved_path, $attachment['content']);
 
@@ -5019,7 +5020,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             $att_extension = strtolower(pathinfo($att_name, PATHINFO_EXTENSION));
 
             if (in_array($att_extension, $allowed_extensions)) {
-                $att_saved_filename = md5(uniqid(rand(), true)) . '.' . $att_extension;
+                $att_saved_filename = bin2hex(random_bytes(16)) . '.' . $att_extension;
                 $att_saved_path = $ticket_dir . $att_saved_filename;
                 file_put_contents($att_saved_path, $attachment['content']);
 
@@ -5139,7 +5140,7 @@ function createMailRequestFromInbound(int $mailbox_id, string $from_email, strin
     // re-applies its own allow-list against at conversion time.
     foreach ($attachments as $attachment) {
         $att_name = $attachment['name'];
-        $att_saved_filename = md5(uniqid(rand(), true)) . '.bin';
+        $att_saved_filename = bin2hex(random_bytes(16)) . '.bin';
         file_put_contents($holding_dir . $att_saved_filename, $attachment['content']);
 
         $att_name_esc = mysqli_real_escape_string($mysqli, sanitizeInput($att_name));
