@@ -57,18 +57,18 @@ $pa_reservation = rivetApiSigninGate($mysqli, $pa_ip, $username, $pa_uid, $user 
 if ($pa_reservation === 0) {
     api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
-if ($pa_reservation < 0) {
+$pa_silent = $pa_reservation === -2;   // IT-RT6: see api/v1/auth.php: answered as a wrong password without checking it
+if ($pa_reservation < 0 && !$pa_silent) {
     api_error(429, 'The server is busy. Try again in a moment.');
 }
 
 // Always verify a hash (a dummy one for an unknown login) so a wrong login and a wrong password take the same time.
 $dummy_hash = '$argon2id$v=19$m=65536,t=3,p=1$N1VaRC5XUEdVbnU5Z2UubA$C4R2R3xEKv6O2YVS6Sq6jZL+L90lDoCQBl+nigKL/t8';
-$password_ok = password_verify($password, $user ? (string) $user['user_password'] : $dummy_hash);
+$password_ok = password_verify($password, ($user && !$pa_silent) ? (string) $user['user_password'] : $dummy_hash) && !$pa_silent;
 
 if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) {
-    if ($user && !$password_ok) {
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . intval($user['user_id']));
-    }
+    // IT-RT6: one statement for every refusal (a wrong password, a silent lock, an unknown name: user id 0 matches nothing)
+    mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . (($user && !$password_ok) ? intval($user['user_id']) : 0));
     // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }

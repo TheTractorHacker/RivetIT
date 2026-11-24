@@ -23,7 +23,8 @@ $clean = fn() => mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.18.%'
 $clean();
 $GLOBALS['session_user_agent'] = 'x';
 $gate = fn(string $ip, string $ident, int $uid, string $email) => rivetApiSigninGate($m, $ip, $ident, $uid, $email, 'password', $uid > 0 ? 'Tech failed password on mobile API login' : 'Mobile API sign-in failed for an unknown account');
-$run = function (array $names, int $uid, string $email, string $ip) use ($gate): array { $o = []; foreach ($names as $n) { $o[] = $gate($ip, $n, $uid, $email) > 0 ? 200 : 429; } return $o; };
+// IT-RT6: -2 = answered as a plain wrong password without being checked (the account layer); it is not a 429, so it counts as "proceeds" here
+$run = function (array $names, int $uid, string $email, string $ip) use ($gate): array { $o = []; foreach ($names as $n) { $r = $gate($ip, $n, $uid, $email); $o[] = ($r > 0 || $r === -2) ? 200 : 429; } return $o; };
 
 // 1) the oracle: six accent / case variants from one address
 $known = $run(['tech@example.test', 'tëch@example.test', 'téch@example.test', 'tèch@example.test', 'TECH@example.test', 'têch@example.test'], $u, 'tech@example.test', '198.18.0.1');
@@ -38,7 +39,7 @@ itrtOk($ghost[5] === 429 && $known[5] === 429, 'A: both are refused by the 6th r
 foreach ([['tech@example.test', $u, 'tech@example.test'], ['nobody@example.test', 0, '']] as [$name, $uid, $email]) {
     for ($a = 0; $a < 5; $a++) { $run([$name, $name, $name, $name, $name], $uid, $email, "198.18.1.$a"); }   // 25 failures over 5 addresses
     $probe = $gate('198.18.1.99', $name, $uid, $email);
-    itrtOk($probe === 0, "B: '$name' typed 25 times over 5 addresses: the 26th, from a new address, is refused");
+    itrtOk($probe === -2, "B: '$name' typed 25 times over 5 addresses: the 26th, from a new address, is refused silently (IT-RT6: -2, a plain 401, for a real and an invented name alike; got $probe)");
     $clean();
 }
 

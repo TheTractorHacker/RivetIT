@@ -71,7 +71,8 @@ itrtOk($codes === [401, 401, 401, 401, 401, 429, 429], 'api: the attacker addres
 itrtOk($login('203.0.113.77', 'Correct-Horse-1!')['code'] === 200, 'api: the real user from another address can still sign in');
 // spread guessing: 25 failures from 25 addresses locks the account for UNKNOWN addresses only
 for ($i = 1; $i <= 25; $i++) { $login('198.51.100.' . $i, 'wrong'); }
-itrtOk($login('192.0.2.201', 'Correct-Horse-1!')['code'] === 429, 'api: spread guessing hits the account-wide ceiling for an unknown address');
+$r201 = $login('192.0.2.201', 'Correct-Horse-1!');
+itrtOk($r201['code'] === 401 && !str_contains($r201['body'], 'token'), 'api: spread guessing hits the account-wide ceiling for an unknown address (IT-RT6: a silent 401, even for the right password; got ' . $r201['code'] . ')');
 itrtOk($login('203.0.113.77', 'Correct-Horse-1!')['code'] === 200, 'api: an address that signed in before is exempt from it');
 mysqli_query($m, "DELETE FROM users WHERE user_id = $uid"); mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $uid"); mysqli_query($m, "DELETE FROM api_tokens WHERE token_user_id = $uid");
 itrtDone();

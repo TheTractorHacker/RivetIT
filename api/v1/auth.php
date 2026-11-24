@@ -263,7 +263,8 @@ $reservation = rivetApiSigninGate($mysqli, $auth_ip, $username, $uid_pair, $sign
 if ($reservation === 0) {
     api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
-if ($reservation < 0) {
+$silent_lock = $reservation === -2;   // IT-RT6: the account is being guessed at and this address is not one it uses: answered as a wrong password, never verified
+if ($reservation < 0 && !$silent_lock) {
     api_error(429, 'The server is busy. Try again in a moment.');
 }
 
@@ -280,19 +281,18 @@ if ($reservation < 0) {
 // New and rehashed staff passwords are Argon2id (64 MiB, t=3), so the dummy for an unknown user is an Argon2id hash of the same cost.
 // An account still on its old bcrypt hash moves to Argon2id at its next successful sign-in.
 $dummy_hash = '$argon2id$v=19$m=65536,t=3,p=1$N1VaRC5XUEdVbnU5Z2UubA$C4R2R3xEKv6O2YVS6Sq6jZL+L90lDoCQBl+nigKL/t8';
-$hash_to_check = $user ? $user['user_password'] : $dummy_hash;
-$password_ok = password_verify($password, $hash_to_check);
+$hash_to_check = ($user && !$silent_lock) ? $user['user_password'] : $dummy_hash;
+$password_ok = password_verify($password, $hash_to_check) && !$silent_lock;
 
 if (!$user || !$password_ok) {
-    if ($user) {
-        $uid_fail = intval($user['user_id']);
-        mysqli_query($mysqli,
-            "UPDATE users SET
-                user_failed_login_count = user_failed_login_count + 1,
-                user_failed_login_at = UTC_TIMESTAMP()
-             WHERE user_id = $uid_fail"
-        );
-    }
+    // IT-RT6: the same statement runs for a real account, a silent lock and an unknown name (user id 0 matches nothing), so the refusal costs the same everywhere
+    $uid_fail = ($user && !$silent_lock) ? intval($user['user_id']) : 0;
+    mysqli_query($mysqli,
+        "UPDATE users SET
+            user_failed_login_count = user_failed_login_count + 1,
+            user_failed_login_at = UTC_TIMESTAMP()
+         WHERE user_id = $uid_fail"
+    );
     // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }

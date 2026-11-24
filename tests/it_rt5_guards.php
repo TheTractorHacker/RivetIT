@@ -105,7 +105,8 @@ if ($up) {
 }
 
 // ---- B: the API sign-in gate
-$gate = fn(string $ip, string $ident, int $uid, string $email) => rivetApiSigninGate($m, $ip, $ident, $uid, $email, 'password', $uid > 0 ? 'Tech failed password on mobile API login' : 'Mobile API sign-in failed for an unknown account');
+// IT-RT6: -2 is the silent account refusal (a plain wrong-password answer, not a 429): it counts as "proceeds" in these 200/429 sequences
+$gate = function (string $ip, string $ident, int $uid, string $email) use ($m) { $r = rivetApiSigninGate($m, $ip, $ident, $uid, $email, 'password', $uid > 0 ? 'Tech failed password on mobile API login' : 'Mobile API sign-in failed for an unknown account'); return $r === -2 ? 1 : $r; };
 // B1: address-wide cap per /64: one invented name per address of one /64
 $res = [];
 for ($i = 1; $i <= 32; $i++) { $res[] = $gate('2001:db8:8:1::' . dechex($i), "invented$i@example.test", 0, '') > 0 ? 200 : 429; }

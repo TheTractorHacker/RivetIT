@@ -728,6 +728,11 @@ function rivetWebMfaGate(\mysqli $db, string $throttleKey, int $userId, string $
  */
 const RIVET_API_SIGNIN_PAIR_LIMIT = 5;
 const RIVET_API_SIGNIN_ADDRESS_LIMIT = 25;
+/** IT-RT6: failed password attempts one ACCOUNT may collect inside 5 minutes (every address, every spelling of its name) before an address that is not recognised for it is refused silently. */
+const RIVET_API_SIGNIN_ACCOUNT_LIMIT = 25;
+/** IT-RT6: a password attempt from an address not recognised for the account waits (RIVET_API_SIGNIN_DELAY_STEP_MS per failure beyond the 4th for that typed name, at most RIVET_API_SIGNIN_DELAY_MAX_MS). */
+const RIVET_API_SIGNIN_DELAY_STEP_MS = 75;
+const RIVET_API_SIGNIN_DELAY_MAX_MS = 1500;
 
 /**
  * IT-RT3: the marker a sign-in failure row carries for the identifier that was typed (a short keyed hash; the name itself is not written).
@@ -770,28 +775,31 @@ function rivetApiSigninIdentTag(string $identifier, ?\mysqli $db = null): string
  * IT-RT3: one query, the same for a name that exists and a name that does not: how many failed mobile/employee sign-ins this address has in 5 minutes
  * in all ('addr'), for this account ('pair', $uid < 1 matches nothing) and for this typed identifier ('ident'). IT-RT4: 'identAll' counts the typed
  * identifier across EVERY address, for known and unknown names alike (the ceiling that used to exist only for real accounts).
- * @return array{addr:int,pair:int,ident:int,identAll:int}
+ * @return array{addr:int,pair:int,ident:int,identAll:int,acct:int}
+ * IT-RT6: 'acct' = every failure row of the account (any address, any spelling of its name, passkey rows too): the account-keyed counter. For a name that is not an
+ * account ($uid < 1) it counts nothing here and the gate uses 'identAll' (the typed name acts as a fake account), so the same query and the same code path run.
  */
 function rivetApiSigninCounts(\mysqli $db, string $ip, int $uid, string $tag): array
 {
-    $out = ['addr' => 0, 'pair' => 0, 'ident' => 0, 'identAll' => 0];
+    $out = ['addr' => 0, 'pair' => 0, 'ident' => 0, 'identAll' => 0, 'acct' => 0];
     try {
         $floor = rivetLogsFloorIdSince($db, 300);
         $like = '%' . $tag . '%';
         $match = $uid > 0 ? $uid : -1;
         $now = rivetGuardNow($db);
         // IT-RT5: one row per failing address; the bucket (IPv4 as is, IPv6 /64) is compared here
-        $stmt = $db->prepare("SELECT log_ip, COUNT(*), COALESCE(SUM(log_user_id = ? AND log_description NOT LIKE '%[k:%'), 0), COALESCE(SUM(log_description LIKE ?), 0) FROM logs
+        $stmt = $db->prepare("SELECT log_ip, COUNT(*), COALESCE(SUM(log_user_id = ? AND log_description NOT LIKE '%[k:%'), 0), COALESCE(SUM(log_description LIKE ?), 0), COALESCE(SUM(log_user_id = ?), 0) FROM logs
             WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_created_at > ($now - INTERVAL 5 MINUTE) GROUP BY log_ip");
         if (!$stmt) {
             return $out;
         }
-        $stmt->bind_param('isi', $match, $like, $floor);
+        $stmt->bind_param('isii', $match, $like, $match, $floor);
         $stmt->execute();
         $res = $stmt->get_result();
         $bucket = rivetAddressBucket($ip);
         while ($res && ($r = $res->fetch_row())) {
             $out['identAll'] += (int) $r[3];
+            $out['acct'] += (int) $r[4];
             if (rivetAddressBucket((string) $r[0]) === $bucket) {
                 $out['addr'] += (int) $r[1];
                 $out['pair'] += (int) $r[2];
@@ -871,12 +879,55 @@ function rivetAddressRecognised(\mysqli $db, string $ip): bool
  * IT-RT5: the PASSWORD step has no account-keyed refusal any more: every refusal there is decided by the typed identifier and the address alone (a real
  * account was refused by its own account-wide counter, an invented name was not, which made the 429 an existence test). The account-wide ceiling still
  * guards the second-factor step, which is only reached with the right password.
- * $kind 'password' | 'mfa'. @return int the reservation row's log_id (> 0) when the attempt may proceed, 0 when refused (429), -1 when the lock was busy (429 "busy").
+ * IT-RT6: the password step is also throttled by ACCOUNT (see $accountLayer): a delay that grows with the failures of the typed name, and from RIVET_API_SIGNIN_ACCOUNT_LIMIT
+ * failures (all spellings, all addresses) a SILENT refusal for an address the account has never signed in from.
+ * $kind 'password' | 'mfa'. @return int the reservation row's log_id (> 0) when the attempt may proceed, 0 when refused (429), -1 when the lock was busy (429 "busy"), -2 when the
+ * attempt must be answered as a plain wrong password WITHOUT checking it (the caller verifies a dummy hash and answers 401; nothing is written).
  */
 function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $uid, string $email, string $kind, string $description): int
 {
     $tag = rivetApiSigninIdentTag($identifier, $db);
     $isMfa = $kind === 'mfa';
+    // IT-RT6: the account-keyed layer of the PASSWORD step. The typed name was resolved to an account by the caller (e-mail and display name, any case or accent,
+    // find the same account); a name that is not an account gets a fake record of the same shape (its own typed name stands in for the account, a fake e-mail
+    // stands in for the recognised-address lookup), so the same queries and the same code path run for both. Nothing here answers differently for a real and
+    // an invented name: the delay depends on the typed name's failures (identAll, the same for both), the silent refusal is a plain 401 (the caller still runs
+    // the Argon2 check, against a dummy hash) that writes no row, and a correct password is not told apart from a wrong one while it holds.
+    $lookupEmail = $email !== '' ? $email : 'unknown-account-' . $tag . '@invalid';
+    $accountLayer = static function () use ($db, $ip, $uid, $tag, $lookupEmail): int {
+        $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
+        $acct = $uid > 0 ? $c['acct'] : $c['identAll'];
+        if ($c['identAll'] < 5 && $acct < RIVET_API_SIGNIN_ACCOUNT_LIMIT) {
+            return 0;
+        }
+        // a failure count that matters: only now ask whether this address is one the ACCOUNT has signed in from (so a stranger cannot lock the real user out of their usual network)
+        if (rivetLoginRecognisedIp($lookupEmail, $ip)) {
+            return 0;
+        }
+        if ($acct >= RIVET_API_SIGNIN_ACCOUNT_LIMIT) {
+            return -2;
+        }
+        $ms = min(RIVET_API_SIGNIN_DELAY_MAX_MS, max(0, $c['identAll'] - 4) * RIVET_API_SIGNIN_DELAY_STEP_MS);
+        if ($ms > 0) {
+            usleep($ms * 1000);
+        }
+
+        return 0;
+    };
+    if (!$isMfa) {
+        $layer = $accountLayer();
+        if ($layer === -2) {
+            // one audit row per address bucket and window, for a real and an invented name alike (the owner can see the guessing in the log)
+            $note = $uid > 0 ? 'Sign-in throttled: the account has had ' . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ' or more failed password attempts in 5 minutes (mobile / employee API)' : 'Sign-in throttled for an unknown account (mobile / employee API)';
+            if (rivetLogRoom($db, 'API Login', 'Throttled', $ip, 10, 300, $note)) {
+                $GLOBALS['session_user_id'] = max(0, $uid);
+                $GLOBALS['session_ip'] = $ip;
+                logAction('API Login', 'Throttled', $note);
+            }
+
+            return -2;
+        }
+    }
     $refused = static function () use ($db, $ip, $uid, $email, $tag, $isMfa): bool {
         $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
         if ($c['ident'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['pair'] >= RIVET_API_SIGNIN_PAIR_LIMIT) {
