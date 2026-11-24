@@ -60,7 +60,12 @@ if ((getenv('RIVETIT_TEST_DB') === '1' || getenv('RIVETIT_TEST_DB_SOCK') !== fal
 if (PHP_SAPI === 'cli' && !defined('RIVETIT_TEST_BOOT_PINNED')) {
     define('RIVETIT_TEST_BOOT_PINNED', 1);
     $rtLines = [];
-    if (getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && getenv('RIVETIT_TEST_DB_SOCK') === false && getenv('RIVETIT_TEST_DB_HOST') === false
+    $rtDsc = (string) getenv('DSC_SOCK');   // the DSC_* family names its private server this way (DSC_DB / DSC_USER / DSC_PASS / DSC_SOCK)
+    if ($rtDsc !== '' && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && getenv('RIVETIT_TEST_DB_SOCK') === false && getenv('RIVETIT_TEST_DB_HOST') === false) {
+        rivetitTestRequirePrivateDb('', $rtDsc, null);
+        ini_set('mysqli.default_socket', $rtDsc);
+        $rtLines[] = 'mysqli.default_socket="' . $rtDsc . '"';
+    } elseif (getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && getenv('RIVETIT_TEST_DB_SOCK') === false && getenv('RIVETIT_TEST_DB_HOST') === false
         && rivetitTestHostDbReason('', '', null) !== null) {
         ini_set('mysqli.default_socket', '/nonexistent/rivetit-test-no-host-socket');
         $rtLines[] = 'mysqli.default_socket="/nonexistent/rivetit-test-no-host-socket"';
@@ -83,5 +88,5 @@ if (PHP_SAPI === 'cli' && !defined('RIVETIT_TEST_BOOT_PINNED')) {
         }
         unset($rtScan, $rtClean, $rtSig);
     }
-    unset($rtLines, $rtDir);
+    unset($rtLines, $rtDir, $rtDsc);
 }

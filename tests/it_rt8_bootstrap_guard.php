@@ -36,6 +36,8 @@ if ($hostSock !== '') {
 $ok(($self['sock'] ?? '') === $tmp . '/private.sock', 'a private default socket given with -d is not touched');
 [$self] = $run(['RIVETIT_TEST_DB_SOCK' => $tmp . '/priv2.sock']);
 $ok(($self['sock'] ?? '') === $tmp . '/priv2.sock', 'RIVETIT_TEST_DB_SOCK (no RIVETIT_TEST_DB=1 needed) points the default socket at the private server');
+[$self] = $run(['DSC_SOCK' => $tmp . '/dsc.sock']);
+$ok(($self['sock'] ?? '') === $tmp . '/dsc.sock', 'DSC_SOCK (the DSC_* tests\' private server) becomes the default socket for the test and its children');
 // 2. sessions
 [$self, $child] = $run([]);
 $ok(str_contains((string) ($self['sess'] ?? ''), 'rivetit-test-sess-') && ($child[1] ?? '') === ($self['sess'] ?? 'x'), 'session.save_path is a private folder, the same one in a child process (' . basename((string) dirname((string) ($self['sess'] ?? ''))) . ')');
