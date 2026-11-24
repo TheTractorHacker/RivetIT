@@ -85,8 +85,8 @@ $mysqli->query("DELETE FROM users WHERE user_id IN (9101, 9102, 9103)"); $mysqli
 dsF_ok(str_contains($src, '$legacy_write_blocked = rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id);'), 'page: computes the blocked state once');
 dsF_ok(preg_match('/\$legacy_can_write = !\$legacy_write_blocked && .*canWriteBodies/', $src) === 1 && str_contains($src, '<?php if ($legacy_can_write): ?>'), 'page: Sync and New Script need the write rights AND not blocked');
 dsF_ok(str_contains($src, '$legacy_can_import = !$legacy_write_blocked &&'), 'page: the import form is hidden when blocked');
-dsF_ok(preg_match('/<\?php if \(!\$legacy_write_blocked\): \?>\s*<button class="btn btn-xs btn-outline-secondary me-1 js-edit-script.*?name="delete_script".*?<\?php endif; \?>/s', $src) === 1, 'page: per-row Edit and Delete are inside the not-blocked branch');
-dsF_ok(preg_match('/<\?php if \(!\$legacy_write_blocked\): \?>\s*<!-- Script Add\/Edit Modal -->.*?<\?php endif; \?>\s*<!-- Script Preview Modal -->/s', $src) === 1, 'page: the edit modal is not rendered when blocked');
+dsF_ok(preg_match('/<\?php if \(\$legacy_can_write\): \?>\s*<button class="btn btn-xs btn-outline-secondary me-1 js-edit-script.*?name="delete_script".*?<\?php endif; \?>/s', $src) === 1, 'page: per-row Edit and Delete are inside the write-allowed branch (IT-RT4: $legacy_can_write, so a below-write-level user does not see controls that 403)');
+dsF_ok(preg_match('/<\?php if \(\$legacy_can_write\): \?>\s*<!-- Script Add\/Edit Modal -->.*?<\?php endif; \?>\s*<!-- Script Preview Modal -->/s', $src) === 1, 'page: the edit modal is not rendered without write rights');
 dsF_ok(str_contains($src, 'id="legacy-write-note"'), 'page: a one-line note explains who manages the shared scripts');
 dsF_ok(str_contains($block, 'rivetRmmLegacyScriptWriteBlocked'), 'server-side guard is kept');
 dsF_done();
