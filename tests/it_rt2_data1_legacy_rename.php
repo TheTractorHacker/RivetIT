@@ -43,7 +43,7 @@ $r = rivetRenameLegacyUploads($db, $up, true);
 dsF_ok(str_contains((string) $db->query("SELECT ticket_reply FROM ticket_replies WHERE ticket_reply_id = 3")->fetch_row()[0], "/uploads/tickets/7/$leg"), 'ticket 9\'s text naming ticket 7\'s folder is left exactly as it was');
 dsF_ok($r['renamed'] === 7, '--apply renames 7 files');
 // IT-RT4: the library returns the old -> new mapping the CLI prints (a merge dropped it: "Undefined array key mapping" on every run)
-dsF_ok(count($r['mapping']) === 7 && count(array_filter($r['mapping'], fn ($l) => preg_match('~^[a-z]+/\d+/[0-9a-f]{32}[A-Za-z0-9_-]{2}\.[a-z]+ -> [0-9a-f]{32}\.[a-z]+$~', $l) === 1)) === 7, '--apply returns an old -> new mapping line for every renamed file');
+dsF_ok(count($r['mapping']) === 7 && count(array_filter($r['mapping'], fn ($l) => preg_match('~^[a-z]+/\d+/[0-9a-f]{32}[A-Za-z0-9_-]{2}\.[a-z]+ -> [a-z]+/\d+/[0-9a-f]{32}\.[a-z]+$~', $l) === 1)) === 7, '--apply returns an old -> new mapping line for every renamed file');
 $ref = fn (string $sql) => (string) $db->query($sql)->fetch_row()[0];
 $n1 = $ref("SELECT ticket_attachment_reference_name FROM ticket_attachments WHERE ticket_attachment_id = 1");
 $n2 = $ref("SELECT file_reference_name FROM files WHERE file_id = 1");
@@ -83,9 +83,9 @@ file_put_contents("$app/uploads/tickets/7/$cliLeg", 'x');
 $db->query("INSERT INTO ticket_attachments SET ticket_attachment_id = 30, ticket_attachment_name = 'c.pdf', ticket_attachment_reference_name = '$cliLeg', ticket_attachment_ticket_id = 7");
 $cli = fn (string $args) => (string) shell_exec(PHP_BINARY . ' -d mysqli.default_socket=' . escapeshellarg((string) ini_get('mysqli.default_socket')) . ' ' . escapeshellarg("$app/scripts/rename_legacy_uploads.php") . " $args 2>&1");
 $dry = $cli('');
-dsF_ok(!preg_match('/warning|deprecated|notice|undefined/i', $dry) && str_contains($dry, "would rename  tickets/7/$cliLeg ->") && str_contains($dry, '1 file(s) would be renamed'), 'CLI dry run: lists the planned rename, no PHP warnings');
+dsF_ok(!preg_match('/warning|deprecated|notice|undefined/i', $dry) && str_contains($dry, "would rename  tickets/7/$cliLeg (") && str_contains($dry, '1 file(s) would be renamed'), 'CLI dry run: lists the planned rename, no PHP warnings');
 $out = $cli('--apply');
-dsF_ok(!preg_match('/warning|deprecated|notice|undefined/i', $out) && preg_match('~renamed       tickets/7/' . preg_quote($cliLeg, '~') . ' -> [0-9a-f]{32}\.pdf~', $out) === 1 && str_contains($out, 'Renamed 1 file(s)'), 'CLI --apply: prints the old -> new list and the total, no PHP warnings');
+dsF_ok(!preg_match('/warning|deprecated|notice|undefined/i', $out) && preg_match('~renamed       tickets/7/' . preg_quote($cliLeg, '~') . ' -> tickets/7/[0-9a-f]{32}\.pdf~', $out) === 1 && str_contains($out, 'Renamed 1 file(s)'), 'CLI --apply: prints the old -> new list and the total, no PHP warnings');
 exec('rm -rf ' . escapeshellarg($app));
 exec('rm -rf ' . escapeshellarg($up));
 foreach ($tables as $t) { $db->query("DELETE FROM $t"); }

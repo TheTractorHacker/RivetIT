@@ -33,7 +33,7 @@ mkdir("$g/up/tickets/3", 0777, true); mkdir("$g/outside", 0777, true); mkdir("$g
 symlink("$g/outside/target-index", "$g/up/tickets/3/index.php");
 symlink("$g/outside/target-htaccess", "$g/up/kb/9/.htaccess");
 exec(PHP_BINARY . ' ' . escapeshellarg($root . '/scripts/guard_upload_folders.php') . ' ' . escapeshellarg("$g/up") . ' 2>&1', $o, $rc);
-dsF_ok($rc === 0 && !file_exists("$g/outside/target-index") && !file_exists("$g/outside/target-htaccess"), 'guard sweep did not create the targets of dangling index.php / .htaccess symlinks');
+dsF_ok($rc === 1 && !file_exists("$g/outside/target-index") && !file_exists("$g/outside/target-htaccess"), 'guard sweep did not create the targets of dangling index.php / .htaccess symlinks');
 dsF_ok(is_file("$g/up/kb/9/index.php") && count(array_filter($o, fn($l) => str_contains($l, 'is a symlink'))) === 2, 'the sweep still guards the folder and reports both symlinks');
 foreach (['ticket_attachments', 'files', 'tickets'] as $t) { $db->query("DELETE FROM $t"); }
 dsF_done();

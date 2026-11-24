@@ -11,12 +11,17 @@ class RtApiErr extends RuntimeException { public function __construct(public int
 function api_error(int $status, string $msg): never { throw new RtApiErr($status, $msg); }
 function api_client_scope_or_internal_ok($c): bool { return true; }
 function api_client_scope_ok($c): bool { return true; }
+function api_internal_records_ok(): bool { return true; }
+function api_mobile_is_admin(): bool { return projectTaskUserIsAdmin($GLOBALS['mysqli'], intval($GLOBALS['api_user_id'] ?? 0)); }
 function getFieldById($t, $id, $f) { return 0; }
 require_once $root . '/includes/project_tasks.php';
 require_once $root . '/includes/project_task_extras.php';
-dsF_load_function($root . '/api/v1/tasks.php', 'api_task_context');
+// the function pulls includes/api_mobile.php relative to its own file; the stubs above stand in for it
+$fnSrc = preg_replace('~^\s*//.*$~m', '', dsF_function_source($root . '/api/v1/tasks.php', 'api_task_context'));
+$fnSrc = preg_replace('~require_once __DIR__ \. \'/includes/api_mobile\.php\';~', '', (string) $fnSrc);
+eval($fnSrc);
 foreach (['tasks', 'tickets', 'users'] as $t) { $db->query("DELETE FROM $t WHERE " . ['tasks' => 'task_id', 'tickets' => 'ticket_id', 'users' => 'user_id'][$t] . ' >= 880000'); }
-$db->query("INSERT INTO users SET user_id = 880001, user_name = 'rt4 admin', user_email = 'rt4a@example.test', user_password = 'x', user_role_id = 1");
+$db->query("INSERT INTO users SET user_id = 880001, user_name = 'rt4 admin', user_email = 'rt4a@example.test', user_password = 'x', user_role_id = 3");
 $db->query("INSERT INTO users SET user_id = 880002, user_name = 'rt4 tech', user_email = 'rt4t@example.test', user_password = 'x', user_role_id = 40");
 $db->query("INSERT INTO tasks SET task_id = 880010, task_name = 'orphan', task_ticket_id = 889999, task_project_id = 0");
 $db->query("INSERT INTO tickets SET ticket_id = 880020, ticket_subject = 'real', ticket_client_id = 0");
