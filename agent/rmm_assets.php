@@ -130,20 +130,33 @@ $pages = max(1, (int) ceil($total_rows / $per_page));
 $page = min($page, $pages);
 $page_rows = array_slice($rmm_link_rows, ($page - 1) * $per_page, $per_page);
 
-// Counts for the stat tiles (the integration choice narrows them; the other filters do not, so the tiles stay a map of the whole fleet)
-$cnt = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT
-       COALESCE(SUM(rmm_status='online'),0) as online,
-       COALESCE(SUM(rmm_status='offline'),0) as offline,
-       COALESCE(SUM(rmm_status='unknown'),0) as unknown,
-       COALESCE(SUM(rmm_needs_reboot=1),0) as reboot,
-       COALESCE(SUM(rmm_patches_pending=1),0) as patches,
-       COUNT(*) as total
+// TILES-BEGIN
+// Counts for the stat tiles (the integration choice narrows them; the other filters do not, so the tiles stay a map of the whole fleet).
+// IT-RT2: counted per ASSET with the same one-link-per-asset rule as the rows above (an asset linked to two integrations is one tile count,
+// not two), so the tiles always match the visible rows.
+$cnt = ['online' => 0, 'offline' => 0, 'unknown' => 0, 'reboot' => 0, 'patches' => 0, 'total' => 0];
+$tile_links = [];
+$sql_tiles = mysqli_query($mysqli,
+    "SELECT arl.asset_id, arl.rmm_status, arl.rmm_needs_reboot, arl.rmm_patches_pending, i.type AS integration_type
      FROM asset_rmm_links arl JOIN assets a ON a.asset_id = arl.asset_id
+     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
      WHERE arl.integration_id=" . ($f_intg ?: 'arl.integration_id')
      // IT-RT-IT-DELTA-14: the same department scoping as the row list above, so a restricted agent's tiles count only what they can see
      . ($client_access_string && !$session_is_admin ? " AND a.asset_client_id IN ($client_access_string)" : '')
-));
+);
+while ($tl = mysqli_fetch_assoc($sql_tiles)) {
+    $taid = intval($tl['asset_id']);
+    if (!isset($tile_links[$taid]) || ($config_rmm_prefer_tactical && $tl['integration_type'] === 'tactical_rmm' && $tile_links[$taid]['integration_type'] !== 'tactical_rmm')) {
+        $tile_links[$taid] = $tl;
+    }
+}
+foreach ($tile_links as $tl) {
+    $cnt['total']++;
+    if (isset($cnt[(string) $tl['rmm_status']]) && in_array($tl['rmm_status'], ['online', 'offline', 'unknown'], true)) { $cnt[(string) $tl['rmm_status']]++; }
+    if ((int) $tl['rmm_needs_reboot'] === 1) { $cnt['reboot']++; }
+    if ((int) $tl['rmm_patches_pending'] === 1) { $cnt['patches']++; }
+}
+// TILES-END
 
 $sql_integrations = mysqli_query($mysqli, "SELECT id, name FROM rmm_integrations WHERE enabled=1 ORDER BY name");
 $integrations = [];
