@@ -32,7 +32,7 @@ mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.9%' OR log_ip = '12
 // ---- A: the token endpoint has no install-wide bucket
 $oauthSrc = (string) file_get_contents($root . '/api/v1/oauth.php');
 itrtOk(preg_match("/api_rate_limit\\('oauth_all'/", $oauthSrc) === 0, 'A1 (static): api/v1/oauth.php no longer spends an install-wide oauth_all bucket before client authentication');
-[$port, $proc] = itrtStartServer($root . '/tests/support/oidc_router.php', [], $root);
+[$port, $proc] = itrtStartServer($root . '/tests/support/oidc_router.php', ['RIVETIT_RL_LOCAL_DIR' => (string) getenv('RIVETIT_RL_LOCAL_DIR')], $root);
 $base = "http://127.0.0.1:$port";
 $cl = \ITFlow\Integration\IntegrationAuth::createClient($m, 'R9 token client', null, ['api:tickets:read'], '', null, 1, true, []);
 // what 21 addresses of junk used to do: the shared counter is already far over 600 this minute
@@ -149,7 +149,7 @@ mysqli_query($m, "INSERT INTO users SET user_name='Pat O Brien', user_email='pat
 $uPat = (int) mysqli_insert_id($m);
 for ($i = 0; $i < 60; $i++) { $ins('Login', 'Failed', "Failed login attempt using pat.o'brien@r9c.test", '198.19.93.' . (10 + $i), $uPat); }
 for ($i = 0; $i < 60; $i++) { $ins('Login', 'Failed', "Failed login attempt using ghost.o'neil@r9c.test", '198.19.93.' . (10 + $i), 0); }
-[$port, $proc] = itrtStartServer($root . '/tests/support/oidc_router.php', [], $root);
+[$port, $proc] = itrtStartServer($root . '/tests/support/oidc_router.php', ['RIVETIT_RL_LOCAL_DIR' => (string) getenv('RIVETIT_RL_LOCAL_DIR')], $root);
 $login = fn(string $email) => itrtHttp("http://127.0.0.1:$port/login.php", 'POST', http_build_query(['email' => $email, 'password' => 'wrong-password-9', 'login' => 1]), ['Content-Type: application/x-www-form-urlencoded']);
 $r1 = $login("pat.o'brien@r9c.test");
 $r2 = $login("ghost.o'neil@r9c.test");
