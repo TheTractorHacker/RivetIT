@@ -456,7 +456,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 if ($ut === 1 && $config_login_key_required
                     && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']))) {
                     secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
-                    $failed_account_id = $failed_account_id ?: intval($r['user_id']);
+                    // IT-RT3: no account id on a keyless attempt: the key was never presented, so the attempt is not a guess at this account's password and
+                    // must not count toward its per-account ceiling (a keyless flood locked key-holding users out of the mobile app).
                     continue;
                 }
                 // Only Step 1 checks password

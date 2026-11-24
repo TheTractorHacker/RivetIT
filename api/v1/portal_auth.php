@@ -73,7 +73,7 @@ if ((int) $pa_fails >= 5) {
     api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
 // The account-wide ceiling (25 failed passwords in 5 minutes, web and mobile together, from the failure rows: a real window) an address that has signed in before is exempt from.
-if ($user && rivetAccountFailures((string) $user['user_email'], 'password') >= 25 && !rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
+if ($user && rivetAccountFailures((string) $user['user_email'], 'password', 300, null, true) >= RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD && !rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
     api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
 

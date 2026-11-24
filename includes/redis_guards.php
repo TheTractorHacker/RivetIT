@@ -142,9 +142,10 @@ function rivetDbUseCompanyTimezone(\mysqli $db): void
 /**
  * IT-RT2-AUTH-DB: failed sign-in rows for the account(s) that use $email, inside the last $windowSeconds, from the web ('Login') and the mobile /
  * employee API ('API Login'). $kind 'password' counts 'Failed' rows, 'mfa' counts 'MFA Failed' rows. This is the per-account counter that does
- * not depend on Redis. Bounded by rivetLogsFloorId().
+ * not depend on Redis. Bounded by rivetLogsFloorId(). Web 'Login' rows are written with the account id only for attempts that passed the hidden login key
+ * (login.php), so a keyless flood cannot be pinned on an account.
  */
-function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 300, ?string $fromIp = null): int
+function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 300, ?string $fromIp = null, bool $apiOnly = false): int
 {
     $db = $GLOBALS['mysqli'] ?? null;
     if (!($db instanceof \mysqli)) {
@@ -155,12 +156,14 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
     $e = strtolower($email);
     $win = max(1, $windowSeconds);
     try {
+        // IT-RT3: $apiOnly counts the mobile / employee API's own rows ('API Login'); the web counts both
+        $types = $apiOnly ? "log_type = 'API Login'" : "log_type IN ('Login','API Login')";
         // IT-RT3: $fromIp narrows the count to one client address (an IPv6 address counts as its whole /64)
         $bucket = $fromIp === null ? null : rivetAddressBucket($fromIp);
         $v6 = $bucket !== null && str_ends_with($bucket, '/64');
         $ipSql = $bucket === null ? '' : ($v6 ? " AND log_ip LIKE '%:%'" : ' AND log_ip IN (?, ?)');
         $sel = $v6 ? 'log_ip, COUNT(*)' : 'COUNT(*)';
-        $stmt = $db->prepare("SELECT $sel FROM logs WHERE log_id > ? AND log_type IN ('Login','API Login') AND log_action = ? AND log_created_at > (NOW() - INTERVAL $win SECOND)
+        $stmt = $db->prepare("SELECT $sel FROM logs WHERE log_id > ? AND $types AND log_action = ? AND log_created_at > (NOW() - INTERVAL $win SECOND)
             AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?)$ipSql" . ($v6 ? ' GROUP BY log_ip' : ''));
         if (!$stmt) {
             return 0;
@@ -212,6 +215,8 @@ function rivetAddressBucket(string $ip): string
 /** Per-account failure budget inside one 5-minute window. The password ceiling stays high (it guards against spread-out password guessing); the second factor gets a tight one, a 6-digit code must not be guessable at that rate. */
 const RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD = 60;
 const RIVET_LOGIN_ACCOUNT_BUDGET_MFA = 10;
+/** IT-RT3: the mobile / employee API's own password ceiling, counted from 'API Login' rows only: a flood of web attempts (even keyless ones) must not lock key-holding mobile sign-ins. */
+const RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD = 25;
 
 /**
  * IT-RT-IT-AUTH-3: true when $ip has completed a successful sign-in for an account with this e-mail in the last 30 days (web, department portal or

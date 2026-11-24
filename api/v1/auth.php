@@ -237,8 +237,10 @@ $user = mysqli_fetch_assoc($sql);
 // ── Rate limiting ────────────────────────────────────────────────────────────
 // IT-RT-IT-AUTH-3: the lockout used to be one counter per account, so anyone could lock a named user out by sending 5 wrong passwords. Now
 //  - 5 failures from the SAME address for the SAME account (counted from the 'Login / Failed' log rows) lock that address out for 5 minutes;
-//  - the account-wide counter (users.user_failed_login_count) is a higher ceiling (25 failures in 5 minutes, i.e. guessing spread over many
-//    addresses) and an address that has signed in to this account before is exempt from it.
+//  - the account-wide ceiling is counted from the 'API Login' failure rows of the last 5 minutes (RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD = 25,
+//    i.e. guessing spread over many addresses); web sign-in failures are counted separately by the web (60) and do not feed this one, and an
+//    address that has signed in to this account before is exempt from it. users.user_failed_login_count is informational only (nothing reads it
+//    to decide a refusal).
 $auth_ip = (string) getIP();
 if (!$user) {
     // IT-RT2: the same per-address limit for a name that does not exist (counted on user id 0), so a 429 after five failures no longer tells a real account name from an invented one.
@@ -278,7 +280,7 @@ if ($user) {
     }
     // IT-RT2: the account-wide ceiling is counted from the failure rows of the last 5 minutes (a real window: failures spaced under the
     // per-address limit age out; it used to be a counter that restarted on every failure and so never decayed) and is shared with the web.
-    if (rivetAccountFailures((string) $user['user_email'], 'password') >= 25 && !rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
+    if (rivetAccountFailures((string) $user['user_email'], 'password', 300, null, true) >= RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD && !rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
     }
 }
