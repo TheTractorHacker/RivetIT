@@ -84,9 +84,9 @@ $patch = function (array $body) use ($callApi, $db) {
         . 'function getFieldById($t, $i, $f) { global $mysqli; return $mysqli->query("SELECT `$f` FROM `$t` WHERE `" . rtrim($t, "s") . "_id` = " . (int) $i)->fetch_row()[0] ?? 0; }'
         . 'function sanitizeInput($v) { global $mysqli; return mysqli_real_escape_string($mysqli, (string) $v); } function logAction(...$a) {}'
         . 'require ' . var_export(dirname(__DIR__) . '/api/v1/tasks.php', true) . ';';
-    $f = tempnam(sys_get_temp_dir(), 'rt6run') . '.php'; file_put_contents($f, $code);
+    $f0 = tempnam(sys_get_temp_dir(), 'rt6run'); $f = $f0 . '.php'; file_put_contents($f, $code);
     $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . rtB_db_socket(), $f], [0 => ['file', $tmp, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); proc_close($p); @unlink($f); @unlink($tmp);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); proc_close($p); @unlink($f); @unlink($f0); @unlink($tmp);
     return json_decode($out, true) ?: ['raw' => $out];
 };
 $r = $patch(['name' => 'renamed', 'milestone_id' => 32, 'label_ids' => [50]]);
@@ -113,22 +113,29 @@ $r = $run(['edit_project_task' => 1, 'task_id' => 45, 'name' => 'e2']);
 $fl = $r['flashes'][0] ?? ['', ''];
 dsF_ok($fl[0] === 'success' && !str_contains($fl[1], 'not changed') && (int) $val("SELECT task_milestone_id FROM tasks WHERE task_id = 45") === 32, 'a post without the two fields (what the form now sends) is a plain success and keeps them');
 $form = (string) file_get_contents($root . '/includes/project_task_form.php');
-dsF_ok(str_contains($form, '$project_hidden = $t !== null && projectTaskProjectHidden(') && substr_count($form, 'if ($project_hidden)') === 2, 'SO-9/10: the shared task form hides the Labels block and the Milestone select for such a task (a note stands in)');
+dsF_ok(str_contains($form, 'projectTaskProjectHidden(') && str_contains($form, "'project_hidden'") && substr_count($form, 'if ($project_hidden)') === 2, 'SO-9/10: the shared task form hides the Labels block and the Milestone select for such a task (a note stands in)');
 // render the form for the restricted agent and for an admin
-$render = function (int $uid, bool $admin) use ($root) {
+$render = function (int $uid, bool $admin, string $tf = '["project_id" => 12, "task" => $t]') use ($root) {
     $code = '<?php require ' . var_export(__DIR__ . '/support/test_bootstrap.php', true) . '; require ' . var_export(__DIR__ . '/support/rtB_db.php', true) . ';'
         . '$mysqli = rtB_open_db(); $session_user_id = ' . $uid . '; $session_is_admin = ' . ($admin ? 'true' : 'false') . ';'
         . 'function nullable_htmlentities($v) { return htmlentities((string) $v, ENT_QUOTES); } function lookupUserPermission($m) { return 3; }'
         . 'function getFieldById($t, $i, $f) { global $mysqli; return $mysqli->query("SELECT `$f` FROM `$t` WHERE `" . rtrim($t, "s") . "_id` = " . (int) $i)->fetch_row()[0] ?? 0; }'
         . 'require ' . var_export($root . '/includes/access_guard.php', true) . '; require ' . var_export($root . '/includes/project_tasks.php', true) . '; require ' . var_export($root . '/includes/project_task_form.php', true) . ';'
-        . '$t = $mysqli->query("SELECT * FROM tasks WHERE task_id = 45")->fetch_assoc(); projectTaskRenderFields($mysqli, ["project_id" => 12, "task" => $t]);';
-    $f = tempnam(sys_get_temp_dir(), 'rt6form') . '.php'; file_put_contents($f, $code);
+        . '$t = $mysqli->query("SELECT * FROM tasks WHERE task_id = 45")->fetch_assoc(); projectTaskRenderFields($mysqli, ' . $tf . ');';
+    $f0 = tempnam(sys_get_temp_dir(), 'rt6form'); $f = $f0 . '.php'; file_put_contents($f, $code);
     $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . rtB_db_socket(), $f], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); proc_close($p); @unlink($f);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); proc_close($p); @unlink($f); @unlink($f0);
     return $out;
 };
 $html = $render(5, false);
 dsF_ok(!str_contains($html, 'name="milestone_id"') && !str_contains($html, 'ZQB_secret') && !str_contains($html, 'name="label_ids[]"') && str_contains($html, 'name="name"'), 'SO-9/10: the restricted agent\'s task form shows no milestone select, no label picker and none of the other department\'s label names');
+// IT-RT8: what task_edit.php / task_detail.php really pass: the project already replaced by 0, plus the flag they computed first
+$html = $render(5, false, '["project_id" => 0, "task" => $t, "project_hidden" => true]');
+dsF_ok(!str_contains($html, 'name="milestone_id"') && !str_contains($html, 'ZQB_secret') && !str_contains($html, 'name="label_ids[]"') && str_contains($html, 'name="name"'), 'IT-RT8: the modal call shape (project_id 0 + project_hidden) hides the milestone select and label picker too');
+foreach (['task_edit', 'task_detail'] as $m) {
+    $src = (string) file_get_contents($root . "/agent/modals/project/$m.php");
+    dsF_ok(preg_match('/\$task_project_hidden = projectTaskProjectHidden\([^;]*\$ctx\);.*projectTaskVisibleProjectId.*\'project_hidden\' => \$task_project_hidden/s', $src) === 1, "IT-RT8: $m.php works out the hidden flag from the real project before the 0 substitution and passes it");
+}
 $html = $render(1, true);
 dsF_ok(str_contains($html, 'name="milestone_id"') && str_contains($html, 'ZQB_secret'), 'control: an administrator still gets both fields');
 

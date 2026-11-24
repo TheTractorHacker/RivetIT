@@ -7,6 +7,7 @@
  *   'project_id' => int,            // project the task is (or will be) in; scopes the milestone and label lists
  *   'task'       => array|null,     // the tasks row when editing, null for a new task
  *   'milestone_preset' => int,      // new task only: milestone to preselect
+ *   'project_hidden' => bool,       // editing: the task's project is another department's (callers pass a project_id already replaced by 0, so they say it here)
  * ]
  * Before DB 2.6.207 only the original fields render; the assignee list, reminder and repeat fields need 2.6.209, with a one-line notice instead of the new ones.
  */
@@ -19,7 +20,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
     // IT-RT6: a task on a global ticket linked into ANOTHER department's project: that department's milestones and labels are not offered (and would be ignored
     // on save, with a success message: agent/post/task.php); a note stands in for the two fields.
     global $session_user_id, $session_is_admin;
-    $project_hidden = $t !== null && projectTaskProjectHidden($mysqli, intval($session_user_id ?? 0), !empty($session_is_admin), ['project_id' => $project_id]);
+    $project_hidden = $t !== null && (!empty($tf['project_hidden']) || projectTaskProjectHidden($mysqli, intval($session_user_id ?? 0), !empty($session_is_admin), ['project_id' => $project_id]));
 
     $name = nullable_htmlentities($t['task_name'] ?? '');
     $description = nullable_htmlentities($t['task_description'] ?? '');
