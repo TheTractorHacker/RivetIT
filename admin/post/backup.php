@@ -36,6 +36,31 @@ function fwrite_ln($fh, string $s): void {
 }
 
 /**
+ * IT-RT6: the bit literal (b'101') for the decimal text mysqli returns for a BIT column. (int) caps at PHP_INT_MAX, so a BIT(64) value of 2^63 or more came
+ * out as 63 ones; above 18 digits the decimal string is halved by hand instead (no bcmath / GMP needed).
+ */
+function backup_bit_literal(string $dec): string {
+    if (strlen($dec) <= 18) {
+        return "b'" . decbin((int) $dec) . "'";
+    }
+    $bits = '';
+    $dec = ltrim($dec, '0');
+    while ($dec !== '') {
+        $carry = 0;
+        $q = '';
+        for ($i = 0, $n = strlen($dec); $i < $n; $i++) {
+            $cur = $carry * 10 + (int) $dec[$i];
+            $q .= (string) intdiv($cur, 2);
+            $carry = $cur % 2;
+        }
+        $bits = (string) $carry . $bits;
+        $dec = ltrim($q, '0');
+    }
+
+    return "b'" . ($bits === '' ? '0' : $bits) . "'";
+}
+
+/**
  * $ledgerHead (by reference) receives the Training ledger head read INSIDE the dump's
  * consistent snapshot - ['seq' => int, 'hash' => string] - or stays null when the install has
  * no training_ledger_head table (pre-2.6.91) or the read fails. Callers write it into
@@ -89,7 +114,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 $cols = array_map(fn($c) => '`' . $mysqli->real_escape_string($c) . '`', array_keys($row));
                 $vals = [];
                 foreach ($row as $cn => $v) {
-                    $vals[] = is_null($v) ? 'NULL' : (isset($bitCols[$cn]) && ctype_digit((string) $v) ? "b'" . decbin((int) $v) . "'" : "'" . $mysqli->real_escape_string($v) . "'");
+                    $vals[] = is_null($v) ? 'NULL' : (isset($bitCols[$cn]) && ctype_digit((string) $v) ? backup_bit_literal((string) $v) : "'" . $mysqli->real_escape_string($v) . "'");
                 }
                 fwrite_ln($fh, "INSERT INTO `{$table}` (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ");");
             }
