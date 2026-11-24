@@ -27,7 +27,7 @@ $wipeRl = function (): void { foreach ((array) glob(rtrim((string) getenv('RIVET
 $wipeRl();
 $reset = function (): void { unset($GLOBALS['rivet_addr_recognised'], $GLOBALS['rivet_recog_memo']); };
 echo '  redis guards on: ' . (rivetRedisGuardsOn() ? 'yes (but the port is unreachable)' : 'no') . "\n";
-mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.9%' OR log_description LIKE '%r9.test%'");
+mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.9%' OR log_ip = '127.0.0.1' OR log_description LIKE '%r9.test%'");
 
 // ---- A: the token endpoint has no install-wide bucket
 $oauthSrc = (string) file_get_contents($root . '/api/v1/oauth.php');
@@ -75,3 +75,41 @@ $after = (int) $val("SELECT COUNT(*) FROM app_logs WHERE app_log_category = 'mob
 itrtOk(!$f1 && !$f2 && !$f3 && $after - $before === 1, 'B4: past the ceiling anonymous reports are refused and ONE summary row per window is written (' . ($after - $before) . ')');
 itrtOk(api_crash_report_global_ok(42), 'B5: a signed-in caller is never refused by the anonymous ceiling');
 $wipeRl();
+
+// ---- A2: SSO provider token guess counter, listed addresses, authorize rows
+require_once $root . '/src/Oidc/OidcAudit.php';
+use ITFlow\Oidc\OidcAudit;
+$cleanOev = function () use ($m): void { mysqli_query($m, "DELETE FROM oidc_events WHERE oev_ip LIKE '198.19.91.%' OR oev_ip LIKE '2001:db8:91:%'"); mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.91.%' OR log_ip LIKE '2001:db8:91:%'"); };
+$cleanOev(); $wipeRl();
+$allowQ = function (string $ip, ?int $cid = null, int $limit = 300) { $_SERVER['REMOTE_ADDR'] = $ip; ob_start(); $r = @OidcAudit::allow($GLOBALS['mysqli'], 'token', $limit, $cid); ob_end_clean(); return $r; };
+$_SERVER['REMOTE_ADDR'] = '198.19.91.1';
+for ($i = 0; $i < 700; $i++) { rivetRateLimit('oidc-rows-all', 600, 300, false, true); }   // the all-addresses row budget is already spent (a botnet spent it)
+for ($i = 0; $i < 25; $i++) { @OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', '198.19.91.1'); }
+$rows = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.1'");
+itrtOk($rows === 0, "A4: with the row budget spent no row is written ($rows), so the database count sees none");
+itrtOk($allowQ('198.19.91.1') === false, 'A5: the 25 failed client authentications still stop the 26th request (a counter of its own; the row budget used to switch the guess throttle off)');
+itrtOk($allowQ('198.19.91.2') === true, 'A6: another address is unaffected');
+// the legitimate QMS: 300 exchanges a minute are allowed again
+$wipeRl(); $ok = 0; for ($i = 0; $i < 100; $i++) { if ($allowQ('198.19.91.3', 7, 300)) { $ok++; } }
+itrtOk($ok === 100, "A7: 100 code exchanges in a minute from the QMS address pass ($ok/100; the limit was 30 per client)");
+// IPv6: a stranger in the QMS's /64 spends the bucket; the listed exact address is counted on its own
+$wipeRl(); $cleanOev();
+for ($i = 0; $i < 25; $i++) { @OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 7, 0, '', '2001:db8:91:1::bad'); }
+$stranger = $allowQ('2001:db8:91:1::bad', 7);
+$legitShared = $allowQ('2001:db8:91:1::10', 7);
+OidcAudit::$exactAddress = true;
+$legitListed = $allowQ('2001:db8:91:1::10', 7);
+OidcAudit::$exactAddress = false;
+itrtOk($stranger === false && $legitShared === false && $legitListed === true, 'A8: a neighbour\'s 25 bad client authentications lock the shared /64 (stranger and unlisted) but not the address on the client\'s own allow-list');
+$src = (string) file_get_contents($root . '/oidc/token.php');
+itrtOk(str_contains($src, 'listedAddress') && str_contains((string) file_get_contents($root . '/api/v1/oauth.php'), 'listedAddress'), 'A9 (static): both token endpoints use the listed-address rule');
+// authorize: info rows go through the row budget; pending requests are capped per bucket
+$cleanOev(); $wipeRl();
+$_SERVER['REMOTE_ADDR'] = '198.19.91.9';
+for ($i = 0; $i < 150; $i++) { @OidcAudit::record($m, 'authorize', 'info', 'redirect_to_portal_login', 1, 0, '', '198.19.91.9'); }
+$infoRows = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.9'");
+itrtOk($infoRows <= 60, "A10: 150 'info' authorize events from one address wrote $infoRows rows (budget 60 per 5 minutes; was 150 rows plus 150 log rows)");
+@OidcAudit::record($m, 'authorize', 'ok', 'code_issued', 1, 1, '', '198.19.91.9');
+itrtOk((int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.9' AND oev_result = 'ok'") === 1, 'A11: an ok row (a real sign-in) is never dropped by the budget');
+itrtOk(str_contains((string) file_get_contents($root . '/oidc/authorize.php'), "'oidc-pending:'"), 'A12 (static): createPending is capped per address bucket');
+$cleanOev(); $wipeRl();

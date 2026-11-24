@@ -47,10 +47,15 @@ if (strlen($oauth_client) > 64 || strlen($oauth_secret) > 256) {
 // bucket (30 per minute here, and the database-counted refusals below, which hold without Redis) and per client + address; a client that authenticates is
 // bounded by its own issuance budget further down, which nobody else can spend.
 $oauth_known = $oauth_client !== '' ? mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT client_id FROM integration_clients WHERE client_uid = '" . mysqli_real_escape_string($mysqli, $oauth_client) . "'")) : null;
+    "SELECT client_id, client_allowed_ips FROM integration_clients WHERE client_uid = '" . mysqli_real_escape_string($mysqli, $oauth_client) . "'")) : null;
 $oauth_cid = $oauth_known ? (int) $oauth_known['client_id'] : 0;
-if (IntegrationAuth::recentFailures($mysqli, $oauth_bucket, null) >= 20
-    || ($oauth_cid > 0 && IntegrationAuth::recentFailures($mysqli, $oauth_bucket, $oauth_cid) >= 8)
+// IT-RT9: a request from an address on the client's own allow-list is throttled on that exact address; the shared bucket (a /64) is spent by strangers in it
+$oauth_listed = $oauth_cid > 0 && IntegrationAuth::listedAddress((string) ($oauth_known['client_allowed_ips'] ?? ''), $oauth_ip);
+if ($oauth_listed) {
+    $oauth_bucket = $oauth_ip;
+}
+if ((!$oauth_listed && IntegrationAuth::recentFailures($mysqli, $oauth_bucket, null) >= 20)
+    || (!$oauth_listed && $oauth_cid > 0 && IntegrationAuth::recentFailures($mysqli, $oauth_bucket, $oauth_cid) >= 8)
     || !api_rate_limit('oauth_ip:' . $oauth_bucket, 30, 60, false, true)   // IT-RT8: a local counter takes over when Redis is down
     || !api_rate_limit('oauth_client:' . substr(hash('sha256', $oauth_client . '|' . $oauth_bucket), 0, 32), 10, 60, false, true)) {
     ApiResponse::error(429, 'rate_limited', 'Too many token requests. Try again later.', ['Retry-After' => '60']);

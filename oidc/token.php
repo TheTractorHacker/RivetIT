@@ -63,15 +63,17 @@ if (strlen($clientUid) > 64 || strlen($secret) > 256) {
 
 $known = null;
 if ($clientUid !== '' && preg_match('/^ic_[0-9a-f]{20}$/D', $clientUid) === 1) {
-    $st = $mysqli->prepare('SELECT client_id FROM integration_clients WHERE client_uid = ?');
+    $st = $mysqli->prepare('SELECT client_id, client_allowed_ips FROM integration_clients WHERE client_uid = ?');
     $st->bind_param('s', $clientUid);
     $st->execute();
     $known = $st->get_result()->fetch_assoc();
     $st->close();
 }
 $knownId = $known ? (int) $known['client_id'] : 0;
+// IT-RT9: an address on the client's own allow-list is counted on its exact address (OidcAudit::$exactAddress), not on the shared /64 a stranger can spend
+OidcAudit::$exactAddress = $knownId > 0 && IntegrationAuth::listedAddress((string) ($known['client_allowed_ips'] ?? ''), OidcAudit::ip());
 
-if (!OidcAudit::allow($mysqli, 'token', 60,   // IT-RT8: 60 per minute per address bucket (300 let 120 bad secrets through a /64 before Redis answered)
+if (!OidcAudit::allow($mysqli, 'token', 300,   // IT-RT9: 300 requests a minute again (the QMS's code exchanges at a shift start); what bounds guessing is the failed-authentication counter in OidcAudit::allow() (20 per address bucket in 10 minutes, whatever the request rate)
      $knownId > 0 ? $knownId : null)) {
     $tokErr(429, 'temporarily_unavailable', 'Too many token requests. Try again later.', ['Retry-After' => '60']);
 }

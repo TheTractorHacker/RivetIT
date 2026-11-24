@@ -77,7 +77,7 @@ const RIVET_RL_LOCAL_SLOTS = 4096;
  * (a squatted name must not be trusted). Per web server host (it is not shared between hosts).
  * @return array{allowed:bool, remaining:int, retry_after:int}
  */
-function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): array
+function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, bool $peek = false): array
 {
     $open = ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];
     try {
@@ -148,6 +148,9 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): ar
                 $start = $now;
                 $count = 0;
             }
+            if ($peek) {   // IT-RT9: read only; would the NEXT hit be refused?
+                return $count < $limit ? $open : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $start + $win - $now)];
+            }
             $count++;
             fseek($h, $pick * 32);
             fwrite($h, $key . pack('NN', $start, min($count, 0xFFFFFFFF)) . str_repeat("\0", 8));
@@ -210,6 +213,21 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
     } catch (\Throwable $e) {
         return $unavailable;
     }
+}
+
+/**
+ * IT-RT9: has $bucket already used up its $limit hits in the current window? Reads the same counter rivetRateLimit() writes (Redis, else the local slot file) and
+ * does NOT count. For a guard that is charged where a failure is RECORDED and checked where a request ARRIVES (the SSO token guess counter).
+ */
+function rivetRateLimitSpent(string $bucket, int $limit, int $windowSeconds): bool
+{
+    try {
+        if (rivetRedisGuardsOn() && ($client = rivetRedisProvider()->client())) {
+            return (int) $client->get(rivetRedisKeyPrefix() . 'rl:' . $bucket) >= $limit;
+        }
+    } catch (\Throwable $e) { /* the local counter below */ }
+
+    return !rivetRateLimitLocal($bucket, $limit, $windowSeconds, true)['allowed'];
 }
 
 /**

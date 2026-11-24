@@ -236,6 +236,16 @@ final class IntegrationAuth
         return rivetitApiKeyIpAllowed($allowlist, $ip);
     }
 
+    /**
+     * IT-RT9: true when the client has an address allow-list and $ip is on it. Such a request comes from an address the administrator named, so it is throttled on its
+     * EXACT address and not on the shared bucket (an IPv6 /64, or a hosting network): a stranger in the same /64 who spends the bucket's failure budget must not lock the
+     * integration out. A stranger cannot be on the list, so for him nothing changes.
+     */
+    public static function listedAddress(?string $allowlist, string $ip): bool
+    {
+        return $allowlist !== null && trim($allowlist) !== '' && self::ipAllowed($allowlist, $ip);
+    }
+
     // ---- client / secret management (admin page) ----------------------------------------------------------------------
 
     public static function newSecret(): string
