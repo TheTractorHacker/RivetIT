@@ -2092,7 +2092,31 @@ if (isset($_GET['get_internal_users'])) {
          ORDER BY u.user_name"
     );
 
+    // IT-RT4: with a task id, offer only agents the submit would accept: the ones who can open every department that governs the task
+    // (taskApproverEligible), and never the requester. Without one the list is as before (older callers).
+    $picker_task = null;
+    if (!empty($_GET['task_id'])) {
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        $picker_task = projectTaskContext($mysqli, intval($_GET['task_id']));
+        if (!$picker_task || !projectTaskAccessOk($mysqli, intval($session_user_id), !empty($session_is_admin), $picker_task)) {
+            echo json_encode(['users' => []]);
+            exit;
+        }
+    }
+    $response['users'] = [];
     while ($row = mysqli_fetch_assoc($sql)) {
+        if ($picker_task) {
+            if (intval($row['user_id']) === intval($session_user_id)) {
+                continue;
+            }
+            $ok = true;
+            foreach ($picker_task['access_client_ids'] as $cid) {
+                $ok = $ok && taskApproverEligible($mysqli, intval($row['user_id']), intval($cid));
+            }
+            if (!$ok) {
+                continue;
+            }
+        }
         $response['users'][] = $row;
     }
 
