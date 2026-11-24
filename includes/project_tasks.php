@@ -661,20 +661,44 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
 }
 
 /**
+ * IT-RT9: the recipients of a department (client-scope) technical / billing approval: the department's FLAGGED contacts (not archived, valid e-mail); only when
+ * none of them can be reached, its primary contacts as the fallback. (IT-RT8 sent to flagged AND primary contacts, which widened who could act on the link.)
+ * @return list<array{contact_name:string,contact_email:string}> raw database values (escape on output)
+ */
+function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId): array
+{
+    if (($type !== 'technical' && $type !== 'billing') || $contactsClientId < 1) {
+        return [];
+    }
+    $flag = $type === 'technical' ? 'contact_technical' : 'contact_billing';
+    foreach (["$flag = 1", 'contact_primary = 1'] as $cond) {
+        $out = [];
+        $res = mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL AND contact_email IS NOT NULL AND contact_email != '' LIMIT 200");
+        while ($res && ($r = mysqli_fetch_assoc($res))) {
+            if (filter_var((string) $r['contact_email'], FILTER_VALIDATE_EMAIL) !== false) {
+                $out[] = ['contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email']];
+            }
+        }
+        if ($out !== []) {
+            return $out;
+        }
+    }
+
+    return [];
+}
+
+/**
  * IT-RT8: could a department (client-scope) approval of this type ever reach somebody? 'any' goes to the ticket's own contact (not archived, with a valid
- * e-mail); technical / billing go to the department's flagged contacts and its primary contacts (not archived, with a valid e-mail). Used by the save handler and
+ * e-mail); technical / billing go to the department's flagged contacts, or its primary contacts when none is flagged (taskClientApprovalRecipients). Used by the save handler and
  * the modal, so the form offers only what can be answered.
  */
 function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId): bool
 {
+    if ($type === 'technical' || $type === 'billing') {
+        return taskClientApprovalRecipients($mysqli, $type, $contactsClientId) !== [];
+    }
     if ($type === 'any') {
         $where = 'contact_id = ' . $ticketContactId;
-    } elseif ($type === 'technical' || $type === 'billing') {
-        if ($contactsClientId < 1) {
-            return false;
-        }
-        $flag = $type === 'technical' ? 'contact_technical' : 'contact_billing';
-        $where = "contact_client_id = $contactsClientId AND ($flag = 1 OR contact_primary = 1)";
     } else {
         return false;
     }

@@ -603,32 +603,17 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     if (!empty($config_smtp_host) && $scope == 'client' && $type == 'technical' && $contacts_client_id > 0) {
 
-        $sql_technical_contacts = mysqli_query(
-            $mysqli,
-            "SELECT contact_name, contact_email FROM contacts
-            WHERE (contact_technical = 1 OR contact_primary = 1)
-            AND contact_archived_at IS NULL
-            AND contact_email != ''
-            AND contact_client_id = $contacts_client_id"
-        );
-
         $data = [];
 
-        while ($technical_contact = mysqli_fetch_assoc($sql_technical_contacts)) {
-            $technical_contact_name = sanitizeInput($technical_contact['contact_name']);
-            $technical_contact_email = sanitizeInput($technical_contact['contact_email']);
-
-            if (filter_var($technical_contact_email, FILTER_VALIDATE_EMAIL)) {
-                $data[] = [
-                    'from' => $ticket_from['email'],
-                    'from_name' => $ticket_from['name'],
-                    'recipient' => $technical_contact_email,
-                    'recipient_name' => $technical_contact_name,
-                    'subject' => $subject,
-                    'body' => $body
-                ];
-            }
-
+        foreach (taskClientApprovalRecipients($mysqli, 'technical', $contacts_client_id) as $technical_contact) {   // IT-RT9: flagged contacts; the primary contact only when none is flagged
+            $data[] = [
+                'from' => $ticket_from['email'],
+                'from_name' => $ticket_from['name'],
+                'recipient' => sanitizeInput($technical_contact['contact_email']),
+                'recipient_name' => sanitizeInput($technical_contact['contact_name']),
+                'subject' => $subject,
+                'body' => $body
+            ];
         }
 
         addToMailQueue($data);
@@ -637,32 +622,17 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     if (!empty($config_smtp_host) && $scope == 'client' && $type == 'billing' && $contacts_client_id > 0) {
 
-        $sql_billing_contacts = mysqli_query(
-            $mysqli,
-            "SELECT contact_name, contact_email FROM contacts
-            WHERE (contact_billing = 1 OR contact_primary = 1)
-            AND contact_archived_at IS NULL
-            AND contact_email != ''
-            AND contact_client_id = $contacts_client_id"
-        );
-
         $data = [];
 
-        while ($billing_contact = mysqli_fetch_assoc($sql_billing_contacts)) {
-            $billing_contact_name = sanitizeInput($billing_contact['contact_name']);
-            $billing_contact_email = sanitizeInput($billing_contact['contact_email']);
-
-            if (filter_var($billing_contact_email, FILTER_VALIDATE_EMAIL)) {
-                $data[] = [
-                        'from' => $ticket_from['email'],
-                        'from_name' => $ticket_from['name'],
-                        'recipient' => $billing_contact_email,
-                        'recipient_name' => $billing_contact_name,
-                        'subject' => $subject,
-                        'body' => $body
-                ];
-            }
-
+        foreach (taskClientApprovalRecipients($mysqli, 'billing', $contacts_client_id) as $billing_contact) {   // IT-RT9: flagged contacts; the primary contact only when none is flagged
+            $data[] = [
+                'from' => $ticket_from['email'],
+                'from_name' => $ticket_from['name'],
+                'recipient' => sanitizeInput($billing_contact['contact_email']),
+                'recipient_name' => sanitizeInput($billing_contact['contact_name']),
+                'subject' => $subject,
+                'body' => $body
+            ];
         }
 
         addToMailQueue($data);
