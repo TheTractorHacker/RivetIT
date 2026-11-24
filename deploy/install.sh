@@ -91,6 +91,7 @@ UPLOAD_SUBDIRS=(contracts clients custom documents document_templates expenses k
 DOMAIN=""
 APP_DIR=""
 DB_NAME=""
+KEYFILE_ARG=""   # IT-RT3: --keyfile=<abs path>: a key file of this instance's own; unset = the host key ring (/etc/rivetit/keys.json), shared by its instances
 PROXY_MODE=0
 REAL_IP_WRITTEN=0
 PROXY_CIDR=""   # IT-DS-29: address range(s) of the reverse proxy(ies) that connect to this box in --proxy-mode (set_real_ip_from)
@@ -157,6 +158,10 @@ Deployment options:
   --app-dir=<path>          Webroot for this instance (default: /var/www/<domain>)
   --db-name=<name>          MariaDB database + username (default: derived
                             from --domain, sanitized to [a-z0-9_])
+  --keyfile=<abs path>      Key file of its own for this instance (created
+                            there). Default: the host's key ring,
+                            /etc/rivetit/keys.json (created on the first
+                            install; a later instance on the box uses it too).
   --proxy-mode              This box sits behind an existing external reverse
                             proxy that already terminates public TLS
                             elsewhere. Skips certbot; generates a self-signed
@@ -297,6 +302,7 @@ parse_args() {
             --domain=*)          DOMAIN="${arg#*=}" ;;
             --app-dir=*)         APP_DIR="${arg#*=}" ;;
             --db-name=*)         DB_NAME="${arg#*=}" ;;
+            --keyfile=*)         KEYFILE_ARG="${arg#*=}" ;;
             --proxy-mode)        PROXY_MODE=1 ;;
             --skip-firewall)     SKIP_FIREWALL=1 ;;
             --skip-fail2ban)     SKIP_FAIL2BAN=1 ;;
@@ -1244,6 +1250,14 @@ run_app_setup() {
         --database="${DB_NAME}"
         --base-url="${DOMAIN}"
     )
+    # IT-RT3: setup_cli.php refuses to adopt a key file that already exists unless told to. A production install on a box that already has the host key
+    # ring means exactly that (every instance on the box shares it); --keyfile gives this instance a file of its own instead.
+    if [[ -n "${KEYFILE_ARG}" ]]; then
+        [[ "${KEYFILE_ARG}" == /* ]] || die "--keyfile must be an absolute path."
+        setup_args+=("--keyfile=${KEYFILE_ARG}")
+    else
+        setup_args+=(--use-existing-keyfile)
+    fi
     add_opt_arg setup_args locale "${LOCALE}"
     add_opt_arg setup_args timezone "${TIMEZONE}"
     add_opt_arg setup_args currency "${CURRENCY}"
@@ -1291,7 +1305,7 @@ run_app_setup() {
     set -x
 
     if [[ "${setup_status}" -ne 0 ]]; then
-        die "scripts/setup_cli.php exited with status ${setup_status}. See its output above (no secret from this run was written to ${LOG_FILE})."
+        die "scripts/setup_cli.php exited with status ${setup_status}. See its output above (no secret from this run was written to ${LOG_FILE}). If it stopped over the key file, pass --keyfile=<abs path> for a file of this instance's own."
     fi
 
     if [[ -f "${APP_DIR}/config.php" ]]; then

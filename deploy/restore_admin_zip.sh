@@ -229,6 +229,10 @@ Other options:
   --allow-unsigned             Restore a zip whose signature is missing or does not verify (zips made before backup signing existed, or
                               signed under a key you do not have). NEVER the default: only after verifying where the zip came from.
                               Every other zip is refused before anything is imported (IT-DS-8).
+  --skip-test-import           Do not test-import the dump on an isolated database server before touching the
+                              target. Default: a private temporary server is started for it (or the one named
+                              by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
+                              but fails in the server is refused before anything is dropped.
   --help                       Show this help and exit.
 
 Steps performed, in order: verify --admin-user (if given) against --app-dir's
@@ -265,6 +269,7 @@ parse_args() {
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --unattended)               UNATTENDED=1 ;;
             --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
+            --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
             --help|-h)
                 print_help
                 exit 0

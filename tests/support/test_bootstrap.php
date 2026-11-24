@@ -8,3 +8,4 @@ declare(strict_types=1);
  * Shell tests (*.sh) and node runners that launch php / redis export RIVETIT_REDIS_PORT=1 (or their own port) instead.
  */
 require_once __DIR__ . '/redis_isolation.php';
+require_once __DIR__ . '/test_db_guard.php';   // IT-RT3: the host's own database server is never a test target

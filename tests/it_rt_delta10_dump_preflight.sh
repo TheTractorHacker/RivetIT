@@ -16,6 +16,9 @@ mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$DB\`; CREATE DATABA
 printf '[client]\nsocket=%s\nuser=%s\npassword=%s\n' "$DSC_SOCK" "$DSC_USER" "${DSC_PASS:-}" > "$T/d.cnf"
 source "$ROOT/deploy/lib/common.sh"; set +e
 mysql_require_sandbox
+# the filter-focused runs below skip the test import (the default is a temporary server per run); the section further down turns it back on
+export RESTORE_SKIP_TEST_IMPORT=1 RIVETIT_RESTORE_TMPDIR="$T"
+export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T"   # the scratch defaults file must be "root-owned": this test stands in for root
 [[ " ${MYSQL_SANDBOX_ARGS[*]} " == *" --local-infile=0 "* && " ${MYSQL_SANDBOX_ARGS[*]} " == *" --binary-mode "* && " ${MYSQL_SANDBOX_ARGS[*]} " == *" --sandbox "* ]] && ok "client args: ${MYSQL_SANDBOX_ARGS[*]}" || bad "sandbox args: ${MYSQL_SANDBOX_ARGS[*]}"
 run(){ ( sql_dump_preflight "$T/d.cnf" "$1" "$DB" ) >"$T/out" 2>&1; echo $?; }
 SECRET="$T/rootonly.txt"; echo topsecret > "$SECRET"
@@ -42,6 +45,41 @@ php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE big (v text);\n"); for($
 [[ "$(run "$T/big.sql")" == 0 ]] && ok "a 1MB+ dump with quotes/escapes at chunk edges passes" || { bad "big dump"; cat "$T/out"; }
 cat "$T/big.sql" > "$T/big_evil.sql"; printf 'INSERT INTO big VALUES (1);\n-- a comment\nconnect other;\n' >> "$T/big_evil.sql"
 [[ "$(run "$T/big_evil.sql")" != 0 ]] && ok "a hostile statement after 1MB of valid SQL is still refused" || bad "late hostile statement"
+
+# IT-RT3: the strict allowlist still restores what the real tools write. Round trip: dump a scratch schema that has a view, trigger, procedure, function,
+# a generated column, a foreign key, JSON and awkward data, import it into a SECOND scratch schema with the sandboxed client, compare checksums.
+RT="${DB}_rt"; RTSRC="${DB}_src"
+mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$RTSRC\`; DROP DATABASE IF EXISTS \`$RT\`; CREATE DATABASE \`$RTSRC\`; CREATE DATABASE \`$RT\`; GRANT ALL ON \`${DB}%\`.* TO '$DSC_USER'@'localhost';
+USE \`$RTSRC\`;
+CREATE TABLE a (id int auto_increment primary key, v varchar(20) not null default 'x', n decimal(5,2), j json, g int as (id*2) virtual, bl blob, key(v)) engine=InnoDB comment='a.b';
+CREATE TABLE b (id int primary key, a_id int, constraint fk foreign key (a_id) references a(id)) engine=InnoDB;
+INSERT INTO a (v,n,j,bl) VALUES ('a\\'b;--x /*!99999 */',1.5,'{\"k\":[1,2]}',0x00FF5C27),('é\\\\',-2.25,NULL,NULL);
+INSERT INTO b VALUES (1,1);
+CREATE VIEW vv AS SELECT t.id, t.v FROM a t JOIN b ON b.a_id=t.id;
+DELIMITER //
+CREATE TRIGGER tr BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.v = UPPER(NEW.v); END//
+CREATE PROCEDURE pr(IN x int) BEGIN SELECT x; SELECT 2; END//
+CREATE FUNCTION fn(x int) RETURNS int DETERMINISTIC BEGIN RETURN x*2; END//
+DELIMITER ;" || bad "roundtrip setup"
+printf 'victimdb_none\n' > "$T/deny.txt"
+for flags in "--routines --triggers --single-transaction --quick" "--routines --triggers --skip-extended-insert --add-drop-table --create-options --complete-insert" "--routines --triggers --hex-blob --skip-comments --no-autocommit"; do
+  mariadb-dump -S "$DSC_SOCK" -uroot $flags "$RTSRC" > "$T/rt.sql"
+  php "$ROOT/deploy/lib/sql_dump_filter.php" --deny-schemas-file="$T/deny.txt" "$T/rt.sql" 2>"$T/rt.err"; frc=$?
+  mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE \`$RT\`; CREATE DATABASE \`$RT\`"
+  mariadb -S "$DSC_SOCK" -uroot "${MYSQL_SANDBOX_ARGS[@]}" "$RT" < "$T/rt.sql" 2>"$T/rt.imp"; irc=$?; [[ $irc == 0 ]] || cp "$T/rt.sql" /tmp/rtB/last_rt.sql
+  c1="$(mariadb -S "$DSC_SOCK" -uroot -N -e "CHECKSUM TABLE \`$RTSRC\`.a, \`$RTSRC\`.b" | awk '{print $2}' | tr '\n' ' ')"; c2="$(mariadb -S "$DSC_SOCK" -uroot -N -e "CHECKSUM TABLE \`$RT\`.a, \`$RT\`.b" | awk '{print $2}' | tr '\n' ' ')"
+  o1="$(mariadb -S "$DSC_SOCK" -uroot -N -e "SELECT (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='$RT'), (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$RT'), (SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$RT')" | tr '\t' ' ')"
+  if [[ $frc == 0 && $irc == 0 && -n "$c1" && "$c1" == "$c2" && "$o1" == "1 2 1" ]]; then ok "real dump round trip ($flags): filter passes, import restores identical tables + 1 trigger, 2 routines, 1 view"; else bad "round trip ($flags): filter rc=$frc import rc=$irc checksums '$c1' vs '$c2' objects '$o1' $(cat "$T/rt.err" "$T/rt.imp" 2>/dev/null | head -3)"; fi
+done
+mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$RTSRC\`; DROP DATABASE IF EXISTS \`$RT\`"
+# the in-app backup writer's own format (admin/post/backup.php): SHOW CREATE output, DELIMITER $$, one INSERT per row
+printf 'DROP TABLE IF EXISTS `t`;\nCREATE TABLE `t` (\n  `a` int(11) DEFAULT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;\n\nINSERT INTO `t` (`a`) VALUES (\x271\x27);\n\nDROP VIEW IF EXISTS `vt`;\nCREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `vt` AS select `t`.`a` AS `a` from `t`;\n\nDROP PROCEDURE IF EXISTS `p`;\nDELIMITER $$\nCREATE DEFINER=`root`@`localhost` PROCEDURE `p`() BEGIN SELECT 1; SELECT 2; END$$\nDELIMITER ;\n' > "$T/inapp.sql"
+[[ "$(run "$T/inapp.sql")" == 0 ]] && ok "the in-app backup writer's format passes the preflight" || { bad "in-app format refused"; cat "$T/out"; }
+# the red team's hostile dumps, when the report folder is present
+HD=/home/sysadmin/pentest_reports/redteam/2026-11-21/it-fix-review-r2/r2-restore/hostile
+mariadb -S "$DSC_SOCK" -uroot -e "CREATE DATABASE IF NOT EXISTS victimdb; GRANT SELECT ON victimdb.* TO '$DSC_USER'@'localhost'"   # h9's trigger names it: refused because the schema is visible on the server
+if [[ -d "$HD" ]]; then for f in "$HD"/h*.sql; do rc="$(run "$f")"; [[ "$rc" != 0 ]] && ok "refused: red-team $(basename "$f")" || bad "NOT refused: red-team $(basename "$f")"; done; fi
+mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS victimdb"
 
 # hostile dumps: each must be refused with the target untouched and nothing executed
 n=0
@@ -83,6 +121,13 @@ refuse 'sql_mode NO_BACKSLASH_ESCAPES'  "SET sql_mode='NO_BACKSLASH_ESCAPES';\nI
 refuse 'sql_mode ANSI'                  "SET sql_mode='ANSI';\n"
 refuse 'sql_mode via user variable'     "SET @a='NO_BACKSLASH_ESCAPES'; SET sql_mode=@a;\n"
 refuse 'sql_mode via :='                "INSERT INTO t VALUES (@a:='ANSI_QUOTES');\n"
+refuse 'plain block comment'            "INSERT INTO t VALUES (1) /* x */;\n"
+refuse '# comment'                      "# c\nINSERT INTO t VALUES (1);\n"
+refuse 'unlisted executable comment'    "INSERT INTO t VALUES ('a') /*!99999 ' */ ; USE mysql; /* ' */;\n"
+refuse 'DELIMITER mid-line'             "INSERT INTO t VALUES ('a'); DELIMITER //\nUSE mysql//\n"
+refuse 'sql_mode via hex variable'      "SET @m = 0x4E4F5F4241434B534C4153485F45534341504553;\nSET SQL_MODE = @m;\n"
+refuse 'CREATE TABLE AS SELECT'         "CREATE TABLE s AS SELECT * FROM keep;\n"
+refuse 'ALTER TABLE RENAME'             "ALTER TABLE keep RENAME other;\n"
 refuse 'sql_mode via concat'            "SET sql_mode=CONCAT('NO_BACKSLASH','_ESCAPES');\n"
 refuse 'global variable'                "SET GLOBAL local_infile=1;\n"
 refuse '@@global variable'              "SET @@global.local_infile=1;\n"
@@ -98,8 +143,8 @@ refuse 'non-allowlisted: TRUNCATE'      "TRUNCATE TABLE keep;\n"
 [[ ! -e "$T/PWNED" ]] && ok "no shell command ran" || bad "a shell command ran"
 
 # data that merely LOOKS hostile is fine (inside strings/comments/names)
-printf "INSERT INTO t VALUES ('connect x; \\\\\\\\! id -- LOAD DATA LOCAL INFILE');\n/* connect x */ -- source y\n# use mysql\nINSERT INTO \`use\` VALUES (1);\n" > "$T/benign.sql"
-[[ "$(run "$T/benign.sql")" == 0 ]] && ok "hostile words inside strings, comments and names are accepted" || { bad "benign refused"; cat "$T/out"; }
+printf "INSERT INTO t VALUES ('connect x; \\\\\\\\! id -- LOAD DATA LOCAL INFILE');\n-- connect x\n-- source y -- use mysql\nINSERT INTO \`use\` VALUES (1);\n" > "$T/benign.sql"
+[[ "$(run "$T/benign.sql")" == 0 ]] && ok "hostile words inside strings, line comments and names are accepted" || { bad "benign refused"; cat "$T/out"; }
 
 # defence in depth: even a dump that bypassed the filter cannot read a file or switch server through the sandboxed client
 mariadb -S "$DSC_SOCK" -uroot -e "CREATE TABLE \`$DB\`.lt (a text); GRANT ALL ON \`$DB\`.* TO '$DSC_USER'@'localhost'" 
@@ -115,10 +160,10 @@ printf "LOAD DATA LOCAL INFILE '%s' INTO TABLE lt;\n" "$SECRET" | mysql --defaul
 
 # the scratch-instance test import: a second private server
 if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; then
-  D2="$T/s2"; mkdir -p "$D2/data"; mariadb-install-db --no-defaults --datadir="$D2/data" --auth-root-authentication-method=normal >/dev/null 2>&1
+  D2="$T/s2"; mkdir -p "$D2/data"; mariadb-install-db --no-defaults --skip-test-db --datadir="$D2/data" --auth-root-authentication-method=normal >/dev/null 2>&1
   mariadbd --no-defaults --datadir="$D2/data" --socket="$D2/s.sock" --skip-networking --pid-file="$D2/p.pid" --user="$(id -un)" >"$D2/log" 2>&1 & S2PID=$!
   for _ in $(seq 1 40); do mariadb -S "$D2/s.sock" -uroot -e 'select 1' >/dev/null 2>&1 && break; sleep 0.5; done
-  printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"
+  printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
   [[ "$(run "$T/good.sql")" == 0 ]] && grep -q "scratch instance passed" "$T/out" && ok "test import on an isolated scratch instance passes" || { bad "scratch import"; cat "$T/out"; }
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
@@ -134,8 +179,32 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 1
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
   # a scratch file pointing at the target's own server is refused
-  RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/d.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "same server" "$T/out" && ok "a scratch file that points at the target's server is refused" || bad "same-server scratch accepted"
+  chmod 600 "$T/d.cnf"; RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/d.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "same server" "$T/out" && ok "a scratch file that points at the target's server is refused" || bad "same-server scratch accepted"
+  # IT-RT3: scratch defaults file must be trusted; plugin / init-command lines refused; a scratch server that holds schemas is refused
+  RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; chmod 666 "$T/scratch.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "not trusted" "$T/out" && ok "a group/other-writable scratch defaults file is refused" || bad "writable scratch defaults accepted (rc=$rc)"
+  chmod 600 "$T/scratch.cnf"; printf 'plugin-dir=/tmp/evil\n' >> "$T/scratch.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "plugin" "$T/out" && ok "a scratch defaults file with plugin-dir is refused" || bad "plugin-dir accepted (rc=$rc)"
+  printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
+  mariadb -S "$D2/s.sock" -uroot -e "CREATE DATABASE userdata_x"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "holds schemas of its own" "$T/out" && ok "a scratch server that holds a schema of its own is refused" || bad "scratch with user schemas accepted (rc=$rc)"
+  mariadb -S "$D2/s.sock" -uroot -e "DROP DATABASE userdata_x"
   unset RIVETIT_RESTORE_SCRATCH_DEFAULTS
+  # IT-RT3 (#86): with nothing configured the default is a private temporary server, not "skipped"
+  unset RESTORE_SKIP_TEST_IMPORT
+  runb(){ bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$1" "$DB" >"$T/out" 2>&1; echo $?; }
+  leftover(){ ls -d "$T"/rivetit-restore-test.* 2>/dev/null | head -1; }
+  [[ "$(runb "$T/good.sql")" == 0 ]] && grep -q "private temporary database server" "$T/out" && grep -q "scratch instance passed" "$T/out" && ok "default: the dump is test-imported on a private temporary server" || { bad "default test import"; cat "$T/out"; }
+  [[ -z "$(leftover)" ]] && ok "... which is gone again (no directory left behind)" || bad "temporary server directory left: $(leftover)"
+  printf 'CREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (2,3,4);\n' > "$T/trunc.sql"
+  rc="$(runb "$T/trunc.sql")"; [[ "$rc" != 0 ]] && grep -q "nothing in" "$T/out" && ok "default: a dump that passes the filter but fails in the server is refused before the target is touched (the #86 case)" || { bad "failing dump accepted (rc=$rc)"; cat "$T/out"; }
+  [[ -z "$(leftover)" ]] && ok "... and the temporary server is cleaned after the failure" || bad "left: $(leftover)"
+  rc="$(RESTORE_SKIP_TEST_IMPORT=1 runb "$T/trunc.sql")"; [[ "$rc" == 0 ]] && grep -q "skipped on request" "$T/out" && ok "--skip-test-import skips it on purpose, with a warning" || bad "skip flag (rc=$rc)"
+  # SIGTERM while the temporary server is up removes it
+  bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$T/slow.sql" "$DB" >/dev/null 2>&1 & p=$!
+  for _ in $(seq 1 120); do [[ -n "$(leftover)" ]] && break; sleep 0.25; done
+  [[ -n "$(leftover)" ]] && ok "the temporary server directory exists while the run is going" || bad "never saw the temporary directory"
+  sleep 4; kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 2
+  [[ -z "$(leftover)" ]] && ok "after SIGTERM the temporary server and its files are gone" || bad "left after SIGTERM: $(leftover)"
+  pgrep -f "rivetit-restore-test" >/dev/null && bad "a temporary mariadbd is still running" || ok "no temporary mariadbd process is left"
+  export RESTORE_SKIP_TEST_IMPORT=1
 else echo "SKIP scratch-instance tests: mariadbd / mariadb-install-db not available"; fi
 grep -q 'sql_dump_preflight' "$ROOT/deploy/restore_admin_zip.sh" && grep -q 'sql_dump_preflight' "$ROOT/deploy/restore.sh" && ok "both restore scripts call it" || bad "scripts do not call the preflight"
 awk '/sql_dump_preflight "/{p=NR} /drop_sql="\$\(mysql/{d=NR} END{exit !(p && d && p<d)}' "$ROOT/deploy/restore_admin_zip.sh" && ok "restore_admin_zip.sh: preflight runs before the DROP step" || bad "preflight not before drop"

@@ -6,6 +6,9 @@
 //php setup_cli.php --help
 //php setup_cli.php --host=localhost --username=rivetit --password=secret --database=rivetit --base-url=rivetit.example.com --locale=en_US --timezone=UTC --currency=USD --company-name="My Company" --country="United States" --user-name="John Doe" --user-email="john@example.com" --user-password="admin123" --non-interactive
 
+// Where the operator ran the command from: a relative --keyfile / RIVETIT_KEYFILE is taken against this, not against scripts/ (IT-RT3).
+$invoke_cwd = (string) getcwd();
+
 // Change to the directory of this script so that all shell commands run here
 chdir(__DIR__);
 
@@ -92,7 +95,7 @@ if (isset($options['help'])) {
     foreach ($optional_args as $arg => $desc) {
         echo "  --$arg\t$desc\n";
     }
-    echo "  --non-interactive\tRun in non-interactive mode (fail if required args missing)\n";
+    echo "  --non-interactive\tRun in non-interactive mode (a missing required argument exits 2 with a message on stderr, never prompts)\n";
     echo "  --config-only\t\tWrite config.php from --host/--username/--password/--database/\n";
     echo "  \t\t\t--base-url only, then exit — skips schema import, admin user\n";
     echo "  \t\t\tcreation, and every other prompt/argument above. For a target\n";
@@ -104,12 +107,12 @@ if (isset($options['help'])) {
     echo "  \t\t\t\tone (deploy/restore.sh passes the key recovered from a\n";
     echo "  \t\t\t\tbackup's manifest here, so restored SMTP/IMAP/RMM/webhook\n";
     echo "  \t\t\t\tsecrets keep decrypting correctly).\n";
-    echo "  --use-existing-keyfile\tA database whose name contains 'scratch' or 'test' refuses to adopt an existing key file\n";
-    echo "  \t\t\t(it would encrypt throwaway data under the REAL key ring, e.g. /etc/rivetit/keys.json);\n";
-    echo "  \t\t\tpass this to allow it, or set RIVETIT_KEYFILE to a path of its own.\n";
-    echo "  --keyfile=<path>\tKey file for this install (also: RIVETIT_KEYFILE). Required for a\n";
-    echo "  \t\t\tscratch/test-looking database name, and it may not be the live\n";
-    echo "  \t\t\t/etc/rivetit/keys.json.\n";
+    echo "  --use-existing-keyfile\tA new install refuses to adopt a key file that already exists (it would encrypt this\n";
+    echo "  \t\t\tinstall's settings under that key ring, e.g. the host's /etc/rivetit/keys.json); pass this\n";
+    echo "  \t\t\tto allow it on purpose (deploy/install.sh does), or use --keyfile for a file of its own.\n";
+    echo "  --keyfile=<path>\tKey file for this install (also: RIVETIT_KEYFILE); created when it does not exist.\n";
+    echo "  \t\t\tA relative path is taken from the directory you run the command in; it may not be\n";
+    echo "  \t\t\tinside the application folder.\n";
     echo "  --help\t\tShow this help message\n\n";
     echo "If running interactively (without --non-interactive), any missing required arguments will be prompted.\n";
     echo "If running non-interactively, all required arguments must be provided.\n\n";
@@ -172,6 +175,12 @@ function getSecretFromEnv($key) {
     return false;
 }
 
+// IT-RT3: a --non-interactive failure goes to stderr with exit status 2 (a wrapper can tell it from the install's own errors).
+function cliFail(string $message, int $code = 2): never {
+    fwrite(STDERR, rtrim($message, "\n") . "\n");
+    exit($code);
+}
+
 function getOptionOrPrompt($key, $promptMessage, $required = false, $default = '', $optionsGlobal = []) {
     global $options, $non_interactive;
     $env_val = getSecretFromEnv($key);
@@ -180,8 +189,12 @@ function getOptionOrPrompt($key, $promptMessage, $required = false, $default = '
     } elseif (isset($options[$key])) {
         return $options[$key];
     } else {
-        if ($non_interactive && $required) {
-            die("Missing required argument: --$key\n");
+        if ($non_interactive) {
+            // never read from STDIN: a required argument is a hard error, an optional one takes its default
+            if ($required) {
+                cliFail("Missing required argument: --$key");
+            }
+            return (string) $default;
         }
         $val = prompt($promptMessage . (strlen($default) ? " [$default]" : ''));
         if (empty($val) && !empty($default)) {
@@ -215,7 +228,7 @@ if ($non_interactive) {
         : array_keys($required_args);
     foreach ($args_to_check as $arg) {
         if (!isset($options[$arg]) && getSecretFromEnv($arg) === false) {
-            die("Missing required argument: --$arg\n");
+            cliFail("Missing required argument: --$arg");
         }
     }
 }
@@ -228,14 +241,21 @@ if (empty($host)) $host = "localhost";
 $username = getOptionOrPrompt('username', "Enter the database username", true);
 $password = getOptionOrPrompt('password', "Enter the database password", true);
 
-// IT-RT2: never let a scratch/test install adopt the host's live key ring.
+// IT-RT2 / IT-RT3: a new install never silently adopts an existing key file (the host's live /etc/rivetit/keys.json by default).
+// --keyfile / RIVETIT_KEYFILE are made absolute first (against the directory the command was run from) and may not point inside the app folder.
+require_once __DIR__ . '/../includes/setup_keyfile_guard.php';
+$kf_value = (isset($options['keyfile']) && is_string($options['keyfile']) && $options['keyfile'] !== '') ? $options['keyfile'] : (string) (getenv('RIVETIT_KEYFILE') ?: '');
+[$kf_abs, $kf_resolve_err] = rivetSetupKeyfileResolve($kf_value, $invoke_cwd, dirname(__DIR__));
+if ($kf_resolve_err !== null) {
+    fwrite(STDERR, $kf_resolve_err);
+    exit(2);
+}
+if ($kf_abs !== '') {
+    putenv('RIVETIT_KEYFILE=' . $kf_abs);
+    $_ENV['RIVETIT_KEYFILE'] = $kf_abs;
+}
 if (!$config_only) {
-    require_once __DIR__ . '/../includes/setup_keyfile_guard.php';
-    if (isset($options['keyfile']) && is_string($options['keyfile']) && $options['keyfile'] !== '') {
-        putenv('RIVETIT_KEYFILE=' . $options['keyfile']);
-        $_ENV['RIVETIT_KEYFILE'] = $options['keyfile'];
-    }
-    $kf_err = rivetSetupKeyfileGuard((string) $database, (string) (getenv('RIVETIT_KEYFILE') ?: ''));
+    $kf_err = rivetSetupKeyfileGuard((string) $database, $kf_abs, isset($options['use-existing-keyfile']));
     if ($kf_err !== null) {
         fwrite(STDERR, $kf_err);
         exit(2);
@@ -273,7 +293,7 @@ if (!$config_only) {
     while (!filter_var($user_email, FILTER_VALIDATE_EMAIL)) {
         echo "Invalid email.\n";
         if ($non_interactive) {
-            die("Invalid email address: $user_email\n");
+            cliFail("Invalid email address: $user_email");
         }
         $user_email = prompt("Email Address");
     }
@@ -284,7 +304,7 @@ if (!$config_only) {
     if ($pw_error !== null) {
         if ($non_interactive) {
             fwrite(STDERR, $pw_error . "\n");
-            exit(1);
+            exit(1);   // unchanged: callers (tests/security_passwords.php) rely on 1 for a rejected password
         }
         while ($pw_error !== null) {
             echo $pw_error . " Try again.\n";
@@ -334,9 +354,9 @@ $new_config .= "\$installation_id = '$installation_id';\n";
 // and before this line existed no code path ever created it, so every install
 // silently stored those columns in cleartext.
 $new_config .= "\$config_settings_enc_key = '$settings_enc_key';\n";
-if (!$config_only && (string) (getenv('RIVETIT_KEYFILE') ?: '') !== '') {
-    // IT-RT2: the key file chosen with --keyfile / RIVETIT_KEYFILE is also where the running app looks for it
-    $new_config .= "\$config_keyfile = " . var_export((string) getenv('RIVETIT_KEYFILE'), true) . ";\n";
+if (!$config_only && $kf_abs !== '') {
+    // IT-RT2: the key file chosen with --keyfile / RIVETIT_KEYFILE is also where the running app looks for it (an absolute path, IT-RT3)
+    $new_config .= "\$config_keyfile = " . var_export($kf_abs, true) . ";\n";
 }
 
 if (file_put_contents("../config.php", $new_config) === false) {
@@ -355,10 +375,10 @@ if (!$config_only) {
     require_once __DIR__ . '/../vendor/autoload.php';
     $key_file_result = \ITFlow\Crypto\KeyAdmin::createForInstall($settings_enc_key);
     echo ($key_file_result['status'] === 'failed' ? "WARNING: " : "") . $key_file_result['message'] . "\n";
-    // IT-RT2: a scratch / test install must not silently adopt the host's real key ring (KeyStore falls back to /etc/rivetit/keys.json).
-    if ($key_file_result['status'] === 'exists' && preg_match('/scratch|test/i', (string) $database) && !isset($options['use-existing-keyfile'])) {
+    // Backstop for a key file that appeared (or a path the guard above did not look at) between the check and now.
+    if ($key_file_result['status'] === 'exists' && !isset($options['use-existing-keyfile'])) {
         @unlink(__DIR__ . '/../config.php');
-        fwrite(STDERR, "Refusing: database '$database' looks like a scratch/test database but a key file already exists at " . ($key_file_result['path'] ?? '?') . ".\nSet RIVETIT_KEYFILE to a path of its own (or pass --use-existing-keyfile) and run again. config.php was removed.\n");
+        fwrite(STDERR, "Refusing: a key file already exists at " . ($key_file_result['path'] ?? '?') . ".\nGive this install its own with --keyfile=<path> (or RIVETIT_KEYFILE), or pass --use-existing-keyfile to use it on purpose. config.php was removed.\n");
         exit(2);
     }
 }

@@ -9,15 +9,17 @@ $it = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($root, Filesy
 $bad = []; $n = 0;
 foreach ($it as $f) {
     $p = $f->getPathname();
-    if (!str_ends_with($p, '.php') || preg_match('#/(tests|vendor|plugins|docs|node_modules|backups|uploads)/#', $p)) { continue; }
+    $rel = substr($p, strlen($root));   // IT-RT3: judge the path INSIDE the checkout: a checkout that lives under .../tests/ or .../docs/ must not exclude everything
+    if (!str_ends_with($p, '.php') || preg_match('#^/(tests|vendor|plugins|docs|node_modules|backups|uploads)/#', $rel)) { continue; }
     $s = (string) file_get_contents($p);
     if (!preg_match('/^\s*session_start\s*\(/m', $s, $mm, PREG_OFFSET_CAPTURE)) { continue; }
     $n++;
     $before = substr($s, 0, (int) $mm[0][1]);
     $ok = str_contains($before, "use_strict_mode") || str_contains($before, 'secSessionIniApply') || preg_match("#session_init\.php#", $before);
-    if (!$ok) { $bad[] = substr($p, strlen($root) + 1); }
+    if (!$ok) { $bad[] = ltrim($rel, '/'); }
 }
-itrtOk($n >= 10 && $bad === [], "all $n session_start() call sites set strict mode first" . ($bad ? ' (missing: ' . implode(', ', $bad) . ')' : ''));
+itrtOk($n >= 10, "the scan found $n session_start() call sites under $root (fewer than 10 means it was mis-rooted)");
+itrtOk($bad === [], "all $n session_start() call sites set strict mode first" . ($bad ? ' (missing: ' . implode(', ', $bad) . ')' : ''));
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
 [$port] = itrtStartServer('', [], $root);
 $fixed = 'atk' . bin2hex(random_bytes(14));

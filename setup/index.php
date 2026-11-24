@@ -6,6 +6,18 @@ if (file_exists("../config.php")) {
 }
 
 include "../functions.php"; // Global Functions
+
+/**
+ * IT-RT3: config.php was just appended to ($config_enable_setup = 0). A PHP-FPM pool keeps a cached (opcache) copy and the CLI has its own cache, so the very
+ * next request could still run the old file and show the wizard (or the "finished" 403) again. Drop the stat cache and this process's cached copy.
+ */
+function setupConfigChanged(string $path): void
+{
+    clearstatcache(true);
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($path, true);
+    }
+}
 include "../includes/database_version.php";
 require_once __DIR__ . "/../includes/setup_guard.php";
 // The wizard needs a real session for its CSRF token and the first-user marker (it had none before: its flash messages were lost).
@@ -35,7 +47,8 @@ if ($setup_flag_was_unset && isset($mysqli) && $mysqli instanceof mysqli && empt
             . 'To start over, delete the user from the database and reload this page, or finish from the command line (scripts/setup_cli.php), then run the database update. '
             . 'Do not add  $config_enable_setup = 0;  to config.php until the company exists.');
     }
-    exit('Setup is finished for this installation. To close this page for good, add  $config_enable_setup = 0;  to config.php.');
+    exit('Setup is finished for this installation. If you have just completed it, wait a few seconds and open the login page (a cached copy of config.php can lag behind for a moment). '
+        . 'To close this page for good, add  $config_enable_setup = 0;  to config.php.');
 }
 
 // Every setup POST needs the wizard's own CSRF token (there is no login to hang one on yet). IT-DS-151
@@ -94,6 +107,15 @@ if (isset($_POST['add_database'])) {
     // Ensure variables meet specific criteria (very basic examples)
     if (!preg_match('/^[a-zA-Z0-9.-]+$/', $host)) {
         die('Invalid host format.');
+    }
+
+    // IT-RT3: a new install never silently adopts a key file that already exists (the host's live key ring): the operator ticks a box to say so.
+    require_once __DIR__ . '/../includes/setup_keyfile_guard.php';
+    if (rivetSetupKeyfileGuard($database, (string) (getenv('RIVETIT_KEYFILE') ?: ''), isset($_POST['use_existing_keyfile'])) !== null) {
+        $kf_existing = (string) (getenv('RIVETIT_KEYFILE') ?: '/etc/rivetit/keys.json');
+        $_SESSION['alert_message'] = "A key file already exists at $kf_existing. This install would encrypt its settings under that existing key ring. Tick \"Use the existing key file\" below to do that on purpose, or set RIVETIT_KEYFILE to a file of its own for this instance.";
+        header("Location: ?database");
+        exit;
     }
 
     // Test database connection before writing it to config.php
@@ -475,6 +497,7 @@ if (isset($_POST['restore'])) {
     if (!@file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX)) {
         $_SESSION['alert_message'] = "Backup restored ($fileCount files, $dirCount folders), but couldn't update setup flag — please set \$config_enable_setup = 0 in config.php.";
     } else {
+        setupConfigChanged($configPath);
         $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
     }
     // Manifest outcome is appended as its own sentence regardless of which branch above ran,
@@ -839,6 +862,7 @@ if (isset($_POST['add_telemetry'])) {
     fwrite($myfile, $txt);
 
     fclose($myfile);
+    setupConfigChanged(realpath("../config.php") ?: "../config.php");
 
     unset($_SESSION['setup_user_created']);   // IT-RT2: the marker is single use
 
@@ -1326,6 +1350,13 @@ if (isset($_POST['add_telemetry'])) {
                                             <input type="text" class="form-control" name="database" placeholder="Database name" autofocus required>
                                         </div>
                                     </div>
+
+                                    <?php $kf_form_path = (string) (getenv('RIVETIT_KEYFILE') ?: '/etc/rivetit/keys.json'); if (file_exists($kf_form_path)) { ?>
+                                    <div class="form-check mb-3">
+                                        <input class="form-check-input" type="checkbox" name="use_existing_keyfile" value="1" id="use_existing_keyfile">
+                                        <label class="form-check-label" for="use_existing_keyfile">Use the existing key file (<?= htmlspecialchars($kf_form_path, ENT_QUOTES) ?>) for this install</label>
+                                    </div>
+                                    <?php } ?>
 
                                     <div class="form-group">
                                         <label>Database Host <strong class="text-danger">*</strong></label>

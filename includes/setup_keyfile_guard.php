@@ -1,38 +1,77 @@
 <?php
 
 /*
- * IT-RT2 (scripts/setup_cli.php): a fresh install adopts an existing key file, and with no override the key file is the host's LIVE
- * /etc/rivetit/keys.json. A scratch or test install on a host that has a live key ring therefore encrypted its settings under the live key.
- * setup_cli.php now stops before it writes anything when the database name looks like a scratch/test one and the key file is not explicitly
- * chosen (--keyfile=<path> or RIVETIT_KEYFILE) or is the live one.
+ * IT-RT2 / IT-RT3 (scripts/setup_cli.php, setup/index.php): a fresh install adopts an existing key file, and with no override the key file is the
+ * host's LIVE /etc/rivetit/keys.json. A scratch or test install on a host that has a live key ring therefore encrypted its settings under the live key.
+ *
+ * IT-RT3: the first guard guessed "scratch" from the database name (/scratch|test|tmp|demo|sandbox/), which (a) missed names like rivetit, itflow_beta2 or
+ * qa_copy and (b) blocked deploy/install.sh for a production domain whose derived name contains "test" or "demo". The property that matters does not
+ * depend on the name: a NEW install must not silently adopt a key file that already exists. So the guard looks at the key file itself:
+ *
+ *   - the file this install would use is --keyfile / RIVETIT_KEYFILE, else the live path;
+ *   - if that file already exists the install stops, unless the operator says so with --use-existing-keyfile (deploy/install.sh does: a production
+ *     box shares one key ring across its instances); the message names the file and both ways out;
+ *   - if it does not exist it is created (the normal first install), whatever the database is called.
  */
 
 /**
- * @param string|null $explicit  the key file path from --keyfile or the RIVETIT_KEYFILE environment variable (null/'' = none given)
+ * Make a --keyfile / RIVETIT_KEYFILE value absolute (against $cwd, the directory the operator ran the command from) and refuse a location inside the
+ * application tree (a key file under the web root can be served or overwritten by the app).
+ *
+ * @return array{0:string,1:?string} [absolute path ('' when none given), error message or null]
+ */
+function rivetSetupKeyfileResolve(string $value, string $cwd, string $appRoot): array
+{
+    $value = trim($value);
+    if ($value === '') {
+        return ['', null];
+    }
+    if ($value[0] !== '/') {
+        $value = rtrim($cwd, '/') . '/' . $value;
+    }
+    $parts = [];
+    foreach (explode('/', $value) as $seg) {   // collapse "." and ".." textually, then resolve the parent's symlinks
+        if ($seg === '' || $seg === '.') {
+            continue;
+        }
+        if ($seg === '..') {
+            array_pop($parts);
+            continue;
+        }
+        $parts[] = $seg;
+    }
+    $abs = '/' . implode('/', $parts);
+    $dir = @realpath(dirname($abs));
+    if ($dir !== false) {
+        $abs = rtrim($dir, '/') . '/' . basename($abs);
+    }
+    $root = @realpath($appRoot);
+    $root = $root !== false ? rtrim($root, '/') : rtrim($appRoot, '/');
+    if ($root !== '' && ($abs === $root || str_starts_with($abs, $root . '/'))) {
+        return [$abs, "Refusing the key file '$abs': it is inside the application folder ($root). Keep it outside the web root, for example /etc/rivetit/keys.json or /var/lib/rivetit/keys.json.\n"];
+    }
+
+    return [$abs, null];
+}
+
+/**
+ * @param string|null $explicit  the (absolute) key file path from --keyfile or RIVETIT_KEYFILE (null/'' = none given: the live path is used)
+ * @param bool $allowExisting    --use-existing-keyfile: the operator wants this install on the existing key file
  * @return string|null an error message when the install must not go on, null when it may
  */
-function rivetSetupKeyfileGuard(string $database, ?string $explicit, string $livePath = '/etc/rivetit/keys.json'): ?string
+function rivetSetupKeyfileGuard(string $database, ?string $explicit, bool $allowExisting = false, string $livePath = '/etc/rivetit/keys.json'): ?string
 {
-    if (preg_match('/scratch|test|tmp|demo|sandbox/i', $database) !== 1) {
+    if ($allowExisting) {
         return null;
     }
     $explicit = trim((string) $explicit);
-    if ($explicit === '') {
-        return "Refusing to install into '$database': it looks like a scratch/test database, and no key file was chosen, so the install would adopt (or create) the live key ring at $livePath.\n"
-            . "Give it its own: --keyfile=/path/to/scratch-keys.json (or export RIVETIT_KEYFILE=...). The file is created there when it does not exist.\n";
-    }
-    $norm = static function (string $p): string {
-        $real = @realpath($p);
-        if ($real !== false) {
-            return $real;
-        }
-        $dir = @realpath(dirname($p));
-
-        return ($dir !== false ? $dir : dirname($p)) . '/' . basename($p);
-    };
-    if ($norm($explicit) === $norm($livePath) || str_starts_with($norm($explicit), rtrim(dirname($norm($livePath)), '/') . '/')) {
-        return "Refusing to install into '$database': the key file '$explicit' is the live key location ($livePath or its folder). A scratch/test install must use its own key file.\n";
+    $path = $explicit !== '' ? $explicit : $livePath;
+    if (!file_exists($path)) {
+        return null;
     }
 
-    return null;
+    return "Refusing to install '$database': a key file already exists at $path"
+        . ($explicit === '' ? ' (the host\'s live key ring)' : '') . ", so this install would encrypt its settings under that existing key ring.\n"
+        . "  - To give this install its own key file: --keyfile=/path/to/its-own-keys.json (or export RIVETIT_KEYFILE=...); the file is created there.\n"
+        . "  - To deliberately use the existing key ring (for example a second instance on a production box): add --use-existing-keyfile.\n";
 }

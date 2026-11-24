@@ -561,9 +561,66 @@ final class RestoreDrill
 
     // -- import / scratch --------------------------------------------------------------------------------------------------
 
+    /**
+     * IT-RT3 (#47): db.sql comes out of an archive; the drill is scoped to drill_%, but the file is still untrusted input to a SQL client. It goes
+     * through the same exact-allowlist checker the restore scripts use (deploy/lib/sql_dump_filter.php); a refusal fails the drill.
+     */
+    private function checkDump(string $sqlFile): void
+    {
+        $filter = $this->appRoot . '/deploy/lib/sql_dump_filter.php';
+        if (!is_file($filter)) {
+            throw new \RuntimeException('the dump checker (deploy/lib/sql_dump_filter.php) is missing, so db.sql is not imported');
+        }
+        require_once $filter;
+        $deny = [];
+        $res = $this->d ? $this->d->query('SHOW DATABASES') : false;
+        while ($res && ($row = $res->fetch_row())) {
+            $deny[] = (string) $row[0];
+        }
+        $fh = @fopen($sqlFile, 'rb');
+        if (!$fh) {
+            throw new \RuntimeException('cannot read db.sql');
+        }
+        try {
+            (new \RivetSqlDumpFilter($deny))->run($fh);
+        } catch (\RuntimeException $e) {
+            throw new \RuntimeException('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300));
+        } finally {
+            fclose($fh);
+        }
+    }
+
+    /**
+     * The client flags that stop a dump from being a program for the client: no file-system commands (--sandbox, or --commands=OFF on MySQL), every
+     * other client command parsed as SQL (--binary-mode) and no LOAD DATA LOCAL (--local-infile=0). Same set as deploy/lib/common.sh. Fails closed.
+     *
+     * @return list<string>
+     */
+    private function clientFlags(string $bin): array
+    {
+        $help = (string) @shell_exec(escapeshellarg($bin) . ' --help 2>/dev/null');
+        if (str_contains($help, '--sandbox')) {
+            $flags = ['--sandbox'];
+        } elseif (str_contains($help, '--commands')) {
+            $flags = ['--commands=OFF'];
+        } else {
+            throw new \RuntimeException('this mysql client has neither --sandbox nor --commands=OFF, so it cannot import an untrusted dump safely');
+        }
+        if (!str_contains($help, '--binary-mode')) {
+            throw new \RuntimeException('this mysql client has no --binary-mode, so it cannot import an untrusted dump safely');
+        }
+
+        return array_merge($flags, ['--binary-mode', '--local-infile=0']);
+    }
+
     private function import(string $sqlFile): void
     {
         $bin = $this->mysqlBin();
+        if ($bin === null) {
+            throw new \RuntimeException('no mysql client found');
+        }
+        $this->checkDump($sqlFile);
+        $flags = $this->clientFlags($bin);
         $c = $this->credentials();
         $esc = fn (string $v) => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $v) . '"';
         $cnf = $this->work . '/client.cnf';
@@ -579,7 +636,7 @@ final class RestoreDrill
         file_put_contents($cnf, implode("\n", $lines) . "\n");
         @chmod($cnf, 0600);
         $errFile = $this->work . '/import.err';
-        $cmd = [$bin, '--defaults-extra-file=' . $cnf, '--default-character-set=utf8mb4', '--database=' . $this->scratch];
+        $cmd = array_merge([$bin, '--defaults-extra-file=' . $cnf], $flags, ['--default-character-set=utf8mb4', '--database=' . $this->scratch]);
         $proc = proc_open($cmd, [0 => ['file', $sqlFile, 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $errFile, 'w']], $pipes);
         if (!is_resource($proc)) {
             throw new \RuntimeException('cannot start the mysql client');
