@@ -202,4 +202,13 @@ itrtOk($events === 3, "E2: the audit event is still one per targeted account ($e
 $cleanE(); $wipeRl();
 mysqli_query($m, "DELETE FROM notifications WHERE notification_type = 'Security'");
 mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9e.test'"); mysqli_query($m, "DELETE FROM user_roles WHERE role_name LIKE 'R9 %'");
+
+// ---- F: public GETs and the Linux file download count per address bucket, locally when Redis is down
+$idx = (string) file_get_contents($root . '/api/v1/index.php');
+itrtOk(preg_match("/api_rate_limit\\('(branding_ip|docs_ip):' \\. rivetAddressBucket\\(\\(string\\) getIP\\(\\)\\), 60, 60, false, true\\)/", $idx) === 1 && str_contains($idx, "'csat_ip:' . rivetAddressBucket((string) getIP()), 60, 300, false, true)"), 'F1 (static): branding, docs and csat GETs use the local-counter fallback (they were unlimited with Redis down)');
+itrtOk(str_contains((string) file_get_contents($root . '/api/v1/agent_linux_file.php'), "'lx_ip:' . rivetAddressBucket((string) \$session_ip), 60, 60, false, true)"), 'F2 (static): the Linux file download counts per address bucket with a local fallback');
+$wipeRl();
+$n = 0; for ($i = 0; $i < 100; $i++) { if (api_rate_limit('branding_ip:' . rivetAddressBucket('2001:db8:96:1::' . dechex($i)), 60, 60, false, true)) { $n++; } }
+itrtOk($n === 60, "F3: 100 requests from 100 addresses of one /64 with Redis unreachable: $n allowed (limit 60)");
+$wipeRl();
 itrtDone();

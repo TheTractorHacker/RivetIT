@@ -85,7 +85,7 @@ if (in_array($resource, ['quotes', 'invoices', 'invoice_items', 'expenses', 'pro
 // contract as the RivetMSP edition so one mobile app can brand itself from either server.
 if ($resource === 'branding') {
     if ($method !== 'GET') api_error(405, 'Method not allowed');
-    if (!api_rate_limit('branding_ip:' . rivetAddressBucket((string) getIP()), 60, 60)) {
+    if (!api_rate_limit('branding_ip:' . rivetAddressBucket((string) getIP()), 60, 60, false, true)) {
         header('Retry-After: 60');
         api_error(429, 'Rate limit exceeded');
     }
@@ -127,7 +127,7 @@ if ($resource === 'auth') {
 // fails open when Redis is down. The docs page loads only local assets and
 // fetches the same public OpenAPI spec used by integrations.
 if ($resource === 'openapi' || $resource === 'docs') {
-    if (!api_rate_limit('docs_ip:' . rivetAddressBucket((string) getIP()), 60, 60)) {
+    if (!api_rate_limit('docs_ip:' . rivetAddressBucket((string) getIP()), 60, 60, false, true)) {
         header('Retry-After: ' . api_rate_limit_retry_after());
         api_error(429, 'Rate limit exceeded');
     }
@@ -364,7 +364,7 @@ if ($resource === 'csat') {
     if ($method !== 'GET') {
         api_error(405, 'Method not allowed');
     }
-    if (!api_rate_limit('csat_ip:' . rivetAddressBucket((string) getIP()), 60, 300)) {
+    if (!api_rate_limit('csat_ip:' . rivetAddressBucket((string) getIP()), 60, 300, false, true)) {
         header('Retry-After: 300');
         api_error(429, 'Rate limit exceeded');
     }

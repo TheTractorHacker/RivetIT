@@ -34,7 +34,7 @@ if ($method !== 'GET' && $method !== 'HEAD') {
     lx_reply(405, ['error' => 'GET only.', 'code' => 'method'], ['Allow: GET, HEAD']);
 }
 // per address first, before any database work
-if (!api_rate_limit('lx_ip:' . $session_ip, 60, 60)) {
+if (!api_rate_limit('lx_ip:' . rivetAddressBucket((string) $session_ip), 60, 60, false, true)) {   // IT-RT9: per address BUCKET (an IPv6 client owns its /64) and counted locally when Redis is down
     lx_reply(429, ['error' => 'Rate limit exceeded.', 'code' => 'rate_limited'], ['Retry-After: ' . api_rate_limit_retry_after()]);
 }
 try {
