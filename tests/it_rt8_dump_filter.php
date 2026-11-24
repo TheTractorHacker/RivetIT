@@ -101,5 +101,19 @@ rt8_refuse('DELIMITER ;;<CR><CR>', "DELIMITER ;;\r\r\nSET @a=1;;\nDELIMITER ;\n"
 rt8_accept('DELIMITER $$<CR>', "DELIMITER \$\$\r\nSET @a=1\$\$\r\nDELIMITER ;\r\n");
 rt8_accept('DELIMITER ;;<spaces><CR>', "DELIMITER ;;  \r\nSET @a=1;;\r\nDELIMITER ;\r\n");
 
+// --- IT-RT8-view-order: a column alias that equals another view's name is not a dependency -----------------------------------------------------------------
+$src = (string) file_get_contents(__DIR__ . '/../admin/post/backup.php');
+if (preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm)) {
+    eval($mm[0]);
+    $o = backup_order_views(['v1' => 'CREATE VIEW `v1` AS select `t`.`id` AS `v2` from `t`', 'v2' => 'CREATE VIEW `v2` AS select `v1`.`v2` AS `x` from `v1`']);
+    if ($o === ['v1', 'v2']) { echo "ok    alias `v2` in v1 does not reverse v2's dependency on v1\n"; } else { echo 'FAIL  alias order: ' . implode(',', $o) . "\n"; $fail++; }
+    $o = backup_order_views(['v_alpha' => 'CREATE VIEW `v_alpha` AS select `zz_t`.`id` AS `v_beta` from `zz_t`', 'v_beta' => 'CREATE VIEW `v_beta` AS select `v_alpha`.`v_beta` AS `x` from `v_alpha`']);
+    if ($o === ['v_alpha', 'v_beta']) { echo "ok    v_alpha / v_beta (the R7 reviewer's pair)\n"; } else { echo 'FAIL  alpha/beta: ' . implode(',', $o) . "\n"; $fail++; }
+    $o = backup_order_views(['z' => 'CREATE VIEW `z` AS select `a`.`id` AS `id` from (`db`.`a` join `b` on(`a`.`id` = `b`.`id`))', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'b' => 'CREATE VIEW `b` AS select 1 AS `id`']);
+    if ($o === ['a', 'b', 'z'] || $o === ['b', 'a', 'z']) { echo "ok    FROM ( `db`.`a` JOIN `b` ) names are dependencies\n"; } else { echo 'FAIL  join order: ' . implode(',', $o) . "\n"; $fail++; }
+    $o = backup_order_views(['z' => 'CREATE VIEW `z` AS select 1 AS `id` from `q`, `a`', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'q' => 'CREATE VIEW `q` AS select 1 AS `id`']);
+    if (array_search('a', $o) < array_search('z', $o) && array_search('q', $o) < array_search('z', $o)) { echo "ok    a comma FROM list too\n"; } else { echo 'FAIL  comma order: ' . implode(',', $o) . "\n"; $fail++; }
+} else { echo "FAIL  backup_order_views not found\n"; $fail++; }
+
 echo $fail === 0 ? "\nALL OK\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

@@ -61,7 +61,7 @@ function backup_bit_literal(string $dec): string {
 }
 
 /**
- * IT-RT7: view names in the order they can be created: a view comes after every other view whose backtick-quoted name appears in its definition.
+ * IT-RT7: view names in the order they can be created: a view comes after every other view that its definition reads FROM / JOINs.
  * Depth-first; a cycle (only possible through a false text match) is cut at the point it closes. Stable for views that do not depend on each other.
  *
  * @param array<string,string> $viewSql view name => its SHOW CREATE VIEW text
@@ -74,7 +74,12 @@ function backup_order_views(array $viewSql): array {
         if (isset($state[$v])) { return; }
         $state[$v] = 1;
         foreach ($viewSql as $other => $_) {
-            if ((string) $other !== $v && !isset($state[$other]) && str_contains($viewSql[$v], '`' . str_replace('`', '``', (string) $other) . '`')) {
+            // IT-RT8: a view is a dependency only where its name is a TABLE reference: after FROM, JOIN or a comma of the FROM list (optionally
+            // `db`.-qualified, inside parentheses), never as a column alias (AS `x`) or a qualifier (`x`.`col`); a plain text match let a column
+            // alias equal to another view's name reverse a real dependency
+            $nm = preg_quote('`' . str_replace('`', '``', (string) $other) . '`', '/');
+            if ((string) $other !== $v && !isset($state[$other])
+                && preg_match('/(?:\bfrom|\bjoin|,)[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?!\.)/i', $viewSql[$v]) === 1) {
                 $visit((string) $other);
             }
         }
