@@ -15,7 +15,8 @@ if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
 // IT-RT2: these tests drive the REAL mobile / employee sign-in over HTTP, which FAILS CLOSED when Redis is unreachable (IT-RT-IT-AUTH-5), so they need a
 // Redis of their own: a throwaway redis-server on a free port (never the live one). Without redis-server on PATH they skip, loudly, instead of failing.
 if (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1') {
-    if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
+    $dsbRedis = rivetitTestStartRedis();
+    if ($dsbRedis === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 }
 if (!preg_match('/scratch/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain 'scratch'\n"); exit(2); }
 $root = dirname(__DIR__);
@@ -121,6 +122,14 @@ $utc = $start('UTC'); $tokyo = $start('Asia/Tokyo'); $chicago = $start('America/
 $seed = function (int $uid, string $age) use ($q) { for ($i = 1; $i <= 25; $i++) { $q("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='seed', log_ip='198.51.100.$i', log_user_id=$uid, log_created_at = UTC_TIMESTAMP() - INTERVAL $age"); } };
 $seed(20, '1 MINUTE'); $seed(21, '10 MINUTE');
 // IT-RT5: the uid-keyed account-wide API ceiling was removed (it was an account-existence oracle); the identifier-keyed ceiling and the time-zone window are covered by it_rt4_api_ident / it_rt5_guards.
+// IT-RT9: the old assertion here no longer tested anything (no ceiling was left to seed). Now real failures are made over HTTP: the identifier ceiling must bite while they are
+// fresh, and must let go once they are 10 minutes old, on a server whose PHP zone is west of UTC (a PHP-clock window would still count them for hours).
+$bad = 0;
+for ($i = 0; $i < 40; $i++) { [$cb] = $login($chicago, 'west@example.test', 'wrong-' . $i); if ($cb === 429) { $bad++; } }
+[$c, $j] = $login($chicago, 'west@example.test');
+$ok($c !== 200 && empty($j['token']) && $bad > 0, "IT-DS-5 (control): 40 fresh failures lock the identifier even for the right password ($bad of 40 answered 429; then got $c)");
+if (isset($dsbRedis['port']) && ($rs = @fsockopen('127.0.0.1', (int) $dsbRedis['port'], $en, $es, 2))) { fwrite($rs, "FLUSHALL\r\n"); fgets($rs); fclose($rs); }   // the throwaway Redis only: the address counters are not what this assertion is about
+$q("UPDATE logs SET log_created_at = UTC_TIMESTAMP() - INTERVAL 10 MINUTE WHERE log_type IN ('API Login', 'Throttled') AND log_created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR");
 [$c, $j] = $login($chicago, 'west@example.test');
 $ok($c === 200 && !empty($j['token']), "IT-DS-5: 10-minute-old failures no longer count on a server west of UTC (got $c; was: locked for ~6 hours)");
 
