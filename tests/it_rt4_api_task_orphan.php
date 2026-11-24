@@ -21,8 +21,12 @@ $fnSrc = preg_replace('~^\s*//.*$~m', '', dsF_function_source($root . '/api/v1/t
 $fnSrc = preg_replace('~require_once __DIR__ \. \'/includes/api_mobile\.php\';~', '', (string) $fnSrc);
 eval($fnSrc);
 foreach (['tasks', 'tickets', 'users'] as $t) { $db->query("DELETE FROM $t WHERE " . ['tasks' => 'task_id', 'tickets' => 'ticket_id', 'users' => 'user_id'][$t] . ' >= 880000'); }
-$db->query("INSERT INTO users SET user_id = 880001, user_name = 'rt4 admin', user_email = 'rt4a@example.test', user_password = 'x', user_role_id = 3");
-$db->query("INSERT INTO users SET user_id = 880002, user_name = 'rt4 tech', user_email = 'rt4t@example.test', user_password = 'x', user_role_id = 40");
+// IT-RT5: own role rows (a fresh scratch schema has none), so the admin/non-admin split does not depend on seeded data
+$db->query("DELETE FROM user_roles WHERE role_id >= 880000");
+$db->query("INSERT INTO user_roles SET role_id = 880003, role_name = 'rt5 admin', role_is_admin = 1");
+$db->query("INSERT INTO user_roles SET role_id = 880040, role_name = 'rt5 tech', role_is_admin = 0");
+$db->query("INSERT INTO users SET user_id = 880001, user_name = 'rt4 admin', user_email = 'rt4a@example.test', user_password = 'x', user_role_id = 880003");
+$db->query("INSERT INTO users SET user_id = 880002, user_name = 'rt4 tech', user_email = 'rt4t@example.test', user_password = 'x', user_role_id = 880040");
 $db->query("INSERT INTO tasks SET task_id = 880010, task_name = 'orphan', task_ticket_id = 889999, task_project_id = 0");
 $db->query("INSERT INTO tickets SET ticket_id = 880020, ticket_subject = 'real', ticket_client_id = 0");
 $db->query("INSERT INTO tasks SET task_id = 880011, task_name = 'real', task_ticket_id = 880020, task_project_id = 0");
@@ -40,5 +44,5 @@ dsF_ok($st === 200, 'a task with a real ticket is reachable by the non-administr
 dsF_ok($st === 404, 'a task that does not exist is 404 for everyone');
 $src = (string) file_get_contents($root . '/api/v1/tasks.php');
 dsF_ok(substr_count($src, 'api_task_context($mysqli') >= 3, 'the orphan rule is in the one shared function every task route calls');
-$db->query("DELETE FROM tasks WHERE task_id >= 880000"); $db->query("DELETE FROM tickets WHERE ticket_id >= 880000"); $db->query("DELETE FROM users WHERE user_id >= 880000");
+$db->query("DELETE FROM tasks WHERE task_id >= 880000"); $db->query("DELETE FROM tickets WHERE ticket_id >= 880000"); $db->query("DELETE FROM users WHERE user_id >= 880000"); $db->query("DELETE FROM user_roles WHERE role_id >= 880000");
 dsF_done();

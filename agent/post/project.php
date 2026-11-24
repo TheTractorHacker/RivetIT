@@ -493,12 +493,17 @@ if (isset($_POST['link_closed_ticket_to_project'])) {
     // Get Project Name and Client ID for logging
     $sql = mysqli_query($mysqli, "SELECT project_client_id, project_name FROM projects WHERE project_id = $project_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        // IT-RT5: an unknown project is an error, not a global one (a ticket planted in a project id another department creates later)
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval($row['project_client_id']);
     $project_name = sanitizeInput($row['project_name']);
 
     // Don't Enforce Client Access if Project doesn't have an assigned client
     if ($client_id) {
-        enforceClientAccess();
+        enforceClientAccess($client_id);
     }
 
     // Get ticket details

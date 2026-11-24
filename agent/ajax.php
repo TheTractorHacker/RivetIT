@@ -2104,7 +2104,12 @@ if (isset($_GET['get_internal_users'])) {
         }
     }
     $response['users'] = [];
+    require_once __DIR__ . '/../includes/security_policy.php';
     while ($row = mysqli_fetch_assoc($sql)) {
+        // IT-RT5: an MFA-blocked agent cannot open the ticket to approve (also without a task id)
+        if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
+            continue;
+        }
         if ($picker_task) {
             if (intval($row['user_id']) === intval($session_user_id)) {
                 continue;

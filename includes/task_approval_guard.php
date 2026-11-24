@@ -46,6 +46,11 @@ if (!function_exists('taskApproverEligible')) {
         if (!$row) {
             return false;
         }
+        // IT-RT5: an agent blocked by MFA enforcement is confined to /agent/user/* and can never open the ticket to approve: do not offer or accept them
+        require_once __DIR__ . '/security_policy.php';
+        if (secMfaEnforcementState($mysqli, $approverId)['blocked']) {
+            return false;
+        }
 
         return userMayAccessClient($mysqli, $approverId, (bool) $row['is_admin'], $clientId);
     }

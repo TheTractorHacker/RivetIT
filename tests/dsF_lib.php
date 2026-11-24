@@ -6,20 +6,27 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $GLOBALS['dsF_fails'] = 0;
 function dsF_ok(bool $c, string $label): void { echo ($c ? 'PASS' : 'FAIL') . "  $label\n"; if (!$c) { $GLOBALS['dsF_fails']++; } }
 function dsF_done(): never { echo $GLOBALS['dsF_fails'] === 0 ? "ALL PASS\n" : "FAILURES: {$GLOBALS['dsF_fails']}\n"; exit($GLOBALS['dsF_fails'] === 0 ? 0 : 1); }
-/** Source text of one top-level function in a file (so a test can run it without loading the whole app). */
+/** Source text of one function in a file (so a test can run it without loading the whole app). */
 function dsF_function_source(string $file, string $name): string
 {
-    $src = (string) file_get_contents($file);
-    if (!preg_match('/^function\s+' . preg_quote($name, '/') . '\s*\(/m', $src, $m, PREG_OFFSET_CAPTURE)) { throw new RuntimeException("function $name not found in $file"); }
-    $start = $m[0][1];
-    $open = strpos($src, '{', $start);
-    $depth = 0; $len = strlen($src);
-    for ($i = $open; $i < $len; $i++) {
-        $c = $src[$i];
-        if ($c === '{') { $depth++; } elseif ($c === '}') { $depth--; if ($depth === 0) { return substr($src, $start, $i - $start + 1); } }
-        elseif ($c === '"' || $c === "'") { $q = $c; for ($i++; $i < $len && $src[$i] !== $q; $i++) { if ($src[$i] === '\\') { $i++; } } }
+    // IT-RT5: token-based, so an apostrophe or brace inside a comment, string or heredoc cannot unbalance the extract
+    $tokens = token_get_all((string) file_get_contents($file));
+    $n = count($tokens);
+    for ($i = 0; $i < $n; $i++) {
+        if (!is_array($tokens[$i]) || $tokens[$i][0] !== T_FUNCTION) { continue; }
+        $j = $i + 1;
+        while ($j < $n && is_array($tokens[$j]) && $tokens[$j][0] === T_WHITESPACE) { $j++; }
+        if (!isset($tokens[$j]) || !is_array($tokens[$j]) || $tokens[$j][0] !== T_STRING || strcasecmp($tokens[$j][1], $name) !== 0) { continue; }
+        $out = ''; $depth = 0; $seen = false;
+        for ($k = $i; $k < $n; $k++) {
+            $t = $tokens[$k];
+            $out .= is_array($t) ? $t[1] : $t;
+            if ($t === '{' || (is_array($t) && ($t[0] === T_CURLY_OPEN || $t[0] === T_DOLLAR_OPEN_CURLY_BRACES))) { $depth++; $seen = true; }
+            elseif ($t === '}') { $depth--; if ($seen && $depth === 0) { return $out; } }
+        }
+        break;
     }
-    throw new RuntimeException("unterminated function $name");
+    throw new RuntimeException("function $name not found (or unterminated) in $file");
 }
 function dsF_load_function(string $file, string $name): void { if (!function_exists($name)) { eval(dsF_function_source($file, $name)); } }
 /** Scratch DB connection from RIVETIT_TEST_DB_* env; refuses anything not named *scratch*. */

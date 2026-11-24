@@ -85,6 +85,14 @@ dsF_ok(($r['flashes'][0][1] ?? '') === 'Cannot find that project', 'link_ticket_
 $r = $prj(['link_ticket_to_project' => 1, 'project_id' => 2, 'tickets' => [3]]);
 dsF_ok($r['outcome'] === 'denied', 'link_ticket_to_project: another department\'s project is denied (client id passed explicitly)');
 
+// IT-RT5: link_closed_ticket_to_project with an unknown project id (a project another department creates later) plants nothing
+$db->query("INSERT INTO tickets SET ticket_id = 70, ticket_client_id = 1, ticket_number = 700070, ticket_subject = 'closed A'");
+$r = $prj(['link_closed_ticket_to_project' => 1, 'project_id' => 777, 'ticket_number' => 700070]);
+dsF_ok((int) $db->query("SELECT ticket_project_id FROM tickets WHERE ticket_id = 70")->fetch_row()[0] === 0 && ($r['flashes'][0][1] ?? '') === 'Cannot find that project', 'link_closed_ticket_to_project: an unknown project plants nothing');
+$r = $prj(['link_closed_ticket_to_project' => 1, 'project_id' => 3, 'ticket_number' => 700070]);
+dsF_ok((int) $db->query("SELECT ticket_project_id FROM tickets WHERE ticket_id = 70")->fetch_row()[0] === 3, 'link_closed_ticket_to_project: an own-department project still works');
+$db->query("UPDATE tickets SET ticket_project_id = 0 WHERE ticket_id = 70");
+
 // ---- ticket order is kept when the pop-up sends no order
 $run([], $edit(6));
 dsF_ok((int) $db->query("SELECT task_order FROM tasks WHERE task_id = 6")->fetch_row()[0] === 5, 'edit_ticket_task without an order field keeps the task position');

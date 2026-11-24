@@ -17,6 +17,7 @@ $db->query("INSERT INTO task_labels SET label_id = 50, label_name = 'ZQB_label_s
 $db->query("INSERT INTO contacts SET contact_name = 'zqb tech', contact_email = 'zqb_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 2");
 $db->query("INSERT INTO contacts SET contact_name = 'a tech', contact_email = 'a_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 1");
 // global ticket (client 0) in Dept B project 2, its checklist task 6; a Dept A ticket 8 (task 9) as the control
+$db->query("INSERT INTO contacts SET contact_name = 'nodept tech', contact_email = 'nodept_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 0"); // IT-RT5: a department-less contact must never be mailed for a global ticket
 $db->query("INSERT INTO tickets SET ticket_id = 3, ticket_client_id = 0, ticket_project_id = 2, ticket_subject = 'global'");
 $db->query("INSERT INTO tasks SET task_id = 6, task_name = 'on-global', task_ticket_id = 3, task_milestone_id = 20");
 $db->query("INSERT INTO tickets SET ticket_id = 8, ticket_client_id = 1, ticket_subject = 'deptA ticket'");
