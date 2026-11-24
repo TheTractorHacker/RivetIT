@@ -30,6 +30,18 @@ dsF_ok(is_file("$up/tickets/7/$inl") && $ref("SELECT ticket_attachment_reference
 dsF_ok($ref("SELECT ticket_attachment_reference_name FROM ticket_attachments WHERE ticket_attachment_id = 3") === $newer && is_file("$up/tickets/7/$newer"), 'an already-random name is untouched');
 $r = rivetRenameLegacyUploads($db, $up, true);
 dsF_ok($r['renamed'] === 0, 'second run: nothing left to rename (idempotent)');
+// IT-RT3 (#81): three rows share one legacy file (a copied attachment): ONE rename, every row follows, nothing is left pointing at a missing name
+$sh = md5('shared') . 'Ab.pdf';
+file_put_contents("$up/tickets/7/$sh", 'shared-bytes');
+foreach ([11, 12, 13] as $i) { $db->query("INSERT INTO ticket_attachments SET ticket_attachment_id = $i, ticket_attachment_name = 's$i.pdf', ticket_attachment_reference_name = '$sh', ticket_attachment_ticket_id = 7"); }
+$r = rivetRenameLegacyUploads($db, $up, false);
+dsF_ok(count($r['planned']) === 1 && str_contains($r['planned'][0], 'shared by 3 rows'), 'dry run: the shared file is one planned rename and says it is shared by 3 rows');
+$r = rivetRenameLegacyUploads($db, $up, true);
+$names = [];
+$q = $db->query("SELECT DISTINCT ticket_attachment_reference_name FROM ticket_attachments WHERE ticket_attachment_id IN (11,12,13)");
+while ($row = $q->fetch_row()) { $names[] = $row[0]; }
+dsF_ok($r['renamed'] === 1 && count($names) === 1 && $names[0] !== $sh && is_file("$up/tickets/7/{$names[0]}") && !is_file("$up/tickets/7/$sh"), 'apply: all 3 rows carry the same new name and the file is there under it (no row left on the old name)');
+dsF_ok(count($r['mapping']) === 1 && str_contains($r['mapping'][0], $sh) && str_contains($r['mapping'][0], $names[0]), 'the old -> new mapping is reported');
 exec('rm -rf ' . escapeshellarg($up));
 foreach (['ticket_attachments', 'files', 'ticket_replies', 'tickets'] as $t) { $db->query("DELETE FROM $t"); }
 dsF_done();
