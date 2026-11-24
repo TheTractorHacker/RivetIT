@@ -280,7 +280,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
         if ($pm_wait > 0) {
             header("HTTP/1.1 429 Too Many Requests");
             header("Retry-After: $pm_wait");
-            logAction("Login", "Throttled", "Too many department MFA attempts for " . sanitizeInput($pm_row['user_email']));
+            $pm_thr_desc = "Too many department MFA attempts for " . sanitizeInput($pm_row['user_email']);
+            if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, $pm_thr_desc)) {   // IT-RT4: deduped like the password step
+                logAction("Login", "Throttled", $pm_thr_desc);
+            }
             $response = "
               <div class='alert alert-danger'>
                 Too many attempts. Please wait a few minutes and try again.
@@ -399,7 +402,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             if ($login_wait > 0) {
                 header("HTTP/1.1 429 Too Many Requests");
                 header("Retry-After: $login_wait");
-                logAction("Login", "Throttled", "Too many sign-in attempts for $email");
+                // IT-RT4: one row per (address, account) per window, at most 10 per address (a refused POST used to write a row every time)
+                if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many sign-in attempts for $email")) {
+                    logAction("Login", "Throttled", "Too many sign-in attempts for $email");
+                }
                 $response = "
                   <div class='alert alert-danger'>
                     Too many sign-in attempts. Please wait a few minutes and try again.
@@ -646,7 +652,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             $mfa_throttled = true;
                             header("HTTP/1.1 429 Too Many Requests");
                             header("Retry-After: $mfa_wait");
-                            logAction("Login", "Throttled", "Too many MFA attempts for $user_email");
+                            if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many MFA attempts for $user_email")) {   // IT-RT4: deduped like the password step
+                                logAction("Login", "Throttled", "Too many MFA attempts for $user_email");
+                            }
                             $response = "
                               <div class='alert alert-danger'>
                                 Too many attempts. Please wait a few minutes and try again.

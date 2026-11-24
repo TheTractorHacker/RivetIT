@@ -130,8 +130,12 @@ try {
     $safeReasons = ['disabled', 'invalid_request', 'browser_binding', 'provider_denied',
         'invalid_config', 'provider_unavailable', 'provider_rejected', 'invalid_provider_response',
         'identity_mismatch', 'account_ineligible'];
-    logAction('Client Login', 'Failed', 'Odoo sign-in failed (' . $correlationId . '): '
-        . (in_array($reason, $safeReasons, true) ? $reason : 'provider_or_validation_error'));
+    // IT-RT4: at most 10 failure rows per address per five minutes (every anonymous GET used to write one, ~367 rows/s from one address)
+    require_once __DIR__ . '/../includes/redis_guards.php';
+    if (rivetLogRoom($mysqli, 'Client Login', 'Failed', (string) $session_ip, 10, 300)) {
+        logAction('Client Login', 'Failed', 'Odoo sign-in failed (' . $correlationId . '): '
+            . (in_array($reason, $safeReasons, true) ? $reason : 'provider_or_validation_error'));
+    }
     $_SESSION['odoo_login_error'] = match ($reason) {
         'browser_binding', 'provider_denied', 'provider_rejected' =>
             'Odoo sign-in expired or was interrupted. Start again from Odoo in this browser.',

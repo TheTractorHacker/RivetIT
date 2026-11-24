@@ -198,9 +198,13 @@ try {
     $detail = ($error instanceof RuntimeException || strpos(get_class($error), 'Firebase\\JWT\\') === 0
         || $error instanceof UnexpectedValueException || $error instanceof DomainException)
         ? substr(preg_replace('/[^A-Za-z0-9 .,:_()\/-]/', '', $error->getMessage()), 0, 200) : '';
-    logAction('Client Login', 'Failed', 'OpenID Connect sign-in failed: '
-        . (in_array($reason, $safeReasons, true) || strpos($reason, 'account_ineligible: ') === 0 ? $reason
-            : 'provider_or_validation_error' . ($detail !== '' ? " ($detail)" : '')));
+    // IT-RT4: at most 10 failure rows per address per five minutes (every anonymous GET used to write one, ~367 rows/s from one address)
+    require_once __DIR__ . '/../includes/redis_guards.php';
+    if (rivetLogRoom($mysqli, 'Client Login', 'Failed', (string) $session_ip, 10, 300)) {
+        logAction('Client Login', 'Failed', 'OpenID Connect sign-in failed: '
+            . (in_array($reason, $safeReasons, true) || strpos($reason, 'account_ineligible: ') === 0 ? $reason
+                : 'provider_or_validation_error' . ($detail !== '' ? " ($detail)" : '')));
+    }
     $_SESSION['oidc_login_error'] = 'Single sign-on could not complete. Please try again or contact your administrator.';
     header('Location: /login.php', true, 303);
     exit;

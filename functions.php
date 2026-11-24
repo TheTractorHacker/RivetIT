@@ -4355,6 +4355,14 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
 
     mysqli_query($mysqli, "INSERT INTO logs SET log_type = '$type', log_action = '$action', log_description = '$description', log_ip = '$session_ip_esc', log_user_agent = '$session_user_agent_esc', log_client_id = $client_id, log_user_id = $session_user_id, log_entity_id = $entity_id" . rivetLogClockSql($mysqli));
 
+    // IT-RT4: a successful sign-in is remembered per address in Redis for 30 days (the recognised-address exemption of the sign-in throttle).
+    if ($session_user_id > 0 && in_array($raw_log_action, ['Success', 'Success (API)'], true) && in_array($raw_log_type, ['Login', 'Department Login'], true)) {
+        try {
+            require_once __DIR__ . '/includes/redis_guards.php';
+            rivetRecognisedRemember($session_user_id, (string) $session_ip);
+        } catch (Throwable $e) { /* the database lookup still applies */ }
+    }
+
     // Administrative and security entries are mirrored into the structured audit trail (e.g. "settings.edit", "user.disable").
     // Credential reveals are already audited explicitly where they happen, so "Credential / View" is not repeated here.
     // Platform wave 2: also role changes ("User Role"), the integration pages' own settings types, the master key and backup downloads / saves /

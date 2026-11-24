@@ -330,6 +330,11 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     }
     // the 'mfa:' / 'pmfa:' key prefixes of rivetLoginThrottle() are not part of the address
     $email = (string) preg_replace('/^p?mfa:/', '', $email);
+    // IT-RT4: a sign-in remembers its address in Redis for 30 days (rivetRecognisedRemember), so the exemption no longer depends on the success
+    // row still being inside the newest-400000-rows window of the log. The database lookup below stays as the fallback (Redis down, older sign-ins).
+    if (rivetRecognisedCached($db, $email, $ip)) {
+        return true;
+    }
     // IT-RT3: $ip must be the RAW client address (rivetLoginThrottle() used to pass the '<hex>/64' bucket key here, which never matched a log_ip, so a
     // recognised IPv6 client was throttled). An IPv4 address is matched exactly; an IPv6 address is recognised when any address the account signed in
     // from in the last 30 days sits in the same /64 (a privacy-extension address rotates inside its /64 every day or so).
@@ -351,8 +356,10 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
 
             return $found && $found->num_rows > 0;
         }
-        $stmt = $db->prepare("SELECT DISTINCT log_ip FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip LIKE '%:%' AND log_created_at > (NOW() - INTERVAL 30 DAY)
-            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 200");
+        // IT-RT4: newest addresses first (it used to take the OLDEST 200 distinct ones), and a larger cap: a heavy IPv6 user lost the exemption on
+        // the network they used most recently.
+        $stmt = $db->prepare("SELECT log_ip FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip LIKE '%:%' AND log_created_at > (NOW() - INTERVAL 30 DAY)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) GROUP BY log_ip ORDER BY MAX(log_id) DESC LIMIT 1000");
         if (!$stmt) {
             return false;
         }
@@ -368,6 +375,91 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
         return false;
     } catch (\Throwable $e) {
         return false;
+    }
+}
+
+/** IT-RT4: the Redis key of "this account signed in from this address" ($bucket is the IPv4 address or the IPv6 /64). */
+function rivetRecognisedKey(int $userId, string $ip): string
+{
+    return rivetRedisKeyPrefix() . 'recog:' . $userId . ':' . hash('sha256', rivetAddressBucket($ip));
+}
+
+/** IT-RT4: remember for 30 days that user $userId signed in from $ip. Called from logAction() for every successful sign-in row. Fails quietly without Redis. */
+function rivetRecognisedRemember(int $userId, string $ip): void
+{
+    if ($userId < 1 || $ip === '' || !rivetRedisGuardsOn()) {
+        return;
+    }
+    try {
+        $client = rivetRedisProvider()->client();
+        if ($client) {
+            $client->setex(rivetRecognisedKey($userId, $ip), 30 * 86400, '1');
+        }
+    } catch (\Throwable $e) { /* the database lookup still applies */ }
+}
+
+/** IT-RT4: true when Redis remembers a sign-in to an account with this e-mail from this address. */
+function rivetRecognisedCached(\mysqli $db, string $email, string $ip): bool
+{
+    if ($email === '' || !rivetRedisGuardsOn()) {
+        return false;
+    }
+    try {
+        $client = rivetRedisProvider()->client();
+        if (!$client) {
+            return false;
+        }
+        $stmt = $db->prepare('SELECT user_id FROM users WHERE user_email = ? LIMIT 5');
+        if (!$stmt) {
+            return false;
+        }
+        $e = strtolower($email);
+        $stmt->bind_param('s', $e);
+        $stmt->execute();
+        $res = $stmt->get_result();
+        while ($res && ($r = $res->fetch_row())) {
+            if ($client->get(rivetRecognisedKey((int) $r[0], $ip)) !== null) {
+                return true;
+            }
+        }
+    } catch (\Throwable $e) { /* fall through to the database */ }
+
+    return false;
+}
+
+/**
+ * IT-RT4: room to write one more refusal / failure log row. A refused request used to write a row every time (373 rows/s from one address), which fills
+ * the disk and pushes real rows (a user's recognised sign-in) out of every row-bounded lookup. At most $max rows of this type+action per client address per
+ * $window seconds, and when $description is given an identical one is written once. A Redis counter filters the repeats cheaply; the database check
+ * decides when Redis is down. @return bool true when the caller may write the row
+ */
+function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int $max = 10, int $window = 300, ?string $description = null): bool
+{
+    $key = 'logroom:' . sha1($type . '|' . $action . '|' . $ip . '|' . ($description ?? ''));
+    if (!rivetRateLimit($key, $description !== null ? 1 : $max, $window)['allowed']) {
+        return false;
+    }
+    try {
+        $floor = rivetLogsFloorIdSince($db, $window);
+        $same = $description ?? '';
+        $stmt = $db->prepare("SELECT COUNT(*), COALESCE(SUM(log_description = ?), 0) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL " . max(1, $window) . " SECOND)");
+        if (!$stmt) {
+            return true;
+        }
+        $stmt->bind_param('sisss', $same, $floor, $type, $action, $ip);
+        $stmt->execute();
+        $n = 0;
+        $dup = 0;
+        $stmt->bind_result($n, $dup);
+        $stmt->fetch();
+        $stmt->close();
+        if ($description !== null && (int) $dup > 0) {
+            return false;
+        }
+
+        return (int) $n < $max;
+    } catch (\Throwable $e) {
+        return true;
     }
 }
 
