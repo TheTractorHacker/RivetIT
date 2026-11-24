@@ -49,11 +49,14 @@ $session_user_agent = sanitizeInput($_SERVER['HTTP_USER_AGENT'] ?? '');
 // IMPORTANT (Option B support): ensure this exists in this scope so logAction() can use it
 $session_user_id = intval($_SESSION['user_id'] ?? 0);
 
+require_once __DIR__ . '/includes/redis_guards.php';
+$login_log_floor = rivetLogsFloorIdSince($mysqli, 600);   // IT-RT3: the rows of the last ten minutes, found by time on the primary key (this count used to scan the whole table)
 $row = mysqli_fetch_assoc(mysqli_query(
     $mysqli,
     "SELECT COUNT(log_id) AS failed_login_count
      FROM logs
-     WHERE log_ip = '$session_ip'
+     WHERE log_id > $login_log_floor
+       AND log_ip = '$session_ip'
        AND log_type = 'Login'
        AND log_action IN ('Failed', 'MFA Failed')
        AND log_created_at > (NOW() - INTERVAL 10 MINUTE)"
@@ -62,8 +65,13 @@ $failed_login_count = intval($row['failed_login_count']);
 
 if ($failed_login_count >= 15) {
     // Make sure global session_user_id is not required here (will be 0 anyway)
-    logAction("Login", "Blocked", "$session_ip was blocked access to login due to IP lockout");
-    \ITFlow\Audit\AuditService::record('auth.login_blocked', null, 'user', null, 'blocked', "$session_ip blocked after repeated failed logins");
+    // IT-RT3: one 'Blocked' row per address per ten minutes. Every GET of this page from a blocked address used to write a log row and an audit event
+    // (1000 rows in 7 s), which let anyone fill the log table with noise and push real failures out of every row-bounded counter.
+    $blocked_seen = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM logs WHERE log_id > $login_log_floor AND log_type = 'Login' AND log_action = 'Blocked' AND log_ip = '$session_ip' LIMIT 1"));
+    if (!$blocked_seen) {
+        logAction("Login", "Blocked", "$session_ip was blocked access to login due to IP lockout");
+        \ITFlow\Audit\AuditService::record('auth.login_blocked', null, 'user', null, 'blocked', "$session_ip blocked after repeated failed logins");
+    }
     header("HTTP/1.1 429 Too Many Requests");
     exit("<h2>$config_app_name</h2>Your IP address has been blocked due to repeated failed login attempts. Please try again later. <br><br>This action has been logged.");
 }

@@ -106,7 +106,8 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
 /**
  * IT-RT2-AUTH-DB: the lowest `logs`.log_id worth looking at for a "recent failures" question. `logs` has no index on type, user or address (only
  * client + time), so every sign-in-path count used to scan the whole table. log_id is the primary key and grows with time, so a window of the
- * newest $rows rows is a bounded range scan. A flood that writes more than $rows log rows inside the window can push the oldest failures out
+ * newest $rows rows is a bounded range scan (IT-RT3: the sign-in failure counters now use rivetLogsFloorIdSince() instead; this one still bounds the
+ * 30-day recognised-address lookup). A flood that writes more than $rows log rows inside the window can push the oldest failures out
  * of it, which only ever makes the guards a little more lenient than their nominal numbers, never stricter.
  */
 function rivetLogsFloorId(\mysqli $db, int $rows = 50000): int
@@ -118,6 +119,50 @@ function rivetLogsFloorId(\mysqli $db, int $rows = 50000): int
         return max(0, (int) ($row['m'] ?? 0) - $rows);
     } catch (\Throwable $e) {
         return 0;
+    }
+}
+
+/**
+ * IT-RT3: a floor for "failures in the last $seconds seconds" that is bounded by TIME, not by a row count. rivetLogsFloorId() looks at the newest N
+ * rows, so N newer rows of any type (a flood of GETs to a blocked login page wrote one 'Blocked' row each) pushed every counted failure out of the
+ * window and the counters went quiet. log_id grows with time, so a binary search over the primary key finds the first row of the window in about 20
+ * point lookups, and the counting query then scans exactly the rows written inside it (plus a minute of slack for clocks that differ a little).
+ */
+function rivetLogsFloorIdSince(\mysqli $db, int $seconds): int
+{
+    try {
+        $res = $db->query('SELECT MAX(log_id) AS m FROM logs');
+        $row = $res ? $res->fetch_assoc() : null;
+        $hi = (int) ($row['m'] ?? 0);
+        if ($hi <= 0) {
+            return 0;
+        }
+        $slack = max(1, $seconds) + 60;
+        $stmt = $db->prepare("SELECT log_id, log_created_at >= (NOW() - INTERVAL $slack SECOND) FROM logs WHERE log_id >= ? ORDER BY log_id LIMIT 1");
+        if (!$stmt) {
+            return rivetLogsFloorId($db);
+        }
+        $lo = 0;
+        for ($i = 0; $i < 40 && $lo < $hi; $i++) {
+            $mid = ($lo + $hi) >> 1;
+            $stmt->bind_param('i', $mid);
+            $stmt->execute();
+            $id = 0;
+            $recent = 0;
+            $stmt->bind_result($id, $recent);
+            if (!$stmt->fetch()) {
+                $hi = $mid;   // nothing at or after mid
+            } elseif ((int) $recent === 1) {
+                $hi = $mid;
+            } else {
+                $lo = max($mid, (int) $id) + 1;
+            }
+        }
+        $stmt->close();
+
+        return max(0, $lo - 1);
+    } catch (\Throwable $e) {
+        return rivetLogsFloorId($db);
     }
 }
 
@@ -152,9 +197,9 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
         return 0;
     }
     $action = $kind === 'mfa' ? 'MFA Failed' : 'Failed';
-    $floor = rivetLogsFloorId($db);
-    $e = strtolower($email);
     $win = max(1, $windowSeconds);
+    $floor = rivetLogsFloorIdSince($db, $win);   // IT-RT3: by time, not the newest 50000 rows
+    $e = strtolower($email);
     try {
         // IT-RT3: $apiOnly counts the mobile / employee API's own rows ('API Login'); the web counts both
         $types = $apiOnly ? "log_type = 'API Login'" : "log_type IN ('Login','API Login')";
