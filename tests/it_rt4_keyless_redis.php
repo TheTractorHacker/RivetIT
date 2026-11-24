@@ -8,7 +8,7 @@ require_once __DIR__ . '/support/it_rt_d.php';
 $root = dirname(__DIR__);
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
 $redis = rivetitTestStartRedis();
-if ($redis === null) { echo "SKIP  redis-server is not available here; the keyless-vs-Redis-bucket test did not run\n"; exit(0); }
+if ($redis === null) { echo "SKIP  redis-server is not available here; the keyless-vs-Redis-bucket test did not run\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 $m = itrtDb();
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 mysqli_query($m, "UPDATE settings SET config_login_key_required = 1, config_login_key_secret = 'S3cretKey', config_timezone = 'UTC', config_proxy_hops = 1, config_smtp_host = NULL, config_smtp_provider = NULL WHERE company_id = 1");

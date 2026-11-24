@@ -31,7 +31,7 @@ $up = $mode === 'up';
 if (!$up) { putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1'; }   // IT-RT7: the 'down' sub-modes really have no Redis, whatever the environment offers
 if ($up) {
     $redis = rivetitTestStartRedis();
-    if ($redis === null) { echo "SKIP  redis-server is not available here; the Redis-up guard checks did not run\n"; exit(0); }
+    if ($redis === null) { echo "SKIP  redis-server is not available here; the Redis-up guard checks did not run\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 }
 $m = itrtDb();   // session zone +00:00 = the "database clock"
 $GLOBALS['mysqli'] = $m;

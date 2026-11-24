@@ -17,7 +17,7 @@ foreach (['RIVETIT_REDIS_HOST' => '127.0.0.1', 'RIVETIT_REDIS_PORT' => (string) 
 require_once $root . '/vendor/autoload.php'; require_once $root . '/functions.php';
 $GLOBALS['mysqli'] = itrtDb();
 require_once $root . '/includes/redis_guards.php';
-if (!rivetRedisGuardsOn()) { echo "SKIP: redis module off\n"; exit(0); }
+if (!rivetRedisGuardsOn()) { echo "SKIP: redis module off\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 $r = []; for ($i = 0; $i < 12; $i++) { $r[] = rivetLoginThrottle('pmfa:p@example.test', '203.0.113.9'); }
 itrtOk($r[9] === 0 && $r[10] > 0, 'the 11th portal MFA guess from one address is refused (about 10 per 5 minutes, not 50)');
 itrtOk(rivetLoginThrottle('mfa:p@example.test', '203.0.113.9') === 0, 'the agent MFA bucket for the same address is untouched (separate key)');

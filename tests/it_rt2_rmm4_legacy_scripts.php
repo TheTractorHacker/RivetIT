@@ -9,7 +9,7 @@ $mysqli = dsF_db();
 // The worktree has no vendor/: load RivetCore's own classes from the shared Core checkout (read only), or skip with a clear message.
 require_once __DIR__ . '/support/core_src.php';
 $coreSrc = rivetTestCoreSrc();   // IT-RT3: the vendored Core first, never a different dev checkout when vendor/ has one
-if ($coreSrc === null) { echo "SKIP  RivetCore sources not found (vendor/rivet/rivet-core, RIVET_CORE_SRC or the dev checkout) - NOT a pass\n"; exit(0); }
+if ($coreSrc === null) { echo "SKIP  RivetCore sources not found (vendor/rivet/rivet-core, RIVET_CORE_SRC or the dev checkout) - NOT a pass\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 spl_autoload_register(static function (string $c) use ($coreSrc): void { if (str_starts_with($c, 'RivetCore\\')) { $f = $coreSrc . '/' . str_replace('\\', '/', substr($c, 10)) . '.php'; if (is_file($f)) { require $f; } } });
 spl_autoload_register(static function (string $c) use ($root): void { if (str_starts_with($c, 'ITFlow\\')) { $f = $root . '/src/' . str_replace('\\', '/', substr($c, 7)) . '.php'; if (is_file($f)) { require $f; } } });
 require_once $root . '/includes/event_bus.php';

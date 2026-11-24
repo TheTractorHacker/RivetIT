@@ -16,7 +16,7 @@ $db->query("INSERT INTO asset_rmm_links SET id = 1, asset_id = 100, hostname = '
 $db->query("INSERT INTO asset_rmm_links SET id = 2, asset_id = 200, hostname = 'h-b', rmm_status = 'online', tactical_agent_id = 'x2'");
 // IT-RT4: rmm_bootstrap.php resolves classes from the Composer autoloader (EndpointTenancy); a worktree's own vendor/ can be incomplete
 $vendorDir = rivetitTestUsableVendor(dirname(__DIR__));
-if ($vendorDir === '') { echo "SKIP  no usable vendor/ (set RIVETIT_TEST_VENDOR)\n"; exit(0); }
+if ($vendorDir === '') { echo "SKIP  no usable vendor/ (set RIVETIT_TEST_VENDOR)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 require_once $vendorDir . '/autoload.php';
 // the shared vendor/ may map ITFlow\ to ANOTHER checkout's src/: this checkout's own classes go first
 spl_autoload_register(static function (string $c): void {

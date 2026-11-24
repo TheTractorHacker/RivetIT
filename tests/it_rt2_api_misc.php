@@ -7,7 +7,7 @@ require_once __DIR__ . '/support/it_rt_d.php';
  *  - a bearer token of an account that is now blocked by the MFA policy gets 403 mfa_required, an unaffected one still works;
  *  - sign-out (DELETE /auth) is not refused by a full sign-in bucket;
  *  - the IPv6 /64 and the per-address helper. */
-if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the sign-in limiter fails closed without Redis)\n"; exit(0); }
+if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the sign-in limiter fails closed without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
 $root = dirname(__DIR__);
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
 $m = itrtDb();
