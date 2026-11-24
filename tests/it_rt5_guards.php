@@ -101,7 +101,7 @@ if ($up) {
     if (rivetLogRoom($m, 'Login', 'Throttled', '198.18.5.5', 10, 300, $d)) { $setIp('198.18.5.5'); logAction('Login', 'Throttled', $d); }
     for ($i = 0; $i < 6; $i++) { rivetLogRoom($m, 'Login', 'Throttled', '198.18.5.5', 10, 300, $d); }
     $desc = (string) $val("SELECT log_description FROM logs WHERE log_type='Login' AND log_action='Throttled' AND log_ip='198.18.5.5' ORDER BY log_id DESC LIMIT 1");
-    itrtOk($logRows("log_type='Login' AND log_action='Throttled' AND log_ip='198.18.5.5'") === 1 && preg_match('/\(\d+ refused in this window\)$/', $desc) === 1, "A5: one row, carrying the size of the attack: '$desc'");
+    itrtOk($logRows("log_type='Login' AND log_action='Throttled' AND log_ip='198.18.5.5'") === 1 && preg_match('/\((?:at least )?\d+ refused in this window\)$/', $desc) === 1, "A5: one row, carrying the size of the attack: '$desc'");
     $clean();
 }
 

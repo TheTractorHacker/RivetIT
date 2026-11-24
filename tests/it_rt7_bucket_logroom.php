@@ -83,7 +83,7 @@ if ($redis !== null) {
     $w = 0;
     for ($i = 0; $i < 500; $i++) { if (rivetLogRoom($m, 'RT7 Room', 'Throttled', '198.18.90.5', 10, 300, 'Too many sign-in attempts for same@example.test', 400)) { $GLOBALS['session_ip'] = '198.18.90.5'; logAction('RT7 Room', 'Throttled', 'Too many sign-in attempts for same@example.test'); $w++; } }
     $d = (string) mysqli_fetch_row(mysqli_query($m, "SELECT log_description FROM logs WHERE log_type = 'RT7 Room' AND log_action = 'Throttled' ORDER BY log_id DESC LIMIT 1"))[0];
-    preg_match('/\((\d+) refused/', $d, $mm);
+    preg_match('/\((?:at least )?(\d+) refused/', $d, $mm);
     itrtOk($w === 1 && (int) ($mm[1] ?? 0) >= 250, "B5 [$mode]: 500 identical refusals wrote one row and it reads '$d' (was: stale, rewritten only every 30 s)");
     $clean();
 }
