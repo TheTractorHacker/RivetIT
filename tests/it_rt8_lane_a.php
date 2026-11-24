@@ -95,13 +95,13 @@ $wipeRl();
 $allowed = 0; for ($i = 0; $i < 30; $i++) { if (api_crash_report_allowed('2001:db8:1:2:' . dechex($i) . '::1')) { $allowed++; } }
 itrtOk($allowed === 20, "D2: crash reports from one /64 (30 addresses in it): $allowed accepted per 5 minutes (was unlimited with Redis down)");
 $wipeRl();
-$allowed = 0; for ($i = 0; $i < 300; $i++) { if (api_crash_report_allowed('203.0.113.' . ($i % 250 + 1) . '')) { $allowed++; } }
+$allowed = 0; for ($i = 0; $i < 300; $i++) { if (api_crash_report_allowed('203.0.113.' . ($i % 250 + 1) . '') && api_crash_report_global_ok(0)) { $allowed++; } }   // IT-RT9: the install-wide ceilings are api_crash_report_global_ok()
 itrtOk($allowed <= 200 + 5 && $allowed >= 150, "D3: crash reports from many addresses stop at the global ceiling ($allowed; limit 200 per 10 minutes)");
 $wipeRl();
 itrtOk(api_crash_report_allowed('203.0.113.9', 42) && api_crash_report_allowed('203.0.113.9', 42), 'D4: a signed-in caller has its own budget');
-$st = "java.lang.RuntimeException: boom at 0x7f3a2b1c line 42\n at Foo.bar(Foo.java:77)";
-$new = []; for ($i = 0; $i < 7; $i++) { $new[] = api_crash_report_is_new(str_replace('42', (string) (100 + $i), $st)); }
-itrtOk(array_slice($new, 0, 5) === [true, true, true, true, true] && $new[5] === false, 'D5: the same crash (line numbers and addresses aside) is stored 5 times an hour, then dropped');
+$st = "java.lang.RuntimeException: boom at 0x7f3a2b1c line 420000\n at Foo.bar(Foo.java:77)";   // IT-RT9: only addresses and numbers of 6+ digits are masked
+$new = []; for ($i = 0; $i < 7; $i++) { $new[] = api_crash_report_is_new(str_replace('420000', (string) (500000 + $i), $st), '203.0.113.9'); }
+itrtOk(array_slice($new, 0, 5) === [true, true, true, true, true] && $new[5] === false, 'D5: the same crash (addresses and long ids aside) is stored 5 times an hour, then dropped');
 $src = (string) file_get_contents($root . '/api/v1/crash_reports.php');
 itrtOk(str_contains($src, 'substr($stack_trace, 0, 4096)') && str_contains($src, '0, 65536'), 'D6: stack traces are cut at 4 KB and the body read at 64 KB');
 $wipeRl();

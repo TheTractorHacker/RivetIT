@@ -42,13 +42,16 @@ if (strlen($oauth_client) > 64 || strlen($oauth_secret) > 256) {
 }
 
 // Throttle first: a flood of bad guesses is refused before any password hashing.
+// IT-RT9: there is NO install-wide bucket in this chain. 'oauth_all' (600 per minute, spent by any form-encoded POST before grant_type or the client was looked at) let
+// 20 addresses, with no credentials at all, lock every integration client out of the token endpoint, with no log row. Anonymous traffic is bounded per address
+// bucket (30 per minute here, and the database-counted refusals below, which hold without Redis) and per client + address; a client that authenticates is
+// bounded by its own issuance budget further down, which nobody else can spend.
 $oauth_known = $oauth_client !== '' ? mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT client_id FROM integration_clients WHERE client_uid = '" . mysqli_real_escape_string($mysqli, $oauth_client) . "'")) : null;
 $oauth_cid = $oauth_known ? (int) $oauth_known['client_id'] : 0;
 if (IntegrationAuth::recentFailures($mysqli, $oauth_bucket, null) >= 20
     || ($oauth_cid > 0 && IntegrationAuth::recentFailures($mysqli, $oauth_bucket, $oauth_cid) >= 8)
     || !api_rate_limit('oauth_ip:' . $oauth_bucket, 30, 60, false, true)   // IT-RT8: a local counter takes over when Redis is down
-    || !api_rate_limit('oauth_all', 600, 60, false, true)
     || !api_rate_limit('oauth_client:' . substr(hash('sha256', $oauth_client . '|' . $oauth_bucket), 0, 32), 10, 60, false, true)) {
     ApiResponse::error(429, 'rate_limited', 'Too many token requests. Try again later.', ['Retry-After' => '60']);
 }
@@ -66,6 +69,10 @@ if ($oauth_auth === null) {
     ApiResponse::error(401, 'invalid_client', 'Client authentication failed.');
 }
 [$oauth_row, $oauth_secret_id] = $oauth_auth;
+// IT-RT9: the only shared budget is the client's OWN, spent after its secret verified (120 tokens a minute is far above the one-per-ten-minutes a client needs).
+if (!api_rate_limit('oauth_issue:' . (int) $oauth_row['client_id'], 120, 60, false, true)) {
+    ApiResponse::error(429, 'rate_limited', 'Too many token requests. Try again later.', ['Retry-After' => '60']);
+}
 
 // The 'sso' capability (OpenID Connect sign-in, #55) is not an API scope: it is never granted or accepted here, so a client that only signs people in cannot mint an API token.
 $oauth_granted = array_values(array_intersect(IntegrationAuth::parseScopes((string) $oauth_row['client_scopes']), IntegrationAuth::apiScopes()));

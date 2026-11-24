@@ -66,18 +66,39 @@ function api_crash_report_allowed(string $ip, int $userId = 0): bool {
         return api_rate_limit('crash_user:' . $userId, 30, 300, false, true);
     }
 
+    // IT-RT9: only the PER-ADDRESS budgets here; the install-wide ones are spent by api_crash_report_global_ok() once the report is known to be new and will be stored
+    // (duplicates used to spend the 2000-a-day budget while storing five rows)
     return api_rate_limit('crash_ip:' . rivetAddressBucket($ip), 20, 300, false, true)
-        && api_rate_limit('crash_ip_day:' . rivetAddressBucket($ip), 100, 86400, false, true)
-        && api_rate_limit('crash_all', 200, 600, false, true)
-        && api_rate_limit('crash_all_day', 2000, 86400, false, true);
+        && api_rate_limit('crash_ip_day:' . rivetAddressBucket($ip), 100, 86400, false, true);
 }
 
 /**
- * IT-RT8: the same crash (same stack) is stored at most 5 times an hour across all callers; the repeats are answered as accepted and dropped.
+ * IT-RT9: the install-wide anonymous ceilings (200 per 10 minutes, 2000 a day), charged only for a report that is stored. A signed-in caller is never refused by them.
+ * When they refuse, ONE warning row per 10 minutes in the application log says so (the refusals used to leave no trace).
+ */
+function api_crash_report_global_ok(int $userId = 0): bool {
+    if ($userId > 0) {
+        return true;
+    }
+    if (api_rate_limit('crash_all', 200, 600, false, true) && api_rate_limit('crash_all_day', 2000, 86400, false, true)) {
+        return true;
+    }
+    if (function_exists('logApp') && rivetRateLimit('crash-refused-note', 1, 600, false, true)['allowed']) {
+        logApp('mobile_crash', 'warning', 'Anonymous crash reports are being refused: the install-wide ceiling (200 per 10 minutes, 2000 a day) was reached');
+    }
+
+    return false;
+}
+
+/**
+ * IT-RT8: the same crash (same stack) is stored at most 5 times an hour; the repeats are answered as accepted and dropped.
+ * IT-RT9: per CALLER (the signed-in user, else the address bucket), so one anonymous caller cannot silence a crash signature for everybody; line numbers stay in the
+ * key (only addresses, hex ids and numbers of 6 or more digits are masked), so two bugs in the same frames are not merged.
  * @return bool true when this report should be stored
  */
-function api_crash_report_is_new(string $stackTrace): bool {
-    $norm = (string) preg_replace('/[0-9a-f]{8,}|\d+/i', '#', substr($stackTrace, 0, 2048));   // addresses, line numbers and ids do not make a new crash
+function api_crash_report_is_new(string $stackTrace, string $ip = '', int $userId = 0): bool {
+    $norm = (string) preg_replace('/[0-9a-f]{8,}|\d{6,}/i', '#', substr($stackTrace, 0, 2048));
+    $who = $userId > 0 ? 'u' . $userId : 'b' . rivetAddressBucket($ip);
 
-    return api_rate_limit('crash_dup:' . sha1($norm), 5, 3600, false, true);
+    return api_rate_limit('crash_dup:' . sha1($who . '|' . $norm), 5, 3600, false, true);
 }
