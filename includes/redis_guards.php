@@ -144,7 +144,7 @@ function rivetDbUseCompanyTimezone(\mysqli $db): void
  * employee API ('API Login'). $kind 'password' counts 'Failed' rows, 'mfa' counts 'MFA Failed' rows. This is the per-account counter that does
  * not depend on Redis. Bounded by rivetLogsFloorId().
  */
-function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 300): int
+function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 300, ?string $fromIp = null): int
 {
     $db = $GLOBALS['mysqli'] ?? null;
     if (!($db instanceof \mysqli)) {
@@ -155,13 +155,35 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
     $e = strtolower($email);
     $win = max(1, $windowSeconds);
     try {
-        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type IN ('Login','API Login') AND log_action = ? AND log_created_at > (NOW() - INTERVAL $win SECOND)
-            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?)");
+        // IT-RT3: $fromIp narrows the count to one client address (an IPv6 address counts as its whole /64)
+        $bucket = $fromIp === null ? null : rivetAddressBucket($fromIp);
+        $v6 = $bucket !== null && str_ends_with($bucket, '/64');
+        $ipSql = $bucket === null ? '' : ($v6 ? " AND log_ip LIKE '%:%'" : ' AND log_ip IN (?, ?)');
+        $sel = $v6 ? 'log_ip, COUNT(*)' : 'COUNT(*)';
+        $stmt = $db->prepare("SELECT $sel FROM logs WHERE log_id > ? AND log_type IN ('Login','API Login') AND log_action = ? AND log_created_at > (NOW() - INTERVAL $win SECOND)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?)$ipSql" . ($v6 ? ' GROUP BY log_ip' : ''));
         if (!$stmt) {
             return 0;
         }
-        $stmt->bind_param('iss', $floor, $action, $e);
+        if ($bucket !== null && !$v6) {
+            $mapped = '::ffff:' . $bucket;
+            $stmt->bind_param('issss', $floor, $action, $e, $bucket, $mapped);
+        } else {
+            $stmt->bind_param('iss', $floor, $action, $e);
+        }
         $stmt->execute();
+        if ($v6) {
+            $res = $stmt->get_result();
+            $n = 0;
+            while ($res && ($r = $res->fetch_row())) {
+                if (rivetAddressBucket((string) $r[0]) === $bucket) {
+                    $n += (int) $r[1];
+                }
+            }
+            $stmt->close();
+
+            return $n;
+        }
         $n = 0;
         $stmt->bind_result($n);
         $stmt->fetch();
@@ -205,19 +227,42 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     }
     // the 'mfa:' / 'pmfa:' key prefixes of rivetLoginThrottle() are not part of the address
     $email = (string) preg_replace('/^p?mfa:/', '', $email);
+    // IT-RT3: $ip must be the RAW client address (rivetLoginThrottle() used to pass the '<hex>/64' bucket key here, which never matched a log_ip, so a
+    // recognised IPv6 client was throttled). An IPv4 address is matched exactly; an IPv6 address is recognised when any address the account signed in
+    // from in the last 30 days sits in the same /64 (a privacy-extension address rotates inside its /64 every day or so).
+    $bucket = rivetAddressBucket($ip);
+    $isV6 = str_ends_with($bucket, '/64');
     try {
         $floor = rivetLogsFloorId($db, 400000);
-        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 30 DAY)
-            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
+        $e = strtolower($email);
+        if (!$isV6) {
+            $mapped = '::ffff:' . $bucket;
+            $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip IN (?, ?, ?) AND log_created_at > (NOW() - INTERVAL 30 DAY)
+                AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
+            if (!$stmt) {
+                return false;
+            }
+            $stmt->bind_param('issss', $floor, $ip, $bucket, $mapped, $e);
+            $stmt->execute();
+            $found = $stmt->get_result();
+
+            return $found && $found->num_rows > 0;
+        }
+        $stmt = $db->prepare("SELECT DISTINCT log_ip FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip LIKE '%:%' AND log_created_at > (NOW() - INTERVAL 30 DAY)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 200");
         if (!$stmt) {
             return false;
         }
-        $e = strtolower($email);
-        $stmt->bind_param('iss', $floor, $ip, $e);
+        $stmt->bind_param('is', $floor, $e);
         $stmt->execute();
-        $found = $stmt->get_result();
+        $res = $stmt->get_result();
+        while ($res && ($r = $res->fetch_row())) {
+            if (rivetAddressBucket((string) $r[0]) === $bucket) {
+                return true;
+            }
+        }
 
-        return $found && $found->num_rows > 0;
+        return false;
     } catch (\Throwable $e) {
         return false;
     }
@@ -238,6 +283,7 @@ function rivetLoginThrottle(string $email, string $ip): int
     $isMfa = (bool) preg_match('/^p?mfa:/', $email);
     $budget = $isMfa ? RIVET_LOGIN_ACCOUNT_BUDGET_MFA : RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD;
     // IT-RT2: an IPv6 client owns a whole /64, so the address buckets are keyed on the /64 (one address per guess would otherwise dodge them).
+    $rawIp = $ip;   // IT-RT3: the recognised-address check needs the real address; only the counting keys use the bucket
     $ip = rivetAddressBucket($ip);
     // The shared per-address bucket is spent by the password step only: a second-factor step of the same sign-in no longer counts twice against it
     // (it halved how many people behind one office address could sign in); the pair and account buckets below still cap code guessing.
@@ -254,8 +300,17 @@ function rivetLoginThrottle(string $email, string $ip): int
     }
     $byAccount = rivetRateLimit('login:acct:' . $acct, $budget, 300);
     $overDb = rivetAccountFailures($email === '' ? '' : (string) preg_replace('/^p?mfa:/', '', $email), $isMfa ? 'mfa' : 'password') >= $budget;
-    if ((!$byAccount['allowed'] || $overDb) && !rivetLoginRecognisedIp($email, $ip)) {
-        return max(1, (int) ($byAccount['retry_after'] ?: 300));
+    if (!$byAccount['allowed'] || $overDb) {
+        $recognised = rivetLoginRecognisedIp($email, $rawIp);
+        // IT-RT3: the exemption keeps the real user in while someone guesses from elsewhere, but it must not hand a free second-factor guessing
+        // budget to anyone who shares a recognised address (office NAT, CGNAT) and has the password, least of all with Redis down (the pair bucket
+        // is Redis-only). A recognised address gets its own database-counted ceiling for second-factor failures: the same 10 per 5 minutes.
+        if ($recognised && $isMfa && rivetAccountFailures((string) preg_replace('/^p?mfa:/', '', $email), 'mfa', 300, $rawIp) >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA) {
+            $recognised = false;
+        }
+        if (!$recognised) {
+            return max(1, (int) ($byAccount['retry_after'] ?: 300));
+        }
     }
 
     return 0;
