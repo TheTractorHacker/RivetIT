@@ -48,6 +48,8 @@ final class RivetSqlDumpFilter
     private const SAFE_CHARSETS = ['UTF8', 'UTF8MB3', 'UTF8MB4', 'LATIN1', 'BINARY', 'ASCII'];
     private const DENY_WORDS = ['LOAD_FILE', 'OUTFILE', 'DUMPFILE', 'INFILE', 'DIRECTORY', 'CONNECTION', 'DELIMITER', 'GRANT', 'REVOKE', 'PREPARE',
         'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY'];
+    /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
+    private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
     /** Version markers of the executable comments mysqldump / mariadb-dump write ("/*!NNNNN ... *" and "/*M!NNNNNN ... *"). Exact match, nothing else. */
     private const EXEC_VERSIONS = ['40000', '40014', '40101', '40103', '40111', '50001', '50003', '50013', '50017', '50106', '50112', '50117', '50503', '50606', '50717', '80000', '80016'];
@@ -489,13 +491,13 @@ final class RivetSqlDumpFilter
             return;
         }
         if ($type === 'W') {
-            if (!preg_match('/^(\d[0-9A-Z_]*|NULL|TRUE|FALSE|DEFAULT|X|B|N|_[A-Z0-9]+)$/', $text)) {
+            if (!preg_match('/^(\d[0-9A-Z_]*|NULL|TRUE|FALSE|DEFAULT|X|B|N|_[A-Z0-9]+|' . self::CLOCK_WORDS . ')$/', $text)) {
                 $this->fail('"' . substr($text, 0, 30) . '" after VALUES is not a literal (a backup dump only inserts literal rows)');
             }
             return;
         }
         if ($type === 'P' && in_array($text, ['(', ')', ',', '-', '+', '.'], true)) {
-            if ($text === '(' && $prev !== null && $prev[0] === 'W' && !in_array($prev[1], ['VALUES', 'VALUE'], true)) {
+            if ($text === '(' && $prev !== null && $prev[0] === 'W' && !in_array($prev[1], ['VALUES', 'VALUE'], true) && !preg_match('/^(' . self::CLOCK_WORDS . ')$/', $prev[1])) {
                 $this->fail('a function call after VALUES (a backup dump only inserts literal rows)');
             }
             return;

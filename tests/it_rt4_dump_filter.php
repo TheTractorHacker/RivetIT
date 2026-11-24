@@ -72,4 +72,6 @@ rt4_accept('single-statement trigger and function (no ";" inside)', $hdr . "CREA
 rt4_accept('mysqldump trigger form under ;;', "DELIMITER ;;\n/*!50003 CREATE*/ /*!50017 DEFINER=`root`@`localhost`*/ /*!50003 TRIGGER tr BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.v = UPPER(NEW.v); END */;;\nDELIMITER ;\n");
 // the in-app backup's trigger form (admin/post/backup.php wraps a trigger body in DELIMITER \$\$ since IT-RT4)
 rt4_accept('in-app backup trigger form', "DROP TRIGGER IF EXISTS `tg`;\nDELIMITER \$\$\nCREATE DEFINER=`u`@`localhost` TRIGGER `tg` BEFORE INSERT ON `a` FOR EACH ROW BEGIN SET NEW.v = 1; SET NEW.w = 2; END\$\$\nDELIMITER ;\n\n");
+rt4_accept('clock defaults as values', "INSERT INTO t VALUES (CURRENT_TIMESTAMP, NOW(), current_timestamp(6), CURDATE());\n");
+rt4_refuse('SLEEP is not a clock', "INSERT INTO t VALUES (NOW(SLEEP(2)));\n");
 exit($fail ? 1 : 0);

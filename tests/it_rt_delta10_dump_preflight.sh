@@ -9,12 +9,17 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${DSC_SOCK:?DSC_SOCK required}"; : "${DSC_USER:?}"; DB="itrt_scratch_d10"
 [[ "$DSC_SOCK" == /tmp/* ]] || { echo "Refusing: DSC_SOCK must be a private socket under /tmp"; exit 2; }
 T="$(mktemp -d)"; S2PID=""
-cleanup(){ [[ -n "$S2PID" ]] && kill "$S2PID" 2>/dev/null; rm -rf "$T"; mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$DB\`" 2>/dev/null; }
+cleanup(){
+  [[ -n "$S2PID" ]] && kill "$S2PID" 2>/dev/null && { for _ in $(seq 1 40); do kill -0 "$S2PID" 2>/dev/null || break; sleep 0.25; done; kill -9 "$S2PID" 2>/dev/null; }
+  [[ -f "$T/s2/p.pid" ]] && kill "$(cat "$T/s2/p.pid" 2>/dev/null)" 2>/dev/null   # by pid file, never pkill -f
+  sleep 1; rm -rf "$T"; mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$DB\`" 2>/dev/null
+}
 trap cleanup EXIT
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$DB\`; CREATE DATABASE \`$DB\`; USE \`$DB\`; CREATE TABLE keep (a int); INSERT INTO keep VALUES (1); GRANT ALL ON \`${DB}%\`.* TO '$DSC_USER'@'localhost';" || { echo "setup failed"; exit 2; }
 printf '[client]\nsocket=%s\nuser=%s\npassword=%s\n' "$DSC_SOCK" "$DSC_USER" "${DSC_PASS:-}" > "$T/d.cnf"
 source "$ROOT/deploy/lib/common.sh"; set +e
+register_exit_hook cleanup   # IT-RT4: common.sh replaced the EXIT trap above, so this test cleanup must ride its hook list
 mysql_require_sandbox
 # the filter-focused runs below skip the test import (the default is a temporary server per run); the section further down turns it back on
 export RESTORE_SKIP_TEST_IMPORT=1 RIVETIT_RESTORE_TMPDIR="$T"
@@ -190,7 +195,7 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   # IT-RT3 (#86): with nothing configured the default is a private temporary server, not "skipped"
   unset RESTORE_SKIP_TEST_IMPORT
   runb(){ bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$1" "$DB" >"$T/out" 2>&1; echo $?; }
-  leftover(){ ls -d "$T"/rivetit-restore-test.* 2>/dev/null | head -1; }
+  leftover(){ ls -d "$T"/rivetit-restore-test.* "$T"/rivetit-restore-ctl.* 2>/dev/null | head -1; }
   [[ "$(runb "$T/good.sql")" == 0 ]] && grep -q "private temporary database server" "$T/out" && grep -q "scratch instance passed" "$T/out" && ok "default: the dump is test-imported on a private temporary server" || { bad "default test import"; cat "$T/out"; }
   [[ -z "$(leftover)" ]] && ok "... which is gone again (no directory left behind)" || bad "temporary server directory left: $(leftover)"
   printf 'CREATE TABLE t (a int);\nINSERT INTO t VALUES (1);\nINSERT INTO t VALUES (2,3,4);\n' > "$T/trunc.sql"
@@ -203,7 +208,42 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   [[ -n "$(leftover)" ]] && ok "the temporary server directory exists while the run is going" || bad "never saw the temporary directory"
   sleep 4; kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 2
   [[ -z "$(leftover)" ]] && ok "after SIGTERM the temporary server and its files are gone" || bad "left after SIGTERM: $(leftover)"
-  pgrep -f "rivetit-restore-test" >/dev/null && bad "a temporary mariadbd is still running" || ok "no temporary mariadbd process is left"
+  pgrep -f "$T/rivetit-restore-" >/dev/null && bad "a temporary mariadbd is still running" || ok "no temporary mariadbd process is left"
+  # IT-RT4: root's ~/.my.cnf (a [client] user/password/socket) must not reach the temporary server's client (it used --defaults-extra-file, which is read BEFORE ~/.my.cnf)
+  mkdir -p "$T/home"; printf '[client]\nuser=root\npassword=notthepassword\nsocket=/nonexistent/x.sock\nhost=127.0.0.1\n' > "$T/home/.my.cnf"; chmod 600 "$T/home/.my.cnf"
+  out="$(HOME="$T/home" bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; _preflight_start_temp_instance "$2" || { echo "start failed: $_PREFLIGHT_TEMP_ERR"; exit 1; }
+    mysql --defaults-file="$_PREFLIGHT_TEMP_DEFAULTS" -N -e "select 41+1" && echo "extra-file result: $(mysql --defaults-extra-file="$_PREFLIGHT_TEMP_DEFAULTS" -N -e "select 1" 2>&1 | head -1)"' _ "$ROOT" "$T/good.sql" 2>&1)"
+  [[ "$out" == 42* ]] && ok "a poisoned ~/.my.cnf does not break or redirect the temporary server's client (--defaults-file is exclusive)" || { bad "~/.my.cnf poisoned the temporary server's client: $out"; }
+  [[ "$out" == *"extra-file result: ERROR"* || "$out" == *"extra-file result: 1"* ]] && echo "note: control: --defaults-extra-file with that ~/.my.cnf gives: ${out##*result: }"
+  [[ -z "$(leftover)" ]] && ok "... and that run left nothing behind" || bad "left: $(leftover)"
+  # the reason a test import fails is shown (it used to be thrown away)
+  rc="$(runb "$T/trunc.sql")"; grep -qiE "column count|ERROR [0-9]+" "$T/out" && ok "a failed test import shows the client's own error" || { bad "no reason shown (rc=$rc)"; tail -3 "$T/out"; }
+  # a 20 MB row (a pasted image) imports: the temporary server is started with a large max_allowed_packet
+  php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE big (v longtext);\nINSERT INTO big VALUES (\x27".str_repeat("a",20*1024*1024)."\x27);\n"); fclose($f);' "$T/bigrow.sql"
+  rc="$(runb "$T/bigrow.sql")"; [[ "$rc" == 0 ]] && ok "a 20 MB row passes the test import" || { bad "20 MB row refused (rc=$rc)"; tail -3 "$T/out"; }
+  rm -f "$T/bigrow.sql"
+  # the temporary folder is not owned by the server's account and the client file is in a root-only (here: owner-only) folder
+  # (as non-root the server runs as this user; the root case needs a root run and is not exercised here)
+  # a target with NO_BACKSLASH_ESCAPES / ANSI_QUOTES is refused (the filter reads backslashes as escapes)
+  mariadb -S "$DSC_SOCK" -uroot -e "SET GLOBAL sql_mode=CONCAT(@@GLOBAL.sql_mode, ',NO_BACKSLASH_ESCAPES')"
+  rc="$(runb "$T/good.sql")"; mariadb -S "$DSC_SOCK" -uroot -e "SET GLOBAL sql_mode=REPLACE(REPLACE(@@GLOBAL.sql_mode, ',NO_BACKSLASH_ESCAPES', ''), 'NO_BACKSLASH_ESCAPES,', '')"
+  [[ "$rc" != 0 ]] && grep -q "NO_BACKSLASH_ESCAPES" "$T/out" && ok "a target whose sql_mode has NO_BACKSLASH_ESCAPES is refused" || { bad "NO_BACKSLASH_ESCAPES target accepted (rc=$rc)"; tail -3 "$T/out"; }
+  rc="$(runb "$T/good.sql")"; [[ "$rc" == 0 ]] && ok "... and accepted again once the mode is removed" || { bad "good dump refused after reverting sql_mode"; tail -3 "$T/out"; }
+  # the scratch-defaults option check: loose- prefixed forms and !include
+  RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
+  printf '[client]\nsocket=%s\nuser=root\nloose-plugin-dir=/tmp/evil\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
+  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "plugin" "$T/out" && ok "loose-plugin-dir in the scratch defaults is refused" || bad "loose-plugin-dir accepted (rc=$rc)"
+  printf '[client]\nsocket=%s\nuser=root\nloose-default-auth=evil\n' "$D2/s.sock" > "$T/scratch.cnf"
+  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "plugin" "$T/out" && ok "loose-default-auth in the scratch defaults is refused" || bad "loose-default-auth accepted (rc=$rc)"
+  printf 'init-command=select 1\n' > "$T/inc.cnf"; chmod 600 "$T/inc.cnf"; printf '[client]\nsocket=%s\nuser=root\n!include %s\n' "$D2/s.sock" "$T/inc.cnf" > "$T/scratch.cnf"
+  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "include" "$T/out" && ok "!include in the scratch defaults is refused" || bad "!include accepted (rc=$rc)"
+  unset RIVETIT_RESTORE_SCRATCH_DEFAULTS
+  # no server binary on PATH (a client-only host, the Docker image): the message says what to do
+  rc="$(PATH="$(dirname "$(command -v mysql)"):$(dirname "$(command -v php)"):/usr/bin:/bin" PATH_NOSRV=1 bash -c 'for b in mariadbd mysqld; do command -v $b >/dev/null && exit 99; done; exit 0' ; echo $?)"
+  if [[ "$rc" == 0 ]]; then
+    rc="$(PATH="$(dirname "$(command -v mysql)"):$(dirname "$(command -v php)"):/usr/bin:/bin" runb "$T/good.sql")"
+    [[ "$rc" != 0 ]] && grep -q "skip-test-import" "$T/out" && ok "no server binary: refused with the way out (--skip-test-import / RIVETIT_RESTORE_SCRATCH_DEFAULTS)" || { bad "no-server message (rc=$rc)"; tail -3 "$T/out"; }
+  else echo "note: a server binary is on the minimal PATH here; client-only message not exercised"; fi
   export RESTORE_SKIP_TEST_IMPORT=1
 else echo "SKIP scratch-instance tests: mariadbd / mariadb-install-db not available"; fi
 grep -q 'sql_dump_preflight' "$ROOT/deploy/restore_admin_zip.sh" && grep -q 'sql_dump_preflight' "$ROOT/deploy/restore.sh" && ok "both restore scripts call it" || bad "scripts do not call the preflight"

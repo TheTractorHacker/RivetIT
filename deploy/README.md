@@ -411,6 +411,13 @@ schemas of its own and must not be the target or a replica of it); `--skip-test-
 defence in depth: the real isolation is the sandboxed client (`--sandbox --binary-mode --local-infile=0`), the test import, and a restore
 account that has rights on the target schema only.
 
+The temporary server needs the database **server** package on the restoring host (`mariadbd` and `mariadb-install-db`; a host with only the client
+cannot start one). It runs as an unprivileged system account that is never the live server's (`rivetit-restore` if it exists, else `nobody`;
+override with `RIVETIT_RESTORE_TEMP_USER`), in a root-only work folder under `/var/tmp` or `/tmp` (an AppArmor-confined mariadbd may not use
+other places). On a client-only host (the Docker image, a remote database) set `RIVETIT_RESTORE_SCRATCH_DEFAULTS` to an isolated server, or
+skip the test import with `--skip-test-import` or `RIVETIT_RESTORE_SKIP_TEST_IMPORT=1` (the Docker entrypoint does this by itself when the image has
+no server binary). The restore also refuses a target whose `sql_mode` contains `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`.
+
 **Testing a restore without touching a real instance:** point `--app-dir` at a disposable one instead —
 either `install.sh --domain=restore-test.local --skip-tls --skip-firewall --skip-fail2ban` on a spare box
 or VM, or just `scripts/setup_cli.php --config-only` against a scratch database on this one — then inspect
