@@ -49,18 +49,22 @@ if ($id === null) {
          LEFT JOIN users u ON u.user_id = p.project_manager
          WHERE $where_sql"))['c']);
 
+    // IT-RT5: a department project lists another department's tickets and ticket tasks (a global ticket linked into it) only to a caller who can open that
+    // ticket's department; the counts follow the same rule, so the totals do not disagree with the rows (or confirm hidden ones).
+    $cnt_t   = '(ticket_client_id IS NULL OR ticket_client_id = 0 OR ' . api_client_scope_sql('ticket_client_id') . ')';
+    $cnt_tt  = '(tickets.ticket_id IS NULL OR tickets.ticket_client_id IS NULL OR tickets.ticket_client_id = 0 OR ' . api_client_scope_sql('tickets.ticket_client_id') . ')';
     $projects = [];
     $sql = mysqli_query($mysqli,
         "SELECT p.project_id, p.project_prefix, p.project_number, p.project_name,
                 p.project_due, p.project_created_at, p.project_completed_at, p.project_archived_at,
                 c.client_name, u.user_name AS manager_name,
-                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id) AS ticket_count,
-                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND ticket_closed_at IS NOT NULL) AS ticket_closed_count,
+                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND $cnt_t) AS ticket_count,
+                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND ticket_closed_at IS NOT NULL AND $cnt_t) AS ticket_closed_count,
                 (SELECT COUNT(*) FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
-                    WHERE tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id) AS task_count,
+                    WHERE (tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id) AND $cnt_tt) AS task_count,
                 (SELECT COUNT(*) FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
                     WHERE (tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id)
-                      AND tasks.task_completed_at IS NOT NULL) AS task_completed_count
+                      AND tasks.task_completed_at IS NOT NULL AND $cnt_tt) AS task_completed_count
          FROM projects p
          LEFT JOIN clients c ON c.client_id = p.project_client_id
          LEFT JOIN users u ON u.user_id = p.project_manager
@@ -123,7 +127,8 @@ $sql = mysqli_query($mysqli,
      FROM tasks
      LEFT JOIN tickets tt ON tt.ticket_id = tasks.task_ticket_id
      LEFT JOIN users u ON u.user_id = tasks.task_assigned_to
-     WHERE tt.ticket_project_id = $id OR tasks.task_project_id = $id
+     WHERE (tt.ticket_project_id = $id OR tasks.task_project_id = $id)
+       AND (tt.ticket_id IS NULL OR tt.ticket_client_id IS NULL OR tt.ticket_client_id = 0 OR " . api_client_scope_sql('tt.ticket_client_id') . ")
      ORDER BY tasks.task_order ASC, tasks.task_created_at ASC"
 );
 $task_rows = [];
@@ -158,6 +163,7 @@ $sql = mysqli_query($mysqli,
      LEFT JOIN ticket_statuses ts ON t.ticket_status = ts.ticket_status_id
      LEFT JOIN users u ON t.ticket_assigned_to = u.user_id
      WHERE t.ticket_project_id = $id
+       AND (t.ticket_client_id IS NULL OR t.ticket_client_id = 0 OR " . api_client_scope_sql('t.ticket_client_id') . ")
      ORDER BY t.ticket_created_at DESC"
 );
 while ($t = mysqli_fetch_assoc($sql)) {
