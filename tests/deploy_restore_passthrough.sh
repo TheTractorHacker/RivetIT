@@ -2,6 +2,7 @@
 # install.sh --restore-from pass-through of --allow-unsigned / --settings-key-file / --allow-unauthenticated: the REAL parse_args,
 # validate_restore_args and argument builders, with the restore scripts stubbed (they record their argv). full-restore-deploy.sh forwards the flags.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis (this test runs php)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; chmod 755 "$T"; trap 'rm -rf "$T"' EXIT
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }

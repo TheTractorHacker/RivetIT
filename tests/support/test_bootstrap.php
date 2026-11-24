@@ -9,3 +9,25 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/redis_isolation.php';
 require_once __DIR__ . '/test_db_guard.php';   // IT-RT3: the host's own database server is never a test target
+
+/*
+ * IT-RT4 (#91): every test that opens a database does it under RIVETIT_TEST_DB=1, and ~90 of them connect straight with new mysqli('localhost', ...)
+ * (the default socket) instead of through dsF_db() / itrtDb(), so the host-DB check in dsF_db() never ran for them. The bootstrap is the one file every
+ * test already requires first, so the check runs here for all of them:
+ *   - the target named by RIVETIT_TEST_DB_HOST / _PORT / _SOCK must not be the host's own database server (exit 2);
+ *   - a direct 'localhost' connect uses mysqli.default_socket, so that setting is pointed at RIVETIT_TEST_DB_SOCK (socket mode), or at a path that does
+ *     not exist (TCP mode), instead of whatever php.ini says (the host's /run/mysqld/mysqld.sock);
+ *   - RIVETIT_TEST_ALLOW_HOST_DB=1 says out loud that the host's server is meant.
+ * Children a test starts do not inherit ini_set(); they need -d mysqli.default_socket=... or their own RIVETIT_TEST_DB_* handling.
+ */
+if (getenv('RIVETIT_TEST_DB') === '1' && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && PHP_SAPI === 'cli') {
+    $rtHost = (string) getenv('RIVETIT_TEST_DB_HOST');
+    $rtSock = (string) getenv('RIVETIT_TEST_DB_SOCK');
+    rivetitTestRequirePrivateDb($rtHost, $rtSock, $rtHost !== '' ? (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306) : null);
+    if ($rtHost !== '') {
+        ini_set('mysqli.default_socket', '/nonexistent/rivetit-test-no-host-socket');
+    } elseif ($rtSock !== '') {
+        ini_set('mysqli.default_socket', $rtSock);
+    }
+    unset($rtHost, $rtSock);
+}

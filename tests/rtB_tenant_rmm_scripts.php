@@ -14,6 +14,16 @@ foreach ([[1, 100, 'own-output'], [2, 200, 'SECRET-foreign-output']] as [$id, $a
 }
 $db->query("INSERT INTO asset_rmm_links SET id = 1, asset_id = 100, hostname = 'h-a', rmm_status = 'online', tactical_agent_id = 'x1'");
 $db->query("INSERT INTO asset_rmm_links SET id = 2, asset_id = 200, hostname = 'h-b', rmm_status = 'online', tactical_agent_id = 'x2'");
+// IT-RT4: rmm_bootstrap.php resolves classes from the Composer autoloader (EndpointTenancy); a worktree's own vendor/ can be incomplete
+$vendorDir = rivetitTestUsableVendor(dirname(__DIR__));
+if ($vendorDir === '') { echo "SKIP  no usable vendor/ (set RIVETIT_TEST_VENDOR)\n"; exit(0); }
+require_once $vendorDir . '/autoload.php';
+// the shared vendor/ may map ITFlow\ to ANOTHER checkout's src/: this checkout's own classes go first
+spl_autoload_register(static function (string $c): void {
+    $f = dirname(__DIR__) . '/src/' . str_replace('\\', '/', substr($c, 7)) . '.php';
+    if (str_starts_with($c, 'ITFlow\\') && is_file($f)) { require_once $f; }
+}, true, true);
+$session_user_id = 0;   // the eval'd page code reads it
 require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/rmm_scripts.php');
 $grab = function (string $from, string $to) use ($src): string { $a = strpos($src, $from); $b = strpos($src, $to, $a); if ($a === false || $b === false) { throw new RuntimeException("marker $from"); } return substr($src, $a, $b - $a); };
@@ -22,7 +32,7 @@ $picker_code = $grab('$sql_online_assets =', '// Recent runs');
 $runs_code = $grab('$sql_runs =', '?>');
 $scripts_code = $grab('$sql_scripts =', '// Category counts');
 $run = function (string $client_access_string, bool $session_is_admin) use ($db, $scope_code, $picker_code, $runs_code, $scripts_code, $mysqli): array {
-    $filter_cat = ''; $scripts_where = '1=1';
+    $filter_cat = ''; $scripts_where = '1=1'; $session_user_id = 0;   // IT-RT4: read by the eval'd page code
     eval($scope_code); eval($picker_code); eval($runs_code); eval($scripts_code);
     $runs = []; while ($r = mysqli_fetch_assoc($sql_runs)) { $runs[] = (int) $r['id']; }
     $pick = []; while ($r = mysqli_fetch_assoc($sql_online_assets)) { $pick[] = (int) $r['asset_id']; }

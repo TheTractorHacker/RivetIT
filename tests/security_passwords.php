@@ -104,12 +104,16 @@ $skel = sys_get_temp_dir() . '/sec_pw_skel_' . bin2hex(random_bytes(4));
 mkdir("$skel/scripts", 0700, true);
 copy("$root/scripts/setup_cli.php", "$skel/scripts/setup_cli.php");
 foreach (['functions.php', 'includes', 'vendor', 'plugins', 'src', 'db.sql'] as $f) { symlink("$root/$f", "$skel/$f"); }
-$cli = fn(string $pw) => sec_sh('cd ' . escapeshellarg("$skel/scripts") . ' && RIVETIT_KEYFILE=' . escapeshellarg("$skel/scratch-keys.json") . ' php setup_cli.php --host=localhost --username=x --password=y --database=nonexistent_scratch --base-url=t.test --locale=en_US --timezone=UTC --currency=USD --company-name=T --country="United States" --user-name="A B" --user-email=a@b.test --user-password=' . escapeshellarg($pw) . ' --non-interactive < /dev/null');
+// IT-RT4: the scratch key file lives OUTSIDE the skeleton app folder (a key file inside it is refused with exit 2 before the password is looked at,
+// which made the "refuses a short password" check fail and the second one pass for the wrong reason)
+$kfDir = sys_get_temp_dir() . '/sec_pw_keys_' . bin2hex(random_bytes(4));
+mkdir($kfDir, 0700, true);
+$cli = fn(string $pw) => sec_sh('cd ' . escapeshellarg("$skel/scripts") . ' && RIVETIT_KEYFILE=' . escapeshellarg("$kfDir/scratch-keys.json") . ' php setup_cli.php --host=localhost --username=x --password=y --database=nonexistent_scratch --base-url=t.test --locale=en_US --timezone=UTC --currency=USD --company-name=T --country="United States" --user-name="A B" --user-email=a@b.test --user-password=' . escapeshellarg($pw) . ' --non-interactive < /dev/null');
 [$c, $o] = $cli('short');
-$ok($c !== 0 && str_contains($o, 'at least 12'), 'scripts/setup_cli.php refuses a password under 12 characters (non-zero exit)');
+$ok($c !== 0 && str_contains($o, 'at least 12') && !str_contains($o, 'Refusing'), 'scripts/setup_cli.php refuses a password under 12 characters (non-zero exit, for that reason)');
 [$c, $o] = $cli('a@b.test');
-$ok($c !== 0, 'and one equal to the email address (also under 12 here)');
-sec_sh('rm -rf ' . escapeshellarg($skel));
+$ok($c !== 0 && str_contains($o, 'at least 12') && !str_contains($o, 'Refusing'), 'and one equal to the email address (also under 12 here), again for the password rule and not the key file');
+sec_sh('rm -rf ' . escapeshellarg($skel) . ' ' . escapeshellarg($kfDir));
 
 // cleanup
 $q("DELETE FROM users WHERE user_email='sec-pw@example.test'");
