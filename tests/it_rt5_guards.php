@@ -247,7 +247,7 @@ $r = itrtHttp("http://127.0.0.1:$port/api/v1/projects", 'GET', null, $hdr);
 $pj = json_decode($r['body'], true) ?: [];
 $prow = null;
 foreach ($pj['data'] ?? [] as $p) { if (($p['id'] ?? 0) === 91001) { $prow = $p; } }
-itrtOk($prow !== null && $prow['ticket_count'] === 2 && $prow['task_count'] === 2, 'F3: project list counts follow the same scope (tickets ' . ($prow['ticket_count'] ?? '?') . ' of 3, tasks ' . ($prow['task_count'] ?? '?') . ' of 3)');
+itrtOk($prow !== null && $prow['ticket_count'] === 3 && $prow['task_count'] === 3 && $prow['ticket_hidden_count'] === 1 && $prow['task_hidden_count'] === 1, 'F3: IT-RT6: project list counts are the web totals (every row) plus the hidden counts (tickets ' . ($prow['ticket_count'] ?? '?') . ' of 3, tasks ' . ($prow['task_count'] ?? '?') . ' of 3, hidden ' . ($prow['ticket_hidden_count'] ?? '?') . '/' . ($prow['task_hidden_count'] ?? '?') . ')');
 // a task on a global ticket inside ANOTHER department's project: a milestone / label edit is refused with a code, not silently dropped
 mysqli_query($m, "INSERT INTO projects SET project_id = 91002, project_name = 'deptB project', project_client_id = 9102");
 mysqli_query($m, "INSERT INTO tickets SET ticket_id = 91004, ticket_client_id = 0, ticket_project_id = 91002, ticket_subject = 'global in B'");
