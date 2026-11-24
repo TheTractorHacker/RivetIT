@@ -22,7 +22,7 @@ trap cleanup EXIT
 trap 'exit 143' INT TERM HUP
 mkdir -p "$W/data" "$W/run" "$W/tmp"; chmod 700 "$W"
 mariadb-install-db --no-defaults --datadir="$W/data" --auth-root-authentication-method=normal --skip-test-db >"$W/install.log" 2>&1 || { echo "install-db failed"; tail -3 "$W/install.log"; exit 2; }
-mariadbd --no-defaults --datadir="$W/data" --tmpdir="$W/tmp" --socket="$W/run/s.sock" --pid-file="$W/run/s.pid" --skip-networking --log-error="$W/run/err.log" --innodb-buffer-pool-size=64M --innodb-log-file-size=32M >/dev/null 2>&1 &
+mariadbd --no-defaults --datadir="$W/data" --tmpdir="$W/tmp" --socket="$W/run/s.sock" --pid-file="$W/run/s.pid" --skip-networking --log-bin="$W/data/binlog" --log-bin-trust-function-creators=1 --log-error="$W/run/err.log" --innodb-buffer-pool-size=64M --innodb-log-file-size=32M >/dev/null 2>&1 &
 SPID=$!
 for _ in $(seq 1 120); do mariadb -S "$W/run/s.sock" -uroot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.25; done
 mariadb -S "$W/run/s.sock" -uroot -e 'SELECT 1' >/dev/null 2>&1 || { echo "private server did not start"; exit 2; }
@@ -117,6 +117,24 @@ pk="$($R -N -B -e 'SELECT @@global.max_allowed_packet')"
 out="$( ( sql_dump_preflight "$W/app.cnf" "$W/big.sql" $DB ) 2>&1 )"; rc=$?
 [[ $rc -ne 0 && "$out" == *"Test import"*"failed"*"nothing in"*"was changed"* ]] && ok "a statement bigger than the target's max_allowed_packet ($pk) is refused by the preflight, before any drop" || bad "big row: rc=$rc $(echo "$out" | tail -2 | cut -c1-200)"
 rm -f "$W/big.sql"
+
+# --- binary log on + trust_function_creators=0: a trigger / function is refused up front for the confined account ---------------------------------------------
+cat > "$W/trg.sql" <<'SQL'
+DROP TABLE IF EXISTS `bt`;
+CREATE TABLE `bt` (`a` int);
+DELIMITER $$
+CREATE DEFINER=`rt8app`@`localhost` TRIGGER `btr` BEFORE INSERT ON `bt` FOR EACH ROW BEGIN SET NEW.a = NEW.a + 1; END$$
+DELIMITER ;
+INSERT INTO `bt` VALUES (1);
+SQL
+out="$( ( sql_dump_preflight "$W/app.cnf" "$W/trg.sql" $DB ) 2>&1 )"; rc=$?
+[[ $rc -eq 0 ]] && ok "control: with trust_function_creators=1 the trigger dump passes the preflight (rc 0)" || bad "control trigger: rc=$rc $(echo "$out" | tail -2 | cut -c1-200)"
+$R -e 'SET GLOBAL log_bin_trust_function_creators=0'
+out="$( ( sql_dump_preflight "$W/app.cnf" "$W/trg.sql" $DB ) 2>&1 )"; rc=$?
+[[ $rc -ne 0 && "$out" == *"binary log on"*"nothing was changed"* ]] && ok "log_bin=1 + trust=0: the trigger dump is refused by the preflight, before any drop" || bad "binlog trigger: rc=$rc $(echo "$out" | tail -2 | cut -c1-200)"
+out="$( ( mariadb --defaults-extra-file="$W/app.cnf" "$DB" < "$W/trg.sql" ) 2>&1 )"
+echo "$out" | grep -q "ERROR 1419" && ok "(and the real import really does die with ERROR 1419 there)" || bad "expected ERROR 1419 from the real import: $out"
+$R -e 'SET GLOBAL log_bin_trust_function_creators=1'
 
 [[ $fail -eq 0 ]] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail

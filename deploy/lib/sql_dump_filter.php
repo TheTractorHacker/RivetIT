@@ -124,6 +124,13 @@ final class RivetSqlDumpFilter
     private array $definers = [];
     /** @var list<string>|null IT-RT6: privileges the restore account holds on the target schema (upper case; "ALL" = all); null = do not check */
     private ?array $accountPrivs = null;
+    /** IT-RT8: the target has log_bin=1 and log_bin_trust_function_creators=0 and the account has no SUPER: no trigger / function can be created */
+    private bool $binlogNoTrust = false;
+
+    public function setBinlogNoTrust(bool $on): void
+    {
+        $this->binlogNoTrust = $on;
+    }
 
     /**
      * @param list<string> $denySchemas existing schema names (any case) that bodies must not reference
@@ -1086,6 +1093,12 @@ final class RivetSqlDumpFilter
                     . ' (creating it as another account needs the SET USER privilege): restore as a privileged account (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1) or remove the DEFINER from the dump; nothing was changed');
             }
         }
+        if ($this->binlogNoTrust && in_array($type, ['TRIGGER', 'FUNCTION'], true)) {
+            // IT-RT8: on a binlogged target with log_bin_trust_function_creators=0 an account without SUPER cannot create a trigger or a non-deterministic function
+            // (ERROR 1419 / 1418); the private test server has no binlog, so the test import passed and the real import died after the drops
+            $this->fail('the dump creates a ' . strtolower($type) . ', but the target server has the binary log on and log_bin_trust_function_creators=0, so the restore account (no SUPER) cannot create it'
+                . ' (ERROR 1419 / 1418 after the tables were dropped): set log_bin_trust_function_creators=1, restore as a privileged account (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1) or leave the object out; nothing was changed');
+        }
         if ($this->accountPrivs !== null) {
             $need = ['TRIGGER' => 'TRIGGER', 'VIEW' => 'CREATE VIEW', 'PROCEDURE' => 'CREATE ROUTINE', 'FUNCTION' => 'CREATE ROUTINE'][$type] ?? '';
             if ($need !== '' && !in_array('ALL', $this->accountPrivs, true) && !in_array($need, $this->accountPrivs, true)) {
@@ -1765,6 +1778,7 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
     $checkAccount = false;
     $targetDb = '';
     $definersFile = '';
+    $binlogNoTrust = false;
     foreach (array_slice($argv, 1) as $arg) {
         if ($arg === '--check-account') {
             $checkAccount = true;
@@ -1772,6 +1786,8 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
             $targetDb = substr($arg, 12);
         } elseif (str_starts_with($arg, '--server-version=')) {
             $serverVersion = substr($arg, 17);
+        } elseif ($arg === '--binlog-no-trust') {
+            $binlogNoTrust = true;
         } elseif (str_starts_with($arg, '--definers-file=')) {
             $definersFile = substr($arg, 16);
         } elseif (str_starts_with($arg, '--current-user=')) {
@@ -1811,6 +1827,7 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
             exit(0);
         }
         $filter = new RivetSqlDumpFilter($deny, $serverVersion, $currentUser, $privs);
+        $filter->setBinlogNoTrust($binlogNoTrust);
         $filter->run($fh);
         if ($definersFile !== '' && @file_put_contents($definersFile, implode("\n", $filter->definers()) . "\n") === false) {
             fwrite(STDERR, "cannot write {$definersFile}\n");

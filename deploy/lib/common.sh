@@ -537,6 +537,11 @@ sql_dump_preflight() {
         local cur_user
         cur_user="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null || true)"
         confined=1
+        # IT-RT8: binary log on + log_bin_trust_function_creators=0 + an account without SUPER (a confined account never has it): a trigger or function in
+        # the dump cannot be created by the real import (ERROR 1419 / 1418), which the SUPER-less private test server (no binlog) does not show
+        local binlog_v
+        binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
+        [[ "${binlog_v}" != $'1\t0' ]] || filter_args+=(--binlog-no-trust)
         filter_args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
         [[ -z "${cur_user}" ]] || filter_args+=(--current-user="${cur_user}")
     fi
