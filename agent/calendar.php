@@ -262,12 +262,12 @@ while ($row = mysqli_fetch_assoc($sql)) {
             $sql = mysqli_query($mysqli, "SELECT * FROM calendar_events LEFT JOIN calendars ON event_calendar_id = calendar_id $client_event_query");
             while ($row = mysqli_fetch_assoc($sql)) {
                 $event_id = intval($row['event_id']);
-                $event_title = json_encode($row['event_title']);
-                $event_start = json_encode($row['event_start']);
-                $event_end = json_encode($row['event_end']);
+                $event_title = jsonForScript($row['event_title']);
+                $event_start = jsonForScript($row['event_start']);
+                $event_end = jsonForScript($row['event_end']);
                 $calendar_id = intval($row['calendar_id']);
-                $calendar_name = json_encode($row['calendar_name']);
-                $calendar_color = json_encode($row['calendar_color']);
+                $calendar_name = jsonForScript($row['calendar_name']);
+                $calendar_color = jsonForScript($row['calendar_color']);
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, end: $event_end, color: $calendar_color, extendedProps: { src: 'cal-$calendar_id' } },";
             }
@@ -291,8 +291,8 @@ while ($row = mysqli_fetch_assoc($sql)) {
                     $username = "[". substr($row['user_name'], 0, 9) . "...]";
                 }
 
-                $event_title = json_encode($row['ticket_prefix'] . $row['ticket_number'] . " created - " . $row['ticket_subject'] . " " . $username . "{" . $ticket_status_name . "}");
-                $event_start = json_encode($row['ticket_created_at']);
+                $event_title = jsonForScript($row['ticket_prefix'] . $row['ticket_number'] . " created - " . $row['ticket_subject'] . " " . $username . "{" . $ticket_status_name . "}");
+                $event_start = jsonForScript($row['ticket_created_at']);
 
                 if ($ticket_status == 1) {
                     $event_color = "red";
@@ -325,8 +325,8 @@ while ($row = mysqli_fetch_assoc($sql)) {
                     $username = "[". substr($row['user_name'], 0, 9) . "...]";
                 }
 
-                $event_title = json_encode("R Ticket ($frequency) - " . $row['recurring_ticket_subject'] . " " . $username);
-                $event_start = json_encode($row['recurring_ticket_next_run']);
+                $event_title = jsonForScript("R Ticket ($frequency) - " . $row['recurring_ticket_subject'] . " " . $username);
+                $event_start = jsonForScript($row['recurring_ticket_next_run']);
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, color: '$event_color', extendedProps: { src: 'recurring' }, url: 'recurring_tickets.php?client_id=$client_id$client_url' },";
             }
@@ -357,9 +357,9 @@ while ($row = mysqli_fetch_assoc($sql)) {
                 }
 
                 $ticket_status = strval($row['ticket_status_name']);
-                $event_title = json_encode($row['ticket_prefix'] . $row['ticket_number'] . " scheduled - " . $row['ticket_subject'] . " [" . $username . "]{" . $ticket_status . "}");
-                $event_start = json_encode($row['ticket_schedule']);
-                $event_end   = $row['ticket_schedule_end'] ? json_encode($row['ticket_schedule_end']) : 'null';
+                $event_title = jsonForScript($row['ticket_prefix'] . $row['ticket_number'] . " scheduled - " . $row['ticket_subject'] . " [" . $username . "]{" . $ticket_status . "}");
+                $event_start = jsonForScript($row['ticket_schedule']);
+                $event_end   = $row['ticket_schedule_end'] ? jsonForScript($row['ticket_schedule_end']) : 'null';
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, end: $event_end, color: '$event_color', extendedProps: { src: 'scheduled' }, url: 'ticket.php?ticket_id=$event_id$client_url' },";
             }
@@ -385,9 +385,9 @@ while ($row = mysqli_fetch_assoc($sql)) {
                     $event_color = 'grey';
                 }
                 $tkt_status  = strval($row['ticket_status_name']);
-                $event_title = json_encode($row['ticket_prefix'] . $row['ticket_number'] . ' scheduled - ' . $row['ticket_subject'] . ($tech_name ? ' [' . $tech_name . ']' : '') . '{' . $tkt_status . '}');
-                $event_start = json_encode($row['schedule_start']);
-                $event_end   = $row['schedule_end'] ? json_encode($row['schedule_end']) : 'null';
+                $event_title = jsonForScript($row['ticket_prefix'] . $row['ticket_number'] . ' scheduled - ' . $row['ticket_subject'] . ($tech_name ? ' [' . $tech_name . ']' : '') . '{' . $tkt_status . '}');
+                $event_start = jsonForScript($row['schedule_start']);
+                $event_end   = $row['schedule_end'] ? jsonForScript($row['schedule_end']) : 'null';
                 $ticket_id_link = intval($row['ticket_id']);
                 echo "{ id: $event_id, title: $event_title, start: $event_start, end: $event_end, color: '$event_color', extendedProps: { src: 'scheduled' }, url: 'ticket.php?ticket_id=$ticket_id_link$client_url' },";
             }
@@ -397,8 +397,8 @@ while ($row = mysqli_fetch_assoc($sql)) {
             while ($sql && $row = mysqli_fetch_assoc($sql)) {
                 $event_id = intval($row['vendor_id']);
                 $client_id = intval($row['client_id']);
-                $event_title = json_encode("Vendor : '" . $row['vendor_name'] . "' created");
-                $event_start = json_encode($row['vendor_created_at']);
+                $event_title = jsonForScript("Vendor : '" . $row['vendor_name'] . "' created");
+                $event_start = jsonForScript($row['vendor_created_at']);
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, color: 'brown', extendedProps: { src: 'vendors' }, url: 'vendors.php?$client_url' },";
             }
@@ -408,8 +408,8 @@ while ($row = mysqli_fetch_assoc($sql)) {
                 $sql = mysqli_query($mysqli, "SELECT * FROM clients WHERE 1 = 1 $access_permission_query");
                 while ($row = mysqli_fetch_assoc($sql)) {
                     $event_id = intval($row['client_id']);
-                    $event_title = json_encode("Department: '" . $row['client_name'] . "' created");
-                    $event_start = json_encode($row['client_created_at']);
+                    $event_title = jsonForScript("Department: '" . $row['client_name'] . "' created");
+                    $event_start = jsonForScript($row['client_created_at']);
 
                     echo "{ id: $event_id, title: $event_title, start: $event_start, color: 'brown', extendedProps: { src: 'departments' }, url: 'client_overview.php?client_id=$event_id' },";
                 }
