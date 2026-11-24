@@ -64,7 +64,8 @@ function q1(mysqli $db, string $sql)
 }
 $PORT = getenv('RIVETIT_TEST_PORT') ?: '8098';
 $BASE = "http://127.0.0.1:$PORT";
-$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '/home/sysadmin/demos/mysqlroot.sh';
+$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '';
+if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases).\n"); exit(0); }
 
 /** @return array{0:int,1:string,2:array} status, body, lowercase headers */
 function http(string $method, string $url, array $headers = [], $body = null, ?string $jar = null, bool $follow = false): array

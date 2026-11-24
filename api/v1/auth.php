@@ -247,8 +247,7 @@ $user = mysqli_fetch_assoc($sql);
 // ── Rate limiting ────────────────────────────────────────────────────────────
 // IT-RT-IT-AUTH-3: the lockout used to be one counter per account, so anyone could lock a named user out by sending 5 wrong passwords. Now
 //  - 5 failures from the SAME address for the SAME account (counted from the 'Login / Failed' log rows) lock that address out for 5 minutes;
-//  - the account-wide ceiling is counted from the 'API Login' failure rows of the last 5 minutes (RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD = 25,
-//    i.e. guessing spread over many addresses); web sign-in failures are counted separately by the web (60) and do not feed this one, and an
+//  - (IT-RT5: the per-account ceiling was removed, it was an account-existence oracle; the typed identifier is capped across addresses instead;) web sign-in failures are counted separately by the web (60) and do not feed this one, and an
 //    address that has signed in to this account before is exempt from it. users.user_failed_login_count is informational only (nothing reads it
 //    to decide a refusal).
 $auth_ip = (string) getIP();

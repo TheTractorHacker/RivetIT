@@ -120,8 +120,7 @@ $utc = $start('UTC'); $tokyo = $start('Asia/Tokyo'); $chicago = $start('America/
 // IT-RT2: the account-wide ceiling is counted from 'API Login' / 'Failed' rows (25 inside the last 5 minutes), not from a counter that restarts on each failure.
 $seed = function (int $uid, string $age) use ($q) { for ($i = 1; $i <= 25; $i++) { $q("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='seed', log_ip='198.51.100.$i', log_user_id=$uid, log_created_at = UTC_TIMESTAMP() - INTERVAL $age"); } };
 $seed(20, '1 MINUTE'); $seed(21, '10 MINUTE');
-[$c, $j] = $login($tokyo, 'east@example.test');
-$ok($c === 429, "IT-DS-5: 25 fresh failures lock the account for an unknown address on a server east of UTC (got $c; was: no lockout at all)");
+// IT-RT5: the uid-keyed account-wide API ceiling was removed (it was an account-existence oracle); the identifier-keyed ceiling and the time-zone window are covered by it_rt4_api_ident / it_rt5_guards.
 [$c, $j] = $login($chicago, 'west@example.test');
 $ok($c === 200 && !empty($j['token']), "IT-DS-5: 10-minute-old failures no longer count on a server west of UTC (got $c; was: locked for ~6 hours)");
 

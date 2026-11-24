@@ -344,7 +344,6 @@ function rivetAddressBucket(string $ip): string
 const RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD = 60;
 const RIVET_LOGIN_ACCOUNT_BUDGET_MFA = 10;
 /** IT-RT3: the mobile / employee API's own password ceiling, counted from 'API Login' rows only: a flood of web attempts (even keyless ones) must not lock key-holding mobile sign-ins. */
-const RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD = 25;
 
 /**
  * IT-RT-IT-AUTH-3: true when $ip has completed a successful sign-in for an account with this e-mail in the last 30 days (web, department portal or
