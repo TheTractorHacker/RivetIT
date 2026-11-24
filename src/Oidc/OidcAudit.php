@@ -24,6 +24,15 @@ final class OidcAudit
         $reason = substr(preg_replace('/[^a-z0-9_.:-]/', '_', strtolower($reason)) ?? '', 0, 60);
         $detail = substr(preg_replace('/[\x00-\x1f\x7f]/', ' ', $detail) ?? '', 0, 200);
         $ip = substr($ip !== '' ? $ip : self::ip(), 0, 45);
+        // IT-RT8: a REFUSED event (the endpoints are reachable with the provider off, by anyone) writes its two rows only within a per-address-bucket budget (60 per 5
+        // minutes: more than the throttles below need to count) and an all-addresses budget (600 per 5 minutes), counted in Redis or, without it, in a local file. A
+        // flood used to write two rows per request with no limit at all.
+        if ($result === 'refused' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
+            $b = rivetAddressBucket($ip);
+            if (!rivetRateLimit('oidc-rows:' . $b, 60, 300, false, true)['allowed'] || !rivetRateLimit('oidc-rows-all', 600, 300, false, true)['allowed']) {
+                return;
+            }
+        }
         try {
             $st = $db->prepare('INSERT INTO oidc_events (oev_type, oev_result, oev_reason, oev_client_id, oev_contact_id, oev_ip, oev_detail) VALUES (?, ?, ?, ?, ?, ?, ?)');
             $st->bind_param('sssiiss', $type, $result, $reason, $clientId, $contactId, $ip, $detail);
@@ -55,13 +64,13 @@ final class OidcAudit
     public static function allow(\mysqli $db, string $endpoint, int $redisLimit, ?int $clientId = null): bool
     {
         $ip = self::ip();
-        $net = \ITFlow\Mcp\OAuth\OAuthHttp::netKey($ip);
+        $net = \ITFlow\Mcp\OAuth\OAuthHttp::netKey($ip);   // IT-RT8: the same bucket as rivetAddressBucket (an IPv4-mapped address is its IPv4 address)
         if (function_exists('rivetRateLimit')) {
-            if (!rivetRateLimit('oidc:' . $endpoint . ':ip:' . $net, $redisLimit, 60)['allowed']) {
+            if (!rivetRateLimit('oidc:' . $endpoint . ':ip:' . $net, $redisLimit, 60, false, true)['allowed']) {
                 header('Retry-After: 60');
                 return false;
             }
-            if ($clientId !== null && !rivetRateLimit('oidc:' . $endpoint . ':cl:' . substr(hash('sha256', $clientId . '|' . $net), 0, 24), max(5, intdiv($redisLimit, 2)), 60)['allowed']) {
+            if ($clientId !== null && !rivetRateLimit('oidc:' . $endpoint . ':cl:' . substr(hash('sha256', $clientId . '|' . $net), 0, 24), max(5, intdiv($redisLimit, 2)), 60, false, true)['allowed']) {
                 header('Retry-After: 60');
                 return false;
             }
@@ -77,6 +86,7 @@ final class OidcAudit
         }
         $in = implode(',', array_fill(0, count($types), '?'));
         $cid = $clientId ?? 0;
+        $ipCond = function_exists('rivetBucketSql') ? rivetBucketSql(rivetAddressBucket($ip), 'oev_ip') : 'oev_ip = ' . "'" . $db->real_escape_string($ip) . "'";
         // On the token endpoint only failed CLIENT AUTHENTICATION counts towards the lockout (that is what a credential guesser produces);
         // an invalid_grant (expired code, back-button replay) from the real QMS must never lock the QMS out.
         $guess = $endpoint === 'token' ? "AND oev_reason IN ('client_auth_failed','client_not_sso')" : '';
@@ -84,8 +94,8 @@ final class OidcAudit
                 COALESCE(SUM(oev_at > NOW() - INTERVAL 1 MINUTE), 0) AS last_minute,
                 COALESCE(SUM(oev_result = 'refused' $guess), 0) AS refusals_ip,
                 COALESCE(SUM(oev_result = 'refused' $guess AND oev_client_id = ? AND ? > 0), 0) AS refusals_client
-            FROM oidc_events WHERE oev_ip = ? AND oev_at > NOW() - INTERVAL 10 MINUTE AND oev_type IN ($in)");
-        $st->bind_param('iis' . str_repeat('s', count($types)), $cid, $cid, $ip, ...$types);
+            FROM oidc_events WHERE $ipCond AND oev_at > NOW() - INTERVAL 10 MINUTE AND oev_type IN ($in)");   // IT-RT8: the address BUCKET (an IPv6 /64), not the exact address
+        $st->bind_param('ii' . str_repeat('s', count($types)), $cid, $cid, ...$types);
         $st->execute();
         $r = $st->get_result()->fetch_assoc() ?: [];
         $st->close();

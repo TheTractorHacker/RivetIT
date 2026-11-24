@@ -83,12 +83,16 @@ final class OAuthHttp
 
     public static function netKey(string $ip): string
     {
+        // IT-RT8: the same bucket as rivetAddressBucket(): an IPv4-mapped IPv6 address is its IPv4 address (it used to land in ONE '::/64' bucket for every IPv4 client)
         if (!str_contains($ip, ':')) {
             return $ip;
         }
         $bin = @inet_pton($ip);
         if ($bin === false) {
             return $ip;
+        }
+        if (strlen($bin) === 16 && str_starts_with($bin, "\0\0\0\0\0\0\0\0\0\0\xff\xff")) {
+            return (string) inet_ntop(substr($bin, 12));
         }
 
         return (string) inet_ntop(substr($bin, 0, 8) . str_repeat("\0", 8)) . '/64';

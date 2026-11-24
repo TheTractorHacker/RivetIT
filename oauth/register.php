@@ -21,8 +21,7 @@ if (!$oauth['registration']) {
 
 try {
     $ip = OAuthHttp::clientIp();
-    if (!OAuthHttp::allow('oauth:register:ip:' . OAuthHttp::clientNet(), OAuthConfig::REGISTER_REQUESTS_PER_IP_HOUR, 3600)
-        || !OAuthHttp::allow('oauth:register:all', 60, 3600)) {
+    if (!OAuthHttp::allow('oauth:register:ip:' . OAuthHttp::clientNet(), OAuthConfig::REGISTER_REQUESTS_PER_IP_HOUR, 3600)) {
         OAuthHttp::tooMany();
     }
     if (OAuthHttp::mediaType() !== 'application/json') {
@@ -35,6 +34,10 @@ try {
     $meta = json_decode($raw, true, 8);
     if (!is_array($meta) || array_is_list($meta)) {
         OAuthHttp::json(400, ['error' => 'invalid_client_metadata', 'error_description' => 'The registration must be a JSON object.']);
+    }
+    // IT-RT8: the install-wide budget is spent only by a request that is a well-formed registration (two /64s sending junk used to use it up)
+    if (!OAuthHttp::allow('oauth:register:all', 60, 3600)) {
+        OAuthHttp::tooMany();
     }
     $service = new OAuthService($mysqli, OAuthConfig::issuer($config_base_url), OAuthConfig::resource($config_base_url));
     [$status, $body] = $service->register($meta, $ip);

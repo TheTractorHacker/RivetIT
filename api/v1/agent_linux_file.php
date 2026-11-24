@@ -55,7 +55,7 @@ if ($lx_cred === '' && preg_match('/^Bearer\s+(rvdl1\.\S+)$/i', (string) ($_SERV
 $lx_cred = trim($lx_cred);
 if (!is_string($lx_name) || !is_string($lx_version) || rivetLxParseName($lx_name) === null || preg_match(RIVET_LX_VERSION_RE, $lx_version) !== 1 || strlen($lx_cred) > 200) {
     // a malformed request is counted like a bad key so the answer is the same and guessing is slow
-    api_rate_limit('lx_fail:' . $session_ip, 10, 600);
+    api_rate_limit('lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600, false, true);
     lx_reply(401, ['error' => 'A valid install key is required.', 'code' => 'invalid_key']);
 }
 if (!rivetLxReady($mysqli)) {
@@ -63,8 +63,8 @@ if (!rivetLxReady($mysqli)) {
 }
 $lx_v = rivetLxVerifyCredential($mysqli, $lx_cred, $lx_name, $lx_version);
 if (!$lx_v['ok']) {
-    $lx_ok = api_rate_limit('lx_fail:' . $session_ip, 10, 600);
-    if ($lx_v['reason'] !== 'malformed' || $lx_cred !== '') {
+    $lx_ok = api_rate_limit('lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600, false, true);   // IT-RT8: per address bucket; the row below is written only inside the budget and the room
+    if ($lx_ok && ($lx_v['reason'] !== 'malformed' || $lx_cred !== '') && rivetLogRoom($mysqli, 'Endpoint Agent', 'Linux File Download Refused', (string) $session_ip, 10, 600, null, 300)) {
         logAction('Endpoint Agent', 'Linux File Download Refused', 'Download of ' . $lx_name . ' ' . $lx_version . ' refused (' . $lx_v['reason'] . ') from ' . $session_ip . ($lx_v['selector'] !== '' ? ' using token ' . $lx_v['selector'] : ''));
     }
     if (!$lx_ok) {

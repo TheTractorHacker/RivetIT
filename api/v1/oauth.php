@@ -47,8 +47,9 @@ $oauth_known = $oauth_client !== '' ? mysqli_fetch_assoc(mysqli_query($mysqli,
 $oauth_cid = $oauth_known ? (int) $oauth_known['client_id'] : 0;
 if (IntegrationAuth::recentFailures($mysqli, $oauth_bucket, null) >= 20
     || ($oauth_cid > 0 && IntegrationAuth::recentFailures($mysqli, $oauth_bucket, $oauth_cid) >= 8)
-    || !api_rate_limit('oauth_ip:' . $oauth_bucket, 30, 60)
-    || !api_rate_limit('oauth_client:' . substr(hash('sha256', $oauth_client . '|' . $oauth_bucket), 0, 32), 10, 60)) {
+    || !api_rate_limit('oauth_ip:' . $oauth_bucket, 30, 60, false, true)   // IT-RT8: a local counter takes over when Redis is down
+    || !api_rate_limit('oauth_all', 600, 60, false, true)
+    || !api_rate_limit('oauth_client:' . substr(hash('sha256', $oauth_client . '|' . $oauth_bucket), 0, 32), 10, 60, false, true)) {
     ApiResponse::error(429, 'rate_limited', 'Too many token requests. Try again later.', ['Retry-After' => '60']);
 }
 

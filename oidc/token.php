@@ -71,7 +71,8 @@ if ($clientUid !== '' && preg_match('/^ic_[0-9a-f]{20}$/D', $clientUid) === 1) {
 }
 $knownId = $known ? (int) $known['client_id'] : 0;
 
-if (!OidcAudit::allow($mysqli, 'token', 300, $knownId > 0 ? $knownId : null)) {
+if (!OidcAudit::allow($mysqli, 'token', 60,   // IT-RT8: 60 per minute per address bucket (300 let 120 bad secrets through a /64 before Redis answered)
+     $knownId > 0 ? $knownId : null)) {
     $tokErr(429, 'temporarily_unavailable', 'Too many token requests. Try again later.', ['Retry-After' => '60']);
 }
 if (!$cfg['enabled']) {
