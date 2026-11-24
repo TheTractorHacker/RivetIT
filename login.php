@@ -51,24 +51,14 @@ $session_user_id = intval($_SESSION['user_id'] ?? 0);
 
 require_once __DIR__ . '/includes/redis_guards.php';
 $login_log_floor = rivetLogsFloorIdSince($mysqli, 600);   // IT-RT3: the rows of the last ten minutes, found by time on the primary key (this count used to scan the whole table)
-$row = mysqli_fetch_assoc(mysqli_query(
-    $mysqli,
-    "SELECT COUNT(log_id) AS failed_login_count
-     FROM logs
-     WHERE log_id > $login_log_floor
-       AND log_ip = '$session_ip'
-       AND log_type = 'Login'
-       AND log_action IN ('Failed', 'MFA Failed')
-       AND log_created_at > (NOW() - INTERVAL 10 MINUTE)"
-));
-$failed_login_count = intval($row['failed_login_count']);
+$failed_login_count = rivetLoginAddressFailures($mysqli, (string) $session_ip, $login_log_floor, 600);   // IT-RT5: per address bucket (an IPv6 /64), on the company clock
 
 if ($failed_login_count >= 15) {
     // Make sure global session_user_id is not required here (will be 0 anyway)
     // IT-RT3: one 'Blocked' row per address per ten minutes. Every GET of this page from a blocked address used to write a log row and an audit event
     // (1000 rows in 7 s), which let anyone fill the log table with noise and push real failures out of every row-bounded counter.
-    $blocked_seen = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM logs WHERE log_id > $login_log_floor AND log_type = 'Login' AND log_action = 'Blocked' AND log_ip = '$session_ip' LIMIT 1"));
-    if (!$blocked_seen) {
+    // IT-RT5: through rivetLogRoom, so the one row is per /64 (not per exact address) and the rows of all addresses together have a ceiling.
+    if (rivetLogRoom($mysqli, 'Login', 'Blocked', (string) $session_ip, 1, 600)) {
         logAction("Login", "Blocked", "$session_ip was blocked access to login due to IP lockout");
         \ITFlow\Audit\AuditService::record('auth.login_blocked', null, 'user', null, 'blocked', "$session_ip blocked after repeated failed logins");
     }
@@ -283,12 +273,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
             header("HTTP/1.1 429 Too Many Requests");
             header("Retry-After: $pm_wait");
             $pm_thr_desc = "Too many department MFA attempts for " . sanitizeInput($pm_row['user_email']);
-            if (!$pm_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, $pm_thr_desc)) {   // IT-RT4: deduped like the password step
+            if (!$pm_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, $pm_thr_desc, 400, 'Too many department MFA attempts for %')) {   // IT-RT4: deduped like the password step
                 logAction("Login", "Throttled", $pm_thr_desc);
             }
+            // IT-RT5: a busy lock (another code check for the same account is running) is not a throttle: say so, the person can retry at once
             $response = "
-              <div class='alert alert-danger'>
-                Too many attempts. Please wait a few minutes and try again.
+              <div class='alert alert-" . ($pm_busy ? 'warning' : 'danger') . "'>
+                " . ($pm_busy ? 'The server is busy. Please try again in a moment.' : 'Too many attempts. Please wait a few minutes and try again.') . "
               </div>";
             $show_portal_mfa_form = true;
             // IT-RT2: the pending state must outlive the wait, or the form shown here is dead when the person comes back. Anchored to the end of the wait
@@ -403,12 +394,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             // IT-RT4: a keyless attempt (login key required, key not presented) is charged to its address only, never to the account
             $keyless_attempt = $config_login_key_required
                 && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']));
+            // IT-RT5: the key only applies to agents. A department contact's password IS verified without it, so a keyless attempt for an e-mail that is not an
+            // agent keeps the full path (the account-wide bucket is charged). The lookup runs for every keyless attempt, whatever the name, so the work is the same.
+            if ($keyless_attempt) {
+                $kl_email = mysqli_real_escape_string($mysqli, strtolower($email));
+                $kl_agent = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM users WHERE user_email = '$kl_email' AND user_type = 1 LIMIT 1"));
+                $keyless_attempt = (bool) $kl_agent;
+            }
             $login_wait = rivetLoginThrottle($email, (string) getIP(), $keyless_attempt);
             if ($login_wait > 0) {
                 header("HTTP/1.1 429 Too Many Requests");
                 header("Retry-After: $login_wait");
                 // IT-RT4: one row per (address, account) per window, at most 10 per address (a refused POST used to write a row every time)
-                if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many sign-in attempts for $email")) {
+                if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many sign-in attempts for $email", 400, 'Too many sign-in attempts for %')) {
                     logAction("Login", "Throttled", "Too many sign-in attempts for $email");
                 }
                 $response = "
@@ -659,12 +657,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             $mfa_throttled = true;
                             header("HTTP/1.1 429 Too Many Requests");
                             header("Retry-After: $mfa_wait");
-                            if (!$mfa_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many MFA attempts for $user_email")) {   // IT-RT4: deduped like the password step
+                            if (!$mfa_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many MFA attempts for $user_email", 400, 'Too many MFA attempts for %')) {   // IT-RT4: deduped like the password step
                                 logAction("Login", "Throttled", "Too many MFA attempts for $user_email");
                             }
                             $response = "
-                              <div class='alert alert-danger'>
-                                Too many attempts. Please wait a few minutes and try again.
+                              <div class='alert alert-" . ($mfa_busy ? 'warning' : 'danger') . "'>
+                                " . ($mfa_busy ? 'The server is busy. Please try again in a moment.' : 'Too many attempts. Please wait a few minutes and try again.') . "
                               </div>";
                         }
                     }

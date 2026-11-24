@@ -108,7 +108,8 @@ if ($resource === 'oauth') {
 if ($resource === 'auth') {
     // Tight per-IP limit on the unauthenticated login path. FAILS CLOSED if Redis is down (logout stays available)
     // so the throttle cannot be lifted by taking Redis away. auth.php also enforces a per-user failed-login lockout.
-    $auth_ip = getIP();
+    // IT-RT5: keyed on the address bucket (an IPv6 /64): one address per request inside a /64 dodged this limit, and each request ran the 64 MiB Argon2id check.
+    $auth_ip = rivetAddressBucket((string) getIP());
     // IT-RT2: sign-out (DELETE) is not counted at all: with Redis up it used to be refused once the sign-in bucket of a shared address was full.
     if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'DELETE' && !api_rate_limit('auth_ip:' . $auth_ip, 30, 60, true)) {
         header('Retry-After: ' . api_rate_limit_retry_after());
@@ -167,7 +168,7 @@ if ($resource === 'panel_enroll' || $resource === 'panel_me' || $resource === 'p
 if (in_array($resource, ['portal_auth', 'portal_home', 'portal_devices', 'portal_checklist', 'portal_announcements', 'portal_notifications'], true)) {
     if ($resource === 'portal_auth' && $method !== 'DELETE') {
         // Same posture as /auth: a tight per-IP limit that fails closed if Redis is down, so the throttle cannot be lifted by taking Redis away.
-        if (!api_rate_limit('portal_auth_ip:' . getIP(), 30, 60, true)) {
+        if (!api_rate_limit('portal_auth_ip:' . rivetAddressBucket((string) getIP()), 30, 60, true)) {
             header('Retry-After: ' . api_rate_limit_retry_after());
             api_error(429, 'Rate limit exceeded');
         }
@@ -216,11 +217,15 @@ if (preg_match('/^Bearer\s+(\S+)$/i', $authHeader, $im) && \ITFlow\Integration\I
     }
     if (!$int_auth['ok']) {
         // Bad tokens are audited, but a flood of them must not become a flood of audit rows: 60 per IP per minute, then 429.
-        if (!api_rate_limit('int_bad_ip:' . $int_ip, 60, 60)) {
+        // IT-RT5: per address bucket (an IPv6 /64), and the audit row is written through rivetLogRoom (60 per bucket per minute, a global ceiling, and a
+        // database-counted cap that still holds with Redis down), so a flood of bad tokens is not a flood of log rows.
+        if (!api_rate_limit('int_bad_ip:' . rivetAddressBucket($int_ip), 60, 60)) {
             header('Retry-After: ' . api_rate_limit_retry_after());
             \ITFlow\Integration\ApiResponse::error(429, 'rate_limited', 'Too many rejected requests.');
         }
-        \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Integration Token', 'Rejected', 'Access token rejected: ' . $int_auth['reason'], 0, $int_ip);
+        if (rivetLogRoom($mysqli, 'Integration Token', 'Rejected', $int_ip, 60, 60, null, 300)) {
+            \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Integration Token', 'Rejected', 'Access token rejected: ' . $int_auth['reason'], 0, $int_ip);
+        }
         \ITFlow\Integration\ApiResponse::error(401, 'invalid_token', 'The access token is missing, invalid or expired.');
     }
     $integration_client = $int_auth['client'];
@@ -301,7 +306,7 @@ if ($integration_client === null && !$api_user_id && !empty($_SERVER['HTTP_X_API
     // The old X-Api-Key header is not a credential any more. Say so plainly (the key itself is never read, logged or compared); the audit
     // line lets an administrator see which address still sends it.
     $int_ip = (string) getIP();
-    if (api_rate_limit('legacy_off_ip:' . $int_ip, 60, 60)) {
+    if (api_rate_limit('legacy_off_ip:' . rivetAddressBucket($int_ip), 60, 60) && rivetLogRoom($mysqli, 'Integration API', 'Legacy Key Refused', $int_ip, 60, 60, null, 300)) {
         \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Integration API', 'Legacy Key Refused', 'X-Api-Key refused: legacy API keys are no longer accepted', 0, $int_ip);
     }
     header('WWW-Authenticate: Bearer');

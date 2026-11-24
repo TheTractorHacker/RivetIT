@@ -95,7 +95,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $url = "https://$config_base_url/client/login_reset.php?" . http_build_query(['email' => $row['user_email'], 'token' => $token, 'client' => $client]);
             // IT-RT-IT-AUTH-2: the link is good for one hour (the nightly cron still clears every token as a backstop).
             mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash', user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = $user_id LIMIT 1");
-            mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client");
+            mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client" . rivetLogClockSql($mysqli));
 
             // Send reset email
             $mt = renderMailTemplate($mysqli, 'password_reset', [
@@ -124,7 +124,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             // Error handling
             if ($mail !== true) {
                 mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Mail', notification = 'Failed to send email to $email'");
-                mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Mail', log_action = 'Error', log_description = 'Failed to send email to $email regarding $subject. $mail'");
+                mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Mail', log_action = 'Error', log_description = 'Failed to send email to $email regarding $subject. $mail'" . rivetLogClockSql($mysqli));
             }
             //End Mail IF
           };
@@ -204,7 +204,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             require_once '../includes/security_sessions.php';
             secSessionsOnPasswordChange($mysqli, $user_id, null);
             userRevokeBearerCredentials($mysqli, (int) $user_id);   // employee API tokens end with the old password (IT-DS-109, IT-DS-17)
-            mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact User', log_action = 'Modify', log_description = 'Reset portal password for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client, log_user_id = $user_id");
+            mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact User', log_action = 'Modify', log_description = 'Reset portal password for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client, log_user_id = $user_id" . rivetLogClockSql($mysqli));
 
             // Send confirmation email
             $mt = renderMailTemplate($mysqli, 'password_changed', [
@@ -234,7 +234,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             // Error handling
             if ($mail !== true) {
                 mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Mail', notification = 'Failed to send email to $email'");
-                mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Mail', log_action = 'Error', log_description = 'Failed to send email to $email regarding $subject. $mail'");
+                mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Mail', log_action = 'Error', log_description = 'Failed to send email to $email regarding $subject. $mail'" . rivetLogClockSql($mysqli));
             }
 
             // Redirect to login page

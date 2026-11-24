@@ -26,8 +26,8 @@ for ($i = 0; $i < 5; $i++) { mysqli_query($m, "INSERT INTO logs SET log_type='AP
 itrtOk(rivetAccountFailures('clk@example.test', 'password', 300) === 5, 'baseline: 5 failures on the company clock are counted');
 // 1) writers on the DB clock (+00:00) write rows that look 9 h old to the company-clock reader: raw INSERTs, the old way
 $w = itrtDb();   // a second connection, zone +00:00
-mysqli_query($w, "INSERT INTO logs (log_type, log_action, log_description, log_ip) SELECT 'Push Denied','Denied','x','192.0.2.9' FROM seq_1_to_20000");
-itrtOk(rivetAccountFailures('clk@example.test', 'password', 300) === 5, '20000 raw rows from a connection on the DB clock do not blind the counter (floor margin)');
+mysqli_query($w, "INSERT INTO logs (log_type, log_action, log_description, log_ip) SELECT 'Push Denied','Denied','x','192.0.2.9' FROM seq_1_to_2000");
+itrtOk(rivetAccountFailures('clk@example.test', 'password', 300) === 5, '2000 raw rows from a connection on the DB clock do not blind the counter (floor margin, IT-RT5: 3000 rows)');
 // 2) logAction() from that connection stamps the company clock
 $GLOBALS['mysqli'] = $w;
 $session_ip = '192.0.2.9'; $session_user_id = 0; $session_user_agent = 'x';
@@ -39,7 +39,7 @@ itrtOk(abs($diff) <= 5, "a row logged through logAction() from a DB-clock connec
 // 3) many mis-stamped rows (more than the margin): the floor stays at the margin, never past it
 mysqli_query($w, "INSERT INTO logs (log_type, log_action, log_description, log_ip) SELECT 'Push Denied','Denied','x','192.0.2.9' FROM seq_1_to_30000");
 $max = (int) mysqli_fetch_row(mysqli_query($m, 'SELECT MAX(log_id) FROM logs'))[0];
-itrtOk(rivetLogsFloorIdSince($m, 300) <= $max - 25000, 'the floor never rises above the newest 25000 rows');
+itrtOk(rivetLogsFloorIdSince($m, 300) <= $max - RIVET_LOG_FLOOR_MARGIN, 'IT-RT5: the floor never rises above the newest ' . RIVET_LOG_FLOOR_MARGIN . ' rows (was 25000: every counter read at least that many rows)');
 mysqli_query($m, "DELETE FROM logs WHERE log_type IN ('Noise','Push Denied') OR log_ip LIKE '192.0.2.%' OR log_user_id = $u");
 mysqli_query($m, "DELETE FROM users WHERE user_id = $u");
 mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC' WHERE company_id = 1");

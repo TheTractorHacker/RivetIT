@@ -417,7 +417,7 @@ final class IntegrationAuth
     public static function recentFailures(\mysqli $db, string $ip, ?int $clientId): int
     {
         $sql = "SELECT COUNT(*) AS n FROM logs WHERE log_type = 'Integration Token' AND log_action = 'Failed' AND log_ip = ?
-            AND log_created_at > (NOW() - INTERVAL 10 MINUTE)";
+            AND log_created_at > (" . self::logNow($db) . " - INTERVAL 10 MINUTE)";
         $types = 's';
         $p = [substr($ip, 0, 45)];
         if ($clientId !== null) {
@@ -428,6 +428,12 @@ final class IntegrationAuth
         return (int) (self::one($db, $sql, $types, $p)['n'] ?? 0);
     }
 
+    /** "now" on the clock the log rows are stamped with (the company zone), or NOW() when that cannot be resolved. */
+    private static function logNow(\mysqli $db): string
+    {
+        return function_exists('rivetGuardNow') ? rivetGuardNow($db) : 'NOW()';
+    }
+
     /** One audit line (logs table plus the structured audit trail when available). Never put a secret or token in $description. */
     public static function audit(\mysqli $db, string $type, string $action, string $description, int $clientId = 0, string $ip = ''): void
     {
@@ -435,7 +441,8 @@ final class IntegrationAuth
         $ua = substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250);
         $ip = substr($ip, 0, 45);
         try {
-            $st = $db->prepare('INSERT INTO logs SET log_type = ?, log_action = ?, log_description = ?, log_ip = ?, log_user_agent = ?, log_entity_id = ?');
+            // IT-RT5: stamped on the company clock like every other log row (rivetLogClockSql), not the connection's zone: the sign-in counters search the log by time.
+            $st = $db->prepare('INSERT INTO logs SET log_type = ?, log_action = ?, log_description = ?, log_ip = ?, log_user_agent = ?, log_entity_id = ?' . (function_exists('rivetLogClockSql') ? rivetLogClockSql($db) : ''));
             $st->bind_param('sssssi', $type, $action, $desc, $ip, $ua, $clientId);
             $st->execute();
             $st->close();

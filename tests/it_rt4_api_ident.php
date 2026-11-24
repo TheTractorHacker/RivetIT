@@ -48,7 +48,10 @@ for ($i = 0; $i < 30; $i++) { $gate('198.18.2.7', "invented$i@example.test", 0, 
 $addr = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type='API Login' AND log_ip='198.18.2.7'"))[0];
 itrtOk($addr >= 25, "C: the shared address has burnt the address-wide cap ($addr failure rows)");
 itrtOk($gate('198.18.2.7', 'tech@example.test', $u, 'tech@example.test') > 0, 'C: tech, recognised at that address, still gets to try their password');
-itrtOk($gate('198.18.2.7', 'other-invented@example.test', 0, '') === 0, 'C: a further invented name from that address is still refused');
+// IT-RT5: the exemption is decided from the ADDRESS alone (some account signed in from it), never from the typed name, so a real and an invented name get the same answer
+itrtOk($gate('198.18.2.7', 'other-invented@example.test', 0, '') > 0, 'C: IT-RT5: a further invented name from that recognised address is let through too (the answer does not depend on the name)');
+for ($i = 0; $i < 5; $i++) { $gate('198.18.2.7', 'repeat@example.test', 0, ''); }
+itrtOk($gate('198.18.2.7', 'repeat@example.test', 0, '') === 0, 'C: ...but one typed name is still capped to 5 per address');
 $clean();
 
 // 4) keyed tag
