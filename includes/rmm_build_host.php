@@ -983,7 +983,7 @@ function rivetBuildHostPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm, int $jobI
     if ($j === null || !in_array($j['state'], ['verifying', 'built'], true)) {
         return ['ok' => false, 'message' => 'That build cannot be published.'];
     }
-    $lk = mysqli_query($mysqli, "SELECT GET_LOCK('" . (defined('RIVET_AGENT_FEED_LOCK') ? RIVET_AGENT_FEED_LOCK : 'rivet_agent_feed') . "', 0)");
+    $lk = mysqli_query($mysqli, "SELECT GET_LOCK(" . (defined('RIVET_AGENT_FEED_LOCK_SQL') ? RIVET_AGENT_FEED_LOCK_SQL : "CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivet_agent_feed')") . ", 0)");
     if (!$lk || (int) mysqli_fetch_row($lk)[0] !== 1) {
         return ['ok' => false, 'busy' => true, 'message' => 'Another publish is running. Try again in a minute.'];
     }
@@ -1098,6 +1098,6 @@ function rivetBuildHostPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm, int $jobI
 
         return ['ok' => true, 'message' => 'Version ' . $j['version'] . ' is published.'];
     } finally {
-        mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . (defined('RIVET_AGENT_FEED_LOCK') ? RIVET_AGENT_FEED_LOCK : 'rivet_agent_feed') . "')");
+        mysqli_query($mysqli, "SELECT RELEASE_LOCK(" . (defined('RIVET_AGENT_FEED_LOCK_SQL') ? RIVET_AGENT_FEED_LOCK_SQL : "CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivet_agent_feed')") . ")");
     }
 }

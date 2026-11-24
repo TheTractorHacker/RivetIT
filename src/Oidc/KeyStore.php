@@ -27,7 +27,7 @@ final class KeyStore
         $row = self::activeRow($db);
         if ($row === null) {
             // Serialise first-use creation so two simultaneous first requests do not make two keys.
-            $got = (int) ($db->query("SELECT GET_LOCK('rivetit_oidc_key', 5) AS l")->fetch_assoc()['l'] ?? 0);
+            $got = (int) ($db->query("SELECT GET_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivetit_oidc_key'), 5) AS l")->fetch_assoc()['l'] ?? 0);
             try {
                 $row = self::activeRow($db);
                 if ($row === null) {
@@ -39,7 +39,7 @@ final class KeyStore
                 }
             } finally {
                 if ($got === 1) {
-                    $db->query("DO RELEASE_LOCK('rivetit_oidc_key')");
+                    $db->query("DO RELEASE_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivetit_oidc_key'))");
                 }
             }
         }
@@ -89,7 +89,7 @@ final class KeyStore
     public static function rotate(\mysqli $db, int $userId): array
     {
         $overlap = OidcConfig::ID_TOKEN_TTL_MAX + OidcConfig::KEY_OVERLAP_SKEW;
-        $got = (int) ($db->query("SELECT GET_LOCK('rivetit_oidc_key', 10) AS l")->fetch_assoc()['l'] ?? 0);
+        $got = (int) ($db->query("SELECT GET_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivetit_oidc_key'), 10) AS l")->fetch_assoc()['l'] ?? 0);
         if ($got !== 1) {
             throw new \RuntimeException('Another key operation is running');
         }
@@ -109,7 +109,7 @@ final class KeyStore
             $db->query("DELETE FROM oidc_signing_keys WHERE okey_status = 'retired' AND okey_publish_until < NOW() - INTERVAL 30 DAY");
             return ['kid' => $kid, 'retired' => $retired, 'publish_until_seconds' => $overlap];
         } finally {
-            $db->query("DO RELEASE_LOCK('rivetit_oidc_key')");
+            $db->query("DO RELEASE_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivetit_oidc_key'))");
         }
     }
 

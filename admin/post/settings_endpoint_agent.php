@@ -201,14 +201,14 @@ if (isset($_POST['agent_feed'])) {
 
         case 'step':
             $asset = is_string($_POST['asset'] ?? null) ? trim($_POST['asset']) : '';
-            $lk = mysqli_query($mysqli, "SELECT GET_LOCK('" . RIVET_AGENT_FEED_LOCK . "', 0)");
+            $lk = mysqli_query($mysqli, "SELECT GET_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ", 0)");
             if (!$lk || (int) mysqli_fetch_row($lk)[0] !== 1) {
                 $af_reply(false, 'Another publish is running. Wait for it to finish.', ['status' => 'refused', 'asset' => $asset], 409);
             }
             try {
                 $sr = rivetAgentFeedStep($mysqli, $rmm, $ea_who, $af_tag, $asset, $af_opt);
             } finally {
-                mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . RIVET_AGENT_FEED_LOCK . "')");
+                mysqli_query($mysqli, "SELECT RELEASE_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ")");
             }
             $af_reply($sr['ok'], $sr['message'], ['status' => $sr['status'], 'asset' => $sr['asset']], $sr['ok'] ? 200 : ($sr['status'] === 'failed' ? 502 : 422));
 

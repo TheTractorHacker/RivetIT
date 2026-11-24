@@ -354,7 +354,8 @@ if (isset($_GET['ticket_id'])) {
         // "Initial Issue" reply so it appears in the reply history below.
         if ($ticket_initial_issue_reply_id === null && trim($ticket_details) !== '') {
             // IT-DS-183: two simultaneous first views must not both insert it - take a per-ticket lock and re-read the pointer under it
-            $ii_lock_name = 'rivet_initial_issue_' . intval($ticket_id);
+            // IT-RT3: GET_LOCK names are server-wide (one MariaDB serves beta, prod and the demos): prefix a digest of the database name
+            $ii_lock_name = substr(sha1((string) (mysqli_fetch_row(mysqli_query($mysqli, 'SELECT DATABASE()'))[0] ?? '')), 0, 12) . ':rivet_initial_issue_' . intval($ticket_id);
             $ii_lock = mysqli_fetch_row(mysqli_query($mysqli, "SELECT GET_LOCK('$ii_lock_name', 5)"));
             $ii_fresh = mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_initial_issue_reply_id FROM tickets WHERE ticket_id = " . intval($ticket_id)));
             if ($ii_fresh && $ii_fresh[0] !== null) {
