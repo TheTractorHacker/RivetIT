@@ -385,6 +385,56 @@ rivetit_restore_import() {
     return "${rc}"
 }
 
+# _preflight_make_confined_account PRIVS_CSV DEFINERS_FILE: on the private temporary server, create an account that holds exactly the restore account's
+# privileges on the throwaway schema (and the DEFINER accounts the dump names, locked, with the same privileges, so a trigger can fire), then write a
+# client defaults file for it in the root-only control folder (the password never reaches an argument list). IT-RT7: the test import used to run as
+# the temporary server's root, which passes every privilege and DEFINER error the confined account of the REAL import would hit. Prints the defaults file
+# path; returns 1 (with nothing created that matters: the server is thrown away) when the account cannot be built, and the caller then falls back to root.
+_preflight_make_confined_account() {
+    local privs_csv="$1" definers_file="$2" acct pw pw2 plist="" pv sql="" du dh d q bs sq
+    bs='\'; sq="'"
+    [[ -n "${_PREFLIGHT_TEMP_PID}" && -n "${_PREFLIGHT_CTL_DIR}" && -n "${_PREFLIGHT_TEMP_DEFAULTS}" ]] || return 1
+    acct="rcheck_u${RANDOM}${RANDOM}"
+    pw="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+    pw2="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"   # the definer accounts are never logged into
+    [[ ${#pw} -ge 16 && ${#pw2} -ge 16 ]] || return 1
+    local IFS=','
+    for pv in ${privs_csv}; do
+        pv="${pv#"${pv%%[![:space:]]*}"}"; pv="${pv%"${pv##*[![:space:]]}"}"
+        [[ -n "${pv}" ]] || continue
+        [[ "${pv}" =~ ^[A-Z][A-Z\ ]*$ ]] || return 1
+        [[ "${pv}" != "USAGE" ]] || continue
+        [[ "${pv}" != "ALL" ]] || pv="ALL PRIVILEGES"
+        plist+="${plist:+, }${pv}"
+    done
+    unset IFS
+    [[ -n "${plist}" ]] || return 1
+    q="\`${_PREFLIGHT_SCRATCH_DB}\`"
+    sql="CREATE USER '${acct}'@'localhost' IDENTIFIED BY '${pw}';
+GRANT ${plist} ON ${q}.* TO '${acct}'@'localhost';
+"
+    if [[ -n "${definers_file}" && -s "${definers_file}" ]]; then
+        while IFS= read -r d || [[ -n "${d}" ]]; do
+            [[ "${d}" == *@* ]] || continue
+            du="${d%@*}"; dh="${d##*@}"
+            du="${du//${bs}/${bs}${bs}}"; du="${du//${sq}/${sq}${sq}}"; dh="${dh//${bs}/${bs}${bs}}"; dh="${dh//${sq}/${sq}${sq}}"
+            sql+="CREATE USER IF NOT EXISTS '${du}'@'${dh}' IDENTIFIED BY '${pw2}';
+GRANT ${plist} ON ${q}.* TO '${du}'@'${dh}';
+"
+        done < "${definers_file}"
+    fi
+    # the account may create objects for the definers above (the real account is one of them, or the dump has none)
+    sql+="GRANT SET USER ON *.* TO '${acct}'@'localhost';
+"
+    printf '%s' "${sql}" | mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" --force >/dev/null 2>"${_PREFLIGHT_CTL_DIR}/acct.err" || true
+    # a bad CREATE/GRANT must not be hidden by --force: prove the account holds what was asked
+    mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" -N -B -e "SHOW GRANTS FOR '${acct}'@'localhost'" 2>/dev/null | grep -q -F "${q}" || return 1
+    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=%s\nmax_allowed_packet=1G\n' "${_PREFLIGHT_TEMP_DIR}/run/s.sock" "${acct}" "${pw}" > "${_PREFLIGHT_CTL_DIR}/acct.cnf"
+    chmod 600 "${_PREFLIGHT_CTL_DIR}/acct.cnf"
+    mysql --defaults-file="${_PREFLIGHT_CTL_DIR}/acct.cnf" -e 'SELECT 1' >/dev/null 2>&1 || return 1
+    printf '%s' "${_PREFLIGHT_CTL_DIR}/acct.cnf"
+}
+
 # sql_dump_preflight: check a dump BEFORE anything in the target database is dropped.
 #  1. The whole dump goes through deploy/lib/sql_dump_filter.php, an exact-allowlist tokenizer (strings, comments, executable comments, DELIMITER):
 #     anything it does not recognise is hostile (a backslash command, USE/CONNECT/SOURCE/LOAD DATA/SYSTEM/GRANT, CREATE/DROP DATABASE, a
@@ -418,8 +468,9 @@ sql_dump_preflight() {
         info "The target's global sql_mode (${target_modes%%|*}) includes NO_BACKSLASH_ESCAPES / ANSI_QUOTES; the restore session overrides it with a pinned sql_mode, so the dump is read the way it was checked."
     fi
     # The restore must not run as a server-wide account: whatever slips through the checks is then confined to the target schema.
-    local acct_why privs_file filter_args=()
+    local acct_why privs_file definers_file confined=0 filter_args=()
     privs_file="$(mktemp)"; register_tmpfile "${privs_file}"
+    definers_file="$(mktemp)"; register_tmpfile "${definers_file}"
     if ! acct_why="$(_restore_account_reason "${defaults_file}" "${db}" "${deny_file}" "${privs_file}")"; then
         if [[ "${RIVETIT_RESTORE_ALLOW_PRIVILEGED:-0}" == "1" ]]; then
             warn "The restore account is not confined to the application schema (${acct_why}); continuing because RIVETIT_RESTORE_ALLOW_PRIVILEGED=1."
@@ -432,17 +483,33 @@ sql_dump_preflight() {
         # would pass it, then the real import died midway).
         local cur_user
         cur_user="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null || true)"
+        confined=1
         filter_args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
         [[ -z "${cur_user}" ]] || filter_args+=(--current-user="${cur_user}")
     fi
     # IT-RT6: "/*M!100616" comments are executed only by MariaDB >= 10.6.16; the checker needs to know which server will read the dump.
     local server_version
     server_version="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null || true)"
-    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
+    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" --definers-file="${definers_file}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
     fi
     info "The dump passed the statement allowlist check."
+    # IT-RT7: every DEFINER the dump names, against the target's accounts. A confined restore account was already compared by the checker (a DEFINER other
+    # than the account itself is refused). A privileged restore can create an object for any account, whether it exists or not; an object whose definer
+    # does not exist is created with a warning and then fails every time it is used ("The user specified as a definer does not exist"), so say so now.
+    if [[ ${confined} -eq 0 && -s "${definers_file}" ]]; then
+        local have_accts missing_d="" dn
+        if have_accts="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(User, '@', LOWER(Host)) FROM mysql.user" 2>/dev/null)"; then
+            while IFS= read -r dn || [[ -n "${dn}" ]]; do
+                [[ -n "${dn}" ]] || continue
+                grep -qxF -- "${dn}" <<<"${have_accts}" || missing_d+="${dn} "
+            done < "${definers_file}"
+            [[ -z "${missing_d}" ]] || warn "The dump creates triggers/views/routines for DEFINER account(s) that do not exist on the target server (${missing_d% }): they will be created but fail when used. Create the account(s) or edit the dump."
+        else
+            warn "Cannot read mysql.user to compare the dump's DEFINER accounts ($(tr '\n' ' ' < "${definers_file}" | cut -c1-120)) with the target's; check them by hand."
+        fi
+    fi
 
     local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-extra-file"
     if [[ -z "${scratch_defaults}" ]]; then
@@ -504,7 +571,20 @@ sql_dump_preflight() {
     local imp_err imp_why=""
     imp_err="$(mktemp)"; register_tmpfile "${imp_err}"
     # IT-RT5: a time limit on top of the per-statement limit (max_statement_time in the pinned session): a dump that loops or waits cannot hang the restore.
-    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet=1G "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
+    # IT-RT7: on the private temporary server the test import runs as an account with the restore account's privileges on the throwaway schema (not as the
+    # server's root), so a privilege / DEFINER error the real import would hit shows here, before anything is dropped.
+    local imp_defaults="${scratch_defaults}" imp_opt="${scratch_opt}" acct_defaults=""
+    if [[ ${confined} -eq 1 && -n "${_PREFLIGHT_TEMP_PID}" ]]; then
+        if acct_defaults="$(_preflight_make_confined_account "$(head -n1 "${privs_file}" 2>/dev/null || true)" "${definers_file}")" && [[ -n "${acct_defaults}" ]]; then
+            imp_defaults="${acct_defaults}"; imp_opt="--defaults-file"
+            info "The test import runs as an account with the restore account's privileges on the throwaway schema."
+        else
+            warn "Could not build a confined account on the temporary server; the test import runs as its root and cannot show privilege / DEFINER errors (the checker above covers them)."
+        fi
+    else
+        warn "The test import does not run as the restore account (it runs as the scratch server's own account): privilege and DEFINER errors are judged by the checker above only."
+    fi
+    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${imp_opt}=${imp_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet=1G "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
     _PREFLIGHT_CHILD=$!
     wait "${_PREFLIGHT_CHILD}" || rc=$?
     _PREFLIGHT_CHILD=""
