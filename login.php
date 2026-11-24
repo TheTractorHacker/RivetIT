@@ -274,14 +274,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
         if ($pm_row && $pm_code !== '') {
             require_once __DIR__ . '/includes/redis_guards.php';
             // IT-RT3: count/verify/record one request at a time per account (same reason as the agent MFA step)
-            $pm_wait = rivetSigninLock($mysqli, 'webmfa:' . strtolower((string) $pm_row['user_email']), 3) ? rivetLoginThrottle('pmfa:' . (string) $pm_row['user_email'], (string) getIP()) : 30;
+            // IT-RT4: cheap refusal first without the lock, then the lock shared with the API second-factor step (rivetWebMfaGate)
+            $pm_busy = false;
+            $pm_wait = rivetWebMfaGate($mysqli, 'pmfa:' . (string) $pm_row['user_email'], (int) $pm_row['user_id'], (string) getIP(), $pm_busy);
         }
 
         if ($pm_wait > 0) {
             header("HTTP/1.1 429 Too Many Requests");
             header("Retry-After: $pm_wait");
             $pm_thr_desc = "Too many department MFA attempts for " . sanitizeInput($pm_row['user_email']);
-            if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, $pm_thr_desc)) {   // IT-RT4: deduped like the password step
+            if (!$pm_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, $pm_thr_desc)) {   // IT-RT4: deduped like the password step
                 logAction("Login", "Throttled", $pm_thr_desc);
             }
             $response = "
@@ -649,13 +651,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                         // IT-RT3: count, verify and record one request at a time per account. With Redis down the only account budget is the count
                         // of failure rows, and 30 parallel guesses all read the same count before any of them wrote a row (14 codes checked
                         // against a budget of 10). A TOTP check is cheap, so the lock is held to the end of the request.
-                        $mfa_lock_ok = rivetSigninLock($mysqli, 'webmfa:' . strtolower($user_email), 3);
-                        $mfa_wait = $mfa_lock_ok ? rivetLoginThrottle('mfa:' . $user_email, (string) getIP()) : 30;
+                        // IT-RT4: the cheap refusal runs WITHOUT the lock and the lock is shared with the API step (rivetWebMfaGate); a busy lock answers
+                        // "retry in a moment" with a 1 s Retry-After and is not logged as Throttled.
+                        $mfa_busy = false;
+                        $mfa_wait = rivetWebMfaGate($mysqli, 'mfa:' . $user_email, (int) $user_id, (string) getIP(), $mfa_busy);
                         if ($mfa_wait > 0) {
                             $mfa_throttled = true;
                             header("HTTP/1.1 429 Too Many Requests");
                             header("Retry-After: $mfa_wait");
-                            if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many MFA attempts for $user_email")) {   // IT-RT4: deduped like the password step
+                            if (!$mfa_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many MFA attempts for $user_email")) {   // IT-RT4: deduped like the password step
                                 logAction("Login", "Throttled", "Too many MFA attempts for $user_email");
                             }
                             $response = "

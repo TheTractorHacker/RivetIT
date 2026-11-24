@@ -530,6 +530,41 @@ function rivetMfaAccountRefused(string $email, string $rawIp): bool
     return rivetAccountFailures($email, 'mfa', 300, $rawIp) >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA;
 }
 
+/** IT-RT4: the one lock key of an account's second-factor step, shared by the web (agent and department) and the mobile / employee API. */
+function rivetMfaLockKey(int $userId): string
+{
+    return 'apisignin:u' . $userId . ':mfa';
+}
+
+/**
+ * IT-RT4: the gate of the WEB second-factor step (agent 'mfa:' and department 'pmfa:'). The cheap refusal (the database-counted account ceiling) runs
+ * WITHOUT the lock, so a password holder flooding the step after the 10-code budget is spent no longer queues the real user behind 3-second lock waits (the
+ * lock was taken first and held to the end of the request). Only a request that is going to verify a code takes the lock, shared with the API step
+ * (rivetMfaLockKey), so a mixed web + API burst cannot exceed the 10-code budget; it is released again at once when the counters refuse.
+ * On success the lock stays held to the end of the request (the caller writes its failure row first). $busy = the lock could not be had (answer "retry
+ * in a moment", do not log it as Throttled). @return int seconds to wait (0 = go ahead and verify)
+ */
+function rivetWebMfaGate(\mysqli $db, string $throttleKey, int $userId, string $ip, bool &$busy): int
+{
+    $busy = false;
+    $plain = (string) preg_replace('/^p?mfa:/', '', $throttleKey);
+    if (rivetMfaAccountRefused($plain, $ip)) {
+        return 300;
+    }
+    $lock = rivetMfaLockKey($userId);
+    if (!rivetSigninLock($db, $lock, 2)) {
+        $busy = true;
+
+        return 1;
+    }
+    $wait = rivetLoginThrottle($throttleKey, $ip);
+    if ($wait > 0) {
+        rivetSigninLockRelease($db, $lock);
+    }
+
+    return $wait;
+}
+
 /** Failures one address may have for one submitted name / for one account, and across every name, inside 5 minutes (mobile and employee API sign-in). */
 const RIVET_API_SIGNIN_PAIR_LIMIT = 5;
 const RIVET_API_SIGNIN_ADDRESS_LIMIT = 25;
