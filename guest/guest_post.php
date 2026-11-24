@@ -4,6 +4,7 @@ require_once "../config.php";
 require_once "../functions.php";
 require_once "../includes/load_global_settings.php";
 
+ini_set('session.use_strict_mode', '1');   // IT-RT2-AUTH-9: never adopt a session id the browser made up
 session_start();
 
 require_once "../includes/inc_set_timezone.php"; // Must be included after session_start to work

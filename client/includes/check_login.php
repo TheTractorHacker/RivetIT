@@ -21,6 +21,7 @@
  */
 
 if (!isset($_SESSION)) {
+    ini_set('session.use_strict_mode', '1');   // IT-RT2-AUTH-9: never adopt a session id the browser made up
     // HTTP Only cookies
     ini_set("session.cookie_httponly", true);
     if ($config_https_only) {
