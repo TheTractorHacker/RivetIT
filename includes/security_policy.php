@@ -533,34 +533,59 @@ if (!function_exists('secSetting')) {
             return true;
         }
 
-        return $secret !== '' && $provided !== null && $provided !== '' && hash_equals($secret, $provided);
+        return $secret !== '' && (($provided !== null && $provided !== '' && hash_equals($secret, $provided)) || secLoginKeyPassCookieAllows($secret));
     }
 
     /**
      * IT-RT-IT-AUTH-8: after a sign-out the person lands on a sign-in page that is hidden behind the login key. The key used to be put in the
      * redirect URL (history, referrer, proxy logs, and readable by a session that never presented it). Now a short-lived HttpOnly cookie carries
-     * a MAC of an expiry time under the key, and login.php treats a valid cookie as "the key was presented". The key itself is never echoed.
+     * a MAC of an expiry time and login.php treats a valid cookie as "the key was presented". The key itself is never echoed.
+     * IT-RT2-AUTH-8: the MAC is keyed with a SERVER-ONLY secret (derived from the settings key in config.php) and covers a digest of the login key, so
+     * the low-entropy key cannot be recovered from the cookie offline, and changing the key invalidates every pass. The lifetime is fixed (15 minutes
+     * from sign-out): nothing re-issues or slides it. Where the server secret is unavailable no pass can be made or accepted.
      */
+    function secLoginKeyPassServerSecret(): string
+    {
+        $k = (string) ($GLOBALS['config_settings_enc_key'] ?? '');
+
+        return $k === '' ? '' : hash('sha256', 'rivetit-login-key-pass-server-secret|' . $k, true);
+    }
+
     function secLoginKeyPassValue(string $secret, ?int $expires = null): string
     {
         $expires ??= time() + 900;
+        $server = secLoginKeyPassServerSecret();
+        if ($server === '' || $secret === '') {
+            return '';
+        }
 
-        return $expires . '.' . hash_hmac('sha256', 'rivetit-login-key-pass:' . $expires, $secret);
+        return $expires . '.' . hash_hmac('sha256', 'rivetit-login-key-pass:' . $expires . ':' . hash('sha256', $secret), $server);
     }
 
     function secLoginKeyPassValid(string $secret, string $value): bool
     {
-        if ($secret === '' || !preg_match('/^(\d{9,12})\.([0-9a-f]{64})$/', $value, $m) || (int) $m[1] < time()) {
+        if ($secret === '' || !preg_match('/^(\d{9,12})\.([0-9a-f]{64})$/', $value, $m) || (int) $m[1] < time() || (int) $m[1] > time() + 900) {
             return false;
         }
+        $expected = secLoginKeyPassValue($secret, (int) $m[1]);
 
-        return hash_equals(secLoginKeyPassValue($secret, (int) $m[1]), $value);
+        return $expected !== '' && hash_equals($expected, $value);
     }
 
     function secLoginKeyPassSet(string $secret): void
     {
-        $https = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
-        setcookie('rivet_lk', secLoginKeyPassValue($secret), ['expires' => time() + 900, 'path' => '/', 'secure' => $https, 'httponly' => true, 'samesite' => 'Lax']);
+        $value = secLoginKeyPassValue($secret);
+        if ($value === '') {
+            return;
+        }
+        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') || !empty($GLOBALS['config_https_only']);
+        setcookie('rivet_lk', $value, ['expires' => time() + 900, 'path' => '/', 'secure' => $https, 'httponly' => true, 'samesite' => 'Lax']);
+    }
+
+    /** True when the request carries a valid post-sign-out pass cookie for the stored login key (so passkey sign-in works on that page too). */
+    function secLoginKeyPassCookieAllows(string $secret): bool
+    {
+        return $secret !== '' && !empty($_COOKIE['rivet_lk']) && is_string($_COOKIE['rivet_lk']) && secLoginKeyPassValid($secret, $_COOKIE['rivet_lk']);
     }
 
     /** The login key a non-browser client sent: the X-Login-Key header, else `login_key` in the (already parsed) JSON body, else ?key= (what the web page uses). */

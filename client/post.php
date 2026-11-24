@@ -368,6 +368,7 @@ if (isset($_POST['add_ticket_comment'])) {
 
     } else {
         // The client does not have access to this ticket
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 }
@@ -488,6 +489,7 @@ if (isset($_POST['add_ticket_feedback'])) {
         redirect();
     } else {
         // The client does not have access to this ticket
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -654,7 +656,12 @@ if (isset($_GET['close_ticket'])) {
     }
 }
 
-if (isset($_GET['logout'])) {
+if (isset($_GET['logout']) || isset($_POST['logout'])) {
+
+    // IT-RT2-AUTH-8: a bare GET from another page must not sign the contact out (token, POST or an own-redirect flag required; else a confirm page).
+    if (!logoutRequestAuthorised()) {
+        logoutConfirmPage();
+    }
 
     setcookie("PHPSESSID", '', time() - 3600, "/");
     unset($_COOKIE['PHPSESSID']);
@@ -966,6 +973,7 @@ if (isset($_POST['add_contact'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -1035,6 +1043,7 @@ if (isset($_POST['edit_contact'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -1150,6 +1159,7 @@ if (isset($_POST['client_add_document'])) {
 
     // Permission check - only primary or technical contacts can create documents
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -1207,6 +1217,7 @@ if (isset($_POST['client_upload_document'])) {
 
     // Permission check - only primary or technical contacts can upload documents
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 

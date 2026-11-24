@@ -1529,6 +1529,53 @@ function validateCSRFToken($token)
     }
 }
 
+/**
+ * IT-RT2-AUTH-8: is this sign-out request really the user's? True for a request that carries the session's CSRF token (POST field or GET
+ * parameter: the Sign out links add it) or one a server-side redirect of this session asked for (logoutAuthorise(), consumed once). A bare
+ * GET ?logout from another page fails, so it cannot sign anyone out.
+ */
+function logoutRequestAuthorised(): bool
+{
+    if (!empty($_SESSION['logout_authorised'])) {
+        unset($_SESSION['logout_authorised']);
+        return true;
+    }
+    $t = $_POST['csrf_token'] ?? $_GET['csrf_token'] ?? null;
+
+    return is_string($t) && !empty($_SESSION['csrf_token']) && hash_equals((string) $_SESSION['csrf_token'], $t);
+}
+
+/** Mark the next ?logout request of THIS session as the app's own (used where a handler redirects the user to sign out). */
+function logoutAuthorise(): void
+{
+    $_SESSION['logout_authorised'] = time();
+}
+
+/** URL of a Sign out link for the current session (the token dies with the session, so a leaked URL is harmless). */
+function logoutUrl(string $base): string
+{
+    return $base . (str_contains($base, '?') ? '&' : '?') . 'logout&csrf_token=' . rawurlencode((string) ($_SESSION['csrf_token'] ?? ''));
+}
+
+/** A one-button page that POSTs the sign-out with the CSRF token. With no session to end it just goes to the sign-in page. Never returns. */
+function logoutConfirmPage(): never
+{
+    if (empty($_SESSION['csrf_token'])) {
+        header('Location: /login.php');
+        exit;
+    }
+    $action = htmlspecialchars((string) strtok((string) ($_SERVER['REQUEST_URI'] ?? ''), '?'), ENT_QUOTES);
+    $tok = htmlspecialchars((string) $_SESSION['csrf_token'], ENT_QUOTES);
+    header('Content-Type: text/html; charset=utf-8');
+    header('X-Frame-Options: DENY');
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+    echo "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Sign out</title>"
+        . "<body style='font-family:sans-serif;max-width:24rem;margin:15vh auto;padding:0 1rem;text-align:center'>"
+        . "<h2>Sign out?</h2><form method=post action=\"$action\"><input type=hidden name=csrf_token value=\"$tok\"><input type=hidden name=logout value=1>"
+        . "<button type=submit style='padding:.6rem 1.4rem;font-size:1rem'>Sign out</button> <a href='/' style='margin-left:1rem'>Cancel</a></form></body>";
+    exit;
+}
+
 /*
  * LEGACY Role validation
  * Admin - 3

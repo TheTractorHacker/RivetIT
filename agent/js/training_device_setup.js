@@ -284,7 +284,7 @@
                 window.location.replace(u);
             };
             // The sign-out is not optional (A21): the device must not keep a RivetIT session.
-            fetch('/agent/post.php?logout', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }).then(go, go);
+            fetch(data.logout_url || '/agent/post.php?logout', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }).then(go, go);
         });
 
         syncLife();

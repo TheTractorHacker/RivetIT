@@ -103,8 +103,7 @@ $config_login_key_secret   = decryptSetting((string) ($row['config_login_key_sec
 if ($config_login_key_required && !isset($_GET['key']) && !empty($_COOKIE['rivet_lk'])) {
     require_once __DIR__ . '/includes/security_policy.php';
     if (secLoginKeyPassValid((string) $config_login_key_secret, (string) $_COOKIE['rivet_lk'])) {
-        $_GET['key'] = (string) $config_login_key_secret;
-        secLoginKeyPassSet((string) $config_login_key_secret);   // sliding: stays good while the page is in use
+        $_GET['key'] = (string) $config_login_key_secret;   // IT-RT2-AUTH-8: the pass has a fixed lifetime; it is not re-issued here (it used to slide forever)
     }
 }
 
@@ -715,6 +714,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                         $_SESSION['csrf_token'] = randomString(32);
                         $_SESSION['logged']     = true;
                         $_SESSION['user_type']  = 1;   // clears a stale department-login marker (index.php routes on it)
+                        // IT-RT2-AUTH-8: this session itself presented the login key; only such a session gets the post-sign-out pass (post/logout.php)
+                        if ($config_login_key_required) {
+                            $_SESSION['login_key_presented'] = true;
+                        }
                         // When and how this agent sign-in happened: the SSO provider (oidc/authorize.php) asks an administrator for a fresh sign-in once it is older than its configured age.
                         $_SESSION['agent_auth_time'] = time();
                         $_SESSION['agent_amr']       = str_contains($extended_log, 'MFA') ? 'pwd,otp,mfa' : 'pwd';

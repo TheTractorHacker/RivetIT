@@ -212,7 +212,7 @@ if (!$portal_preview_active) {
     if ($session_user_force_mfa && !$session_user_has_mfa) {
         $mfa_gate_script = basename($_SERVER['SCRIPT_NAME'] ?? '');
         $mfa_gate_ok = $mfa_gate_script === 'profile.php'
-            || ($mfa_gate_script === 'post.php' && (isset($_POST['enable_portal_mfa']) || isset($_GET['logout'])));
+            || ($mfa_gate_script === 'post.php' && (isset($_POST['enable_portal_mfa']) || isset($_GET['logout']) || isset($_POST['logout'])));
         if (!$mfa_gate_ok) {
             flash_alert("Your administrator requires two-factor authentication. Set it up below to continue.", 'warning');
             redirect("/client/profile.php");

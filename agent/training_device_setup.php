@@ -31,6 +31,7 @@ $tr_data = [
     // Temporary devices: expiry times are shown (and 'until' is entered) in the app's time zone.
     'timezone' => date_default_timezone_get(),
     'max_days' => \ITFlow\Training\Kiosk\Device\DeviceLifecycle::MAX_DAYS,
+    'logout_url' => logoutUrl('/agent/post.php'),   // IT-RT2-AUTH-8: the sign-out request carries this session's token
 ];
 
 render_page_header(

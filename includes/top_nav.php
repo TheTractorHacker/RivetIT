@@ -224,7 +224,7 @@ ob_start();
                     <a href="/agent/user/user_details.php" class="dropdown-item"><i class="fas fa-fw fa-user-cog me-2"></i>Account</a>
                     <?php } ?>
                     <div class="dropdown-divider"></div>
-                    <a href="/agent/post.php?logout" class="dropdown-item"><i class="fas fa-fw fa-sign-out-alt me-2"></i>Sign out</a>
+                    <a href="<?= nullable_htmlentities(logoutUrl('/agent/post.php')) ?>" class="dropdown-item"><i class="fas fa-fw fa-sign-out-alt me-2"></i>Sign out</a>
                 </div>
             </div>
         </li>
