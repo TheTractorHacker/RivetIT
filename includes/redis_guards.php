@@ -65,10 +65,16 @@ function rivetWithLock(string $name, int $ttlSeconds, callable $fn): array
     return $locks->run($name, $ttlSeconds, $fn);
 }
 
+const RIVET_RL_LOCAL_SLOTS = 4096;
+
 /**
- * IT-RT8: a fixed-window counter in a private folder of the system temp directory, for the unauthenticated surfaces that must still be bounded when Redis is
- * down or switched off (the crash-report intake, the token endpoints, the agent build host). One small file per bucket, flock-ed; files of expired windows are
- * deleted as they are met and by a 1-in-200 sweep. Fails open when the folder cannot be used. Per web server host (it is not shared between hosts).
+ * IT-RT8/IT-RT9: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake,
+ * the token endpoints, the agent build host). IT-RT9: ONE file of fixed size (RIVET_RL_LOCAL_SLOTS slots of 32 bytes, 128 KB in all) in a private folder of the system
+ * temp directory, flock-ed, with hashed buckets: it used to be one file per bucket, so a flood of invented keys created an inode per request, kept each for 24 h, and
+ * swept the whole folder with a glob. A bucket lives in one of 4 slots chosen by its hash; a slot of an expired window, or the oldest of the 4 when all are live, is
+ * reused. A flood of invented keys can therefore push a live counter out (its window then restarts: a little more lenient, never stricter), but it can never use more than
+ * 128 KB or more than one inode. The folder is per effective user and per install and must be a real directory we own with no group / other access, otherwise this fails open
+ * (a squatted name must not be trusted). Per web server host (it is not shared between hosts).
  * @return array{allowed:bool, remaining:int, retry_after:int}
  */
 function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): array
@@ -76,11 +82,17 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): ar
     $open = ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];
     try {
         $win = max(1, $windowSeconds);
-        $dir = rtrim((string) (getenv('RIVETIT_RL_LOCAL_DIR') ?: sys_get_temp_dir()), '/') . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);   // the env override is for the test harness (a fresh folder per test run)
-        if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
-            return $open;
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+        $base = rtrim((string) (getenv('RIVETIT_RL_LOCAL_DIR') ?: sys_get_temp_dir()), '/');   // the env override is for the test harness (a fresh folder per test run)
+        $dir = $base . '/rivetit-rl-' . $uid . '-' . substr(sha1(__DIR__), 0, 12);
+        if (!is_dir($dir)) {
+            @mkdir($dir, 0700);
         }
-        $file = $dir . '/' . sha1($bucket) . '.rl';
+        $st = @lstat($dir);
+        if ($st === false || ($st['mode'] & 0170000) !== 0040000 || ($st['mode'] & 0077) !== 0 || (function_exists('posix_geteuid') && $st['uid'] !== $uid)) {
+            return $open;   // a symlink, somebody else's folder or one others can write to: not trusted
+        }
+        $file = $dir . '/slots.rl';
         $h = @fopen($file, 'c+');
         if (!$h) {
             return $open;
@@ -89,27 +101,59 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): ar
             if (!flock($h, LOCK_EX)) {
                 return $open;
             }
-            $raw = trim((string) stream_get_contents($h));
-            [$start, $count] = array_map('intval', array_pad(explode(' ', $raw), 2, '0'));
+            $fst = fstat($h);
+            if ($fst !== false && ($fst['uid'] !== $uid && function_exists('posix_geteuid'))) {
+                return $open;
+            }
+            $size = RIVET_RL_LOCAL_SLOTS * 32;
+            if (($fst['size'] ?? 0) !== $size) {
+                ftruncate($h, 0);
+                ftruncate($h, $size);   // zero-filled: every slot free
+            }
+            $key = substr(sha1($bucket, true), 0, 16);   // the slot's identity (16 bytes of the bucket's SHA-1)
+            $first = (int) (hexdec(bin2hex(substr($key, 0, 4))) % (RIVET_RL_LOCAL_SLOTS / 4)) * 4;
             $now = time();
+            $pick = -1;
+            $oldest = -1;
+            $oldestStart = PHP_INT_MAX;
+            $count = 0;
+            $start = 0;
+            for ($i = 0; $i < 4; $i++) {
+                fseek($h, ($first + $i) * 32);
+                $rec = (string) fread($h, 32);
+                if (strlen($rec) !== 32) {
+                    $rec = str_repeat("\0", 32);
+                }
+                $rk = substr($rec, 0, 16);
+                $rs = unpack('Nstart/Ncount', substr($rec, 16, 8));
+                if ($rk === $key) {
+                    $pick = $first + $i;
+                    $start = (int) $rs['start'];
+                    $count = (int) $rs['count'];
+                    break;
+                }
+                $live = (int) $rs['start'] > 0 && $now - (int) $rs['start'] < 86400;   // a slot of another bucket: free when its start is 0 or older than a day
+                $rank = $live ? (int) $rs['start'] : 0;
+                if ($rank < $oldestStart) {
+                    $oldestStart = $rank;
+                    $oldest = $first + $i;
+                }
+            }
+            if ($pick < 0) {
+                $pick = $oldest;   // a free slot, else the one that started longest ago
+                $start = 0;
+                $count = 0;
+            }
             if ($start <= 0 || $now - $start >= $win) {
                 $start = $now;
                 $count = 0;
             }
             $count++;
-            ftruncate($h, 0);
-            rewind($h);
-            fwrite($h, $start . ' ' . $count);
+            fseek($h, $pick * 32);
+            fwrite($h, $key . pack('NN', $start, min($count, 0xFFFFFFFF)) . str_repeat("\0", 8));
             $retry = max(1, $start + $win - $now);
         } finally {
             fclose($h);   // releases the lock
-        }
-        if (random_int(1, 200) === 1) {
-            foreach ((array) glob($dir . '/*.rl') as $f) {
-                if (@filemtime($f) !== false && time() - filemtime($f) > 86400) {
-                    @unlink($f);
-                }
-            }
         }
 
         return ['allowed' => $count <= $limit, 'remaining' => max(0, $limit - $count), 'retry_after' => $count <= $limit ? 0 : $retry];

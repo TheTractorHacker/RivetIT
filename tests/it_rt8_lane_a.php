@@ -27,8 +27,8 @@ mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC' WHERE company_id =
 $GLOBALS['session_user_agent'] = 'x';
 $GLOBALS['session_user_id'] = 0;
 $val = fn(string $sql) => mysqli_fetch_row(mysqli_query($m, $sql))[0] ?? null;
-$tmpRl = rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/rivetit-rl-' . substr(sha1($root . '/includes'), 0, 12);
-$wipeRl = function () use ($tmpRl): void { foreach ((array) glob($tmpRl . '/*.rl') as $f) { @unlink($f); } };
+$tmpRl = rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/');
+$wipeRl = function () use ($tmpRl): void { foreach ((array) glob($tmpRl . '/rivetit-rl-*/*.rl') as $f) { @unlink($f); } };   // IT-RT9: one slot file per install, in a per-user folder
 $wipeRl();
 $redisOn = rivetRedisGuardsOn();
 echo '  redis guards on: ' . ($redisOn ? 'yes (but the port is unreachable)' : 'no') . "\n";
