@@ -531,38 +531,71 @@ function rivetMfaAccountRefused(string $email, string $rawIp): bool
 const RIVET_API_SIGNIN_PAIR_LIMIT = 5;
 const RIVET_API_SIGNIN_ADDRESS_LIMIT = 25;
 
-/** IT-RT3: the marker a sign-in failure row carries for the identifier that was typed (a short hash; the name itself is not written). */
-function rivetApiSigninIdentTag(string $identifier): string
+/**
+ * IT-RT3: the marker a sign-in failure row carries for the identifier that was typed (a short keyed hash; the name itself is not written).
+ * IT-RT4: (1) canonical under the SAME collation the account lookup uses (users.user_name / user_email are utf8mb4_general_ci, which ignores accents and
+ * case): 'tëch@x', 'téch@x' and 'tech@x' find the same account, but used to get different tags, so the per-identifier counter filled only for names that
+ * resolve to nothing in common and an attacker could tell real accounts from invented ones by the 429 on the 6th request. The database's own sort key
+ * (WEIGHT_STRING) is the canonical form, so whatever the collation treats as equal collides here too. (2) HMAC under a server secret instead of a bare
+ * SHA-256, so a log export cannot be used to test candidate passwords (people type their password into the name field) offline.
+ */
+function rivetApiSigninIdentTag(string $identifier, ?\mysqli $db = null): string
 {
-    return '[k:' . substr(hash('sha256', strtolower(trim($identifier))), 0, 16) . ']';
+    $id = trim($identifier);
+    $canon = null;
+    $db ??= $GLOBALS['mysqli'] ?? null;
+    if ($db instanceof \mysqli) {
+        try {
+            $stmt = $db->prepare('SELECT HEX(WEIGHT_STRING(CONVERT(? USING utf8mb4) COLLATE utf8mb4_general_ci))');
+            if ($stmt) {
+                $stmt->bind_param('s', $id);
+                $stmt->execute();
+                $w = null;
+                $stmt->bind_result($w);
+                if ($stmt->fetch() && is_string($w) && $w !== '') {
+                    $canon = 'w:' . $w;
+                }
+                $stmt->close();
+            }
+        } catch (\Throwable $e) { /* the PHP fallback below */ }
+    }
+    if ($canon === null) {   // no database handle: strip accents and fold case in PHP (close to general_ci)
+        $n = class_exists('\\Normalizer') ? \Normalizer::normalize($id, \Normalizer::FORM_KD) : $id;
+        $canon = 'p:' . mb_strtolower((string) preg_replace('/\p{Mn}+/u', '', (string) $n), 'UTF-8');
+    }
+    $secret = hash('sha256', 'rivet-api-signin-ident|' . (string) ($GLOBALS['config_settings_enc_key'] ?? ''));
+
+    return '[k:' . substr(hash_hmac('sha256', $canon, $secret), 0, 16) . ']';
 }
 
 /**
  * IT-RT3: one query, the same for a name that exists and a name that does not: how many failed mobile/employee sign-ins this address has in 5 minutes
- * in all ('addr'), for this account ('pair', $uid < 1 matches nothing) and for this typed identifier ('ident').
- * @return array{addr:int,pair:int,ident:int}
+ * in all ('addr'), for this account ('pair', $uid < 1 matches nothing) and for this typed identifier ('ident'). IT-RT4: 'identAll' counts the typed
+ * identifier across EVERY address, for known and unknown names alike (the ceiling that used to exist only for real accounts).
+ * @return array{addr:int,pair:int,ident:int,identAll:int}
  */
 function rivetApiSigninCounts(\mysqli $db, string $ip, int $uid, string $tag): array
 {
-    $out = ['addr' => 0, 'pair' => 0, 'ident' => 0];
+    $out = ['addr' => 0, 'pair' => 0, 'ident' => 0, 'identAll' => 0];
     try {
         $floor = rivetLogsFloorIdSince($db, 300);
         $like = '%' . $tag . '%';
         $match = $uid > 0 ? $uid : -1;
-        $stmt = $db->prepare("SELECT COUNT(*), COALESCE(SUM(log_user_id = ?), 0), COALESCE(SUM(log_description LIKE ?), 0) FROM logs
-            WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
+        $stmt = $db->prepare("SELECT COALESCE(SUM(log_ip = ?), 0), COALESCE(SUM(log_ip = ? AND log_user_id = ?), 0), COALESCE(SUM(log_ip = ? AND log_description LIKE ?), 0), COALESCE(SUM(log_description LIKE ?), 0) FROM logs
+            WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
         if (!$stmt) {
             return $out;
         }
-        $stmt->bind_param('isis', $match, $like, $floor, $ip);
+        $stmt->bind_param('ssisssi', $ip, $ip, $match, $ip, $like, $like, $floor);
         $stmt->execute();
         $a = 0;
         $p = 0;
         $i = 0;
-        $stmt->bind_result($a, $p, $i);
+        $ia = 0;
+        $stmt->bind_result($a, $p, $i, $ia);
         $stmt->fetch();
         $stmt->close();
-        $out = ['addr' => (int) $a, 'pair' => (int) $p, 'ident' => (int) $i];
+        $out = ['addr' => (int) $a, 'pair' => (int) $p, 'ident' => (int) $i, 'identAll' => (int) $ia];
     } catch (\Throwable $e) {
         // counted as zero; the account-wide DB ceiling still applies
     }
@@ -580,11 +613,19 @@ function rivetApiSigninCounts(\mysqli $db, string $ip, int $uid, string $tag): a
  */
 function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $uid, string $email, string $kind, string $description): int
 {
-    $tag = rivetApiSigninIdentTag($identifier);
+    $tag = rivetApiSigninIdentTag($identifier, $db);
     $isMfa = $kind === 'mfa';
     $refused = static function () use ($db, $ip, $uid, $email, $tag, $isMfa): bool {
         $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
-        if ($c['pair'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['ident'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['addr'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT) {
+        if ($c['pair'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['ident'] >= RIVET_API_SIGNIN_PAIR_LIMIT) {
+            return true;
+        }
+        // IT-RT4: the two ceilings that span addresses are skipped for an address that has signed in to THIS account before (one person behind a
+        // shared office / CGNAT address could otherwise lock every mobile and employee sign-in from it with 25 invented names). A name that does not
+        // resolve to an account is never recognised anywhere, so it never gets the exemption; the pair, per-identifier and account counters still
+        // apply to everyone.
+        $recognised = $uid > 0 && $email !== '' && rivetLoginRecognisedIp($email, $ip);
+        if (!$recognised && ($c['addr'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT || $c['identAll'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT)) {
             return true;
         }
         // the account-wide ceilings (the same two queries run for a name that does not exist, with an empty e-mail)
@@ -617,12 +658,17 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
     }
 }
 
-/** IT-RT3: the attempt passed its check: its reservation row stops counting as a failure. */
+/**
+ * IT-RT3: the attempt passed its check: its reservation row stops counting as a failure.
+ * IT-RT4: and stops reading like one: the row said '<name> failed password on mobile API login' for every SUCCESSFUL sign-in, in the admin log viewer and in
+ * exports. The new text names the step that passed; the account is in log_user_id.
+ */
 function rivetApiSigninSettle(\mysqli $db, int $reservationId, string $newAction): void
 {
     if ($reservationId > 0) {
         $a = $db->real_escape_string($newAction);
-        @$db->query("UPDATE logs SET log_action = '$a' WHERE log_id = " . $reservationId . " AND log_type = 'API Login'");
+        $d = $db->real_escape_string('Mobile / employee API sign-in step passed (' . $newAction . ')');
+        @$db->query("UPDATE logs SET log_action = '$a', log_description = '$d' WHERE log_id = " . $reservationId . " AND log_type = 'API Login'");
     }
 }
 
