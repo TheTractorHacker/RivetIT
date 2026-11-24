@@ -79,6 +79,7 @@ die() {
 # Fails closed when the installed client has neither --sandbox nor --commands. Sets the global array MYSQL_SANDBOX_ARGS.
 # (Only the MariaDB client is exercised by the tests; the MySQL flag set follows its documentation.)
 MYSQL_SANDBOX_ARGS=()
+RIVETIT_PINNED_SQL_MODE='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'
 mysql_require_sandbox() {
     local help_text
     # No pipe into "grep -q": under pipefail a closed pipe (SIGPIPE) made this fail at random and blame the client.
@@ -94,6 +95,19 @@ mysql_require_sandbox() {
         die "This mysql client has no --binary-mode, which is needed to stop it interpreting client commands in a backup's SQL. Upgrade the client package and retry."
     fi
     MYSQL_SANDBOX_ARGS+=(--binary-mode --local-infile=0)
+    # IT-RT5: a PINNED session. The tokenizer in sql_dump_filter.php models one client character set and one SQL mode (backslash escapes in strings,
+    # double quote = string); a target server whose global sql_mode has NO_BACKSLASH_ESCAPES / ANSI_QUOTES, or whose default character set is a
+    # multi-byte one, would read the same bytes differently and the client would split statements somewhere the filter did not look. So every
+    # connection made with these arguments starts with fixed values (command-line options beat the defaults files): utf8mb4 and a plain sql_mode.
+    # The dump may only restore these values (the filter allows SET ... = @OLD_x only for a variable saved from the same system variable and
+    # refuses a trigger/routine body that touches it) or set one from a short list of harmless modes. MariaDB also gets a per-statement time limit,
+    # so a trigger that loops (or a SLEEP-like call) ends in an error instead of hanging the restore.
+    MYSQL_SANDBOX_ARGS+=(--default-character-set=utf8mb4)
+    if [[ "${help_text}" == *"--sandbox"* ]]; then
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', max_statement_time=${RIVETIT_RESTORE_STATEMENT_TIMEOUT:-3600}")
+    else
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}'")
+    fi
 }
 
 # Directory of this library (deploy/lib), for helpers that ship next to it.
@@ -137,17 +151,63 @@ _preflight_drop_scratch() {
     fi
 }
 
-# _preflight_tail FILE: the last lines of a log written by the (untrusted) temporary server, for an error message. Never follows a symlink.
+# _preflight_tail FILE: the last lines of a log for an error message. The logs of the temporary server live in the root-only control folder (the
+# server's stderr is redirected there by root, never written by the server's own account), and are read without following a link or opening a FIFO.
 _preflight_tail() {
-    [[ -f "$1" && ! -L "$1" ]] && tail -n 6 -- "$1" 2>/dev/null | tr -cd '[:print:]\n' | sed 's/^/    /' || true
+    [[ -f "$1" && ! -L "$1" ]] || return 0
+    dd if="$1" iflag=nofollow,nonblock bs=64k count=1 2>/dev/null | tail -n 6 | tr -cd '[:print:]\n' | sed 's/^/    /' || true
 }
 
-# _preflight_start_temp_instance DUMP: start a private, throwaway database server (no defaults file, unix socket only, its own datadir and tmpdir, no
-# file privileges) just for the test import, so the default restore still test-imports the untrusted dump without touching the live server (IT-RT3 /
+# _preflight_pick_svc_user [LIVE_DATADIR]: sets _PREFLIGHT_SVC_USER to the unprivileged system account the temporary server runs as, or returns 1
+# with the reason in _PREFLIGHT_TEMP_ERR. IT-RT5: the account is resolved to a UID and refused when it is root, owns the live server's data
+# directory (or /var/lib/mysql), owns the application folder, is the web user, or has a login shell; "nobody" is no longer a fallback (a shared
+# account other processes on the host run as could read the test import's data). The dedicated "rivetit-restore" account is created on demand
+# when running as root.
+_PREFLIGHT_SVC_USER=""
+_preflight_pick_svc_user() {
+    local cand uid shell_ datadir bad=0 web_uid="" app_uid="" live_uid="" name why=""
+    _PREFLIGHT_SVC_USER=""
+    cand="${RIVETIT_RESTORE_TEMP_USER:-rivetit-restore}"
+    if ! id "${cand}" >/dev/null 2>&1 && [[ "${cand}" == "rivetit-restore" ]] && command_exists useradd; then
+        useradd --system --no-create-home --user-group --shell /usr/sbin/nologin rivetit-restore >/dev/null 2>&1 || true
+    fi
+    id "${cand}" >/dev/null 2>&1 || { _PREFLIGHT_TEMP_ERR="running as root needs an unprivileged system account for the temporary server and '${cand}' does not exist (create it with: useradd --system --no-create-home --user-group --shell /usr/sbin/nologin rivetit-restore)"; return 1; }
+    uid="$(id -u "${cand}")"
+    shell_="$(getent passwd "${cand}" | cut -d: -f7)"
+    [[ "${uid}" != "0" ]] || why="it is root"
+    if [[ -z "${why}" ]]; then
+        web_uid="$(id -u www-data 2>/dev/null || true)"
+        [[ -z "${web_uid}" || "${uid}" != "${web_uid}" ]] || why="it is the web user"
+    fi
+    if [[ -z "${why}" && -n "${APP_DIR:-}" && -d "${APP_DIR}" ]]; then
+        app_uid="$(stat -c %u -- "${APP_DIR}" 2>/dev/null || true)"
+        [[ -z "${app_uid}" || "${uid}" != "${app_uid}" ]] || why="it owns the application folder"
+    fi
+    if [[ -z "${why}" ]]; then
+        datadir="${1:-/var/lib/mysql}"
+        for name in "${datadir}" /var/lib/mysql /var/lib/mariadb; do
+            [[ -d "${name}" ]] || continue
+            live_uid="$(stat -c %u -- "${name}" 2>/dev/null || true)"
+            [[ -z "${live_uid}" || "${uid}" != "${live_uid}" ]] || { why="it owns the live database server's data directory (${name})"; break; }
+        done
+    fi
+    if [[ -z "${why}" ]]; then
+        case "${shell_}" in */nologin|*/false|"") ;; *) why="it has a login shell (${shell_})";; esac
+    fi
+    [[ -z "${why}" ]] || { _PREFLIGHT_TEMP_ERR="the account '${cand}' cannot run the temporary server: ${why}. Use a dedicated account (RIVETIT_RESTORE_TEMP_USER, default 'rivetit-restore')."; return 1; }
+    _PREFLIGHT_SVC_USER="${cand}"
+    return 0
+}
+
+# _preflight_start_temp_instance DUMP [TARGET_DEFAULTS]: start a private, throwaway database server (no defaults file, unix socket only, its own datadir and tmpdir,
+# no file privileges) just for the test import, so the default restore still test-imports the untrusted dump without touching the live server (IT-RT3 /
 # round-3 #86). Sets _PREFLIGHT_TEMP_DIR / _PREFLIGHT_TEMP_PID and prints the path of a client defaults file on stdout. Returns 1 with a reason on
 # stderr when it cannot (no server binary, not enough disk, startup failed).
+# IT-RT5: as root the installer and the server are run AS the service account (setpriv drops privileges BEFORE the program starts); --user is never
+# passed. mariadb-install-db --user as root chowns the live server's PAM helper folder to that account and makes it setuid root, and an
+# AppArmor-confined mariadbd has no setuid/setgid capability, so --user could not even start there.
 _preflight_start_temp_instance() {
-    local dump="$1" server="" installer="" base d c need_kb have_kb dump_kb user_arg=() i svc_user=""
+    local dump="$1" target_defaults="${2:-}" server="" installer="" base d c need_kb have_kb dump_kb i svc_user="" svc_uid="" svc_gid="" priv=() pw datadir=""
     for server in mariadbd mysqld; do command_exists "${server}" && break; server=""; done
     [[ -n "${server}" ]] || { _PREFLIGHT_TEMP_ERR="no mariadbd/mysqld binary on PATH (this host has only the database client; install the server package, point RIVETIT_RESTORE_SCRATCH_DEFAULTS at an isolated server, or pass --skip-test-import / set RIVETIT_RESTORE_SKIP_TEST_IMPORT=1)"; return 1; }
     for installer in mariadb-install-db mysql_install_db; do command_exists "${installer}" && break; installer=""; done
@@ -169,37 +229,102 @@ _preflight_start_temp_instance() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     if _rivetit_is_root; then
-        # IT-RT4: NOT the live server's account ("mysql"): a filter bypass runs as SQL root on this server, and as that OS user it could write the live
-        # datadir. A dedicated "rivetit-restore" account if it exists (create it with: useradd -r -s /usr/sbin/nologin rivetit-restore), else "nobody".
-        for svc_user in "${RIVETIT_RESTORE_TEMP_USER:-}" rivetit-restore nobody; do
-            [[ -n "${svc_user}" ]] && id "${svc_user}" >/dev/null 2>&1 && [[ "${svc_user}" != "mysql" ]] && break
-            svc_user=""
-        done
-        [[ -n "${svc_user}" ]] || { _PREFLIGHT_TEMP_ERR="running as root needs an unprivileged system user other than 'mysql' for the temporary server (create 'rivetit-restore')"; return 1; }
+        if [[ -n "${target_defaults}" ]]; then
+            datadir="$(mysql --defaults-extra-file="${target_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@datadir' 2>/dev/null || true)"
+        fi
+        _preflight_pick_svc_user "${datadir}" || return 1
+        svc_user="${_PREFLIGHT_SVC_USER}"
+        svc_uid="$(id -u "${svc_user}")"; svc_gid="$(id -g "${svc_user}")"
+        command_exists setpriv || { _PREFLIGHT_TEMP_ERR="setpriv (util-linux) is needed to run the temporary server without root"; return 1; }
+        priv=(setpriv --reuid="${svc_uid}" --regid="${svc_gid}" --clear-groups --)
         chown root:root "${d}"; chmod 711 "${d}"
-        user_arg=(--user="${svc_user}")
-        install -d -o "${svc_user}" -m 700 "${d}/data" "${d}/tmp" "${d}/run"
+        install -d -o "${svc_uid}" -g "${svc_gid}" -m 700 "${d}/data" "${d}/tmp" "${d}/run"
     else
         chmod 700 "${d}"
         mkdir -p "${d}/data" "${d}/tmp" "${d}/run"
     fi
-    "${installer}" --no-defaults "${user_arg[@]}" --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >"${c}/install.log" 2>&1 \
+    "${priv[@]}" "${installer}" --no-defaults --datadir="${d}/data" --auth-root-authentication-method=normal --skip-test-db >"${c}/install.log" 2>&1 \
         || { _PREFLIGHT_TEMP_ERR="initialising the temporary server failed: $(_preflight_tail "${c}/install.log" | tr '\n' ' ')"; return 1; }
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
-    # redo log that holds a big transaction.
-    "${server}" --no-defaults "${user_arg[@]}" --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
-        --symbolic-links=0 --log-error="${d}/run/err.log" --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet=1G \
-        --local-infile=0 --secure-file-priv="${d}/tmp" >/dev/null 2>&1 &
+    # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).
+    "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
+        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet=1G \
+        --local-infile=0 --secure-file-priv="${d}/tmp" >"${c}/err.log" 2>&1 &
     _PREFLIGHT_TEMP_PID=$!
-    # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it.
-    printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\nmax_allowed_packet=1G\n' "${d}/run/s.sock" > "${c}/client.cnf"
+    # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it. An
+    # empty password= line also beats an exported MYSQL_PWD.
+    printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\npassword=\nmax_allowed_packet=1G\n' "${d}/run/s.sock" > "${c}/client.cnf"
+    # Wait for the socket, then take the folder away from the server's account: it can no longer swap s.sock for a link to another server (the root
+    # client would log in there as SQL root), and what is left is a socket that account owns.
     for i in $(seq 1 120); do
-        kill -0 "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || { _PREFLIGHT_TEMP_ERR="the temporary server exited at startup: $(_preflight_tail "${d}/run/err.log" | tr '\n' ' ')"; return 1; }
+        kill -0 "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || { _PREFLIGHT_TEMP_ERR="the temporary server exited at startup: $(_preflight_tail "${c}/err.log" | tr '\n' ' ')"; return 1; }
+        [[ -S "${d}/run/s.sock" || -L "${d}/run/s.sock" ]] && break
+        sleep 0.25
+    done
+    if _rivetit_is_root; then
+        chown root:root "${d}/run"; chmod 711 "${d}/run"
+        [[ -S "${d}/run/s.sock" && ! -L "${d}/run/s.sock" && "$(stat -c %u -- "${d}/run/s.sock")" == "${svc_uid}" ]] \
+            || { _PREFLIGHT_TEMP_ERR="the temporary server's socket is not a plain socket owned by '${svc_user}' (refusing to connect)"; return 1; }
+    else
+        [[ ! -L "${d}/run/s.sock" ]] || { _PREFLIGHT_TEMP_ERR="the temporary server's socket is a link (refusing to connect)"; return 1; }
+    fi
+    for i in $(seq 1 120); do
+        kill -0 "${_PREFLIGHT_TEMP_PID}" 2>/dev/null || { _PREFLIGHT_TEMP_ERR="the temporary server exited at startup: $(_preflight_tail "${c}/err.log" | tr '\n' ' ')"; return 1; }
         mysql --defaults-file="${c}/client.cnf" -e 'SELECT 1' >/dev/null 2>&1 && break
         sleep 0.5
     done
-    mysql --defaults-file="${c}/client.cnf" -e 'SELECT 1' >/dev/null 2>&1 || { _PREFLIGHT_TEMP_ERR="the temporary server did not start answering within 60 s: $(_preflight_tail "${d}/run/err.log" | tr '\n' ' ')"; return 1; }
+    mysql --defaults-file="${c}/client.cnf" -e 'SELECT 1' >/dev/null 2>&1 || { _PREFLIGHT_TEMP_ERR="the temporary server did not start answering within 60 s: $(_preflight_tail "${c}/err.log" | tr '\n' ' ')"; return 1; }
+    # The new server's root has no password: give it a random one that only this root-only client file knows, so another process on the host (the
+    # server's own account, ...) cannot log in and watch or alter the import.
+    pw="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
+    if [[ ${#pw} -ge 16 ]] && mysql --defaults-file="${c}/client.cnf" -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${pw}'" >/dev/null 2>&1; then
+        printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\npassword=%s\nmax_allowed_packet=1G\n' "${d}/run/s.sock" "${pw}" > "${c}/client.cnf"
+        chmod 600 "${c}/client.cnf"
+    else
+        _PREFLIGHT_TEMP_ERR="could not set a password on the temporary server"; return 1
+    fi
     _PREFLIGHT_TEMP_DEFAULTS="${c}/client.cnf"
+}
+
+# _preflight_scratch_defaults_reason FILE: allowlist check of an operator-supplied scratch-server defaults file (IT-RT5: a denylist was bypassed by the
+# loose-/enable-/maximum- prefixes, abbreviations and !include). Only the client groups and plain connection options are accepted; anything else,
+# every "!" directive and every option not named here is refused. Prints the reason and returns 1.
+_preflight_scratch_defaults_reason() {
+    local f="$1" line key sect="" n=0
+    local allow=" host port socket user password protocol ssl ssl-ca ssl-capath ssl-cert ssl-cipher ssl-key ssl-crl ssl-crlpath ssl-verify-server-cert connect-timeout max-allowed-packet default-character-set "
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+        n=$((n + 1))
+        line="${line#"${line%%[![:space:]]*}"}"; line="${line%"${line##*[![:space:]]}"}"
+        [[ -z "${line}" || "${line}" == \#* || "${line}" == \;* ]] && continue
+        if [[ "${line}" == \!* ]]; then echo "line ${n}: a '!' directive (!include / !includedir) is not accepted"; return 1; fi
+        if [[ "${line}" == \[* ]]; then
+            sect="${line//[[:space:]]/}"
+            case "${sect}" in
+                '[client]'|'[mysql]'|'[mariadb-client]'|'[client-server]'|'[client-mariadb]'|'[mysql-client]') ;;
+                *) echo "line ${n}: the option group ${sect} is not accepted (only [client] / [mysql] / [mariadb-client] / [client-server] / [client-mariadb])"; return 1;;
+            esac
+            continue
+        fi
+        [[ -n "${sect}" ]] || { echo "line ${n}: an option before any [group]"; return 1; }
+        key="${line%%=*}"; key="${key%"${key##*[![:space:]]}"}"; key="${key//_/-}"; key="${key,,}"
+        [[ "${allow}" == *" ${key} "* ]] || { echo "line ${n}: the option '${key}' is not accepted (allowed: ${allow})"; return 1; }
+    done < "${f}"
+    return 0
+}
+
+# _restore_account_reason DEFAULTS_FILE: the restore account must not be a server-wide account. Prints why and returns 1 when SHOW GRANTS lists any global
+# privilege (anything on *.* other than USAGE), so a filter bypass or a hostile DEFINER/trigger cannot reach other schemas, files, users or plugins
+# (IT-RT5). RIVETIT_RESTORE_ALLOW_PRIVILEGED=1 accepts it knowingly. deploy/install.sh creates an account limited to the application schema.
+_restore_account_reason() {
+    local defaults_file="$1" grants line
+    grants="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW GRANTS FOR CURRENT_USER()' 2>/dev/null)" || { echo "SHOW GRANTS failed"; return 1; }
+    while IFS= read -r line; do
+        [[ "${line}" == GRANT\ *\ ON\ \*.\*\ TO\ * ]] || continue
+        [[ "${line}" == "GRANT USAGE ON *.* TO "* ]] && continue
+        echo "the restore account has server-wide privileges (${line%% TO *})"
+        return 1
+    done <<< "${grants}"
+    return 0
 }
 
 # sql_dump_preflight: check a dump BEFORE anything in the target database is dropped.
@@ -225,13 +350,23 @@ sql_dump_preflight() {
     deny_file="$(mktemp)"; register_tmpfile "${deny_file}"
     mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null \
         || die "Cannot list the schemas on the target server to check the dump against (SHOW DATABASES failed). Nothing in '${db}' was changed."
-    # IT-RT4: the filter reads a backslash as an escape and "\"" as a string quote. A target whose global (or default session) sql_mode has
-    # NO_BACKSLASH_ESCAPES or ANSI_QUOTES makes the client read the same bytes differently, so a statement could hide inside a string.
+    # IT-RT5: the filter reads a backslash as an escape and a double quote as a string quote. A target whose global sql_mode has NO_BACKSLASH_ESCAPES or
+    # ANSI_QUOTES used to be refused; now every connection of the restore starts from a PINNED session (mysql_require_sandbox: utf8mb4, a plain sql_mode),
+    # so the target's own setting cannot change how a dump is read, and the dump itself may only restore the pinned values or set a mode from a short list.
     local target_modes
-    target_modes="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CONCAT(@@GLOBAL.sql_mode, "|", @@SESSION.sql_mode)' 2>/dev/null)" \
-        || die "Cannot read the target server's sql_mode to check the dump against. Nothing in '${db}' was changed."
-    if [[ "${target_modes}" == *NO_BACKSLASH_ESCAPES* || "${target_modes}" == *ANSI_QUOTES* ]]; then
-        die "The target server's sql_mode (${target_modes}) includes NO_BACKSLASH_ESCAPES or ANSI_QUOTES, which changes how the client splits a dump into statements; the restore checks cannot vouch for a dump on it. Remove it from the server's sql_mode (and the [client] defaults), or restore with a dump tool that matches. Nothing in '${db}' was changed."
+    target_modes="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(@@GLOBAL.sql_mode, '|', @@SESSION.sql_mode)" 2>/dev/null)" \
+        || die "Cannot read the target server's sql_mode. Nothing in '${db}' was changed."
+    if [[ "${target_modes%%|*}" == *NO_BACKSLASH_ESCAPES* || "${target_modes%%|*}" == *ANSI_QUOTES* ]]; then
+        info "The target's global sql_mode (${target_modes%%|*}) includes NO_BACKSLASH_ESCAPES / ANSI_QUOTES; the restore session overrides it with a pinned sql_mode, so the dump is read the way it was checked."
+    fi
+    # The restore must not run as a server-wide account: whatever slips through the checks is then confined to the target schema.
+    local acct_why
+    if ! acct_why="$(_restore_account_reason "${defaults_file}")"; then
+        if [[ "${RIVETIT_RESTORE_ALLOW_PRIVILEGED:-0}" == "1" ]]; then
+            warn "The restore account is not confined to the application schema (${acct_why}); continuing because RIVETIT_RESTORE_ALLOW_PRIVILEGED=1."
+        else
+            die "Refusing to restore as a server-wide account: ${acct_why}. Use the application's own database user (limited to '${db}'), or set RIVETIT_RESTORE_ALLOW_PRIVILEGED=1 to accept the risk. Nothing in '${db}' was changed."
+        fi
     fi
     out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
@@ -246,7 +381,7 @@ sql_dump_preflight() {
             return 0
         fi
         info "Starting a private temporary database server for the test import (set RIVETIT_RESTORE_SCRATCH_DEFAULTS to use your own isolated one, or pass --skip-test-import to skip it)..."
-        _preflight_start_temp_instance "${dump}" \
+        _preflight_start_temp_instance "${dump}" "${defaults_file}" \
             || die "Cannot run the test import on a temporary server: ${_PREFLIGHT_TEMP_ERR:-unknown reason}. Nothing in '${db}' was changed. Fix that, point RIVETIT_RESTORE_SCRATCH_DEFAULTS at an isolated server, or re-run with --skip-test-import to go without it."
         scratch_defaults="${_PREFLIGHT_TEMP_DEFAULTS}"
         scratch_opt="--defaults-file"
@@ -255,16 +390,18 @@ sql_dump_preflight() {
         # The defaults file decides which server the root-run client talks to and which plugins it loads: it must not be rewritable by anyone else.
         local why
         why="$(rivetit_path_trusted "${scratch_defaults}")" || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} is not trusted (${why}): it and its folders must be owned by root and not group/other writable. Nothing in '${db}' was changed."
-        # IT-RT4: also the loose-/enable-/maximum- prefixed forms, and no !include (an included file is never trust-checked); then the options
-        # the client really ends up with (--print-defaults) are checked as well.
-        if grep -qiE '^[[:space:]]*!include' "${scratch_defaults}"; then
-            die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} uses !include / !includedir, which is refused (the included files are not checked). Nothing in '${db}' was changed."
-        fi
-        local bad_opts='(plugin[-_]dir|default[-_]auth|plugin[-_]load|plugin[-_]load[-_]add|init[-_]command|pager|tee|local[-_]infile[[:space:]]*=[[:space:]]*(1|on|true))'
-        if grep -qiE "^[[:space:]]*((loose|enable|maximum|disable|skip)[-_])?${bad_opts}" "${scratch_defaults}" \
-            || mysql --defaults-file="${scratch_defaults}" --print-defaults 2>/dev/null | tr ' ' '\n' | grep -qiE "^--((loose|enable|maximum|disable|skip)[-_])?(plugin[-_]dir|default[-_]auth|plugin[-_]load|plugin[-_]load[-_]add|init[-_]command|pager|tee)(=|$)"; then
-            die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} sets a plugin / init-command / pager / tee / local-infile option, which is refused. Nothing in '${db}' was changed."
-        fi
+        # IT-RT5: an ALLOWLIST (client groups, connection options only; no "!" directive). A denylist was bypassed by loose-/enable-/maximum-
+        # prefixes, abbreviations and !include. The options the client ends up with (--print-defaults) are checked against the same list as well.
+        local dwhy
+        dwhy="$(_preflight_scratch_defaults_reason "${scratch_defaults}")" || die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} is refused: ${dwhy}. Nothing in '${db}' was changed."
+        local popt
+        while IFS= read -r popt; do
+            [[ "${popt}" == --* ]] || continue
+            case "${popt%%=*}" in
+                --host|--port|--socket|--user|--password|--protocol|--ssl*|--connect-timeout|--max-allowed-packet|--default-character-set|--print-defaults) ;;
+                *) die "RIVETIT_RESTORE_SCRATCH_DEFAULTS=${scratch_defaults} yields the client option '${popt%%=*}', which is not accepted. Nothing in '${db}' was changed." ;;
+            esac
+        done < <(mysql --defaults-file="${scratch_defaults}" --print-defaults 2>/dev/null | tr ' ' '\n')
     fi
     local ident_q="SELECT CONCAT_WS('|', @@hostname, @@port, @@socket, @@datadir)" id_target id_scratch wsrep_t wsrep_s
     local wsrep_q="SHOW GLOBAL STATUS LIKE 'wsrep_cluster_state_uuid'"
@@ -294,13 +431,15 @@ sql_dump_preflight() {
     # The client's own complaint is kept (root-only temp file) and shown on failure; it used to be thrown away.
     local imp_err imp_why=""
     imp_err="$(mktemp)"; register_tmpfile "${imp_err}"
-    mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet=1G "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
+    # IT-RT5: a time limit on top of the per-statement limit (max_statement_time in the pinned session): a dump that loops or waits cannot hang the restore.
+    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet=1G "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
     _PREFLIGHT_CHILD=$!
     wait "${_PREFLIGHT_CHILD}" || rc=$?
     _PREFLIGHT_CHILD=""
     if [[ ${rc} -ne 0 ]]; then
         imp_why="$(tail -n 3 -- "${imp_err}" 2>/dev/null | tr -cd '[:print:]\n' | tr '\n' ' ')"
-        [[ -z "${_PREFLIGHT_TEMP_DIR}" ]] || imp_why="${imp_why} $(_preflight_tail "${_PREFLIGHT_TEMP_DIR}/run/err.log" | tr '\n' ' ')"
+        [[ ${rc} -ne 124 && ${rc} -ne 137 ]] || imp_why="the import did not finish within the time limit (RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT, default 7200 s); ${imp_why}"
+        [[ -z "${_PREFLIGHT_CTL_DIR}" ]] || imp_why="${imp_why} $(_preflight_tail "${_PREFLIGHT_CTL_DIR}/err.log" | tr '\n' ' ')"
     fi
     _preflight_drop_scratch
     [[ ${rc} -eq 0 ]] || die "Test import of ${dump} on the scratch instance failed (mysql exit ${rc}: ${imp_why:-no message}); nothing in '${db}' was changed."

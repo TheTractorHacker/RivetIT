@@ -258,8 +258,9 @@ if (isset($_POST['restore'])) {
                 $statement .= $line;
 
                 // End of statement?
-                if (substr(rtrim($statement), -strlen($delimiter)) === $delimiter) {
-                    $sql = substr($statement, 0, -strlen($delimiter));
+                $stmtTrimmed = rtrim($statement);   // IT-RT5: the buffer ends in a newline; cutting the delimiter off the untrimmed text left a stray "$" for "$$"
+                if (substr($stmtTrimmed, -strlen($delimiter)) === $delimiter) {
+                    $sql = substr($stmtTrimmed, 0, -strlen($delimiter));
                     if ($mysqli->multi_query($sql) === false) {
                         fclose($fh);
                         throw new RuntimeException("SQL error: " . $mysqli->error);

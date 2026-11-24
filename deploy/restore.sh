@@ -273,20 +273,32 @@ read_manifest() {
     read_manifest_dir "${EXTRACT_DIR}" "${PASSPHRASE_FILE}"
 }
 
-import_database() {
-    announce "Importing $(basename "${SQL_FILE}") into database '${DB_NAME}'. This replaces every table the dump contains."
-    local defaults_file
-    defaults_file="$(mktemp)"
-    chmod 600 "${defaults_file}"
-    register_tmpfile "${defaults_file}"
-    cat > "${defaults_file}" <<EOF
+# restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
+RESTORE_DEFAULTS_FILE=""
+restore_defaults_file() {
+    [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
+    RESTORE_DEFAULTS_FILE="$(mktemp)"
+    chmod 600 "${RESTORE_DEFAULTS_FILE}"
+    register_tmpfile "${RESTORE_DEFAULTS_FILE}"
+    cat > "${RESTORE_DEFAULTS_FILE}" <<EOF
 [client]
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
 EOF
+}
 
-    sql_dump_preflight "${defaults_file}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+# preflight_database(): IT-RT5 - the dump is checked (statement allowlist + test import on an isolated server) BEFORE the pre-restore safety backup
+# is taken, so a refused dump no longer costs a full backup on a nearly full disk. Nothing in the target is touched.
+preflight_database() {
+    restore_defaults_file
+    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+}
+
+import_database() {
+    announce "Importing $(basename "${SQL_FILE}") into database '${DB_NAME}'. This replaces every table the dump contains."
+    restore_defaults_file
+    local defaults_file="${RESTORE_DEFAULTS_FILE}"
 
     if ! mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}" < "${SQL_FILE}"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
@@ -364,9 +376,10 @@ main() {
         SETTINGS_KEY_FILE="${BACKUP_FILE%.tar.gz.enc}.settings-key"
         info "Found the settings-key file next to the archive: ${SETTINGS_KEY_FILE}"
     fi
-    run_pre_restore_backup
     decrypt_and_extract
     read_manifest
+    preflight_database
+    run_pre_restore_backup
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"

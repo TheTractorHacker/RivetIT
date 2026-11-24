@@ -8,7 +8,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${DSC_SOCK:?DSC_SOCK required}"; : "${DSC_USER:?}"; DB="itrt_scratch_d10"
 [[ "$DSC_SOCK" == /tmp/* ]] || { echo "Refusing: DSC_SOCK must be a private socket under /tmp"; exit 2; }
-T="$(mktemp -d)"; S2PID=""
+T="$(mktemp -d)"; S2PID=""; export TMPDIR="$T"   # IT-RT5: mktemp files of the preflight (schema lists, import stderr) land in $T, which is removed on exit
 cleanup(){
   [[ -n "$S2PID" ]] && kill "$S2PID" 2>/dev/null && { for _ in $(seq 1 40); do kill -0 "$S2PID" 2>/dev/null || break; sleep 0.25; done; kill -9 "$S2PID" 2>/dev/null; }
   [[ -f "$T/s2/p.pid" ]] && kill "$(cat "$T/s2/p.pid" 2>/dev/null)" 2>/dev/null   # by pid file, never pkill -f
@@ -227,14 +227,15 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   # a target with NO_BACKSLASH_ESCAPES / ANSI_QUOTES is refused (the filter reads backslashes as escapes)
   mariadb -S "$DSC_SOCK" -uroot -e "SET GLOBAL sql_mode=CONCAT(@@GLOBAL.sql_mode, ',NO_BACKSLASH_ESCAPES')"
   rc="$(runb "$T/good.sql")"; mariadb -S "$DSC_SOCK" -uroot -e "SET GLOBAL sql_mode=REPLACE(REPLACE(@@GLOBAL.sql_mode, ',NO_BACKSLASH_ESCAPES', ''), 'NO_BACKSLASH_ESCAPES,', '')"
-  [[ "$rc" != 0 ]] && grep -q "NO_BACKSLASH_ESCAPES" "$T/out" && ok "a target whose sql_mode has NO_BACKSLASH_ESCAPES is refused" || { bad "NO_BACKSLASH_ESCAPES target accepted (rc=$rc)"; tail -3 "$T/out"; }
+  # IT-RT5: no longer refused: every connection of the restore is pinned (utf8mb4, plain sql_mode), so the target's setting cannot change how the dump is read
+  [[ "$rc" == 0 ]] && grep -q "pinned sql_mode" "$T/out" && ok "a target whose sql_mode has NO_BACKSLASH_ESCAPES is handled by the pinned session (not merely refused)" || { bad "NO_BACKSLASH_ESCAPES target: rc=$rc"; tail -3 "$T/out"; }
   rc="$(runb "$T/good.sql")"; [[ "$rc" == 0 ]] && ok "... and accepted again once the mode is removed" || { bad "good dump refused after reverting sql_mode"; tail -3 "$T/out"; }
   # the scratch-defaults option check: loose- prefixed forms and !include
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
   printf '[client]\nsocket=%s\nuser=root\nloose-plugin-dir=/tmp/evil\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
-  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "plugin" "$T/out" && ok "loose-plugin-dir in the scratch defaults is refused" || bad "loose-plugin-dir accepted (rc=$rc)"
+  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "not accepted" "$T/out" && ok "loose-plugin-dir in the scratch defaults is refused" || bad "loose-plugin-dir accepted (rc=$rc)"
   printf '[client]\nsocket=%s\nuser=root\nloose-default-auth=evil\n' "$D2/s.sock" > "$T/scratch.cnf"
-  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "plugin" "$T/out" && ok "loose-default-auth in the scratch defaults is refused" || bad "loose-default-auth accepted (rc=$rc)"
+  rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "not accepted" "$T/out" && ok "loose-default-auth in the scratch defaults is refused" || bad "loose-default-auth accepted (rc=$rc)"
   printf 'init-command=select 1\n' > "$T/inc.cnf"; chmod 600 "$T/inc.cnf"; printf '[client]\nsocket=%s\nuser=root\n!include %s\n' "$D2/s.sock" "$T/inc.cnf" > "$T/scratch.cnf"
   rc="$(runb "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "include" "$T/out" && ok "!include in the scratch defaults is refused" || bad "!include accepted (rc=$rc)"
   unset RIVETIT_RESTORE_SCRATCH_DEFAULTS
