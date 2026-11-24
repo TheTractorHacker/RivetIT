@@ -53,3 +53,12 @@ function api_rate_limit(string $bucket, int $limit, int $window, bool $fail_clos
 function api_rate_limit_retry_after(): int {
     return max(1, (int) ($GLOBALS['api_rate_limit_retry_after'] ?? 60));
 }
+
+/**
+ * IT-RT6: the unauthenticated crash-report intake. Per address BUCKET (an IPv6 client owns its whole /64; one address per request dodged a per-address
+ * limit) and a global ceiling across every address: each accepted report stores up to 20 KB, so the total an unauthenticated caller can write must be capped.
+ */
+function api_crash_report_allowed(string $ip): bool {
+    return api_rate_limit('crash_ip:' . rivetAddressBucket($ip), 20, 300)
+        && api_rate_limit('crash_all', 200, 600);
+}

@@ -350,8 +350,9 @@ if ($integration_client !== null && !$api_user_id) {
 // into is exactly the one that happens before login succeeds or while a token is
 // invalid/expired, when there is no way for the client to authenticate.
 if ($resource === 'crash-reports') {
-    if (!api_rate_limit('crash_ip:' . getIP(), 20, 300)) {
-        header('Retry-After: 300');
+    // IT-RT6: per address bucket plus a global ceiling (api_crash_report_allowed)
+    if (!api_crash_report_allowed((string) getIP())) {
+        header('Retry-After: ' . api_rate_limit_retry_after());
         api_error(429, 'Rate limit exceeded');
     }
     require __DIR__ . '/crash_reports.php';
