@@ -62,7 +62,7 @@ itrtOk($ld->process($req('sub-ok', null), $handler)->getStatusCode() === 200, 'l
 $store = new \ITFlow\Mcp\OAuth\OAuthStore($m);
 itrtOk($store->userMayUseMcp($blk) === false && $store->userMayUseMcp($okk) === true, 'OAuthStore::userMayUseMcp: blocked agent false, other agent true (code exchange and refresh use it)');
 $svc = (string) file_get_contents($root . '/src/Mcp/OAuth/OAuthService.php');
-itrtOk(substr_count($svc, 'userMayUseMcp') === 2 && !str_contains($svc, 'userIsActiveAgent'), 'OAuthService: both the code exchange and the refresh grant ask userMayUseMcp');
+itrtOk(substr_count($svc, 'userMayUseMcp') >= 2 && !str_contains($svc, 'userIsActiveAgent'), 'OAuthService: both the code exchange and the refresh grant ask userMayUseMcp (IT-RT5: the refresh asks before the token is spent, and again after)');
 // KB media 'u' principal
 define('FROM_KB_MEDIA', 1);
 $mysqli = $m;

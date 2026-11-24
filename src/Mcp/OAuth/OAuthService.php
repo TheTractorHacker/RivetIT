@@ -582,6 +582,11 @@ final class OAuthService
             return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
         }
 
+        // IT-RT5: an agent blocked by MFA enforcement is refused BEFORE the token is spent. Burning it first made the client's network retry (or the agent's own retry
+        // after enrolling) look like token theft: refresh_reuse revoked the consent and wrote a security audit event.
+        if (!$this->store->userMayUseMcp((int) $grant['user_id'])) {
+            return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
+        }
         $redeemed = $this->store->redeemRefresh($hash);
         if ($redeemed['status'] === 'reused') {
             if ($this->store->revokeGrant((int) $grant['grant_id'], 'refresh_reuse')) {
