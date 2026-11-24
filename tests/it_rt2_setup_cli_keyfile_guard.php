@@ -33,6 +33,12 @@ dsF_ok($err === null && $abs === $tmp . '/k/own.json', 'a relative --keyfile is 
 dsF_ok($err !== null && str_contains($err, 'inside the application folder'), 'a key file inside the app folder (here via the relative default of scripts/) is refused');
 [$abs, $err] = rivetSetupKeyfileResolve($tmp . '/app/uploads/../keys.json', '/', $tmp . '/app');
 dsF_ok($err !== null, 'a ".." path that lands inside the app folder is refused');
+// IT-RT4: a symlinked route into the app folder through a folder that does not exist yet is resolved by its longest existing prefix
+mkdir($tmp . '/app', 0755, true); symlink($tmp . '/app', $tmp . '/applink');
+[$abs, $err] = rivetSetupKeyfileResolve($tmp . '/applink/newdir/k.json', '/', $tmp . '/app');
+dsF_ok($err !== null && str_contains($err, 'inside the application folder'), 'symlink to the app folder + a folder that does not exist yet is refused (was accepted: ' . $abs . ')');
+[$abs, $err] = rivetSetupKeyfileResolve($tmp . '/keys/a/b/c/k.json', '/', $tmp . '/app');
+dsF_ok($err === null && $abs === $tmp . '/keys/a/b/c/k.json', 'a deep not-yet-existing path outside the app folder is accepted as written');
 [$abs, $err] = rivetSetupKeyfileResolve('', '/', $tmp . '/app');
 dsF_ok($abs === '' && $err === null, 'no value: nothing to resolve');
 // the CLI, from a temp tree

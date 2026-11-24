@@ -21,7 +21,8 @@ $_SERVER['HTTP_X_LOGIN_KEY'] = 'h'; $ok(secLoginKeyFromRequest(['login_key' => '
 $api = (string) file_get_contents($root . '/api/v1/auth.php');
 $ok(substr_count($api, 'secLoginKeyAllows(') === 3, 'api/v1/auth.php: passkey begin, passkey complete and password login all check the key');
 $pwPos = strpos($api, "// ── Password login"); $ok($pwPos !== false && strpos($api, 'secLoginKeyAllows', $pwPos) < strpos($api, "\$esc_user = mysqli_real_escape_string", $pwPos), 'password login: key checked before the user lookup');
-foreach (['passkey_auth_begin.php', 'passkey_auth_complete.php'] as $w) { $ok(str_contains((string) file_get_contents("$root/$w"), 'secLoginKeyAllows'), "$w checks the login key"); }
+// IT-RT4: assert on the CALL, not a substring a comment also satisfies (passkey_auth_complete.php mentions secLoginKeyAllows() in a comment further down)
+foreach (['passkey_auth_begin.php', 'passkey_auth_complete.php'] as $w) { $ok(preg_match('/^\s*if \(!secLoginKeyAllowsWeb\(secLoginKeyFromRequest\(\)\)\)/m', (string) file_get_contents("$root/$w")) === 1, "$w checks the login key (the call, not a comment)"); }
 $ok(str_contains((string) file_get_contents($root . '/js/webauthn_signin.js'), 'keyQuery()'), 'passkey JS forwards ?key=');
 $lg = (string) file_get_contents($root . '/login.php');
 $ok(preg_match('/empty\(\$token\) && \(string\) \(\$selectedRow\[\'user_token\'\] \?\? \'\'\) !== \'\'\) \{[^}]*redirect\(\)/s', $lg) === 1, 'login.php: stored seed that decrypts to nothing -> sign-in refused (not "no MFA")');

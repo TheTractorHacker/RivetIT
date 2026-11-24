@@ -110,8 +110,11 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 $row = $cr2->fetch_assoc();
                 $sql = $row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? '');
                 $cr2->close();
+                // IT-RT4: a BEGIN ... END body has bare ";" inside, so it needs its own delimiter (like the routines below)
                 fwrite_ln($fh, "DROP TRIGGER IF EXISTS `{$t['Trigger']}`;");
-                fwrite_ln($fh, $sql . ";");
+                fwrite_ln($fh, "DELIMITER $$");
+                fwrite_ln($fh, $sql . "$$");
+                fwrite_ln($fh, "DELIMITER ;");
                 fwrite_ln($fh, "");
             }
         }

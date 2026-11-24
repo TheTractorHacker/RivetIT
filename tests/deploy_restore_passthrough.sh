@@ -2,6 +2,7 @@
 # install.sh --restore-from pass-through of --allow-unsigned / --settings-key-file / --allow-unauthenticated: the REAL parse_args,
 # validate_restore_args and argument builders, with the restore scripts stubbed (they record their argv). full-restore-deploy.sh forwards the flags.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis (this test runs php)
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; chmod 755 "$T"; trap 'rm -rf "$T"' EXIT
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
@@ -34,6 +35,26 @@ out="$(run "${BASE[@]}" --allow-unsigned)"
 [[ "$out" == DIE*restore-from* ]] && ok "pass-through flag without --restore-from is refused" || bad "no restore-from: $out"
 out="$(run "${BASE[@]}" --restore-from="$T/a.zip" --settings-key-file="$T/nope")"
 [[ "$out" == DIE*settings-key-file* ]] && ok "missing settings key file is refused" || bad "missing key: $out"
+# IT-RT4: --keyfile is validated at argument time, and its pieces fit together
+out="$(run "${BASE[@]}" --keyfile=relative/keys.json)"; [[ "$out" == DIE*absolute* ]] && ok "--keyfile with a relative path is refused up front" || bad "relative keyfile: $out"
+out="$(run "${BASE[@]}" --restore-from="$T/a.zip" --keyfile=/etc/rivetit/x.json)"; [[ "$out" == DIE*restore-from* ]] && ok "--keyfile together with --restore-from is refused" || bad "keyfile+restore: $out"
+out="$(run "${BASE[@]}" --use-existing-keyfile)"; [[ "$out" == DIE*"--keyfile"* ]] && ok "--use-existing-keyfile without --keyfile is refused" || bad "use-existing alone: $out"
+h="$(bash -c 'source "'"$D"'/install_fn.sh"; print_help' 2>&1)"
+[[ "$h" == *--use-existing-keyfile* && "$h" == *"creates it as root"* ]] && ok "usage documents --use-existing-keyfile and who creates the file" || bad "keyfile usage"
+# the function that makes the file: an existing one needs --use-existing-keyfile; the PHP it runs really produces a key ring
+kf="$T/own/keys.json"; mkdir -p "$T/own"; : > "$kf"
+out="$(bash -c 'source "'"$D"'/install_fn.sh"; set +e +x; die(){ echo "DIE: $*"; exit 9; }; APP_DIR=/app; KEYFILE_ARG="'"$kf"'"; USE_EXISTING_KEYFILE_ARG=0; create_instance_keyfile' 2>&1)"
+[[ "$out" == DIE*use-existing-keyfile* ]] && ok "an existing key file is refused without --use-existing-keyfile (with a message that names the flag)" || bad "existing keyfile: $out"
+out="$(bash -c 'source "'"$D"'/install_fn.sh"; set +e +x; die(){ echo "DIE: $*"; exit 9; }; APP_DIR=/app; KEYFILE_ARG="'"$kf"'"; USE_EXISTING_KEYFILE_ARG=1; create_instance_keyfile' 2>&1)"
+[[ "$out" == *"Using the existing key file"* ]] && ok "... and used when --use-existing-keyfile is given" || bad "use existing: $out"
+out="$(bash -c 'source "'"$D"'/install_fn.sh"; set +e +x; die(){ echo "DIE: $*"; exit 9; }; APP_DIR=/var/www/x; KEYFILE_ARG=/var/www/x/keys.json; USE_EXISTING_KEYFILE_ARG=0; create_instance_keyfile' 2>&1)"
+[[ "$out" == DIE*"inside the application folder"* ]] && ok "a key file path inside the app folder is refused by the installer too" || bad "inside app: $out"
+snip="$(sed -n "s/.*php -r '\(require [^']*\)'.*/\1/p" "$ROOT/deploy/install.sh" | head -1)"
+VEND="$(php -r 'require $argv[1] . "/tests/support/test_db_guard.php"; echo rivetitTestUsableVendor($argv[1]);' "$ROOT" 2>/dev/null)"
+if [[ -n "$snip" && -n "$VEND" ]]; then
+  mkdir -p "$T/fakeapp"; ln -sfn "$VEND" "$T/fakeapp/vendor"
+  php -r "$snip" "$T/fakeapp" "$T/gen-keys.json" >/dev/null 2>&1; [[ -s "$T/gen-keys.json" ]] && ok "the PHP the installer runs as www-data creates a key ring file at an explicit path (no config.php needed)" || bad "generate snippet"
+else echo "SKIP key generation snippet (no usable vendor/: set RIVETIT_TEST_VENDOR)"; fi
 # usage text + full-restore-deploy.sh forwarding
 h="$(bash -c 'source "'"$D"'/install_fn.sh"; print_help' 2>&1)"
 [[ "$h" == *--allow-unsigned* && "$h" == *--allow-unauthenticated* && "$h" == *--settings-key-file* ]] && ok "install.sh usage documents the three flags" || bad "usage"
