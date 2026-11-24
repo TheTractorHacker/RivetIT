@@ -407,34 +407,64 @@ _restore_target_packet() {
 
 # rivetit_restore_import DEFAULTS_FILE DB DUMP: the REAL import, under the same overall time limit as the test import (RIVETIT_RESTORE_IMPORT_TIMEOUT, default
 # 14400 s; the per-statement limit is in the pinned session). Returns the client's status (124 / 137 = time limit).
+# IT-RT9: the import runs in the BACKGROUND and is waited for (like the test import), so a Ctrl-C / hang-up / TERM is handled at once by the traps below: they
+# stop the client and then KILL the import's own server thread. That thread is found by a named lock the import session takes first (GET_LOCK in front of the
+# dump; IS_USED_LOCK names its connection id): a client that was stopped does not end the statement it started (a looping trigger, SLEEP, a wait function
+# keep a thread and its metadata locks alive), and a filter on "TIME >= 30" missed a loop that runs many short statements. A MySQL server has no per-statement
+# limit, so on MySQL the time limit stops the client and this kill stops the server side.
+_RESTORE_IMPORT_PID=""
+_RESTORE_IMPORT_LOCK=""
+_RESTORE_IMPORT_DEFAULTS=""
+_RESTORE_IMPORT_DB=""
+_restore_import_cleanup() {
+    local i
+    if [[ -n "${_RESTORE_IMPORT_PID}" ]]; then
+        kill -TERM "${_RESTORE_IMPORT_PID}" 2>/dev/null || true   # timeout relays it to the client
+        for i in $(seq 1 20); do kill -0 "${_RESTORE_IMPORT_PID}" 2>/dev/null || break; sleep 0.25; done
+        kill -KILL "${_RESTORE_IMPORT_PID}" 2>/dev/null || true
+        wait "${_RESTORE_IMPORT_PID}" 2>/dev/null || true
+        _RESTORE_IMPORT_PID=""
+        _restore_kill_import_threads "${_RESTORE_IMPORT_DEFAULTS}" "${_RESTORE_IMPORT_DB}" "${_RESTORE_IMPORT_LOCK}"
+    fi
+    return 0
+}
 rivetit_restore_import() {
-    local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}" pkt
+    local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}" pkt lock
     pkt="$(_restore_target_packet "$1")"
     [[ "${limit}" =~ ^[0-9]+$ && "${limit}" -ge 1 ]] || limit=14400
-    # IT-RT8: --foreground keeps timeout and the client in the terminal's foreground process group: without it timeout puts itself and mysql in a NEW group,
-    # so Ctrl-C and a hang-up never reached the import (it ran to the end after the script was gone, or was orphaned writing to the live schema)
-    timeout --foreground --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" < "$3" || rc=$?
+    lock="rivetit_restore_$$_${RANDOM}${RANDOM}"
+    _RESTORE_IMPORT_LOCK="${lock}"; _RESTORE_IMPORT_DEFAULTS="$1"; _RESTORE_IMPORT_DB="$2"
+    register_exit_hook _restore_import_cleanup
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    { printf "DO GET_LOCK('%s', 0);\n" "${lock}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
+    _RESTORE_IMPORT_PID=$!
+    wait "${_RESTORE_IMPORT_PID}" || rc=$?
     if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
         warn "The import did not finish within ${limit} s (RIVETIT_RESTORE_IMPORT_TIMEOUT) and was stopped."
     fi
-    # a killed client does not end the statement it started on the server (a MySQL server has no per-statement limit; SLEEP / GET_LOCK keep a thread and
-    # its metadata locks alive): kill what this account still runs for this schema
-    if [[ ${rc} -eq 124 || ${rc} -eq 137 || ${rc} -eq 129 || ${rc} -eq 130 || ${rc} -eq 143 ]]; then
-        _restore_kill_import_threads "$1" "$2"
+    # the client has ended (or was stopped by the time limit); the statement it ran may not have: kill what still holds the import's lock
+    _RESTORE_IMPORT_PID=""
+    if [[ ${rc} -ne 0 ]]; then
+        _restore_kill_import_threads "$1" "$2" "${lock}"
     fi
     return "${rc}"
 }
 
-# _restore_kill_import_threads DEFAULTS_FILE DB: KILL CONNECTION for the statements the restore account still runs in DB for 30 s or more (the import's own,
-# after its client was stopped; a short query of the application is left alone). Best effort, never fatal.
+# _restore_kill_import_threads DEFAULTS_FILE DB LOCK: KILL CONNECTION for the session that holds the named lock the import took (IS_USED_LOCK = its connection id).
+# Retried, and the answer is reported: a thread that cannot be killed is a warning, never silence. Never fatal.
 _restore_kill_import_threads() {
-    local db="${2//\'/\'\'}" ids
-    ids="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND DB = '${db}' AND COMMAND = 'Query' AND TIME >= 30 AND ID <> CONNECTION_ID()" 2>/dev/null || true)"
-    local id
-    for id in ${ids}; do
-        [[ "${id}" =~ ^[0-9]+$ ]] || continue
+    local lock="${3:-}" id left i
+    [[ -n "${1:-}" && "${lock}" =~ ^rivetit_restore_[0-9]+_[0-9]+$ ]] || return 0
+    for i in 1 2 3; do
+        id="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null || true)"
+        [[ "${id}" =~ ^[0-9]+$ ]] || return 0   # nothing holds the lock: the import session is gone
         timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -e "KILL CONNECTION ${id}" >/dev/null 2>&1 || true
+        sleep 1
     done
+    left="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null || true)"
+    [[ ! "${left}" =~ ^[0-9]+$ ]] || warn "The import's server thread (connection ${left}) could not be killed; kill it by hand (KILL CONNECTION ${left}) before restoring again."
     return 0
 }
 
@@ -632,13 +662,28 @@ sql_dump_preflight() {
     [[ -z "${user_schemas}" ]] || die "The scratch instance holds schemas of its own ($(echo "${user_schemas}" | head -3 | tr '\n' ' ')...): a test import server must hold no data (it may be the target's server or a replica of it). Nothing in '${db}' was changed."
     _PREFLIGHT_SCRATCH_DEFAULTS="${scratch_defaults}"
     _PREFLIGHT_SCRATCH_OPT="${scratch_opt}"
-    _PREFLIGHT_SCRATCH_DB="rcheck_$$_${RANDOM}"
     register_exit_hook _preflight_drop_scratch
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP   # IT-RT8: a dropped SSH session ends the restore through the exit hooks too
-    mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${_PREFLIGHT_SCRATCH_DB}\`" >/dev/null 2>&1 \
-        || die "Cannot create a throwaway schema on the scratch instance. Nothing in '${db}' was changed."
+    # IT-RT9: the throwaway schema has the TARGET's name and default character set / collation. It used to be called rcheck_<pid>_<n> with the temporary server's
+    # defaults, so a trigger or routine could branch on what it saw (an error text that names the schema, @@collation_database, the schema's collation) and
+    # behave only in the real import, after the drops. The scratch server was just proven to hold no schema of its own, so the name is free; it is dropped
+    # again on exit (only after this CREATE succeeded, so a schema that already existed is never dropped).
+    local scratch_name="rcheck_$$_${RANDOM}" tcs tcol cs_clause=""
+    if [[ "${db}" =~ ^[A-Za-z0-9_]{1,64}$ ]]; then
+        scratch_name="${db}"
+        tcs="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${db}'" 2>/dev/null | head -n1 || true)"
+        if [[ "${tcs}" =~ ^([a-z0-9_]+)\ ([A-Za-z0-9_]+)$ ]]; then
+            tcol="${BASH_REMATCH[2]}"; cs_clause=" CHARACTER SET ${BASH_REMATCH[1]} COLLATE ${tcol}"
+        fi
+    fi
+    if ! mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch_name}\`${cs_clause}" >/dev/null 2>&1; then
+        # the scratch server may not know the target's collation (another version): the same name with its own defaults, then
+        mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch_name}\`" >/dev/null 2>&1 \
+            || die "Cannot create a throwaway schema on the scratch instance. Nothing in '${db}' was changed."
+    fi
+    _PREFLIGHT_SCRATCH_DB="${scratch_name}"
     rc=0
     # In the background and waited for, so a TERM/INT is handled at once (a foreground child would delay the trap until it finished).
     # The client's own complaint is kept (root-only temp file) and shown on failure; it used to be thrown away.
