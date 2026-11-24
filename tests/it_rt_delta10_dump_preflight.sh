@@ -23,6 +23,9 @@ register_exit_hook cleanup   # IT-RT4: common.sh replaced the EXIT trap above, s
 mysql_require_sandbox
 # the filter-focused runs below skip the test import (the default is a temporary server per run); the section further down turns it back on
 export RESTORE_SKIP_TEST_IMPORT=1 RIVETIT_RESTORE_TMPDIR="$T"
+# IT-RT6: this test's scratch account has wildcard grants (and SELECT on victimdb), which the restore account allowlist refuses; the filter, the sandboxed
+# client and the test import are what is under test here, so the account check is accepted knowingly (it_rt5_dump_import.sh / it_rt6_restore_server.sh cover it)
+export RIVETIT_RESTORE_ALLOW_PRIVILEGED=1
 export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T"   # the scratch defaults file must be "root-owned": this test stands in for root
 [[ " ${MYSQL_SANDBOX_ARGS[*]} " == *" --local-infile=0 "* && " ${MYSQL_SANDBOX_ARGS[*]} " == *" --binary-mode "* && " ${MYSQL_SANDBOX_ARGS[*]} " == *" --sandbox "* ]] && ok "client args: ${MYSQL_SANDBOX_ARGS[*]}" || bad "sandbox args: ${MYSQL_SANDBOX_ARGS[*]}"
 run(){ ( sql_dump_preflight "$T/d.cnf" "$1" "$DB" ) >"$T/out" 2>&1; echo $?; }

@@ -300,7 +300,7 @@ import_database() {
     restore_defaults_file
     local defaults_file="${RESTORE_DEFAULTS_FILE}"
 
-    if ! mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}" < "${SQL_FILE}"; then
+    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${SQL_FILE}"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored, and no pre-restore safety backup was taken. Investigate manually before running the app."
         else

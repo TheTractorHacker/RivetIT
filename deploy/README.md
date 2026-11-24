@@ -416,16 +416,24 @@ cannot start one). As root it is started **as** an unprivileged system account (
 `mariadb-install-db` start; `--user` is never passed, which would hand the live server's PAM helper folder to that account and cannot work under
 AppArmor). The account is `rivetit-restore` (created on demand; override with `RIVETIT_RESTORE_TEMP_USER`) and is refused when it is root, the
 web user, the owner of the live data directory or the application folder, or has a login shell; there is no fallback to `nobody`. Once the server is up its folder is
-taken back by root and its `root` gets a random password only the root-only client file knows. It runs in a root-only work folder under `/var/tmp` or `/tmp` (an AppArmor-confined mariadbd may not use
+taken back by root (mode `0700`, so no other account can reach the socket) and its SQL `root` is **socket-authenticated** (`--auth-root-authentication-method=socket`:
+only the OS account that runs the restore maps to it, so there is no password and no passwordless window; a server without that option falls back to a
+random root password sent on stdin, never in a command line). The wait for the server's socket is `RIVETIT_RESTORE_TEMP_START_TIMEOUT` seconds (default 180). It runs in a root-only work folder under `/var/tmp` or `/tmp` (an AppArmor-confined mariadbd may not use
 other places). On a client-only host (the Docker image, a remote database) set `RIVETIT_RESTORE_SCRATCH_DEFAULTS` to an isolated server, or
 skip the test import with `--skip-test-import` or `RIVETIT_RESTORE_SKIP_TEST_IMPORT=1` (the Docker entrypoint does this by itself when the image has
 no server binary). Every connection of the restore is **pinned** (`--default-character-set=utf8mb4`, a plain `sql_mode`, and on MariaDB a
-per-statement `max_statement_time`, `RIVETIT_RESTORE_STATEMENT_TIMEOUT`, default 3600 s; the test import also has an overall limit,
-`RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT`, default 7200 s), so a target whose `sql_mode` contains `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`, or a
+per-statement `max_statement_time` (set inside a MariaDB-only executable comment, so a MySQL server ignores it), `RIVETIT_RESTORE_STATEMENT_TIMEOUT`, default 900 s; the test import has an overall limit,
+`RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT`, default 7200 s, and so does the real import, `RIVETIT_RESTORE_IMPORT_TIMEOUT`, default 14400 s; a trigger or routine body
+may not `SET` anything but `NEW.column`, `@user_variables`, its parameters and variables it declared, so it cannot lift these limits or change the session), so a target whose `sql_mode` contains `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`, or a
 client defaults file with a multi-byte character set, cannot change how the dump is read; the dump may only restore those values from the user
 variable it saved them in (`SET @OLD_SQL_MODE=@@SQL_MODE` ... `SET SQL_MODE=@OLD_SQL_MODE`), which no trigger/routine body may touch. The restore
-account must not hold server-wide privileges (`SHOW GRANTS` is checked; `RIVETIT_RESTORE_ALLOW_PRIVILEGED=1` accepts it knowingly); a dump whose
-objects carry another DEFINER than the restoring account needs `SET USER` and is refused by the server for a confined account. The dump
+account must be confined to the target schema: `SHOW GRANTS` must be only `USAGE ON *.*` and grants on that exact schema (a role, a wildcard schema,
+another schema, the `mysql` schema or `GRANT OPTION` is refused, as is a session that can see other schemas or has a role;
+`RIVETIT_RESTORE_ALLOW_PRIVILEGED=1` accepts it knowingly). A dump whose triggers, views or routines carry another DEFINER than the restoring account
+(needs `SET USER`), or that need `TRIGGER` / `CREATE VIEW` / `CREATE ROUTINE` the account lacks, is refused up front, before anything is dropped; grant those
+privileges on the application schema or restore as a privileged account. `/*M!100616` executable comments are trusted only when the target is MariaDB 10.6.16
+or newer (older MariaDB and MySQL ignore them); otherwise only the two exact `NOTE_VERBOSITY` lines mariadb-dump writes are accepted, and no executable
+comment is accepted inside a view, trigger or routine body. The dump
 (statement allowlist, scratch test import) is checked **before** the pre-restore safety backup is taken. The scratch-defaults file is an
 allowlist (client groups and connection options only; no `!include`, no `loose-`/`enable-` forms).
 

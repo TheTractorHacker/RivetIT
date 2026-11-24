@@ -34,7 +34,7 @@ export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_S
 export RIVETIT_RESTORE_STATEMENT_TIMEOUT=3
 mysql_require_sandbox
 A=" ${MYSQL_SANDBOX_ARGS[*]} "
-[[ "$A" == *" --default-character-set=utf8mb4 "* && "$A" == *"--init-command=SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', max_statement_time=3"* ]] && ok "the client arguments pin utf8mb4, sql_mode and a statement time limit" || bad "pinned args: ${MYSQL_SANDBOX_ARGS[*]}"
+[[ "$A" == *" --default-character-set=utf8mb4 "* && "$A" == *"--init-command=SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' /*M!100108 , max_statement_time=3 */"* ]] && ok "the client arguments pin utf8mb4, sql_mode and a statement time limit" || bad "pinned args: ${MYSQL_SANDBOX_ARGS[*]}"
 CORP="$ROOT/tests/fixtures/dump_corpus"
 D(){ $R -N -e "SHOW DATABASES LIKE '$1'"; }
 
@@ -42,7 +42,7 @@ D(){ $R -N -e "SHOW DATABASES LIKE '$1'"; }
 printf '[client]\nsocket=%s\nuser=root\ndefault-character-set=gbk\ninit-command=SET SESSION sql_mode=%s\n' "$SOCK" "'NO_BACKSLASH_ESCAPES'" > "$W/hostile.cnf"
 $R -e "SET GLOBAL sql_mode='NO_BACKSLASH_ESCAPES,ANSI_QUOTES'; DROP DATABASE IF EXISTS pwned_nbe; CREATE TABLE rt5_scratch_cmd.t (a varchar(50), b varchar(50));"
 P9="$CORP/r3_r3-restore_payloads_p9_nbe.sql"
-php "$ROOT/deploy/lib/sql_dump_filter.php" "$P9" >/dev/null 2>&1 && ok "the filter alone accepts the NBE payload (it is a server-mode attack, not a syntax one)" || bad "p9 refused by the filter"
+php "$ROOT/deploy/lib/sql_dump_filter.php" "$P9" >/dev/null 2>&1 && bad "p9 passes the filter" || ok "(IT-RT6) the filter now refuses the NBE payload too (two values with no comma between them); the server-mode defence below stays"
 mariadb --defaults-extra-file="$W/hostile.cnf" --sandbox --binary-mode --local-infile=0 rt5_scratch_cmd < "$P9" >/dev/null 2>&1
 [[ -n "$(D pwned_nbe)" ]] && ok "control: an UNPINNED client on that target is fooled (pwned_nbe was created)" || bad "control did not reproduce"
 $R -e "DROP DATABASE IF EXISTS pwned_nbe"
@@ -111,6 +111,8 @@ grep -q imported "$W/wiz.out" && [[ "$(objsum rt5_scratch_wiz)" == "$want_obj" ]
 
 # --- 4. the restore account must not be server-wide; the scratch defaults file is an allowlist ----------------------------------------------------------
 export RESTORE_SKIP_TEST_IMPORT=1
+# IT-RT6: a confined account is exactly the target schema (a wildcard grant such as rt5\_scratch% is refused now); narrow rt5app to the one schema
+$R -e "REVOKE ALL PRIVILEGES ON \`rt5\\_scratch%\`.* FROM 'rt5app'@'localhost'; GRANT ALL ON \`rt5\\_scratch\\_cmd\`.* TO 'rt5app'@'localhost'; FLUSH PRIVILEGES"
 out="$( ( sql_dump_preflight "$W/root.cnf" "$W/dump_md.sql" rt5_scratch_cmd ) 2>&1 )"; rc=$?
 [[ $rc -ne 0 && "$out" == *"server-wide"* ]] && ok "a server-wide restore account is refused" || bad "root account accepted (rc=$rc): $(echo "$out" | tail -2)"
 out="$( RIVETIT_RESTORE_ALLOW_PRIVILEGED=1 sql_dump_preflight "$W/root.cnf" "$W/dump_md.sql" rt5_scratch_cmd 2>&1 )"; rc=$?
@@ -136,7 +138,14 @@ echo "PROCUSER $(ps -o user= -C mariadbd | head -1) UID0=$(ps -o uid= -C mariadb
 echo "RUNDIR $(stat -c '%U:%a' /tmp/rivetit-restore-test.*/run)"
 echo "PAM before=$pam_before after=$(stat -c '%U %a' /usr/lib/mysql/plugin/auth_pam_tool_dir /usr/lib/mysql/plugin/auth_pam_tool_dir/auth_pam_tool 2>/dev/null | tr '\n' ',')"
 echo "CLIENTCNF $(stat -c '%U:%a' "$_PREFLIGHT_TEMP_DEFAULTS") PW=$(grep -c '^password=.' "$_PREFLIGHT_TEMP_DEFAULTS")"
-mysql --no-defaults -S "$(ls /tmp/rivetit-restore-test.*/run/s.sock)" -uroot -e 'select 1' >/dev/null 2>&1 && echo "EMPTYPW open" || echo "EMPTYPW closed"
+SOCKP="$(ls /tmp/rivetit-restore-test.*/run/s.sock)"
+# IT-RT6: nobody but root reaches the socket (run/ is 0700 root) and the SQL account answers only to OS uid 0 (socket authentication): no passwordless root
+EMPTYPW=closed
+for u in www-data rivetit-restore; do setpriv --reuid="$(id -u $u)" --regid="$(id -g $u)" --clear-groups -- mysql --no-defaults -S "$SOCKP" -uroot -e 'select 1' >/dev/null 2>&1 && EMPTYPW="open($u)"; done
+echo "EMPTYPW $EMPTYPW"
+chmod 711 "$(dirname "$SOCKP")"
+setpriv --reuid="$(id -u www-data)" --regid="$(id -g www-data)" --clear-groups -- mysql --no-defaults -S "$SOCKP" -uroot -e 'select 1' >/dev/null 2>&1 && echo "SOCKAUTH open" || echo "SOCKAUTH closed"
+chmod 700 "$(dirname "$SOCKP")"
 MYSQL_PWD=wrong mysql --defaults-file="$_PREFLIGHT_TEMP_DEFAULTS" -N -e 'select 1' 2>&1 | head -1
 useradd -r -M -s /bin/bash loginuser 2>/dev/null
 RIVETIT_RESTORE_TEMP_USER=root _preflight_pick_svc_user && echo "ROOT accepted" || echo "ROOT refused: $_PREFLIGHT_TEMP_ERR"
@@ -148,9 +157,9 @@ RT
   out="$(docker run --rm --entrypoint bash --tmpfs /tmp:size=900m -v "$ROOT:/w:ro" -v "$W/roottest.sh:/rt.sh:ro" mariadb:11 /rt.sh 2>&1)"
   echo "$out" | grep -q '^SVC rivetit-restore' && ok "root: the temporary server's account is the dedicated rivetit-restore (created on demand)" || bad "root: account: $(echo "$out" | head -3)"
   echo "$out" | grep -qE '^PROCUSER rivetit' && ! echo "$out" | grep -q 'UID0=0$' && ok "root: mariadbd runs as that account, not root, started without --user (setpriv)" || bad "root: process: $(echo "$out" | grep PROCUSER)"
-  echo "$out" | grep -q '^RUNDIR root:711' && ok "root: the server's run folder is taken back by root after startup (no socket swap)" || bad "root: rundir $(echo "$out" | grep RUNDIR)"
+  echo "$out" | grep -q '^RUNDIR root:700' && ok "root: the server's run folder is taken back by root (0700: nobody else can reach the socket) after startup (no socket swap)" || bad "root: rundir $(echo "$out" | grep RUNDIR)"
   echo "$out" | grep -E '^PAM ' | awk '{split($2,a,"=");} /before=(.*)after=/ {print}' | grep -q . && b="$(echo "$out" | grep '^PAM ' | sed 's/^PAM before=\(.*\),* after=.*/\1/')" && a="$(echo "$out" | grep '^PAM ' | sed 's/.* after=//')" && [[ "${b%,}" == "${a%,}" ]] && ok "root: the live server's PAM helper folder keeps its owner and mode ($a)" || bad "root: PAM folder changed: $(echo "$out" | grep '^PAM ')"
-  echo "$out" | grep -q '^CLIENTCNF root:600 PW=1' && echo "$out" | grep -q 'EMPTYPW closed' && ok "root: the temporary server's root has a random password only the root-only client file knows" || bad "root: password: $(echo "$out" | grep -E 'CLIENTCNF|EMPTYPW')"
+  echo "$out" | grep -q '^CLIENTCNF root:600 PW=0' && echo "$out" | grep -q 'EMPTYPW closed' && echo "$out" | grep -q 'SOCKAUTH closed' && ok "root: the temporary server's root is socket-authenticated (only OS uid 0; no password anywhere) and its socket folder is closed to every other account" || bad "root: password: $(echo "$out" | grep -E 'CLIENTCNF|EMPTYPW')"
   echo "$out" | grep -q "ROOT refused" && echo "$out" | grep -q "MYSQL refused" && echo "$out" | grep -q "LOGIN refused" && echo "$out" | grep -q "WWW refused" && ok "root: root, the live server's account, a login-shell account and the web user are refused as the server's account" || bad "root: accounts: $(echo "$out" | grep -E 'accepted|refused')"
   [[ "$(echo "$out" | tail -1)" == 0 ]] && ok "root: nothing is left behind" || bad "root: leftovers: $(echo "$out" | tail -1)"
   # install.sh create_instance_keyfile
