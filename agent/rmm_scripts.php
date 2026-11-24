@@ -144,11 +144,14 @@ $sql_runs = mysqli_query($mysqli,
      WHERE 1=1" . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY sr.started_at DESC LIMIT 25"
 );
+// IT-RT3: the server refuses every write of these shared scripts to a technician restricted to some clients (IT-RT2-RMM-4); do not offer the controls either.
+$legacy_write_blocked = rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id);
+$legacy_can_write = !$legacy_write_blocked && \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts'));
 ?>
 
 <div class="d-flex align-items-center mb-3">
     <h4 class="mb-0 mr-auto"><i class="fas fa-code me-2"></i>Scripts</h4>
-    <?php if (\ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts'))): ?>
+    <?php if ($legacy_can_write): ?>
     <button id="syncScriptsBtn" class="btn btn-info btn-sm me-2 js-sync-scripts">
         <i class="fas fa-cloud-download-alt me-1"></i>Sync from <?= nullable_htmlentities($rmm_default_provider_name) ?>
     </button>
@@ -162,6 +165,9 @@ $sql_runs = mysqli_query($mysqli,
 </div>
 <?php
 echo rivetRmmScrTabs('legacy', $mysqli);   // Library | Synced from <provider>: '' when the library is off
+if ($legacy_write_blocked) {
+    echo '<div class="alert alert-info py-2 small" id="legacy-write-note"><i class="fas fa-info-circle me-1" aria-hidden="true"></i>These scripts are shared by every technician, so they are managed by an administrator or a technician who can open every department.</div>';
+}
 // The hand-made scripts of this list and whether each is already in the library (administrators; the library switch on).
 $legacy_manual = [];
 $legacy_imported = [];
@@ -174,7 +180,7 @@ if ($scripts_library_on) {
         if ($lm['imported_as'] > 0) { $legacy_imported[$lm['id']] = $lm['imported_as']; }
     }
     $legacy_todo = array_filter($legacy_manual, static fn (array $m): bool => $m['imported_as'] === 0 && $m['language'] !== null);
-    $legacy_can_import = $legacy_perm['admin'] && \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts')) && $legacy_todo !== [];
+    $legacy_can_import = !$legacy_write_blocked && $legacy_perm['admin'] && \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts')) && $legacy_todo !== [];
 }
 if ($legacy_can_import): ?>
 <div class="card card-dark mb-3" id="legacy-import">
@@ -300,6 +306,7 @@ if ($legacy_can_import): ?>
                         <i class="fas fa-eye"></i>
                     </button>
                     <?php endif; ?>
+                    <?php if (!$legacy_write_blocked): ?>
                     <button class="btn btn-xs btn-outline-secondary me-1 js-edit-script" data-script='<?= json_encode($scr, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>' title="Edit" aria-label="Edit script">
                         <i class="fas fa-edit"></i>
                     </button>
@@ -310,6 +317,7 @@ if ($legacy_can_import): ?>
                             <i class="fas fa-trash"></i>
                         </button>
                     </form>
+                    <?php endif; ?>
                     <?php endif; ?>
                 </td>
             </tr>
@@ -377,6 +385,7 @@ if ($legacy_can_import): ?>
     </div>
 </div>
 
+<?php if (!$legacy_write_blocked): ?>
 <!-- Script Add/Edit Modal -->
 <div class="modal fade" id="scriptModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -445,6 +454,8 @@ if ($legacy_can_import): ?>
         </div>
     </div>
 </div>
+
+<?php endif; ?>
 
 <!-- Script Preview Modal -->
 <div class="modal fade" id="previewModal" tabindex="-1">
