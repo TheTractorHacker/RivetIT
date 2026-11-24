@@ -8,7 +8,7 @@ class ItrtVaultStub11 { public static function enabled($m) { return false; } }
 if (getenv('ITRT_CHILD') === '1') {
     define('FROM_API', 1); $DOCUMENT_ROOT = getenv('ITRT_ROOT'); $method = $_SERVER['REQUEST_METHOD'];
     mysqli_report(MYSQLI_REPORT_OFF);
-    $mysqli = mysqli_connect(null, getenv('DSC_USER'), getenv('DSC_PASS'), getenv('DSC_DB'), 0, getenv('DSC_SOCK')); $GLOBALS['mysqli'] = $mysqli;
+    $mysqli = mysqli_connect(null, getenv('DSC_USER') ?: 'root', getenv('DSC_PASS') ?: '', getenv('DSC_DB'), 0, getenv('DSC_SOCK')); $GLOBALS['mysqli'] = $mysqli;
     require_once $DOCUMENT_ROOT . '/vendor/autoload.php';
     function api_error(int $c, string $m) { http_response_code($c); echo json_encode(['error' => $m]); exit; }
     function api_response(int $c, $d) { http_response_code($c); echo json_encode($d); exit; }
@@ -38,7 +38,12 @@ $exists = mysqli_num_rows(mysqli_query($m, "SHOW TABLES LIKE 'api_passkey_challe
 itrtOk($r['code'] === 200 && $exists, 'an install without the table still gets a challenge (lazy create)');
 // stale rows: the purge is not run on every request, so a stale row survives most requests but a mass of requests eventually purges it
 mysqli_query($m, "INSERT INTO api_passkey_challenges (challenge_token, challenge_b64u, created_at) VALUES ('stale', 'x', NOW() - INTERVAL 1 HOUR)");
-for ($i = 0; $i < 60; $i++) { itrtHttp("http://127.0.0.1:$port/auth.php"); }
-$stale = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM api_passkey_challenges WHERE challenge_token = 'stale'"))[0];
+// IT-RT2: the purge runs on about 1 request in 20, so a fixed 60 requests missed it 4.6% of the time. Keep asking until it has run (at most 600
+// requests: the chance that none of them purges is 0.95^600, about 4e-14), so the assertion no longer depends on luck.
+$stale = 1;
+for ($i = 0; $i < 600 && $stale !== 0; $i++) {
+    itrtHttp("http://127.0.0.1:$port/auth.php");
+    $stale = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM api_passkey_challenges WHERE challenge_token = 'stale'"))[0];
+}
 itrtOk($stale === 0, 'the 5-minute purge still runs (on a share of requests)');
 itrtDone();
