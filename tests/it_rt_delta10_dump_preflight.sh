@@ -4,6 +4,7 @@
 # bypassed. Real MariaDB client against a PRIVATE scratch server: needs DSC_SOCK (socket) and DSC_ROOT_USER (default root, no password) plus a
 # scratch DB user DSC_USER/DSC_PASS. Not exercised: the MySQL client (its --commands=OFF flag set follows its documentation).
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"   # RR4-9: never reach the live Redis
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 : "${DSC_SOCK:?DSC_SOCK required}"; : "${DSC_USER:?}"; DB="itrt_scratch_d10"
 [[ "$DSC_SOCK" == /tmp/* ]] || { echo "Refusing: DSC_SOCK must be a private socket under /tmp"; exit 2; }

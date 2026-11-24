@@ -358,7 +358,8 @@ if (!$config_only) {
     // IT-RT2: a scratch / test install must not silently adopt the host's real key ring (KeyStore falls back to /etc/rivetit/keys.json).
     if ($key_file_result['status'] === 'exists' && preg_match('/scratch|test/i', (string) $database) && !isset($options['use-existing-keyfile'])) {
         @unlink(__DIR__ . '/../config.php');
-        die("Refusing: database '$database' looks like a scratch/test database but a key file already exists at " . ($key_file_result['path'] ?? '?') . ".\nSet RIVETIT_KEYFILE to a path of its own (or pass --use-existing-keyfile) and run again. config.php was removed.\n");
+        fwrite(STDERR, "Refusing: database '$database' looks like a scratch/test database but a key file already exists at " . ($key_file_result['path'] ?? '?') . ".\nSet RIVETIT_KEYFILE to a path of its own (or pass --use-existing-keyfile) and run again. config.php was removed.\n");
+        exit(2);
     }
 }
 

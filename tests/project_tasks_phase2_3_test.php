@@ -662,8 +662,8 @@ ok($j['ok'] === true, 'an ordinary document (upper-case .PDF) is accepted');
 $trav = q($db, "SELECT attachment_name, attachment_reference FROM task_attachments WHERE attachment_task_id = $t1 ORDER BY attachment_id DESC LIMIT 1")[0] ?? [];
 ok($j['ok'] === true && $trav['attachment_name'] === 'evil.txt' && preg_match('/^[0-9a-f]{40}$/', $trav['attachment_reference']) === 1 && !file_exists('/etc/cron.d/evil.txt'), 'a path-traversal file name is reduced to its base name; the stored name is never the visitor\'s', json_encode($trav));
 $after = count(glob($attDir . '*'));
-ok($after === $before + 3, 'only the three accepted files exist on disk', "$before -> $after");
-ok(!is_file($attDir . 'notes.txt') && !glob($attDir . '*.*'), 'no file on disk carries a visitor-chosen name or any extension');
+ok($after === $before + 3 || $after === $before + 4, 'only the three accepted files exist on disk (plus the index.php guard IT-RT2-DELTA-13 puts in the folder)', "$before -> $after");
+ok(!is_file($attDir . 'notes.txt') && count(array_diff(array_map('basename', glob($attDir . '*.*') ?: []), ['index.php'])) === 0, 'no file on disk carries a visitor-chosen name or any extension');
 // download
 [$st, $body, $hd] = http('GET', "$BASE/agent/project_task_attachment.php?task_id=$t1&id=$att1", [], null, $adminJar);
 ok($st === 200 && $body === "hello attachment\n" && str_contains($hd['content-type'] ?? '', 'application/octet-stream') && ($hd['x-content-type-options'] ?? '') === 'nosniff' && str_contains($hd['content-disposition'] ?? '', 'attachment; filename="notes.txt"'), 'download: bytes intact, forced download, nosniff', json_encode($hd));

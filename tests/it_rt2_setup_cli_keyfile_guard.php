@@ -28,7 +28,7 @@ if ($vrc !== 0) {
 } elseif (is_file($root . '/config.php')) {
     echo "SKIP  CLI check: $root/config.php exists (setup_cli.php would stop earlier)\n";
 } else {
-    $base = ['--host=127.0.0.1', '--username=x', '--password=x', '--database=rivetit_scratch_x', '--base-url=t.example'];
+    $base = ['--host=127.0.0.1', '--username=x', '--password=x', '--database=rivetit_scratch_x', '--base-url=t.example', '--locale=en_US'];
     [$rc, $out] = $run($base);
     dsF_ok($rc === 2 && str_contains($out, 'Refusing to install') && !is_file($root . '/config.php'), 'CLI: scratch DB without --keyfile exits 2 and writes no config.php');
     [$rc, $out] = $run(array_merge($base, ['--keyfile=' . $live]));
