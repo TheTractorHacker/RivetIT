@@ -644,7 +644,9 @@ file_put_contents("$tmpd/.htaccess", "Options +ExecCGI");
 file_put_contents("$tmpd/ok.PDF", "%PDF-1.4 fake");
 file_put_contents("$tmpd/travel.txt", "traversal");
 $attDir = $ROOT . '/uploads/task_attachments/';
-$before = is_dir($attDir) ? count(glob($attDir . '*')) : 0;
+// IT-RT3: count stored files only; the index.php guard may or may not exist beforehand
+$countAtt = fn(): int => is_dir($attDir) ? count(array_diff(array_map('basename', glob($attDir . '*') ?: []), ['index.php'])) : 0;
+$before = $countAtt();
 [$st, $j] = ptAjax($BASE, $adminJar, $csrf, ['action' => 'file_upload', 'task_id' => $t1], "$tmpd/notes.txt");
 $att1 = (int) q1($db, "SELECT attachment_id FROM task_attachments WHERE attachment_task_id = $t1 AND attachment_name = 'notes.txt'");
 $ref1 = (string) q1($db, "SELECT attachment_reference FROM task_attachments WHERE attachment_id = $att1");
@@ -661,8 +663,9 @@ ok($j['ok'] === true, 'an ordinary document (upper-case .PDF) is accepted');
 [$st, $j] = ptAjax($BASE, $adminJar, $csrf, ['action' => 'file_upload', 'task_id' => $t1], "$tmpd/travel.txt", '../../../etc/cron.d/evil<b>.txt');
 $trav = q($db, "SELECT attachment_name, attachment_reference FROM task_attachments WHERE attachment_task_id = $t1 ORDER BY attachment_id DESC LIMIT 1")[0] ?? [];
 ok($j['ok'] === true && $trav['attachment_name'] === 'evil.txt' && preg_match('/^[0-9a-f]{40}$/', $trav['attachment_reference']) === 1 && !file_exists('/etc/cron.d/evil.txt'), 'a path-traversal file name is reduced to its base name; the stored name is never the visitor\'s', json_encode($trav));
-$after = count(glob($attDir . '*'));
-ok($after === $before + 3 || $after === $before + 4, 'only the three accepted files exist on disk (plus the index.php guard IT-RT2-DELTA-13 puts in the folder)', "$before -> $after");
+$after = $countAtt();
+ok($after === $before + 3, 'only the three accepted files exist on disk (the index.php guard is not counted)', "$before -> $after");
+ok(is_file($attDir . 'index.php'), 'the folder carries the index.php guard (IT-RT2-DELTA-13)');
 ok(!is_file($attDir . 'notes.txt') && count(array_diff(array_map('basename', glob($attDir . '*.*') ?: []), ['index.php'])) === 0, 'no file on disk carries a visitor-chosen name or any extension');
 // download
 [$st, $body, $hd] = http('GET', "$BASE/agent/project_task_attachment.php?task_id=$t1&id=$att1", [], null, $adminJar);
