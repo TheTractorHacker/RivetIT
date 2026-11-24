@@ -25,6 +25,12 @@ if (isset($_POST['add_rack'])) {
 
     enforceClientAccess();
 
+    // IT-RT2: the location must be one of this rack's department (own, company-wide or a shared site), like the asset forms
+    if (referencesOutsideClient($mysqli, $client_id, ['location' => ['locations', 'location_id', 'location_client_id', [$location], false]]) !== null) {
+        flash_alert("The selected location does not belong to this department", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli,"INSERT INTO racks SET rack_name = '$name', rack_description = '$description', rack_type = '$type', rack_model = '$model', rack_depth = '$depth', rack_units = $units, rack_location_id = $location, rack_physical_location = '$physical_location', rack_notes = '$notes', rack_client_id = $client_id");
 
     $rack_id = mysqli_insert_id($mysqli);
@@ -70,9 +76,19 @@ if (isset($_POST['edit_rack'])) {
     $location = intval($_POST['location']);
     $notes = sanitizeInput($_POST['notes']);
 
+    if (!getFieldById('racks', $rack_id, 'rack_id')) {
+        flash_alert("Rack not found.", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('racks', $rack_id, 'rack_client_id'));
 
     enforceClientAccess();
+
+    // IT-RT2: the location must be one of this rack's department (own, company-wide or a shared site), like the asset forms
+    if (referencesOutsideClient($mysqli, $client_id, ['location' => ['locations', 'location_id', 'location_client_id', [$location], false]]) !== null) {
+        flash_alert("The selected location does not belong to this department", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli,"UPDATE racks SET rack_name = '$name', rack_description = '$description', rack_type = '$type', rack_model = '$model', rack_depth = '$depth', rack_units = $units, rack_location_id = $location, rack_physical_location = '$physical_location', rack_notes = '$notes' WHERE rack_id = $rack_id");
 
@@ -314,7 +330,7 @@ if (isset($_GET['remove_rack_unit'])) {
     $unit_id = intval($_GET['remove_rack_unit']);
 
     // Get Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_id, rack_client_id FROM racks LEFT JOIN rack_units ON unit_rack_id = rack_id WHERE unit_id = $unit_id");
+    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_id, rack_client_id, unit_device FROM racks LEFT JOIN rack_units ON unit_rack_id = rack_id WHERE unit_id = $unit_id");
     $row = mysqli_fetch_assoc($sql);
     $rack_name = sanitizeInput($row['rack_name']);
     $unit_device = sanitizeInput($row['unit_device']);
@@ -325,9 +341,9 @@ if (isset($_GET['remove_rack_unit'])) {
 
     mysqli_query($mysqli,"DELETE FROM rack_units WHERE unit_id = $unit_id");
 
-    logAction("Rack", "Edit", "$session_name removed device $device_name from rack $rack_name", $client_id, $rack_id);
+    logAction("Rack", "Edit", "$session_name removed device $unit_device from rack $rack_name", $client_id, $rack_id);
 
-    flash_alert("Device <strong>" . htmlspecialchars(stripslashes($device_name), ENT_QUOTES) . "</strong> removed from rack", 'error');
+    flash_alert("Device <strong>" . htmlspecialchars(stripslashes($unit_device), ENT_QUOTES) . "</strong> removed from rack", 'error');
 
     redirect();
 
