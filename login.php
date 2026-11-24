@@ -265,7 +265,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
         $pm_wait = 0;
         if ($pm_row && $pm_code !== '') {
             require_once __DIR__ . '/includes/redis_guards.php';
-            $pm_wait = rivetLoginThrottle('pmfa:' . (string) $pm_row['user_email'], (string) getIP());
+            // IT-RT3: count/verify/record one request at a time per account (same reason as the agent MFA step)
+            $pm_wait = rivetSigninLock($mysqli, 'webmfa:' . strtolower((string) $pm_row['user_email']), 3) ? rivetLoginThrottle('pmfa:' . (string) $pm_row['user_email'], (string) getIP()) : 30;
         }
 
         if ($pm_wait > 0) {
