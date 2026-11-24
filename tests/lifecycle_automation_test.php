@@ -142,7 +142,7 @@ $suffix = substr(md5((string) getmypid() . microtime()), 0, 6);
 $SKIP_MIG = getenv('RIVETIT_TEST_SKIP_MIGRATION') === '1'; // loading two full db.sql copies is slow on a busy server; run the full test before release
 if (!$SKIP_MIG) {
 $ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '';
-if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases).\n"); exit(0); }
+if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases). Exiting 77 = SKIPPED, not passed.\n"); exit(77); }
 $rootRun = static function (string $sql) use ($ROOTCMD): string { return (string) shell_exec('printf %s ' . escapeshellarg($sql) . ' | ' . escapeshellcmd($ROOTCMD) . ' 2>/dev/null'); };
 $oldDb = "i31_scratch_old_$suffix";
 $freshDb = "i31_scratch_fresh_$suffix";

@@ -18,6 +18,7 @@ if (!$ctx) {
     exit;
 }
 $row = $ctx['row'];
+$task_project_hidden = projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx);   // IT-RT8: decided on the real project, before it is replaced by 0
 $task_project_id = projectTaskVisibleProjectId($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx['project_id']);   // IT-RT3: not another department's project via a global ticket
 $client_id = $ctx['client_id'];
 
@@ -80,7 +81,7 @@ ob_start();
             <span class="text-secondary small ms-auto">Created <?= nullable_htmlentities($row['task_created_at']) ?></span>
         </div>
 
-        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), ['project_id' => intval($ctx['project_id'])])]);   // IT-RT8: judged on the task's REAL project (the id above is zeroed when it is hidden) ?>
+        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => $task_project_hidden]); ?>
 
         <?php /* Checklist, subtasks, comments, files (DB 2.6.208 / 2.6.209): their own buttons, saved as you go, separate from the form's Save */ ?>
         <?= projectTaskRenderPanels($mysqli, $ctx, ['write' => $can_write, 'user_id' => intval($session_user_id), 'is_admin' => !empty($session_is_admin), 'can_delete_file' => $can_delete || !empty($session_is_admin)]) ?>

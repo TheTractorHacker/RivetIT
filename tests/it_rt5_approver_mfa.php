@@ -35,7 +35,12 @@ $dr = sys_get_temp_dir() . '/rt5feed_' . bin2hex(random_bytes(4));
 register_shutdown_function(function () use ($dr) { if (is_dir($dr)) { exec('rm -rf ' . escapeshellarg($dr)); } });
 mkdir("$dr/agent", 0777, true);
 symlink($root . '/includes', "$dr/includes"); symlink($root . '/agent/calendar_feed.php', "$dr/agent/calendar_feed.php");
-file_put_contents("$dr/config.php", "<?php\nmysqli_report(MYSQLI_REPORT_OFF);\n\$mysqli = new mysqli('localhost', " . var_export((string) getenv('RIVETIT_TEST_DB_USER'), true) . ", " . var_export((string) getenv('RIVETIT_TEST_DB_PASS'), true) . ", " . var_export((string) getenv('RIVETIT_TEST_DB_NAME'), true) . ", 0, " . var_export((string) getenv('RIVETIT_TEST_DB_SOCK'), true) . ");\n");
+// IT-RT8: the child opens the DB the same way the parent did: TCP when RIVETIT_TEST_DB_HOST is set (+ _PORT), the named socket otherwise
+$cx = getenv('RIVETIT_TEST_DB_HOST') !== false && getenv('RIVETIT_TEST_DB_HOST') !== ''
+    ? 'new mysqli(' . var_export((string) getenv('RIVETIT_TEST_DB_HOST'), true) . ', ' . var_export((string) getenv('RIVETIT_TEST_DB_USER'), true) . ', ' . var_export((string) getenv('RIVETIT_TEST_DB_PASS'), true) . ', ' . var_export((string) getenv('RIVETIT_TEST_DB_NAME'), true) . ', ' . (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306) . ')'
+    : "new mysqli('localhost', " . var_export((string) getenv('RIVETIT_TEST_DB_USER'), true) . ', ' . var_export((string) getenv('RIVETIT_TEST_DB_PASS'), true) . ', ' . var_export((string) getenv('RIVETIT_TEST_DB_NAME'), true) . ', 0, ' . var_export((string) getenv('RIVETIT_TEST_DB_SOCK'), true) . ')';
+dsF_ok(str_contains($cx, getenv('RIVETIT_TEST_DB_HOST') ? (string) getenv('RIVETIT_TEST_DB_HOST') : "'localhost'"), 'IT-RT8: the feed child config follows the parent\'s connection mode (' . (getenv('RIVETIT_TEST_DB_HOST') ? 'TCP' : 'socket') . ')');
+file_put_contents("$dr/config.php", "<?php\nmysqli_report(MYSQLI_REPORT_OFF);\n\$mysqli = $cx;\n");
 file_put_contents("$dr/run.php", "<?php\n\$_SERVER['DOCUMENT_ROOT'] = " . var_export($dr, true) . "; \$_GET['token'] = \$argv[1];\nregister_shutdown_function(function () { echo '[' . http_response_code() . ']'; });\ninclude " . var_export("$dr/agent/calendar_feed.php", true) . ";\n");
 $feed = fn(string $t): string => (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$dr/run.php") . ' ' . escapeshellarg($t) . ' 2>&1');
 $db->query("UPDATE users SET user_token = '' WHERE user_id = 880102");
