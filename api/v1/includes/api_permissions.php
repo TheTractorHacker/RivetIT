@@ -90,6 +90,20 @@ function api_notification_scope_sql(int $uid): string {
 }
 
 /**
+ * IT-RT4-NOTIF-DISMISS: the rows a read / read-all call may dismiss. A broadcast row (user 0) has one shared dismissed flag, so a technician
+ * dismissing it cleared it for every user; only an administrator (who owns the shared inbox) may dismiss a broadcast row in scope. Everyone
+ * dismisses their own rows.
+ */
+function api_notification_dismiss_scope_sql(int $uid): string {
+    global $mysqli;
+    $uid = intval($uid);
+    $admin = (bool) mysqli_fetch_row(mysqli_query($mysqli,
+        "SELECT 1 FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE u.user_id = $uid AND r.role_is_admin = 1 LIMIT 1"));
+
+    return $admin ? api_notification_scope_sql($uid) : "notification_user_id = $uid";
+}
+
+/**
  * The departments the current legacy API key is limited to: null = unrestricted (or not a legacy key),
  * otherwise a list of client ids (possibly empty = nothing). Uses the $api_key_client_ids set by index.php;
  * if only $api_key_client_id is present it is honoured, and any value below zero (the "several departments"
