@@ -31,7 +31,22 @@ $received = $_SERVER['HTTP_X_COMET_SECRET'] ?? '';
 // (at most one row per IP per minute).
 require_once __DIR__ . '/includes/redis_guards.php';
 $comet_ip = getIP();
-$comet_secret_ok = !empty($config_comet_webhook_secret) && hash_equals((string) $config_comet_webhook_secret, (string) $received);
+// IT-RT3-COMET-BLOCK: once an address has used up its 30 wrong guesses a minute, a CORRECT secret from it is refused too (same 429), otherwise
+// the first non-429 answer after the budget is spent would reveal the right guess. The failure counter is read (not hit) so a legitimate
+// burst of events, which never touches it, is unaffected. Fails open when Redis is down, like the limiter.
+$comet_blocked = false;
+if (rivetRedisGuardsOn()) {
+    try {
+        $comet_redis = rivetRedisProvider()->client();
+        if ($comet_redis) {
+            $comet_fails = $comet_redis->get(rivetRedisKeyPrefix() . 'rl:comet_ip:' . $comet_ip);
+            $comet_blocked = $comet_fails !== null && (int) $comet_fails >= 30;
+        }
+    } catch (\Throwable $e) {
+        $comet_blocked = false;
+    }
+}
+$comet_secret_ok = !$comet_blocked && !empty($config_comet_webhook_secret) && hash_equals((string) $config_comet_webhook_secret, (string) $received);
 if (!$comet_secret_ok) {
     if (!rivetRateLimit('comet_ip:' . $comet_ip, 30, 60)['allowed']) {
         http_response_code(429);

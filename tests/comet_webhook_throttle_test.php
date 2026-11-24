@@ -11,6 +11,10 @@ $block = str_replace(['require_once __DIR__ . \'/includes/redis_guards.php\';', 
 $GLOBALS['buckets'] = []; $GLOBALS['logged'] = 0;
 function getIP() { return '203.0.113.9'; }
 function logApp(...$a) { $GLOBALS['logged']++; }
+$GLOBALS['redis_on'] = true;
+function rivetRedisGuardsOn() { return $GLOBALS['redis_on']; }
+function rivetRedisKeyPrefix() { return 'p:'; }
+function rivetRedisProvider() { return new class { public function client() { return new class { public function get($k) { $b = substr($k, strlen('p:rl:')); return isset($GLOBALS['buckets'][$b]) ? (string) $GLOBALS['buckets'][$b] : null; } }; } }; }
 function rivetRateLimit(string $bucket, int $limit, int $window): array { $n = ($GLOBALS['buckets'][$bucket] = ($GLOBALS['buckets'][$bucket] ?? 0) + 1); return ['allowed' => $n <= $limit]; }
 $config_comet_webhook_secret = 'topsecretvalue';
 $run = function (string $received) use ($block, &$config_comet_webhook_secret): int {
@@ -27,6 +31,21 @@ $codes = [];
 for ($i = 0; $i < 40; $i++) { $codes[] = $run('wrong' . $i); }
 chk('wrong secrets: 401 for the first 30 attempts', count(array_filter(array_slice($codes, 0, 30), fn ($c) => $c === 401)) === 30);
 chk('wrong secrets: 429 after 30 attempts', count(array_filter(array_slice($codes, 30), fn ($c) => $c === 429)) === 10);
+// IT-RT3-COMET-BLOCK: 30 wrong guesses spend the budget; a correct secret from that address is then refused too (no oracle)
+$GLOBALS['buckets'] = [];
+for ($i = 0; $i < 30; $i++) { $run('wrong' . $i); }
+chk('after 30 wrong guesses the CORRECT secret is answered 429 as well (was: 200, the oracle)', $run('topsecretvalue') === 429);
+chk('...and a wrong one is still 429', $run('nope') === 429);
+$GLOBALS['buckets'] = [];
+for ($i = 0; $i < 29; $i++) { $run('wrong' . $i); }
+chk('with 29 wrong guesses spent the right secret still works', $run('topsecretvalue') === 200);
+$GLOBALS['redis_on'] = false; $GLOBALS['buckets'] = ['comet_ip:203.0.113.9' => 99];
+chk('Redis off: fails open (accepted behaviour), correct secret accepted', $run('topsecretvalue') === 200);
+$GLOBALS['redis_on'] = true; $GLOBALS['buckets'] = []; $GLOBALS['logged'] = 0;
+chk('40 legitimate events with no failures are all accepted', count(array_filter(array_map(fn () => $run('topsecretvalue'), range(1, 40)), fn ($c) => $c === 200)) === 40);
+$GLOBALS['buckets'] = []; $GLOBALS['logged'] = 0;
+$codes = [];
+for ($i = 0; $i < 40; $i++) { $codes[] = $run('wrong' . $i); }
 chk('wrong secrets are logged at most once a minute per IP', $GLOBALS['logged'] === 1);
 $config_comet_webhook_secret = ''; $GLOBALS['buckets'] = [];
 chk('an unconfigured secret rejects everything, even an empty header', $run('') === 401);
