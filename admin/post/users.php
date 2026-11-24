@@ -56,6 +56,7 @@ if (isset($_POST['add_user'])) {
     if (isset($_POST['clients'])) {
         foreach($_POST['clients'] as $client_id) {
             $client_id = intval($client_id);
+            if ($client_id <= 0) { continue; } // client 0 is not a department: it would make the user look restricted with nothing visible
             mysqli_query($mysqli,"INSERT INTO user_client_permissions SET user_id = $user_id, client_id = $client_id");
         }
     }
@@ -249,10 +250,11 @@ if (isset($_POST['edit_user'])) {
 
     // Update Client Access. Only the departments the form can show (not archived) are rewritten: a grant for an archived or removed
     // department is kept, otherwise editing a restricted agent would silently make them unrestricted (IT-DS-16).
-    mysqli_query($mysqli,"DELETE FROM user_client_permissions WHERE user_id = $user_id AND client_id IN (SELECT client_id FROM clients WHERE client_archived_at IS NULL)");
+    mysqli_query($mysqli,"DELETE FROM user_client_permissions WHERE user_id = $user_id AND (client_id <= 0 OR client_id IN (SELECT client_id FROM clients WHERE client_archived_at IS NULL))");
     if (isset($_POST['clients'])) {
         foreach($_POST['clients'] as $client_id) {
             $client_id = intval($client_id);
+            if ($client_id <= 0) { continue; } // client 0 is not a department: it would make the user look restricted with nothing visible
             mysqli_query($mysqli,"INSERT INTO user_client_permissions SET user_id = $user_id, client_id = $client_id");
         }
     }

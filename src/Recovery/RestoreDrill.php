@@ -816,7 +816,7 @@ final class RestoreDrill
      */
     private function acquireLock(): bool
     {
-        $r = @$this->live->query("SELECT GET_LOCK('rivetit_restore_drill', 0)");
+        $r = @$this->live->query("SELECT GET_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()),1,12), ':rivetit_restore_drill'), 0)");
         $row = $r ? $r->fetch_row() : null;
         $this->lock = $row && (int) $row[0] === 1;
 
@@ -826,7 +826,7 @@ final class RestoreDrill
     private function releaseLock(): void
     {
         if ($this->lock) {
-            @$this->live->query("DO RELEASE_LOCK('rivetit_restore_drill')");
+            @$this->live->query("DO RELEASE_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()),1,12), ':rivetit_restore_drill'))");
             $this->lock = false;
         }
     }
