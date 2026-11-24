@@ -1162,6 +1162,8 @@ final class RivetSqlDumpFilter
     }
 
     /** IT-RT6: the first word of a statement; a BEGIN after THEN / ELSE / DO / LOOP / REPEAT is a block only when one of these follows (an expression cannot continue with them). */
+    /** IT-RT8: words that start a SET option (SET SESSION x = .., SET LOCAL ..): a local or parameter of this name never counts as an assignable variable. */
+    private const SET_OPTION_WORDS = ['session', 'local', 'global', 'statement', 'names', 'charset', 'character', 'password', 'transaction', 'role', 'default', 'persist', 'persist_only'];
     private const BLOCK_FIRST_WORDS = ['DECLARE', 'SET', 'IF', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'WHILE', 'LOOP', 'REPEAT', 'CASE', 'CALL', 'LEAVE',
         'ITERATE', 'RETURN', 'SIGNAL', 'RESIGNAL', 'OPEN', 'FETCH', 'CLOSE', 'BEGIN', 'FOR', 'GET'];
 
@@ -1203,7 +1205,18 @@ final class RivetSqlDumpFilter
                 $ok = true;
             } elseif ($tk[0] === 'W' || $tk[0] === 'Q') {
                 $nm = strtolower(trim($tk[1], '`'));
-                $ok = (in_array($nm, ['new', 'old'], true) && ($t[$i + 1][0] ?? '') === 'P' && ($t[$i + 1][1] ?? '') === '.') || isset($locals[$nm]);
+                $ok = (in_array($nm, ['new', 'old'], true) && ($t[$i + 1][0] ?? '') === 'P' && ($t[$i + 1][1] ?? '') === '.')
+                    || (isset($locals[$nm]) && !in_array($nm, self::SET_OPTION_WORDS, true));
+            }
+            // IT-RT8: the name must be followed by "=" or ":=" (or, for NEW / OLD, ".column ="): "SET session max_statement_time = 0" with a DECLAREd
+            // local called "session" is a SET SESSION of a system variable to the server, not an assignment to the local
+            if ($ok) {
+                $j = $i + 1;
+                if (in_array(strtolower(trim($tk[1], '`')), ['new', 'old'], true) && $tk[0] !== 'V') {
+                    $j = $i + 3;   // NEW . column
+                }
+                $nx = $t[$j] ?? ['', ''];
+                $ok = $nx[0] === 'P' && ($nx[1] === '=' || ($nx[1] === ':' && ($t[$j + 1][0] ?? '') === 'P' && ($t[$j + 1][1] ?? '') === '='));
             }
             if (!$ok) {
                 $this->fail('SET of "' . substr($tk[1], 0, 40) . '" inside a trigger/routine body is not accepted: only NEW.column, @user_variable, a parameter or a variable DECLAREd in the outermost block may be assigned (a system variable, SET STATEMENT, SET CHARACTER SET / CHARSET changes the import session for everything after it)');
@@ -1329,6 +1342,7 @@ final class RivetSqlDumpFilter
         // "FROM found begin", "CASE WHEN 1 THEN begin ELSE 2 END"), so they never change the depth. Nested blocks in other positions
         // (IF .. THEN BEGIN, ELSE BEGIN) are refused rather than guessed.
         $depth = 0;
+        $scopes = [];   // IT-RT8: depth => DECLAREd names of the block open at that depth
         $opened = [$bs => true];
         $ss = $bs + 1;   // index of the first token of the current statement
         for ($k = $bs; $k < $n; $k++) {
@@ -1354,25 +1368,38 @@ final class RivetSqlDumpFilter
                     $opened[$k] = true;
                 }
                 $depth++;
+                $scopes[$depth] = [];
                 $ss = $k + 1;
-            } elseif ($ty === 'W' && $tx === 'DECLARE' && $depth === 1 && ($prevIsSemi || isset($opened[$k - 1]))) {
-                // names a SET may assign: only the outermost block's (an inner block's DECLARE is not visible outside it)
+            } elseif ($ty === 'W' && $tx === 'DECLARE' && $depth >= 1 && ($prevIsSemi || isset($opened[$k - 1]))) {
+                // IT-RT8: names a SET may assign: the DECLAREs of every block that is still open (a scope per BEGIN, dropped at its END). Only a name
+                // declared WITH A DATA TYPE counts: DECLARE x CONDITION FOR ... / CURSOR FOR ... / HANDLER are not variables ("SET x = 0" would then be
+                // a system variable of that name, which is how max_statement_time was switched off)
                 $m = $k + 1;
                 if (!in_array($t[$m][1] ?? '', ['CONTINUE', 'EXIT', 'UNDO'], true)) {
+                    $names = [];
                     while (isset($t[$m]) && in_array($t[$m][0], ['W', 'Q'], true)) {
-                        $locals[strtolower(trim($t[$m][1], '`'))] = true;
+                        $names[] = strtolower(trim($t[$m][1], '`'));
                         if (($t[$m + 1][0] ?? '') === 'P' && ($t[$m + 1][1] ?? '') === ',') {
                             $m += 2;
                             continue;
                         }
                         break;
                     }
+                    if (!in_array($t[$m + 1][1] ?? '', ['CONDITION', 'CURSOR', 'HANDLER'], true)) {
+                        foreach ($names as $nm) {
+                            $scopes[$depth][$nm] = true;
+                        }
+                    }
                 }
             } elseif ($ty === 'Q' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !($prevT[0] === 'P' && $prevT[1] === '.')
                 && in_array(strtoupper(trim($tx, '`')), self::BODY_ENV_FUNCS, true)) {
                 $this->fail($why . ' (a quoted environment function ' . trim($tx, '`') . '() in a body: the test import runs in another schema and as another account)');
             } elseif ($ty === 'W' && $tx === 'SET') {
-                $this->checkBodySet($t, $k, $bs, $locals);
+                $visible = $locals;
+                foreach ($scopes as $sc) {
+                    $visible += $sc;
+                }
+                $this->checkBodySet($t, $k, $bs, $visible);
             } elseif ($ty === 'W' && in_array($tx, ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(') {
                 $this->fail($why . ' (DATABASE() / SCHEMA() in a body: the test import runs in a differently named schema, so a body could behave differently there)');
             } elseif ($ty === 'W' && (in_array($tx, ['CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'], true) || ($tx === 'USER' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '('))) {
@@ -1383,6 +1410,7 @@ final class RivetSqlDumpFilter
                 if (!$closes) {
                     continue;
                 }
+                unset($scopes[$depth]);
                 $depth--;
                 if ($depth < 0) {
                     $this->fail($why);

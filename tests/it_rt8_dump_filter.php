@@ -43,5 +43,29 @@ rt8_accept('body: a stored function call `f`(1) (SHOW CREATE VIEW writes calls t
 rt8_accept('body: a qualified `db`.`user`(1) is a stored function', $trig('SET NEW.a = `app`.`user`(1);'));
 rt8_accept('tables named `user` / `load` / `sleep` are still fine', "CREATE TABLE `user` (`id` int);\nCREATE TABLE `load` (`id` int);\nCREATE TABLE `sleep` (`id` int);\n");
 
+
+// --- IT-RT8-set-local: SET <word> <word> is a SET option, not an assignment to a local called <word> -------------------------------------------------------
+foreach (['session', 'local'] as $w) {
+    rt8_refuse("DECLARE $w INT; SET $w max_statement_time = 0", $trig("DECLARE $w INT; SET $w max_statement_time = 0;"));
+    rt8_refuse("DECLARE $w INT; SET $w default_storage_engine = 'CSV'", $trig("DECLARE $w INT; SET $w default_storage_engine = 'CSV';"));
+}
+rt8_refuse('function parameter called session', $d . "CREATE FUNCTION f1(session INT) RETURNS INT BEGIN SET session max_statement_time = 0; RETURN 1; END\$\$" . $e);
+rt8_refuse('second assignment hides a SET SESSION', $trig('DECLARE x INT; SET x = 1, session max_statement_time = 0;'));
+rt8_refuse('a bare local with no "="', $trig('DECLARE x INT; SET x 1;'));
+rt8_accept('SET x = 1 on a DECLAREd local', $trig('DECLARE x INT; SET x = 1;'));
+rt8_accept('SET x := 1, @u = 2, NEW.a = 3', $trig('DECLARE x INT; SET x := 1, @u = 2, NEW.a = 3;'));
+rt8_accept('SET NEW.`a` = 3', $trig('SET NEW.`a` = 3;'));
+
+// --- IT-RT8-declare-scope: DECLARE in a nested / handler block; condition and cursor names are not variables --------------------------------------------------
+rt8_accept('nested block DECLARE + SET', $trig('DECLARE done INT; BEGIN DECLARE v INT; SET v = 1; END;'));
+rt8_accept('handler block with its own DECLARE', $trig('DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN DECLARE msg TEXT; SET msg = \'x\'; SET @last = msg; END; SET NEW.a = 1;'));
+rt8_accept('IF .. THEN BEGIN DECLARE .. END', $trig('IF NEW.a > 0 THEN BEGIN DECLARE v INT; SET v = 1; END; END IF;'));
+rt8_accept('ELSE BEGIN DECLARE', $trig('IF NEW.a > 0 THEN SET NEW.b = 1; ELSE BEGIN DECLARE v INT; SET v = 2; END; END IF;'));
+rt8_accept('outer local assigned from an inner block', $trig('DECLARE o INT; BEGIN SET o = 1; END;'));
+rt8_refuse('inner-only name after its block closed', $trig('BEGIN DECLARE v INT; SET v = 1; END; SET v = 2;'), 'SET of');
+rt8_refuse('system variable inside a nested block', $trig('BEGIN DECLARE v INT; SET max_statement_time = 0; END;'), 'SET of');
+rt8_refuse('DECLARE .. CONDITION name is not a variable', $trig("DECLARE max_statement_time CONDITION FOR SQLSTATE '45000'; SET max_statement_time = 0;"), 'SET of');
+rt8_refuse('DECLARE .. CURSOR name is not a variable', $trig('DECLARE max_statement_time CURSOR FOR SELECT 1; SET max_statement_time = 0;'), 'SET of');
+
 echo $fail === 0 ? "\nALL OK\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
