@@ -356,7 +356,7 @@ if ($legacy_can_import): ?>
             <td><span class="badge badge-<?= $run_badge ?>"><?= $run['status'] ?></span></td>
             <td class="small text-muted" style="white-space:nowrap"><?= nullable_htmlentities(rivetFormatTime($run['started_at'], 'local', true, 'Y-m-d H:i')) ?></td>
             <td class="small" style="max-width:250px;overflow:hidden">
-                <?php if ($run['output']): ?>
+                <?php if ($run['output'] && lookupUserPermission('module_rmm_scripts') >= 1): // IT-RT2: previews need the scripts module, as the full output page does ?>
                 <code class="text-muted" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:250px;font-size:11px">
                     <?= nullable_htmlentities(substr(trim($run['output']), 0, 150)) ?>
                 </code>
