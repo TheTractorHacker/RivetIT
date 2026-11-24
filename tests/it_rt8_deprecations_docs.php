@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT8-deprecation-prefix: the documented replacement for the Lock/RateLimit shims must use the per-install key prefix, never a bare 'rivetit:'. */
 $root = dirname(__DIR__);
 $bad = 0;

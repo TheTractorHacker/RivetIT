@@ -20,7 +20,7 @@ require_once __DIR__ . '/test_db_guard.php';   // IT-RT3: the host's own databas
  *   - RIVETIT_TEST_ALLOW_HOST_DB=1 says out loud that the host's server is meant.
  * Children a test starts do not inherit ini_set(); they need -d mysqli.default_socket=... or their own RIVETIT_TEST_DB_* handling.
  */
-if (getenv('RIVETIT_TEST_DB') === '1' && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && PHP_SAPI === 'cli') {
+if ((getenv('RIVETIT_TEST_DB') === '1' || getenv('RIVETIT_TEST_DB_SOCK') !== false || getenv('RIVETIT_TEST_DB_HOST') !== false) && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && PHP_SAPI === 'cli') {
     $rtHost = (string) getenv('RIVETIT_TEST_DB_HOST');
     $rtSock = (string) getenv('RIVETIT_TEST_DB_SOCK');
     rivetitTestRequirePrivateDb($rtHost, $rtSock, $rtHost !== '' ? (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306) : null);
@@ -45,4 +45,43 @@ if (getenv('RIVETIT_TEST_DB') === '1' && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !=
         unset($rtDir, $rtScan);
     }
     unset($rtHost, $rtSock, $rtPin);
+}
+
+/*
+ * IT-RT8 (#91): the check above only ran for a test that set RIVETIT_TEST_DB=1 (or named a private server). A test that connects with a bare
+ * new mysqli('localhost', ...) and none of those variables used the host's default socket (the LIVE databases). Every test requires this file first
+ * (tests/redis_isolation_scan.php enforces it), so the pin is unconditional here: when php's default mysqli socket is the host's (or empty), it is pointed at
+ * a path that does not exist, in this process and, through PHP_INI_SCAN_DIR, in every child. A test that really means the host's server says so with
+ * RIVETIT_TEST_ALLOW_HOST_DB=1. A test that names its own socket (explicit argument, or php -d mysqli.default_socket=<private>) is not affected.
+ *
+ * The same private ini folder gives every child php -S server its own session.save_path (they all used the shared /tmp: 90,000+ sess_* files); it is
+ * removed, sessions included, when this process ends.
+ */
+if (PHP_SAPI === 'cli' && !defined('RIVETIT_TEST_BOOT_PINNED')) {
+    define('RIVETIT_TEST_BOOT_PINNED', 1);
+    $rtLines = [];
+    if (getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1' && getenv('RIVETIT_TEST_DB_SOCK') === false && getenv('RIVETIT_TEST_DB_HOST') === false
+        && rivetitTestHostDbReason('', '', null) !== null) {
+        ini_set('mysqli.default_socket', '/nonexistent/rivetit-test-no-host-socket');
+        $rtLines[] = 'mysqli.default_socket="/nonexistent/rivetit-test-no-host-socket"';
+    }
+    $rtDir = sys_get_temp_dir() . '/rivetit-test-sess-' . bin2hex(random_bytes(6));
+    if (@mkdir($rtDir . '/sess', 0700, true)) {
+        ini_set('session.save_path', $rtDir . '/sess');
+        $rtLines[] = 'session.save_path="' . $rtDir . '/sess"';
+        file_put_contents($rtDir . '/zz-rivetit-test-sess.ini', implode("\n", $rtLines) . "\n");
+        $rtScan = (string) (getenv('PHP_INI_SCAN_DIR') ?: PHP_CONFIG_FILE_SCAN_DIR);
+        putenv('PHP_INI_SCAN_DIR=' . ($rtScan !== '' ? $rtScan . ':' : '') . $rtDir);
+        $rtClean = static function () use ($rtDir): void {
+            foreach ((array) @glob($rtDir . '/sess/*') as $f) { @unlink($f); }
+            @rmdir($rtDir . '/sess'); @unlink($rtDir . '/zz-rivetit-test-sess.ini'); @rmdir($rtDir);
+        };
+        register_shutdown_function($rtClean);
+        if (function_exists('pcntl_signal') && function_exists('pcntl_async_signals')) {
+            pcntl_async_signals(true);
+            foreach ([SIGTERM, SIGINT, SIGHUP] as $rtSig) { pcntl_signal($rtSig, static function () use ($rtClean): void { $rtClean(); exit(143); }); }
+        }
+        unset($rtScan, $rtClean, $rtSig);
+    }
+    unset($rtLines, $rtDir);
 }

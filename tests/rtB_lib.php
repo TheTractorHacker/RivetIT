@@ -52,7 +52,7 @@ function rtB_handler_block(string $file, string $needle): string
 /** Run PHP statements in a child process against the scratch DB ($mysqli, stubbed CSRF/permission); returns [exit-code, stdout, http status]. */
 function rtB_run_code(string $code, array $post = [], array $get = [], array $vars = []): array
 {
-    $tmp = tempnam(sys_get_temp_dir(), 'rtb') . '.php';
+    $tmp0 = tempnam(sys_get_temp_dir(), 'rtb'); $tmp = $tmp0 . '.php';
     $pre = '<?php require_once ' . var_export(__DIR__ . '/support/test_bootstrap.php', true) . '; require_once ' . var_export(__DIR__ . '/support/rtB_db.php', true) . ';'
         . '$mysqli = rtB_open_db();'
         . 'function validateCSRFToken($t) {} function enforceUserPermission($m, $l = 1) {} function sanitizeInput($i) { global $mysqli; return mysqli_real_escape_string($mysqli, trim(strip_tags((string) $i))); }'
@@ -60,6 +60,6 @@ function rtB_run_code(string $code, array $post = [], array $get = [], array $va
     foreach ($vars as $k => $v) { $pre .= '$' . $k . ' = ' . var_export($v, true) . ';'; }
     file_put_contents($tmp, $pre . $code . "\necho 'RT-FELL-THROUGH';");
     $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . rtB_db_socket(), $tmp], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); $rc = proc_close($p); @unlink($tmp);
+    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); $rc = proc_close($p); @unlink($tmp); @unlink($tmp0);
     return [$rc, $out];
 }
