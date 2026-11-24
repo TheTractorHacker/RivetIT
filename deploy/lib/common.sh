@@ -417,7 +417,7 @@ _restore_kill_import_threads() {
 # the temporary server's root, which passes every privilege and DEFINER error the confined account of the REAL import would hit. Prints the defaults file
 # path; returns 1 (with nothing created that matters: the server is thrown away) when the account cannot be built, and the caller then falls back to root.
 _preflight_make_confined_account() {
-    local privs_csv="$1" definers_file="$2" acct pw pw2 plist="" pv sql="" du dh d q bs sq
+    local privs_csv="$1" definers_file="$2" acct pw pw2 plist="" pv sql="" du dh d q bs sq need_set_user=0
     bs='\'; sq="'"
     [[ -n "${_PREFLIGHT_TEMP_PID}" && -n "${_PREFLIGHT_CTL_DIR}" && -n "${_PREFLIGHT_TEMP_DEFAULTS}" ]] || return 1
     acct="rcheck_u${RANDOM}${RANDOM}"
@@ -436,6 +436,8 @@ _preflight_make_confined_account() {
     unset IFS
     [[ -n "${plist}" ]] || return 1
     q="\`${_PREFLIGHT_SCRATCH_DB}\`"
+    local dplist="${plist}"
+    [[ "${plist}" == *"ALL PRIVILEGES"* ]] || dplist="${plist}, EXECUTE, ALTER ROUTINE"
     sql="CREATE USER '${acct}'@'localhost' IDENTIFIED BY '${pw}';
 GRANT ${plist} ON ${q}.* TO '${acct}'@'localhost';
 "
@@ -444,17 +446,29 @@ GRANT ${plist} ON ${q}.* TO '${acct}'@'localhost';
             [[ "${d}" == *@* ]] || continue
             du="${d%@*}"; dh="${d##*@}"
             du="${du//${bs}/${bs}${bs}}"; du="${du//${sq}/${sq}${sq}}"; dh="${dh//${bs}/${bs}${bs}}"; dh="${dh//${sq}/${sq}${sq}}"
-            sql+="CREATE USER IF NOT EXISTS '${du}'@'${dh}' IDENTIFIED BY '${pw2}';
-GRANT ${plist} ON ${q}.* TO '${du}'@'${dh}';
+            # IT-RT8: ACCOUNT LOCK (nobody logs in as a definer; a trigger or routine of a locked definer still runs). The definer also gets EXECUTE and
+            # ALTER ROUTINE on the scratch schema: in the REAL import the creator is the definer, and automatic_sp_privileges gives the creator those two on
+            # every routine it creates; here the creator is the test account, so without them a view or trigger that calls the dump's own routine failed
+            # the test import (ERROR 1370) although the real import works
+            sql+="CREATE USER IF NOT EXISTS '${du}'@'${dh}' IDENTIFIED BY '${pw2}' ACCOUNT LOCK;
+GRANT ${dplist} ON ${q}.* TO '${du}'@'${dh}';
 "
+            need_set_user=1
         done < "${definers_file}"
     fi
-    # the account may create objects for the definers above (the real account is one of them, or the dump has none)
-    sql+="GRANT SET USER ON *.* TO '${acct}'@'localhost';
+    # the account may create objects for the definers above (the real account is one of them); not needed, so not granted, when the dump names no definer
+    [[ ${need_set_user} -eq 0 ]] || sql+="GRANT SET USER ON *.* TO '${acct}'@'localhost';
 "
     printf '%s' "${sql}" | mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" --force >/dev/null 2>"${_PREFLIGHT_CTL_DIR}/acct.err" || true
     # a bad CREATE/GRANT must not be hidden by --force: prove the account holds what was asked
-    mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" -N -B -e "SHOW GRANTS FOR '${acct}'@'localhost'" 2>/dev/null | grep -q -F "${q}" || return 1
+    local got
+    got="$(mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" -N -B -e "SHOW GRANTS FOR '${acct}'@'localhost'" 2>/dev/null)" || return 1
+    grep -q -F "${q}" <<< "${got}" || return 1
+    if [[ ${need_set_user} -eq 1 ]] && ! grep -q -E 'SET USER|SUPER|ALL PRIVILEGES ON \*\.\*' <<< "${got}"; then
+        # IT-RT8: a server older than MariaDB 10.5.2 has no SET USER privilege (the GRANT above failed under --force): SUPER does the same job, and this
+        # server is thrown away. If that fails too the caller falls back to root with its warning, instead of refusing a valid restore.
+        printf "GRANT SUPER ON *.* TO '%s'@'localhost';\n" "${acct}" | mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" >/dev/null 2>&1 || return 1
+    fi
     printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=%s\nmax_allowed_packet=1G\n' "${_PREFLIGHT_TEMP_DIR}/run/s.sock" "${acct}" "${pw}" > "${_PREFLIGHT_CTL_DIR}/acct.cnf"
     chmod 600 "${_PREFLIGHT_CTL_DIR}/acct.cnf"
     mysql --defaults-file="${_PREFLIGHT_CTL_DIR}/acct.cnf" -e 'SELECT 1' >/dev/null 2>&1 || return 1

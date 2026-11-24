@@ -84,8 +84,32 @@ if $R -e 'GRANT FILE ON *.* TO PUBLIC' 2>/dev/null; then
   mysql --defaults-extra-file="$W/app.cnf" -N -B -e 'SHOW DATABASES' > "$W/schemas.txt"
   why="$(_restore_account_reason "$W/app.cnf" "$DB" "$W/schemas.txt" 2>&1)"; rc=$?
   [[ $rc -ne 0 && "$why" == *"server-wide"* ]] && ok "FILE granted TO PUBLIC makes the account unconfined ($(echo "$why" | cut -c1-80))" || bad "PUBLIC grant not seen: rc=$rc $why"
+  $R -e 'REVOKE FILE ON *.* FROM PUBLIC'
 else
   echo "SKIP: this server ($sup) has no PUBLIC role (needs MariaDB >= 10.11)"
 fi
+# --- the test import is as faithful as the real one for routine privileges and locked definers ------------------------------------------------------------
+$R <<'SQL'
+CREATE USER 'rt8noexec'@'localhost' IDENTIFIED BY 'pw';
+GRANT SELECT, CREATE, INSERT, DROP, ALTER, INDEX, TRIGGER, CREATE VIEW, SHOW VIEW, CREATE ROUTINE, ALTER ROUTINE, LOCK TABLES ON `rt8\_scratch\_app`.* TO 'rt8noexec'@'localhost';
+FLUSH PRIVILEGES;
+SQL
+printf '[client]\nsocket=%s\nuser=rt8noexec\npassword=pw\n' "$SOCK" > "$W/noexec.cnf"
+cat > "$W/fn.sql" <<'SQL'
+DROP TABLE IF EXISTS `ft`;
+DROP VIEW IF EXISTS `fv`;
+DROP FUNCTION IF EXISTS `f_double`;
+CREATE TABLE `ft` (`a` int);
+DELIMITER $$
+CREATE DEFINER=`rt8noexec`@`localhost` FUNCTION `f_double`(x int) RETURNS int DETERMINISTIC RETURN x * 2$$
+DELIMITER ;
+CREATE DEFINER=`rt8noexec`@`localhost` VIEW `fv` AS select `f_double`(`ft`.`a`) AS `b` from `ft`;
+SQL
+unset RESTORE_SKIP_TEST_IMPORT RIVETIT_RESTORE_SKIP_TEST_IMPORT
+out="$( ( sql_dump_preflight "$W/noexec.cnf" "$W/fn.sql" $DB ) 2>&1 )"; rc=$?
+[[ $rc -eq 0 && "$out" == *"Test import on the isolated scratch instance passed"* ]] && ok "a view that calls the dump's own routine passes the confined test import (definer gets EXECUTE like the real creator)" || bad "fn.sql: rc=$rc $(echo "$out" | tail -3)"
+out="$( ( rivetit_restore_import "$W/noexec.cnf" "$DB" "$W/fn.sql" ) 2>&1 )"; rc=$?
+[[ $rc -eq 0 ]] && ok "control: the real import of the same dump works for that account" || bad "real import: rc=$rc $(echo "$out" | tail -2)"
+
 [[ $fail -eq 0 ]] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail
