@@ -374,6 +374,10 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
     $scope_project = intval($ctx['project_id']);
     if ($scope_project && !api_client_scope_or_internal_ok(intval(getFieldById('projects', $scope_project, 'project_client_id')))) {
         $scope_project = 0;
+        // IT-RT5: say so instead of answering 200 for an edit that was not saved (the app showed it as saved): nothing is written, and the code is machine-readable
+        if (array_key_exists('milestone_id', $body) || array_key_exists('labels', $body) || array_key_exists('label_ids', $body)) {
+            api_response(403, ['error' => "This task's project belongs to a department you cannot open, so its milestone and labels cannot be changed.", 'code' => 'project_not_accessible']);
+        }
         unset($body['milestone_id'], $body['labels'], $body['label_ids']);
     }
     api_task_tx_begin($mysqli);
