@@ -168,11 +168,13 @@ $GLOBALS['session_user_id'] = $u; $GLOBALS['session_is_admin'] = false;
 itrtOk(ticketMoveOutOfProjectBlocked($m, $tg, 0) === true && ticketMoveOutOfProjectBlocked($m, $tg, $p9) === false, 'H1: an agent limited to department 7 cannot unlink or move a ticket out of department 9\'s project (the same-project save is untouched)');
 $GLOBALS['session_is_admin'] = true;
 itrtOk(ticketMoveOutOfProjectBlocked($m, $tg, 0) === false, 'H2: an administrator may');
+mysqli_query($m, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT9: with no mail configured an approval needs a portal login (see it_rt9_agent.php)
 mysqli_query($m, "INSERT INTO contacts SET contact_name='Tech R8', contact_email='tech@r8.test', contact_client_id=7, contact_technical=1");
 $ct = (int) mysqli_insert_id($m);
 mysqli_query($m, "INSERT INTO contacts SET contact_name='Bad R8', contact_email='not-an-address', contact_client_id=8, contact_technical=1, contact_billing=1");
 itrtOk(taskClientApprovalReachable($m, 'technical', 7, 0) && !taskClientApprovalReachable($m, 'billing', 7, 0) && !taskClientApprovalReachable($m, 'technical', 8, 0) && !taskClientApprovalReachable($m, 'technical', 0, 0) && taskClientApprovalReachable($m, 'any', 0, $ct), 'H3: a department approval is accepted only when a flagged / primary contact with a valid e-mail exists');
 mysqli_query($m, "DELETE FROM contacts WHERE contact_email LIKE '%r8.test' OR contact_email = 'not-an-address'");
+mysqli_query($m, "UPDATE settings SET config_smtp_host = '' WHERE company_id = 1");
 mysqli_query($m, "DELETE FROM tickets WHERE ticket_id = $tg");
 mysqli_query($m, "DELETE FROM projects WHERE project_id = $p9");
 mysqli_query($m, "DELETE FROM user_client_permissions WHERE user_id = $u");
