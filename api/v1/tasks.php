@@ -82,7 +82,11 @@ function api_task_context(mysqli $mysqli, int $task_id): array
     foreach ($ctx['access_client_ids'] as $cid) {
         if (!api_client_scope_ok($cid)) api_error(403, 'Access denied');
     }
-    if (!empty($ctx['orphan'])) api_error(404, 'Task not found');
+    // IT-RT4: the web lets an administrator reach an orphan (projectTaskContext(): "only an administrator may"); the API answered 404 to admins too
+    if (!empty($ctx['orphan'])) {
+        require_once __DIR__ . '/includes/api_mobile.php';
+        if (!api_mobile_is_admin()) api_error(404, 'Task not found');
+    }
 
     return $ctx;
 }

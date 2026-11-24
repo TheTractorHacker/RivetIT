@@ -147,6 +147,13 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
              passkey_last_used_at = NOW() WHERE passkey_id = $passkey_id"
         );
 
+        // IT-RT4: the password path refuses to issue a token to an account that MFA enforcement blocks (every endpoint would answer 403 to it anyway);
+        // the passkey path issued one, carrying the wrapped vault key. Same refusal, after the assertion proved who is signing in.
+        require_once __DIR__ . '/../../includes/security_policy.php';
+        if (secMfaEnforcementState($mysqli, $userId)['blocked']) {
+            api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can sign in here.', 'code' => 'mfa_required']);
+        }
+
         // Issue API token
         $uid        = $userId;
         $raw_token  = bin2hex(random_bytes(32));
