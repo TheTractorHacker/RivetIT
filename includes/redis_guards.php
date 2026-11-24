@@ -279,6 +279,48 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
 }
 
 /**
+ * IT-RT7: failed web sign-ins counted by the TYPED e-mail instead of by the account: the rows 'Failed login attempt using <e-mail>' with no account id (a name that is
+ * no account, or an agent e-mail typed without the login key). The account ceiling is counted by account id, so a real account reached it and an invented name
+ * never did: a 429 at attempt 60 told a stranger the name exists (Redis down), and a keyless attempt for an agent e-mail was never charged at all (Redis up).
+ * $unknownOnly: count only when no account has this e-mail (the key-holding path; a real account is counted by id), otherwise count the typed name's rows whatever
+ * it is (the keyless path). The same single query runs for every name.
+ */
+function rivetLoginTypedFailures(string $email, int $windowSeconds = 300, bool $unknownOnly = true): int
+{
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli) || $email === '') {
+        return 0;
+    }
+    try {
+        $win = max(1, $windowSeconds);
+        $floor = rivetLogsFloorIdSince($db, $win);
+        $now = rivetGuardNow($db);
+        $none = $unknownOnly ? ' AND NOT EXISTS (SELECT 1 FROM users WHERE user_email = ?)' : ' AND ? = ?';
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action = 'Failed' AND log_user_id = 0 AND log_description = ?
+            AND log_created_at > ($now - INTERVAL $win SECOND)$none");
+        if (!$stmt) {
+            return 0;
+        }
+        $desc = 'Failed login attempt using ' . $email;
+        $e = strtolower($email);
+        if ($unknownOnly) {
+            $stmt->bind_param('iss', $floor, $desc, $e);
+        } else {
+            $stmt->bind_param('isss', $floor, $desc, $e, $e);
+        }
+        $stmt->execute();
+        $n = 0;
+        $stmt->bind_result($n);
+        $stmt->fetch();
+        $stmt->close();
+
+        return (int) $n;
+    } catch (\Throwable $ex) {
+        return 0;
+    }
+}
+
+/**
  * IT-RT3: a named lock for a sign-in guard sequence ("count the failures, reserve or verify, record"), scoped to this database (GET_LOCK names are
  * server-wide, and beta, prod and the demos share one MariaDB). $key is anything that names the account or identifier. Returns false when the lock was
  * not got within $waitSeconds. Release it with rivetSigninLockRelease() as soon as the cheap part is done; a lock still held at the end of the request
@@ -648,11 +690,21 @@ function rivetLoginThrottle(string $email, string $ip, bool $keyless = false): i
     if (!$byPair['allowed']) {
         return max(1, (int) $byPair['retry_after']);
     }
-    // IT-RT4: $keyless = the hidden login key is required and this request did not present it. Such an attempt is not a guess at the account's password
-    // (the key is checked before any password), so it must not spend the account-wide Redis bucket: strangers without the key could otherwise lock
-    // key-holding agents out of the web from new networks. It still spends the per-address and per-(account, address) buckets above.
-    $byAccount = $keyless ? ['allowed' => true, 'remaining' => $budget, 'retry_after' => 0] : rivetRateLimit('login:acct:' . $acct, $budget, 300);
-    $overDb = rivetAccountFailures($email === '' ? '' : (string) preg_replace('/^p?mfa:/', '', $email), $isMfa ? 'mfa' : 'password') >= $budget;
+    // IT-RT4: $keyless = the hidden login key is required and this request did not present it for an agent e-mail. Such an attempt is not a guess at the account's
+    // password (the key is checked before any password), so it must not spend the account-wide bucket key holders use: strangers without the key could otherwise lock
+    // key-holding agents out of the web from new networks.
+    // IT-RT7: but it is charged to a bucket of its own (and to the typed-name rows in the database), with the same budget as every other name. It used to be charged
+    // to nothing, so after 60 keyless attempts an agent e-mail still answered 401 while a department or invented e-mail answered 429: a stranger without the
+    // key could tell which e-mails are agents. The keyless bucket refuses keyless attempts only.
+    $byAccount = rivetRateLimit($keyless ? 'login:acctk:' . $acct : 'login:acct:' . $acct, $budget, 300);
+    if ($keyless) {
+        $overDb = rivetLoginTypedFailures($email, 300, false) >= $budget;
+    } else {
+        // by account id (a real account), and by the typed name when no account has it (an invented name): the same two queries run for every name
+        $plain = $email === '' ? '' : (string) preg_replace('/^p?mfa:/', '', $email);
+        $overDb = rivetAccountFailures($plain, $isMfa ? 'mfa' : 'password') >= $budget
+            || (!$isMfa && rivetLoginTypedFailures($plain, 300, true) >= $budget);
+    }
     if (!$byAccount['allowed'] || $overDb) {
         $recognised = rivetLoginRecognisedIp($email, $rawIp);
         // IT-RT3: the exemption keeps the real user in while someone guesses from elsewhere, but it must not hand a free second-factor guessing
