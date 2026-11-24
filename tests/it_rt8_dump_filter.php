@@ -77,5 +77,29 @@ rt8_refuse('view reads @@datadir', "CREATE VIEW v AS SELECT @@datadir AS d;\n", 
 rt8_accept('body reads @@session.sql_mode / @@character_set_client', $trig('DECLARE m TEXT; SET m = @@session.sql_mode; SET @c = @@character_set_client;'));
 rt8_accept('mariadb-dump header: SET @saved = @@character_set_client', "/*!50003 SET @saved_cs_client      = @@character_set_client */ ;\n/*!50003 SET character_set_client  = @saved_cs_client */ ;\n");
 
+// --- IT-RT8-grant-quote: a refusal message never quotes the grantee or its password hash --------------------------------------------------------------------
+foreach ([["GRANT USAGE ON *.* TO `g`@`%` IDENTIFIED BY PASSWORD '*59ABCDEF0123456789ABCDEF0123456789ABCDEF' WITH GRANT OPTION"], ["GRANT `somerole` TO `g`@`%`"],
+          ["GRANT SELECT ON `app`.* TO `g`@`%` IDENTIFIED BY PASSWORD '*59ABCDEF0123456789ABCDEF0123456789ABCDEF'", "GRANT PROXY ON ''@'' TO `g`@`%` IDENTIFIED BY PASSWORD '*59ABCDEF'"]] as $grants) {
+    [$why] = RivetRestoreAccount::judge($grants, 'app', ['app']);
+    if ($why === null) { echo "FAIL  grant set not refused\n"; $fail++; }
+    elseif (preg_match('/\*59|IDENTIFIED|`g`/', $why)) { echo "FAIL  message quotes the grantee or hash: $why\n"; $fail++; }
+    else { echo "ok    refused without quoting the grantee: $why\n"; }
+}
+
+// --- IT-RT8-public-grants: grants made TO PUBLIC (MariaDB >= 10.11) count for the account ---------------------------------------------------------------------
+[$why] = RivetRestoreAccount::judge(["GRANT USAGE ON *.* TO `app`@`%`", "GRANT ALL PRIVILEGES ON `app`.* TO `app`@`%`", "GRANT FILE ON *.* TO PUBLIC"], 'app', ['app']);
+if ($why !== null && str_contains($why, 'server-wide')) { echo "ok    refused: FILE ON *.* TO PUBLIC\n"; } else { echo "FAIL  PUBLIC FILE grant not refused: " . var_export($why, true) . "\n"; $fail++; }
+[$why] = RivetRestoreAccount::judge(["GRANT USAGE ON *.* TO `app`@`%`", "GRANT SELECT ON `other`.`secret` TO PUBLIC"], 'app', ['app', 'other']);
+if ($why !== null) { echo "ok    refused: SELECT ON other.secret TO PUBLIC\n"; } else { echo "FAIL  PUBLIC schema grant not refused\n"; $fail++; }
+[$why] = RivetRestoreAccount::judge(["GRANT USAGE ON *.* TO `app`@`%`", "GRANT ALL PRIVILEGES ON `app`.* TO `app`@`%`", "GRANT USAGE ON *.* TO PUBLIC"], 'app', ['app']);
+if ($why === null) { echo "ok    accepted: bare USAGE TO PUBLIC\n"; } else { echo "FAIL  USAGE TO PUBLIC refused: $why\n"; $fail++; }
+
+// --- IT-RT8-delimiter-cr: the client strips ONE trailing CR; more of them make part of ITS delimiter ------------------------------------------------------------
+rt8_refuse('DELIMITER $$<CR><CR>', "DELIMITER \$\$\r\r\nSET @a=1\$\$\r\r\nDELIMITER ;\r\n", 'delimiter');
+rt8_refuse('DELIMITER $$<CR><space><CR>', "DELIMITER \$\$\r \r\nSET @a=1\$\$\nDELIMITER ;\n", 'delimiter');
+rt8_refuse('DELIMITER ;;<CR><CR>', "DELIMITER ;;\r\r\nSET @a=1;;\nDELIMITER ;\n", 'delimiter');
+rt8_accept('DELIMITER $$<CR>', "DELIMITER \$\$\r\nSET @a=1\$\$\r\nDELIMITER ;\r\n");
+rt8_accept('DELIMITER ;;<spaces><CR>', "DELIMITER ;;  \r\nSET @a=1;;\r\nDELIMITER ;\r\n");
+
 echo $fail === 0 ? "\nALL OK\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

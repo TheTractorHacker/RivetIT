@@ -486,8 +486,8 @@ final class RivetSqlDumpFilter
                     }
                     // IT-RT7: the client takes everything up to the end of the line as the delimiter, so a TAB (or VT / FF) after the argument is part
                     // of ITS delimiter: only spaces and a CR may follow it (anything else leaves the argument off the list below).
-                    $arg = rtrim($rawArg, " \r");
-                    $arg = ltrim($arg, " \t");
+                    // IT-RT8: and the client strips ONE trailing CR, so "$$\r\r" is the delimiter "$$\r" there: spaces, then at most one CR, nothing after it
+                    $arg = preg_match('/^[ \t]+(;;|;|\$\$) *\r?$/', $rawArg, $dm) === 1 ? $dm[1] : '';
                     if (!in_array($arg, self::DELIMS, true)) {
                         $this->fail('DELIMITER may only be set to ";" ";;" or "$$"');
                     }
@@ -1675,11 +1675,11 @@ final class RivetRestoreAccount
                 continue;
             }
             if (!preg_match('/^GRANT (.+?) ON (?:(TABLE|PROCEDURE|FUNCTION|PACKAGE BODY|PACKAGE) )?(\*\.\*|`(?:[^`]|``)+`\.(?:\*|`(?:[^`]|``)+`)) TO (.*)$/s', $line, $m)) {
-                return ['the account holds a role, proxy or other grant that is not a plain grant on the application schema (' . substr($line, 0, 60) . ')', []];
+                return ['the account holds a role, proxy or other grant that is not a plain grant on the application schema (' . self::quoteGrant($line) . ')', []];
             }
             [, $plist, , $obj, $tail] = $m;
             if (stripos($tail, 'WITH GRANT OPTION') !== false || preg_match('/(^|,)\s*GRANT OPTION\s*(,|$)/i', $plist)) {
-                return ['the account has GRANT OPTION (' . substr($line, 0, 60) . ')', []];
+                return ['the account has GRANT OPTION (' . self::quoteGrant($line) . ')', []];
             }
             if ($obj === '*.*') {
                 if (strtoupper(trim($plist)) !== 'USAGE') {
@@ -1688,7 +1688,7 @@ final class RivetRestoreAccount
                 continue;
             }
             if (!preg_match('/^`((?:[^`]|``)+)`\.(\*|`(?:[^`]|``)+`)$/', $obj, $om)) {
-                return ['unrecognised grant (' . substr($line, 0, 60) . ')', []];
+                return ['unrecognised grant (' . self::quoteGrant($line) . ')', []];
             }
             $schema = str_replace('``', '`', $om[1]);
             $why = self::schemaMatches($schema, $db, $schemas);
@@ -1704,6 +1704,14 @@ final class RivetRestoreAccount
         }
 
         return [null, array_values(array_unique($privs))];
+    }
+
+    /** IT-RT8: the part of a SHOW GRANTS line that may be shown in a message: "GRANT <privs> ON <object>", never the grantee or its IDENTIFIED BY PASSWORD hash. */
+    private static function quoteGrant(string $line): string
+    {
+        $cut = preg_split('/\s+TO\s+/i', $line, 2);
+
+        return substr((string) ($cut[0] ?? ''), 0, 60);
     }
 
     /** null when the (possibly escaped / patterned) grant schema is exactly the target; otherwise why not. */
