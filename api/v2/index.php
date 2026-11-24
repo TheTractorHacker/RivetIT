@@ -74,7 +74,8 @@ if (preg_match('/^Bearer\s+(\S+)$/i', $authHeader, $m)) {
         // once the account is blocked from the web for the same reason, here too (it returned the Departments workflow runs to a blocked user).
         require_once __DIR__ . '/../../includes/security_policy.php';
         if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
-            api_v2_error(403, 'Two-factor authentication must be set up in the web app before you can use this app.');
+            // IT-RT4: the same body as api/v1 ({error, code:'mfa_required'}) so the app can tell it from a permission 403
+            api_v2_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can use this app.', 'code' => 'mfa_required']);
         }
         $api_user_id = intval($row['user_id']);
         mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");

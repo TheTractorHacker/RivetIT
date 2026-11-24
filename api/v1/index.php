@@ -289,7 +289,11 @@ if ($integration_client === null && preg_match('/^Bearer\s+(\S+)$/i', $authHeade
         if ($api_mfa_state['blocked'] && !($resource === 'auth' && $method === 'DELETE') && $resource !== 'crash-reports' && $resource !== 'csat') {
             api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can use this app.', 'code' => 'mfa_required']);
         }
-        mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");
+        // IT-RT4: a blocked token that only reaches an exempt route (crash-reports, csat) is not "in use": touching it kept it alive past the 90-day
+        // inactivity expiry for as long as the app kept reporting crashes.
+        if (!$api_mfa_state['blocked']) {
+            mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");
+        }
     }
 }
 

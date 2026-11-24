@@ -308,6 +308,11 @@ function kbMediaResolvePrincipal(string $principal): ?array
     if (!$row) {
         return null;
     }
+    // IT-RT4: the same MFA-enforcement refusal as the 't' principal above (defence in depth: nothing mints a 'u' principal for a user token any more)
+    require_once __DIR__ . '/../../includes/security_policy.php';
+    if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
+        return null;
+    }
 
     return ['user_id' => intval($row['user_id']), 'key_client_id' => 0, 'key_client_ids' => null];
 }

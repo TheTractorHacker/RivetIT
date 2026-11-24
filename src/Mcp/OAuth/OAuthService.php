@@ -555,7 +555,7 @@ final class OAuthService
         $bound = hash_equals((string) $row['client_id'], $client['client_id'])
             && hash_equals((string) $row['redirect_uri'], $redirect)
             && hash_equals((string) $row['code_challenge'], $challenge);
-        if (!$bound || !$this->store->userIsActiveAgent((int) $row['user_id'])) {
+        if (!$bound || !$this->store->userMayUseMcp((int) $row['user_id'])) {
             return self::tokenError('invalid_grant', 'The authorization code is invalid, expired or already used.');
         }
 
@@ -593,7 +593,7 @@ final class OAuthService
             return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
         }
 
-        if (!$this->store->grantIsLive((int) $grant['grant_id']) || !$this->store->userIsActiveAgent((int) $grant['user_id'])) {
+        if (!$this->store->grantIsLive((int) $grant['grant_id']) || !$this->store->userMayUseMcp((int) $grant['user_id'])) {
             return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
         }
         $scope = $grant['scope'];
