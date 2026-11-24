@@ -2157,6 +2157,7 @@ if (isset($_GET['project_gantt'])) {
          FROM tasks
          LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
          WHERE (tasks.task_project_id = $project_id OR tickets.ticket_project_id = $project_id)
+         " . (!empty($client_access_string) ? "AND (tickets.ticket_client_id IS NULL OR tickets.ticket_client_id IN ($client_access_string) OR tickets.ticket_client_id = 0)" : '') . "
          AND tasks.task_start IS NOT NULL AND tasks.task_due IS NOT NULL
          ORDER BY tasks.task_start ASC, tasks.task_order ASC, tasks.task_id ASC");
 

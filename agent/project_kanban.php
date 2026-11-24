@@ -70,6 +70,9 @@ foreach ($lanes as $l) {
 // Subtasks (DB 2.6.208) live in their parent's pop-up and show as a count on the parent's card, not as cards of their own
 $subtask_filter = projectTaskPhase2Ready($mysqli) ? 'AND tasks.task_parent_id IS NULL' : '';
 
+// IT-RT4: tasks of another department's ticket linked into this project are not shown to an agent who cannot open that department
+$task_scope_snippet = !empty($client_access_string) ? "AND (tickets.ticket_client_id IS NULL OR tickets.ticket_client_id IN ($client_access_string) OR tickets.ticket_client_id = 0)" : '';
+
 // Fetch project tasks (directly on the project, or via a project ticket)
 $sql_tasks = mysqli_query(
     $mysqli,
@@ -81,6 +84,7 @@ $sql_tasks = mysqli_query(
      LEFT JOIN tickets AS created_ticket ON created_ticket.ticket_id = tasks.task_created_ticket_id
      LEFT JOIN users ON users.user_id = tasks.task_assigned_to
      WHERE (tasks.task_project_id = $project_id OR tickets.ticket_project_id = $project_id)
+     $task_scope_snippet
      $subtask_filter
      ORDER BY tasks.task_order ASC, tasks.task_created_at ASC"
 );
