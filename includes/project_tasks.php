@@ -375,6 +375,7 @@ function projectTaskDelete($mysqli, int $task_id): bool
     if ($dep && mysqli_num_rows($dep) > 0) {
         mysqli_query($mysqli, "DELETE FROM project_task_dependencies WHERE task_id = $task_id OR predecessor_id = $task_id");
     }
+    mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $task_id");   // IT-RT4: no approval outlives its task
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_id = $task_id");
 
     return mysqli_affected_rows($mysqli) > 0;
@@ -393,7 +394,6 @@ function ticketTasksPurge($mysqli, int $ticket_id): int
     $res = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_ticket_id = $ticket_id");
     while ($res && ($r = mysqli_fetch_assoc($res))) {
         $tid = intval($r['task_id']);
-        mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $tid");
         if (projectTaskDelete($mysqli, $tid)) {
             $n++;
         }
