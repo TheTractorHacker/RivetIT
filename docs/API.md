@@ -53,6 +53,10 @@ have been removed.
 
 ---
 
+## Cross-origin (CORS)
+
+The API sends no `Access-Control-Allow-*` headers unless the request's `Origin` is the host's own origin (same scheme, host and port; an `http://` page is not the origin of an HTTPS request) or is listed in the environment variable `RIVETIT_API_CORS_ORIGINS` (comma-separated, exact `scheme://host[:port]` matches). Native apps send no `Origin` and are unaffected. Both `/api/v1/` and `/api/v2/` follow this rule. Under php-fpm with `clear_env = yes`, set the variable as a pool `env[RIVETIT_API_CORS_ORIGINS] = ...` entry or an nginx `fastcgi_param`, otherwise PHP does not see it.
+
 ## Authentication
 
 Every endpoint other than a short public list (below) requires one of two kinds of credential, sent on every request. They are
