@@ -73,6 +73,7 @@ $longopts = [
     "user-password:",
     "non-interactive",
     "config-only",
+    "use-existing-keyfile",
     "settings-enc-key:"
 ];
 
@@ -102,6 +103,9 @@ if (isset($options['help'])) {
     echo "  \t\t\t\tone (deploy/restore.sh passes the key recovered from a\n";
     echo "  \t\t\t\tbackup's manifest here, so restored SMTP/IMAP/RMM/webhook\n";
     echo "  \t\t\t\tsecrets keep decrypting correctly).\n";
+    echo "  --use-existing-keyfile\tA database whose name contains 'scratch' or 'test' refuses to adopt an existing key file\n";
+    echo "  \t\t\t(it would encrypt throwaway data under the REAL key ring, e.g. /etc/rivetit/keys.json);\n";
+    echo "  \t\t\tpass this to allow it, or set RIVETIT_KEYFILE to a path of its own.\n";
     echo "  --help\t\tShow this help message\n\n";
     echo "If running interactively (without --non-interactive), any missing required arguments will be prompted.\n";
     echo "If running non-interactively, all required arguments must be provided.\n\n";
@@ -329,6 +333,11 @@ if (!$config_only) {
     require_once __DIR__ . '/../vendor/autoload.php';
     $key_file_result = \ITFlow\Crypto\KeyAdmin::createForInstall($settings_enc_key);
     echo ($key_file_result['status'] === 'failed' ? "WARNING: " : "") . $key_file_result['message'] . "\n";
+    // IT-RT2: a scratch / test install must not silently adopt the host's real key ring (KeyStore falls back to /etc/rivetit/keys.json).
+    if ($key_file_result['status'] === 'exists' && preg_match('/scratch|test/i', (string) $database) && !isset($options['use-existing-keyfile'])) {
+        @unlink(__DIR__ . '/../config.php');
+        die("Refusing: database '$database' looks like a scratch/test database but a key file already exists at " . ($key_file_result['path'] ?? '?') . ".\nSet RIVETIT_KEYFILE to a path of its own (or pass --use-existing-keyfile) and run again. config.php was removed.\n");
+    }
 }
 
 if ($config_only) {
