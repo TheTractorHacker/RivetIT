@@ -159,3 +159,18 @@ $lastDesc = (string) $val("SELECT log_description FROM logs WHERE log_type = 'Lo
 itrtOk($lastDesc === "Failed login attempt using quiet.o'neil@r9c.test", 'C7: the failure row carries the e-mail as typed, with no stray backslash (' . $lastDesc . ')');
 @proc_terminate($proc);
 $cleanC();
+
+// ---- D: API sign-in gate: the delay runs after the refusal checks (stale duplicate of "delay BEFORE the refusal"), no unused pre-lock decision
+mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9d.test'");
+mysqli_query($m, "INSERT INTO users SET user_name='Racer Nine', user_email='racer@r9d.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
+$uD = (int) mysqli_insert_id($m);
+$cleanD = function () use ($m, $uD): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.94%' OR log_user_id = $uD OR log_description LIKE '%Racer Nine%'"); };
+$cleanD(); $wipeRl();
+$gate = fn(string $ip) => rivetApiSigninGate($m, $ip, 'racer@r9d.test', $uD, 'racer@r9d.test', 'password', 'Racer Nine failed password on mobile API login');
+for ($i = 0; $i < 12; $i++) { $reset(); $gate("198.19.94.$i"); }   // 12 failures: the next answered attempt waits 600 ms
+$reset(); $t = microtime(true); $r = $gate('198.19.94.50'); $answered = microtime(true) - $t;
+for ($k = 0; $k < 6; $k++) { $reset(); $gate('198.19.94.50'); }
+$reset(); $t = microtime(true); $r2 = $gate('198.19.94.50'); $refusedT = microtime(true) - $t;
+itrtOk($r > 0 && $answered >= 0.45 && $r2 === 0 && $refusedT < 0.25, sprintf('D1: an answered attempt waits (%.0f ms) and a 429 refusal does not (%.0f ms): the delay is after the refusal checks and the lock, nothing to hold workers with', $answered * 1000, $refusedT * 1000));
+itrtOk(!str_contains((string) file_get_contents($root . '/includes/redis_guards.php'), 'silentPre'), 'D2 (static): the unused pre-lock account decision (an extra recognition lookup per attempt) is gone');
+$cleanD(); $wipeRl();

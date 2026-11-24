@@ -1219,7 +1219,6 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
     if ($refused()) {
         return 0;   // cheap refusal first: no delay, no lock
     }
-    [$silentPre, ] = $accountDecision();   // computed before the lock only to spare a refused burst the lock; the decision that counts is made under it
     $lockKey = 'apisignin:' . ($uid > 0 ? 'u' . $uid : 'n' . $tag) . ':' . $kind;
     if (!rivetSigninLock($db, $lockKey, 1)) {
         return -1;
