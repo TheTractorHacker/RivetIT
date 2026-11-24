@@ -512,7 +512,7 @@ if (!function_exists('secSetting')) {
      * honour it too, or it protects nothing: this is the single check. True when no key is required, or the provided key equals the stored secret
      * (a required key with an empty stored secret never matches: fail closed). Needs load_global_settings.php to have run.
      */
-    function secLoginKeyAllows(?string $provided): bool
+    function secLoginKeyAllows(?string $provided, bool $allowPassCookie = false): bool
     {
         if (!isset($GLOBALS['config_login_key_required'])) {   // never loaded, or loaded from a missing settings row (null)
             // The global settings were never loaded in this request: do NOT read that as "not required". Read the setting from the database;
@@ -533,7 +533,15 @@ if (!function_exists('secSetting')) {
             return true;
         }
 
-        return $secret !== '' && (($provided !== null && $provided !== '' && hash_equals($secret, $provided)) || secLoginKeyPassCookieAllows($secret));
+        // IT-RT3: the post-sign-out pass cookie (rivet_lk) counts only where the caller asks for it (the two web passkey endpoints, through
+        // secLoginKeyAllowsWeb()); the mobile / API sign-in wants the key itself, as it did before the pass existed.
+        return $secret !== '' && (($provided !== null && $provided !== '' && hash_equals($secret, $provided)) || ($allowPassCookie && secLoginKeyPassCookieAllows($secret)));
+    }
+
+    /** IT-RT3: secLoginKeyAllows() for a browser: the key, or the short-lived pass cookie post/logout.php hands back (web passkey sign-in only). */
+    function secLoginKeyAllowsWeb(?string $provided): bool
+    {
+        return secLoginKeyAllows($provided, true);
     }
 
     /**

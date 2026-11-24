@@ -13,7 +13,7 @@ ob_end_clean();
 // IT-DS-147: passkey sign-in honours the login key like the password form (the page JS forwards ?key=)
 require_once __DIR__ . '/includes/load_global_settings.php';
 require_once __DIR__ . '/includes/security_policy.php';
-if (!secLoginKeyAllows(secLoginKeyFromRequest())) {
+if (!secLoginKeyAllowsWeb(secLoginKeyFromRequest())) {
     header('Content-Type: application/json');
     http_response_code(403);
     echo json_encode(['ok' => false, 'error' => 'Passkey sign-in is not available here']);

@@ -73,5 +73,5 @@ itrtOk($ip === '203.0.113.61', "web passkey failure row carries the client addre
 mysqli_query($m, "DELETE FROM user_passkeys WHERE passkey_user_id = $u"); mysqli_query($m, "DELETE FROM users WHERE user_id = $u"); mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $u OR log_ip LIKE '203.0.113.%'");
 // a passkey sign-in on a key-required install marks the session so sign-out hands back the pass cookie (the success path needs a real authenticator, so this is a source check)
 $src = (string) file_get_contents($root . '/passkey_auth_complete.php');
-itrtOk(preg_match('/if \(!empty\(\$config_login_key_required\)\) \{\s*\$_SESSION\[\'login_key_presented\'\] = true;/', $src) === 1 && strpos($src, "login_key_presented") > strpos($src, "secLoginKeyAllows(secLoginKeyFromRequest())"), 'passkey_auth_complete.php sets login_key_presented after the key gate, only when a key is required');
+itrtOk(preg_match('/if \(!empty\(\$config_login_key_required\)\) \{\s*\$_SESSION\[\'login_key_presented\'\] = true;/', $src) === 1 && strpos($src, "login_key_presented") > strpos($src, "secLoginKeyAllowsWeb(secLoginKeyFromRequest())"), 'passkey_auth_complete.php sets login_key_presented after the key gate, only when a key is required');
 itrtDone();
