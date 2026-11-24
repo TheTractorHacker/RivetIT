@@ -476,7 +476,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
         redirect();
     }
     $client_id = $ctx['client_id'];   // logging only
-    // IT-RT4: the contacts to mail belong to the ticket's own department (0 for a global ticket: nobody), never to the department of a
+    // IT-RT4: the contacts to mail belong to the ticket's own department (0 for a global ticket: nobody - IT-RT5: the technical/billing mail is skipped then, since contact_client_id = 0 would match every department-less contact), never to the department of a
     // project the ticket merely sits in. A project-only task has no ticket and keeps its project's department.
     $contacts_client_id = $ticket_id > 0 ? intval($tt_row['ticket_client_id'] ?? 0) : intval($ctx['client_id']);
 
@@ -573,7 +573,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     }
 
-    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'technical') {
+    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'technical' && $contacts_client_id > 0) {
 
         $sql_technical_contacts = mysqli_query(
             $mysqli,
@@ -606,7 +606,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     }
 
-    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'billing') {
+    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'billing' && $contacts_client_id > 0) {
 
         $sql_billing_contacts = mysqli_query(
             $mysqli,
