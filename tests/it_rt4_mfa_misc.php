@@ -51,7 +51,8 @@ itrtOk($after['code'] === 302 && str_contains($loc($after), 'login'), 'A: after 
 @unlink($jar);
 
 // B. confirmation form action outside DOCUMENT_ROOT
-$tmp = tempnam(sys_get_temp_dir(), 'lo') . '.php';
+$tmp0 = tempnam(sys_get_temp_dir(), 'lo'); $tmp = $tmp0 . '.php';   // IT-RT9: both files are removed (the base file used to leak)
+register_shutdown_function(static function () use ($tmp0, $tmp): void { @unlink($tmp); @unlink($tmp0); });
 file_put_contents($tmp, '<?php require ' . var_export($root . '/vendor/autoload.php', true) . '; require ' . var_export($root . '/functions.php', true) . '; $_SESSION = ["csrf_token" => "tok"]; logoutConfirmPage();');
 $run = function (array $server) use ($tmp, $root): string {
     $env = ['PHP_INI_SCAN_DIR' => (string) getenv('PHP_INI_SCAN_DIR'), 'PATH' => (string) getenv('PATH')] + [];
