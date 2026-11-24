@@ -27,7 +27,7 @@ $seed = function (int $u) use ($mysqli) {
     mysqli_query($mysqli, "INSERT INTO remember_tokens SET remember_token_user_id = $u, remember_token_token = 'x$u'");
     mysqli_query($mysqli, "INSERT INTO api_tokens SET token_user_id = $u, token_hash = '" . hash('sha256', "a$u" . microtime()) . "', token_enc_master_key = 'WRAPPEDKEY'");
     mysqli_query($mysqli, "INSERT INTO portal_api_tokens SET token_user_id = $u, token_contact_id = 1, token_hash = '" . hash('sha256', "p$u" . microtime()) . "'");
-    mysqli_query($mysqli, "INSERT INTO mcp_oauth_grants SET client_id = 'c', user_id = $u, scope = 's', resource = 'r', origin_code_hash = '" . random_bytes(32) . "', expires_at = NOW() + INTERVAL 1 DAY");
+    mysqli_query($mysqli, "INSERT INTO mcp_oauth_grants SET client_id = 'c', user_id = $u, scope = 's', resource = 'r', origin_code_hash = UNHEX('" . hash('sha256', 'o' . $u . microtime()) . "'), expires_at = NOW() + INTERVAL 1 DAY");
 };
 $live = function (int $u) use ($count) {
     return [

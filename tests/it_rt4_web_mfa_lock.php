@@ -6,6 +6,8 @@ require_once __DIR__ . '/support/it_rt_d.php';
  * password holder flooding the step after the 10-code budget was spent made the real user (recognised address, right code) wait out the 3 s lock
  * (429 Retry-After 30). Now the cheap refusal runs without the lock, the lock is released at once when the counters refuse, and a busy lock answers a short
  * "retry" that is not logged as Throttled. The API second-factor step and the web step use the same lock key. Real login.php, scratch DB, no Redis. */
+// IT-RT7: this test is about the database counters, so Redis is forced OFF in this process and in the server it starts (a reachable Redis in the environment changed the outcome)
+putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1';
 $root = dirname(__DIR__);
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
 $m = itrtDb();
@@ -25,7 +27,7 @@ $clean = fn() => mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.51.10
 $clean();
 // the victim signed in from 198.51.100.5 before: a recognised address
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.51.100.5', log_user_id=$uid");
-[$web] = itrtStartServer('', [], $root);
+[$web] = itrtStartServer('', ['RIVETIT_REDIS_PORT' => '1'], $root);
 $session = function (string $ip) use ($web): array {
     $r = itrtHttp("http://127.0.0.1:$web/login.php", 'POST', http_build_query(['login' => 1, 'email' => 'ml@example.test', 'password' => 'Correct-Horse-1!']), ["X-Forwarded-For: $ip"]);
     preg_match_all('/^Set-Cookie: ([^=]+=[^;]+)/mi', $r['headers'], $cm);

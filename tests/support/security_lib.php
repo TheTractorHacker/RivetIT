@@ -36,7 +36,11 @@ $rows = function (string $sql) use ($db): array { $o = []; $r = $db->query($sql)
 $esc = fn(string $s) => $db->real_escape_string($s);
 $fails = 0; $passes = 0;
 $ok = function (bool $c, string $l) use (&$fails, &$passes) { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; $c ? $passes++ : $fails++; };
-register_shutdown_function(function () use (&$fails, &$passes) { echo "\n$passes passed, $fails failed\n"; if ($fails > 0) { exit(1); } });
+register_shutdown_function(function () use (&$fails, &$passes) {
+    // IT-RT7: stop every php -S server this test started BEFORE the summary: exit(1) below ends the shutdown functions registered after this one, so a failing run left them running
+    foreach ($GLOBALS['__sec_server_procs'] ?? [] as $p) { if (is_resource($p)) { @proc_terminate($p, 9); @proc_close($p); } }
+    echo "\n$passes passed, $fails failed\n"; if ($fails > 0) { exit(1); }
+});
 
 /** Run a shell command, return [exit code, combined output]. */
 function sec_sh(string $cmd): array { exec($cmd . ' 2>&1', $out, $code); return [$code, implode("\n", $out)]; }

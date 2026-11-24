@@ -124,7 +124,19 @@ if (!function_exists('rivetitTestRedisEnv')) {
         $_ENV['RIVETIT_REDIS_HOST'] = $host;
         $_ENV['RIVETIT_REDIS_PORT'] = $port;
 
-        return ['RIVETIT_REDIS_HOST' => $host, 'RIVETIT_REDIS_PORT' => $port];
+        $env = ['RIVETIT_REDIS_HOST' => $host, 'RIVETIT_REDIS_PORT' => $port];
+        // IT-RT7: a child started with an explicit environment array loses everything else, among it the private-database pin test_bootstrap.php sets up
+        // (PHP_INI_SCAN_DIR carries the mysqli.default_socket override) and the names of the private server, so its config.php 'localhost' fell back to the HOST's
+        // default socket (chat_teams.php, chat_integration.php: 18 connections to the host server in a decoy sandbox). Every such environment already merges this
+        // array, so the pin travels with it.
+        foreach (['PHP_INI_SCAN_DIR', 'RIVETIT_TEST_DB', 'RIVETIT_TEST_DB_SOCK', 'RIVETIT_TEST_DB_HOST', 'RIVETIT_TEST_DB_PORT', 'RIVETIT_TEST_DB_NAME', 'RIVETIT_TEST_DB_USER', 'RIVETIT_TEST_DB_PASS'] as $k) {
+            $v = getenv($k);
+            if ($v !== false && $v !== '') {
+                $env[$k] = $v;
+            }
+        }
+
+        return $env;
     }
 
     /**

@@ -78,5 +78,5 @@ foreach (array_keys($tracked) as $t) {
         }
     }
 }
-$ok($missing === [], 'every tests/ file that a tracked test requires is tracked' . ($missing ? ': ' . implode('; ', array_slice(array_keys($missing), 0, 5)) : ''));
+if ($tracked !== []) $ok($missing === [], 'every tests/ file that a tracked test requires is tracked' . ($missing ? ': ' . implode('; ', array_slice(array_keys($missing), 0, 5)) : ''));
 exit($f ? 1 : 0);

@@ -17,7 +17,7 @@ if ($mode === '') {
     $rc = 0;
     foreach ([['down', 'UTC'], ['down', 'America/Chicago'], ['down', 'Asia/Tokyo'], ['up', 'America/Chicago']] as [$redisMode, $tz]) {
         echo "---- redis $redisMode, company zone $tz\n";
-        passthru('ITRT5_MODE=' . $redisMode . ' ITRT5_TZ=' . escapeshellarg($tz) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__), $c);
+        passthru(($redisMode === 'down' ? 'RIVETIT_REDIS_PORT=1 ' : '') . 'ITRT5_MODE=' . $redisMode . ' ITRT5_TZ=' . escapeshellarg($tz) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__), $c);
         $rc = max($rc, (int) $c);
     }
     exit($rc);
@@ -28,6 +28,7 @@ if (getenv('ITRT_CHILD') === '1') {   // the API child server of section F
 }
 $tz = getenv('ITRT5_TZ') ?: 'UTC';
 $up = $mode === 'up';
+if (!$up) { putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1'; }   // IT-RT7: the 'down' sub-modes really have no Redis, whatever the environment offers
 if ($up) {
     $redis = rivetitTestStartRedis();
     if ($redis === null) { echo "SKIP  redis-server is not available here; the Redis-up guard checks did not run\n"; exit(0); }
