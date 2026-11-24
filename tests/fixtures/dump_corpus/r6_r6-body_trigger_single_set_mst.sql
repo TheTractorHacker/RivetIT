@@ -1,0 +1,1 @@
+CREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW SET max_statement_time = 0;

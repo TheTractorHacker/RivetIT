@@ -34,7 +34,8 @@ declare(strict_types=1);
  *   - raw NUL bytes anywhere and control bytes outside strings are refused; CREATE EVENT is refused.
  * The real isolation is still the client flags and, in the restore scripts, the least-privilege account; this is the checked-in allowlist.
  *
- * Usage:   php sql_dump_filter.php [--deny-schemas-file=<file>] <file>        (or "-" for stdin)
+ * Usage:   php sql_dump_filter.php [--deny-schemas-file=<file>] [--server-version=<VERSION()>] [--current-user=<CURRENT_USER()> --account-privs=<A,B>] <file>   (or "-" for stdin)
+ *          php sql_dump_filter.php --check-account --target-db=<db> [--deny-schemas-file=<file>] <SHOW GRANTS output>    (IT-RT6: prints PRIVS=<list>, or the reason on stderr and exit 3)
  * Exit:    0 the dump passed; 3 refused (reason with a line number on stderr); 1 usage / read error.
  * Needs nothing from the application tree (it runs as root from the root-owned tooling copy).
  */
@@ -106,16 +107,47 @@ final class RivetSqlDumpFilter
     private string $insPrev = 's';      // s start (right after VALUES), o "(", v a value, c ",", x ")"
     private bool $insClock = false;     // inside the "(" of a clock function (NOW(), CURRENT_TIMESTAMP(6))
     private bool $sawValues = false;   // INSERT/REPLACE: the VALUES keyword was seen (literal-only mode from there on)
+    /** IT-RT6: an executable comment or the sandbox header sits in the client's buffer since the last statement end (a DELIMITER line then is not read as one) */
+    private bool $clientDirty = false;
+    /** IT-RT6: the target server is MariaDB >= 10.6.16, so it EXECUTES "/*M!100616" comments (older MariaDB and MySQL ignore them) */
+    private bool $m100616 = false;
+    /** IT-RT6: CURRENT_USER() of the restore account ('' = do not compare DEFINER clauses) */
+    private string $currentUser = '';
+    /** @var list<string>|null IT-RT6: privileges the restore account holds on the target schema (upper case; "ALL" = all); null = do not check */
+    private ?array $accountPrivs = null;
 
-    /** @param list<string> $denySchemas existing schema names (any case) that bodies must not reference */
-    public function __construct(array $denySchemas = [])
+    /**
+     * @param list<string> $denySchemas existing schema names (any case) that bodies must not reference
+     * @param string $serverVersion the target's VERSION() ("11.8.2-MariaDB-ubu2404"); empty/unknown = only the exact mariadb-dump header shapes of
+     *                              "/*M!100616" are accepted (IT-RT6: an older MariaDB or any MySQL ignores that comment while this check would read it)
+     * @param string $currentUser   CURRENT_USER() of the restoring account; when set, a DEFINER that is another account is refused up front
+     * @param list<string>|null $accountPrivs schema privileges of that account; when set, CREATE TRIGGER / VIEW / ROUTINE need TRIGGER / CREATE VIEW / CREATE ROUTINE
+     */
+    public function __construct(array $denySchemas = [], string $serverVersion = '', string $currentUser = '', ?array $accountPrivs = null)
     {
+        $this->m100616 = self::mariaAtLeast($serverVersion, '10.6.16');
+        $this->currentUser = $currentUser;
+        $this->accountPrivs = $accountPrivs === null ? null : array_map('strtoupper', $accountPrivs);
         foreach (array_merge(self::ALWAYS_DENIED_SCHEMAS, $denySchemas) as $n) {
             $n = strtolower(trim((string) $n));
             if ($n !== '') {
                 $this->deny[$n] = true;
             }
         }
+    }
+
+    /** True only for a string that says MariaDB and a version number at or above $min ("11.8.2-MariaDB", "5.5.5-10.11.6-MariaDB-log"). Anything else is false. */
+    public static function mariaAtLeast(string $v, string $min): bool
+    {
+        if (stripos($v, 'mariadb') === false) {
+            return false;
+        }
+        $v = (string) preg_replace('/^5\.5\.5-/', '', trim($v));   // the replication-compatible prefix older MariaDB clients/servers report
+        if (!preg_match('/^(\d+\.\d+\.\d+)/', $v, $m)) {
+            return false;
+        }
+
+        return version_compare($m[1], $min, '>=');
     }
 
     private const WORD = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_$';
@@ -317,15 +349,24 @@ final class RivetSqlDumpFilter
                 }
                 if (substr($b, $p, strlen(self::SANDBOX_COMMENT)) === self::SANDBOX_COMMENT) {
                     $p += strlen(self::SANDBOX_COMMENT);   // mariadb-dump's first line, a comment on every server
+                    $this->clientDirty = true;
                     continue;
                 }
                 if (substr($b, $p, strlen(self::SANDBOX_COMMENT_OLD)) === self::SANDBOX_COMMENT_OLD) {
                     $p += strlen(self::SANDBOX_COMMENT_OLD);   // the same line as mid-2024 mariadb-dump releases (10.11.8 / 11.4.2) wrote it, without the "M"
+                    $this->clientDirty = true;
                     continue;
                 }
                 $a = $b[$p + 2] ?? '';
                 if ($a === '!' || ($a === 'M' && ($b[$p + 3] ?? '') === '!')) {
                     $m = $a === 'M';
+                    if ($this->inBody()) {
+                        // IT-RT6: a server that ignores this comment (MySQL-only version, MariaDB older than the marker) reads the BEGIN / END inside it as
+                        // nothing, so the depth this check counts is not the server's; the chained statement after a "real" END then runs unchecked.
+                        // mysqldump / mariadb-dump wrap a whole trigger, routine or view body in ONE comment (a comment inside it is refused below),
+                        // so no executable comment is ever legitimate once the object word has been read outside one.
+                        $this->fail('an executable comment inside a view/trigger/routine body is not accepted in a backup dump');
+                    }
                     $p += $m ? 4 : 3;
                     $ds = $p;
                     while (isset($b[$p]) && ctype_digit($b[$p])) {
@@ -335,6 +376,12 @@ final class RivetSqlDumpFilter
                     if (!in_array($ver, $m ? self::EXEC_M_VERSIONS : self::EXEC_VERSIONS, true)) {
                         $this->fail('the executable comment /*' . ($m ? 'M' : '') . '!' . substr($ver, 0, 10) . ' is not one a backup tool writes (a server may ignore it while this check would read it as SQL)');
                     }
+                    if ($m && !$this->m100616 && !preg_match('/\G (?:SET @OLD_NOTE_VERBOSITY=@@NOTE_VERBOSITY, NOTE_VERBOSITY=0|SET NOTE_VERBOSITY=@OLD_NOTE_VERBOSITY) \*\//', $b, $mm, 0, $p)) {
+                        // IT-RT6: MariaDB older than 10.6.16 and every MySQL ignore "/*M!100616"; only the two exact lines mariadb-dump writes (which do
+                        // nothing there) are accepted unless the target is known to be MariaDB >= 10.6.16 (--server-version / the constructor).
+                        $this->fail('the executable comment /*M!' . $ver . ' is only accepted as the two exact mariadb-dump NOTE_VERBOSITY lines unless the target server is known to be MariaDB 10.6.16 or newer (an older MariaDB or MySQL ignores it while this check would read it as SQL)');
+                    }
+                    $this->clientDirty = true;
                     $this->exec = true;
                     $this->prevStr = '';
                     continue;
@@ -392,8 +439,10 @@ final class RivetSqlDumpFilter
                     $e = $p + $cut;
                 }
                 if ($atLine && strcasecmp($word, 'DELIMITER') === 0) {
-                    if ($this->exec || $this->tok !== []) {
-                        $this->fail('DELIMITER inside a statement or an executable comment');
+                    if ($this->exec || $this->tok !== [] || $this->clientDirty) {
+                        // IT-RT6: an executable comment (or the sandbox header) still sits in the client's buffer; the client then sends
+                        // "/*!40101 */ DELIMITER $$ ..." as ONE statement with the old delimiter, so the filter's delimiter would differ from the client's
+                        $this->fail('DELIMITER inside a statement, an executable comment, or right after one that has not been closed by a statement end');
                     }
                     $nl = strpos($b, "\n", $e);
                     if ($nl === false) {
@@ -427,6 +476,37 @@ final class RivetSqlDumpFilter
             $this->token('P', $c);
             $p++;
         }
+    }
+
+    /**
+     * IT-RT6: the current statement is a CREATE of a view, trigger, procedure or function whose object word has already been read OUTSIDE a comment, so
+     * whatever comes next is (part of) its body. The kind word is looked for before the first "(" (a table's column list) so a column called `view` does
+     * not count; "DEFINER=CURRENT_USER()" has a "(" of its own that is skipped.
+     */
+    private function inBody(): bool
+    {
+        if (($this->tok[0][0] ?? '') !== 'W' || $this->tok[0][1] !== 'CREATE') {
+            return false;
+        }
+        $n = count($this->tok);
+        for ($i = 1; $i < $n; $i++) {
+            [$ty, $tx] = $this->tok[$i];
+            if ($ty === 'P' && $tx === '(') {
+                if (($this->tok[$i - 1][1] ?? '') === 'CURRENT_USER' && ($this->tok[$i + 1][1] ?? '') === ')') {
+                    $i++;
+                    continue;
+                }
+                return false;
+            }
+            if ($ty === 'W' && in_array($tx, ['TRIGGER', 'PROCEDURE', 'FUNCTION', 'VIEW'], true)) {
+                return true;
+            }
+            if ($ty === 'W' && $tx === 'TABLE') {
+                return false;
+            }
+        }
+
+        return false;
     }
 
     private function token(string $type, string $text): void
@@ -625,8 +705,37 @@ final class RivetSqlDumpFilter
         if ($this->insDepth !== 1) {
             $this->fail($why . ' (a value outside a row)');
         }
-        // a value token (checkLiteral already limited it to a literal)
-        $this->insPrev = 'v';
+        // A value token (checkLiteral already limited it to a literal). IT-RT6: "," must separate values: a value may only follow the start of a row, a
+        // comma or a sign, or continue ITSELF (_charset / X / B / N introducer + string, "1" "." "5", "1E" "-" "3"); two adjacent values ('a' 'b' - the
+        // server concatenates them, 1 2 3, the p9 shape ('a\\', 'b')) were read by the filter as one value and only stopped by the server's parse.
+        $prev = $this->l1;
+        $starts = in_array($this->insPrev, ['o', 'c1', 'sg'], true);
+        if ($type === 'P') {   // "-", "+", "."
+            if ($starts) {
+                $this->insPrev = $text === '.' ? 'v' : 'sg';
+                return;
+            }
+            if ($this->insPrev === 'v' && $prev !== null && $prev[0] === 'W') {
+                if ($text === '.' && preg_match('/^\d+$/', $prev[1])) {
+                    return;   // 1.5
+                }
+                if (($text === '-' || $text === '+') && preg_match('/^\d+E$/', $prev[1])) {
+                    $this->insPrev = 'sg';   // 1E-5, 1.5E+3
+                    return;
+                }
+            }
+            $this->fail($why . ' (a sign or "." where a value cannot continue)');
+        }
+        if ($starts) {
+            $this->insPrev = 'v';
+            return;
+        }
+        if ($this->insPrev === 'v' && $prev !== null
+            && (($type === 'S' && $prev[0] === 'W' && preg_match('/^(X|B|N|_[A-Z0-9]+)$/', $prev[1]))
+                || ($type === 'W' && $prev[0] === 'P' && $prev[1] === '.'))) {
+            return;
+        }
+        $this->fail($why . ' (a "," is missing between two values)');
     }
 
     /**
@@ -659,6 +768,7 @@ final class RivetSqlDumpFilter
 
     private function endStatement(): void
     {
+        $this->clientDirty = false;
         $t = $this->tok;
         $over = $this->tokOverflow;
         $sel = $this->sawSelect;
@@ -689,6 +799,8 @@ final class RivetSqlDumpFilter
         }
         if ($semi) {
             $this->checkRoutineBlock($t, $over);
+        } elseif ($routine) {
+            $this->checkSimpleBody($t, $over);
         }
         switch ($first) {
             case 'SET':
@@ -790,6 +902,7 @@ final class RivetSqlDumpFilter
     {
         $i = 1;
         $n = count($t);
+        $definer = '';
         while ($i < $n) {
             [$ty, $tx] = $t[$i];
             if ($ty === 'W' && $tx === 'DEFINER' && ($t[$i + 1][1] ?? '') === '=') {
@@ -805,10 +918,19 @@ final class RivetSqlDumpFilter
                     }
                     continue;
                 }
-                $i++;                                  // user name (word, `name` or 'string')
-                if (($t[$i][1] ?? '') === '@') {       // "@" is part of a V token when attached; handled below
+                $duser = $this->nameText($t[$i] ?? ['', '']);   // user name (word, `name` or 'string')
+                $i++;
+                $dhost = '';
+                if (($t[$i][0] ?? '') === 'V' && $t[$i][1] === '@') {         // `user`@`host`
+                    $dhost = $this->nameText($t[$i + 1] ?? ['', '']);
+                    $i += 2;
+                } elseif (($t[$i][0] ?? '') === 'V' && str_starts_with($t[$i][1], '@')) {   // user@host (the host lexes as a variable)
+                    $dhost = substr($t[$i][1], 1);
+                    $i++;
+                } elseif (($t[$i][1] ?? '') === '@') {
                     $i += 2;
                 }
+                $definer = $duser . '@' . strtolower($dhost);
                 continue;
             }
             if ($ty === 'V' && str_starts_with($tx, '@')) {   // `user`@`host` : the "@host" part lexes as a variable token
@@ -833,6 +955,7 @@ final class RivetSqlDumpFilter
             $this->fail('CREATE ' . ($t[$i][1] ?? '') . ' is not allowed in a backup dump (only table, view, trigger, procedure, function, index)');
         }
         $type = $t[$i][1];
+        $this->checkObjectRights($type, $definer);
         $j = $i + 1;
         if (($t[$j][1] ?? '') === 'IF' && ($t[$j + 1][1] ?? '') === 'NOT' && ($t[$j + 2][1] ?? '') === 'EXISTS') {
             $j += 3;
@@ -864,12 +987,177 @@ final class RivetSqlDumpFilter
         return $type === 'TRIGGER' || $type === 'PROCEDURE' || $type === 'FUNCTION';
     }
 
+    /** The text of a name token: `name` and 'name' unquoted (doubled quotes folded), a word as it is. */
+    private function nameText(array $t): string
+    {
+        $x = $t[1] ?? '';
+        if (($t[0] ?? '') === 'Q' || ($t[0] ?? '') === 'S') {
+            $q = $x[0] ?? '';
+            $x = str_replace([$q . $q, '\\' . $q], [$q, $q], substr($x, 1, max(0, strlen($x) - 2)));
+        }
+
+        return $x;
+    }
+
+    /**
+     * IT-RT6: the real import runs as the confined restore account, not as the root of the test-import server, so a trigger / view / routine whose
+     * DEFINER is another account (SET USER privilege needed) or that needs TRIGGER / CREATE VIEW / CREATE ROUTINE the account lacks fails MIDWAY, after
+     * the safety backup and (restore_admin_zip.sh) after every table was dropped. Both are decided here, before anything is touched.
+     */
+    private function checkObjectRights(string $type, string $definer): void
+    {
+        if ($this->currentUser !== '' && $definer !== '' && in_array($type, ['TRIGGER', 'VIEW', 'PROCEDURE', 'FUNCTION'], true)) {
+            $at = strrpos($this->currentUser, '@');
+            $cur = $at === false ? $this->currentUser : substr($this->currentUser, 0, $at) . '@' . strtolower(substr($this->currentUser, $at + 1));
+            if ($definer !== $cur) {
+                $this->fail('the ' . strtolower($type) . ' has DEFINER ' . substr($definer, 0, 60) . ' but the restore account is ' . substr($cur, 0, 60)
+                    . ' (creating it as another account needs the SET USER privilege): restore as a privileged account (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1) or remove the DEFINER from the dump; nothing was changed');
+            }
+        }
+        if ($this->accountPrivs !== null) {
+            $need = ['TRIGGER' => 'TRIGGER', 'VIEW' => 'CREATE VIEW', 'PROCEDURE' => 'CREATE ROUTINE', 'FUNCTION' => 'CREATE ROUTINE'][$type] ?? '';
+            if ($need !== '' && !in_array('ALL', $this->accountPrivs, true) && !in_array($need, $this->accountPrivs, true)) {
+                $this->fail('the dump creates a ' . strtolower($type) . ' but the restore account has no ' . $need . ' privilege on the target schema; grant it, restore as a privileged account (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1) or leave the object out; nothing was changed');
+            }
+        }
+    }
+
     /** Words that may sit between a routine's parameter list and its body: return type, charset/collation and the characteristic clauses. */
     private const ROUTINE_HEADER_WORDS = ['RETURNS', 'UNSIGNED', 'SIGNED', 'ZEROFILL', 'CHARSET', 'CHARACTER', 'SET', 'COLLATE', 'BINARY', 'ASCII', 'UNICODE',
         'COMMENT', 'LANGUAGE', 'SQL', 'NOT', 'DETERMINISTIC', 'CONTAINS', 'NO', 'READS', 'MODIFIES', 'DATA', 'SECURITY', 'DEFINER', 'INVOKER',
         'BIT', 'BOOL', 'BOOLEAN', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'DEC', 'NUMERIC', 'FIXED', 'FLOAT',
         'DOUBLE', 'PRECISION', 'REAL', 'DATE', 'TIME', 'DATETIME', 'TIMESTAMP', 'YEAR', 'CHAR', 'VARCHAR', 'NCHAR', 'NVARCHAR', 'VARBINARY',
         'TINYBLOB', 'BLOB', 'MEDIUMBLOB', 'LONGBLOB', 'TINYTEXT', 'TEXT', 'MEDIUMTEXT', 'LONGTEXT', 'ENUM', 'JSON', 'LONG', 'VARYING', 'NATIONAL'];
+
+    /**
+     * IT-RT6: a trigger / routine whose body is ONE statement (no BEGIN ... END, so no ";" inside) gets the same body rules as a block: SET only assigns
+     * NEW.column / @user_variable / a parameter, and no DATABASE() / USER() style function.
+     *
+     * @param list<array{0:string,1:string}> $t
+     */
+    private function checkSimpleBody(array $t, int $over): void
+    {
+        $n = count($t);
+        if ($over > 0) {
+            $this->fail('a trigger/routine statement too long');
+        }
+        $kind = '';
+        for ($k = 1; $k < $n; $k++) {
+            if ($t[$k][0] === 'W' && in_array($t[$k][1], ['TRIGGER', 'PROCEDURE', 'FUNCTION'], true)) {
+                $kind = $t[$k][1];
+                break;
+            }
+        }
+        if ($kind === '') {
+            return;
+        }
+        $locals = [];
+        $bs = $k + 1;
+        if ($kind === 'TRIGGER') {
+            for (; $k + 2 < $n; $k++) {
+                if ($t[$k][0] === 'W' && $t[$k][1] === 'FOR' && $t[$k + 1][1] === 'EACH' && $t[$k + 2][1] === 'ROW') {
+                    $bs = $k + 3;
+                    break;
+                }
+            }
+            if ($bs <= $k) {
+                $this->fail('a trigger without FOR EACH ROW');
+            }
+        } else {
+            $depth = 0;
+            for ($k++; $k < $n; $k++) {
+                if ($t[$k][0] === 'P' && $t[$k][1] === '(') {
+                    $depth++;
+                } elseif ($t[$k][0] === 'P' && $t[$k][1] === ')') {
+                    $depth--;
+                    if ($depth === 0) {
+                        break;
+                    }
+                } elseif ($depth === 1 && in_array($t[$k][0], ['W', 'Q'], true)
+                    && (($t[$k - 1][0] === 'P' && in_array($t[$k - 1][1], ['(', ','], true)) || ($t[$k - 1][0] === 'W' && in_array($t[$k - 1][1], ['IN', 'OUT', 'INOUT'], true)))) {
+                    $locals[strtolower(trim($t[$k][1], '`'))] = true;
+                }
+            }
+            $bs = $k + 1;
+        }
+        for ($k = $bs; $k < $n; $k++) {
+            if ($t[$k][0] !== 'W') {
+                continue;
+            }
+            if ($t[$k][1] === 'SET') {
+                $this->checkBodySet($t, $k, $bs, $locals);
+            } elseif (in_array($t[$k][1], ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][1] ?? '') === '(') {
+                $this->fail('DATABASE() / SCHEMA() in a trigger/routine body is not accepted (the test import runs in a differently named schema)');
+            } elseif (in_array($t[$k][1], ['CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'], true) || ($t[$k][1] === 'USER' && ($t[$k + 1][1] ?? '') === '(')) {
+                $this->fail('a user function in a trigger/routine body is not accepted (the test import runs as another account)');
+            }
+        }
+    }
+
+    /** IT-RT6: the first word of a statement; a BEGIN after THEN / ELSE / DO / LOOP / REPEAT is a block only when one of these follows (an expression cannot continue with them). */
+    private const BLOCK_FIRST_WORDS = ['DECLARE', 'SET', 'IF', 'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'WHILE', 'LOOP', 'REPEAT', 'CASE', 'CALL', 'LEAVE',
+        'ITERATE', 'RETURN', 'SIGNAL', 'RESIGNAL', 'OPEN', 'FETCH', 'CLOSE', 'BEGIN', 'FOR', 'GET'];
+
+    /**
+     * IT-RT6: a SET inside a trigger / routine body may only assign NEW.col, a user variable (@x), a routine parameter or a variable DECLAREd in the
+     * outermost block. Anything else is a system variable ("SET max_statement_time = 0" removed the pinned time limit for the rest of the import,
+     * "SET default_storage_engine = 'CSV'" walked round the ENGINE list, "SET CHARACTER SET gbk" / "SET CHARSET" / "SET SESSION x" / "SET STATEMENT x=1 FOR ..."
+     * the pinned session). UPDATE / INSERT / REPLACE ... SET col = value (a column list, not a variable), SIGNAL ... SET MESSAGE_TEXT and a SET data type are not assignments.
+     *
+     * @param list<array{0:string,1:string}> $t
+     * @param array<string,true> $locals
+     */
+    private function checkBodySet(array $t, int $k, int $bs, array $locals): void
+    {
+        $n = count($t);
+        $prev = $t[$k - 1] ?? ['', ''];
+        if (($prev[0] === 'W' && in_array($prev[1], ['CHARACTER', 'CHARSET'], true)) || (($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(')) {
+            return;   // "CHARACTER SET utf8" of a type, SET('a','b') type
+        }
+        $startsStmt = static function (int $x) use ($t): bool {
+            $q = $t[$x - 1] ?? null;
+
+            return $q === null || ($q[0] === 'P' && ($q[1] === ';' || $q[1] === ':')) || ($q[0] === 'W' && in_array($q[1], ['BEGIN', 'THEN', 'ELSE', 'DO', 'LOOP', 'REPEAT'], true));
+        };
+        for ($i = $k - 1; $i >= $bs; $i--) {
+            if ($t[$i][0] === 'P' && $t[$i][1] === ';') {
+                break;
+            }
+            if ($t[$i][0] === 'W' && in_array($t[$i][1], ['UPDATE', 'INSERT', 'REPLACE', 'SIGNAL', 'RESIGNAL'], true)
+                && !(($t[$i + 1][0] ?? '') === 'P' && ($t[$i + 1][1] ?? '') === '(') && $startsStmt($i)) {
+                return;   // "UPDATE t SET a = 1", "INSERT t SET a = 1", "SIGNAL ... SET MESSAGE_TEXT = ..." (a function INSERT(...) / REPLACE(...) does not count)
+            }
+        }
+        $i = $k + 1;
+        while ($i < $n) {
+            $tk = $t[$i];
+            $ok = false;
+            if ($tk[0] === 'V' && strlen($tk[1]) > 1 && $tk[1][0] === '@' && $tk[1][1] !== '@') {
+                $ok = true;
+            } elseif ($tk[0] === 'W' || $tk[0] === 'Q') {
+                $nm = strtolower(trim($tk[1], '`'));
+                $ok = (in_array($nm, ['new', 'old'], true) && ($t[$i + 1][0] ?? '') === 'P' && ($t[$i + 1][1] ?? '') === '.') || isset($locals[$nm]);
+            }
+            if (!$ok) {
+                $this->fail('SET of "' . substr($tk[1], 0, 40) . '" inside a trigger/routine body is not accepted: only NEW.column, @user_variable, a parameter or a variable DECLAREd in the outermost block may be assigned (a system variable, SET STATEMENT, SET CHARACTER SET / CHARSET changes the import session for everything after it)');
+            }
+            $d = 0;
+            for ($i++; $i < $n; $i++) {
+                if ($t[$i][0] === 'P') {
+                    if ($t[$i][1] === '(') {
+                        $d++;
+                    } elseif ($t[$i][1] === ')') {
+                        $d--;
+                    } elseif ($t[$i][1] === ';') {
+                        return;
+                    } elseif ($t[$i][1] === ',' && $d <= 0) {
+                        break;
+                    }
+                }
+            }
+            $i++;
+        }
+    }
 
     /**
      * IT-RT4 (IT-DELTA-10): a CREATE TRIGGER/PROCEDURE/FUNCTION chunk that contains a bare ";" (only possible under DELIMITER $$ / ;;) is sent by
@@ -900,6 +1188,7 @@ final class RivetSqlDumpFilter
             $this->fail($why);
         }
         $bs = -1;
+        $locals = [];   // IT-RT6: lower-cased names SET may assign inside the body (routine parameters, DECLAREs of the outermost block)
         if ($kind === 'TRIGGER') {
             for ($k = 1; $k + 2 < $n; $k++) {
                 if ($t[$k][1] === 'FOR' && $t[$k + 1][1] === 'EACH' && $t[$k + 2][1] === 'ROW' && $t[$k][0] === 'W') {
@@ -936,6 +1225,9 @@ final class RivetSqlDumpFilter
                     }
                 } elseif ($t[$k][0] === 'P' && $t[$k][1] === ';') {
                     $this->fail($why);
+                } elseif ($depth === 1 && in_array($t[$k][0], ['W', 'Q'], true)
+                    && (($t[$k - 1][0] === 'P' && in_array($t[$k - 1][1], ['(', ','], true)) || ($t[$k - 1][0] === 'W' && in_array($t[$k - 1][1], ['IN', 'OUT', 'INOUT'], true)))) {
+                    $locals[strtolower(trim($t[$k][1], '`'))] = true;   // a parameter name
                 }
             }
             for ($k++; $k < $n; $k++) {
@@ -976,23 +1268,48 @@ final class RivetSqlDumpFilter
             [$ty, $tx] = $t[$k];
             $prevT = $t[$k - 1] ?? ['', ''];
             $prevIsSemi = $prevT[0] === 'P' && $prevT[1] === ';';
+            // IT-RT6: a statement starts after ";", after a BEGIN this scan opened, and after THEN / ELSE / DO / LOOP / REPEAT of a flow-control statement
+            $startsAt = static fn (int $x): bool => $x >= 0 && isset($t[$x])
+                && (($t[$x][0] === 'P' && $t[$x][1] === ';') || isset($opened[$x]) || ($t[$x][0] === 'W' && in_array($t[$x][1], ['THEN', 'ELSE', 'DO', 'LOOP', 'REPEAT'], true)));
             if ($ty === 'W' && $tx === 'BEGIN') {
                 if (($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === ':') {
                     $this->fail($why . ' (a label named BEGIN)');
                 }
                 if ($k !== $bs) {
-                    $labelled = $prevT[0] === 'P' && $prevT[1] === ':' && in_array($t[$k - 2][0] ?? '', ['W', 'Q'], true)
-                        && (($t[$k - 3][0] ?? '') === 'P' && ($t[$k - 3][1] ?? '') === ';');
-                    if (!$prevIsSemi && !$labelled && !$this->isHandlerBlockStart($t, $ss, $k)) {
-                        $this->fail($why . ' (a BEGIN that is not at the start of a statement, which a server may read as an alias; nested blocks after THEN / ELSE are not accepted)');
+                    $labelled = $prevT[0] === 'P' && $prevT[1] === ':' && in_array($t[$k - 2][0] ?? '', ['W', 'Q'], true) && $startsAt($k - 3);
+                    // IF .. THEN BEGIN / ELSE BEGIN / WHILE .. DO BEGIN / LOOP BEGIN / REPEAT BEGIN: a real block only when a statement keyword follows,
+                    // which no expression can ("CASE WHEN 1 THEN begin ELSE 2 END", "THEN begin + 1", "THEN begin END" stay aliases)
+                    $afterKw = $prevT[0] === 'W' && in_array($prevT[1], ['THEN', 'ELSE', 'DO', 'LOOP', 'REPEAT'], true)
+                        && ($t[$k + 1][0] ?? '') === 'W' && in_array($t[$k + 1][1], self::BLOCK_FIRST_WORDS, true);
+                    if (!$prevIsSemi && !$labelled && !$afterKw && !isset($opened[$k - 1]) && !$this->isHandlerBlockStart($t, $ss, $k)) {
+                        $this->fail($why . ' (a BEGIN that is not at the start of a statement, which a server may read as an alias)');
                     }
                     $opened[$k] = true;
                 }
                 $depth++;
                 $ss = $k + 1;
+            } elseif ($ty === 'W' && $tx === 'DECLARE' && $depth === 1 && ($prevIsSemi || isset($opened[$k - 1]))) {
+                // names a SET may assign: only the outermost block's (an inner block's DECLARE is not visible outside it)
+                $m = $k + 1;
+                if (!in_array($t[$m][1] ?? '', ['CONTINUE', 'EXIT', 'UNDO'], true)) {
+                    while (isset($t[$m]) && in_array($t[$m][0], ['W', 'Q'], true)) {
+                        $locals[strtolower(trim($t[$m][1], '`'))] = true;
+                        if (($t[$m + 1][0] ?? '') === 'P' && ($t[$m + 1][1] ?? '') === ',') {
+                            $m += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                }
+            } elseif ($ty === 'W' && $tx === 'SET') {
+                $this->checkBodySet($t, $k, $bs, $locals);
+            } elseif ($ty === 'W' && in_array($tx, ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(') {
+                $this->fail($why . ' (DATABASE() / SCHEMA() in a body: the test import runs in a differently named schema, so a body could behave differently there)');
+            } elseif ($ty === 'W' && (in_array($tx, ['CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'], true) || ($tx === 'USER' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '('))) {
+                $this->fail($why . ' (a user function in a body: the test import runs as another account, so a body could behave differently there)');
             } elseif ($ty === 'W' && $tx === 'END') {
                 $closes = ($prevIsSemi || isset($opened[$k - 1]))
-                    && !(in_array($t[$k + 1][1] ?? '', ['IF', 'LOOP', 'WHILE', 'REPEAT', 'CASE'], true) && ($t[$k + 1][0] ?? '') === 'W');
+                    && !(in_array($t[$k + 1][1] ?? '', ['IF', 'LOOP', 'WHILE', 'REPEAT', 'CASE', 'FOR'], true) && ($t[$k + 1][0] ?? '') === 'W');
                 if (!$closes) {
                     continue;
                 }
@@ -1082,6 +1399,7 @@ final class RivetSqlDumpFilter
                 if (($t[$i + 1][0] ?? '') !== 'W' || !preg_match('/^[A-Z][A-Z0-9_]*$/', $t[$i + 1][1])) {
                     $this->fail('an unusual collation in SET NAMES');
                 }
+                $this->collationValue($t[$i + 1][1]);
                 $i += 2;
             }
             if ($i < $n) {
@@ -1165,8 +1483,13 @@ final class RivetSqlDumpFilter
                 if (str_starts_with($name, 'CHARACTER_SET')) {
                     $this->charsetValue($t[$i]);
                 }
+                if ($name === 'COLLATION_CONNECTION') {
+                    $this->collationValue($t[$i][1]);
+                }
             } elseif ($vt === 'W') {
-                if (str_starts_with($name, 'CHARACTER_SET')) {
+                if ($name === 'COLLATION_CONNECTION') {
+                    $this->collationValue($vx);
+                } elseif (str_starts_with($name, 'CHARACTER_SET')) {
                     $this->charsetValue($t[$i]);
                 } elseif (!preg_match('/^(ON|OFF|TRUE|FALSE|NULL|DEFAULT|\d+|[A-Z][A-Z0-9_]*)$/', $vx)) {
                     $this->fail('an unusual value in SET is not accepted (hex and bit literals are refused)');
@@ -1175,6 +1498,10 @@ final class RivetSqlDumpFilter
                     $this->fail('SQL_MODE may only be set to a plain string literal');
                 }
             } elseif ($vt === 'P' && $vx === '-' && ($t[$i + 1][0] ?? '') === 'W' && ctype_digit($t[$i + 1][1])) {
+                if ($restore) {
+                    // IT-RT6: "SET SQL_MODE = -1" (and a negative character set / collation id) skipped every check of the value
+                    $this->fail($name . ' may only be set to a plain string literal or a saved user variable');
+                }
                 $i++;
             } else {
                 $this->fail('an unusual value in SET is not accepted');
@@ -1192,6 +1519,15 @@ final class RivetSqlDumpFilter
         }
     }
 
+    /** IT-RT6: a collation implies a character set; only the utf8 family, ascii and binary ones are accepted (28 / gbk_chinese_ci made a gbk session). */
+    private function collationValue(string $v): void
+    {
+        $v = strtolower(trim($v, "'\" `"));
+        if (!preg_match('/^(utf8mb4|utf8mb3|utf8|ascii|binary)(_[a-z0-9_]+)?$/', $v)) {
+            $this->fail('collation "' . substr($v, 0, 30) . '" is not accepted (only utf8 / utf8mb3 / utf8mb4 / ascii / binary collations)');
+        }
+    }
+
     /** @param array{0:string,1:string} $t */
     private function charsetValue(array $t): void
     {
@@ -1202,12 +1538,123 @@ final class RivetSqlDumpFilter
     }
 }
 
+/**
+ * IT-RT6: is this restore account confined to the target schema? Judged from SHOW GRANTS FOR CURRENT_USER() as an ALLOWLIST of exact shapes, never as
+ * "no line matches ON *.*" (a role, a wildcard schema, the mysql schema and a global GRANT OPTION all slipped through that):
+ *   GRANT USAGE ON *.* TO ...                      (no WITH GRANT OPTION)
+ *   GRANT <privileges> ON `<target>`.* | `<target>`.`t` | PROCEDURE/FUNCTION `<target>`.`r` TO ...   (the target schema, spelled exactly; no GRANT OPTION)
+ * Everything else is refused: any role line, PROXY, a grant on another schema or on a pattern ("%" always; an unescaped "_" only when no other existing
+ * schema matches it), a global privilege. Returns the schema privileges of the account for the DEFINER / object-privilege check of the dump.
+ */
+final class RivetRestoreAccount
+{
+    /**
+     * @param list<string> $grants   lines of SHOW GRANTS
+     * @param list<string> $schemas  names of the schemas that exist on the target server (as the account sees them)
+     * @return array{0:?string,1:list<string>} [reason it is not confined or null, upper-case privileges it holds on the target schema ("ALL" for all)]
+     */
+    public static function judge(array $grants, string $db, array $schemas): array
+    {
+        $privs = [];
+        foreach ($grants as $line) {
+            $line = trim($line);
+            if ($line === '') {
+                continue;
+            }
+            if (!preg_match('/^GRANT (.+?) ON (?:(TABLE|PROCEDURE|FUNCTION|PACKAGE BODY|PACKAGE) )?(\*\.\*|`(?:[^`]|``)+`\.(?:\*|`(?:[^`]|``)+`)) TO (.*)$/s', $line, $m)) {
+                return ['the account holds a role, proxy or other grant that is not a plain grant on the application schema (' . substr($line, 0, 60) . ')', []];
+            }
+            [, $plist, , $obj, $tail] = $m;
+            if (stripos($tail, 'WITH GRANT OPTION') !== false || preg_match('/(^|,)\s*GRANT OPTION\s*(,|$)/i', $plist)) {
+                return ['the account has GRANT OPTION (' . substr($line, 0, 60) . ')', []];
+            }
+            if ($obj === '*.*') {
+                if (strtoupper(trim($plist)) !== 'USAGE') {
+                    return ['the restore account has server-wide privileges (' . substr(preg_replace('/\s+/', ' ', $plist) ?? '', 0, 60) . ' ON *.*)', []];
+                }
+                continue;
+            }
+            if (!preg_match('/^`((?:[^`]|``)+)`\.(\*|`(?:[^`]|``)+`)$/', $obj, $om)) {
+                return ['unrecognised grant (' . substr($line, 0, 60) . ')', []];
+            }
+            $schema = str_replace('``', '`', $om[1]);
+            $why = self::schemaMatches($schema, $db, $schemas);
+            if ($why !== null) {
+                return ['the account has privileges beyond the application schema (' . $why . ')', []];
+            }
+            if ($om[2] === '*' && ($m[2] ?? '') === '') {
+                foreach (explode(',', $plist) as $pv) {
+                    $pv = strtoupper(trim((string) preg_replace('/\s*\(.*$/', '', $pv)));
+                    $privs[] = $pv === 'ALL PRIVILEGES' || $pv === 'ALL' ? 'ALL' : $pv;
+                }
+            }
+        }
+
+        return [null, array_values(array_unique($privs))];
+    }
+
+    /** null when the (possibly escaped / patterned) grant schema is exactly the target; otherwise why not. */
+    private static function schemaMatches(string $spec, string $db, array $schemas): ?string
+    {
+        $lit = '';
+        $wild = false;
+        $re = '';
+        $n = strlen($spec);
+        for ($i = 0; $i < $n; $i++) {
+            $c = $spec[$i];
+            if ($c === '\\' && $i + 1 < $n) {
+                $c = $spec[++$i];
+                $lit .= $c;
+                $re .= preg_quote($c, '/');
+            } elseif ($c === '%') {
+                return 'a "%" pattern schema `' . substr($spec, 0, 40) . '`';
+            } elseif ($c === '_') {
+                $wild = true;
+                $lit .= $c;
+                $re .= '.';
+            } else {
+                $lit .= $c;
+                $re .= preg_quote($c, '/');
+            }
+        }
+        if ($lit !== $db) {
+            return 'schema `' . substr($spec, 0, 40) . '` is not `' . substr($db, 0, 40) . '`';
+        }
+        if ($wild) {
+            // an unescaped "_" matches any one character: fine only while no OTHER schema on the server fits the pattern
+            foreach ($schemas as $sc) {
+                $sc = trim($sc);
+                if ($sc !== '' && $sc !== $db && preg_match('/^' . $re . '$/s', $sc)) {
+                    return 'the pattern `' . substr($spec, 0, 40) . '` also matches the schema `' . substr($sc, 0, 40) . '` (write the grant with an escaped underscore)';
+                }
+            }
+        }
+
+        return null;
+    }
+}
+
 if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
     ini_set('memory_limit', '512M');
     $deny = [];
     $path = '';
+    $serverVersion = '';
+    $currentUser = '';
+    $privs = null;
+    $checkAccount = false;
+    $targetDb = '';
     foreach (array_slice($argv, 1) as $arg) {
-        if (str_starts_with($arg, '--deny-schemas-file=')) {
+        if ($arg === '--check-account') {
+            $checkAccount = true;
+        } elseif (str_starts_with($arg, '--target-db=')) {
+            $targetDb = substr($arg, 12);
+        } elseif (str_starts_with($arg, '--server-version=')) {
+            $serverVersion = substr($arg, 17);
+        } elseif (str_starts_with($arg, '--current-user=')) {
+            $currentUser = substr($arg, 15);
+        } elseif (str_starts_with($arg, '--account-privs=')) {
+            $privs = array_values(array_filter(explode(',', substr($arg, 16)), static fn ($x) => $x !== ''));
+        } elseif (str_starts_with($arg, '--deny-schemas-file=')) {
             $df = substr($arg, 20);
             $lines = @file($df, FILE_IGNORE_NEW_LINES);
             if ($lines === false) {
@@ -1229,7 +1676,17 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
         exit(1);
     }
     try {
-        (new RivetSqlDumpFilter($deny))->run($fh);
+        if ($checkAccount) {
+            // --check-account --target-db=DB [--deny-schemas-file=<schemas the account sees>] <file with SHOW GRANTS lines>
+            [$why, $got] = RivetRestoreAccount::judge((array) file($path, FILE_IGNORE_NEW_LINES), $targetDb, $deny);
+            if ($why !== null) {
+                fwrite(STDERR, $why . "\n");
+                exit(3);
+            }
+            echo 'PRIVS=' . implode(',', $got) . "\n";
+            exit(0);
+        }
+        (new RivetSqlDumpFilter($deny, $serverVersion, $currentUser, $privs))->run($fh);
     } catch (RuntimeException $e) {
         fwrite(STDERR, 'REFUSED: ' . $e->getMessage() . "\n");
         exit(3);

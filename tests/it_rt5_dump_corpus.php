@@ -3,8 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /*
  * IT-RT5: regression corpus for deploy/lib/sql_dump_filter.php. Every file under tests/fixtures/dump_corpus is a PoC dump from the restore red-team
- * rounds 2-4 (what the reviewers ran against a real server). All of them must be REFUSED by the filter, except the three that are not the filter's job:
- *   - r3 p9_nbe       needs a server whose sql_mode has NO_BACKSLASH_ESCAPES: neutralised by the PINNED import session (tests/it_rt5_dump_import.sh runs it)
+ * rounds 2-6 (what the reviewers ran against a real server). All of them must be REFUSED by the filter, except the two that are not the filter's job:
  *   - a8_loop         a looping trigger: neutralised by max_statement_time + the import timeout (same shell test)
  *   - g8              a control (the un-prefixed sandbox header comment plus one SET)
  * Plus unit cases for the round-5 rules: MySQL-only executable comments, "delimiter;", saved-variable rewrite from a body, routine-block aliases, INSERT shapes.
@@ -31,7 +30,8 @@ function rt5_accept(string $label, string $sql): void
     if ($r !== null) { echo "FAIL  wrongly refused: $label => $r\n"; $fail++; } else { echo "ok    accepted: $label\n"; }
 }
 
-$notFilterJob = ['r3_r3-restore_payloads_p9_nbe.sql', 'r4_r4-dumpfilter_payloads_a8_loop.sql', 'r4_r4-dumpfilter_payloads_g8.sql'];
+// IT-RT6: p9_nbe is refused by the filter now (INSERT values need a comma between them); the pinned session still defends the server-mode half (shell test)
+$notFilterJob = ['r4_r4-dumpfilter_payloads_a8_loop.sql', 'r4_r4-dumpfilter_payloads_g8.sql'];
 $files = glob(__DIR__ . '/fixtures/dump_corpus/*.sql') ?: [];
 if (count($files) < 60) { echo "FAIL  corpus is incomplete (" . count($files) . " files)\n"; $fail++; }
 foreach ($files as $f) {
