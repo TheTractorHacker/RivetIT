@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT3 (M4, IT-DELTA-10, 39, 40, 45, 80, 82): deploy/lib/sql_dump_filter.php is an exact allowlist. Pure PHP, no database. The hostile dumps are the
  * red team's h1..h12 + bypass A..D from /home/sysadmin/pentest_reports/redteam/2026-11-21/it-fix-review-r2 (inlined so the test is self-contained), plus
  * round-3 variants (99999 and 999999 versions, mid-line DELIMITER, hex user variables). The positive cases are what mysqldump / mariadb-dump and the
