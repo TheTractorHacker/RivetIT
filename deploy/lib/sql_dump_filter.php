@@ -47,7 +47,7 @@ final class RivetSqlDumpFilter
     ];
     private const SAFE_CHARSETS = ['UTF8', 'UTF8MB3', 'UTF8MB4', 'LATIN1', 'BINARY', 'ASCII'];
     private const DENY_WORDS = ['LOAD_FILE', 'OUTFILE', 'DUMPFILE', 'INFILE', 'DIRECTORY', 'CONNECTION', 'DELIMITER', 'GRANT', 'REVOKE', 'PREPARE',
-        'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME'];
+        'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY'];
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
     /** Version markers of the executable comments mysqldump / mariadb-dump write ("/*!NNNNN ... *" and "/*M!NNNNNN ... *"). Exact match, nothing else. */
     private const EXEC_VERSIONS = ['40000', '40014', '40101', '40103', '40111', '50001', '50003', '50013', '50017', '50106', '50112', '50117', '50503', '50606', '50717', '80000', '80016'];
@@ -88,6 +88,7 @@ final class RivetSqlDumpFilter
     private bool $sawSelect = false;
     private bool $sawQual = false;
     private bool $sawSemi = false;
+    private bool $sawValues = false;   // INSERT/REPLACE: the VALUES keyword was seen (literal-only mode from there on)
 
     /** @param list<string> $denySchemas existing schema names (any case) that bodies must not reference */
     public function __construct(array $denySchemas = [])
@@ -123,7 +124,7 @@ final class RivetSqlDumpFilter
     public function run($fh): void
     {
         $eof = false;
-        $wordMask = self::WORD . implode('', array_map('chr', range(128, 255)));
+        $wordMask = self::WORD;   // IT-RT4: no high bytes in words; the scan refuses a byte >= 0x80 outside a string
         while (true) {
             if (!$eof) {
                 $chunk = fread($fh, 1 << 20);
@@ -178,6 +179,13 @@ final class RivetSqlDumpFilter
             if ($this->state === 1) {
                 if ($this->esc) {
                     $this->esc = false;
+                    if ($this->exec) {
+                        // IT-RT4: a server that ignores this comment ends it at the raw "*" + "/" whatever the backslash before it meant
+                        if ($b[$p] === '*' && ($b[$p + 1] ?? '') === '/') {
+                            $this->fail('a "*" + "/" hidden behind a backslash inside a string in an executable comment');
+                        }
+                        $this->prevStr = $b[$p];
+                    }
                     $p++;
                     continue;
                 }
@@ -202,7 +210,7 @@ final class RivetSqlDumpFilter
                 if ($b[$p] === '\\') {
                     $this->sraw .= strlen($this->sraw) < 400 ? '\\' : '';
                     $this->esc = true;
-                    $this->prevStr = '';
+                    $this->prevStr = '\\';
                     $p++;
                     continue;
                 }
@@ -260,6 +268,11 @@ final class RivetSqlDumpFilter
             $this->lineClean = false;
             if (ord($c) < 32 || $c === "\x7f") {
                 $this->fail('a control byte (0x' . bin2hex($c) . ') outside a string');
+            }
+            if (ord($c) >= 0x80) {
+                // IT-RT4: with character_set_client=latin1 the server reads 0xA0 as whitespace ("--" + 0xA0 is a comment there, word bytes
+                // here). mysqldump and the in-app dump quote every identifier, so a real dump has no high byte outside a string or `name`.
+                $this->fail('a byte >= 0x80 outside a quoted string or `name` (a client character set can read it as whitespace)');
             }
             if ($c === '\\') {
                 $this->fail('a backslash outside a string (a mysql client command such as "\\!")');
@@ -324,8 +337,13 @@ final class RivetSqlDumpFilter
             }
             if ($c === '@') {
                 $e = $p + 1;
-                while ($e < $len && ($b[$e] === '@' || ctype_alnum($b[$e]) || $b[$e] === '_' || $b[$e] === '$' || $b[$e] === '.')) {
+                while ($e < $len && ($b[$e] === '@' || ctype_alnum($b[$e]) || $b[$e] === '_' || $b[$e] === '.')) {
                     $e++;
+                }
+                // IT-RT4: a '$' ends the variable token (it used to be swallowed, so "@x$$" hid the "$$" delimiter from this scan while the
+                // client split there). The delimiter itself is then found by the top of the loop; any other '$' in a variable name is refused.
+                if ($e < $len && $b[$e] === '$' && substr($b, $e, $dl) !== $this->delim) {
+                    $this->fail('a "$" inside a user variable name');
                 }
                 if ($e - $p > 65536) {
                     $this->fail('a variable name longer than 64 KB');
@@ -400,11 +418,31 @@ final class RivetSqlDumpFilter
         }
         $l1 = $this->l1;
         $l2 = $this->l2;
-        if ($l1 !== null && $l1[0] === 'P' && $l1[1] === '.' && $l2 !== null && $this->isIdent($l2) && ($this->isIdent([$type, $text]) || ($type === 'P' && $text === '*'))) {
-            // name . name : a qualified reference. First part = schema (or a table/alias/NEW/OLD, which is fine unless it is an existing schema)
-            $this->sawQual = true;
-            if (isset($this->deny[strtolower(trim($l2[1], '`'))])) {
+        $first = ($this->tok[0][0] ?? '') === 'W' ? $this->tok[0][1] : '';
+        if ($type === 'V' && str_starts_with($text, '@@')) {
+            // IT-RT4: no system variable is ever written (or reached through a trigger / function body) by a dump; "@@global.x", "@@persist.x"
+            // and any qualified "@@a.b" are refused everywhere, bodies included. Plain session reads at top level are checked by checkSet().
+            $sv = strtolower(preg_replace('/^@@(session\.|local\.)?/i', '', $text) ?? '');
+            if (str_contains($sv, '.') || str_starts_with(strtolower($text), '@@global') || str_starts_with(strtolower($text), '@@persist')) {
+                $this->fail('a global or qualified system variable (' . substr($text, 0, 40) . ') is not accepted in a backup dump');
+            }
+            if ($first === 'CREATE') {
+                $this->fail('a system variable (' . substr($text, 0, 40) . ') inside a view/trigger/routine body is not accepted in a backup dump');
+            }
+        }
+        if ($this->sawValues && ($first === 'INSERT' || $first === 'REPLACE')) {
+            $this->checkLiteral($type, $text, $l1);
+        } elseif (($first === 'INSERT' || $first === 'REPLACE') && $type === 'W' && ($text === 'VALUES' || $text === 'VALUE')) {
+            $this->sawValues = true;
+        }
+        if ($l1 !== null && $l1[0] === 'P' && $l1[1] === '.' && $l2 !== null) {
+            // name . name : a qualified reference. First part = schema (or a table/alias/NEW/OLD, which is fine unless it is an existing schema).
+            // IT-RT4: the deny list is checked for ANY word before a ".", digit-led names ("1db.users") included; a real number never equals a schema.
+            if (($l2[0] === 'Q' || $l2[0] === 'W') && isset($this->deny[strtolower(trim($l2[1], '`'))])) {
                 $this->fail('a reference to the schema "' . substr(trim($l2[1], '`'), 0, 40) . '" (another database on this server)');
+            }
+            if ($this->isIdent($l2) && ($this->isIdent([$type, $text]) || ($type === 'P' && $text === '*'))) {
+                $this->sawQual = true;
             }
         }
         if ($type !== 'P' || $text !== '=') {
@@ -431,10 +469,38 @@ final class RivetSqlDumpFilter
         }
     }
 
-    /** @param array{0:string,1:string} $t a Q token or a word that does not start with a digit (a number like 1.5 is not a qualified name) */
+    /** @param array{0:string,1:string} $t a Q token or a word that is not a number (1, 1.5, 1E5, 0x1F are not qualified names; "1db" is a name) */
     private function isIdent(array $t): bool
     {
-        return $t[0] === 'Q' || ($t[0] === 'W' && !ctype_digit($t[1][0] ?? '0'));
+        return $t[0] === 'Q' || ($t[0] === 'W' && !preg_match('/^(\d+(E\d*)?|0X[0-9A-F]+)$/', $t[1]));
+    }
+
+    /**
+     * IT-RT4: after VALUES an INSERT/REPLACE of a backup holds only literals: strings, numbers, NULL / TRUE / FALSE / DEFAULT, 0x.. / X'..' / b'..'
+     * hex and bit literals, _charset introducers, a sign, parentheses and commas. A user variable, a system variable or any function call
+     * ("VALUES (f())", "ON DUPLICATE KEY UPDATE ...", "SLEEP(9)") would run code in the import. Streaming: every token is checked, not only the
+     * first 4096.
+     *
+     * @param array{0:string,1:string}|null $prev
+     */
+    private function checkLiteral(string $type, string $text, ?array $prev): void
+    {
+        if ($type === 'S') {
+            return;
+        }
+        if ($type === 'W') {
+            if (!preg_match('/^(\d[0-9A-Z_]*|NULL|TRUE|FALSE|DEFAULT|X|B|N|_[A-Z0-9]+)$/', $text)) {
+                $this->fail('"' . substr($text, 0, 30) . '" after VALUES is not a literal (a backup dump only inserts literal rows)');
+            }
+            return;
+        }
+        if ($type === 'P' && in_array($text, ['(', ')', ',', '-', '+', '.'], true)) {
+            if ($text === '(' && $prev !== null && $prev[0] === 'W' && !in_array($prev[1], ['VALUES', 'VALUE'], true)) {
+                $this->fail('a function call after VALUES (a backup dump only inserts literal rows)');
+            }
+            return;
+        }
+        $this->fail('"' . substr($text, 0, 30) . '" after VALUES is not a literal (a backup dump only inserts literal rows)');
     }
 
     private function endStatement(): void
@@ -444,9 +510,10 @@ final class RivetSqlDumpFilter
         $sel = $this->sawSelect;
         $qual = $this->sawQual;
         $semi = $this->sawSemi;
+        $values = $this->sawValues;
         $this->tok = [];
         $this->tokOverflow = 0;
-        $this->sawSelect = $this->sawQual = $this->sawSemi = false;
+        $this->sawSelect = $this->sawQual = $this->sawSemi = $this->sawValues = false;
         $this->l1 = $this->l2 = null;
         $startPos = $this->stmtPos;
         $this->stmtPos = -1;
@@ -461,6 +528,9 @@ final class RivetSqlDumpFilter
         if ($semi && !$routine) {
             // only possible after a DELIMITER change: a bare ";" glued into one statement hides the statements after it from this check
             $this->fail('a bare ";" inside a statement is only accepted in the body of CREATE TRIGGER/PROCEDURE/FUNCTION');
+        }
+        if ($semi) {
+            $this->checkRoutineBlock($t, $over);
         }
         switch ($first) {
             case 'SET':
@@ -497,6 +567,9 @@ final class RivetSqlDumpFilter
                 $this->noQualifiedAt($t, $i);
                 if ($sel) {
                     $this->fail('SELECT inside ' . $first . ' (a backup dump only inserts literal rows)');
+                }
+                if (!$values) {
+                    $this->fail($first . ' without VALUES (a backup dump only inserts literal rows; the SET form is refused)');
                 }
                 if ($qual) {
                     $this->fail('a schema-qualified name inside ' . $first);
@@ -628,6 +701,138 @@ final class RivetSqlDumpFilter
         }
 
         return $type === 'TRIGGER' || $type === 'PROCEDURE' || $type === 'FUNCTION';
+    }
+
+    /** Words that may sit between a routine's parameter list and its body: return type, charset/collation and the characteristic clauses. */
+    private const ROUTINE_HEADER_WORDS = ['RETURNS', 'UNSIGNED', 'SIGNED', 'ZEROFILL', 'CHARSET', 'CHARACTER', 'SET', 'COLLATE', 'BINARY', 'ASCII', 'UNICODE',
+        'COMMENT', 'LANGUAGE', 'SQL', 'NOT', 'DETERMINISTIC', 'CONTAINS', 'NO', 'READS', 'MODIFIES', 'DATA', 'SECURITY', 'DEFINER', 'INVOKER',
+        'BIT', 'BOOL', 'BOOLEAN', 'TINYINT', 'SMALLINT', 'MEDIUMINT', 'INT', 'INTEGER', 'BIGINT', 'DECIMAL', 'DEC', 'NUMERIC', 'FIXED', 'FLOAT',
+        'DOUBLE', 'PRECISION', 'REAL', 'DATE', 'TIME', 'DATETIME', 'TIMESTAMP', 'YEAR', 'CHAR', 'VARCHAR', 'NCHAR', 'NVARCHAR', 'VARBINARY',
+        'TINYBLOB', 'BLOB', 'MEDIUMBLOB', 'LONGBLOB', 'TINYTEXT', 'TEXT', 'MEDIUMTEXT', 'LONGTEXT', 'ENUM', 'JSON', 'LONG', 'VARYING', 'NATIONAL'];
+    /** A BEGIN that opens a block can only follow one of these tokens; after anything else it could be a column alias ("SELECT 1 begin;"). */
+    private const BEGIN_AFTER = [';', ':', 'BEGIN', 'LOOP', 'REPEAT', 'DO', 'SQLEXCEPTION', 'SQLWARNING', 'FOUND'];
+
+    /**
+     * IT-RT4 (IT-DELTA-10): a CREATE TRIGGER/PROCEDURE/FUNCTION chunk that contains a bare ";" (only possible under DELIMITER $$ / ;;) is sent by
+     * the client as one packet with multi-statements on, so a ";" the SERVER reads as the end of the CREATE starts a new, unchecked statement.
+     * Accept a ";" only inside one BEGIN ... END block that starts right after the header and ends the chunk. The header (after the parameter
+     * list or FOR EACH ROW) may hold only type / characteristic words, so no single-statement body can end early; every BEGIN must sit where
+     * only a block can start (a "BEGIN" after an expression is an alias to the server); END IF / LOOP / WHILE / REPEAT do not close the block;
+     * CASE opens, END closes (END CASE once).
+     *
+     * @param list<array{0:string,1:string}> $t
+     */
+    private function checkRoutineBlock(array $t, int $over): void
+    {
+        $why = 'a ";" inside a trigger/routine is only accepted in one BEGIN ... END block that starts right after the header and ends the statement';
+        $n = count($t);
+        if ($over > 0) {
+            $this->fail($why . ' (statement too long)');
+        }
+        $kind = '';
+        $k = 1;
+        for (; $k < $n; $k++) {
+            if ($t[$k][0] === 'W' && in_array($t[$k][1], ['TRIGGER', 'PROCEDURE', 'FUNCTION'], true)) {
+                $kind = $t[$k][1];
+                break;
+            }
+        }
+        if ($kind === '') {
+            $this->fail($why);
+        }
+        $bs = -1;
+        if ($kind === 'TRIGGER') {
+            for ($k = 1; $k + 2 < $n; $k++) {
+                if ($t[$k][1] === 'FOR' && $t[$k + 1][1] === 'EACH' && $t[$k + 2][1] === 'ROW' && $t[$k][0] === 'W') {
+                    $bs = $k + 3;
+                    break;
+                }
+            }
+            if ($bs < 0 || ($t[$bs][1] ?? '') !== 'BEGIN' || ($t[$bs][0] ?? '') !== 'W') {
+                $this->fail($why);
+            }
+            for ($k = 1; $k < $bs; $k++) {
+                if ($t[$k][0] === 'P' && $t[$k][1] === ';') {
+                    $this->fail($why);
+                }
+            }
+        } else {
+            // name, optional IF NOT EXISTS, then "(" params ")"
+            $k++;
+            if (($t[$k][1] ?? '') === 'IF' && ($t[$k + 1][1] ?? '') === 'NOT' && ($t[$k + 2][1] ?? '') === 'EXISTS') {
+                $k += 3;
+            }
+            $k++;   // the name
+            if (($t[$k][0] ?? '') !== 'P' || ($t[$k][1] ?? '') !== '(') {
+                $this->fail($why);
+            }
+            $depth = 0;
+            for (; $k < $n; $k++) {
+                if ($t[$k][0] === 'P' && $t[$k][1] === '(') {
+                    $depth++;
+                } elseif ($t[$k][0] === 'P' && $t[$k][1] === ')') {
+                    $depth--;
+                    if ($depth === 0) {
+                        break;
+                    }
+                } elseif ($t[$k][0] === 'P' && $t[$k][1] === ';') {
+                    $this->fail($why);
+                }
+            }
+            for ($k++; $k < $n; $k++) {
+                [$ty, $tx] = $t[$k];
+                if ($ty === 'W' && $tx === 'BEGIN') {
+                    $bs = $k;
+                    break;
+                }
+                $prev = $t[$k - 1][1] ?? '';
+                $ok = $ty === 'S' || ($ty === 'P' && in_array($tx, ['(', ')', ','], true))
+                    || ($ty === 'W' && (in_array($tx, self::ROUTINE_HEADER_WORDS, true) || preg_match('/^\d+$/', $tx)
+                        || in_array($prev, ['CHARSET', 'SET', 'COLLATE'], true) && preg_match('/^[A-Z][A-Z0-9_]*$/', $tx)));
+                if ($ty === 'W' && $tx === 'SET' && $prev !== 'CHARACTER' && ($t[$k + 1][1] ?? '') !== '(') {
+                    $ok = false;
+                }
+                if (!$ok) {
+                    $this->fail($why . ' (unexpected "' . substr($tx, 0, 30) . '" between the parameter list and BEGIN)');
+                }
+            }
+            if ($bs < 0) {
+                $this->fail($why);
+            }
+        }
+        $depth = 0;
+        for ($k = $bs; $k < $n; $k++) {
+            [$ty, $tx] = $t[$k];
+            $prev = $t[$k - 1][1] ?? '';
+            if ($ty === 'W' && $tx === 'BEGIN') {
+                if ($k !== $bs && !in_array($prev, self::BEGIN_AFTER, true)) {
+                    $this->fail($why . ' (a BEGIN that could be an alias)');
+                }
+                $depth++;
+            } elseif ($ty === 'W' && $tx === 'CASE') {
+                if ($prev !== 'END' || ($t[$k - 1][0] ?? '') !== 'W') {
+                    $depth++;
+                }
+            } elseif ($ty === 'W' && $tx === 'END') {
+                if (in_array($t[$k + 1][1] ?? '', ['IF', 'LOOP', 'WHILE', 'REPEAT'], true) && ($t[$k + 1][0] ?? '') === 'W') {
+                    continue;
+                }
+                $depth--;
+                if ($depth < 0) {
+                    $this->fail($why);
+                }
+                if ($depth === 0) {
+                    $rest = $n - $k - 1;
+                    if ($rest > 1 || ($rest === 1 && $t[$k + 1][0] !== 'W')) {
+                        $this->fail($why . ' (text after the closing END)');
+                    }
+                    return;
+                }
+            } elseif ($ty === 'P' && $tx === ';' && $depth === 0) {
+                $this->fail($why);
+            }
+        }
+        $this->fail($why . ' (no closing END)');
     }
 
     /** @param list<array{0:string,1:string}> $t */
