@@ -159,6 +159,11 @@ if ($action === 'sync_scripts') {
         echo json_encode(['success' => false, 'error' => 'Importing scripts needs RMM scripts level 3']);
         exit;
     }
+    require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
+    if (rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id)) {   // IT-RT2 (IT-RMM-4): the scripts are shared by everyone
+        echo json_encode(['success' => false, 'error' => 'A technician restricted to some clients cannot import scripts']);
+        exit;
+    }
     try {
         $client  = getRmmClient($integration_id);
         $scripts = $client->getScripts();

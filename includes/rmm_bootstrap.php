@@ -334,7 +334,6 @@ function rivetRmmHousekeeping($mysqli): array
     return rivetRmmModule($mysqli)->housekeeping()->run();
 }
 
-/** The authenticated technician for the REST API and the web handlers. */
 /** IT-RMM-4 interim guard (see ScriptLibraryPolicy::blocksRestrictedWrite()): true when this request would create a fleet-wide library script as a client-restricted user. @param list<string|int> $segments */
 function rivetRmmScriptCreateBlocked(\mysqli $mysqli, int $userId, string $method, array $segments): bool
 {
@@ -346,6 +345,15 @@ function rivetRmmScriptCreateBlocked(\mysqli $mysqli, int $userId, string $metho
     return \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::blocksRestrictedWrite($method, $segments, $visible);
 }
 
+/** IT-RT2 (IT-RMM-4): true when this user is restricted to some clients and so may not write to the shared scripts (legacy page, its import and the sync). */
+function rivetRmmLegacyScriptWriteBlocked(\mysqli $mysqli, int $userId): bool
+{
+    $visible = (new \ITFlow\Core\Adapter\Endpoint\EndpointTenancy(rivetCoreDb($mysqli)))->visibleClientIds($userId);
+
+    return \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::blocksRestrictedLegacyWrite($visible);
+}
+
+/** The authenticated technician for the REST API and the web handlers. */
 function rivetRmmPrincipal(int $userId, string $userName): RmmPrincipal
 {
     return new RmmPrincipal($userId, $userName);

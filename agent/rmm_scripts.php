@@ -1,6 +1,7 @@
 <?php
 require_once "includes/inc_all.php";
 enforceUserPermission('module_rmm');
+require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/rmm_scr_ui.php';   // the one Scripts area: tab strip, provider name, the import into the library
 
 $categories = ['Maintenance', 'Repair', 'Inventory', 'Security', 'Software Install'];
@@ -20,6 +21,13 @@ if ($scripts_library_on && $_SERVER['REQUEST_METHOD'] === 'GET' && !rivetRmmScrL
 // Handle add/edit/delete
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
     if (!validateCSRFToken($_POST['csrf_token'])) { flash_alert('Invalid CSRF token', 'danger'); redirect(); }
+
+    // IT-RT2 (IT-RMM-4): these scripts are shared and run as SYSTEM; a technician restricted to some clients may not create, overwrite, import or delete them.
+    if ((isset($_POST['save_script']) || isset($_POST['import_legacy']) || isset($_POST['delete_script'])) && rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id)) {
+        logAction('RMM', 'Script Write Denied', "$session_name (restricted to some clients) tried to change the shared scripts");
+        flash_alert('Scripts are shared by every technician, so a technician restricted to some clients cannot add, change, import or delete them. Ask an administrator.', 'danger');
+        redirect();
+    }
 
     if (isset($_POST['save_script'])) {
         // IT-10: a saved script runs as SYSTEM on endpoints, so writing a body needs the same level as running a free-form script.

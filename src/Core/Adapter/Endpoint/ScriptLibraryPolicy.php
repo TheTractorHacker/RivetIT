@@ -37,4 +37,15 @@ final class ScriptLibraryPolicy
     {
         return $visibleClientIds !== null && strtoupper($method) === 'POST' && count($segments) === 1 && (string) $segments[0] === 'scripts';
     }
+
+    /**
+     * IT-RT2 (IT-RMM-4, legacy scripts page): the hand-made scripts table is shared by every technician and its rows run as SYSTEM, so a
+     * technician restricted to some clients may not create, overwrite, delete, import or sync any of it either.
+     *
+     * @param list<int>|null $visibleClientIds null = unrestricted
+     */
+    public static function blocksRestrictedLegacyWrite(?array $visibleClientIds): bool
+    {
+        return $visibleClientIds !== null;
+    }
 }
