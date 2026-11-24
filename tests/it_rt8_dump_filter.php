@@ -115,5 +115,18 @@ if (preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm)) {
     if (array_search('a', $o) < array_search('z', $o) && array_search('q', $o) < array_search('z', $o)) { echo "ok    a comma FROM list too\n"; } else { echo 'FAIL  comma order: ' . implode(',', $o) . "\n"; $fail++; }
 } else { echo "FAIL  backup_order_views not found\n"; $fail++; }
 
+// --- IT-RT8-corpus-reason: the latin1 PoCs are refused for their PAYLOAD too (SET character_set_client = latin1 is an accepted header now) -----------------
+$lat = "/*!50003 SET character_set_client  = latin1 */ ;\n/*!50003 SET character_set_results = latin1 */ ;\n/*!50003 SET collation_connection  = latin1_swedish_ci */ ;\n";
+foreach (['p1_nbsp_comment', 'p1b_nbsp_trigger', 'temp_escape', 'temp_frm'] as $n) {
+    $body = (string) file_get_contents(__DIR__ . "/fixtures/dump_corpus/r3_r3-restore_payloads_{$n}.sql");
+    $plain = rt8_run($body);
+    if ($plain !== null && stripos($plain, 'latin1') !== false) { echo "ok    corpus $n: refused at the latin1 header ($plain)\n"; } else { echo "NOTE  corpus $n: refused for another reason ($plain)\n"; }
+    $r = rt8_run($lat . preg_replace('/^\s*\/\*!\d+ SET NAMES latin1 \*\/;?\n|^SET NAMES latin1;?\n/mi', '', $body));
+    if ($r === null) { echo "FAIL  corpus $n with the accepted latin1 header is NOT refused\n"; $fail++; }
+    elseif (stripos($r, 'latin1') !== false) { echo "FAIL  corpus $n with the latin1 header is refused only for the header: $r\n"; $fail++; }
+    else { echo "ok    corpus $n + latin1 header: refused for its payload ($r)\n"; }
+}
+rt8_refuse('a comment inside an executable comment says it is a mariadb-dump limitation', "/*!50003 CREATE*/ /*!50003 trigger tr before insert on t for each row begin /* hello */ set new.a=1; end */;;\n", 'cannot load that file either');
+
 echo $fail === 0 ? "\nALL OK\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

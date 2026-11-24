@@ -378,7 +378,7 @@ final class RivetSqlDumpFilter
             }
             if ($c === '/' && ($b[$p + 1] ?? '') === '*') {
                 if ($this->exec) {
-                    $this->fail('a comment inside an executable comment');
+                    $this->fail('a comment inside an executable comment (mariadb-dump writes a trigger / routine whose body holds a /* comment */ this way, and a SERVER cannot load that file either: it ends the executable comment at the first star-slash; remove the comment from the routine body and dump again)');
                 }
                 if (substr($b, $p, strlen(self::SANDBOX_COMMENT)) === self::SANDBOX_COMMENT) {
                     $p += strlen(self::SANDBOX_COMMENT);   // mariadb-dump's first line, a comment on every server
