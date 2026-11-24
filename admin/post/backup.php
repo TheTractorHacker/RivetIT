@@ -61,6 +61,31 @@ function backup_bit_literal(string $dec): string {
 }
 
 /**
+ * IT-RT7: view names in the order they can be created: a view comes after every other view whose backtick-quoted name appears in its definition.
+ * Depth-first; a cycle (only possible through a false text match) is cut at the point it closes. Stable for views that do not depend on each other.
+ *
+ * @param array<string,string> $viewSql view name => its SHOW CREATE VIEW text
+ * @return list<string>
+ */
+function backup_order_views(array $viewSql): array {
+    $out = [];
+    $state = [];   // 1 visiting, 2 done
+    $visit = function (string $v) use (&$visit, &$out, &$state, $viewSql): void {
+        if (isset($state[$v])) { return; }
+        $state[$v] = 1;
+        foreach ($viewSql as $other => $_) {
+            if ((string) $other !== $v && !isset($state[$other]) && str_contains($viewSql[$v], '`' . str_replace('`', '``', (string) $other) . '`')) {
+                $visit((string) $other);
+            }
+        }
+        $state[$v] = 2;
+        $out[] = $v;
+    };
+    foreach (array_keys($viewSql) as $v) { $visit((string) $v); }
+    return $out;
+}
+
+/**
  * $ledgerHead (by reference) receives the Training ledger head read INSIDE the dump's
  * consistent snapshot - ['seq' => int, 'hash' => string] - or stays null when the install has
  * no training_ledger_head table (pre-2.6.91) or the read fails. Callers write it into
@@ -183,16 +208,21 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     }
 
     // IT-RT5: views come AFTER the triggers and routines: a view may call a stored function, which must exist when the view is created.
+    // IT-RT7: and after the views they select from (a view over another view failed to restore when its name sorted first): read every definition,
+    // then write each view after the views its text names (a name inside backticks; a false match only adds an ordering, a cycle is cut where it closes).
+    $viewSql = [];
     foreach ($views as $view) {
         $vr = $mysqli->query("SHOW CREATE VIEW `{$mysqli->real_escape_string($view)}`");
         if ($vr) {
             $row = $vr->fetch_assoc();
-            $sql = $row['Create View'] ?? '';
+            $viewSql[$view] = (string) ($row['Create View'] ?? '');
             $vr->close();
-            fwrite_ln($fh, "DROP VIEW IF EXISTS `{$view}`;");
-            fwrite_ln($fh, $sql . ";");
-            fwrite_ln($fh, "");
         }
+    }
+    foreach (backup_order_views($viewSql) as $view) {
+        fwrite_ln($fh, "DROP VIEW IF EXISTS `{$view}`;");
+        fwrite_ln($fh, $viewSql[$view] . ";");
+        fwrite_ln($fh, "");
     }
 
     // Training ledger head, from the same snapshot as the rows dumped above.

@@ -21,8 +21,8 @@ cleanup(){ [[ -n "${KEEP:-}" ]] && { echo "kept $W"; return; }
   local pp; for pp in /proc/[0-9]*; do [[ -r "$pp/cmdline" ]] || continue; if tr '\0' ' ' < "$pp/cmdline" 2>/dev/null | grep -q -- "^mariadbd .*--datadir=$W/data"; then kill "${pp#/proc/}" 2>/dev/null; sleep 1; kill -9 "${pp#/proc/}" 2>/dev/null; fi; done
   rm -rf "$W"
 }
-mkdir -p "$W/data" "$W/run" "$W/tmp"; chmod 700 "$W"
 trap 'cleanup; exit 143' INT TERM HUP
+mkdir -p "$W/data" "$W/run" "$W/tmp"; chmod 700 "$W"
 mariadb-install-db --no-defaults --datadir="$W/data" --auth-root-authentication-method=normal --skip-test-db >"$W/install.log" 2>&1 || { echo "install-db failed"; tail -3 "$W/install.log"; rm -rf "$W"; exit 2; }
 mariadbd --no-defaults --datadir="$W/data" --tmpdir="$W/tmp" --socket="$W/run/s.sock" --pid-file="$W/run/s.pid" --skip-networking --log-error="$W/run/err.log" --innodb-buffer-pool-size=64M --innodb-log-file-size=32M >/dev/null 2>&1 &
 SPID=$!
