@@ -5267,9 +5267,15 @@ function clientAccessScopeSql(string $column): string {
     if (!empty($session_is_admin) || !preg_match('/^[a-z_.]+$/i', $column)) {
         return preg_match('/^[a-z_.]+$/i', $column) ? '' : ' AND 1 = 0';
     }
-    $ids = array_filter(array_map('intval', explode(',', (string) ($client_access_string ?? ''))));
-    if (!$ids) {
+    $raw = trim((string) ($client_access_string ?? ''));
+    if ($raw === '') {
         return '';   // no per-department restriction rows = access to everything (enforceClientAccess() does the same)
+    }
+    $ids = array_filter(array_map('intval', explode(',', $raw)), fn($id) => $id > 0);
+    if (!$ids) {
+        // IT-RT3-ZERO-ROW: rows exist but none names a real department (only a client-0 row): restricted to the department-less records, as
+        // enforceClientAccess() treats that user - not unrestricted.
+        return " AND $column = 0";
     }
     return " AND ($column = 0 OR $column IN (" . implode(',', $ids) . "))";
 }
