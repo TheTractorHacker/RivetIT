@@ -52,8 +52,8 @@ if ($method === 'POST') {
     if ($sub === 'read-all' || (isset($segments[1]) && $segments[1] === 'read-all')) {
         mysqli_query($mysqli,
             "UPDATE notifications SET notification_dismissed_at = NOW(), notification_dismissed_by = $uid
-             WHERE " . api_notification_scope_sql($uid) . "
-             AND notification_dismissed_at IS NULL"
+             WHERE " . api_notification_dismiss_scope_sql($uid) . "
+             AND notification_dismissed_at IS NULL $notif_types_sql"
         );
         api_response(200, ['ok' => true]);
     }
@@ -61,7 +61,7 @@ if ($method === 'POST') {
     if ($id !== null && $sub === 'read') {
         mysqli_query($mysqli,
             "UPDATE notifications SET notification_dismissed_at = NOW(), notification_dismissed_by = $uid
-             WHERE notification_id = $id AND " . api_notification_scope_sql($uid)
+             WHERE notification_id = $id AND " . api_notification_dismiss_scope_sql($uid) . " $notif_types_sql"
         );
         api_response(200, ['ok' => true]);
     }

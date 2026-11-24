@@ -306,7 +306,7 @@ if ($legacy_can_import): ?>
                         <i class="fas fa-eye"></i>
                     </button>
                     <?php endif; ?>
-                    <?php if (!$legacy_write_blocked): ?>
+                    <?php if ($legacy_can_write): ?>
                     <button class="btn btn-xs btn-outline-secondary me-1 js-edit-script" data-script='<?= json_encode($scr, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>' title="Edit" aria-label="Edit script">
                         <i class="fas fa-edit"></i>
                     </button>
@@ -385,7 +385,7 @@ if ($legacy_can_import): ?>
     </div>
 </div>
 
-<?php if (!$legacy_write_blocked): ?>
+<?php if ($legacy_can_write): ?>
 <!-- Script Add/Edit Modal -->
 <div class="modal fade" id="scriptModal" tabindex="-1">
     <div class="modal-dialog modal-lg">

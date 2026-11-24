@@ -129,7 +129,7 @@ ob_start();
         $('#specific_user_wrapper').removeClass('d-none');
         userSelect.empty().append('<option value="">Loading...</option>');
 
-        $.getJSON('ajax.php?get_internal_users=true', function(data) {
+        $.getJSON('ajax.php?get_internal_users=true&task_id=<?= intval($task_id) ?>', function(data) {
             userSelect.empty().append('<option value="">Select user...</option>');
             data.users.forEach(function(u) {
                 userSelect.append(`<option value="${u.user_id}">${u.user_name}</option>`);

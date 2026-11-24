@@ -93,22 +93,27 @@ if (isset($_GET['project_id'])) {
     $tab_title = "{$row['project_prefix']}{$row['project_number']}";
     $page_title = $row['project_name'];
 
+    // IT-RT4: another department's ticket (and its tasks) linked into this project is not listed to an agent who cannot open that department
+    $ticket_scope_snippet = !empty($client_access_string) ? "AND (ticket_client_id IN ($client_access_string) OR ticket_client_id = 0)" : '';
+    $task_scope_snippet = !empty($client_access_string) ? "AND (tickets.ticket_client_id IS NULL OR tickets.ticket_client_id IN ($client_access_string) OR tickets.ticket_client_id = 0)" : '';
+
     // Get Tickets
     $sql_tickets = mysqli_query($mysqli, "SELECT * FROM tickets
         LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
         LEFT JOIN clients ON ticket_client_id = client_id
         LEFT JOIN users ON ticket_assigned_to = user_id
         WHERE ticket_project_id = $project_id
+        $ticket_scope_snippet
         ORDER BY $sort $order"
     );
     $ticket_count = mysqli_num_rows($sql_tickets);
 
     // Get Closed Ticket Count
-    $sql_closed_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id AND ticket_closed_at IS NOT NULL");
+    $sql_closed_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id $ticket_scope_snippet AND ticket_closed_at IS NOT NULL");
     $closed_ticket_count = mysqli_num_rows($sql_closed_tickets);
 
     // Get Resolved Ticket Count
-    $sql_resolved_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id AND ticket_resolved_at IS NOT NULL");
+    $sql_resolved_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id $ticket_scope_snippet AND ticket_resolved_at IS NOT NULL");
 
     $resolved_ticket_count = mysqli_num_rows($sql_resolved_tickets);
 
@@ -133,8 +138,9 @@ if (isset($_GET['project_id'])) {
         FROM tasks
         LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
         LEFT JOIN tickets AS created_ticket ON created_ticket.ticket_id = tasks.task_created_ticket_id
-        WHERE tickets.ticket_project_id = $project_id
-        OR tasks.task_project_id = $project_id
+        WHERE (tickets.ticket_project_id = $project_id
+        OR tasks.task_project_id = $project_id)
+        $task_scope_snippet
         ORDER BY task_order ASC, task_created_at ASC"
     );
     $project_tasks = [];

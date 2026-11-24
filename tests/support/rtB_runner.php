@@ -9,10 +9,8 @@ require_once __DIR__ . '/test_bootstrap.php';
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 $req = json_decode((string) stream_get_contents(STDIN), true);
 $root = dirname(__DIR__, 2);
-$n = (string) getenv('RIVETIT_TEST_DB_NAME');
-if (!preg_match('/scratch/i', $n)) { fwrite(STDERR, "Refusing: not a scratch DB\n"); exit(2); }
-mysqli_report(MYSQLI_REPORT_OFF);
-$mysqli = new mysqli('localhost', (string) getenv('RIVETIT_TEST_DB_USER'), (string) getenv('RIVETIT_TEST_DB_PASS'), $n);
+require_once __DIR__ . '/rtB_db.php';
+$mysqli = rtB_open_db();   // IT-RT4: scratch name + private-server guard, never the host socket
 $mysqli->set_charset('utf8mb4');
 $mysqli->query("SET SESSION sql_mode = ''");
 define('FROM_POST_HANDLER', true);

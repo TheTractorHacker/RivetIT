@@ -5,6 +5,7 @@
  */
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
+require_once __DIR__ . '/../../includes/project_tasks.php';   // IT-RT4: delete_project removes tasks through projectTaskDelete()
 
 if (isset($_POST['add_project'])) {
 
@@ -398,6 +399,11 @@ if (isset($_GET['delete_project'])) {
 
     // Release linked tickets and remove the project's own tasks and milestones
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = 0, ticket_updated_at = ticket_updated_at WHERE ticket_project_id = $project_id");
+    // IT-RT4: through projectTaskDelete() so approvals, attachments, labels and comments go with each task
+    $project_tasks = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_project_id = $project_id ORDER BY task_id");
+    while ($project_tasks && ($pt = mysqli_fetch_assoc($project_tasks))) {
+        projectTaskDelete($mysqli, intval($pt['task_id']));
+    }
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_project_id = $project_id");
     mysqli_query($mysqli, "DELETE FROM project_milestones WHERE milestone_project_id = $project_id");
 

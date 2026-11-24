@@ -2092,7 +2092,31 @@ if (isset($_GET['get_internal_users'])) {
          ORDER BY u.user_name"
     );
 
+    // IT-RT4: with a task id, offer only agents the submit would accept: the ones who can open every department that governs the task
+    // (taskApproverEligible), and never the requester. Without one the list is as before (older callers).
+    $picker_task = null;
+    if (!empty($_GET['task_id'])) {
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        $picker_task = projectTaskContext($mysqli, intval($_GET['task_id']));
+        if (!$picker_task || !projectTaskAccessOk($mysqli, intval($session_user_id), !empty($session_is_admin), $picker_task)) {
+            echo json_encode(['users' => []]);
+            exit;
+        }
+    }
+    $response['users'] = [];
     while ($row = mysqli_fetch_assoc($sql)) {
+        if ($picker_task) {
+            if (intval($row['user_id']) === intval($session_user_id)) {
+                continue;
+            }
+            $ok = true;
+            foreach ($picker_task['access_client_ids'] as $cid) {
+                $ok = $ok && taskApproverEligible($mysqli, intval($row['user_id']), intval($cid));
+            }
+            if (!$ok) {
+                continue;
+            }
+        }
         $response['users'][] = $row;
     }
 
@@ -2133,6 +2157,7 @@ if (isset($_GET['project_gantt'])) {
          FROM tasks
          LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
          WHERE (tasks.task_project_id = $project_id OR tickets.ticket_project_id = $project_id)
+         " . (!empty($client_access_string) ? "AND (tickets.ticket_client_id IS NULL OR tickets.ticket_client_id IN ($client_access_string) OR tickets.ticket_client_id = 0)" : '') . "
          AND tasks.task_start IS NOT NULL AND tasks.task_due IS NOT NULL
          ORDER BY tasks.task_start ASC, tasks.task_order ASC, tasks.task_id ASC");
 

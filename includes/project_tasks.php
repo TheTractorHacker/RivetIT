@@ -290,6 +290,24 @@ function projectTaskVisibleProjectId($mysqli, int $user_id, bool $is_admin, int 
 }
 
 /**
+ * IT-RT4-TASK-PROJECT-WRITE: true when the task sits in a project whose department the caller cannot open. That happens for a global
+ * ticket (client 0) linked into a department project: the checklist stays usable (access_client_ids is empty) but the project's
+ * milestones, labels and task list are that department's, so no project-scoped write (milestone, labels, copy, move) may go there.
+ */
+function projectTaskProjectHidden($mysqli, int $user_id, bool $is_admin, array $ctx): bool
+{
+    $pid = intval($ctx['project_id'] ?? 0);
+
+    return $pid > 0 && projectTaskVisibleProjectId($mysqli, $user_id, $is_admin, $pid) === 0;
+}
+
+/** True when $milestone_id is a milestone of $project_id. */
+function projectTaskMilestoneInProject($mysqli, int $milestone_id, int $project_id): bool
+{
+    return $milestone_id > 0 && $project_id > 0 && (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM project_milestones WHERE milestone_id = $milestone_id AND milestone_project_id = $project_id LIMIT 1"));
+}
+
+/**
  * IT-RT2: department gate for ANY task handler. A task belongs to a department through its ticket, its project, or both;
  * check every one that resolves (a project-only task has no ticket, so reading only the ticket treats it as global).
  * Returns projectTaskContext() or null when the task does not exist (or is an orphan and the caller is not an administrator).
@@ -357,6 +375,7 @@ function projectTaskDelete($mysqli, int $task_id): bool
     if ($dep && mysqli_num_rows($dep) > 0) {
         mysqli_query($mysqli, "DELETE FROM project_task_dependencies WHERE task_id = $task_id OR predecessor_id = $task_id");
     }
+    mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $task_id");   // IT-RT4: no approval outlives its task
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_id = $task_id");
 
     return mysqli_affected_rows($mysqli) > 0;
@@ -375,7 +394,6 @@ function ticketTasksPurge($mysqli, int $ticket_id): int
     $res = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_ticket_id = $ticket_id");
     while ($res && ($r = mysqli_fetch_assoc($res))) {
         $tid = intval($r['task_id']);
-        mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $tid");
         if (projectTaskDelete($mysqli, $tid)) {
             $n++;
         }
