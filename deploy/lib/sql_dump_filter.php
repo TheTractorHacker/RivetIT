@@ -55,6 +55,11 @@ final class RivetSqlDumpFilter
         'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY', 'SLEEP', 'BENCHMARK', 'GET_LOCK',
         // IT-RT7: functions that block for as long as they are told to (a trigger body calling one holds the import; the server thread outlives a killed client)
         'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS'];
+    /** IT-RT8: functions that block, read a file or look at the environment; refused when written as a backtick-quoted call (`SLEEP`(5)): the server runs the native function. */
+    private const QUOTED_FUNC_DENY = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
+        'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION'];
+    /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
+    private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'];
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -547,6 +552,14 @@ final class RivetSqlDumpFilter
         }
         if ($type === 'P' && $text === ';') {
             $this->sawSemi = true;
+        }
+        if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'Q'
+            && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
+            // a NAME that is followed by "(" after TABLE / INTO / KEY ... is a table, key or stored-routine name, not a call
+            && !($this->l2 !== null && $this->l2[0] === 'W' && in_array($this->l2[1], ['TABLE', 'EXISTS', 'INTO', 'KEY', 'INDEX', 'FUNCTION', 'PROCEDURE', 'TRIGGER', 'VIEW'], true))
+            && in_array(strtoupper(trim($this->l1[1], '`')), self::QUOTED_FUNC_DENY, true)) {
+            // IT-RT8: "`SLEEP`(5)" is the native function to the server, but the tokenizer calls it a quoted name, so DENY_WORDS never saw it
+            $this->fail(trim($this->l1[1], '`') . '() is not accepted in a backup dump (a quoted function name is still the function)');
         }
         $l1 = $this->l1;
         $l2 = $this->l2;
@@ -1131,6 +1144,10 @@ final class RivetSqlDumpFilter
             $bs = $k + 1;
         }
         for ($k = $bs; $k < $n; $k++) {
+            if ($t[$k][0] === 'Q' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !(($t[$k - 1][0] ?? '') === 'P' && ($t[$k - 1][1] ?? '') === '.')
+                && in_array(strtoupper(trim($t[$k][1], '`')), self::BODY_ENV_FUNCS, true)) {
+                $this->fail('a quoted environment function (' . trim($t[$k][1], '`') . '()) in a trigger/routine body is not accepted (the test import runs in a differently named schema and as another account)');
+            }
             if ($t[$k][0] !== 'W') {
                 continue;
             }
@@ -1351,6 +1368,9 @@ final class RivetSqlDumpFilter
                         break;
                     }
                 }
+            } elseif ($ty === 'Q' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !($prevT[0] === 'P' && $prevT[1] === '.')
+                && in_array(strtoupper(trim($tx, '`')), self::BODY_ENV_FUNCS, true)) {
+                $this->fail($why . ' (a quoted environment function ' . trim($tx, '`') . '() in a body: the test import runs in another schema and as another account)');
             } elseif ($ty === 'W' && $tx === 'SET') {
                 $this->checkBodySet($t, $k, $bs, $locals);
             } elseif ($ty === 'W' && in_array($tx, ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(') {
