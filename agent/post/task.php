@@ -475,7 +475,10 @@ if (isset($_POST['add_ticket_task_approver'])) {
         flash_alert("Cannot find that task", 'error');
         redirect();
     }
-    $client_id = $ctx['client_id'];
+    $client_id = $ctx['client_id'];   // logging only
+    // IT-RT4: the contacts to mail belong to the ticket's own department (0 for a global ticket: nobody), never to the department of a
+    // project the ticket merely sits in. A project-only task has no ticket and keeps its project's department.
+    $contacts_client_id = $ticket_id > 0 ? intval($tt_row['ticket_client_id'] ?? 0) : intval($ctx['client_id']);
 
     $required_user_id = "NULL";
     if ($type == 'specific') {
@@ -577,7 +580,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
             "SELECT contact_name, contact_email FROM contacts
             WHERE contact_technical = 1
             AND contact_email != ''
-            AND contact_client_id = $client_id"
+            AND contact_client_id = $contacts_client_id"
         );
 
         $data = [];
@@ -610,7 +613,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
             "SELECT contact_name, contact_email FROM contacts
             WHERE contact_billing = 1
             AND contact_email != ''
-            AND contact_client_id = $client_id"
+            AND contact_client_id = $contacts_client_id"
         );
 
         $data = [];
