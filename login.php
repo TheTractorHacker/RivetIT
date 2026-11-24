@@ -628,7 +628,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                     $mfa_throttled = false;
                     if ($is_mfa_step && (!empty($current_code) || trim((string) ($_POST['recovery_code'] ?? '')) !== '')) {
                         require_once __DIR__ . '/includes/redis_guards.php';
-                        $mfa_wait = rivetLoginThrottle('mfa:' . $user_email, (string) getIP());
+                        // IT-RT3: count, verify and record one request at a time per account. With Redis down the only account budget is the count
+                        // of failure rows, and 30 parallel guesses all read the same count before any of them wrote a row (14 codes checked
+                        // against a budget of 10). A TOTP check is cheap, so the lock is held to the end of the request.
+                        $mfa_lock_ok = rivetSigninLock($mysqli, 'webmfa:' . strtolower($user_email), 3);
+                        $mfa_wait = $mfa_lock_ok ? rivetLoginThrottle('mfa:' . $user_email, (string) getIP()) : 30;
                         if ($mfa_wait > 0) {
                             $mfa_throttled = true;
                             header("HTTP/1.1 429 Too Many Requests");
@@ -903,7 +907,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                                        autocomplete='off' autocapitalize='none' spellcheck='false' placeholder='xxxxx-xxxxx'>
                             </details>";
 
-                        if ($current_code !== 0 || trim((string) ($_POST['recovery_code'] ?? '')) !== '') {
+                        // IT-RT3: a throttled attempt checked no code, so it is not a failed code: no 'MFA Failed' row (those rows are what the
+                        // account budget counts, so every retry during a lock used to extend it), no e-mail to the user, and the 429 message stays.
+                        if (!$mfa_throttled && ($current_code !== 0 || trim((string) ($_POST['recovery_code'] ?? '')) !== '')) {
 
                             // Option B: set session_user_id BEFORE logAction()
                             $session_user_id = $user_id;

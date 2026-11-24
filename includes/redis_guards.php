@@ -198,6 +198,54 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
     }
 }
 
+/**
+ * IT-RT3: a named lock for a sign-in guard sequence ("count the failures, reserve or verify, record"), scoped to this database (GET_LOCK names are
+ * server-wide, and beta, prod and the demos share one MariaDB). $key is anything that names the account or identifier. Returns false when the lock was
+ * not got within $waitSeconds. Release it with rivetSigninLockRelease() as soon as the cheap part is done; a lock still held at the end of the request
+ * is dropped by the shutdown hook (and by the connection closing).
+ */
+function rivetSigninLock(\mysqli $db, string $key, int $waitSeconds = 1): bool
+{
+    static $held = [];
+    try {
+        $dbr = @$db->query('SELECT DATABASE()');
+        $dbrow = $dbr instanceof \mysqli_result ? $dbr->fetch_row() : null;
+        $name = 'sg:' . substr(sha1((string) ($dbrow[0] ?? '')), 0, 12) . ':' . substr(sha1($key), 0, 32);   // 48 characters; the limit is 64
+        $r = $db->query("SELECT GET_LOCK('" . $db->real_escape_string($name) . "', " . max(0, $waitSeconds) . ')');
+        $row = $r instanceof \mysqli_result ? $r->fetch_row() : null;
+        if ((int) ($row[0] ?? 0) !== 1) {
+            return false;
+        }
+    } catch (\Throwable $e) {
+        return false;
+    }
+    $GLOBALS['rivet_signin_locks'][$key] = $name;
+    if ($held === []) {
+        register_shutdown_function(static function () use ($db): void {
+            foreach (($GLOBALS['rivet_signin_locks'] ?? []) as $n) {
+                try {
+                    @$db->query("SELECT RELEASE_LOCK('" . $db->real_escape_string($n) . "')");
+                } catch (\Throwable $e) { /* the connection closing releases it */ }
+            }
+        });
+        $held[] = 1;
+    }
+
+    return true;
+}
+
+function rivetSigninLockRelease(\mysqli $db, string $key): void
+{
+    $n = $GLOBALS['rivet_signin_locks'][$key] ?? null;
+    if ($n === null) {
+        return;
+    }
+    unset($GLOBALS['rivet_signin_locks'][$key]);
+    try {
+        @$db->query("SELECT RELEASE_LOCK('" . $db->real_escape_string($n) . "')");
+    } catch (\Throwable $e) { /* released with the connection */ }
+}
+
 /** The bucket key of a client address: IPv4 as it is, IPv6 reduced to its /64 prefix. */
 function rivetAddressBucket(string $ip): string
 {
