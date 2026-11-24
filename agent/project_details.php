@@ -156,6 +156,21 @@ if (isset($_GET['project_id'])) {
     $completed_task_count = intval($tk['done']);
     $tasks_hidden_count = $task_count - $task_count_visible;
 
+    // IT-RT6: per-milestone totals and the estimated-minutes fallback over EVERY task of the project too (counts and a sum only), like $tk above: a milestone showed
+    // 100% (green, with a Mark Complete action) to a restricted agent while another department's task in it was still open.
+    $ms_totals = [];
+    $ms_q = mysqli_query($mysqli, "SELECT tasks.task_milestone_id AS m, COUNT(*) AS n, SUM(tasks.task_completed_at IS NOT NULL) AS done FROM tasks
+        LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+        WHERE (tickets.ticket_project_id = $project_id OR tasks.task_project_id = $project_id) AND tasks.task_milestone_id IS NOT NULL
+        GROUP BY tasks.task_milestone_id");
+    while ($ms_q && ($ms_r = mysqli_fetch_assoc($ms_q))) {
+        $ms_totals[intval($ms_r['m'])] = ['n' => intval($ms_r['n']), 'done' => intval($ms_r['done'])];
+    }
+    $est_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COALESCE(SUM(tasks.task_completion_estimate), 0) AS s FROM tasks
+        LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+        WHERE (tickets.ticket_project_id = $project_id OR tasks.task_project_id = $project_id)"));
+    $all_tasks_estimate_minutes = intval($est_row['s'] ?? 0);
+
     // Tasks Completed Percent
     $tasks_completed_percent = 0;
     if ($task_count) {
@@ -214,11 +229,7 @@ if (isset($_GET['project_id'])) {
     // Estimated hours: use the project field, else fall back to the sum of task estimates
     $estimated_hours = $project_estimated_hours;
     if ($estimated_hours <= 0) {
-        $est_minutes = 0;
-        foreach ($project_tasks as $task_row) {
-            $est_minutes += intval($task_row['task_completion_estimate']);
-        }
-        $estimated_hours = $est_minutes / 60;
+        $estimated_hours = $all_tasks_estimate_minutes / 60;   // IT-RT6: every task of the project, not only the visible ones
     }
     $hours_percent = $estimated_hours > 0 ? round(($actual_hours / $estimated_hours) * 100) : 0;
 
@@ -608,11 +619,9 @@ if (isset($_GET['project_id'])) {
                         $ms_tasks = array_filter($project_tasks, function ($t) use ($ms_id) {
                             return intval($t['task_milestone_id']) === $ms_id;
                         });
-                        $ms_total = count($ms_tasks);
-                        $ms_done = 0;
-                        foreach ($ms_tasks as $t) {
-                            if (!empty($t['task_completed_at'])) { $ms_done++; }
-                        }
+                        // IT-RT6: totals over every task in the milestone (the rows listed below stay department-scoped)
+                        $ms_total = $ms_totals[$ms_id]['n'] ?? count($ms_tasks);
+                        $ms_done = $ms_totals[$ms_id]['done'] ?? 0;
                         if ($ms_total) {
                             $ms_percent = round(($ms_done / $ms_total) * 100);
                         } else {
