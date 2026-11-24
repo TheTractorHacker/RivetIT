@@ -53,6 +53,13 @@ $pa_floor = rivetLogsFloorId($mysqli);
 $pa_uid = $user ? intval($user['user_id']) : 0;
 // IT-RT2: 5 failures from the same address for this account lock that address (an unknown name is counted on user id 0, so the 429 does not reveal
 // which names exist); the failure rows are 'API Login', not 'Login', so the web sign-in page's address lockout never sees them.
+if ($pa_uid > 0) {
+    // IT-RT2: count, verify and record happen one request at a time per account (parallel guesses all read the same count).
+    require_once __DIR__ . '/../../includes/api_account_proof.php';
+    if (!apiAccountProofLockAcquire($mysqli, $pa_uid, 'apisignin', 5)) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    }
+}
 $pa_fails = 0;
 $pa_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
 if ($pa_stmt) {
@@ -122,7 +129,7 @@ mysqli_query($mysqli, "INSERT INTO portal_api_tokens (token_hash, token_user_id,
 $session_ip = getIP();
 $session_user_agent = substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250);
 $session_user_id = $uid;
-logAction('Login', 'Success', "{$user['contact_name']} signed in to the employee API", intval($user['contact_client_id']), $uid);
+logAction('Login', 'Success (API)', "{$user['contact_name']} signed in to the employee API", intval($user['contact_client_id']), $uid);
 
 api_response(200, [
     'token' => $raw_token,

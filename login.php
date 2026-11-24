@@ -277,6 +277,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
                 Too many attempts. Please wait a few minutes and try again.
               </div>";
             $show_portal_mfa_form = true;
+            // IT-RT2: the pending state must outlive the wait, or the form shown here is dead when the person comes back. Anchored to the end of the wait
+            // (it can only move with the throttle's own clock, so repeated hits do not extend it).
+            $_SESSION['pending_portal_mfa']['created'] = time() + $pm_wait;
         } elseif (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
             unset($_SESSION['pending_portal_mfa']);
             header("HTTP/1.1 401 Unauthorized");

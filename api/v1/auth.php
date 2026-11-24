@@ -179,7 +179,7 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
     
         // IT-RT2: the row carries the user and the address (it used to carry neither), so this sign-in shows in the user's activity and makes the address recognised.
         $session_user_id = $uid; $session_ip = (string) getIP();
-        logAction('Login', 'Success', "{$userRow['user_name']} logged in via passkey (mobile API)", 0, $uid);
+        logAction('Login', 'Success (API)', "{$userRow['user_name']} logged in via passkey (mobile API)", 0, $uid);
 
         api_response(200, [
             'token' => $raw_token,
@@ -258,6 +258,11 @@ if (!$user) {
 }
 if ($user) {
     $uid_pair = intval($user['user_id']);
+    // IT-RT2: count, verify and record happen one request at a time per account; parallel guesses all read the same count and were all verified.
+    require_once __DIR__ . '/../../includes/api_account_proof.php';
+    if (!apiAccountProofLockAcquire($mysqli, $uid_pair, 'apisignin', 5)) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    }
     $pair_fails = 0;
     $pair_floor = rivetLogsFloorId($mysqli);   // IT-RT2: a bounded primary-key range, not a scan of every log row
     $pair_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
@@ -373,7 +378,7 @@ mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_i
 
 // A successful sign-in marks this address as one the account has used (exempt from the account-wide ceiling above).
 $session_user_id = $uid; $session_ip = $auth_ip;
-logAction('Login', 'Success', "{$user['user_name']} logged in via password (mobile API)");
+logAction('Login', 'Success (API)', "{$user['user_name']} logged in via password (mobile API)");
 
 // ── Issue token ───────────────────────────────────────────────────────────────
 $raw_token  = bin2hex(random_bytes(32));

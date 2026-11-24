@@ -109,7 +109,8 @@ if ($resource === 'auth') {
     // Tight per-IP limit on the unauthenticated login path. FAILS CLOSED if Redis is down (logout stays available)
     // so the throttle cannot be lifted by taking Redis away. auth.php also enforces a per-user failed-login lockout.
     $auth_ip = getIP();
-    if (!api_rate_limit('auth_ip:' . $auth_ip, 30, 60, ($_SERVER['REQUEST_METHOD'] ?? '') !== 'DELETE')) {
+    // IT-RT2: sign-out (DELETE) is not counted at all: with Redis up it used to be refused once the sign-in bucket of a shared address was full.
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'DELETE' && !api_rate_limit('auth_ip:' . $auth_ip, 30, 60, true)) {
         header('Retry-After: ' . api_rate_limit_retry_after());
         api_error(429, 'Rate limit exceeded');
     }
@@ -280,6 +281,13 @@ if ($integration_client === null && preg_match('/^Bearer\s+(\S+)$/i', $authHeade
         $session_user_id    = $api_user_id;
         $session_name       = $api_token_row['user_name'];
         $session_company_id = 1;
+        // IT-RT2: a token issued in the MFA grace period (or before 'require MFA' was switched on) stops working once the account is blocked from the
+        // web for the same reason: otherwise it is a way around the confinement to the enrolment page. Sign-out stays possible; the app can show the code.
+        require_once __DIR__ . '/../../includes/security_policy.php';
+        $api_mfa_state = secMfaEnforcementState($mysqli, $api_user_id);
+        if ($api_mfa_state['blocked'] && !($resource === 'auth' && $method === 'DELETE')) {
+            api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can use this app.', 'code' => 'mfa_required']);
+        }
         mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");
     }
 }

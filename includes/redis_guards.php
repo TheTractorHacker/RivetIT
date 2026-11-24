@@ -133,6 +133,7 @@ function rivetDbUseCompanyTimezone(\mysqli $db): void
         $tz = (string) ($row['config_timezone'] ?? '');
         $offset = (new \DateTime('now', new \DateTimeZone($tz !== '' ? $tz : 'UTC')))->format('P');
         $db->query("SET time_zone = '" . $offset . "'");
+        date_default_timezone_set($tz !== '' ? $tz : 'UTC');   // PHP side too: the MFA grace end compares strtotime() of company-zone values
     } catch (\Throwable $e) {
         // an unknown zone name: leave the connection as it is (the web falls back to UTC; the window checks still work on one clock)
     }
@@ -172,6 +173,20 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
     }
 }
 
+/** The bucket key of a client address: IPv4 as it is, IPv6 reduced to its /64 prefix. */
+function rivetAddressBucket(string $ip): string
+{
+    $bin = @inet_pton($ip);
+    if ($bin === false || strlen($bin) !== 16) {
+        return $ip;
+    }
+    if (str_starts_with($bin, "\0\0\0\0\0\0\0\0\0\0\xff\xff")) {
+        return (string) inet_ntop(substr($bin, 12));   // an IPv4-mapped address is that IPv4 address
+    }
+
+    return bin2hex(substr($bin, 0, 8)) . '/64';
+}
+
 /** Per-account failure budget inside one 5-minute window. The password ceiling stays high (it guards against spread-out password guessing); the second factor gets a tight one, a 6-digit code must not be guessable at that rate. */
 const RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD = 60;
 const RIVET_LOGIN_ACCOUNT_BUDGET_MFA = 10;
@@ -192,7 +207,7 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     $email = (string) preg_replace('/^p?mfa:/', '', $email);
     try {
         $floor = rivetLogsFloorId($db, 400000);
-        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action = 'Success' AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 30 DAY)
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 30 DAY)
             AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
         if (!$stmt) {
             return false;
@@ -222,9 +237,15 @@ function rivetLoginThrottle(string $email, string $ip): int
 {
     $isMfa = (bool) preg_match('/^p?mfa:/', $email);
     $budget = $isMfa ? RIVET_LOGIN_ACCOUNT_BUDGET_MFA : RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD;
-    $byIp = rivetRateLimit('login:ip:' . $ip, 30, 300);
-    if (!$byIp['allowed']) {
-        return max(1, (int) $byIp['retry_after']);
+    // IT-RT2: an IPv6 client owns a whole /64, so the address buckets are keyed on the /64 (one address per guess would otherwise dodge them).
+    $ip = rivetAddressBucket($ip);
+    // The shared per-address bucket is spent by the password step only: a second-factor step of the same sign-in no longer counts twice against it
+    // (it halved how many people behind one office address could sign in); the pair and account buckets below still cap code guessing.
+    if (!$isMfa) {
+        $byIp = rivetRateLimit('login:ip:' . $ip, 30, 300);
+        if (!$byIp['allowed']) {
+            return max(1, (int) $byIp['retry_after']);
+        }
     }
     $acct = hash('sha256', strtolower($email));
     $byPair = rivetRateLimit('login:pair:' . $acct . ':' . $ip, 10, 300);
