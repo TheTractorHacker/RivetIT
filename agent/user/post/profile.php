@@ -155,8 +155,8 @@ if (isset($_POST['edit_your_user_password'])) {
 
     validateCSRFToken($_POST['csrf_token']);
 
-    $new_password = trim($_POST['new_password']);
-    $current_password = $_POST['current_password'] ?? '';
+    $new_password = is_string($_POST['new_password'] ?? null) ? trim($_POST['new_password']) : '';   // IT-RT3: new_password[] (an array) was a TypeError / HTTP 500
+    $current_password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
 
     if (empty($new_password) || empty($current_password)) {
         redirect('user_security.php');
@@ -346,16 +346,21 @@ if (isset($_POST['enable_mfa'])) {
     require_once "../../includes/mfa_enrol_guard.php";
     $enrol_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_token, user_password, user_auth_method FROM users WHERE user_id = $session_user_id"));
     $enrol_enrolled = (string) ($enrol_row['user_token'] ?? '') !== '';
-    $enrol_current_code = trim((string) ($_POST['current_code'] ?? ''));
+    $enrol_current_code = is_string($_POST['current_code'] ?? null) ? trim($_POST['current_code']) : '';   // IT-RT3: current_code[] was a TypeError / HTTP 500 (it is cast like verify_code)
+    $enrol_pw_required = (string) ($enrol_row['user_password'] ?? '') !== '' && strtolower((string) ($enrol_row['user_auth_method'] ?? 'local')) === 'local';
+    // IT-RT3: the password is checked FIRST (and throttled); the current factor is only looked at once it passed. A single-use recovery code used to be
+    // consumed by a request that then failed the password check, and a hijacked session could guess the current code without any throttle.
+    require_once "../../includes/reauth_throttle.php";
+    $enrol_pw_ok = $enrol_pw_required && reauthCheckPassword($mysqli, (int) $session_user_id, (string) $enrol_row['user_password'], is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '', 'MFA enrolment') === 'ok';
     $enrol_factor_ok = false;
-    if ($enrol_enrolled && $enrol_current_code !== '') {
+    if ($enrol_enrolled && $enrol_current_code !== '' && (!$enrol_pw_required || $enrol_pw_ok) && !reauthIsLocked($mysqli, (int) $session_user_id)) {
         $enrol_secret = secUserTotpSecret($enrol_row['user_token'] ?? '', (int) $session_user_id);
         $enrol_factor_ok = TokenAuth6238::verifyOnce($enrol_secret, $enrol_current_code)
             || (secLooksLikeRecoveryCode($enrol_current_code) && secRecoveryCodeConsume($mysqli, $session_user_id, $enrol_current_code, (string) getIP()));
+        if (!$enrol_factor_ok) {
+            reauthRecordFailure((int) $session_user_id, 'MFA enrolment (second factor)');   // counts toward the same 5-in-10-minutes lock as a wrong password
+        }
     }
-    $enrol_pw_required = (string) ($enrol_row['user_password'] ?? '') !== '' && strtolower((string) ($enrol_row['user_auth_method'] ?? 'local')) === 'local';
-    require_once "../../includes/reauth_throttle.php";
-    $enrol_pw_ok = $enrol_pw_required && reauthCheckPassword($mysqli, (int) $session_user_id, (string) $enrol_row['user_password'], (string) ($_POST['current_password'] ?? ''), 'MFA enrolment') === 'ok';
     $enrol_refusal = mfaEnrolRefusal($token, $enrol_enrolled, $enrol_factor_ok, $enrol_pw_required, $enrol_pw_ok);
     if ($enrol_refusal !== null) {
         if ($enrol_refusal === 'no_pending_seed') {
@@ -431,12 +436,14 @@ if (isset($_POST['disable_mfa'])){
     require_once "../../plugins/totp/totp.php";
     $own_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_token FROM users WHERE user_id = $session_user_id"));
     $own_totp_secret = secUserTotpSecret($own_row['user_token'] ?? '', (int) $session_user_id);
-    $current_code = trim($_POST['current_code'] ?? '');
-    $code_ok = !empty($current_code) && (
+    $current_code = is_string($_POST['current_code'] ?? null) ? trim($_POST['current_code']) : '';   // IT-RT3: current_code[] was a TypeError / HTTP 500
+    require_once "../../includes/reauth_throttle.php";
+    $code_ok = !empty($current_code) && !reauthIsLocked($mysqli, (int) $session_user_id) && (
         TokenAuth6238::verifyOnce($own_totp_secret, $current_code)
         || (secLooksLikeRecoveryCode($current_code) && secRecoveryCodeConsume($mysqli, $session_user_id, $current_code, (string) getIP()))
     );
     if (!$code_ok) {
+        reauthRecordFailure((int) $session_user_id, 'turning MFA off (second factor)');   // IT-RT3: the same throttle as a wrong password
         flash_alert("Incorrect code - MFA was not disabled", 'error');
         redirect('user_security.php');
     }
