@@ -111,5 +111,12 @@ out="$( ( sql_dump_preflight "$W/noexec.cnf" "$W/fn.sql" $DB ) 2>&1 )"; rc=$?
 out="$( ( rivetit_restore_import "$W/noexec.cnf" "$DB" "$W/fn.sql" ) 2>&1 )"; rc=$?
 [[ $rc -eq 0 ]] && ok "control: the real import of the same dump works for that account" || bad "real import: rc=$rc $(echo "$out" | tail -2)"
 
+# --- the test import has the target's max_allowed_packet ---------------------------------------------------------------------------------------------------
+pk="$($R -N -B -e 'SELECT @@global.max_allowed_packet')"
+{ printf 'DROP TABLE IF EXISTS `big`;\nCREATE TABLE `big` (`a` longtext);\nINSERT INTO `big` VALUES ('"'"; head -c $(( pk + 3000000 )) /dev/zero | tr '\0' 'a'; printf "');\n"; } > "$W/big.sql"
+out="$( ( sql_dump_preflight "$W/app.cnf" "$W/big.sql" $DB ) 2>&1 )"; rc=$?
+[[ $rc -ne 0 && "$out" == *"Test import"*"failed"*"nothing in"*"was changed"* ]] && ok "a statement bigger than the target's max_allowed_packet ($pk) is refused by the preflight, before any drop" || bad "big row: rc=$rc $(echo "$out" | tail -2 | cut -c1-200)"
+rm -f "$W/big.sql"
+
 [[ $fail -eq 0 ]] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail

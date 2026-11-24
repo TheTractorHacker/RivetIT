@@ -272,7 +272,7 @@ _preflight_start_temp_instance() {
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
     # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).
     "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
-        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet=1G \
+        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
         --local-infile=0 --secure-file-priv="${d}/tmp" >"${c}/err.log" 2>&1 &
     _PREFLIGHT_TEMP_PID=$!
     # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it. An
@@ -280,7 +280,7 @@ _preflight_start_temp_instance() {
     local sql_user="root" start_s="${RIVETIT_RESTORE_TEMP_START_TIMEOUT:-180}"
     [[ "${auth}" == "socket" ]] && sql_user="${sock_user}"
     [[ "${start_s}" =~ ^[0-9]+$ && "${start_s}" -ge 10 ]] || start_s=180
-    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=\nmax_allowed_packet=1G\n' "${d}/run/s.sock" "${sql_user}" > "${c}/client.cnf"
+    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=\nmax_allowed_packet=%s\n' "${d}/run/s.sock" "${sql_user}" "${_PREFLIGHT_PKT:-1073741824}" > "${c}/client.cnf"
     chmod 600 "${c}/client.cnf"
     # Wait for the socket (as long as the server is alive: a slow disk needs minutes), then take the folder away from the server's account: it can no
     # longer swap s.sock for a link to another server (the root client would log in there as SQL root), and what is left is a socket that account owns.
@@ -310,7 +310,7 @@ _preflight_start_temp_instance() {
         # root-only client file knows. The statement goes in on STDIN: an -e argument is readable by every local user in /proc/<pid>/cmdline.
         pw="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)"
         if [[ ${#pw} -ge 16 ]] && printf "ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';\n" "${pw}" | mysql --defaults-file="${c}/client.cnf" >/dev/null 2>&1; then
-            printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\npassword=%s\nmax_allowed_packet=1G\n' "${d}/run/s.sock" "${pw}" > "${c}/client.cnf"
+            printf '[client]\nsocket=%s\nprotocol=socket\nuser=root\npassword=%s\nmax_allowed_packet=%s\n' "${d}/run/s.sock" "${pw}" "${_PREFLIGHT_PKT:-1073741824}" > "${c}/client.cnf"
             chmod 600 "${c}/client.cnf"
         else
             _PREFLIGHT_TEMP_ERR="could not set a password on the temporary server"; return 1
@@ -379,14 +379,27 @@ _restore_account_reason_in() {
     return 0
 }
 
+# _restore_target_packet DEFAULTS_FILE: the TARGET server's max_allowed_packet (IT-RT8). The test import used to run with a fixed 1G, so a statement bigger than
+# the target accepts (a 20 MB pasted-image row on a 16 MB server) passed the preflight and failed in the real import, after the drops. Clipped to the server's
+# own range; 16 MB (the default) when it cannot be read.
+_restore_target_packet() {
+    local v
+    v="$(mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.max_allowed_packet' 2>/dev/null | head -n1 || true)"
+    [[ "${v}" =~ ^[0-9]+$ ]] || v=16777216
+    [[ "${v}" -ge 1024 ]] || v=1024
+    [[ "${v}" -le 1073741824 ]] || v=1073741824
+    printf '%s' "${v}"
+}
+
 # rivetit_restore_import DEFAULTS_FILE DB DUMP: the REAL import, under the same overall time limit as the test import (RIVETIT_RESTORE_IMPORT_TIMEOUT, default
 # 14400 s; the per-statement limit is in the pinned session). Returns the client's status (124 / 137 = time limit).
 rivetit_restore_import() {
-    local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}"
+    local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}" pkt
+    pkt="$(_restore_target_packet "$1")"
     [[ "${limit}" =~ ^[0-9]+$ && "${limit}" -ge 1 ]] || limit=14400
     # IT-RT8: --foreground keeps timeout and the client in the terminal's foreground process group: without it timeout puts itself and mysql in a NEW group,
     # so Ctrl-C and a hang-up never reached the import (it ran to the end after the script was gone, or was orphaned writing to the live schema)
-    timeout --foreground --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" "$2" < "$3" || rc=$?
+    timeout --foreground --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" < "$3" || rc=$?
     if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
         warn "The import did not finish within ${limit} s (RIVETIT_RESTORE_IMPORT_TIMEOUT) and was stopped."
     fi
@@ -469,7 +482,7 @@ GRANT ${dplist} ON ${q}.* TO '${du}'@'${dh}';
         # server is thrown away. If that fails too the caller falls back to root with its warning, instead of refusing a valid restore.
         printf "GRANT SUPER ON *.* TO '%s'@'localhost';\n" "${acct}" | mysql --defaults-file="${_PREFLIGHT_TEMP_DEFAULTS}" >/dev/null 2>&1 || return 1
     fi
-    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=%s\nmax_allowed_packet=1G\n' "${_PREFLIGHT_TEMP_DIR}/run/s.sock" "${acct}" "${pw}" > "${_PREFLIGHT_CTL_DIR}/acct.cnf"
+    printf '[client]\nsocket=%s\nprotocol=socket\nuser=%s\npassword=%s\nmax_allowed_packet=%s\n' "${_PREFLIGHT_TEMP_DIR}/run/s.sock" "${acct}" "${pw}" "${_PREFLIGHT_PKT:-1073741824}" > "${_PREFLIGHT_CTL_DIR}/acct.cnf"
     chmod 600 "${_PREFLIGHT_CTL_DIR}/acct.cnf"
     mysql --defaults-file="${_PREFLIGHT_CTL_DIR}/acct.cnf" -e 'SELECT 1' >/dev/null 2>&1 || return 1
     printf '%s' "${_PREFLIGHT_CTL_DIR}/acct.cnf"
@@ -551,6 +564,7 @@ sql_dump_preflight() {
         fi
     fi
 
+    _PREFLIGHT_PKT="$(_restore_target_packet "${defaults_file}")"   # IT-RT8: the test import has the target's packet limit
     local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-extra-file"
     if [[ -z "${scratch_defaults}" ]]; then
         if [[ "${RESTORE_SKIP_TEST_IMPORT:-0}" == "1" || "${RIVETIT_RESTORE_SKIP_TEST_IMPORT:-0}" == "1" ]]; then
@@ -625,7 +639,7 @@ sql_dump_preflight() {
     else
         warn "The test import does not run as the restore account (it runs as the scratch server's own account): privilege and DEFINER errors are judged by the checker above only."
     fi
-    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${imp_opt}=${imp_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet=1G "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
+    timeout --kill-after=30 "${RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT:-7200}" mysql "${imp_opt}=${imp_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" "${_PREFLIGHT_SCRATCH_DB}" < "${dump}" >/dev/null 2>"${imp_err}" &
     _PREFLIGHT_CHILD=$!
     wait "${_PREFLIGHT_CHILD}" || rc=$?
     _PREFLIGHT_CHILD=""
