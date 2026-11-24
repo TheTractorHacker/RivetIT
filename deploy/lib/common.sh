@@ -238,6 +238,7 @@ _preflight_start_temp_instance() {
     register_exit_hook _preflight_drop_scratch
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP   # IT-RT8: a dropped SSH session ends the restore through the exit hooks too
     if _rivetit_is_root; then
         if [[ -n "${target_defaults}" ]]; then
             datadir="$(mysql --defaults-extra-file="${target_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@datadir' 2>/dev/null || true)"
@@ -355,13 +356,18 @@ _restore_account_reason() {
     local gf rc=0
     gf="$(mktemp)" || { echo "cannot create a temporary file"; return 1; }
     _restore_account_reason_in "$1" "$2" "$3" "${4:-}" "${gf}" || rc=$?
-    rm -f -- "${gf}"
+    # the grant lines carry the account's password hash (IT-RT8: shredded like the other secret-bearing temp files)
+    shred -u -- "${gf}" 2>/dev/null || rm -f -- "${gf}"
     return "${rc}"
 }
 _restore_account_reason_in() {
     local defaults_file="$1" db="$2" schemas_file="$3" privs_out="$4" grants_file="$5" out role roles extra
     command_exists php || { echo "php is needed to read the account's grants"; return 1; }
-    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR CURRENT_USER()' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
+    # IT-RT8: plain SHOW GRANTS (the account's own and its roles' lines) PLUS the grants made TO PUBLIC (MariaDB >= 10.11 only; the statement fails on other
+    # servers, which have no PUBLIC): FOR CURRENT_USER() left them out, so an account holding only a schema grant looked confined while PUBLIC gave it
+    # FILE / CREATE USER / SELECT on mysql.global_priv
+    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
+    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' >> "${grants_file}" 2>/dev/null || true
     out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" --check-account --target-db="${db}" --deny-schemas-file="${schemas_file}" "${grants_file}" 2>&1)" || { echo "${out}"; return 1; }
     role="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(CURRENT_ROLE(), '')" 2>/dev/null || true)"
     if [[ -n "${role}" && "${role}" != "NONE" ]]; then echo "the restore session has an active role (${role}), which carries privileges SHOW GRANTS does not list"; return 1; fi
@@ -378,11 +384,31 @@ _restore_account_reason_in() {
 rivetit_restore_import() {
     local rc=0 limit="${RIVETIT_RESTORE_IMPORT_TIMEOUT:-14400}"
     [[ "${limit}" =~ ^[0-9]+$ && "${limit}" -ge 1 ]] || limit=14400
-    timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" "$2" < "$3" || rc=$?
+    # IT-RT8: --foreground keeps timeout and the client in the terminal's foreground process group: without it timeout puts itself and mysql in a NEW group,
+    # so Ctrl-C and a hang-up never reached the import (it ran to the end after the script was gone, or was orphaned writing to the live schema)
+    timeout --foreground --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" "$2" < "$3" || rc=$?
     if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
         warn "The import did not finish within ${limit} s (RIVETIT_RESTORE_IMPORT_TIMEOUT) and was stopped."
     fi
+    # a killed client does not end the statement it started on the server (a MySQL server has no per-statement limit; SLEEP / GET_LOCK keep a thread and
+    # its metadata locks alive): kill what this account still runs for this schema
+    if [[ ${rc} -eq 124 || ${rc} -eq 137 || ${rc} -eq 129 || ${rc} -eq 130 || ${rc} -eq 143 ]]; then
+        _restore_kill_import_threads "$1" "$2"
+    fi
     return "${rc}"
+}
+
+# _restore_kill_import_threads DEFAULTS_FILE DB: KILL CONNECTION for the statements the restore account still runs in DB for 30 s or more (the import's own,
+# after its client was stopped; a short query of the application is left alone). Best effort, never fatal.
+_restore_kill_import_threads() {
+    local db="${2//\'/\'\'}" ids
+    ids="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT ID FROM information_schema.PROCESSLIST WHERE USER = SUBSTRING_INDEX(CURRENT_USER(), '@', 1) AND DB = '${db}' AND COMMAND = 'Query' AND TIME >= 30 AND ID <> CONNECTION_ID()" 2>/dev/null || true)"
+    local id
+    for id in ${ids}; do
+        [[ "${id}" =~ ^[0-9]+$ ]] || continue
+        timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -e "KILL CONNECTION ${id}" >/dev/null 2>&1 || true
+    done
+    return 0
 }
 
 # _preflight_make_confined_account PRIVS_CSV DEFINERS_FILE: on the private temporary server, create an account that holds exactly the restore account's
@@ -563,6 +589,7 @@ sql_dump_preflight() {
     register_exit_hook _preflight_drop_scratch
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP   # IT-RT8: a dropped SSH session ends the restore through the exit hooks too
     mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${_PREFLIGHT_SCRATCH_DB}\`" >/dev/null 2>&1 \
         || die "Cannot create a throwaway schema on the scratch instance. Nothing in '${db}' was changed."
     rc=0
