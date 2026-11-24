@@ -82,7 +82,8 @@ function api_task_context(mysqli $mysqli, int $task_id): array
     foreach ($ctx['access_client_ids'] as $cid) {
         if (!api_client_scope_ok($cid)) api_error(403, 'Access denied');
     }
-    if (!empty($ctx['orphan'])) api_error(404, 'Task not found');
+    // IT-RT4: same rule as the web page (taskEnforceAccess): an orphan is refused to a non-administrator, an administrator can still read and delete it
+    if (!empty($ctx['orphan']) && !projectTaskUserIsAdmin($mysqli, intval($GLOBALS['api_user_id'] ?? 0))) api_error(404, 'Task not found');
 
     return $ctx;
 }

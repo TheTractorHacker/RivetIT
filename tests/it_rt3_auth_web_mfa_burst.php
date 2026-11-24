@@ -16,7 +16,9 @@ mysqli_query($m, "INSERT INTO users SET user_name='mb', user_email='mb@example.t
 $uid = (int) mysqli_insert_id($m);
 mysqli_query($m, "INSERT INTO user_settings SET user_id=$uid");
 mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.51.100.%'");
-[$web] = itrtStartServer('', [], $root);
+// IT-RT4: Redis forced OFF for the server and this process even when the environment names a reachable one (the per-account Redis limiter would answer 429 after 10 sign-ins)
+putenv('RIVETIT_REDIS_PORT=1');
+[$web] = itrtStartServer('', ['RIVETIT_REDIS_PORT' => '1'], $root);
 $cookies = [];
 for ($i = 0; $i < 30; $i++) {
     $ip = '198.51.100.' . (10 + $i);

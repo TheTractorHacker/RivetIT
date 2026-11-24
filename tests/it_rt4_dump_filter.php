@@ -74,4 +74,9 @@ rt4_accept('mysqldump trigger form under ;;', "DELIMITER ;;\n/*!50003 CREATE*/ /
 rt4_accept('in-app backup trigger form', "DROP TRIGGER IF EXISTS `tg`;\nDELIMITER \$\$\nCREATE DEFINER=`u`@`localhost` TRIGGER `tg` BEFORE INSERT ON `a` FOR EACH ROW BEGIN SET NEW.v = 1; SET NEW.w = 2; END\$\$\nDELIMITER ;\n\n");
 rt4_accept('clock defaults as values', "INSERT INTO t VALUES (CURRENT_TIMESTAMP, NOW(), current_timestamp(6), CURDATE());\n");
 rt4_refuse('SLEEP is not a clock', "INSERT INTO t VALUES (NOW(SLEEP(2)));\n");
+rt4_accept('un-prefixed sandbox header of mid-2024 mariadb-dump', "/*!999999\\- enable the sandbox mode */ \n-- MariaDB dump\nINSERT INTO t VALUES (1);\n");
+rt4_refuse('an un-prefixed 999999 comment that is not the sandbox line', "/*!999999 USE victimdb */;\n");
+rt4_refuse('SLEEP / BENCHMARK / GET_LOCK in a view or body', "CREATE VIEW v AS select sleep(5) AS s;\n", 'SLEEP');
+rt4_refuse('GET_LOCK', "DELIMITER \$\$\nCREATE FUNCTION f() RETURNS int RETURN GET_LOCK('a', 9)\$\$\nDELIMITER ;\n", 'GET_LOCK');
+rt4_accept('the words are fine inside strings and `names`', "INSERT INTO `sleep` VALUES ('benchmark get_lock sleep');\n");
 exit($fail ? 1 : 0);

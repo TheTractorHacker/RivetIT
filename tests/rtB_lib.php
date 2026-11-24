@@ -6,7 +6,10 @@ require_once __DIR__ . '/dsF_lib.php';
 function rtB_run(string $handler, array $get, array $post, int $user_id, bool $is_admin = false, array $preload = []): array
 {
     $root = dirname(__DIR__);
-    $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . (getenv('RIVETIT_TEST_DB_SOCKET') ?: ini_get('mysqli.default_socket')), $root . '/tests/support/rtB_runner.php'],
+    // IT-RT4 (#91): the child connects to this socket; it must be a private one, never the host's (the old name RIVETIT_TEST_DB_SOCKET is still read)
+    $sock = (string) (getenv('RIVETIT_TEST_DB_SOCK') ?: getenv('RIVETIT_TEST_DB_SOCKET') ?: ini_get('mysqli.default_socket'));
+    rivetitTestRequirePrivateDb('', $sock);
+    $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . $sock, $root . '/tests/support/rtB_runner.php'],
         [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $root, null);
     fwrite($pipes[0], json_encode(compact('handler', 'get', 'post', 'user_id', 'is_admin', 'preload'))); fclose($pipes[0]);
     $out = stream_get_contents($pipes[1]); $err = stream_get_contents($pipes[2]); proc_close($p);

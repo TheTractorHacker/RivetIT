@@ -47,13 +47,14 @@ final class RivetSqlDumpFilter
     ];
     private const SAFE_CHARSETS = ['UTF8', 'UTF8MB3', 'UTF8MB4', 'LATIN1', 'BINARY', 'ASCII'];
     private const DENY_WORDS = ['LOAD_FILE', 'OUTFILE', 'DUMPFILE', 'INFILE', 'DIRECTORY', 'CONNECTION', 'DELIMITER', 'GRANT', 'REVOKE', 'PREPARE',
-        'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY'];
+        'EXECUTE', 'GLOBAL', 'SHUTDOWN', 'KILL', 'INSTALL', 'UNINSTALL', 'LOAD', 'RENAME', 'SONAME', 'PERSIST', 'PERSIST_ONLY', 'SLEEP', 'BENCHMARK', 'GET_LOCK'];
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
     /** Version markers of the executable comments mysqldump / mariadb-dump write ("/*!NNNNN ... *" and "/*M!NNNNNN ... *"). Exact match, nothing else. */
     private const EXEC_VERSIONS = ['40000', '40014', '40101', '40103', '40111', '50001', '50003', '50013', '50017', '50106', '50112', '50117', '50503', '50606', '50717', '80000', '80016'];
     private const EXEC_M_VERSIONS = ['100616'];
+    private const SANDBOX_COMMENT_OLD = '/*!999999\\- enable the sandbox mode */';
     private const SANDBOX_COMMENT = '/*M!999999\\- enable the sandbox mode */';
     private const ALWAYS_DENIED_SCHEMAS = ['mysql', 'information_schema', 'performance_schema', 'sys'];
     private const SYSVAR_RESTORE = ['SQL_MODE', 'CHARACTER_SET_CLIENT', 'CHARACTER_SET_RESULTS', 'CHARACTER_SET_CONNECTION', 'COLLATION_CONNECTION'];
@@ -302,6 +303,10 @@ final class RivetSqlDumpFilter
                 }
                 if (substr($b, $p, strlen(self::SANDBOX_COMMENT)) === self::SANDBOX_COMMENT) {
                     $p += strlen(self::SANDBOX_COMMENT);   // mariadb-dump's first line, a comment on every server
+                    continue;
+                }
+                if (substr($b, $p, strlen(self::SANDBOX_COMMENT_OLD)) === self::SANDBOX_COMMENT_OLD) {
+                    $p += strlen(self::SANDBOX_COMMENT_OLD);   // the same line as mid-2024 mariadb-dump releases (10.11.8 / 11.4.2) wrote it, without the "M"
                     continue;
                 }
                 $a = $b[$p + 2] ?? '';
