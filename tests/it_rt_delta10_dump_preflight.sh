@@ -43,6 +43,41 @@ php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE big (v text);\n"); for($
 cat "$T/big.sql" > "$T/big_evil.sql"; printf 'INSERT INTO big VALUES (1);\n-- a comment\nconnect other;\n' >> "$T/big_evil.sql"
 [[ "$(run "$T/big_evil.sql")" != 0 ]] && ok "a hostile statement after 1MB of valid SQL is still refused" || bad "late hostile statement"
 
+# IT-RT3: the strict allowlist still restores what the real tools write. Round trip: dump a scratch schema that has a view, trigger, procedure, function,
+# a generated column, a foreign key, JSON and awkward data, import it into a SECOND scratch schema with the sandboxed client, compare checksums.
+RT="${DB}_rt"; RTSRC="${DB}_src"
+mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$RTSRC\`; DROP DATABASE IF EXISTS \`$RT\`; CREATE DATABASE \`$RTSRC\`; CREATE DATABASE \`$RT\`; GRANT ALL ON \`${DB}%\`.* TO '$DSC_USER'@'localhost';
+USE \`$RTSRC\`;
+CREATE TABLE a (id int auto_increment primary key, v varchar(20) not null default 'x', n decimal(5,2), j json, g int as (id*2) virtual, bl blob, key(v)) engine=InnoDB comment='a.b';
+CREATE TABLE b (id int primary key, a_id int, constraint fk foreign key (a_id) references a(id)) engine=InnoDB;
+INSERT INTO a (v,n,j,bl) VALUES ('a\\'b;--x /*!99999 */',1.5,'{\"k\":[1,2]}',0x00FF5C27),('é\\\\',-2.25,NULL,NULL);
+INSERT INTO b VALUES (1,1);
+CREATE VIEW vv AS SELECT t.id, t.v FROM a t JOIN b ON b.a_id=t.id;
+DELIMITER //
+CREATE TRIGGER tr BEFORE INSERT ON a FOR EACH ROW BEGIN SET NEW.v = UPPER(NEW.v); END//
+CREATE PROCEDURE pr(IN x int) BEGIN SELECT x; SELECT 2; END//
+CREATE FUNCTION fn(x int) RETURNS int DETERMINISTIC BEGIN RETURN x*2; END//
+DELIMITER ;" || bad "roundtrip setup"
+printf 'victimdb_none\n' > "$T/deny.txt"
+for flags in "--routines --triggers --single-transaction --quick" "--routines --triggers --skip-extended-insert --add-drop-table --create-options --complete-insert" "--routines --triggers --hex-blob --skip-comments --no-autocommit"; do
+  mariadb-dump -S "$DSC_SOCK" -uroot $flags "$RTSRC" > "$T/rt.sql"
+  php "$ROOT/deploy/lib/sql_dump_filter.php" --deny-schemas-file="$T/deny.txt" "$T/rt.sql" 2>"$T/rt.err"; frc=$?
+  mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE \`$RT\`; CREATE DATABASE \`$RT\`"
+  mariadb -S "$DSC_SOCK" -uroot "${MYSQL_SANDBOX_ARGS[@]}" "$RT" < "$T/rt.sql" 2>"$T/rt.imp"; irc=$?; [[ $irc == 0 ]] || cp "$T/rt.sql" /tmp/rtB/last_rt.sql
+  c1="$(mariadb -S "$DSC_SOCK" -uroot -N -e "CHECKSUM TABLE \`$RTSRC\`.a, \`$RTSRC\`.b" | awk '{print $2}' | tr '\n' ' ')"; c2="$(mariadb -S "$DSC_SOCK" -uroot -N -e "CHECKSUM TABLE \`$RT\`.a, \`$RT\`.b" | awk '{print $2}' | tr '\n' ' ')"
+  o1="$(mariadb -S "$DSC_SOCK" -uroot -N -e "SELECT (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='$RT'), (SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='$RT'), (SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='$RT')" | tr '\t' ' ')"
+  if [[ $frc == 0 && $irc == 0 && -n "$c1" && "$c1" == "$c2" && "$o1" == "1 2 1" ]]; then ok "real dump round trip ($flags): filter passes, import restores identical tables + 1 trigger, 2 routines, 1 view"; else bad "round trip ($flags): filter rc=$frc import rc=$irc checksums '$c1' vs '$c2' objects '$o1' $(cat "$T/rt.err" "$T/rt.imp" 2>/dev/null | head -3)"; fi
+done
+mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS \`$RTSRC\`; DROP DATABASE IF EXISTS \`$RT\`"
+# the in-app backup writer's own format (admin/post/backup.php): SHOW CREATE output, DELIMITER $$, one INSERT per row
+printf 'DROP TABLE IF EXISTS `t`;\nCREATE TABLE `t` (\n  `a` int(11) DEFAULT NULL\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci;\n\nINSERT INTO `t` (`a`) VALUES (\x271\x27);\n\nDROP VIEW IF EXISTS `vt`;\nCREATE ALGORITHM=UNDEFINED DEFINER=`root`@`localhost` SQL SECURITY DEFINER VIEW `vt` AS select `t`.`a` AS `a` from `t`;\n\nDROP PROCEDURE IF EXISTS `p`;\nDELIMITER $$\nCREATE DEFINER=`root`@`localhost` PROCEDURE `p`() BEGIN SELECT 1; SELECT 2; END$$\nDELIMITER ;\n' > "$T/inapp.sql"
+[[ "$(run "$T/inapp.sql")" == 0 ]] && ok "the in-app backup writer's format passes the preflight" || { bad "in-app format refused"; cat "$T/out"; }
+# the red team's hostile dumps, when the report folder is present
+HD=/home/sysadmin/pentest_reports/redteam/2026-11-21/it-fix-review-r2/r2-restore/hostile
+mariadb -S "$DSC_SOCK" -uroot -e "CREATE DATABASE IF NOT EXISTS victimdb; GRANT SELECT ON victimdb.* TO '$DSC_USER'@'localhost'"   # h9's trigger names it: refused because the schema is visible on the server
+if [[ -d "$HD" ]]; then for f in "$HD"/h*.sql; do rc="$(run "$f")"; [[ "$rc" != 0 ]] && ok "refused: red-team $(basename "$f")" || bad "NOT refused: red-team $(basename "$f")"; done; fi
+mariadb -S "$DSC_SOCK" -uroot -e "DROP DATABASE IF EXISTS victimdb"
+
 # hostile dumps: each must be refused with the target untouched and nothing executed
 n=0
 refuse(){ n=$((n+1)); local label="$1"; printf '%b' "$2" > "$T/h$n.sql"; local rc; rc="$(run "$T/h$n.sql")"
@@ -83,6 +118,13 @@ refuse 'sql_mode NO_BACKSLASH_ESCAPES'  "SET sql_mode='NO_BACKSLASH_ESCAPES';\nI
 refuse 'sql_mode ANSI'                  "SET sql_mode='ANSI';\n"
 refuse 'sql_mode via user variable'     "SET @a='NO_BACKSLASH_ESCAPES'; SET sql_mode=@a;\n"
 refuse 'sql_mode via :='                "INSERT INTO t VALUES (@a:='ANSI_QUOTES');\n"
+refuse 'plain block comment'            "INSERT INTO t VALUES (1) /* x */;\n"
+refuse '# comment'                      "# c\nINSERT INTO t VALUES (1);\n"
+refuse 'unlisted executable comment'    "INSERT INTO t VALUES ('a') /*!99999 ' */ ; USE mysql; /* ' */;\n"
+refuse 'DELIMITER mid-line'             "INSERT INTO t VALUES ('a'); DELIMITER //\nUSE mysql//\n"
+refuse 'sql_mode via hex variable'      "SET @m = 0x4E4F5F4241434B534C4153485F45534341504553;\nSET SQL_MODE = @m;\n"
+refuse 'CREATE TABLE AS SELECT'         "CREATE TABLE s AS SELECT * FROM keep;\n"
+refuse 'ALTER TABLE RENAME'             "ALTER TABLE keep RENAME other;\n"
 refuse 'sql_mode via concat'            "SET sql_mode=CONCAT('NO_BACKSLASH','_ESCAPES');\n"
 refuse 'global variable'                "SET GLOBAL local_infile=1;\n"
 refuse '@@global variable'              "SET @@global.local_infile=1;\n"
@@ -98,8 +140,8 @@ refuse 'non-allowlisted: TRUNCATE'      "TRUNCATE TABLE keep;\n"
 [[ ! -e "$T/PWNED" ]] && ok "no shell command ran" || bad "a shell command ran"
 
 # data that merely LOOKS hostile is fine (inside strings/comments/names)
-printf "INSERT INTO t VALUES ('connect x; \\\\\\\\! id -- LOAD DATA LOCAL INFILE');\n/* connect x */ -- source y\n# use mysql\nINSERT INTO \`use\` VALUES (1);\n" > "$T/benign.sql"
-[[ "$(run "$T/benign.sql")" == 0 ]] && ok "hostile words inside strings, comments and names are accepted" || { bad "benign refused"; cat "$T/out"; }
+printf "INSERT INTO t VALUES ('connect x; \\\\\\\\! id -- LOAD DATA LOCAL INFILE');\n-- connect x\n-- source y -- use mysql\nINSERT INTO \`use\` VALUES (1);\n" > "$T/benign.sql"
+[[ "$(run "$T/benign.sql")" == 0 ]] && ok "hostile words inside strings, line comments and names are accepted" || { bad "benign refused"; cat "$T/out"; }
 
 # defence in depth: even a dump that bypassed the filter cannot read a file or switch server through the sandboxed client
 mariadb -S "$DSC_SOCK" -uroot -e "CREATE TABLE \`$DB\`.lt (a text); GRANT ALL ON \`$DB\`.* TO '$DSC_USER'@'localhost'" 

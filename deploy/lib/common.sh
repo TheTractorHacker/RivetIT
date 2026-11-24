@@ -128,8 +128,13 @@ _preflight_drop_scratch() {
 sql_dump_preflight() {
     local defaults_file="$1" dump="$2" db="$3"
     command_exists php || die "php is required to check the dump before import (deploy/lib/sql_dump_filter.php) but is not on PATH."
-    local out rc=0
-    out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" "${dump}" 2>&1)" || rc=$?
+    local out rc=0 deny_file
+    # The schemas that exist on the target's server: a view/trigger/routine body in the dump may not name any of them (IT-RT3 M4). The dump's own
+    # target schema is on the list too (mysqldump never qualifies a name with it).
+    deny_file="$(mktemp)"; register_tmpfile "${deny_file}"
+    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null \
+        || die "Cannot list the schemas on the target server to check the dump against (SHOW DATABASES failed). Nothing in '${db}' was changed."
+    out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
     fi
