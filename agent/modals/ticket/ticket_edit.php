@@ -362,11 +362,17 @@ ob_start();
                             <?php
 
                             $sql_projects = mysqli_query($mysqli, "SELECT project_id, project_name FROM projects WHERE (project_client_id = $client_id OR project_client_id = 0) AND project_completed_at IS NULL AND project_archived_at IS NULL ORDER BY project_name ASC");
+                            $project_listed = false;
                             while ($row = mysqli_fetch_assoc($sql_projects)) {
                                 $project_id_select = intval($row['project_id']);
+                                if ($project_id == $project_id_select) { $project_listed = true; }
                                 $project_name_select = nullable_htmlentities($row['project_name']); ?>
                                 <option <?php if ($project_id == $project_id_select) { echo "selected"; } ?> value="<?= $project_id_select ?>"><?= $project_name_select ?></option>
 
+                            <?php } ?>
+                            <?php if ($project_id > 0 && !$project_listed) { ?>
+                                <?php /* IT-RT6: a project of another department (a global ticket, or a ticket linked into it): the current link stays selected so saving this form does not remove it; its name is not shown */ ?>
+                                <option selected value="<?= $project_id ?>">Linked project (another department)</option>
                             <?php } ?>
                         </select>
                     </div>

@@ -317,7 +317,10 @@ if (isset($_POST['edit_ticket'])) {
     $vendor_id = intval($_POST['vendor_id']);
     $asset_id = intval($_POST['asset_id']);
     $location_id = intval($_POST['location_id']);
-    $project_id = intval($_POST['project_id']);
+    // IT-RT6: the project link is kept unless the form says otherwise (a global ticket's form has no project field, and a ticket linked into another department's
+    // project used to lose the link on every save: the posted 0 was read as "none")
+    $current_project_id = intval(getFieldById('tickets', $ticket_id, 'ticket_project_id'));
+    $project_id = array_key_exists('project_id', $_POST) ? intval($_POST['project_id']) : $current_project_id;
     // Validate/clean due field
     $dueInput = $_POST['due'] ?? null;
     if ($dueInput === null || trim($dueInput) === '') {
@@ -344,7 +347,7 @@ if (isset($_POST['edit_ticket'])) {
         flash_alert("That $bad_ref does not belong to this ticket's department", 'error');
         redirect();
     }
-    if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+    if ($project_id !== $current_project_id && ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {   // IT-RT6: an unchanged link is not re-judged
         flash_alert("That project does not belong to this ticket's department", 'error');
         redirect();
     }
