@@ -67,7 +67,8 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
     // IT-RT4: a link may also name a client file (uploads/clients/<client id>/<name>); a bare name is a ticket attachment of that ticket
     $pattern = '~(?<![0-9A-Za-z_-])(?:uploads/(tickets|clients)/(\d+)/)?(' . RIVET_LEGACY_UPLOAD_NAME_RE . ')~';
     foreach ([['ticket_replies', 'ticket_reply_id', 'ticket_reply', 'ticket_reply_ticket_id'], ['tickets', 'ticket_id', 'ticket_details', 'ticket_id']] as [$t, $idCol, $col, $ticketCol]) {
-        $res = $db->query("SELECT `$idCol` AS id, `$ticketCol` AS tid, `$col` AS body FROM `$t` WHERE `$col` REGEXP '" . RIVET_LEGACY_UPLOAD_NAME_RE . "'");
+        // IT-RT5: the owning ticket's client (department), so a clients/<id> link is only rewritten inside that client's own tickets
+        $res = $db->query("SELECT `$idCol` AS id, `$ticketCol` AS tid, `$col` AS body, (SELECT tk.ticket_client_id FROM tickets tk WHERE tk.ticket_id = `$t`.`$ticketCol`) AS cid FROM `$t` WHERE `$col` REGEXP '" . RIVET_LEGACY_UPLOAD_NAME_RE . "'");
         while ($res && ($row = $res->fetch_assoc())) {
             if (preg_match_all($pattern, (string) $row['body'], $mm, PREG_SET_ORDER) < 1) {
                 continue;
@@ -77,6 +78,11 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
                 $name = $hit[3];
                 $owner = ($hit[2] ?? '') !== '' ? (int) $hit[2] : (int) $row['tid'];
                 if ($folder === 'clients') {
+                    if ((int) ($row['cid'] ?? 0) !== $owner) {
+                        // IT-RT5: another client's/department's file named in this ticket: rewriting would hand its new URL to this ticket's readers
+                        $out['skipped'][] = "$t#{$row['id']} (ticket {$row['tid']}) names clients/$owner/$name: cross-client reference, not rewritten - review by hand";
+                        continue;
+                    }
                     // a client file is rewritten in place wherever it is linked from; a link to a client file no row names is reported
                     if (isset($groups["clients/$owner/$name"])) {
                         $textIndex["clients/$owner/$name"][$t . '#' . $row['id']] = [$t, $idCol, $col, (int) $row['id']];
@@ -189,20 +195,22 @@ function rivetLegacyRenameUpdateDb(\mysqli $db, array $g, string $new, array $te
         $pathRe = '~(?<![0-9A-Za-z_-])(uploads/(tickets|clients)/(\d+)/)?' . preg_quote($old, '~') . '(?![0-9A-Za-z_-])~';
         foreach ($texts as [$t, $idCol, $col, $id]) {
             $tidCol = $t === 'ticket_replies' ? 'ticket_reply_ticket_id' : 'ticket_id';
-            $r = $db->query("SELECT `$col` AS body, `$tidCol` AS tid FROM `$t` WHERE `$idCol` = $id FOR UPDATE");
+            $r = $db->query("SELECT `$col` AS body, `$tidCol` AS tid, (SELECT tk.ticket_client_id FROM tickets tk WHERE tk.ticket_id = `$t`.`$tidCol`) AS cid FROM `$t` WHERE `$idCol` = $id FOR UPDATE");
             $row = $r ? $r->fetch_assoc() : null;
             if (!$row) {
                 continue;
             }
             $tid = (int) $row['tid'];
-            $body = (string) preg_replace_callback($pathRe, static function (array $m) use ($g, $new, $tid): string {
+            $cid = (int) ($row['cid'] ?? 0);
+            $body = (string) preg_replace_callback($pathRe, static function (array $m) use ($g, $new, $tid, $cid): string {
                 if (($m[1] ?? '') === '') {
                     // a bare name is the ticket's own attachment: never a client file
                     return ($g['folder'] === 'tickets' && $tid === $g['owner']) ? $new : $m[0];
                 }
                 $same = $m[2] === $g['folder'] && (int) $m[3] === $g['owner'];
 
-                return ($same && ($g['folder'] === 'clients' || $tid === $g['owner'])) ? $m[1] . $new : $m[0];
+                // IT-RT5: a clients/<id> link is rewritten only inside a ticket of client <id>
+                return ($same && ($g['folder'] === 'clients' ? $cid === $g['owner'] : $tid === $g['owner'])) ? $m[1] . $new : $m[0];
             }, (string) $row['body']);
             if ($body !== (string) $row['body']) {
                 $stmt = $db->prepare("UPDATE `$t` SET `$col` = ? WHERE `$idCol` = ?");

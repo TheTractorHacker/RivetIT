@@ -22,6 +22,17 @@ $new = basename(explode(' -> ', $r['mapping'][0])[1]);
 $body = (string) $db->query("SELECT ticket_details FROM tickets WHERE ticket_id = 1")->fetch_row()[0];
 dsF_ok(str_contains($body, "/uploads/clients/1/$new") && !str_contains($body, "/uploads/clients/1/$c"), 'a ticket-text link to uploads/clients/<id>/<legacy name> is rewritten to the new name');
 dsF_ok(str_contains($body, "/uploads/clients/2/$c") && count(array_filter($r['skipped'], fn($l) => str_contains($l, "clients/2/$c"))) === 1, 'a link naming ANOTHER client folder is left alone and reported');
+// IT-RT5: a client-2 file linked from a client-1 ticket is never rewritten (its new URL would be handed to client 1's readers), reported instead
+$x = md5('x') . 'cd.pdf';
+mkdir("$up/clients/2", 0777, true); file_put_contents("$up/clients/2/$x", 'y');
+$db->query("INSERT INTO files SET file_id = 2, file_name = 'x.pdf', file_reference_name = '$x', file_client_id = 2");
+$db->query("INSERT INTO tickets SET ticket_id = 10, ticket_client_id = 1, ticket_subject = 's', ticket_details = '<a href=\"/uploads/clients/2/$x\">x</a>'");
+$db->query("INSERT INTO tickets SET ticket_id = 11, ticket_client_id = 2, ticket_subject = 's', ticket_details = '<a href=\"/uploads/clients/2/$x\">x</a>'");
+$r2 = rivetRenameLegacyUploads($db, $up, true);
+$b10 = (string) $db->query("SELECT ticket_details FROM tickets WHERE ticket_id = 10")->fetch_row()[0];
+$b11 = (string) $db->query("SELECT ticket_details FROM tickets WHERE ticket_id = 11")->fetch_row()[0];
+dsF_ok(str_contains($b10, "/uploads/clients/2/$x") && count(array_filter($r2['skipped'], fn($l) => str_contains($l, 'cross-client reference') && str_contains($l, "clients/2/$x"))) === 1, 'client 1 ticket naming client 2 file: link left alone and reported as cross-client');
+dsF_ok(!str_contains($b11, $x) && str_contains($b11, '/uploads/clients/2/'), 'the same link inside client 2 own ticket is rewritten to the new name');
 // CLI no longer warns
 $src = (string) file_get_contents($root . '/scripts/rename_legacy_uploads.php');
 dsF_ok(str_contains($src, "\$r['mapping']") && array_key_exists('mapping', $r), 'the CLI reads a mapping key the library returns');
