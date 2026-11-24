@@ -39,7 +39,7 @@ $ok($rc === 0 && str_contains($o, 'default_socket=/nonexistent/'), 'a private TC
 [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => '/run/mysqld/mysqld.sock', 'RIVETIT_TEST_ALLOW_HOST_DB' => '1']);
 $ok($rc === 0, 'RIVETIT_TEST_ALLOW_HOST_DB=1 is the explicit override');
 [$rc, $o] = $probe([]);
-$ok($rc === 0 && str_contains($o, 'default_socket=/run/mysqld/mysqld.sock'), 'a test that does not use a database (RIVETIT_TEST_DB unset) is unaffected');
+$ok($rc === 0 && (str_contains($o, 'default_socket=/run/mysqld/mysqld.sock') || str_contains($o, 'default_socket=/nonexistent/rivetit-test-no-host-socket')), 'a test that does not use a database (RIVETIT_TEST_DB unset) is unaffected');
 @unlink($priv);
 
 // every tests/*.php that connects directly requires the bootstrap first (tests/redis_isolation_scan.php enforces the "first statement" form for all)

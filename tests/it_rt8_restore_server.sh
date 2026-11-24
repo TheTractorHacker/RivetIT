@@ -39,7 +39,7 @@ register_exit_hook cleanup
 export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$W" TMPDIR="$W/tmp" RIVETIT_RESTORE_TMPDIR="$W"
 mysql_require_sandbox
 DB=rt8_scratch_app
-nproc_mysql(){ pgrep -u "$(id -u)" -f -- "mariadb .*--defaults-extra-file=$W/app.cnf" | wc -l; }
+nproc_mysql(){ pgrep -u "$(id -u)" -f -- "(mariadb|mysql) .*--defaults-extra-file=$W/app.cnf" | wc -l; }
 cat > "$W/slow.sql" <<'SQL'
 CREATE TABLE IF NOT EXISTS `m1` (`a` int);
 INSERT INTO `m1` VALUES (1);
@@ -50,9 +50,14 @@ SQL
 # --- Ctrl-C / hang-up reach the client -------------------------------------------------------------------------------------------------------------------
 for sig in INT HUP; do
   $R -e "DROP TABLE IF EXISTS $DB.m1, $DB.m2" >/dev/null 2>&1
-  setsid bash -c '. "$1/deploy/lib/common.sh"; set +e; mysql_require_sandbox; rivetit_restore_import "$2/app.cnf" "$3" "$2/slow.sql"; echo "RC=$?" > "$2/rc.$4"' _ "$ROOT" "$W" "$DB" "$sig" >/dev/null 2>&1 &
+  # job control on: the background job gets its own process group (LP = its group id) and, unlike a plain `&` in a script, does NOT start with SIGINT ignored
+  # (an ignored signal cannot be trapped, which made the INT leg flaky). The signal is sent only once the client is really running, not after a fixed sleep.
+  set -m
+  bash -c '. "$1/deploy/lib/common.sh"; set +e; mysql_require_sandbox; rivetit_restore_import "$2/app.cnf" "$3" "$2/slow.sql"; echo "RC=$?" > "$2/rc.$4"' _ "$ROOT" "$W" "$DB" "$sig" >/dev/null 2>&1 &
   LP=$!
-  sleep 3
+  set +m
+  for _ in $(seq 1 120); do [[ "$(nproc_mysql)" -ge 1 ]] && break; sleep 0.25; done
+  sleep 1
   t0=$(date +%s)
   kill -"$sig" -- "-$LP" 2>/dev/null
   for _ in $(seq 1 40); do kill -0 "$LP" 2>/dev/null || break; sleep 0.25; done

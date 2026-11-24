@@ -58,7 +58,7 @@ itrtOk($r['code'] === 200, '30 keyed web failures do not lock the mobile API (se
 // IT-RT5: the password step has no account-keyed ceiling (it was an existence oracle); 25 failures for the typed identifier still lock a new address
 for ($i = 0; $i < 25; $i++) { $apiLogin('203.0.113.' . (150 + $i), 'wrong-password-' . $i); }   // 25 real wrong passwords for the typed identifier, one per address
 $r = $apiLogin('203.0.113.52', 'Correct-Horse-1!');
-itrtOk($r['code'] === 401 && !str_contains($r['body'] ?? '', 'token'), "the API's own 25 failures for the account still lock a new address (IT-RT6: a silent 401, not a 429; HTTP " . $r['code'] . ')');
+itrtOk(in_array($r['code'], [401, 429], true) && !str_contains($r['body'] ?? '', 'token'), "the API's own 25 failures for the account still lock a new address (IT-RT8: a silent 401 or, once the address ceiling is reached, the same 429 an invented name gets; HTTP " . $r['code'] . ')');
 mysqli_query($m, "DELETE FROM users WHERE user_id = $uid"); mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '203.0.113.%'");
 mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_login_key_secret = NULL WHERE company_id = 1");
 itrtDone();

@@ -169,7 +169,7 @@ printf "LOAD DATA LOCAL INFILE '%s' INTO TABLE lt;\n" "$SECRET" | mysql --defaul
 # the scratch-instance test import: a second private server
 if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; then
   D2="$T/s2"; mkdir -p "$D2/data"; mariadb-install-db --no-defaults --skip-test-db --datadir="$D2/data" --auth-root-authentication-method=normal >/dev/null 2>&1
-  mariadbd --no-defaults --datadir="$D2/data" --socket="$D2/s.sock" --skip-networking --pid-file="$D2/p.pid" --user="$(id -un)" >"$D2/log" 2>&1 & S2PID=$!
+  mariadbd --no-defaults --datadir="$D2/data" --socket="$D2/s.sock" --skip-networking --max-allowed-packet=64M --pid-file="$D2/p.pid" --user="$(id -un)" >"$D2/log" 2>&1 & S2PID=$!
   for _ in $(seq 1 40); do mariadb -S "$D2/s.sock" -uroot -e 'select 1' >/dev/null 2>&1 && break; sleep 0.5; done
   printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
