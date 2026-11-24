@@ -765,7 +765,7 @@ if (isset($_POST['edit_ticket_project'])) {
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
-    logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to $project_name", $client_id, $ticket_id);
+    logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to " . logPlain((string) getFieldById('projects', $project_id, 'project_name')), $client_id, $ticket_id);   // IT-RT9: getFieldById() is already escaped once; $project_name was escaped twice
 
     flash_alert("Project changed to <strong>$project_name</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
 
@@ -2225,7 +2225,7 @@ if (isset($_POST['bulk_add_ticket_project'])) {
             // Update ticket & insert reply
             mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
-            logAction("Ticket", "Reply", "$session_name added ticket $ticket_prefix$ticket_number - $ticket_subject to project $project_name", $client_id, $ticket_id);
+            logAction("Ticket", "Reply", "$session_name added ticket $ticket_prefix$ticket_number - " . logPlain($ticket_subject) . " to project " . logPlain($project_name), $client_id, $ticket_id);
 
 
         } // End For Each Ticket ID Loop
