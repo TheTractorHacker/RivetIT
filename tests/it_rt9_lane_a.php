@@ -210,5 +210,35 @@ itrtOk(str_contains((string) file_get_contents($root . '/api/v1/agent_linux_file
 $wipeRl();
 $n = 0; for ($i = 0; $i < 100; $i++) { if (api_rate_limit('branding_ip:' . rivetAddressBucket('2001:db8:96:1::' . dechex($i)), 60, 60, false, true)) { $n++; } }
 itrtOk($n === 60, "F3: 100 requests from 100 addresses of one /64 with Redis unreachable: $n allowed (limit 60)");
+// ---- G: tasks API: another department's milestone / project labels are not returned; {id} label objects set the label
+foreach (['task_label_links', 'task_labels', 'tasks', 'tickets', 'project_milestones', 'projects'] as $tb) { mysqli_query($m, "DELETE FROM $tb"); }
+mysqli_query($m, "INSERT INTO clients SET client_id = 1, client_name = 'R9 Dept A' ON DUPLICATE KEY UPDATE client_name = client_name");
+mysqli_query($m, "INSERT INTO clients SET client_id = 2, client_name = 'R9 Dept B' ON DUPLICATE KEY UPDATE client_name = client_name");
+mysqli_query($m, "INSERT INTO projects SET project_id = 41, project_name = 'B project', project_client_id = 2, project_prefix = 'P', project_number = 2");
+mysqli_query($m, "INSERT INTO projects SET project_id = 40, project_name = 'A project', project_client_id = 1, project_prefix = 'P', project_number = 1");
+mysqli_query($m, "INSERT INTO project_milestones SET milestone_id = 7, milestone_project_id = 41, milestone_name = 'B milestone'");
+mysqli_query($m, "INSERT INTO task_labels SET label_id = 50, label_name = 'B_secret_label', label_project_id = 41");
+mysqli_query($m, "INSERT INTO task_labels SET label_id = 51, label_name = 'global_label', label_project_id = NULL");
+mysqli_query($m, "INSERT INTO tickets SET ticket_id = 70, ticket_client_id = 0, ticket_project_id = 41, ticket_subject = 'global in B', ticket_status = 1");
+mysqli_query($m, "INSERT INTO tasks SET task_id = 100, task_name = 'checklist item', task_ticket_id = 70, task_milestone_id = 7");
+mysqli_query($m, "INSERT INTO task_label_links SET task_id = 100, label_id = 50"); mysqli_query($m, "INSERT INTO task_label_links SET task_id = 100, label_id = 51");
+mysqli_query($m, "INSERT INTO tasks SET task_id = 101, task_name = 'normal task', task_project_id = 40");
+mysqli_query($m, "INSERT INTO task_label_links SET task_id = 101, label_id = 51");
+$limA = \ITFlow\Integration\IntegrationAuth::createClient($m, 'R9 limited A', null, ['api:tasks:read', 'api:tasks:write'], '', null, 1, false, [1]);
+[$port2, $proc2] = itrtStartServer($root . '/tests/support/oidc_router.php', ['RIVETIT_RL_LOCAL_DIR' => (string) getenv('RIVETIT_RL_LOCAL_DIR')], $root);
+$b2 = "http://127.0.0.1:$port2";
+$tok = json_decode(itrtHttp($b2 . '/api/v1/oauth/token', 'POST', http_build_query(['grant_type' => 'client_credentials', 'client_id' => $limA['client_uid'], 'client_secret' => $limA['secret']]), ['Content-Type: application/x-www-form-urlencoded'])['body'], true)['access_token'] ?? '';
+$api = fn(string $meth, string $path, $body = null) => (function ($r) { return [$r['code'], json_decode($r['body'], true)]; })(itrtHttp($b2 . '/api/v1/' . $path, $meth, $body === null ? null : json_encode($body), ['Authorization: Bearer ' . $tok, 'Content-Type: application/json']));
+[$st] = $api('GET', 'tasks/100');
+$tsrc = (string) file_get_contents($root . '/api/v1/tasks.php');
+itrtOk($st === 403 && str_contains($tsrc, "'milestone_id' => !\$hidden") && str_contains($tsrc, "label_project_id'] ?? null) === null"), 'G1: a department-A client cannot read a task whose project is department B\'s at all (403; the reviewer\'s 200 could not be reproduced), and api_task_payload hides the milestone and project labels from a caller who cannot reach the project (static)');
+[$st, $j] = $api('PATCH', 'tasks/101', ['labels' => [['id' => 51]]]);
+$names = array_map(fn($l) => $l['name'], (array) ($j['labels'] ?? []));
+itrtOk($st === 200 && $names === ['global_label'], 'G2: PATCH labels [{id: 51}] on a normal task keeps / sets that label (the writer ignored an id-only object and cleared every label) (' . $st . ' ' . json_encode($names) . ')');
+[$st, $j] = $api('PATCH', 'tasks/101', ['labels' => [['name' => 'brand new']]]);
+$names = array_map(fn($l) => $l['name'], (array) ($j['labels'] ?? []));
+itrtOk($st === 200 && $names === ['brand new'], 'G3: a name still creates / selects by name (' . json_encode($names) . ')');
+@proc_terminate($proc2);
+foreach (['task_label_links', 'task_labels', 'tasks', 'tickets', 'project_milestones', 'projects'] as $tb) { mysqli_query($m, "DELETE FROM $tb"); }
 $wipeRl();
 itrtDone();

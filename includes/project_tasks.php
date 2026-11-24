@@ -136,12 +136,13 @@ function projectTaskLabelsByTask($mysqli, array $task_ids): array
     }
     $list = implode(',', $task_ids);
     $out = [];
-    $res = mysqli_query($mysqli, "SELECT l.task_id, t.label_id, t.label_name, t.label_color FROM task_label_links l JOIN task_labels t ON t.label_id = l.label_id WHERE l.task_id IN ($list) ORDER BY t.label_name ASC");
+    $res = mysqli_query($mysqli, "SELECT l.task_id, t.label_id, t.label_name, t.label_color, t.label_project_id FROM task_label_links l JOIN task_labels t ON t.label_id = l.label_id WHERE l.task_id IN ($list) ORDER BY t.label_name ASC");
     while ($r = mysqli_fetch_assoc($res)) {
         $out[intval($r['task_id'])][] = [
             'label_id' => intval($r['label_id']),
             'label_name' => (string) $r['label_name'],
             'label_color' => (string) $r['label_color'],
+            'label_project_id' => $r['label_project_id'] === null ? null : intval($r['label_project_id']),   // IT-RT9: null = a global label
         ];
     }
 
@@ -665,7 +666,7 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
  * e-mail); technical / billing go to the department's flagged contacts and its primary contacts (not archived, with a valid e-mail). Used by the save handler and
  * the modal, so the form offers only what can be answered.
  */
-function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId): bool
+function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket = true): bool
 {
     if ($type === 'any') {
         $where = 'contact_id = ' . $ticketContactId;
@@ -678,8 +679,21 @@ function taskClientApprovalReachable($mysqli, string $type, int $contactsClientI
     } else {
         return false;
     }
-    $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE $where AND contact_archived_at IS NULL AND contact_email IS NOT NULL AND contact_email != '' LIMIT 200");
+    // IT-RT9: with no outgoing mail configured nothing is e-mailed: the approval is reachable only through the department portal, which lists approvals per TICKET
+    // (never for a project-only task) and only for a contact that has a portal login
+    $set = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_smtp_host, config_smtp_provider FROM settings WHERE company_id = 1')) ?: [];
+    $mailOn = !empty($set['config_smtp_host']) || !empty($set['config_smtp_provider']);
+    if (!$mailOn) {
+        if (!$taskHasTicket) {
+            return false;
+        }
+        $where .= ' AND contact_user_id > 0';
+    }
+    $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE $where AND contact_archived_at IS NULL" . ($mailOn ? " AND contact_email IS NOT NULL AND contact_email != ''" : '') . " LIMIT 200");
     while ($res && ($r = mysqli_fetch_row($res))) {
+        if (!$mailOn) {
+            return true;   // a portal login is enough: nothing is mailed
+        }
         if (filter_var((string) $r[0], FILTER_VALIDATE_EMAIL) !== false) {
             return true;
         }

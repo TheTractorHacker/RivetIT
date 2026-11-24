@@ -34,6 +34,9 @@ $can_delete = lookupUserPermission('module_support') >= 3;
 $can_write = lookupUserPermission('module_support') >= 2;
 $ready = projectTaskPhase1Ready($mysqli);
 $labels = $ready ? (projectTaskLabelsByTask($mysqli, [$task_id])[$task_id] ?? []) : [];
+if ($task_project_hidden) {   // IT-RT9: the labels of another department's project are that department's: only the global ones show
+    $labels = array_values(array_filter($labels, static fn($l) => ($l['label_project_id'] ?? null) === null));
+}
 
 // Other (open) projects the person may move this task to
 $move_targets = [];

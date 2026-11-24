@@ -491,7 +491,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // the ticket's own contact, which a project-only task does not have.
     if ($scope === 'client') {
         // IT-RT8: the recipients are resolved BEFORE the INSERT (flagged or primary contacts with a valid e-mail; the ticket's own contact for 'any')
-        $reachable = taskClientApprovalReachable($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0);
+        $reachable = taskClientApprovalReachable($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
         if (!$reachable) {
             flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
             redirect();
@@ -726,11 +726,18 @@ if (isset($_GET['approve_ticket_task'])) {
     mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = $session_user_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_scope = 'internal'");
 
     // Notify
-    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_name approved ticket task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_client_id = $client_id, notification_user_id = $created_by");
+    // IT-RT9: the name goes into SQL ESCAPED, from the raw value (nullable_htmlentities() leaves a backslash alone: a name ending in one made the INSERT fail with HTTP 500 after
+    // the approval was recorded, and \n or \0 in a name were interpreted), and a project-only task has no ticket: the notice names the task and links to the project
+    $task_name_raw = (string) $approval_row['task_name'];
+    $task_name_sql = mysqli_real_escape_string($mysqli, $task_name_raw);
+    $approve_project_id = intval($ctx['project_id'] ?? 0);
+    $approve_text = $ticket_id > 0 ? "$session_name approved ticket task $task_name_sql" : "$session_name approved task $task_name_sql";
+    $approve_action = $ticket_id > 0 ? "ticket.php?ticket_id=$ticket_id" : "project_details.php?project_id=$approve_project_id";
+    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$approve_text', notification_action = '$approve_action', notification_client_id = $client_id, notification_user_id = $created_by");
     // TODO: Email agent
 
-    // Logging
-    logAction("Task", "Edit", "$session_name approved task " . $task_name . " (approval $approval_id)", $client_id, $task_id);
+    // Logging (logAction escapes once: the raw name)
+    logAction("Task", "Edit", "$session_name approved task " . $task_name_raw . " (approval $approval_id)", $client_id, $task_id);
 
     flash_alert("Approved");
     redirect();

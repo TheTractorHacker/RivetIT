@@ -58,6 +58,20 @@ function api_task_payload(mysqli $mysqli, int $task_id): ?array
     ));
     if (!$t) return null;
 
+    // IT-RT9: a task of a project of ANOTHER department (a global ticket's checklist item linked into it) shows that department's milestone and project labels to nobody
+    // outside it: the web modal hides them, and so does the API
+    $hidden = false;
+    $ptx = projectTaskContext($mysqli, $task_id);
+    $pid = intval($ptx['project_id'] ?? 0);
+    if ($pid > 0) {
+        $pc = intval(getFieldById('projects', $pid, 'project_client_id'));
+        $hidden = $pc > 0 ? !api_client_scope_ok($pc) : !api_internal_records_ok();
+    }
+    $labels_by_task = projectTaskLabelsByTask($mysqli, [$task_id]);
+    if ($hidden) {
+        $labels_by_task[$task_id] = array_values(array_filter($labels_by_task[$task_id] ?? [], static fn($l) => ($l['label_project_id'] ?? null) === null));
+    }
+
     return [
         'id'           => intval($t['task_id']),
         'name'         => $t['task_name'],
@@ -65,11 +79,11 @@ function api_task_payload(mysqli $mysqli, int $task_id): ?array
         'progress'     => intval($t['task_progress']),
         'due_at'       => $t['task_due'],
         'start_at'     => $t['task_start'],
-        'milestone_id' => $t['task_milestone_id'] !== null ? intval($t['task_milestone_id']) : null,
+        'milestone_id' => !$hidden && $t['task_milestone_id'] !== null ? intval($t['task_milestone_id']) : null,
         'completed_at' => $t['task_completed_at'],
         'assigned_to'  => $t['assigned_to_name'],
         'ticket_number'=> $t['ticket_number'] !== null ? $t['ticket_prefix'] . $t['ticket_number'] : null,
-    ] + projectTaskApiExtras($t, projectTaskLabelsByTask($mysqli, [$task_id])) + (projectTaskApiExtras2($mysqli, [$t])[$task_id] ?? []);
+    ] + projectTaskApiExtras($t, $labels_by_task) + (projectTaskApiExtras2($mysqli, [$t])[$task_id] ?? []);
 }
 
 /** Client that owns a task (via its project, else its ticket), checked against the caller's department scope. Returns the task context. */
@@ -211,6 +225,13 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
         $ids = is_array($body['label_ids'] ?? null) ? $body['label_ids'] : [];
         foreach ((is_array($body['labels'] ?? null) ? $body['labels'] : []) as $lab) {
             $lname = sanitizeInput(mb_substr(is_array($lab) ? (string) ($lab['name'] ?? '') : (string) $lab, 0, 100));
+            // IT-RT9: ONE rule for the writer and the unreachable-project comparator below: an object with a name is that name; an object with no name but an id / label_id is
+            // that existing label (projectTaskSetLabels keeps only labels that are global or the project's own). It used to be dropped here, so {id: N} silently cleared the labels.
+            if ($lname === '' && is_array($lab)) {
+                $given = intval($lab['id'] ?? ($lab['label_id'] ?? 0));
+                if ($given > 0) { $ids[] = $given; }
+                continue;
+            }
             if ($lname === '') continue;
             $lid = projectTaskCreateLabel($mysqli, $lname, is_array($lab) ? ($lab['color'] ?? null) : null, $project_id ?: null);
             if ($lid) $ids[] = $lid;

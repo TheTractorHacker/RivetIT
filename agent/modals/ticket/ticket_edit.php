@@ -373,9 +373,11 @@ ob_start();
                             <?php if ($project_id > 0 && !$project_listed) { ?>
                                 <?php /* IT-RT6: a project of another department (a global ticket, or a ticket linked into it): the current link stays selected so saving this form does not remove it; its name is not shown */ ?>
                                 <?php   /* IT-RT8: the name is shown when this user may know it: an administrator, a project of this ticket's own department (a completed or archived one) or a global project */
-                                $lp = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_name, project_client_id FROM projects WHERE project_id = $project_id LIMIT 1"));
-                                $lp_known = $lp && (!empty($session_is_admin) || intval($lp['project_client_id']) === 0 || intval($lp['project_client_id']) === intval($client_id)); ?>
-                                <option selected value="<?= $project_id ?>"><?= $lp_known ? nullable_htmlentities($lp['project_name']) : 'Linked project (another department)' ?></option>
+                                $lp = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_name, project_client_id, project_completed_at, project_archived_at FROM projects WHERE project_id = $project_id LIMIT 1"));
+                                // IT-RT9: the name shows to anybody who may reach the project's department (it said 'another department' for the ticket's own, completed or archived, project)
+                                $lp_known = $lp && userMayAccessClient($mysqli, intval($session_user_id), !empty($session_is_admin), intval($lp['project_client_id']));
+                                $lp_suffix = $lp_known ? (!empty($lp['project_archived_at']) ? ' (archived)' : (!empty($lp['project_completed_at']) ? ' (completed)' : '')) : ''; ?>
+                                <option selected value="<?= $project_id ?>"><?= $lp_known ? nullable_htmlentities($lp['project_name']) . $lp_suffix : 'Linked project (another department)' ?></option>
                             <?php } ?>
                         </select>
                     </div>
