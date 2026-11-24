@@ -408,7 +408,7 @@ if (isset($_POST['restore'])) {
             $rel = substr($node->getPathname(), strlen($stageReal) + 1);
             $dest = $uploadDir . $rel;
             if ($node->isLink()) { continue; }
-            if ($node->isDir()) { @mkdir($dest, 0750, true); continue; }
+            if ($node->isDir()) { @mkdir($dest, 0750, true); uploadFolderGuard($dest); continue; }   // IT-RT2 (IT-DELTA-13): an old backup has no index.php guards
             @mkdir(dirname($dest), 0750, true);
             if (!copy($node->getPathname(), $dest)) {
                 deleteDir($tempDir);
@@ -417,6 +417,7 @@ if (isset($_POST['restore'])) {
             @chmod($dest, 0640);
         }
     }
+    uploadFolderGuard(rtrim($uploadDir, '/\\'));
 
     // Verify uploads isn’t empty
     $hasFiles = false;

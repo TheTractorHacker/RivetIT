@@ -161,6 +161,7 @@ function copyDirectory($src, $dst) {
 
     if (!is_dir($dst)) {
         mkdir($dst, 0775, true);
+        uploadFolderGuard($dst);
     }
 
     $items = scandir($src);
@@ -641,6 +642,11 @@ function uploadFolderGuard($dir): bool {
     }
     if (preg_match('#(^|/)uploads/(kb|training|task_attachments)(/|$)#', $d) && !is_file($dir . '/.htaccess')) {
         $ok = (@file_put_contents($dir . '/.htaccess', "# IT-DS-34: never served directly; files are delivered by a PHP script after an access check.\nRequire all denied\n") !== false) && $ok;
+    }
+    // IT-RT2 (IT-DELTA-13): a recursive mkdir() creates the parents too; guard every folder between uploads/ and this one.
+    $parent = str_replace('\\', '/', dirname($dir));
+    if (basename($dir) !== 'uploads' && preg_match('#(^|/)uploads(/|$)#', $parent) && is_dir($parent) && $parent !== $dir) {
+        $ok = uploadFolderGuard($parent) && $ok;
     }
     return $ok;
 }
@@ -5351,9 +5357,7 @@ function moveAssetPhotoToClient($asset_id, $from_client_id, $to_client_id) {
     if (!is_file($source)) {
         return;
     }
-    if (!is_dir($target_dir)) {
-        mkdir($target_dir);
-    }
+    mkdirMissing($target_dir);
     if (!file_exists("$target_dir/$photo")) {
         rename($source, "$target_dir/$photo");
     }
@@ -5645,6 +5649,7 @@ function saveBase64Images(string $html, string $baseFsPath, string $baseWebPath,
                 if (!is_dir($targetDir)) {
                     mkdir($targetDir, 0775, true);
                 }
+                uploadFolderGuard($targetDir);
                 $folderCreated = true;
             }
 

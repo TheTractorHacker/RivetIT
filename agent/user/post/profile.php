@@ -94,6 +94,7 @@ if (isset($_POST['edit_your_user_details'])) {
             if (!file_exists("$upload_file_dir")) {
                 mkdir("$upload_file_dir");
             }
+            uploadFolderGuard($upload_file_dir);
 
             move_uploaded_file($file_tmp_path, $dest_path);
 

@@ -61,7 +61,7 @@ if (isset($_POST['add_user'])) {
     }
 
     if (!file_exists("../uploads/users/$user_id/")) {
-        mkdir("../uploads/users/$user_id");
+        mkdirMissing("../uploads/users/$user_id");
     }
 
     // Check for and process image/photo
@@ -268,7 +268,7 @@ if (isset($_POST['edit_user'])) {
     }
 
     if (!file_exists("../uploads/users/$user_id/")) {
-        mkdir("../uploads/users/$user_id");
+        mkdirMissing("../uploads/users/$user_id");
     }
 
     // Check for and process image/photo

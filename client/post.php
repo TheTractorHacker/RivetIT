@@ -1218,6 +1218,7 @@ if (isset($_POST['client_upload_document'])) {
     if (!is_dir($client_dir)) {
         mkdir($client_dir, 0755, true);
     }
+    uploadFolderGuard($client_dir);
 
     // Allowed file extensions for documents
     $allowedExtensions = ['pdf', 'doc', 'docx', 'txt', 'md', 'odt', 'rtf'];

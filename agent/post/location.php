@@ -24,7 +24,7 @@ if(isset($_POST['add_location'])){
     }
 
     if(!file_exists("../uploads/clients/$client_id")) {
-        mkdir("../uploads/clients/$client_id");
+        mkdirMissing("../uploads/clients/$client_id");
     }
 
     // Geocoded once here at save time and cached, not looked up again on
@@ -115,7 +115,7 @@ if(isset($_POST['edit_location'])){
     }
 
     if(!file_exists("../uploads/clients/$client_id")) {
-        mkdir("../uploads/clients/$client_id");
+        mkdirMissing("../uploads/clients/$client_id");
     }
 
     // Re-geocode when the address CHANGED, and also when it did not change but we
