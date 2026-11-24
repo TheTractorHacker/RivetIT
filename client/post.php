@@ -694,6 +694,7 @@ if (isset($_POST['edit_profile'])) {
     }
     $pw_check = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id"));
     if (!$pw_check || !password_verify($current_password, (string) $pw_check['user_password'])) {
+        portalReauthFailed((int) $session_user_id, 'portal password change');
         flash_alert('Your current password is not correct.', 'danger');
         redirect('profile.php');
     }
@@ -913,6 +914,7 @@ if (isset($_POST['enable_portal_mfa'])) {
     }
     $enrol_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id AND user_type = 2"));
     if (!$enrol_row || !password_verify((string) ($_POST['current_password'] ?? ''), (string) $enrol_row['user_password'])) {
+        portalReauthFailed((int) $session_user_id, 'portal 2FA enrolment');
         logAction("Department Login", "Edit", "Department contact $session_contact_name failed the password check to enrol 2FA", $session_client_id, $session_user_id);
         flash_alert('Your current password is not correct. Two-factor authentication was not changed.', 'danger');
         redirect('profile.php');
@@ -966,6 +968,7 @@ if (isset($_POST['disable_portal_mfa'])) {
     $mfa_code = trim((string) ($_POST['mfa_code'] ?? ''));
     $code_ok = $mfa_seed !== '' && strlen($mfa_code) === 6 && ctype_digit($mfa_code) && TokenAuth6238::verify($mfa_seed, $mfa_code);
     if (!$pw_row || !password_verify((string) ($_POST['current_password'] ?? ''), $pw_row['user_password']) || !$code_ok) {
+        portalReauthFailed((int) $session_user_id, 'turning portal 2FA off');
         logAction("Department Login", "Edit", "Department contact $session_contact_name failed the password/code check to turn 2FA off", $session_client_id, $session_user_id);
         flash_alert("Password or code incorrect. Two-factor authentication was not changed.", 'danger');
         redirect('profile.php');

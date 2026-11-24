@@ -86,17 +86,27 @@ function portalEmailClaimable($mysqli, string $emailSql, int $exceptContactId = 
 }
 
 /**
- * Throttle for the current-password checks behind portal account-security actions (password change, turning 2FA off): a stolen session
- * must not become an online password-guessing oracle (IT-DS-104). Counts every attempt (fails open when Redis is
- * unavailable, like the sign-in throttle). @return bool true when the attempt may proceed
+ * Throttle for the current-password checks behind portal account-security actions (password change, turning 2FA on / off): a stolen session
+ * must not become an online password-guessing oracle (IT-DS-104). IT-RT3: counted in the database (failed checks recorded as 'auth.reauth_failed' audit
+ * events, 5 in 10 minutes, the same lock the agent side uses), not in Redis: with Redis unreachable the Redis-only counter allowed unlimited guesses.
+ * Only a FAILED check counts (portalReauthFailed()); a correct password does not spend budget. @return bool true when the attempt may proceed
  */
 function portalReauthAllowed(int $userId): bool
 {
-    if (!function_exists('rivetRateLimit')) {
-        require_once __DIR__ . '/redis_guards.php';
+    require_once __DIR__ . '/reauth_throttle.php';
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli)) {
+        return false;   // no database handle: fail closed
     }
 
-    return rivetRateLimit('portal_reauth:' . $userId, 5, 900)['allowed'];
+    return !reauthIsLocked($db, $userId);
+}
+
+/** IT-RT3: a wrong current password (or wrong code) on a portal account-security action: counts toward the lock above. */
+function portalReauthFailed(int $userId, string $action): void
+{
+    require_once __DIR__ . '/reauth_throttle.php';
+    reauthRecordFailure($userId, $action);
 }
 
 /** The authenticator-app QR code as a data: URI, drawn in-process, so the TOTP seed is never in a request URL or an access log (IT-DS-103). */
