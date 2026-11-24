@@ -36,6 +36,12 @@ dsF_ok($cnt === 1, 'T5: restricted agent: per-script run counts exclude other de
 dsF_ok(count($runs) === 2 && count($pick) === 2 && $cnt === 2, 'T5: admin still sees everything');
 [$runs, $pick, $cnt] = $run('', false);
 dsF_ok(count($runs) === 2 && $cnt === 2, 'T5: unrestricted agent (no department rows) still sees everything');
+// IT-RT2 (legacy page, global devices): a device with no department (client 0) is visible to a restricted agent, as it already is for running scripts
+$db->query("INSERT INTO assets SET asset_id = 300, asset_name = 'global1', asset_client_id = 0");
+$db->query("INSERT INTO asset_rmm_links SET id = 3, asset_id = 300, hostname = 'h-g', rmm_status = 'online', tactical_agent_id = 'x3'");
+$db->query("INSERT INTO rmm_script_runs SET id = 3, script_id = 1, asset_id = 300, status = 'completed', output = 'global-output', started_at = NOW()");
+[$runs, $pick, $cnt] = $run('1', false);
+dsF_ok(in_array(300, $pick, true) && in_array(3, $runs, true) && !in_array(200, $pick, true) && !in_array(2, $runs, true), 'T5: restricted agent also sees department-less (client 0) devices and runs, still not another department');
 $dash = (string) file_get_contents(dirname(__DIR__) . '/agent/rmm_dashboard.php');
 dsF_ok(str_contains($dash, 'FROM rmm_script_runs WHERE started_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) $rmm_asset_scope'), 'T5: dashboard Script Runs 24h count is scoped');
 foreach (['rmm_script_runs', 'rmm_scripts', 'assets', 'asset_rmm_links'] as $t) { $db->query("DELETE FROM $t"); }

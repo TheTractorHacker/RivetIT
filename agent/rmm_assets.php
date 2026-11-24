@@ -79,7 +79,7 @@ foreach ($f_health as $h) {
         'disk' => " AND arl.rmm_disk_percent>=85", 'cpu' => " AND arl.rmm_cpu_percent>=85", 'ram' => " AND arl.rmm_ram_percent>=85"][$h];
 }
 // Client-restricted techs should only see assets for clients they have access to
-if ($client_access_string && !$session_is_admin) { $where .= " AND a.asset_client_id IN ($client_access_string)"; }
+if ($client_access_string && !$session_is_admin) { $where .= " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))"; }
 
 $sql_links = mysqli_query($mysqli,
     "SELECT arl.*, a.asset_id, a.asset_name, a.asset_type, a.asset_client_id, a.asset_archived_at,
@@ -142,7 +142,7 @@ $sql_tiles = mysqli_query($mysqli,
      LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
      WHERE arl.integration_id=" . ($f_intg ?: 'arl.integration_id')
      // IT-RT-IT-DELTA-14: the same department scoping as the row list above, so a restricted agent's tiles count only what they can see
-     . ($client_access_string && !$session_is_admin ? " AND a.asset_client_id IN ($client_access_string)" : '')
+     . ($client_access_string && !$session_is_admin ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '')
 );
 while ($tl = mysqli_fetch_assoc($sql_tiles)) {
     $taid = intval($tl['asset_id']);
