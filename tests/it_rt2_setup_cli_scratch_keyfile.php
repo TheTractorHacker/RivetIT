@@ -11,12 +11,7 @@ $m = itrtDb();
 $tmp = sys_get_temp_dir() . '/rt2cli_' . bin2hex(random_bytes(4));
 mkdir("$tmp/scripts", 0700, true);
 copy("$root/scripts/setup_cli.php", "$tmp/scripts/setup_cli.php");
-$vendor = '';
-foreach ([$root . '/vendor', (string) getenv('RIVETIT_TEST_VENDOR')] as $cand) {
-    if ($cand === '' || !is_file($cand . '/autoload.php')) { continue; }
-    exec(escapeshellcmd(PHP_BINARY) . ' -r ' . escapeshellarg('require ' . var_export($cand . '/autoload.php', true) . ';') . ' >/dev/null 2>&1', $o, $vrc);
-    if ($vrc === 0) { $vendor = $cand; break; }
-}
+$vendor = rivetitTestUsableVendor($root);   // this checkout's vendor/, or RIVETIT_TEST_VENDOR (a worktree can carry an incomplete one)
 if ($vendor === '') { echo "SKIP  (loud) no usable vendor/ and RIVETIT_TEST_VENDOR is unset\n"; shell_exec('rm -rf ' . escapeshellarg($tmp)); exit(0); }
 foreach (['plugins', 'db.sql'] as $l) { symlink("$root/$l", "$tmp/$l"); }
 symlink($vendor, "$tmp/vendor");

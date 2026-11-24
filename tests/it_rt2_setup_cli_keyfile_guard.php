@@ -37,12 +37,7 @@ dsF_ok($err !== null, 'a ".." path that lands inside the app folder is refused')
 dsF_ok($abs === '' && $err === null, 'no value: nothing to resolve');
 // the CLI, from a temp tree
 // vendor/: this checkout's, or one named by RIVETIT_TEST_VENDOR (a worktree may carry an incomplete vendor/)
-$vendor = '';
-foreach ([$root . '/vendor', (string) getenv('RIVETIT_TEST_VENDOR')] as $cand) {
-    if ($cand === '' || !is_file($cand . '/autoload.php')) { continue; }
-    exec(escapeshellcmd(PHP_BINARY) . ' -r ' . escapeshellarg('require ' . var_export($cand . '/autoload.php', true) . ';') . ' >/dev/null 2>&1', $o, $vrc);
-    if ($vrc === 0) { $vendor = $cand; break; }
-}
+$vendor = rivetitTestUsableVendor($root);   // this checkout's vendor/, or RIVETIT_TEST_VENDOR (a worktree can carry an incomplete one)
 if ($vendor === '') {
     echo "SKIP  CLI checks (loud): no usable vendor/ (this checkout's is incomplete and RIVETIT_TEST_VENDOR is unset) - setup_cli.php loads functions.php, which needs it. The pure-function checks above ran.\n";
 } else {

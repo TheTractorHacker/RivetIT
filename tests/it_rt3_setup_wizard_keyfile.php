@@ -11,12 +11,7 @@ $root = dirname(__DIR__);
 $db = dsF_db();
 $sock = (string) getenv('RIVETIT_TEST_DB_SOCK');
 if ($sock === '' || !file_exists($sock)) { echo "SKIP  (loud) needs RIVETIT_TEST_DB_SOCK (a private server socket)\n"; exit(0); }
-$vendor = '';
-foreach ([$root . '/vendor', (string) getenv('RIVETIT_TEST_VENDOR')] as $cand) {
-    if ($cand === '' || !is_file($cand . '/autoload.php')) { continue; }
-    exec(escapeshellcmd(PHP_BINARY) . ' -r ' . escapeshellarg('require ' . var_export($cand . '/autoload.php', true) . ';') . ' >/dev/null 2>&1', $o, $vrc);
-    if ($vrc === 0) { $vendor = $cand; break; }
-}
+$vendor = rivetitTestUsableVendor($root);   // this checkout's vendor/, or RIVETIT_TEST_VENDOR (a worktree can carry an incomplete one)
 if ($vendor === '') { echo "SKIP  (loud) no usable vendor/ and RIVETIT_TEST_VENDOR is unset\n"; exit(0); }
 // the wizard imports db.sql into an EMPTY database: clear the scratch one (it ends up with the full schema again, as other tests expect)
 $db->query('SET FOREIGN_KEY_CHECKS = 0');
