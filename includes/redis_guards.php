@@ -473,7 +473,7 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
  *    rows in the database (web + mobile API together), so it does not fail open without Redis.
  * Requests already refused by an earlier bucket do not count against the later ones. @return int 0 when allowed, otherwise seconds to wait
  */
-function rivetLoginThrottle(string $email, string $ip): int
+function rivetLoginThrottle(string $email, string $ip, bool $keyless = false): int
 {
     $isMfa = (bool) preg_match('/^p?mfa:/', $email);
     $budget = $isMfa ? RIVET_LOGIN_ACCOUNT_BUDGET_MFA : RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD;
@@ -493,7 +493,10 @@ function rivetLoginThrottle(string $email, string $ip): int
     if (!$byPair['allowed']) {
         return max(1, (int) $byPair['retry_after']);
     }
-    $byAccount = rivetRateLimit('login:acct:' . $acct, $budget, 300);
+    // IT-RT4: $keyless = the hidden login key is required and this request did not present it. Such an attempt is not a guess at the account's password
+    // (the key is checked before any password), so it must not spend the account-wide Redis bucket: strangers without the key could otherwise lock
+    // key-holding agents out of the web from new networks. It still spends the per-address and per-(account, address) buckets above.
+    $byAccount = $keyless ? ['allowed' => true, 'remaining' => $budget, 'retry_after' => 0] : rivetRateLimit('login:acct:' . $acct, $budget, 300);
     $overDb = rivetAccountFailures($email === '' ? '' : (string) preg_replace('/^p?mfa:/', '', $email), $isMfa ? 'mfa' : 'password') >= $budget;
     if (!$byAccount['allowed'] || $overDb) {
         $recognised = rivetLoginRecognisedIp($email, $rawIp);

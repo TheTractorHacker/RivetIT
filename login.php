@@ -398,7 +398,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
         } else {
             // Password-guessing throttle (Redis through RivetCore; open if Redis is unavailable).
             require_once __DIR__ . '/includes/redis_guards.php';
-            $login_wait = rivetLoginThrottle($email, (string) getIP());
+            // IT-RT4: a keyless attempt (login key required, key not presented) is charged to its address only, never to the account
+            $keyless_attempt = $config_login_key_required
+                && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']));
+            $login_wait = rivetLoginThrottle($email, (string) getIP(), $keyless_attempt);
             if ($login_wait > 0) {
                 header("HTTP/1.1 429 Too Many Requests");
                 header("Retry-After: $login_wait");
