@@ -23,11 +23,11 @@
 /** The legacy upload name: md5 hex + two base64url characters + extension. */
 const RIVET_LEGACY_UPLOAD_NAME_RE = '[0-9a-f]{32}[A-Za-z0-9_-]{2}[.][A-Za-z0-9]{1,10}';
 
-/** @return array{renamed:int, skipped:list<string>, planned:list<string>} */
+/** @return array{renamed:int, skipped:list<string>, planned:list<string>, mapping:list<string>} */
 function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply): array
 {
     $uploadsDir = rtrim($uploadsDir, '/');
-    $out = ['renamed' => 0, 'skipped' => [], 'planned' => []];
+    $out = ['renamed' => 0, 'skipped' => [], 'planned' => [], 'mapping' => []];
     $legacy = '/^' . RIVET_LEGACY_UPLOAD_NAME_RE . '$/';
 
     // ---- 1. rows that name a file: group by (folder, owner, old name)
@@ -64,7 +64,8 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
     // ---- 2. text that names a ticket file: ONE pass over the text columns (no LIKE scan per row)
     // textIndex["tickets/<ticket id>/<name>"] = [table#id => [table, idCol, textCol, id]]; the ticket id is the one in the path, else the row's own ticket
     $textIndex = [];
-    $pattern = '~(?<![0-9A-Za-z_-])(?:uploads/tickets/(\d+)/)?(' . RIVET_LEGACY_UPLOAD_NAME_RE . ')~';
+    // IT-RT4: a link may also name a client file (uploads/clients/<client id>/<name>); a bare name is a ticket attachment of that ticket
+    $pattern = '~(?<![0-9A-Za-z_-])(?:uploads/(tickets|clients)/(\d+)/)?(' . RIVET_LEGACY_UPLOAD_NAME_RE . ')~';
     foreach ([['ticket_replies', 'ticket_reply_id', 'ticket_reply', 'ticket_reply_ticket_id'], ['tickets', 'ticket_id', 'ticket_details', 'ticket_id']] as [$t, $idCol, $col, $ticketCol]) {
         $res = $db->query("SELECT `$idCol` AS id, `$ticketCol` AS tid, `$col` AS body FROM `$t` WHERE `$col` REGEXP '" . RIVET_LEGACY_UPLOAD_NAME_RE . "'");
         while ($res && ($row = $res->fetch_assoc())) {
@@ -72,13 +73,24 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
                 continue;
             }
             foreach ($mm as $hit) {
-                $owner = ($hit[1] ?? '') !== '' ? (int) $hit[1] : (int) $row['tid'];
-                if ($owner !== (int) $row['tid']) {
-                    // IT-RT3: text of ticket A that names ticket B's folder is never rewritten (it is not this ticket's own file): report it
-                    $out['skipped'][] = "$t#{$row['id']} (ticket {$row['tid']}) names tickets/$owner/{$hit[2]}: cross-ticket reference, not rewritten - review by hand";
+                $folder = ($hit[1] ?? '') !== '' ? $hit[1] : 'tickets';
+                $name = $hit[3];
+                $owner = ($hit[2] ?? '') !== '' ? (int) $hit[2] : (int) $row['tid'];
+                if ($folder === 'clients') {
+                    // a client file is rewritten in place wherever it is linked from; a link to a client file no row names is reported
+                    if (isset($groups["clients/$owner/$name"])) {
+                        $textIndex["clients/$owner/$name"][$t . '#' . $row['id']] = [$t, $idCol, $col, (int) $row['id']];
+                    } else {
+                        $out['skipped'][] = "$t#{$row['id']} names clients/$owner/$name: no file row names it, not rewritten - review by hand";
+                    }
                     continue;
                 }
-                $textIndex["tickets/$owner/{$hit[2]}"][$t . '#' . $row['id']] = [$t, $idCol, $col, (int) $row['id']];
+                if ($owner !== (int) $row['tid']) {
+                    // IT-RT3: text of ticket A that names ticket B's folder is never rewritten (it is not this ticket's own file): report it
+                    $out['skipped'][] = "$t#{$row['id']} (ticket {$row['tid']}) names tickets/$owner/$name: cross-ticket reference, not rewritten - review by hand";
+                    continue;
+                }
+                $textIndex["tickets/$owner/$name"][$t . '#' . $row['id']] = [$t, $idCol, $col, (int) $row['id']];
             }
         }
     }
@@ -111,7 +123,7 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
         }
         $note = count($g['rows']) . ' row(s)' . (count($texts) ? ', ' . count($texts) . ' text reference(s)' : '') . (count($g['rows']) > 1 ? ', shared by several rows' : '');
         if (!$apply) {
-            $out['planned'][] = "$label -> $new ($note)";
+            $out['planned'][] = "$label ($note; a new random name is chosen on --apply)";
             continue;
         }
         $done = [];
@@ -134,6 +146,7 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
             continue;
         }
         $out['renamed']++;
+        $out['mapping'][] = "$label -> {$g['folder']}/{$g['owner']}/$new";
     }
 
     // ---- 4. legacy-named files that nothing references: report, never touch
@@ -173,7 +186,7 @@ function rivetLegacyRenameUpdateDb(\mysqli $db, array $g, string $new, array $te
             }
         }
         // a bare name in a ticket's own text belongs to that ticket's folder; a path names its folder: only this folder's links are rewritten
-        $pathRe = '~(?<![0-9A-Za-z_-])(uploads/tickets/(\d+)/)?' . preg_quote($old, '~') . '(?![0-9A-Za-z_-])~';
+        $pathRe = '~(?<![0-9A-Za-z_-])(uploads/(tickets|clients)/(\d+)/)?' . preg_quote($old, '~') . '(?![0-9A-Za-z_-])~';
         foreach ($texts as [$t, $idCol, $col, $id]) {
             $tidCol = $t === 'ticket_replies' ? 'ticket_reply_ticket_id' : 'ticket_id';
             $r = $db->query("SELECT `$col` AS body, `$tidCol` AS tid FROM `$t` WHERE `$idCol` = $id FOR UPDATE");
@@ -183,9 +196,13 @@ function rivetLegacyRenameUpdateDb(\mysqli $db, array $g, string $new, array $te
             }
             $tid = (int) $row['tid'];
             $body = (string) preg_replace_callback($pathRe, static function (array $m) use ($g, $new, $tid): string {
-                $owner = ($m[1] ?? '') !== '' ? (int) $m[2] : $tid;
+                if (($m[1] ?? '') === '') {
+                    // a bare name is the ticket's own attachment: never a client file
+                    return ($g['folder'] === 'tickets' && $tid === $g['owner']) ? $new : $m[0];
+                }
+                $same = $m[2] === $g['folder'] && (int) $m[3] === $g['owner'];
 
-                return ($owner === $tid && $owner === $g['owner']) ? ($m[1] ?? '') . $new : $m[0];
+                return ($same && ($g['folder'] === 'clients' || $tid === $g['owner'])) ? $m[1] . $new : $m[0];
             }, (string) $row['body']);
             if ($body !== (string) $row['body']) {
                 $stmt = $db->prepare("UPDATE `$t` SET `$col` = ? WHERE `$idCol` = ?");
