@@ -68,7 +68,7 @@ $password_ok = password_verify($password, ($user && !$pa_silent) ? (string) $use
 
 if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) {
     // IT-RT6: one statement for every refusal (a wrong password, a silent lock, an unknown name: user id 0 matches nothing)
-    mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . (($user && !$password_ok) ? intval($user['user_id']) : 0));
+    mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . (($user && !$pa_silent && !$password_ok) ? intval($user['user_id']) : 0));   // IT-RT8: a silent refusal charges nobody (as api/v1/auth.php)
     // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }

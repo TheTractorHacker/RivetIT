@@ -53,7 +53,17 @@ require_once __DIR__ . '/includes/redis_guards.php';
 $login_log_floor = rivetLogsFloorIdSince($mysqli, 600);   // IT-RT3: the rows of the last ten minutes, found by time on the primary key (this count used to scan the whole table)
 $failed_login_count = rivetLoginAddressFailures($mysqli, (string) $session_ip, $login_log_floor, 600);   // IT-RT5: per address bucket (an IPv6 /64), on the company clock
 
-if ($failed_login_count >= 15) {
+// IT-RT8: the address lockout never blocks a GET (the page stays reachable, so a host sharing the /64 or the NAT cannot make the form unreachable for everybody) and
+// lets a POST through for an e-mail this address has signed in to before (rivetLoginRecognisedIp); the per-pair, per-address and per-account limits of
+// rivetLoginThrottle() still apply to that POST.
+$login_addr_blocked = $failed_login_count >= 15 && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+if ($login_addr_blocked) {
+    $typed_for_recog = strtolower(trim((string) ($_POST['email'] ?? '')));
+    if ($typed_for_recog !== '' && filter_var($typed_for_recog, FILTER_VALIDATE_EMAIL) && rivetLoginRecognisedIp($typed_for_recog, (string) $session_ip)) {
+        $login_addr_blocked = false;
+    }
+}
+if ($login_addr_blocked) {
     // Make sure global session_user_id is not required here (will be 0 anyway)
     // IT-RT3: one 'Blocked' row per address per ten minutes. Every GET of this page from a blocked address used to write a log row and an audit event
     // (1000 rows in 7 s), which let anyone fill the log table with noise and push real failures out of every row-bounded counter.
@@ -382,7 +392,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
         $email    = sanitizeInput($_POST['email'] ?? '');
         $password = $_POST['password'] ?? '';
 
-        if (empty($email) || empty($password) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        // IT-RT8: the RAW address is validated (sanitizeInput() puts a backslash before an apostrophe, which made every o'brien@... address invalid)
+        if (empty($email) || empty($password) || !filter_var(trim((string) ($_POST['email'] ?? '')), FILTER_VALIDATE_EMAIL)) {
             header("HTTP/1.1 401 Unauthorized");
             $response = "
               <div class='alert alert-danger'>

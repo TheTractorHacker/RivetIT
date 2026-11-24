@@ -54,9 +54,9 @@ $r2 = $gate('198.18.61.2', 'Account Six', $u, 'acct6@example.test');
 itrtOk($r1 === -2 && $r2 === -2, "A2: an address the account never used is refused silently under EITHER spelling (gate $r1 / $r2; was 0 = proceed to verify the password)");
 $before = (int) $val("SELECT COUNT(*) FROM logs WHERE log_user_id = $u AND log_type = 'API Login' AND log_action = 'Failed'");
 $reset();
-for ($i = 0; $i < 6; $i++) { $gate('198.18.62.' . $i, 'acct6@example.test', $u, 'acct6@example.test'); }
+for ($i = 0; $i < 12; $i++) { $reset(); $gate('198.18.62.1', 'acct6@example.test', $u, 'acct6@example.test'); }   // IT-RT8: a silent refusal writes its row now, bounded by the per-address cap
 $after = (int) $val("SELECT COUNT(*) FROM logs WHERE log_user_id = $u AND log_type = 'API Login' AND log_action = 'Failed'");
-itrtOk($after === $before, "A3: the silent refusals write no further failure row ($before -> $after), so the count cannot grow without bound");
+itrtOk($after - $before <= RIVET_API_SIGNIN_PAIR_LIMIT, "A3: 12 silent refusals from one address write at most " . RIVET_API_SIGNIN_PAIR_LIMIT . " rows ($before -> $after): bounded, and the same rows an invented name writes");
 $thr = (int) $val("SELECT COUNT(*) FROM logs WHERE log_type = 'API Login' AND log_action = 'Throttled' AND log_ip LIKE '198.18.6%'");
 itrtOk($thr >= 1 && $thr <= 12, "A4: the owner can see it: $thr deduplicated 'Throttled' audit rows");
 // the real user's usual address: recognised -> never refused by the account layer (the per-address caps still apply)

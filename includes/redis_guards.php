@@ -66,27 +66,87 @@ function rivetWithLock(string $name, int $ttlSeconds, callable $fn): array
 }
 
 /**
- * @param bool $failClosed refuse (instead of allowing) when Redis is unavailable, switched off or errors; for credential-guessing surfaces
- * @return array{allowed:bool, remaining:int, retry_after:int} allowed when Redis is unavailable unless $failClosed
+ * IT-RT8: a fixed-window counter in a private folder of the system temp directory, for the unauthenticated surfaces that must still be bounded when Redis is
+ * down or switched off (the crash-report intake, the token endpoints, the agent build host). One small file per bucket, flock-ed; files of expired windows are
+ * deleted as they are met and by a 1-in-200 sweep. Fails open when the folder cannot be used. Per web server host (it is not shared between hosts).
+ * @return array{allowed:bool, remaining:int, retry_after:int}
  */
-function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $failClosed = false): array
+function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): array
+{
+    $open = ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];
+    try {
+        $win = max(1, $windowSeconds);
+        $dir = rtrim(sys_get_temp_dir(), '/') . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);
+        if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
+            return $open;
+        }
+        $file = $dir . '/' . sha1($bucket) . '.rl';
+        $h = @fopen($file, 'c+');
+        if (!$h) {
+            return $open;
+        }
+        try {
+            if (!flock($h, LOCK_EX)) {
+                return $open;
+            }
+            $raw = trim((string) stream_get_contents($h));
+            [$start, $count] = array_map('intval', array_pad(explode(' ', $raw), 2, '0'));
+            $now = time();
+            if ($start <= 0 || $now - $start >= $win) {
+                $start = $now;
+                $count = 0;
+            }
+            $count++;
+            ftruncate($h, 0);
+            rewind($h);
+            fwrite($h, $start . ' ' . $count);
+            $retry = max(1, $start + $win - $now);
+        } finally {
+            fclose($h);   // releases the lock
+        }
+        if (random_int(1, 200) === 1) {
+            foreach ((array) glob($dir . '/*.rl') as $f) {
+                if (@filemtime($f) !== false && time() - filemtime($f) > 86400) {
+                    @unlink($f);
+                }
+            }
+        }
+
+        return ['allowed' => $count <= $limit, 'remaining' => max(0, $limit - $count), 'retry_after' => $count <= $limit ? 0 : $retry];
+    } catch (\Throwable $e) {
+        return $open;
+    }
+}
+
+/**
+ * @param bool $failClosed refuse (instead of allowing) when Redis is unavailable, switched off or errors; for credential-guessing surfaces
+ * @param bool $localFallback IT-RT8: when Redis is unavailable, count in rivetRateLimitLocal() instead of allowing everything (the unauthenticated intake surfaces)
+ * @return array{allowed:bool, remaining:int, retry_after:int} allowed when Redis is unavailable unless $failClosed or $localFallback
+ */
+function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $failClosed = false, bool $localFallback = false): array
 {
     static $limiter = false;
     $unavailable = ['allowed' => !$failClosed, 'remaining' => $failClosed ? 0 : $limit, 'retry_after' => $failClosed ? $windowSeconds : 0];
+    if ($localFallback && !$failClosed) {
+        $local = static fn (): array => rivetRateLimitLocal($bucket, $limit, $windowSeconds);
+    } else {
+        $local = static fn (): array => $unavailable;
+    }
     if ($limiter === false) {
         $limiter = rivetRedisGuardsOn() && class_exists(\RivetCore\Redis\RateLimiter::class) ? new \RivetCore\Redis\RateLimiter(rivetRedisProvider(), rivetRedisKeyPrefix()) : null;
     }
     if ($limiter === null) {
-        return $unavailable;
+        return $local();
     }
-    if ($failClosed) {
+    if ($failClosed || $localFallback) {
         // IT-RT-IT-AUTH-5: RivetCore's RateLimiter::hit() swallows every Redis error (and a missing client) and answers "allowed", so the
         // $unavailable branch below was never reached and "fail closed" did nothing with Redis down. For a fail-closed caller the same
         // fixed-window counter (identical key layout and Lua) is run here directly, so a missing client or any Redis error refuses.
+        // IT-RT8: the same for a caller with a local fallback (it must SEE the Redis error to switch to the file counter).
         try {
             $client = rivetRedisProvider()->client();
             if (!$client) {
-                return $unavailable;
+                return $local();
             }
             [$count, $ttl] = $client->eval(
                 "local c = redis.call('incr', KEYS[1]) if c == 1 then redis.call('expire', KEYS[1], ARGV[1]) end return {c, redis.call('ttl', KEYS[1])}",
@@ -98,7 +158,7 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
 
             return ['allowed' => $count <= $limit, 'remaining' => max(0, $limit - $count), 'retry_after' => $count <= $limit ? 0 : max(1, (int) $ttl)];
         } catch (\Throwable $e) {
-            return $unavailable;
+            return $local();
         }
     }
     try {
@@ -237,7 +297,9 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
     $now = rivetGuardNow($db);
     try {
         // IT-RT3: $apiOnly counts the mobile / employee API's own rows ('API Login'); the web counts both
-        $types = $apiOnly ? "log_type = 'API Login'" : "log_type IN ('Login','API Login')";
+        // IT-RT8: the web PASSWORD budget counts web rows only. Counting the API's rows by account id (an invented name has no id, so its API rows never counted) made the web
+        // answer 429 sooner for a real account once mobile guesses existed: an account-existence oracle across the two channels. The second-factor budget stays shared.
+        $types = $apiOnly ? "log_type = 'API Login'" : ($kind === 'mfa' ? "log_type IN ('Login','API Login')" : "log_type = 'Login'");
         // IT-RT3: $fromIp narrows the count to one client address (an IPv6 address counts as its whole /64)
         $ipSql = $fromIp === null ? '' : ' AND ' . rivetBucketSql(rivetAddressBucket($fromIp));   // IT-RT7: the bucket is matched in SQL (one COUNT, no per-address rows)
         $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND $types AND log_action = ? AND log_created_at > ($now - INTERVAL $win SECOND)
@@ -275,8 +337,12 @@ function rivetLoginTypedFailures(string $email, int $windowSeconds = 300, bool $
         $win = max(1, $windowSeconds);
         $floor = rivetLogsFloorIdSince($db, $win);
         $now = rivetGuardNow($db);
-        $none = $unknownOnly ? ' AND NOT EXISTS (SELECT 1 FROM users WHERE user_email = ?)' : ' AND ? = ?';
-        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action = 'Failed' AND log_user_id = 0 AND log_description = ?
+        // IT-RT8: only an ACTIVE account counts as "an account has this e-mail" (an archived or disabled one is refused by the sign-in query like an invented name,
+        // its failures carry no account id, so they must be counted here), and the keyless path counts the typed e-mail's rows whatever account id they carry (a
+        // dual-role e-mail: the department contact's failure rows carry the contact's id)
+        $none = $unknownOnly ? ' AND NOT EXISTS (SELECT 1 FROM users WHERE user_email = ? AND user_status = 1 AND user_archived_at IS NULL)' : ' AND ? = ?';
+        $idSql = $unknownOnly ? ' AND log_user_id = 0' : '';
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action = 'Failed'$idSql AND log_description = ?
             AND log_created_at > ($now - INTERVAL $win SECOND)$none");
         if (!$stmt) {
             return 0;
@@ -422,6 +488,23 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     // recognised IPv6 client was throttled). An IPv4 address is matched exactly; an IPv6 address is recognised when any address the account signed in
     // from in the last 30 days sits in the same /64 (a privacy-extension address rotates inside its /64 every day or so).
     $bucket = rivetAddressBucket($ip);
+    // IT-RT8: the scan below reads up to 3,000,000 log rows. A negative answer is remembered for 2 minutes (Redis) and for the request (memo), for a real and an
+    // invented e-mail alike, so a flood of attempts at one name or from one address runs the scan once, not once per request.
+    $memo = &$GLOBALS['rivet_recog_memo'];
+    $memo ??= [];
+    $negKey = null;
+    $mk = hash('sha256', strtolower($email) . '|' . $bucket);
+    if (isset($memo[$mk])) {
+        return $memo[$mk];
+    }
+    try {
+        if (rivetRedisGuardsOn() && ($rc = rivetRedisProvider()->client())) {
+            $negKey = rivetRedisKeyPrefix() . 'recogneg:' . $mk;
+            if ($rc->get($negKey) !== null) {
+                return $memo[$mk] = false;
+            }
+        }
+    } catch (\Throwable $e) { /* the lookup below */ }
     try {
         $floor = rivetRecognisedFloor($db);
         $e = strtolower($email);
@@ -436,8 +519,14 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
         $stmt->bind_param('is', $floor, $e);
         $stmt->execute();
         $found = $stmt->get_result();
+        $yes = $found && $found->num_rows > 0;
+        if (!$yes && $negKey !== null) {
+            try {
+                $rc->setex($negKey, 120, '1');
+            } catch (\Throwable $e2) { /* not cached */ }
+        }
 
-        return $found && $found->num_rows > 0;
+        return $memo[$mk] = $yes;
     } catch (\Throwable $e) {
         return false;
     }
@@ -485,6 +574,7 @@ function rivetRecognisedAddrKey(string $ip): string
 /** IT-RT4: remember for 30 days that user $userId signed in from $ip. Called from logAction() for every successful sign-in row. Fails quietly without Redis. */
 function rivetRecognisedRemember(int $userId, string $ip): void
 {
+    unset($GLOBALS['rivet_recog_memo']);   // IT-RT8: a sign-in just now ends any "not recognised" answer remembered for this request
     if ($userId < 1 || $ip === '' || !rivetRedisGuardsOn()) {
         return;
     }
@@ -551,7 +641,11 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
     $lock = 'logroom:' . $type . '|' . $action . '|' . $bucket;
     // IT-RT7: with Redis the per-bucket cap above already serialises most repeats, so the lock waits up to a second instead of dropping a legitimate concurrent row
     // (60 parallel failures from one /64 wrote 3 rows where the cap allows 10); without Redis it stays a zero-wait lock (the refusal is then the cap).
-    $gotLock = rivetSigninLock($db, $lock, rivetRedisGuardsOn() ? 1 : 0);   // held to the end of the request: the caller writes its row next
+    $redisAnswers = false;   // IT-RT8: the wait depends on Redis having ANSWERED (the module flag alone waited a second per row when it was down)
+    try {
+        $redisAnswers = rivetRedisGuardsOn() && rivetRedisProvider()->client() !== null;
+    } catch (\Throwable $e) { /* no wait */ }
+    $gotLock = rivetSigninLock($db, $lock, $redisAnswers ? 1 : 0);   // held to the end of the request: the caller writes its row next
     if (!$gotLock) {
         return false;   // a parallel refusal from this bucket is writing its row right now
     }
@@ -581,21 +675,31 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         $stmt->close();
         if ($description !== null && $dup > 0) {
             rivetSigninLockRelease($db, $lock);
+            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window);   // IT-RT8: counted from the database path too (Redis down)
 
             return false;
         }
-        if ($all >= $globalMax) {
+        // IT-RT8: the FIRST row per distinct description (an account or an address pair under attack) in a window is reserved: it is written even when the family's
+        // ceiling is full (up to twice the ceiling in all), so a flood of other rows cannot make the one that names the target disappear.
+        $reserved = $description !== null && $all < 2 * $globalMax && $n < $max
+            && rivetRateLimit('logroom-first:' . sha1($type . '|' . $action . '|' . $description), 1, $window, false, true)['allowed'];
+        if ($all >= $globalMax && !$reserved) {
             rivetLogRoomCeiling($db, $type, $action, $ip, $window, $globalMax, $capLike);
             rivetSigninLockRelease($db, $lock);
 
             return false;
         }
         if ($n >= $max) {
+            rivetSigninLockRelease($db, $lock);   // IT-RT8: it was left held to the end of the request
+
             return false;
+        }
+        if ($reserved && $all >= $globalMax) {
+            return true;
         }
         // IT-RT7: the all-addresses ceiling is spent only now that a row will be written. It used to be spent by every ATTEMPT, so one address sending 400 refused
         // requests with new e-mails used the whole site's allowance for the window although the per-bucket check refused them all (no row written).
-        if (!rivetRateLimit('logroom-all:' . sha1($type . '|' . $action . '|' . $capLike), max(1, $globalMax), $window)['allowed']) {
+        if (!rivetRateLimit('logroom-all:' . sha1($type . '|' . $action . '|' . $capLike), max(1, $globalMax), $window, false, true)['allowed']) {
             rivetLogRoomCeiling($db, $type, $action, $ip, $window, $globalMax, $capLike);
             rivetSigninLockRelease($db, $lock);
 
@@ -617,18 +721,34 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
 {
     try {
         $text = "Further '$action' rows are suppressed: the ceiling of $globalMax rows per " . max(1, intdiv($window, 60)) . ' minutes across all addresses was reached' . ($capLike !== '' ? ' (' . rtrim($capLike, '%') . '...)' : '');
+        // IT-RT8: count the suppressed refusals (Redis, or the local file counter without it) and keep that number in the summary row: 1st, 2nd, 4th, 8th... and every 30 s
+        $ck = 'logroom-supp:' . sha1($type . '|' . $action . '|' . $capLike);
+        $n = 1000000 - (int) rivetRateLimit($ck, 1000000, max(1, $window), false, true)['remaining'];
+        $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
         $floor = rivetLogsFloorIdSince($db, $window);
         $now = rivetGuardNow($db);
-        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description = ? AND log_created_at > ($now - INTERVAL " . max(1, $window) . ' SECOND) LIMIT 1');
+        $like = addcslashes($text, '%_\\') . '%';
+        $stmt = $db->prepare("SELECT log_id FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description LIKE ? AND log_created_at > ($now - INTERVAL " . max(1, $window) . ' SECOND) ORDER BY log_id DESC LIMIT 1');
         if (!$stmt) {
             return;
         }
-        $stmt->bind_param('isss', $floor, $type, $action, $text);
+        $stmt->bind_param('isss', $floor, $type, $action, $like);
         $stmt->execute();
         $have = $stmt->get_result();
-        $exists = $have && $have->num_rows > 0;
+        $row = $have ? $have->fetch_row() : null;
         $stmt->close();
-        if ($exists) {
+        if ($row) {
+            if ($n > 1 && ($pow2 || rivetRateLimit('logroom-supp-upd:' . sha1($ck), 1, 30, false, true)['allowed'])) {
+                $d = $text . ' (' . $n . ' attempts suppressed so far)';
+                $up = $db->prepare('UPDATE logs SET log_description = ? WHERE log_id = ?');
+                if ($up) {
+                    $id = (int) $row[0];
+                    $up->bind_param('si', $d, $id);
+                    $up->execute();
+                    $up->close();
+                }
+            }
+
             return;
         }
         $keepId = $GLOBALS['session_user_id'] ?? null;
@@ -651,23 +771,14 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
  */
 function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $bucket, string $description, int $window): void
 {
-    if (!rivetRedisGuardsOn()) {
-        return;
-    }
     try {
-        $client = rivetRedisProvider()->client();
-        if (!$client) {
-            return;
-        }
-        $nk = rivetRedisKeyPrefix() . 'logroom-n:' . sha1($type . '|' . $action . '|' . $bucket . '|' . $description);
-        $n = (int) $client->incr($nk);
-        if ($n === 1) {
-            $client->expire($nk, max(1, $window));
-        }
+        // IT-RT8: the counter also runs without Redis (a local file counter), so a database-only install records how many attempts were refused too
+        $nk = 'logroom-n:' . sha1($type . '|' . $action . '|' . $bucket . '|' . $description);
+        $n = 1000000 - (int) rivetRateLimit($nk, 1000000, max(1, $window), false, true)['remaining'];
         // IT-RT7: the row is rewritten at the 1st, 2nd, 4th, 8th... refusal (so the number it shows is never more than half of the true one, however short the burst)
         // and otherwise at most every 30 s. It used to be only every 30 s: after a burst of 500 the row said 27.
         $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
-        if (!$pow2 && !rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30)['allowed']) {
+        if (!$pow2 && !rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30, false, true)['allowed']) {
             return;
         }
         $floor = rivetLogsFloorIdSince($db, $window);
@@ -966,47 +1077,28 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
     $isMfa = $kind === 'mfa';
     // IT-RT6: the account-keyed layer of the PASSWORD step. The typed name was resolved to an account by the caller (e-mail and display name, any case or accent,
     // find the same account); a name that is not an account gets a fake record of the same shape (its own typed name stands in for the account, a fake e-mail
-    // stands in for the recognised-address lookup), so the same queries and the same code path run for both. Nothing here answers differently for a real and
-    // an invented name: the delay depends on the typed name's failures (identAll, the same for both), the silent refusal is a plain 401 (the caller still runs
-    // the Argon2 check, against a dummy hash) that writes no row, and a correct password is not told apart from a wrong one while it holds.
+    // stands in for the recognised-address lookup), so the same queries and the same code path run for both.
+    // IT-RT8: the order is now (1) the cheap refusals (429) with NO delay, (2) the account decision (silent / delay) and the lock, (3) the account decision AGAIN
+    // under the lock (a parallel burst cannot pass the ceiling), (4) the reservation row (written for a silent refusal too, so the per-bucket caps, the typed-name
+    // counts and the delay trip for a real and an invented name alike), (5) the lock is released and only then the progressive delay runs, for a real and an
+    // invented name alike (a refused request never sleeps, so 429s cannot hold PHP workers).
     $lookupEmail = $email !== '' ? $email : 'unknown-account-' . $tag . '@invalid';
-    $accountLayer = static function () use ($db, $ip, $uid, $tag, $lookupEmail): int {
+    $accountDecision = static function () use ($db, $ip, $uid, $tag, $lookupEmail, $isMfa): array {   // [silent, delay ms]
+        if ($isMfa) {
+            return [false, 0];
+        }
         $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
         $acct = $uid > 0 ? $c['acct'] : $c['identAll'];
         if ($c['identAll'] < 5 && $acct < RIVET_API_SIGNIN_ACCOUNT_LIMIT) {
-            return 0;
+            return [false, 0];
         }
         // a failure count that matters: only now ask whether this address is one the ACCOUNT has signed in from (so a stranger cannot lock the real user out of their usual network)
         if (rivetLoginRecognisedIp($lookupEmail, $ip)) {
-            return 0;
-        }
-        if ($acct >= RIVET_API_SIGNIN_ACCOUNT_LIMIT) {
-            return -2;
-        }
-        $ms = min(RIVET_API_SIGNIN_DELAY_MAX_MS, max(0, $c['identAll'] - 4) * RIVET_API_SIGNIN_DELAY_STEP_MS);
-        if ($ms > 0) {
-            usleep($ms * 1000);
+            return [false, 0];
         }
 
-        return 0;
+        return [$acct >= RIVET_API_SIGNIN_ACCOUNT_LIMIT, min(RIVET_API_SIGNIN_DELAY_MAX_MS, max(0, $c['identAll'] - 4) * RIVET_API_SIGNIN_DELAY_STEP_MS)];
     };
-    if (!$isMfa) {
-        $layer = $accountLayer();
-        if ($layer === -2) {
-            // one audit row per address bucket and window, for a real and an invented name alike (the owner can see the guessing in the log)
-            $note = $uid > 0 ? 'Sign-in throttled: the account has had ' . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ' or more failed password attempts in 5 minutes (mobile / employee API)' : 'Sign-in throttled for an unknown account (mobile / employee API)';
-            if (rivetLogRoom($db, 'API Login', 'Throttled', $ip, 10, 300, $note)) {
-                $GLOBALS['session_user_id'] = max(0, $uid);
-                $GLOBALS['session_ip'] = $ip;
-                logAction('API Login', 'Throttled', $note);
-                try {   // IT-RT7: also an audit event (once per address bucket and window), for a real and an invented name alike so the work stays the same
-                    \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', $uid > 0 ? $uid : null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
-                } catch (\Throwable $e) { /* the log row above is the record */ }
-            }
-
-            return -2;
-        }
-    }
     $refused = static function () use ($db, $ip, $uid, $email, $lookupEmail, $tag, $isMfa): bool {
         $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
         if ($c['ident'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['pair'] >= RIVET_API_SIGNIN_PAIR_LIMIT) {
@@ -1034,24 +1126,53 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
         return rivetMfaAccountRefused($email, $ip);
     };
     if ($refused()) {
-        return 0;
+        return 0;   // cheap refusal first: no delay, no lock
     }
+    [$silentPre, ] = $accountDecision();   // computed before the lock only to spare a refused burst the lock; the decision that counts is made under it
     $lockKey = 'apisignin:' . ($uid > 0 ? 'u' . $uid : 'n' . $tag) . ':' . $kind;
     if (!rivetSigninLock($db, $lockKey, 1)) {
         return -1;
     }
+    $silent = false;
+    $delayMs = 0;
+    $result = 0;
     try {
         if ($refused()) {   // a parallel request may have written its reservation in between
             return 0;
         }
+        [$silent, $delayMs] = $accountDecision();   // IT-RT8: re-checked under the lock (the ceiling was read outside it and a parallel burst passed it)
         $GLOBALS['session_user_id'] = max(0, $uid);
         $GLOBALS['session_ip'] = $ip;
-        logAction('API Login', $isMfa ? 'MFA Failed' : 'Failed', $description . ' ' . $tag);
-
-        return max(1, (int) $db->insert_id);
+        logAction('API Login', $isMfa ? 'MFA Failed' : 'Failed', $description . ' ' . $tag);   // the reservation; a silent refusal leaves it as an ordinary failure row
+        $result = max(1, (int) $db->insert_id);
     } finally {
         rivetSigninLockRelease($db, $lockKey);
     }
+    if ($silent) {
+        // one audit row per address bucket and window, for a real and an invented name alike (the owner can see the guessing in the log)
+        $note = $uid > 0 ? 'Sign-in throttled: the account has had ' . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ' or more failed password attempts in 5 minutes (mobile / employee API)' : 'Sign-in throttled for an unknown account (mobile / employee API)';
+        if (rivetLogRoom($db, 'API Login', 'Throttled', $ip, 10, 300, $note)) {
+            $GLOBALS['session_user_id'] = max(0, $uid);
+            $GLOBALS['session_ip'] = $ip;
+            logAction('API Login', 'Throttled', $note);
+        }
+        // IT-RT8: ONE audit event and ONE alert per account and window (it was one per attacking bucket, up to 400, and named the victim as the actor)
+        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300)['allowed']) {
+            try {
+                \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
+            } catch (\Throwable $e) { /* the log row above is the record */ }
+            if ($uid > 0 && function_exists('appNotify')) {
+                try {
+                    appNotify('Security', 'Repeated failed mobile / employee API sign-ins for ' . ($email !== '' ? $email : 'an account') . ': further guesses from addresses it does not use are answered as a wrong password without being checked', null, 0, $uid, false);
+                } catch (\Throwable $e) { /* the audit event is the record */ }
+            }
+        }
+    }
+    if ($delayMs > 0) {
+        usleep($delayMs * 1000);   // after every cheap refusal and after the lock: only an answered request waits
+    }
+
+    return $silent ? -2 : $result;
 }
 
 /**
