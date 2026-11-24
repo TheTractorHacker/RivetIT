@@ -22,7 +22,7 @@ mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $u OR log_ip LIKE '192.0.
 mysqli_query($m, "INSERT INTO logs (log_type, log_action, log_description, log_ip, log_created_at) SELECT 'Noise','Old','x','192.0.2.1', NOW() - INTERVAL 2 DAY FROM seq_1_to_30000");
 // the reader runs on the company clock (as login.php / api auth do)
 mysqli_query($m, "SET time_zone = '+09:00'");
-for ($i = 0; $i < 5; $i++) { mysqli_query($m, "INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='x', log_ip='192.0.2.5', log_user_id=$u"); }
+for ($i = 0; $i < 5; $i++) { mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Failed', log_description='x', log_ip='192.0.2.5', log_user_id=$u"   /* IT-RT8: the web password budget counts web rows */); }
 itrtOk(rivetAccountFailures('clk@example.test', 'password', 300) === 5, 'baseline: 5 failures on the company clock are counted');
 // 1) writers on the DB clock (+00:00) write rows that look 9 h old to the company-clock reader: raw INSERTs, the old way
 $w = itrtDb();   // a second connection, zone +00:00

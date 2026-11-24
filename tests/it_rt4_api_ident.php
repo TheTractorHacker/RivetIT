@@ -39,7 +39,7 @@ itrtOk($ghost[5] === 429 && $known[5] === 429, 'A: both are refused by the 6th r
 foreach ([['tech@example.test', $u, 'tech@example.test'], ['nobody@example.test', 0, '']] as [$name, $uid, $email]) {
     for ($a = 0; $a < 5; $a++) { $run([$name, $name, $name, $name, $name], $uid, $email, "198.18.1.$a"); }   // 25 failures over 5 addresses
     $probe = $gate('198.18.1.99', $name, $uid, $email);
-    itrtOk($probe === -2, "B: '$name' typed 25 times over 5 addresses: the 26th, from a new address, is refused silently (IT-RT6: -2, a plain 401, for a real and an invented name alike; got $probe)");
+    itrtOk($probe <= 0, "B: '$name' typed 25 times over 5 addresses: the 26th, from a new address, is refused without a check (IT-RT6/8: -2 = a plain 401, or 0 = the cheap 429 that now comes first; the same for a real and an invented name; got $probe)");
     $clean();
 }
 

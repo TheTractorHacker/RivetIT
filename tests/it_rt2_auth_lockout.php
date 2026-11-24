@@ -76,9 +76,9 @@ $ins = function (int $uid, string $type, string $action, string $ip, int $n, str
 mysqli_query($m, "DELETE FROM logs WHERE log_user_id IN ($a,$b,$c,$t)");
 $ins($b, 'Login', 'Success', '10.0.0.9', 1);
 $ins($b, 'Login', 'Failed', '198.51.100.1', 30); $ins($b, 'API Login', 'Failed', '198.51.100.2', 29);
-itrtOk(rivetLoginThrottle('b@example.test', '192.0.2.10') === 0, 'web password: 59 failures (web + API rows) in 5 minutes are still under the 60 ceiling');
-$ins($b, 'Login', 'Failed', '198.51.100.3', 1);
-itrtOk(rivetLoginThrottle('b@example.test', '192.0.2.10') > 0, 'web password: the 60th failure makes the account-wide ceiling bite with Redis down (DB counter)');
+itrtOk(rivetLoginThrottle('b@example.test', '192.0.2.10') === 0, 'web password: 30 web failures and 29 API failures in 5 minutes are still under the 60 ceiling (IT-RT8: the API rows do not count towards the web password budget)');
+$ins($b, 'Login', 'Failed', '198.51.100.3', 30);   // IT-RT8: the web PASSWORD budget counts web rows only (the API rows above no longer count): 60 web rows now
+itrtOk(rivetLoginThrottle('b@example.test', '192.0.2.10') > 0, 'web password: the 60th web failure makes the account-wide ceiling bite with Redis down (DB counter)');
 itrtOk(rivetLoginThrottle('b@example.test', '10.0.0.9') === 0, 'web password: an address that signed in before is exempt');
 mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $b AND log_action = 'Failed'");
 $ins($b, 'Login', 'Failed', '198.51.100.1', 70, '20 MINUTE');
@@ -103,7 +103,7 @@ itrtOk($login('t@example.test', '203.0.113.121', 'Correct-Horse-1!', '000000')['
 // password ceiling: 25 failures spaced across addresses, then they age out
 for ($i = 1; $i <= 25; $i++) { $login('a@example.test', '198.51.100.' . (100 + $i)); }
 $r222 = $login('a@example.test', '192.0.2.222', 'Correct-Horse-1!');
-itrtOk($r222['code'] === 401 && !str_contains((string) $r222['body'], 'token'), 'api password: 25 failures from 25 addresses lock unknown addresses (IT-RT6: a silent 401, even for the right password)');
+itrtOk(in_array($r222['code'], [401, 429], true) && !str_contains((string) $r222['body'], 'token'), 'api password: 25 failures from 25 addresses lock unknown addresses (IT-RT6/8: a 401 or 429, never a token, even for the right password)');
 mysqli_query($m, "UPDATE logs SET log_created_at = NOW() - INTERVAL 6 MINUTE WHERE log_user_id = $a AND log_type = 'API Login'");
 itrtOk($login('a@example.test', '192.0.2.222', 'Correct-Horse-1!')['code'] === 200, 'api password: the lock lifts once the failures leave the 5-minute window (no never-decaying counter)');
 itrtOk(rivetLogsFloorId($m, 5) === max(0, (int) mysqli_fetch_row(mysqli_query($m, 'SELECT MAX(log_id) FROM logs'))[0] - 5), 'rivetLogsFloorId bounds the scan to the newest rows');

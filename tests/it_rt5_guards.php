@@ -17,7 +17,7 @@ if ($mode === '') {
     $rc = 0;
     foreach ([['down', 'UTC'], ['down', 'America/Chicago'], ['down', 'Asia/Tokyo'], ['up', 'America/Chicago']] as [$redisMode, $tz]) {
         echo "---- redis $redisMode, company zone $tz\n";
-        passthru(($redisMode === 'down' ? 'RIVETIT_REDIS_PORT=1 ' : '') . 'ITRT5_MODE=' . $redisMode . ' ITRT5_TZ=' . escapeshellarg($tz) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__), $c);
+        passthru(($redisMode === 'down' ? 'RIVETIT_REDIS_PORT=1 ' : '') . 'RIVETIT_RL_LOCAL_DIR= ITRT5_MODE=' . $redisMode . ' ITRT5_TZ=' . escapeshellarg($tz) . ' ' . escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__), $c);
         $rc = max($rc, (int) $c);
     }
     exit($rc);
@@ -46,7 +46,7 @@ $u = (int) mysqli_insert_id($m);
 mysqli_query($m, "INSERT INTO users SET user_name='Other Five', user_email='other5@example.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
 $u2 = (int) mysqli_insert_id($m);
 $cleanSql = "DELETE FROM logs WHERE log_ip LIKE '198.18.%' OR log_ip LIKE '198.19.%' OR log_ip LIKE '2001:db8:%' OR log_user_id IN ($u, $u2) OR log_type IN ('Integration Token')";
-$clean = function () use ($m, $cleanSql, $up): void { mysqli_query($m, $cleanSql); if ($up) { rivetRedisProvider()->client()->flushdb(); } };   // the PRIVATE test Redis only
+$clean = function () use ($m, $cleanSql, $up): void { mysqli_query($m, $cleanSql); if ($up) { rivetRedisProvider()->client()->flushdb(); } foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/rivetit-rl-*/*.rl') as $lf) { @unlink($lf); } };   // the PRIVATE test Redis only; IT-RT8: and the local counters (Redis-less fallback)
 $clean();
 $GLOBALS['session_user_agent'] = 'x';
 $GLOBALS['session_user_id'] = 0;

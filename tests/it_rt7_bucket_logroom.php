@@ -19,7 +19,7 @@ require_once $root . '/functions.php';
 require_once $root . '/includes/redis_guards.php';
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC' WHERE company_id = 1");
-$clean = function () use ($m, $redis): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.18.9%' OR log_ip LIKE '2001:db8:79%' OR log_ip LIKE '::ffff:198.18.9%' OR log_type = 'RT7 Room'"); if ($redis !== null) { rivetRedisProvider()->client()->flushdb(); } foreach ((array) glob(rtrim(sys_get_temp_dir(), '/') . '/rivetit-rl-*/*.rl') as $lf) { @unlink($lf); } /* IT-RT8: the local counters (Redis down) are state too */ };
+$clean = function () use ($m, $redis): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.18.9%' OR log_ip LIKE '2001:db8:79%' OR log_ip LIKE '::ffff:198.18.9%' OR log_type = 'RT7 Room'"); if ($redis !== null) { rivetRedisProvider()->client()->flushdb(); } foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/rivetit-rl-*/*.rl') as $lf) { @unlink($lf); } /* IT-RT8: the local counters (Redis down) are state too */ };
 $clean();
 $GLOBALS['session_user_agent'] = 'x';
 $GLOBALS['session_user_id'] = 0;

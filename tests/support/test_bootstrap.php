@@ -46,3 +46,19 @@ if (getenv('RIVETIT_TEST_DB') === '1' && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !=
     }
     unset($rtHost, $rtSock, $rtPin);
 }
+
+// IT-RT8: the Redis-less fallback counters (rivetRateLimitLocal) are files; a test run gets a folder of its own (inherited by the servers it starts), so a counter
+// left by the previous run, or by another test, never decides this run's result. Removed at exit.
+if (getenv('RIVETIT_RL_LOCAL_DIR') === false || getenv('RIVETIT_RL_LOCAL_DIR') === '') {
+    $rtRl = sys_get_temp_dir() . '/rivetit-test-rl-' . bin2hex(random_bytes(6));
+    if (@mkdir($rtRl, 0700)) {
+        putenv('RIVETIT_RL_LOCAL_DIR=' . $rtRl);
+        $_ENV['RIVETIT_RL_LOCAL_DIR'] = $rtRl;
+        register_shutdown_function(static function () use ($rtRl): void {
+            foreach ((array) glob($rtRl . '/*/*') as $f) { @unlink($f); }
+            foreach ((array) glob($rtRl . '/*', GLOB_ONLYDIR) as $d) { @rmdir($d); }
+            @rmdir($rtRl);
+        });
+    }
+    unset($rtRl);
+}

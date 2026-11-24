@@ -113,7 +113,7 @@ $r = $run(['edit_project_task' => 1, 'task_id' => 45, 'name' => 'e2']);
 $fl = $r['flashes'][0] ?? ['', ''];
 dsF_ok($fl[0] === 'success' && !str_contains($fl[1], 'not changed') && (int) $val("SELECT task_milestone_id FROM tasks WHERE task_id = 45") === 32, 'a post without the two fields (what the form now sends) is a plain success and keeps them');
 $form = (string) file_get_contents($root . '/includes/project_task_form.php');
-dsF_ok(str_contains($form, '$project_hidden = $t !== null && projectTaskProjectHidden(') && substr_count($form, 'if ($project_hidden)') === 2, 'SO-9/10: the shared task form hides the Labels block and the Milestone select for such a task (a note stands in)');
+dsF_ok(str_contains($form, "array_key_exists('project_hidden', \$tf)") && str_contains($form, 'projectTaskProjectHidden(') && substr_count($form, 'if ($project_hidden)') === 2, 'SO-9/10: the shared task form hides the Labels block and the Milestone select for such a task (a note stands in)');
 // render the form for the restricted agent and for an admin
 $render = function (int $uid, bool $admin) use ($root) {
     $code = '<?php require ' . var_export(__DIR__ . '/support/test_bootstrap.php', true) . '; require ' . var_export(__DIR__ . '/support/rtB_db.php', true) . ';'

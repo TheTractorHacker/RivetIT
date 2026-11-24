@@ -76,7 +76,7 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds): ar
     $open = ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];
     try {
         $win = max(1, $windowSeconds);
-        $dir = rtrim(sys_get_temp_dir(), '/') . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);
+        $dir = rtrim((string) (getenv('RIVETIT_RL_LOCAL_DIR') ?: sys_get_temp_dir()), '/') . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);   // the env override is for the test harness (a fresh folder per test run)
         if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
             return $open;
         }
