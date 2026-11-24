@@ -420,31 +420,19 @@ final class IntegrationAuth
     public static function recentFailures(\mysqli $db, string $ip, ?int $clientId): int
     {
         $bucket = function_exists('rivetAddressBucket') ? rivetAddressBucket($ip) : $ip;
-        $v6 = str_ends_with($bucket, '/64');
         $floor = function_exists('rivetLogsFloorIdSince') ? rivetLogsFloorIdSince($db, 600) : 0;
-        $sql = "SELECT log_ip, COUNT(*) AS n FROM logs WHERE log_id > ? AND log_type = 'Integration Token' AND log_action = 'Failed'
-            AND log_created_at > (" . self::logNow($db) . " - INTERVAL 10 MINUTE)";
+        // IT-RT7: the address bucket is matched in SQL (rivetBucketSql), so one row comes back whatever the number of failing addresses
+        $bucketSql = function_exists('rivetBucketSql') ? rivetBucketSql($bucket) : '1';
+        $sql = "SELECT COUNT(*) AS n FROM logs WHERE log_id > ? AND log_type = 'Integration Token' AND log_action = 'Failed'
+            AND log_created_at > (" . self::logNow($db) . " - INTERVAL 10 MINUTE) AND " . $bucketSql;
         $types = 'i';
         $p = [$floor];
-        if ($v6) {
-            $sql .= " AND log_ip LIKE '%:%'";
-        } else {
-            $sql .= ' AND log_ip IN (?, ?)';
-            $types .= 'ss';
-            $p[] = substr($bucket, 0, 45);
-            $p[] = '::ffff:' . substr($bucket, 0, 38);
-        }
         if ($clientId !== null) {
             $sql .= ' AND log_entity_id = ?';
             $types .= 'i';
             $p[] = $clientId;
         }
-        $n = 0;
-        foreach (self::all($db, $sql . ' GROUP BY log_ip', $types, $p) ?: [] as $r) {
-            if (!$v6 || (function_exists('rivetAddressBucket') ? rivetAddressBucket((string) $r['log_ip']) : (string) $r['log_ip']) === $bucket) {
-                $n += (int) $r['n'];
-            }
-        }
+        $n = (int) (self::one($db, $sql, $types, $p)['n'] ?? 0);
         return $n;
     }
 

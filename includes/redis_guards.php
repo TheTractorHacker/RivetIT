@@ -239,34 +239,14 @@ function rivetAccountFailures(string $email, string $kind, int $windowSeconds = 
         // IT-RT3: $apiOnly counts the mobile / employee API's own rows ('API Login'); the web counts both
         $types = $apiOnly ? "log_type = 'API Login'" : "log_type IN ('Login','API Login')";
         // IT-RT3: $fromIp narrows the count to one client address (an IPv6 address counts as its whole /64)
-        $bucket = $fromIp === null ? null : rivetAddressBucket($fromIp);
-        $v6 = $bucket !== null && str_ends_with($bucket, '/64');
-        $ipSql = $bucket === null ? '' : ($v6 ? " AND log_ip LIKE '%:%'" : ' AND log_ip IN (?, ?)');
-        $sel = $v6 ? 'log_ip, COUNT(*)' : 'COUNT(*)';
-        $stmt = $db->prepare("SELECT $sel FROM logs WHERE log_id > ? AND $types AND log_action = ? AND log_created_at > ($now - INTERVAL $win SECOND)
-            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?)$ipSql" . ($v6 ? ' GROUP BY log_ip' : ''));
+        $ipSql = $fromIp === null ? '' : ' AND ' . rivetBucketSql(rivetAddressBucket($fromIp));   // IT-RT7: the bucket is matched in SQL (one COUNT, no per-address rows)
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND $types AND log_action = ? AND log_created_at > ($now - INTERVAL $win SECOND)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?)$ipSql");
         if (!$stmt) {
             return 0;
         }
-        if ($bucket !== null && !$v6) {
-            $mapped = '::ffff:' . $bucket;
-            $stmt->bind_param('issss', $floor, $action, $e, $bucket, $mapped);
-        } else {
-            $stmt->bind_param('iss', $floor, $action, $e);
-        }
+        $stmt->bind_param('iss', $floor, $action, $e);
         $stmt->execute();
-        if ($v6) {
-            $res = $stmt->get_result();
-            $n = 0;
-            while ($res && ($r = $res->fetch_row())) {
-                if (rivetAddressBucket((string) $r[0]) === $bucket) {
-                    $n += (int) $r[1];
-                }
-            }
-            $stmt->close();
-
-            return $n;
-        }
         $n = 0;
         $stmt->bind_result($n);
         $stmt->fetch();
@@ -382,16 +362,48 @@ function rivetAddressBucket(string $ip): string
     return bin2hex(substr($bin, 0, 8)) . '/64';
 }
 
+/**
+ * IT-RT7: the SQL condition "this row's log_ip is in address bucket $bucket" (see rivetAddressBucket), so the database counts one bucket and returns ONE row
+ * instead of one row per failing address (an attacker rotating /64s made every anonymous GET of login.php and every API sign-in read and loop over tens of
+ * thousands of rows). INET6_ATON() reads every spelling of an address the way inet_pton() does: an IPv4 address is 4 bytes, an IPv4-mapped IPv6 address is
+ * 00..00ffff + those 4 bytes, an IPv6 address is in the /64 when its first 8 bytes equal the prefix. NULL (not an address) is false. Only characters that are hex
+ * digits or a validated IPv4 address reach the SQL text.
+ */
+function rivetBucketSql(string $bucket, string $col = 'log_ip'): string
+{
+    if (preg_match('/^([0-9a-f]{16})\/64$/', $bucket, $mm)) {
+        return "COALESCE(LEFT(INET6_ATON($col), 8) = UNHEX('{$mm[1]}') AND LENGTH(INET6_ATON($col)) = 16, 0)";
+    }
+    $bin = filter_var($bucket, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) ? @inet_pton($bucket) : false;
+    if ($bin !== false && strlen($bin) === 4) {
+        $h = bin2hex($bin);
+
+        return "COALESCE(INET6_ATON($col) IN (UNHEX('$h'), UNHEX('00000000000000000000ffff$h')), 0)";
+    }
+
+    return '0';   // not an address: matches nothing
+}
+
 /** Per-account failure budget inside one 5-minute window. The password ceiling stays high (it guards against spread-out password guessing); the second factor gets a tight one, a 6-digit code must not be guessable at that rate. */
 const RIVET_LOGIN_ACCOUNT_BUDGET_PASSWORD = 60;
 const RIVET_LOGIN_ACCOUNT_BUDGET_MFA = 10;
 /** IT-RT3: the mobile / employee API's own password ceiling, counted from 'API Login' rows only: a flood of web attempts (even keyless ones) must not lock key-holding mobile sign-ins. */
 
 /**
+ * IT-RT7: the log_id floor of the "signed in from here in the last 30 days" lookups. It was the newest 400000 rows, so rows of any other kind (an attacker
+ * sending traffic that writes log rows, even though every anonymous family now has a ceiling) could push a recognised user's success row out of reach and lose
+ * the exemption before 30 days were over. It is now the start of the 30 days (found by time on the primary key), with a cost cap of the newest 3000000 rows.
+ */
+function rivetRecognisedFloor(\mysqli $db): int
+{
+    return max(rivetLogsFloorIdSince($db, 30 * 86400), rivetLogsFloorId($db, 3000000));
+}
+
+/**
  * IT-RT-IT-AUTH-3: true when $ip has completed a successful sign-in for an account with this e-mail in the last 30 days (web, department portal or
  * mobile API; all of them write a Login / Department Login "Success" row with the address). A recognised address is never throttled by the
  * account-wide ceiling below, so someone guessing from elsewhere cannot lock the real user out of their usual network.
- * IT-RT2: bounded to the newest 400000 log rows, so it is a range scan of the primary key and not a scan of the whole table.
+ * IT-RT2: a range scan of the primary key, not a scan of the whole table; IT-RT7: the range is the last 30 days (rivetRecognisedFloor), not the newest 400000 rows.
  */
 function rivetLoginRecognisedIp(string $email, string $ip): bool
 {
@@ -410,41 +422,22 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     // recognised IPv6 client was throttled). An IPv4 address is matched exactly; an IPv6 address is recognised when any address the account signed in
     // from in the last 30 days sits in the same /64 (a privacy-extension address rotates inside its /64 every day or so).
     $bucket = rivetAddressBucket($ip);
-    $isV6 = str_ends_with($bucket, '/64');
     try {
-        $floor = rivetLogsFloorId($db, 400000);
+        $floor = rivetRecognisedFloor($db);
         $e = strtolower($email);
         $now = rivetGuardNow($db);
-        if (!$isV6) {
-            $mapped = '::ffff:' . $bucket;
-            $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip IN (?, ?, ?) AND log_created_at > ($now - INTERVAL 30 DAY)
-                AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
-            if (!$stmt) {
-                return false;
-            }
-            $stmt->bind_param('issss', $floor, $ip, $bucket, $mapped, $e);
-            $stmt->execute();
-            $found = $stmt->get_result();
-
-            return $found && $found->num_rows > 0;
-        }
-        // IT-RT4: newest addresses first (it used to take the OLDEST 200 distinct ones), and a larger cap: a heavy IPv6 user lost the exemption on
-        // the network they used most recently.
-        $stmt = $db->prepare("SELECT log_ip FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip LIKE '%:%' AND log_created_at > ($now - INTERVAL 30 DAY)
-            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) GROUP BY log_ip ORDER BY MAX(log_id) DESC LIMIT 1000");
+        // IT-RT7: the bucket (the exact IPv4 address, or any address of the /64) is matched in SQL, on every row of the 30 days: no 1000-address cap to push the
+        // user's address out of, and no per-address rows to loop over
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND " . rivetBucketSql($bucket) . " AND log_created_at > ($now - INTERVAL 30 DAY)
+            AND log_user_id IN (SELECT user_id FROM users WHERE user_email = ?) LIMIT 1");
         if (!$stmt) {
             return false;
         }
         $stmt->bind_param('is', $floor, $e);
         $stmt->execute();
-        $res = $stmt->get_result();
-        while ($res && ($r = $res->fetch_row())) {
-            if (rivetAddressBucket((string) $r[0]) === $bucket) {
-                return true;
-            }
-        }
+        $found = $stmt->get_result();
 
-        return false;
+        return $found && $found->num_rows > 0;
     } catch (\Throwable $e) {
         return false;
     }
@@ -458,24 +451,20 @@ function rivetLoginAddressFailures(\mysqli $db, string $ip, int $floor, int $sec
 {
     try {
         $now = rivetGuardNow($db);
-        $stmt = $db->prepare("SELECT log_ip, COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action IN ('Failed', 'MFA Failed')
-            AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . " SECOND) GROUP BY log_ip");
+        $cond = rivetBucketSql(rivetAddressBucket($ip));
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action IN ('Failed', 'MFA Failed')
+            AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . " SECOND) AND $cond");   // IT-RT7: the bucket is matched in SQL, one row comes back
         if (!$stmt) {
             return 0;
         }
         $stmt->bind_param('i', $floor);
         $stmt->execute();
-        $res = $stmt->get_result();
-        $bucket = rivetAddressBucket($ip);
         $n = 0;
-        while ($res && ($r = $res->fetch_row())) {
-            if (rivetAddressBucket((string) $r[0]) === $bucket) {
-                $n += (int) $r[1];
-            }
-        }
+        $stmt->bind_result($n);
+        $stmt->fetch();
         $stmt->close();
 
-        return $n;
+        return (int) $n;
     } catch (\Throwable $e) {
         return 0;
     }
@@ -559,11 +548,10 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
 
         return false;
     }
-    if (!rivetRateLimit('logroom-all:' . sha1($type . '|' . $action . '|' . $capLike), max(1, $globalMax), $window)['allowed']) {
-        return false;
-    }
     $lock = 'logroom:' . $type . '|' . $action . '|' . $bucket;
-    $gotLock = rivetSigninLock($db, $lock, 0);   // held to the end of the request: the caller writes its row next
+    // IT-RT7: with Redis the per-bucket cap above already serialises most repeats, so the lock waits up to a second instead of dropping a legitimate concurrent row
+    // (60 parallel failures from one /64 wrote 3 rows where the cap allows 10); without Redis it stays a zero-wait lock (the refusal is then the cap).
+    $gotLock = rivetSigninLock($db, $lock, rivetRedisGuardsOn() ? 1 : 0);   // held to the end of the request: the caller writes its row next
     if (!$gotLock) {
         return false;   // a parallel refusal from this bucket is writing its row right now
     }
@@ -572,8 +560,9 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         $same = $description ?? '';
         $now = rivetGuardNow($db);
         $likeSql = $capLike !== '' ? ' AND log_description LIKE ?' : '';
-        $stmt = $db->prepare("SELECT log_ip, COUNT(*), COALESCE(SUM(log_description = ? OR log_description LIKE ?), 0) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ?$likeSql
-            AND log_created_at > ($now - INTERVAL " . max(1, $window) . " SECOND) GROUP BY log_ip");
+        $cond = rivetBucketSql($bucket);   // IT-RT7: the bucket is matched in SQL, one row comes back
+        $stmt = $db->prepare("SELECT COUNT(*), COALESCE(SUM($cond), 0), COALESCE(SUM($cond AND (log_description = ? OR log_description LIKE ?)), 0) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ?$likeSql
+            AND log_created_at > ($now - INTERVAL " . max(1, $window) . " SECOND)");
         if (!$stmt) {
             return true;
         }
@@ -584,28 +573,76 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
             $stmt->bind_param('ssiss', $same, $dupLike, $floor, $type, $action);
         }
         $stmt->execute();
-        $res = $stmt->get_result();
-        $n = 0;
         $all = 0;
+        $n = 0;
         $dup = 0;
-        while ($res && ($r = $res->fetch_row())) {
-            $all += (int) $r[1];
-            if (rivetAddressBucket((string) $r[0]) === $bucket) {
-                $n += (int) $r[1];
-                $dup += (int) $r[2];
-            }
-        }
+        $stmt->bind_result($all, $n, $dup);
+        $stmt->fetch();
         $stmt->close();
-        if (($description !== null && $dup > 0) || $all >= $globalMax) {
+        if ($description !== null && $dup > 0) {
+            rivetSigninLockRelease($db, $lock);
+
+            return false;
+        }
+        if ($all >= $globalMax) {
+            rivetLogRoomCeiling($db, $type, $action, $ip, $window, $globalMax, $capLike);
+            rivetSigninLockRelease($db, $lock);
+
+            return false;
+        }
+        if ($n >= $max) {
+            return false;
+        }
+        // IT-RT7: the all-addresses ceiling is spent only now that a row will be written. It used to be spent by every ATTEMPT, so one address sending 400 refused
+        // requests with new e-mails used the whole site's allowance for the window although the per-bucket check refused them all (no row written).
+        if (!rivetRateLimit('logroom-all:' . sha1($type . '|' . $action . '|' . $capLike), max(1, $globalMax), $window)['allowed']) {
+            rivetLogRoomCeiling($db, $type, $action, $ip, $window, $globalMax, $capLike);
             rivetSigninLockRelease($db, $lock);
 
             return false;
         }
 
-        return $n < $max;
+        return true;
     } catch (\Throwable $e) {
         return true;
     }
+}
+
+/**
+ * IT-RT7: the all-addresses ceiling of one row family was reached: write ONE summary row per family and window ("further rows suppressed") and an audit event, so
+ * the attack's size and the fact that this family went quiet are on record. The dedupe is in the database (it holds without Redis). The row is written directly,
+ * never through rivetLogRoom().
+ */
+function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $ip, int $window, int $globalMax, string $capLike): void
+{
+    try {
+        $text = "Further '$action' rows are suppressed: the ceiling of $globalMax rows per " . max(1, intdiv($window, 60)) . ' minutes across all addresses was reached' . ($capLike !== '' ? ' (' . rtrim($capLike, '%') . '...)' : '');
+        $floor = rivetLogsFloorIdSince($db, $window);
+        $now = rivetGuardNow($db);
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description = ? AND log_created_at > ($now - INTERVAL " . max(1, $window) . ' SECOND) LIMIT 1');
+        if (!$stmt) {
+            return;
+        }
+        $stmt->bind_param('isss', $floor, $type, $action, $text);
+        $stmt->execute();
+        $have = $stmt->get_result();
+        $exists = $have && $have->num_rows > 0;
+        $stmt->close();
+        if ($exists) {
+            return;
+        }
+        $keepId = $GLOBALS['session_user_id'] ?? null;
+        $keepIp = $GLOBALS['session_ip'] ?? null;
+        $GLOBALS['session_user_id'] = 0;
+        $GLOBALS['session_ip'] = $ip;
+        try {
+            logAction($type, $action, $text);
+            \ITFlow\Audit\AuditService::record('auth.log_ceiling', null, 'log', null, 'blocked', $text);
+        } finally {
+            $GLOBALS['session_user_id'] = $keepId;
+            $GLOBALS['session_ip'] = $keepIp;
+        }
+    } catch (\Throwable $e) { /* the refusal itself is unaffected */ }
 }
 
 /**
@@ -627,7 +664,10 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
         if ($n === 1) {
             $client->expire($nk, max(1, $window));
         }
-        if (!rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30)['allowed']) {
+        // IT-RT7: the row is rewritten at the 1st, 2nd, 4th, 8th... refusal (so the number it shows is never more than half of the true one, however short the burst)
+        // and otherwise at most every 30 s. It used to be only every 30 s: after a burst of 500 the row said 27.
+        $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
+        if (!$pow2 && !rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30)['allowed']) {
             return;
         }
         $floor = rivetLogsFloorIdSince($db, $window);
@@ -841,24 +881,23 @@ function rivetApiSigninCounts(\mysqli $db, string $ip, int $uid, string $tag): a
         $like = '%' . $tag . '%';
         $match = $uid > 0 ? $uid : -1;
         $now = rivetGuardNow($db);
-        // IT-RT5: one row per failing address; the bucket (IPv4 as is, IPv6 /64) is compared here
-        $stmt = $db->prepare("SELECT log_ip, COUNT(*), COALESCE(SUM(log_user_id = ? AND log_description NOT LIKE '%[k:%'), 0), COALESCE(SUM(log_description LIKE ?), 0), COALESCE(SUM(log_user_id = ?), 0) FROM logs
-            WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_created_at > ($now - INTERVAL 5 MINUTE) GROUP BY log_ip");
+        // IT-RT7: the address bucket (IPv4, or an IPv6 /64) is matched in SQL, so ONE row comes back whatever the number of failing addresses
+        $cond = rivetBucketSql(rivetAddressBucket($ip));
+        $stmt = $db->prepare("SELECT COUNT(*) AS n,
+                COALESCE(SUM(log_description LIKE ?), 0) AS ident_all,
+                COALESCE(SUM(log_user_id = ?), 0) AS acct,
+                COALESCE(SUM($cond), 0) AS addr,
+                COALESCE(SUM($cond AND log_user_id = ? AND log_description NOT LIKE '%[k:%'), 0) AS pair,
+                COALESCE(SUM($cond AND log_description LIKE ?), 0) AS ident
+            FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_created_at > ($now - INTERVAL 5 MINUTE)");
         if (!$stmt) {
             return $out;
         }
-        $stmt->bind_param('isii', $match, $like, $match, $floor);
+        $stmt->bind_param('siisi', $like, $match, $match, $like, $floor);
         $stmt->execute();
         $res = $stmt->get_result();
-        $bucket = rivetAddressBucket($ip);
-        while ($res && ($r = $res->fetch_row())) {
-            $out['identAll'] += (int) $r[3];
-            $out['acct'] += (int) $r[4];
-            if (rivetAddressBucket((string) $r[0]) === $bucket) {
-                $out['addr'] += (int) $r[1];
-                $out['pair'] += (int) $r[2];
-                $out['ident'] += (int) $r[3];
-            }
+        if ($res && ($r = $res->fetch_assoc())) {
+            $out = ['addr' => (int) $r['addr'], 'pair' => (int) $r['pair'], 'ident' => (int) $r['ident'], 'identAll' => (int) $r['ident_all'], 'acct' => (int) $r['acct']];
         }
         $stmt->close();
     } catch (\Throwable $e) {
@@ -889,33 +928,16 @@ function rivetAddressRecognised(\mysqli $db, string $ip): bool
         }
     } catch (\Throwable $e) { /* the log below */ }
     try {
-        $floor = rivetLogsFloorId($db, 400000);
+        $floor = rivetRecognisedFloor($db);
         $now = rivetGuardNow($db);
-        if (!str_ends_with($bucket, '/64')) {
-            $mapped = '::ffff:' . $bucket;
-            $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip IN (?, ?)
-                AND log_created_at > ($now - INTERVAL 30 DAY) LIMIT 1");
-            if ($stmt) {
-                $stmt->bind_param('iss', $floor, $bucket, $mapped);
-                $stmt->execute();
-                $r = $stmt->get_result();
-                $found = $r && $r->num_rows > 0;
-                $stmt->close();
-            }
-        } else {
-            $stmt = $db->prepare("SELECT log_ip FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_ip LIKE '%:%'
-                AND log_created_at > ($now - INTERVAL 30 DAY) GROUP BY log_ip ORDER BY MAX(log_id) DESC LIMIT 1000");
-            if ($stmt) {
-                $stmt->execute();
-                $r = $stmt->get_result();
-                while ($r && ($row = $r->fetch_row())) {
-                    if (rivetAddressBucket((string) $row[0]) === $bucket) {
-                        $found = true;
-                        break;
-                    }
-                }
-                $stmt->close();
-            }
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND " . rivetBucketSql($bucket) . "
+            AND log_created_at > ($now - INTERVAL 30 DAY) LIMIT 1");   // IT-RT7: the bucket is matched in SQL (no 1000-address cap, no per-address rows)
+        if ($stmt) {
+            $stmt->bind_param('i', $floor);
+            $stmt->execute();
+            $r = $stmt->get_result();
+            $found = $r && $r->num_rows > 0;
+            $stmt->close();
         }
     } catch (\Throwable $e) {
         $found = false;
