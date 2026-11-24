@@ -61,6 +61,55 @@ function backup_bit_literal(string $dec): string {
 }
 
 /**
+ * IT-RT9: SHOW CREATE VIEW text with every string literal emptied ('...' / "..." with backslash escapes and doubled quotes) and every comment removed,
+ * `quoted names` kept verbatim. The dependency scan below used to run over the raw text, so a literal such as ',`v_beta`' inside a view looked like a table reference.
+ */
+function backup_view_sql_skeleton(string $sql): string {
+    $out = '';
+    $n = strlen($sql);
+    for ($i = 0; $i < $n; ) {
+        $c = $sql[$i];
+        if ($c === '`') {
+            $j = $i + 1;
+            while ($j < $n) {
+                if ($sql[$j] === '`') {
+                    if (($sql[$j + 1] ?? '') === '`') { $j += 2; continue; }
+                    break;
+                }
+                $j++;
+            }
+            $out .= substr($sql, $i, $j - $i + 1);
+            $i = $j + 1;
+        } elseif ($c === "'" || $c === '"') {
+            $j = $i + 1;
+            while ($j < $n) {
+                if ($sql[$j] === '\\') { $j += 2; continue; }
+                if ($sql[$j] === $c) {
+                    if (($sql[$j + 1] ?? '') === $c) { $j += 2; continue; }
+                    break;
+                }
+                $j++;
+            }
+            $out .= $c . $c;
+            $i = $j + 1;
+        } elseif ($c === '/' && ($sql[$i + 1] ?? '') === '*') {
+            $e = strpos($sql, '*/', $i + 2);
+            $out .= ' ';
+            $i = $e === false ? $n : $e + 2;
+        } elseif ($c === '-' && ($sql[$i + 1] ?? '') === '-' && in_array($sql[$i + 2] ?? "\n", [' ', "\t", "\n", "\r"], true)) {
+            $e = strpos($sql, "\n", $i);
+            $out .= ' ';
+            $i = $e === false ? $n : $e;
+        } else {
+            $out .= $c;
+            $i++;
+        }
+    }
+
+    return $out;
+}
+
+/**
  * IT-RT7: view names in the order they can be created: a view comes after every other view that its definition reads FROM / JOINs.
  * Depth-first; a cycle (only possible through a false text match) is cut at the point it closes. Stable for views that do not depend on each other.
  *
@@ -70,7 +119,8 @@ function backup_bit_literal(string $dec): string {
 function backup_order_views(array $viewSql): array {
     $out = [];
     $state = [];   // 1 visiting, 2 done
-    $visit = function (string $v) use (&$visit, &$out, &$state, $viewSql): void {
+    $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
+    $visit = function (string $v) use (&$visit, &$out, &$state, $viewSql, $skel): void {
         if (isset($state[$v])) { return; }
         $state[$v] = 1;
         foreach ($viewSql as $other => $_) {
@@ -79,7 +129,9 @@ function backup_order_views(array $viewSql): array {
             // alias equal to another view's name reverse a real dependency
             $nm = preg_quote('`' . str_replace('`', '``', (string) $other) . '`', '/');
             if ((string) $other !== $v && !isset($state[$other])
-                && preg_match('/(?:\bfrom|\bjoin|,)[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?!\.)/i', $viewSql[$v]) === 1) {
+                // IT-RT9: STRAIGHT_JOIN is a join too (\bjoin has no word boundary inside it), and a name followed by ")" after a comma is a column list (USING (`a`,`b`)), not a table
+                && (preg_match('/\b(?:from|straight_join|join)[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?![.(])/i', $skel[$v]) === 1
+                    || preg_match('/,[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?![.(])(?!\s*\))/i', $skel[$v]) === 1)) {
                 $visit((string) $other);
             }
         }
@@ -480,6 +532,7 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
 
     $ledgerHead = null;
     dump_database_streaming($mysqli, $sqlFile, $ledgerHead);
+    $restorable = backup_dump_restorable($mysqli, $sqlFile);
     zip_uploads(dirname(__DIR__, 2) . '/uploads', $uploadsZip);
 
     $commitHash = trim(@shell_exec('git log -1 --format=%H 2>/dev/null') ?: 'N/A');
@@ -555,15 +608,44 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
 
     $zipOk = $zipClosed && is_file($finalZip) && filesize($finalZip) > 0;
     \ITFlow\Recovery\BackupStatus::finish($mysqli, $statusId, [
-        'ok'     => $zipOk,
+        'ok'     => $zipOk && $restorable === null,   // IT-RT9: a dump the restore tools would refuse is a failed backup, found today and not on the day of the restore
         'file'   => $finalZip,
         'size'   => $zipOk ? filesize($finalZip) : null,
         'sha256' => $zipOk ? (hash_file('sha256', $finalZip) ?: null) : null,
         'stores' => $stores,
-        'error'  => $zipOk ? null : 'the backup zip could not be finalized (disk full or permissions on the backups folder)',
+        'error'  => !$zipOk ? 'the backup zip could not be finalized (disk full or permissions on the backups folder)' : $restorable,
     ]);
 
     return ['path' => $finalZip, 'name' => basename($finalZip)];
+}
+
+/**
+ * IT-RT9: the restore tools (deploy/restore_admin_zip.sh, the setup wizard, the restore drill) read db.sql through deploy/lib/sql_dump_filter.php and refuse what
+ * it does not accept (for example a /* comment *\/ inside a trigger or routine body); that used to show only on the day of the restore. The fresh dump is run
+ * through the same checker now. Returns null when it passes (or the checker is not installed), else the reason, which names the line and the statement type.
+ */
+function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
+    $filter = dirname(__DIR__, 2) . '/deploy/lib/sql_dump_filter.php';
+    if (!is_file($filter)) {
+        return null;
+    }
+    require_once $filter;
+    $fh = @fopen($sqlFile, 'rb');
+    if (!$fh) {
+        return null;
+    }
+    try {
+        (new RivetSqlDumpFilter([], (string) $mysqli->server_info))->run($fh);
+
+        return null;
+    } catch (RuntimeException $e) {
+        $why = 'the backup was written, but its db.sql would be refused by the restore tools: ' . substr($e->getMessage(), 0, 300) . ' (fix the object it names and back up again)';
+        error_log('Backup: ' . $why);
+
+        return $why;
+    } finally {
+        fclose($fh);
+    }
 }
 
 function prune_backups(string $backupDir, int $retainCount): void {
