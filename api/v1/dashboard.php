@@ -30,7 +30,7 @@ $all_open = mysqli_fetch_assoc(mysqli_query($mysqli,
 
 $unread = mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT COUNT(*) AS c FROM notifications
-     WHERE (notification_user_id = $uid OR notification_user_id = 0)
+     WHERE " . api_notification_scope_sql($uid) . "
      AND notification_dismissed_at IS NULL $dash_notif_sql"))['c'];
 
 $overdue = mysqli_fetch_assoc(mysqli_query($mysqli,
