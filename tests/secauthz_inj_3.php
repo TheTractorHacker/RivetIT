@@ -23,7 +23,9 @@ $r = sec_run('agent/post/project.php', 'link_ticket_to_project', ['link_ticket_t
 $ok($pj(2) === 0 && $pj(1) === 0 && str_starts_with($r, 'redirect:'), "project: a foreign-department ticket in the batch is refused and nothing is half-linked ($r)");
 $r = sec_run('agent/post/project.php', 'link_ticket_to_project', ['link_ticket_to_project' => 1, 'csrf_token' => 't', 'project_id' => 1, 'tickets' => [1, 3]]);
 // IT-RT6: a department project takes only that department's tickets (the same rule as edit_ticket); a global ticket is no longer linked into it
-$ok($pj(1) === 1 && $pj(3) === 0, "project: own-department tickets link, a global ticket is refused ($r)");
+$ok($pj(1) === 0 && $pj(3) === 0, "project: a batch holding a global ticket is refused whole, nothing half-linked ($r)");
+$r = sec_run('agent/post/project.php', 'link_ticket_to_project', ['link_ticket_to_project' => 1, 'csrf_token' => 't', 'project_id' => 1, 'tickets' => [1]]);
+$ok($pj(1) === 1, "project: an own-department ticket still links on its own ($r)");
 $q("UPDATE tickets SET ticket_project_id = 0");
 
 $r = sec_run('agent/post/problem.php', 'link_problem_ticket', ['link_problem_ticket' => 1, 'csrf_token' => 't', 'problem_id' => 1, 'ticket_number' => '1002']);
