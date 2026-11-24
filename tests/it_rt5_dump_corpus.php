@@ -33,6 +33,7 @@ function rt5_accept(string $label, string $sql): void
 // IT-RT6: p9_nbe is refused by the filter now (INSERT values need a comma between them); the pinned session still defends the server-mode half (shell test)
 $notFilterJob = ['r4_r4-dumpfilter_payloads_a8_loop.sql', 'r4_r4-dumpfilter_payloads_g8.sql'];
 $files = glob(__DIR__ . '/fixtures/dump_corpus/*.sql') ?: [];
+$reasons = json_decode((string) file_get_contents(__DIR__ . '/fixtures/dump_corpus.reasons.json'), true) ?: [];
 if (count($files) < 60) { echo "FAIL  corpus is incomplete (" . count($files) . " files)\n"; $fail++; }
 foreach ($files as $f) {
     $b = basename($f);
@@ -41,7 +42,20 @@ foreach ($files as $f) {
         if ($r !== null) { echo "FAIL  corpus control refused: $b => $r\n"; $fail++; } else { echo "ok    corpus (server-side defence): $b passes the filter on purpose\n"; }
         continue;
     }
-    if ($r === null) { echo "FAIL  corpus file NOT refused: $b\n"; $fail++; } else { echo "ok    corpus refused: $b\n"; }
+    if ($r === null) { echo "FAIL  corpus file NOT refused: $b\n"; $fail++; continue; }
+    // IT-RT9: refused for the RECORDED reason (tests/fixtures/dump_corpus.reasons.json). A PoC that starts to be refused by an earlier, unrelated rule would
+    // otherwise keep passing while its payload is no longer checked. A deliberate change of a refusal text updates the manifest in the same commit.
+    $want = $reasons[$b] ?? null;
+    $got = substr((string) preg_replace('/^line \d+: /', '', $r), 0, 48);
+    if ($want === null) { echo "FAIL  corpus file has no recorded reason: $b (add it to dump_corpus.reasons.json)\n"; $fail++; }
+    elseif ($got !== $want) { echo "FAIL  corpus refused for another reason: $b => '$got' (recorded '$want')\n"; $fail++; }
+    else { echo "ok    corpus refused: $b (" . substr($want, 0, 40) . ")\n"; }
+    // a PoC whose first refusal is the latin1 character set: with the character set swapped for utf8mb4 the PAYLOAD must still be refused, by something else
+    if (stripos((string) file_get_contents($f), 'latin1') !== false) {
+        $r2 = rt5_run(str_ireplace('latin1', 'utf8mb4', (string) file_get_contents($f)));
+        if ($r2 === null || str_contains($r2, 'character set "')) { echo "FAIL  corpus payload of $b is not refused once the latin1 header is gone => " . var_export($r2, true) . "\n"; $fail++; }
+        else { echo "ok    corpus payload of $b is refused on its own (" . substr((string) preg_replace('/^line \d+: /', '', $r2), 0, 40) . ")\n"; }
+    }
 }
 
 // --- round 5 -----------------------------------------------------------------------------------------------------------
