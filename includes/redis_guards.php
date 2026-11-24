@@ -728,6 +728,8 @@ function rivetWebMfaGate(\mysqli $db, string $throttleKey, int $userId, string $
  */
 const RIVET_API_SIGNIN_PAIR_LIMIT = 5;
 const RIVET_API_SIGNIN_ADDRESS_LIMIT = 25;
+/** IT-RT7: failures one address bucket may collect across all names when some account has signed in from it (shared office / CGNAT relief), instead of no limit at all. */
+const RIVET_API_SIGNIN_ADDRESS_LIMIT_KNOWN = 100;
 /** IT-RT6: failed password attempts one ACCOUNT may collect inside 5 minutes (every address, every spelling of its name) before an address that is not recognised for it is refused silently. */
 const RIVET_API_SIGNIN_ACCOUNT_LIMIT = 25;
 /** IT-RT6: a password attempt from an address not recognised for the account waits (RIVET_API_SIGNIN_DELAY_STEP_MS per failure beyond the 4th for that typed name, at most RIVET_API_SIGNIN_DELAY_MAX_MS). */
@@ -923,20 +925,33 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
                 $GLOBALS['session_user_id'] = max(0, $uid);
                 $GLOBALS['session_ip'] = $ip;
                 logAction('API Login', 'Throttled', $note);
+                try {   // IT-RT7: also an audit event (once per address bucket and window), for a real and an invented name alike so the work stays the same
+                    \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', $uid > 0 ? $uid : null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
+                } catch (\Throwable $e) { /* the log row above is the record */ }
             }
 
             return -2;
         }
     }
-    $refused = static function () use ($db, $ip, $uid, $email, $tag, $isMfa): bool {
+    $refused = static function () use ($db, $ip, $uid, $email, $lookupEmail, $tag, $isMfa): bool {
         $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
         if ($c['ident'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['pair'] >= RIVET_API_SIGNIN_PAIR_LIMIT) {
             return true;
         }
-        // the two ceilings that span addresses are skipped for an address that has signed in (to anything) before; decided from the address alone,
-        // and read lazily: only when a cap is reached, so every request costs the same until then
-        if (($c['addr'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT || $c['identAll'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT) && !rivetAddressRecognised($db, $ip)) {
-            return true;
+        // IT-RT7: the two ceilings that span addresses. Recognition counts only when it is recognition of THIS account at THIS address (the same lookup runs
+        // for an invented name, with a fake e-mail that nobody has signed in with). A sign-in by ANY other account used to lift both caps, so anyone holding
+        // one valid account could sign in from a set of addresses first and then guess every other account's password from them. An address that some
+        // account signed in from (an office or CGNAT address) still gets relief from the address-wide flood brake, but only up to a finite
+        // RIVET_API_SIGNIN_ADDRESS_LIMIT_KNOWN, never from the per-identifier cap. Read lazily: only when a cap is reached.
+        if ($c['addr'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT || $c['identAll'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT) {
+            if (!rivetLoginRecognisedIp($lookupEmail, $ip)) {
+                if ($c['identAll'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT) {
+                    return true;
+                }
+                if ($c['addr'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT_KNOWN || !rivetAddressRecognised($db, $ip)) {
+                    return true;
+                }
+            }
         }
         if (!$isMfa) {
             return false;

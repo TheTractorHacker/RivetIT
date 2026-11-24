@@ -43,6 +43,17 @@ foreach ([['tech@example.test', $u, 'tech@example.test'], ['nobody@example.test'
     $clean();
 }
 
+// 2b) IT-RT7: the account-wide total. Rotating the typed spelling (e-mail, display name, case) over many addresses recognised for ANOTHER account never gets more than
+// the account ceiling's worth of passwords verified (a gate answer > 0 means "verify the password"); the total is per account, not per typed text
+$tot = 0;
+for ($a = 0; $a < 12; $a++) {
+    mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.18.9.$a', log_user_id=" . ($u + 100000) . ", log_created_at = UTC_TIMESTAMP()");
+    foreach (['tech@example.test', 'Tech Person', 'TECH PERSON', 'Tech@Example.test'] as $spell) { for ($k = 0; $k < 5; $k++) { unset($GLOBALS['rivet_addr_recognised']); if ($gate("198.18.9.$a", $spell, $u, 'tech@example.test') > 0) { $tot++; } } }
+}
+itrtOk($tot <= RIVET_API_SIGNIN_ACCOUNT_LIMIT, "B2: 240 guesses at one account over 12 addresses that another account signed in from: $tot passwords verified in all (account ceiling " . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ')');
+$clean();
+mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.18.9.%'");
+
 // 3) shared address: tech is recognised at 198.18.2.7; 25 failures with invented names from that address do not lock tech out
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.18.2.7', log_user_id=$u");
 for ($i = 0; $i < 30; $i++) { $gate('198.18.2.7', "invented$i@example.test", 0, ''); }
