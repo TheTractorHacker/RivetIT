@@ -227,53 +227,6 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    if (!function_exists('importSqlFile')) {
-        /**
-         * Import a SQL file via mysqli, supports DELIMITER and multi statements.
-         */
-        function importSqlFile(mysqli $mysqli, string $path): void {
-            if (!is_file($path) || !is_readable($path)) {
-                throw new RuntimeException("SQL file not found or unreadable: $path");
-            }
-            $fh = fopen($path, 'r');
-            if (!$fh) throw new RuntimeException("Failed to open SQL file");
-
-            $delimiter = ';';
-            $statement = '';
-
-            while (($line = fgets($fh)) !== false) {
-                $trim = trim($line);
-
-                // Skip comments/empty
-                if ($trim === '' || str_starts_with($trim, '--') || str_starts_with($trim, '#')) {
-                    continue;
-                }
-
-                // Handle DELIMITER changes
-                if (preg_match('/^DELIMITER\s+(.+)$/i', $trim, $m)) {
-                    $delimiter = $m[1];
-                    continue;
-                }
-
-                $statement .= $line;
-
-                // End of statement?
-                $stmtTrimmed = rtrim($statement);   // IT-RT5: the buffer ends in a newline; cutting the delimiter off the untrimmed text left a stray "$" for "$$"
-                if (substr($stmtTrimmed, -strlen($delimiter)) === $delimiter) {
-                    $sql = substr($stmtTrimmed, 0, -strlen($delimiter));
-                    if ($mysqli->multi_query($sql) === false) {
-                        fclose($fh);
-                        throw new RuntimeException("SQL error: " . $mysqli->error);
-                    }
-                    // Flush any result sets
-                    while ($mysqli->more_results() && $mysqli->next_result()) { /* discard */ }
-                    $statement = '';
-                }
-            }
-            fclose($fh);
-        }
-    }
-
     // ---------- 1) Validate uploaded backup ----------
     if (!isset($_FILES['backup_zip']) || $_FILES['backup_zip']['error'] !== UPLOAD_ERR_OK) {
         die("No backup file uploaded or upload failed.");
@@ -360,11 +313,15 @@ if (isset($_POST['restore'])) {
     if (file_exists($sqlPath)) {
         // IT-RT8: BEFORE anything is dropped: the account must be confined to the application schema and the dump must pass the exact-allowlist filter
         // (the same gates as deploy/restore_admin_zip.sh and the restore drill); a refusal leaves the install untouched
+        $restoreCtx = null;
         try {
-            setupCheckRestoreSql($mysqli, $sqlPath);
+            $restoreCtx = setupCheckRestoreSql($mysqli, $sqlPath);
         } catch (Throwable $e) {
             deleteDir($tempDir);
-            die("Restore refused; nothing was changed: " . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+            // IT-RT9: this page is open to any visitor while no user exists: the reason (schema names, grant text, text from the server) goes to the log, not the page
+            error_log('RivetIT setup restore refused: ' . $e->getMessage());
+            $shown = $e instanceof SetupRestoreRefused ? $e->publicMessage() : 'the database could not be checked before the restore';
+            die("Restore refused; nothing was changed: " . htmlspecialchars($shown, ENT_QUOTES, 'UTF-8'));
         }
         // Drop-all first (foreign key safe). SHOW TABLES lists views too, but
         // `DROP TABLE IF EXISTS` on a VIEW's name is a silent no-op in
@@ -403,10 +360,11 @@ if (isset($_POST['restore'])) {
         mysqli_query($mysqli, "SET FOREIGN_KEY_CHECKS = 1");
 
         try {
-            importSqlFile($mysqli, $sqlPath);
+            importSqlFile($mysqli, $sqlPath, $restoreCtx);
         } catch (Throwable $e) {
             deleteDir($tempDir);
-            die("SQL import failed: " . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+            error_log('RivetIT setup restore import failed: ' . $e->getMessage());
+            die("SQL import failed; the reason is in the server's error log.");
         }
     } else {
         deleteDir($tempDir);

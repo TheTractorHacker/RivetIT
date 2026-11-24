@@ -6,9 +6,9 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 0; }
-[[ "$(id -u)" != 0 ]] || { echo "SKIP: run as an unprivileged user (the private server uses socket authentication for this OS user)"; exit 0; }
-command -v setsid >/dev/null || { echo "SKIP: needs setsid"; exit 0; }
+command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 77; }
+[[ "$(id -u)" != 0 ]] || { echo "SKIP: run as an unprivileged user (the private server uses socket authentication for this OS user)"; exit 77; }
+command -v setsid >/dev/null || { echo "SKIP: needs setsid"; exit 77; }
 W="$(mktemp -d /tmp/rt8srv.XXXXXX)"; fail=0
 ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 cleanup(){
@@ -70,9 +70,8 @@ for sig in INT HUP; do
 done
 
 # --- a timed-out import leaves no server thread -----------------------------------------------------------------------------------------------------------
-# 2 s overall limit; the thread is killed only when it has run 30 s, so shorten the threshold for the test through a wrapper on the helper's query
-sed 's/TIME >= 30/TIME >= 1/' "$ROOT/deploy/lib/common.sh" > "$W/common_fast.sh"
-out="$( ( . "$W/common_fast.sh"; set +e; mysql_require_sandbox; RIVETIT_RESTORE_IMPORT_TIMEOUT=2 rivetit_restore_import "$W/app.cnf" "$DB" "$W/slow.sql"; echo "RC=$?" ) 2>&1 )"
+# 2 s overall limit (IT-RT9: the thread is found by the import's named lock, not by how long it has run, so no threshold needs to be shortened)
+out="$( ( . "$ROOT/deploy/lib/common.sh"; set +e; mysql_require_sandbox; RIVETIT_RESTORE_IMPORT_TIMEOUT=2 rivetit_restore_import "$W/app.cnf" "$DB" "$W/slow.sql"; echo "RC=$?" ) 2>&1 )"
 echo "$out" | grep -q 'RC=124' && ok "the import is stopped by the time limit (rc 124)" || bad "no timeout rc: $(echo "$out" | tail -2)"
 sleep 1
 n="$($R -N -B -e "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER='rt8app' AND INFO LIKE '%SLEEP%'")"

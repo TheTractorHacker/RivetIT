@@ -659,6 +659,7 @@ final class RestoreDrill
             if (microtime(true) > $deadline) {
                 proc_terminate($proc, 9);
                 proc_close($proc);
+                $this->killScratchThreads();
                 throw new \RuntimeException('the import did not finish within the time limit');
             }
             usleep(100_000);
@@ -669,6 +670,36 @@ final class RestoreDrill
         if ($exit !== 0) {
             $err = trim((string) @file_get_contents($errFile));
             throw new \RuntimeException('importing db.sql failed: ' . substr(preg_replace('/\s+/', ' ', $err), 0, 300));
+        }
+    }
+
+    /**
+     * IT-RT9: killing the client does not end the statement it started; the server thread of a looping trigger (or a wait function on a server with no
+     * statement limit) spins on and holds the metadata locks, so the cleanup's DROP DATABASE would wait for it. Same as deploy/lib/common.sh: KILL what the
+     * drill account still runs in the scratch database (the control connection is excluded; the account is the drill's own, so nothing else is hit).
+     */
+    private function killScratchThreads(): void
+    {
+        if (!($this->d instanceof \mysqli) || !preg_match(self::SCRATCH_RE, $this->scratch)) {
+            return;
+        }
+        for ($round = 0; $round < 3; $round++) {
+            $ids = [];
+            try {
+                $res = $this->d->query("SELECT ID FROM information_schema.PROCESSLIST WHERE DB = '" . $this->d->real_escape_string($this->scratch) . "' AND ID <> CONNECTION_ID()");
+                while ($res && ($row = $res->fetch_row())) {
+                    $ids[] = (int) $row[0];
+                }
+                foreach ($ids as $id) {
+                    $this->d->query('KILL CONNECTION ' . $id);
+                }
+            } catch (\Throwable $e) {
+                return;
+            }
+            if ($ids === []) {
+                return;
+            }
+            usleep(300_000);
         }
     }
 

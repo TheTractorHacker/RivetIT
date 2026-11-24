@@ -57,9 +57,9 @@ final class RivetSqlDumpFilter
         'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS'];
     /** IT-RT8: functions that block, read a file or look at the environment; refused when written as a backtick-quoted call (`SLEEP`(5)): the server runs the native function. */
     private const QUOTED_FUNC_DENY = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
-        'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION'];
+        'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT'];
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
-    private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'];
+    private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -130,6 +130,32 @@ final class RivetSqlDumpFilter
     public function setBinlogNoTrust(bool $on): void
     {
         $this->binlogNoTrust = $on;
+    }
+
+    /** IT-RT9: when set, every statement the checker split off (the raw text, delimiter removed) is handed to it as soon as it ends: the setup wizard imports exactly those. */
+    private ?\Closure $sink = null;
+    private string $capBuf = '';   // raw text of the current statement from earlier chunks
+    private int $capFrom = 0;      // offset in $buf where the current statement's raw text starts
+
+    /**
+     * IT-RT9: the wizard's importer used to split db.sql with its own line rules, so a line such as "DROP TABLE x -- y;" ended a statement for the importer
+     * while this checker (like the mysql client) read the comment to the end of the line and checked a LONGER statement. The importer now runs the SAME
+     * scan again with a sink and executes only what the scan itself delimited. Empty statements (comments only) are not handed over.
+     */
+    public function setStatementSink(?callable $sink): void
+    {
+        $this->sink = $sink === null ? null : \Closure::fromCallable($sink);
+        $this->capBuf = '';
+        $this->capFrom = 0;
+    }
+
+    /** the raw text of the statement that ends at buffer offset $to (null when it holds no token: comments only); call BEFORE endStatement() resets the tokens */
+    private function takeStatement(int $to): ?string
+    {
+        $raw = $this->capBuf . substr($this->buf, $this->capFrom, max(0, $to - $this->capFrom));
+        $this->capBuf = '';
+
+        return $this->tok !== [] ? trim($raw) : null;
     }
 
     /**
@@ -232,6 +258,10 @@ final class RivetSqlDumpFilter
                     $this->stmtPos = -1;
                 }
                 $this->lineBase += substr_count($this->buf, "\n", 0, $this->pos);
+                if ($this->sink !== null) {
+                    $this->capBuf .= substr($this->buf, $this->capFrom, max(0, $this->pos - $this->capFrom));
+                    $this->capFrom = 0;
+                }
                 $this->buf = (string) substr($this->buf, $this->pos);
                 $this->pos = 0;
             }
@@ -248,7 +278,11 @@ final class RivetSqlDumpFilter
         if ($this->exec) {
             $this->fail('unterminated executable comment');
         }
+        $last = $this->sink !== null ? $this->takeStatement(0) : null;   // a last statement without a delimiter: the client sends it at EOF
         $this->endStatement();
+        if ($last !== null) {
+            ($this->sink)($last);
+        }
     }
 
     private function scan(int $end, int $len, bool $eof, string $wordMask): void
@@ -333,8 +367,16 @@ final class RivetSqlDumpFilter
             $c = $b[$p];
             if ($c === $d0 && ($dl === 1 || substr($b, $p, $dl) === $this->delim)) {
                 $this->lineClean = false;
+                $raw = null;
+                if ($this->sink !== null) {
+                    $raw = $this->takeStatement($p);
+                    $this->capFrom = $p + $dl;
+                }
                 $p += $dl;
-                $this->endStatement();
+                $this->endStatement();   // the checks first: a statement reaches the sink only after it passed them
+                if ($raw !== null) {
+                    ($this->sink)($raw);
+                }
                 continue;
             }
             if ($c === ' ' || $c === "\t" || $c === "\r") {
@@ -378,7 +420,7 @@ final class RivetSqlDumpFilter
             }
             if ($c === '/' && ($b[$p + 1] ?? '') === '*') {
                 if ($this->exec) {
-                    $this->fail('a comment inside an executable comment (mariadb-dump writes a trigger / routine whose body holds a /* comment */ this way, and a SERVER cannot load that file either: it ends the executable comment at the first star-slash; remove the comment from the routine body and dump again)');
+                    $this->fail('a comment inside an executable comment (mariadb-dump writes a trigger / routine whose body holds a /* comment */ this way, so this file cannot be restored as it is: the plain mysql client the restore uses ends the executable comment at the first star-slash, although a client run with --comments can load it; use a -- comment in the routine body, or remove it, and dump again)');
                 }
                 if (substr($b, $p, strlen(self::SANDBOX_COMMENT)) === self::SANDBOX_COMMENT) {
                     $p += strlen(self::SANDBOX_COMMENT);   // mariadb-dump's first line, a comment on every server
@@ -502,6 +544,8 @@ final class RivetSqlDumpFilter
                     $dl = strlen($arg);
                     $d0 = $arg[0];
                     $p = $nl;
+                    $this->capBuf = '';
+                    $this->capFrom = $nl;   // the DELIMITER line itself is never part of a statement
                     continue;
                 }
                 $this->token('W', strtoupper($word));
@@ -544,6 +588,21 @@ final class RivetSqlDumpFilter
         return false;
     }
 
+    /** IT-RT9: the current CREATE statement is a view (the word VIEW comes before the first "(") */
+    private function isViewStatement(): bool
+    {
+        foreach ($this->tok as [$ty, $tx]) {
+            if ($ty === 'P' && $tx === '(') {
+                return false;
+            }
+            if ($ty === 'W' && $tx === 'VIEW') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private function token(string $type, string $text): void
     {
         if ($this->tok === [] && $this->stmtPos < 0 && $this->l1 === null) {
@@ -564,13 +623,28 @@ final class RivetSqlDumpFilter
             && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
             // a NAME that is followed by "(" after TABLE / INTO / KEY ... is a table, key or stored-routine name, not a call
             && !($this->l2 !== null && $this->l2[0] === 'W' && in_array($this->l2[1], ['TABLE', 'EXISTS', 'INTO', 'KEY', 'INDEX', 'FUNCTION', 'PROCEDURE', 'TRIGGER', 'VIEW'], true))
+            // IT-RT9: only where a call can be: inside a view / trigger / routine body. A column list, an index prefix ("KEY `k` (`version`(10))") or a foreign key
+            // ("REFERENCES `version` (`id`)") of a CREATE TABLE or an INSERT column list names things that merely look like a call; they were refused as a call
+            && ($this->tok[0][1] ?? '') === 'CREATE' && $this->inBody()
             && in_array(strtoupper(trim($this->l1[1], '`')), self::QUOTED_FUNC_DENY, true)) {
             // IT-RT8: "`SLEEP`(5)" is the native function to the server, but the tokenizer calls it a quoted name, so DENY_WORDS never saw it
             $this->fail(trim($this->l1[1], '`') . '() is not accepted in a backup dump (a quoted function name is still the function)');
         }
-        if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W' && in_array($this->l1[1], ['CONNECTION_ID', 'VERSION'], true)
+        if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W' && in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT'], true)
             && ($this->tok[0][1] ?? '') === 'CREATE') {
             $this->fail($this->l1[1] . '() in a view/trigger/routine body is not accepted (the value differs between the test server and the target)');
+        }
+        if ($type === 'P' && $text === '(' && $this->l1 !== null && in_array($this->l1[0], ['W', 'Q'], true)
+            && in_array(strtoupper(trim($this->l1[1], '`')), self::BODY_ENV_FUNCS, true) && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
+            && ($this->tok[0][1] ?? '') === 'CREATE' && $this->inBody() && $this->isViewStatement()) {
+            // IT-RT9: views too (the trigger / routine checks run at the end of the statement and only for those): the test import runs as another account in a schema of another server
+            $this->fail('an environment function (' . trim($this->l1[1], '`') . '()) in a view body is not accepted (the test import runs as another account)');
+        }
+        if ($type === 'W' && $text === 'DIAGNOSTICS' && ($this->tok[0][1] ?? '') === 'CREATE' && $this->inBody()
+            && !($this->l1 !== null && $this->l1[0] === 'P' && $this->l1[1] === '.')) {
+            // IT-RT9: GET DIAGNOSTICS hands a body the server's own error text (which names the schema, the version, the paths), so a body can branch on where it runs.
+            // (SIGNAL ... SET MESSAGE_TEXT only writes a message and stays legal.) The application's own schema has no such body.
+            $this->fail('GET DIAGNOSTICS in a view/trigger/routine body is not accepted (the error text differs between the test server and the target)');
         }
         $l1 = $this->l1;
         $l2 = $this->l2;
@@ -584,8 +658,10 @@ final class RivetSqlDumpFilter
             }
             // IT-RT8: a body or view may read only values that are the same on the private test server and on the real target; @@skip_networking, @@socket,
             // @@datadir, @@hostname, @@port, @@server_id ... tell the two apart, so a trigger could behave only in the real import (after the drop)
-            if ($first === 'CREATE' && !preg_match('/^(sql_mode|time_zone|autocommit|foreign_key_checks|unique_checks|sql_notes|sql_quote_show_create|character_set_[a-z0-9_]+|collation_[a-z0-9_]+)$/', $sv)) {
-                $this->fail('@@' . substr($sv, 0, 30) . ' in a view/trigger/routine body is not accepted (only sql_mode, time_zone, character_set_* and collation_* may be read: the others differ between the test server and the target)');
+            // IT-RT9: only the SESSION variables the import itself pins (or the dump writes); @@collation_database / _server, @@character_set_database / _server / _system
+            // and the rest depend on the schema's default collation or on the server's configuration, which the test import cannot reproduce for every setup
+            if ($first === 'CREATE' && !preg_match('/^(sql_mode|time_zone|autocommit|foreign_key_checks|unique_checks|sql_notes|sql_quote_show_create|character_set_client|character_set_connection|character_set_results|collation_connection)$/', $sv)) {
+                $this->fail('@@' . substr($sv, 0, 30) . ' in a view/trigger/routine body is not accepted (only sql_mode, time_zone and the client / connection / results character set and connection collation may be read: the others differ between the test server and the target)');
             }
             // IT-RT7: a plain session READ inside a body or view is harmless and legitimate (SET x = @@session.sql_mode); every way to WRITE one is refused
             // by checkBodySet() (only NEW.col / @user_var / a parameter / a DECLAREd local may be assigned, SET STATEMENT and SET CHARSET are refused).

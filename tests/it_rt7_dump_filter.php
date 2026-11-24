@@ -96,6 +96,7 @@ if ($got === ["app@db.local", "o'x@%"]) { echo "ok    definers() lists every DEF
 // --- view order of the in-app backup ----------------------------------------------------------------------------------------------------------------------
 $src = (string) file_get_contents(__DIR__ . '/../admin/post/backup.php');
 if (preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm)) {
+    if (preg_match('/function backup_view_sql_skeleton\(.*?\n}\n/s', $src, $m2)) { eval($m2[0]); }
     eval($mm[0]);
     $sql = ['a_top' => 'CREATE VIEW `a_top` AS select * from `b_mid`', 'b_mid' => 'CREATE VIEW `b_mid` AS select * from `c_base` join `t`', 'c_base' => 'CREATE VIEW `c_base` AS select 1', 'd_free' => 'CREATE VIEW `d_free` AS select 2'];
     $o = backup_order_views($sql);

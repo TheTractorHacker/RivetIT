@@ -11,7 +11,7 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 0; }
+command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 77; }
 W="$(mktemp -d /tmp/rt5dump.XXXXXX)"; fail=0; SPID=""
 ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 cleanup(){ [[ -n "${KEEP:-}" ]] && { echo "kept $W"; return; }
@@ -109,7 +109,7 @@ done
 # the setup wizard's importer reads the in-app dump (it used to leave a stray "$" after "$$")
 $R -e "DROP DATABASE IF EXISTS rt5_scratch_wiz; CREATE DATABASE rt5_scratch_wiz"
 php -r 'mysqli_report(MYSQLI_REPORT_OFF);
-  $s=file_get_contents($argv[3]."/setup/setup_functions.php"); $a=strpos($s,"if (!function_exists(\x27importSqlFile\x27))"); $b=strpos($s,"// safeExtractZip"); eval(substr($s,$a,$b-$a));
+  require_once $argv[3]."/setup/setup_functions.php";
   $m=new mysqli("localhost","rt5app","pw5","rt5_scratch_wiz",0,$argv[1]); try { importSqlFile($m,$argv[2]); echo "imported\n"; } catch (Throwable $e) { echo "ERR ".$e->getMessage()."\n"; }' "$SOCK" "$W/dump_app.sql" "$ROOT" > "$W/wiz.out" 2>&1
 grep -q imported "$W/wiz.out" && [[ "$(objsum rt5_scratch_wiz)" == "$want_obj" ]] && ok "the setup wizard importer restores the in-app dump (triggers included)" || { bad "wizard importer: $(head -c 300 "$W/wiz.out")"; }
 
