@@ -191,6 +191,8 @@ $profile_is_local = ($_SESSION['login_method'] ?? '') == 'local';
                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                         <p class="portal-qr"><img src="<?= nullable_htmlentities(portalQrDataUri($mfa_uri)) ?>" alt="Authenticator QR code"></p>
                         <p class="small text-muted">Can't scan? Enter this key in your app: <code><?= nullable_htmlentities($mfa_secret) ?></code></p>
+                        <label class="form-label" for="portal_enrol_password">Current password</label>
+                        <input type="password" class="form-control mb-3" id="portal_enrol_password" name="current_password" required autocomplete="current-password">
                         <input type="text" class="form-control mb-3" inputmode="numeric" pattern="[0-9]*" minlength="6" maxlength="6" name="verify_code" placeholder="6 digit code" required aria-label="6 digit code">
                         <button type="submit" name="enable_portal_mfa" class="btn btn-primary"><i class="fas fa-check me-2"></i>Enable 2FA</button>
                     </form>

@@ -904,6 +904,20 @@ if (isset($_POST['enable_portal_mfa'])) {
 
     require_once "../plugins/totp/totp.php";
 
+    // IT-RT2-AUTH: enrolling an authenticator needs the current password (like turning it off, IT-DS-104): a borrowed or hijacked session must not be able
+    // to enrol the attacker's own authenticator and lock the contact into it. The attempts are throttled with the same bucket.
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    if (!portalReauthAllowed((int) $session_user_id)) {
+        flash_alert('Too many attempts. Please wait a few minutes and try again.', 'danger');
+        redirect('profile.php');
+    }
+    $enrol_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id AND user_type = 2"));
+    if (!$enrol_row || !password_verify((string) ($_POST['current_password'] ?? ''), (string) $enrol_row['user_password'])) {
+        logAction("Department Login", "Edit", "Department contact $session_contact_name failed the password check to enrol 2FA", $session_client_id, $session_user_id);
+        flash_alert('Your current password is not correct. Two-factor authentication was not changed.', 'danger');
+        redirect('profile.php');
+    }
+
     $verify_code = trim((string) ($_POST['verify_code'] ?? ''));
     $secret = $_SESSION['portal_mfa_secret'] ?? '';
 
