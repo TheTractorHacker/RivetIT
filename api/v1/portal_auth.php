@@ -98,7 +98,7 @@ if (!empty($totp_secret)) {
     rivetApiSigninSettle($mysqli, $pa_mfa_reservation, 'MFA OK');
 } elseif (intval($user['user_config_force_mfa'] ?? 0) === 1) {
     // An administrator requires 2FA and this login has none yet: it must be set up in the web portal first (same gate as the web).
-    api_error(403, 'Two-factor authentication is required. Set it up in the web portal first.');
+    api_response(403, ['error' => 'Two-factor authentication is required. Set it up in the web portal first.', 'code' => 'mfa_required']);   // IT-RT5: the same machine-readable code the employee-token refusal carries
 }
 
 mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid");
