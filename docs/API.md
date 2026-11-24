@@ -412,7 +412,7 @@ Scheduled entries against a ticket (site visits, scheduled calls, etc.).
 ### Project tasks
 
 Tasks of a project (and checklist items of a project's tickets). Scopes `api:tasks:read` / `write` / `delete`; roles need Service Desk level 1 / 2 / 3.
-`GET /projects/{id}` lists a project's tasks.
+`GET /projects/{id}` lists a project's tasks. `GET /projects` counts (`ticket_count`, `task_count`, ...) cover every ticket and task of the project, the same totals the web shows; `ticket_hidden_count` / `task_hidden_count` (also on the detail) say how many of them sit in departments the caller cannot open and are not listed (always 0 for an integration client limited to departments, whose counts are exactly the rows it can read).
 
 | Method | Path | Description |
 |---|---|---|
@@ -430,7 +430,7 @@ Before Update Database has run these read as `0`, `"None"`, `null`, `null`, `[]`
 Writable on `POST` / `PATCH`: `name`, `status`, `progress`, `start_at`, `due_at` (null clears), `milestone_id` (must belong to the task's project), `assigned_user_id` (an active user, 0 clears),
 `estimate_minutes`, `priority`, `description`, `color`, `labels` (names, or `{name, color}`; unknown names are created in the task's project; replaces the set, `[]` clears) and
 `label_ids` (existing labels that are global or belong to the task's project; anything else is ignored). Invalid values answer `400`.
-Department scope applies as for projects: a task of a department outside the client's scope is `403`.
+Department scope applies as for projects: a task of a department outside the client's scope is `403`. A task on a global ticket inside another department's project keeps its milestone and labels: sending a `milestone_id` or labels that would CHANGE them answers `403` with `code: project_not_accessible` (values equal to the current ones are ignored, so sending the whole object back works).
 
 **Checklists, subtasks, comments, assignees, files, reminders and repeats** (databases 2.6.208 and 2.6.209; before Update Database the new task fields read as neutral values
 and the sub-resources answer `409`). A task also has `parent_id` (the parent when it is a subtask), `assignees` (`[{id, name, primary}]`, the primary first; `assigned_to` stays the

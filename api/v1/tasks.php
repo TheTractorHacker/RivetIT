@@ -374,8 +374,37 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
     $scope_project = intval($ctx['project_id']);
     if ($scope_project && !api_client_scope_or_internal_ok(intval(getFieldById('projects', $scope_project, 'project_client_id')))) {
         $scope_project = 0;
-        // IT-RT5: say so instead of answering 200 for an edit that was not saved (the app showed it as saved): nothing is written, and the code is machine-readable
-        if (array_key_exists('milestone_id', $body) || array_key_exists('labels', $body) || array_key_exists('label_ids', $body)) {
+        // IT-RT5: say so instead of answering 200 for an edit that was not saved (the app showed it as saved): nothing is written, and the code is machine-readable.
+        // IT-RT6: only for a value that would CHANGE something: a client that reads the task and sends the whole object back (same milestone_id, same labels) is
+        // not refused, the unchanged keys are simply dropped.
+        $cur_ms = intval($ctx['row']['task_milestone_id'] ?? 0);
+        $cur_labels = projectTaskLabelsByTask($mysqli, [$id])[$id] ?? [];
+        $cur_ids = array_map(fn($l) => intval($l['label_id']), $cur_labels);
+        $cur_names = array_map(fn($l) => mb_strtolower((string) $l['label_name']), $cur_labels);
+        $changes = array_key_exists('milestone_id', $body) && intval($body['milestone_id'] ?? 0) !== $cur_ms;
+        if (!$changes && (array_key_exists('labels', $body) || array_key_exists('label_ids', $body))) {
+            $want_ids = [];
+            foreach ((is_array($body['label_ids'] ?? null) ? $body['label_ids'] : []) as $lid) {
+                $want_ids[] = intval($lid);
+            }
+            foreach ((is_array($body['labels'] ?? null) ? $body['labels'] : []) as $lab) {
+                if (is_array($lab) && isset($lab['id']) && intval($lab['id']) > 0) {
+                    $want_ids[] = intval($lab['id']);
+                } elseif (is_array($lab) && isset($lab['label_id']) && intval($lab['label_id']) > 0) {
+                    $want_ids[] = intval($lab['label_id']);
+                } else {
+                    $lname = mb_strtolower(trim(is_array($lab) ? (string) ($lab['name'] ?? '') : (string) $lab));
+                    $pos = $lname === '' ? false : array_search($lname, $cur_names, true);
+                    if ($lname !== '') {
+                        if ($pos === false) { $changes = true; } else { $want_ids[] = $cur_ids[$pos]; }
+                    }
+                }
+            }
+            $a = array_values(array_unique($want_ids)); $b = array_values(array_unique($cur_ids));
+            sort($a); sort($b);
+            $changes = $changes || $a !== $b;
+        }
+        if ($changes) {
             api_response(403, ['error' => "This task's project belongs to a department you cannot open, so its milestone and labels cannot be changed.", 'code' => 'project_not_accessible']);
         }
         unset($body['milestone_id'], $body['labels'], $body['label_ids']);
