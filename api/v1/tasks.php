@@ -78,6 +78,11 @@ function api_task_context(mysqli $mysqli, int $task_id): array
     $ctx = projectTaskContext($mysqli, $task_id);
     if (!$ctx) api_error(404, 'Task not found');
     if (!api_client_scope_or_internal_ok($ctx['client_id'])) api_error(403, 'Access denied');
+    // IT-RT3-TASK-ACCESS: a task also belongs to its ticket's and its project's departments; an orphan (deleted ticket/project) is not reachable
+    foreach ($ctx['access_client_ids'] as $cid) {
+        if (!api_client_scope_ok($cid)) api_error(403, 'Access denied');
+    }
+    if (!empty($ctx['orphan'])) api_error(404, 'Task not found');
 
     return $ctx;
 }

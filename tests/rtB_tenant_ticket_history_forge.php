@@ -30,5 +30,11 @@ $db->query("INSERT INTO ticket_assets SET ticket_id = 1, asset_id = 101");
 $run(['delete_ticket_additional_asset' => 101, 'ticket_id' => 1]);
 $d = (string) ($db->query("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_description LIKE '%Brien%' LIMIT 1")->fetch_row()[0] ?? '');
 dsF_ok(str_contains($d, "removed additional asset O'Brien PC") && !str_contains($d, '\\'), 'T9: asset name with an apostrophe is stored once-escaped (no backslash in history)');
+// IT-RT3: the audit-log row. logAction() escapes its description once itself, so it must be handed the RAW name (the runner records what it was given)
+$db->query("INSERT INTO assets SET asset_id = 102, asset_name = 'O\\'Brien \"PC\" & Co', asset_client_id = 1");
+$db->query("INSERT INTO ticket_assets SET ticket_id = 1, asset_id = 102");
+$r = $run(['delete_ticket_additional_asset' => 102, 'ticket_id' => 1]);
+$ld = (string) ($r['logs'][0][3] ?? '');
+dsF_ok($ld === 'tester removed asset O\'Brien "PC" & Co from ticket T1', 'IT-RT3: the audit log description carries the asset name once-escaped (no backslash before quotes) - got ' . $ld);
 $clean();
 dsF_done();

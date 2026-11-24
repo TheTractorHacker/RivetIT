@@ -7,8 +7,9 @@ require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
 $mysqli = dsF_db();
 // The worktree has no vendor/: load RivetCore's own classes from the shared Core checkout (read only), or skip with a clear message.
-$coreSrc = getenv('RIVET_CORE_SRC') ?: '/home/sysadmin/rivet-core/src';
-if (!is_dir($coreSrc)) { echo "SKIP  RivetCore sources not found at $coreSrc (set RIVET_CORE_SRC)\n"; exit(0); }
+require_once __DIR__ . '/support/core_src.php';
+$coreSrc = rivetTestCoreSrc();   // IT-RT3: the vendored Core first, never a different dev checkout when vendor/ has one
+if ($coreSrc === null) { echo "SKIP  RivetCore sources not found (vendor/rivet/rivet-core, RIVET_CORE_SRC or the dev checkout) - NOT a pass\n"; exit(0); }
 spl_autoload_register(static function (string $c) use ($coreSrc): void { if (str_starts_with($c, 'RivetCore\\')) { $f = $coreSrc . '/' . str_replace('\\', '/', substr($c, 10)) . '.php'; if (is_file($f)) { require $f; } } });
 spl_autoload_register(static function (string $c) use ($root): void { if (str_starts_with($c, 'ITFlow\\')) { $f = $root . '/src/' . str_replace('\\', '/', substr($c, 7)) . '.php'; if (is_file($f)) { require $f; } } });
 require_once $root . '/includes/event_bus.php';
@@ -80,4 +81,12 @@ $p1 = strpos($sync, "'sync_scripts'"); $p2 = strpos($sync, 'rivetRmmLegacyScript
 dsF_ok($p1 !== false && $p2 !== false && $p2 < $p3, 'sync_scripts: guard runs before the first write');
 foreach (['rmm_scripts', 'user_client_permissions'] as $t) { $mysqli->query("DELETE FROM $t"); }
 $mysqli->query("DELETE FROM users WHERE user_id IN (9101, 9102, 9103)"); $mysqli->query("DELETE FROM user_roles WHERE role_id IN (9101, 9102)");
+// IT-RT3: the page does not offer controls the server will refuse (Sync, New, Edit, Delete, Import, the edit modal), and says why
+dsF_ok(str_contains($src, '$legacy_write_blocked = rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id);'), 'page: computes the blocked state once');
+dsF_ok(preg_match('/\$legacy_can_write = !\$legacy_write_blocked && .*canWriteBodies/', $src) === 1 && str_contains($src, '<?php if ($legacy_can_write): ?>'), 'page: Sync and New Script need the write rights AND not blocked');
+dsF_ok(str_contains($src, '$legacy_can_import = !$legacy_write_blocked &&'), 'page: the import form is hidden when blocked');
+dsF_ok(preg_match('/<\?php if \(!\$legacy_write_blocked\): \?>\s*<button class="btn btn-xs btn-outline-secondary me-1 js-edit-script.*?name="delete_script".*?<\?php endif; \?>/s', $src) === 1, 'page: per-row Edit and Delete are inside the not-blocked branch');
+dsF_ok(preg_match('/<\?php if \(!\$legacy_write_blocked\): \?>\s*<!-- Script Add\/Edit Modal -->.*?<\?php endif; \?>\s*<!-- Script Preview Modal -->/s', $src) === 1, 'page: the edit modal is not rendered when blocked');
+dsF_ok(str_contains($src, 'id="legacy-write-note"'), 'page: a one-line note explains who manages the shared scripts');
+dsF_ok(str_contains($block, 'rivetRmmLegacyScriptWriteBlocked'), 'server-side guard is kept');
 dsF_done();

@@ -57,9 +57,14 @@ $_GET = ['wait' => '5'];
 rivetRmmLongPollGate('agent_jobs', 'GET', "bearer\t$T", $locks);
 chk('gate drops wait for a whitespace/case variant of a held credential', !isset($_GET['wait']));
 // the authenticator and the gate agree: the same regex family
-$core = '/home/sysadmin/rivet-core/src/Rmm/RmmProtocol.php';
-if (is_file($core) && preg_match("/DEVICE_TOKEN_BEARER_RE = '([^']+)'/", (string) file_get_contents($core), $mm)) {
-    foreach (["Bearer $T", "Bearer  $T", "Bearer\t$T", "Bearer $T\n"] as $v) {
+require_once __DIR__ . '/support/core_src.php';
+$coreDir = rivetTestCoreSrc();   // IT-RT3: the vendored Core first
+$core = $coreDir !== null ? $coreDir . '/Rmm/RmmProtocol.php' : '';
+if ($core === '' || !is_file($core)) {
+    echo "SKIP  Core cross-check: RmmProtocol.php not found - NOT a pass\n";
+} else {
+    chk('Core RmmProtocol defines DEVICE_TOKEN_BEARER_RE in the form this test reads', preg_match("/DEVICE_TOKEN_BEARER_RE = '([^']+)'/", (string) file_get_contents($core), $mm) === 1);
+    foreach (isset($mm[1]) ? ["Bearer $T", "Bearer  $T", "Bearer\t$T", "Bearer $T\n"] : [] as $v) {
         $coreAccepts = preg_match($mm[1], $v, $m1) === 1;
         chk('every spelling Core accepts the gate also keys by token: ' . json_encode($v), !$coreAccepts || rivetRmmLongPollToken($v) === $m1[1]);
     }

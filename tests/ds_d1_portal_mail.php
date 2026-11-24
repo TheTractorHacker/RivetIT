@@ -109,7 +109,13 @@ $ok(!$has('cron/ticket_email_parser.php', '$subject = sanitizeInput($norm') && $
 $qr = portalQrDataUri('otpauth://totp/Portal:a@b.test?secret=JBSWY3DPEHPK3PXP&issuer=Portal');
 $ok(strpos($qr, 'data:image/png;base64,') === 0 && strlen($qr) > 200, '103: the QR code is a data: URI drawn in-process');
 $ok(!$has('client/profile.php', 'barcode.php?') && $has('client/profile.php', 'portalQrDataUri($mfa_uri)'), '103: the portal profile no longer puts the seed in a barcode.php URL');
-$ok($has('client/post.php', 'portalReauthAllowed((int) $session_user_id)') && substr_count($src('client/post.php'), 'portalReauthAllowed((int)') >= 2, '104: portal password change and 2FA disable are throttled');
+// IT-RT3: every handler that asks for the current password is throttled by its OWN call (a count of call sites passed with one removed)
+$cp = $src('client/post.php');
+$blockOf = function (string $needle) use ($cp): string { $a = strpos($cp, $needle); if ($a === false) { return ''; } $b = strpos($cp, "\nif (isset(\$_POST[", $a + strlen($needle)); return substr($cp, $a, ($b === false ? strlen($cp) : $b) - $a); };
+foreach (['edit_profile' => 'password change', 'enable_portal_mfa' => '2FA enrolment', 'disable_portal_mfa' => '2FA disable'] as $h => $what) {
+    $ok(substr_count($blockOf("if (isset(\$_POST['$h']))"), 'portalReauthAllowed((int) $session_user_id)') === 1, "104: portal $what ($h) is throttled by its own portalReauthAllowed() call");
+}
+$ok(substr_count($cp, 'portalReauthAllowed((int) $session_user_id)') === 3, '104: exactly the three password-confirming portal handlers are throttled');
 $ok($has('client/post.php', 'TokenAuth6238::verify($mfa_seed, $mfa_code)') && $has('client/profile.php', 'name="mfa_code"'), '104: turning portal 2FA off needs a current authenticator code as well as the password');
 
 foreach (['service_catalog_requests', 'contacts', 'users', 'user_client_permissions', 'user_roles'] as $t) { $col = ['service_catalog_requests' => 'request_id', 'contacts' => 'contact_id', 'users' => 'user_id', 'user_client_permissions' => 'user_id', 'user_roles' => 'role_id'][$t]; $q("DELETE FROM $t WHERE $col >= 9000"); }

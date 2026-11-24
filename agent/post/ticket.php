@@ -11,6 +11,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_category_rules.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/redis_functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ai_functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_automation_dispatch.php';
+require_once __DIR__ . '/../../includes/project_tasks.php';   // IT-RT3-TICKET-TASKS: ticketTasksPurge()
 
 if (isset($_POST['add_ticket'])) {
 
@@ -941,7 +942,9 @@ if (isset($_GET['delete_ticket_additional_asset'])) {
         enforceClientAccess($client_id);
     }
 
-    $asset_name = sanitizeInput((string) getFieldById('assets', $asset_id, 'asset_name', 'raw'));
+    // IT-RT3: logAction() escapes its description itself; hand it the raw name, and keep the sanitized copy for the history INSERT only
+    $asset_name_raw = trim(strip_tags((string) getFieldById('assets', $asset_id, 'asset_name', 'raw')));
+    $asset_name = sanitizeInput($asset_name_raw);
 
     mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $asset_id");
 
@@ -949,7 +952,7 @@ if (isset($_GET['delete_ticket_additional_asset'])) {
     if (mysqli_affected_rows($mysqli) > 0) {
         mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed additional asset $asset_name', ticket_history_ticket_id = $ticket_id");
 
-        logAction("Ticket", "Edit", "$session_name removed asset $asset_name from ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+        logAction("Ticket", "Edit", "$session_name removed asset $asset_name_raw from ticket " . $row['ticket_prefix'] . intval($row['ticket_number']), $client_id, $ticket_id);
 
         flash_alert("Removed asset <strong>$asset_name</strong> from ticket.", 'error');
     }
@@ -1406,6 +1409,9 @@ if (isset($_GET['delete_ticket'])) {
     if (empty($ticket_closed_at)) {
         mysqli_query($mysqli, "DELETE FROM tickets WHERE ticket_id = $ticket_id");
 
+        // Delete the ticket's tasks, their approvals and attachments (IT-RT3-TICKET-TASKS)
+        ticketTasksPurge($mysqli, $ticket_id);
+
         // Delete all ticket replies
         mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id = $ticket_id");
 
@@ -1458,6 +1464,9 @@ if (isset($_POST['bulk_delete_tickets'])) {
             }
 
             mysqli_query($mysqli, "DELETE FROM tickets WHERE ticket_id = $ticket_id");
+
+            // Delete the ticket's tasks, their approvals and attachments (IT-RT3-TICKET-TASKS)
+            ticketTasksPurge($mysqli, $ticket_id);
 
             // Delete all ticket replies
             mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id = $ticket_id");

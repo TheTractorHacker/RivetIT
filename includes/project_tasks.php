@@ -212,44 +212,101 @@ function projectTaskSetLabels($mysqli, int $task_id, int $project_id, array $lab
  * The task row plus where it lives, for access checks and logging. A task belongs to a project directly (task_project_id) or through a
  * project ticket (tickets.ticket_project_id); client_id comes from the project, else from the ticket (same rule the edit handlers use).
  * Returns null when the task does not exist.
- * @return array{row:array, project_id:int, client_id:int}|null
+ *
+ * IT-RT3-TASK-ACCESS: also carries
+ *  - access_client_ids: every department that governs the task, never 0: the department of its own project (task_project_id) and of its
+ *    ticket. A global ticket (client 0) that merely sits in a department project stays global: tech who can open the ticket can use its
+ *    checklist (the same rule complete_all_tasks, add_task and the approval handlers always applied), so project_id/client_id (display,
+ *    logging, milestones) may name a department that is NOT in this list;
+ *  - orphan: the task names a ticket or a project that no longer exists. An orphan is nobody's department, so only an administrator may
+ *    reach it (it used to read as a global task that every department could edit and approve).
+ * @return array{row:array, project_id:int, client_id:int, access_client_ids:int[], orphan:bool}|null
  */
 function projectTaskContext($mysqli, int $task_id): ?array
 {
-    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tasks.*, tickets.ticket_client_id, tickets.ticket_project_id FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tasks.task_id = $task_id LIMIT 1"));
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tasks.*, tickets.ticket_id AS ticket_row_id, tickets.ticket_client_id, tickets.ticket_project_id FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tasks.task_id = $task_id LIMIT 1"));
     if (!$row) {
         return null;
     }
+    $orphan = false;
+    $access = [];
+    $ticket_client = intval($row['ticket_client_id'] ?? 0);
+    if (intval($row['task_ticket_id'] ?? 0) > 0) {
+        if ($row['ticket_row_id'] === null) {
+            $orphan = true;
+        } elseif ($ticket_client > 0) {
+            $access[] = $ticket_client;
+        }
+    }
     $project_id = intval($row['task_project_id']);
     if ($project_id) {
-        $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
+        $prow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $project_id LIMIT 1"));
+        if (!$prow) {
+            $orphan = true;
+            $client_id = 0;
+        } else {
+            $client_id = intval($prow['project_client_id']);
+            if ($client_id > 0) {
+                $access[] = $client_id;
+            }
+        }
     } else {
         $project_id = intval($row['ticket_project_id'] ?? 0);
-        $client_id = intval($row['ticket_client_id'] ?? 0);
+        $client_id = $ticket_client;
         if (!$client_id && $project_id) {
             $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
         }
     }
 
-    return ['row' => $row, 'project_id' => $project_id, 'client_id' => $client_id];
+    return ['row' => $row, 'project_id' => $project_id, 'client_id' => $client_id, 'access_client_ids' => array_values(array_unique($access)), 'orphan' => $orphan];
+}
+
+/** Non-redirecting department check for a task context (AJAX, downloads, API): every governing department, and no orphan for a non-admin. */
+function projectTaskAccessOk($mysqli, int $user_id, bool $is_admin, array $ctx): bool
+{
+    if ($is_admin) {
+        return true;
+    }
+    if (!empty($ctx['orphan'])) {
+        return false;
+    }
+    foreach ((array) ($ctx['access_client_ids'] ?? []) as $cid) {
+        if (!projectTaskClientAccessOk($mysqli, $user_id, false, intval($cid))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** The project id to show (milestones, fields) for a task: 0 when the project's own department is one the caller cannot open. */
+function projectTaskVisibleProjectId($mysqli, int $user_id, bool $is_admin, int $project_id): int
+{
+    if ($project_id <= 0) {
+        return 0;
+    }
+
+    return projectTaskClientAccessOk($mysqli, $user_id, $is_admin, intval(getFieldById('projects', $project_id, 'project_client_id'))) ? $project_id : 0;
 }
 
 /**
  * IT-RT2: department gate for ANY task handler. A task belongs to a department through its ticket, its project, or both;
  * check every one that resolves (a project-only task has no ticket, so reading only the ticket treats it as global).
- * Returns projectTaskContext() or null when the task does not exist. A caller without access is bounced by enforceClientAccess().
+ * Returns projectTaskContext() or null when the task does not exist (or is an orphan and the caller is not an administrator).
+ * A caller without access is bounced by enforceClientAccess().
  */
 function taskEnforceAccess($mysqli, int $task_id): ?array
 {
+    global $session_is_admin;
     $ctx = projectTaskContext($mysqli, $task_id);
     if (!$ctx) {
         return null;
     }
-    $ids = array_unique([intval($ctx['client_id']), intval($ctx['row']['ticket_client_id'] ?? 0)]);
-    foreach ($ids as $cid) {
-        if ($cid) {
-            enforceClientAccess($cid);
-        }
+    if (!empty($ctx['orphan']) && empty($session_is_admin)) {
+        return null;
+    }
+    foreach ($ctx['access_client_ids'] as $cid) {
+        enforceClientAccess($cid);
     }
 
     return $ctx;
@@ -303,6 +360,28 @@ function projectTaskDelete($mysqli, int $task_id): bool
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_id = $task_id");
 
     return mysqli_affected_rows($mysqli) > 0;
+}
+
+/**
+ * IT-RT3-TICKET-TASKS: remove a deleted ticket's checklist tasks with their approvals, attachments and children. Without it the tasks
+ * outlived the ticket and read as department-less (global) rows that any department could edit and approve.
+ */
+function ticketTasksPurge($mysqli, int $ticket_id): int
+{
+    if ($ticket_id <= 0) {
+        return 0;
+    }
+    $n = 0;
+    $res = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_ticket_id = $ticket_id");
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $tid = intval($r['task_id']);
+        mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $tid");
+        if (projectTaskDelete($mysqli, $tid)) {
+            $n++;
+        }
+    }
+
+    return $n;
 }
 
 /**

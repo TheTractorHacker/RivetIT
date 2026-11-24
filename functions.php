@@ -621,8 +621,10 @@ function formatPhoneNumber($phoneNumber, $country_code = '', $show_country_code 
  * block nor open an HTML comment, and cannot break out of an attribute. Use it for every inline-script value; plain json_encode() stays for
  * API responses.
  */
-function jsonForScript($value): string {
-    $json = json_encode($value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_PARTIAL_OUTPUT_ON_ERROR);
+function jsonForScript($value, int $extra_flags = 0): string {
+    // IT-RT3: invalid UTF-8 becomes U+FFFD instead of dropping the whole value to null; $extra_flags (e.g. JSON_UNESCAPED_UNICODE) are added
+    // to, never replace, the HEX flags - the second argument used to be silently ignored by callers that passed one.
+    $json = json_encode($value, $extra_flags | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
     return $json === false ? 'null' : $json;
 }
 
@@ -5283,9 +5285,15 @@ function clientAccessScopeSql(string $column): string {
     if (!empty($session_is_admin) || !preg_match('/^[a-z_.]+$/i', $column)) {
         return preg_match('/^[a-z_.]+$/i', $column) ? '' : ' AND 1 = 0';
     }
-    $ids = array_filter(array_map('intval', explode(',', (string) ($client_access_string ?? ''))));
-    if (!$ids) {
+    $raw = trim((string) ($client_access_string ?? ''));
+    if ($raw === '') {
         return '';   // no per-department restriction rows = access to everything (enforceClientAccess() does the same)
+    }
+    $ids = array_filter(array_map('intval', explode(',', $raw)), fn($id) => $id > 0);
+    if (!$ids) {
+        // IT-RT3-ZERO-ROW: rows exist but none names a real department (only a client-0 row): restricted to the department-less records, as
+        // enforceClientAccess() treats that user - not unrestricted.
+        return " AND $column = 0";
     }
     return " AND ($column = 0 OR $column IN (" . implode(',', $ids) . "))";
 }

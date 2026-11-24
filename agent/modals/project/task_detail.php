@@ -10,7 +10,7 @@ require_once '../../../includes/project_task_panels.php';
 
 $task_id = intval($_GET['id'] ?? 0);
 
-$ctx = projectTaskContext($mysqli, $task_id);
+$ctx = taskEnforceAccess($mysqli, $task_id);   // IT-RT3-TASK-ACCESS
 if (!$ctx) {
     http_response_code(404);
     header('Content-Type: application/json');
@@ -18,11 +18,8 @@ if (!$ctx) {
     exit;
 }
 $row = $ctx['row'];
-$task_project_id = $ctx['project_id'];
+$task_project_id = projectTaskVisibleProjectId($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx['project_id']);   // IT-RT3: not another department's project via a global ticket
 $client_id = $ctx['client_id'];
-if ($client_id) {
-    enforceClientAccess($client_id);
-}
 
 $task_name = nullable_htmlentities($row['task_name']);
 $task_priority = projectTaskNormalizePriority($row['task_priority'] ?? 0);

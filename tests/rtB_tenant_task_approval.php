@@ -6,6 +6,11 @@ require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 $clean = function () use ($db) { foreach (['tasks', 'tickets', 'projects', 'task_approvals', 'user_client_permissions', 'users'] as $t) { $db->query("DELETE FROM $t"); } };
 $clean();
+// IT-RT3-APPROVER-LEVEL: the named approver needs Tickets level 2 (role 2 here) or an administrator role (role 1); role 3 is level 1
+$db->query("DELETE FROM modules"); $db->query("DELETE FROM user_role_permissions"); $db->query("DELETE FROM user_roles");
+$db->query("INSERT INTO modules SET module_id = 1, module_name = 'module_support'");
+$db->query("INSERT INTO user_roles SET role_id = 1, role_name = 'adm', role_is_admin = 1"); $db->query("INSERT INTO user_roles SET role_id = 2, role_name = 'tech'"); $db->query("INSERT INTO user_roles SET role_id = 3, role_name = 'acct'");
+$db->query("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 1, user_role_permission_level = 2"); $db->query("INSERT INTO user_role_permissions SET user_role_id = 3, module_id = 1, user_role_permission_level = 1");
 $db->query("INSERT INTO users SET user_id = 5, user_name = 'restricted', user_email = 'r@example.test'");
 $db->query("INSERT INTO users SET user_id = 6, user_name = 'other', user_email = 'o@example.test', user_type = 1, user_status = 1, user_role_id = 2");
 $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_subject = 'own'");
@@ -64,4 +69,5 @@ dsF_ok((int) $db->query("SELECT COUNT(*) FROM task_approvals WHERE approval_task
 $run([], ['task_id' => 13] + $post('internal', 'any'));
 dsF_ok((int) $db->query("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 13")->fetch_row()[0] === 1, 'T4: add approver on a foreign project-only task is denied (client resolved via the project)');
 $clean();
+foreach (['modules', 'user_role_permissions', 'user_roles'] as $t) { $db->query("DELETE FROM $t"); }
 dsF_done();

@@ -75,6 +75,21 @@ function api_client_scope_sql(string $client_id_column): string {
 }
 
 /**
+ * IT-RT3-NOTIF-SCOPE: the notification rows one API caller may see or dismiss. Their own rows, plus the legacy broadcast rows
+ * (notification_user_id = 0, written before IT-DS-30 and still by the mail-failure notices) only when the caller could open the
+ * row's department: a row for a department needs that department in the caller's scope, a department-less broadcast (no client id)
+ * is for unrestricted callers only (it carries contact addresses of any department). The web bell already shows own rows only.
+ */
+function api_notification_scope_sql(int $uid): string {
+    $uid = intval($uid);
+    $unrestricted = "NOT EXISTS (SELECT 1 FROM user_client_permissions WHERE user_id = $uid LIMIT 1)";
+    $global_ok = api_key_allowed_client_ids() === null ? $unrestricted : '1 = 0';
+    return "(notification_user_id = $uid OR (notification_user_id = 0 AND ("
+        . "(notification_client_id > 0 AND " . api_client_scope_sql('notification_client_id') . ")"
+        . " OR (notification_client_id = 0 AND $global_ok))))";
+}
+
+/**
  * The departments the current legacy API key is limited to: null = unrestricted (or not a legacy key),
  * otherwise a list of client ids (possibly empty = nothing). Uses the $api_key_client_ids set by index.php;
  * if only $api_key_client_id is present it is honoured, and any value below zero (the "several departments"

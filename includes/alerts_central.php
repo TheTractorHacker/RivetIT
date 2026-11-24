@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/rmm_alert_scope.php';   // IT-RT3-RMM-ALERT-SCOPE
+
 /**
  * The one alerts centre (agent/alerts.php): every alert source in one list.
  *
@@ -79,6 +81,8 @@ function alertsCentralAgentSeveritySql(): string
 function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
 {
     $scope = static fn (string $col): string => $clientIds === null ? '' : ($clientIds === [] ? ' AND 1=0' : " AND $col IN (" . implode(',', array_map('intval', $clientIds)) . ')');
+    // IT-RT3-RMM-ALERT-SCOPE: the rmm_alerts-backed sources also show the alerts of a department-less device to a restricted agent
+    $aScope = static fn (): string => rivetRmmAlertScopeSql('a.', $clientIds);
     // The search text is only ever BOUND (prepared statement), never concatenated: the SQL carries the marker '__LIKE__' where the pattern goes. The pattern is the raw
     // text with its own \\ % _ made literal first, so a search for "%" or "_" finds those characters and a quote is just a quote.
     $likeRaw = $f['q'] === '' ? null : '%' . addcslashes($f['q'], '\\%_') . '%';
@@ -119,7 +123,7 @@ function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
     };
 
     if (in_array($f['source'], ['all', 'rmm'], true)) {
-        $w = "COALESCE(i.type, '') <> 'rivetit_agent'" . $scope('a.client_id');
+        $w = "COALESCE(i.type, '') <> 'rivetit_agent'" . $aScope();
         $w .= alertsCentralStatusClause('a.status', $f['status']);
         if ($f['severity'] !== '') { $w .= " AND a.severity = '" . $f['severity'] . "'"; }
         if ($f['client'] > 0) { $w .= ' AND a.client_id = ' . (int) $f['client']; }
@@ -130,7 +134,7 @@ function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
     }
 
     if ($f['source'] === 'network') {
-        $w = "ast.asset_type IN ('Firewall/Router','Switch','Access Point')" . $scope('a.client_id');
+        $w = "ast.asset_type IN ('Firewall/Router','Switch','Access Point')" . $aScope();
         $w .= alertsCentralStatusClause('a.status', $f['status']);
         if ($f['severity'] !== '') { $w .= " AND a.severity = '" . $f['severity'] . "'"; }
         if ($f['client'] > 0) { $w .= ' AND a.client_id = ' . (int) $f['client']; }
@@ -145,7 +149,7 @@ function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
         $stSql = alertsCentralAgentStatusSql();
         $svSql = alertsCentralAgentSeveritySql();
         $metaJoin = ' LEFT JOIN rmm_alert_meta m ON m.meta_id = (SELECT MAX(m2.meta_id) FROM rmm_alert_meta m2 WHERE m2.alert_id = a.id) LEFT JOIN endpoint_agent_devices d ON d.device_id = m.device_id';
-        $w = "i.type = 'rivetit_agent'" . $scope('a.client_id');
+        $w = "i.type = 'rivetit_agent'" . $aScope();
         $w .= alertsCentralStatusClause($stSql, $f['status']);
         if ($f['severity'] !== '') { $w .= " AND $svSql = '" . $f['severity'] . "'"; }
         if ($f['client'] > 0) { $w .= ' AND a.client_id = ' . (int) $f['client']; }
@@ -222,22 +226,24 @@ function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
 function alertsCentralCounts(\mysqli $mysqli, ?array $clientIds): array
 {
     $scope = static fn (string $col): string => $clientIds === null ? '' : ($clientIds === [] ? ' AND 1=0' : " AND $col IN (" . implode(',', array_map('intval', $clientIds)) . ')');
+    // IT-RT3-RMM-ALERT-SCOPE: the rmm_alerts-backed sources also show the alerts of a department-less device to a restricted agent
+    $aScope = static fn (): string => rivetRmmAlertScopeSql('a.', $clientIds);
     $z = ['new' => 0, 'acknowledged' => 0, 'resolved' => 0, 'crit_open' => 0];
     $out = ['agent' => $z, 'rmm' => $z, 'backup' => $z, 'network' => $z];
 
     $r = mysqli_query($mysqli, "SELECT SUM(a.status IN ('new','ticket_failed')) n, SUM(a.status='acknowledged') k, SUM(a.status='resolved') s, SUM(a.status IN ('new','ticket_failed') AND a.severity IN ('critical','error')) c
-        FROM rmm_alerts a LEFT JOIN rmm_integrations i ON i.id = a.integration_id WHERE COALESCE(i.type,'') <> 'rivetit_agent'" . $scope('a.client_id'));
+        FROM rmm_alerts a LEFT JOIN rmm_integrations i ON i.id = a.integration_id WHERE COALESCE(i.type,'') <> 'rivetit_agent'" . $aScope());
     if ($r && ($x = mysqli_fetch_assoc($r))) { $out['rmm'] = ['new' => (int) $x['n'], 'acknowledged' => (int) $x['k'], 'resolved' => (int) $x['s'], 'crit_open' => (int) $x['c']]; }
 
     $r = mysqli_query($mysqli, "SELECT SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status IN ('new','ticket_failed')) n, SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='acknowledged') k,
-        SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='resolved') s FROM rmm_alerts a LEFT JOIN assets ast ON ast.asset_id = a.asset_id WHERE 1=1" . $scope('a.client_id'));
+        SUM(ast.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.status='resolved') s FROM rmm_alerts a LEFT JOIN assets ast ON ast.asset_id = a.asset_id WHERE 1=1" . $aScope());
     if ($r && ($x = mysqli_fetch_assoc($r))) { $out['network'] = ['new' => (int) $x['n'], 'acknowledged' => (int) $x['k'], 'resolved' => (int) $x['s'], 'crit_open' => 0]; }
 
     $st = alertsCentralAgentStatusSql();
     $sv = alertsCentralAgentSeveritySql();
     $r = mysqli_query($mysqli, "SELECT SUM($st='new') n, SUM($st='acknowledged') k, SUM($st='resolved') s, SUM($st='new' AND $sv IN ('critical','error')) c
         FROM rmm_alerts a JOIN rmm_integrations i ON i.id = a.integration_id AND i.type = 'rivetit_agent'
-        LEFT JOIN rmm_alert_meta m ON m.meta_id = (SELECT MAX(m2.meta_id) FROM rmm_alert_meta m2 WHERE m2.alert_id = a.id) WHERE 1=1" . $scope('a.client_id'));
+        LEFT JOIN rmm_alert_meta m ON m.meta_id = (SELECT MAX(m2.meta_id) FROM rmm_alert_meta m2 WHERE m2.alert_id = a.id) WHERE 1=1" . $aScope());
     if ($r && ($x = mysqli_fetch_assoc($r))) { $out['agent'] = ['new' => (int) $x['n'], 'acknowledged' => (int) $x['k'], 'resolved' => (int) $x['s'], 'crit_open' => (int) $x['c']]; }
     $r = mysqli_query($mysqli, "SELECT SUM(m.state='open') n, SUM(m.state='acknowledged') k, SUM(m.state='resolved') s, SUM(m.state='open' AND m.severity='crit') c FROM rmm_alert_meta m
         WHERE NOT EXISTS (SELECT 1 FROM rmm_alerts a WHERE a.id = m.alert_id) AND m.meta_id = (SELECT MAX(m2.meta_id) FROM rmm_alert_meta m2 WHERE m2.alert_id = m.alert_id)" . $scope('m.client_id'));
