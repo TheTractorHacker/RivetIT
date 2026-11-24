@@ -41,9 +41,18 @@ function rivetSetupKeyfileResolve(string $value, string $cwd, string $appRoot): 
         $parts[] = $seg;
     }
     $abs = '/' . implode('/', $parts);
-    $dir = @realpath(dirname($abs));
-    if ($dir !== false) {
-        $abs = rtrim($dir, '/') . '/' . basename($abs);
+    // IT-RT4: resolve symlinks in the longest EXISTING prefix (not only the immediate parent), so "/x/applink/newdir/k.json" with applink -> the app
+    // folder and newdir not yet created is seen for what it is (the install would mkdir -p inside the web root).
+    $rest = [];
+    $probe = $abs;
+    while ($probe !== '' && $probe !== '/' && @realpath($probe) === false) {
+        array_unshift($rest, basename($probe));
+        $probe = dirname($probe);
+    }
+    $base = $probe === '' ? '/' : (@realpath($probe) ?: $probe);
+    $abs = rtrim($base, '/') . ($rest !== [] ? '/' . implode('/', $rest) : '');
+    if ($abs === '') {
+        $abs = '/';
     }
     $root = @realpath($appRoot);
     $root = $root !== false ? rtrim($root, '/') : rtrim($appRoot, '/');
