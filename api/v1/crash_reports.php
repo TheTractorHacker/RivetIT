@@ -10,13 +10,22 @@
 defined('FROM_API') || die();
 if ($method !== 'POST') api_error(405, 'Method not allowed');
 
-$body = json_decode(file_get_contents('php://input'), true) ?? [];
+$body = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true) ?? [];   // IT-RT8: never read more than 64 KB
 
 $stack_trace = trim((string) ($body['stack_trace'] ?? ''));
 if ($stack_trace === '') {
     api_error(400, 'stack_trace is required');
 }
-$stack_trace = substr($stack_trace, 0, 20000);
+$stack_trace = substr($stack_trace, 0, 4096);   // IT-RT8: 4 KB (was 20 KB): the top of a stack is what is read
+
+// IT-RT8: the budgets are spent only now (a GET or an empty body used to spend the global ceiling); a repeat of the same crash is accepted and dropped
+if (!api_crash_report_allowed((string) getIP(), (int) $api_user_id)) {
+    header('Retry-After: ' . api_rate_limit_retry_after());
+    api_error(429, 'Rate limit exceeded');
+}
+if (!api_crash_report_is_new($stack_trace)) {
+    api_response(201, ['logged' => true]);
+}
 
 // IT-DS-107: every client-supplied single-line field loses CR, LF and other control characters, so none of them can start a line
 // of its own and pose as the server-derived "Caller:" or "Fatal:" line below.

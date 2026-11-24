@@ -85,7 +85,7 @@ if (in_array($resource, ['quotes', 'invoices', 'invoice_items', 'expenses', 'pro
 // contract as the RivetMSP edition so one mobile app can brand itself from either server.
 if ($resource === 'branding') {
     if ($method !== 'GET') api_error(405, 'Method not allowed');
-    if (!api_rate_limit('branding_ip:' . getIP(), 60, 60)) {
+    if (!api_rate_limit('branding_ip:' . rivetAddressBucket((string) getIP()), 60, 60)) {
         header('Retry-After: 60');
         api_error(429, 'Rate limit exceeded');
     }
@@ -127,7 +127,7 @@ if ($resource === 'auth') {
 // fails open when Redis is down. The docs page loads only local assets and
 // fetches the same public OpenAPI spec used by integrations.
 if ($resource === 'openapi' || $resource === 'docs') {
-    if (!api_rate_limit('docs_ip:' . getIP(), 60, 60)) {
+    if (!api_rate_limit('docs_ip:' . rivetAddressBucket((string) getIP()), 60, 60)) {
         header('Retry-After: ' . api_rate_limit_retry_after());
         api_error(429, 'Rate limit exceeded');
     }
@@ -219,11 +219,11 @@ if (preg_match('/^Bearer\s+(\S+)$/i', $authHeader, $im) && \ITFlow\Integration\I
         // Bad tokens are audited, but a flood of them must not become a flood of audit rows: 60 per IP per minute, then 429.
         // IT-RT5: per address bucket (an IPv6 /64), and the audit row is written through rivetLogRoom (60 per bucket per minute, a global ceiling, and a
         // database-counted cap that still holds with Redis down), so a flood of bad tokens is not a flood of log rows.
-        if (!api_rate_limit('int_bad_ip:' . rivetAddressBucket($int_ip), 60, 60)) {
+        if (!api_rate_limit('int_bad_ip:' . rivetAddressBucket($int_ip), 60, 60, false, true)) {
             header('Retry-After: ' . api_rate_limit_retry_after());
             \ITFlow\Integration\ApiResponse::error(429, 'rate_limited', 'Too many rejected requests.');
         }
-        if (rivetLogRoom($mysqli, 'Integration Token', 'Rejected', $int_ip, 60, 60, null, 300)) {
+        if (rivetLogRoom($mysqli, 'Integration Token', 'Rejected', $int_ip, 20, 300, null, 300)   /* IT-RT8: 300 rows per 300 s across all addresses (was per 60 s) */) {
             \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Integration Token', 'Rejected', 'Access token rejected: ' . $int_auth['reason'], 0, $int_ip);
         }
         \ITFlow\Integration\ApiResponse::error(401, 'invalid_token', 'The access token is missing, invalid or expired.');
@@ -306,7 +306,7 @@ if ($integration_client === null && !$api_user_id && !empty($_SERVER['HTTP_X_API
     // The old X-Api-Key header is not a credential any more. Say so plainly (the key itself is never read, logged or compared); the audit
     // line lets an administrator see which address still sends it.
     $int_ip = (string) getIP();
-    if (api_rate_limit('legacy_off_ip:' . rivetAddressBucket($int_ip), 60, 60) && rivetLogRoom($mysqli, 'Integration API', 'Legacy Key Refused', $int_ip, 60, 60, null, 300)) {
+    if (api_rate_limit('legacy_off_ip:' . rivetAddressBucket($int_ip), 60, 60, false, true) && rivetLogRoom($mysqli, 'Integration API', 'Legacy Key Refused', $int_ip, 20, 300, null, 300)) {
         \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Integration API', 'Legacy Key Refused', 'X-Api-Key refused: legacy API keys are no longer accepted', 0, $int_ip);
     }
     header('WWW-Authenticate: Bearer');
@@ -350,11 +350,7 @@ if ($integration_client !== null && !$api_user_id) {
 // into is exactly the one that happens before login succeeds or while a token is
 // invalid/expired, when there is no way for the client to authenticate.
 if ($resource === 'crash-reports') {
-    // IT-RT6: per address bucket plus a global ceiling (api_crash_report_allowed)
-    if (!api_crash_report_allowed((string) getIP())) {
-        header('Retry-After: ' . api_rate_limit_retry_after());
-        api_error(429, 'Rate limit exceeded');
-    }
+    // IT-RT6/8: the per-bucket and global budgets are spent in crash_reports.php, once the request is a POST with a stack trace
     require __DIR__ . '/crash_reports.php';
     exit;
 }
@@ -368,7 +364,7 @@ if ($resource === 'csat') {
     if ($method !== 'GET') {
         api_error(405, 'Method not allowed');
     }
-    if (!api_rate_limit('csat_ip:' . getIP(), 60, 300)) {
+    if (!api_rate_limit('csat_ip:' . rivetAddressBucket((string) getIP()), 60, 300)) {
         header('Retry-After: 300');
         api_error(429, 'Rate limit exceeded');
     }
