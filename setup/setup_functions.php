@@ -47,65 +47,160 @@ if (!function_exists('deleteDir')) {
 }
 
 // ------------------------------
-// setupCheckRestoreSql (IT-RT8)
+// setupCheckRestoreSql (IT-RT8 / IT-RT9)
 // ------------------------------
+if (!class_exists('SetupRestoreRefused')) {
+    /**
+     * IT-RT9: a refusal of the wizard restore. getMessage() is the full reason (for the error log); publicMessage() is what an unauthenticated visitor of the
+     * install window may be shown: no schema names, no grant text, no text taken from the server.
+     */
+    final class SetupRestoreRefused extends RuntimeException
+    {
+        public function __construct(string $detail, private string $public)
+        {
+            parent::__construct($detail);
+        }
+
+        public function publicMessage(): string
+        {
+            return $this->public;
+        }
+    }
+}
+
 if (!function_exists('setupCheckRestoreSql')) {
     /**
-     * IT-RT8: the wizard restore used to feed db.sql to the server as config.php's account with no check at all (importSqlFile has no allowlist, no pinned session,
-     * no account check). Same gates as deploy/restore_admin_zip.sh and the restore drill: the account must be confined to its own schema (RivetRestoreAccount,
-     * the SHOW GRANTS allowlist, PUBLIC grants included) and the whole file must pass the exact-allowlist dump filter (deploy/lib/sql_dump_filter.php), which refuses
-     * other schemas, GRANT / USE / CREATE USER, LOAD_FILE, SLEEP and the rest. Throws RuntimeException with the reason; nothing has been changed when it does.
-     * The session is then pinned the way the filter models it (utf8mb4, plain sql_mode, a per-statement limit on MariaDB).
+     * IT-RT8: the wizard restore used to feed db.sql to the server as config.php's account with no check at all. Same gates as deploy/restore_admin_zip.sh and
+     * the restore drill: the account must be confined to its own schema (RivetRestoreAccount, the SHOW GRANTS allowlist, PUBLIC grants included, no role, no
+     * other visible schema) and the whole file must pass the exact-allowlist dump filter (deploy/lib/sql_dump_filter.php), which refuses other schemas,
+     * GRANT / USE / CREATE USER, LOAD_FILE, SLEEP and the rest. Throws SetupRestoreRefused (a RuntimeException) with the reason; nothing has been changed when
+     * it does. The session is then pinned the way the filter models it (utf8mb4, plain sql_mode, a per-statement limit on MariaDB).
+     *
+     * IT-RT9: returns the context importSqlFile() needs to split the file with the SAME scan (so what runs is exactly what was checked). A server without
+     * SHOW GRANTS FOR PUBLIC (MySQL, MariaDB before 10.11) throws under mysqli's exception mode: that is "no PUBLIC", not a refusal. The binary-log gate of the
+     * CLI (a trigger or function cannot be created by an account without SUPER when log_bin_trust_function_creators=0) and the target's max_allowed_packet
+     * are checked here too, before anything is dropped. There is no test import in the wizard (it has no private server to run one on).
+     *
+     * @return array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool}
      */
-    function setupCheckRestoreSql(object $mysqli, string $sqlPath, ?string $filterPath = null): void {
+    function setupCheckRestoreSql(object $mysqli, string $sqlPath, ?string $filterPath = null): array {
         $filterPath = $filterPath ?? (__DIR__ . '/../deploy/lib/sql_dump_filter.php');
         if (!is_file($filterPath)) {
-            throw new RuntimeException('the dump checker (deploy/lib/sql_dump_filter.php) is missing, so db.sql is not imported');
+            throw new SetupRestoreRefused('the dump checker (deploy/lib/sql_dump_filter.php) is missing, so db.sql is not imported', 'the dump checker is missing, so db.sql is not imported');
         }
         require_once $filterPath;
-        $row = $mysqli->query('SELECT DATABASE()');
-        $db = $row ? (string) ($row->fetch_row()[0] ?? '') : '';
+        // one value of one query; any failure (a statement this server does not know) is "no value", never a thrown error
+        $one = static function (string $q) use ($mysqli): ?string {
+            try {
+                $r = $mysqli->query($q);
+                $row = $r ? $r->fetch_row() : null;
+                return $row === null || $row === false ? null : (string) ($row[0] ?? '');
+            } catch (Throwable $e) {
+                return null;
+            }
+        };
+        $all = static function (string $q) use ($mysqli): ?array {
+            try {
+                $r = $mysqli->query($q);
+                if (!$r) {
+                    return null;
+                }
+                $out = [];
+                while (($row = $r->fetch_row())) {
+                    $out[] = $row;
+                }
+                return $out;
+            } catch (Throwable $e) {
+                return null;
+            }
+        };
+        $db = (string) $one('SELECT DATABASE()');
         if ($db === '') {
-            throw new RuntimeException('no database is selected');
+            throw new SetupRestoreRefused('no database is selected', 'no database is selected');
         }
         $schemas = [];
-        $res = $mysqli->query('SHOW DATABASES');
-        while ($res && ($r = $res->fetch_row())) {
+        foreach ($all('SHOW DATABASES') ?? [] as $r) {
             $schemas[] = (string) $r[0];
         }
         $grants = [];
-        $res = $mysqli->query('SHOW GRANTS');
-        while ($res && ($r = $res->fetch_row())) {
+        $rows = $all('SHOW GRANTS');
+        if ($rows === null) {
+            throw new SetupRestoreRefused('SHOW GRANTS failed', 'the database account\'s privileges cannot be read');
+        }
+        foreach ($rows as $r) {
             $grants[] = (string) $r[0];
         }
-        // MariaDB >= 10.11: grants made TO PUBLIC apply to every account; the statement fails on other servers
-        $res = @$mysqli->query('SHOW GRANTS FOR PUBLIC');
-        while ($res && ($r = $res->fetch_row())) {
+        // MariaDB >= 10.11: grants made TO PUBLIC apply to every account. Every other server has no PUBLIC and the statement is a syntax error, which mysqli
+        // THROWS by default since PHP 8.1 (IT-RT9: this used to turn every legitimate restore on such a server into a refusal): it means "no such grants".
+        foreach ($all('SHOW GRANTS FOR PUBLIC') ?? [] as $r) {
             $grants[] = (string) $r[0];
         }
         [$why, $privs] = RivetRestoreAccount::judge($grants, $db, $schemas);
         if ($why !== null) {
-            throw new RuntimeException('the database account in config.php is not limited to the application schema (' . $why . '); restore with deploy/restore_admin_zip.sh instead, or use the account install.sh created');
+            throw new SetupRestoreRefused('the database account in config.php is not limited to the application schema (' . $why . ')',
+                'the database account in config.php is not limited to the application schema; restore with deploy/restore_admin_zip.sh instead, or use the account install.sh created');
         }
-        $cu = $mysqli->query('SELECT CURRENT_USER()');
-        $cur = $cu ? (string) ($cu->fetch_row()[0] ?? '') : '';
+        // parity with deploy/lib/common.sh _restore_account_reason: a role carries privileges SHOW GRANTS does not list, and another visible schema means the account is not confined
+        $role = $one("SELECT IFNULL(CURRENT_ROLE(), '')");
+        if ($role !== null && $role !== '' && strtoupper($role) !== 'NONE') {
+            throw new SetupRestoreRefused('the restore session has an active role (' . $role . ')', 'the database account has an active role, which carries privileges that cannot be checked; restore with deploy/restore_admin_zip.sh');
+        }
+        $roles = $one('SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES');
+        if ($roles !== null && ctype_digit($roles) && (int) $roles > 0) {
+            throw new SetupRestoreRefused('the restore account can use ' . $roles . ' role(s)', 'the database account can use roles, which carry privileges that cannot be checked; restore with deploy/restore_admin_zip.sh');
+        }
+        $extra = array_values(array_filter($schemas, static fn (string $n): bool => !in_array(strtolower($n), ['information_schema', 'performance_schema', strtolower($db)], true)));
+        if ($extra !== []) {
+            throw new SetupRestoreRefused('the restore account can see other schemas (' . implode(', ', array_slice($extra, 0, 3)) . ')', 'the database account can see other schemas, so it is not limited to the application schema; restore with deploy/restore_admin_zip.sh');
+        }
+        $cur = (string) $one('SELECT CURRENT_USER()');
+        $version = (string) $mysqli->server_info;
+        $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
+        $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
+        $packet = (int) $one('SELECT @@max_allowed_packet');
+        $ctx = ['schemas' => $schemas, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog];
         $fh = @fopen($sqlPath, 'rb');
         if (!$fh) {
-            throw new RuntimeException('cannot read db.sql');
+            throw new SetupRestoreRefused('cannot read db.sql', 'cannot read db.sql');
         }
+        $maxLen = 0;
         try {
-            $f = new RivetSqlDumpFilter($schemas, (string) $mysqli->server_info, $cur, $privs);
+            $f = setupRestoreFilter($ctx);
+            $f->setStatementSink(static function (string $stmt) use (&$maxLen): void {
+                $maxLen = max($maxLen, strlen($stmt));
+            });
             $f->run($fh);
         } catch (RuntimeException $e) {
-            throw new RuntimeException('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300));
+            $line = preg_match('/^line (\d+):/', $e->getMessage(), $m) ? ' (line ' . $m[1] . ')' : '';
+            throw new SetupRestoreRefused('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300),
+                'db.sql was refused by the dump checker' . $line . '; nothing was changed. The reason is in the server\'s error log.');
         } finally {
             fclose($fh);
         }
+        if ($packet > 0 && $maxLen + 16 > $packet) {
+            throw new SetupRestoreRefused('a statement of ' . $maxLen . ' bytes exceeds the target\'s max_allowed_packet (' . $packet . ')',
+                'db.sql holds a statement larger than the database server accepts (max_allowed_packet); raise it or restore with deploy/restore_admin_zip.sh');
+        }
         $mysqli->query("SET NAMES utf8mb4");
         $mysqli->query("SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'");
-        if (stripos((string) $mysqli->server_info, 'mariadb') !== false) {
-            @$mysqli->query('SET SESSION max_statement_time = 900');
+        if (stripos($version, 'mariadb') !== false) {
+            try {
+                $mysqli->query('SET SESSION max_statement_time = 900');
+            } catch (Throwable $e) {
+            }
         }
+
+        return $ctx;
+    }
+}
+
+if (!function_exists('setupRestoreFilter')) {
+    /** @param array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool} $ctx a filter configured exactly as setupCheckRestoreSql checked the file */
+    function setupRestoreFilter(array $ctx): RivetSqlDumpFilter {
+        $f = new RivetSqlDumpFilter($ctx['schemas'], $ctx['version'], $ctx['cur'], $ctx['privs']);
+        $f->setBinlogNoTrust($ctx['binlog']);
+
+        return $f;
     }
 }
 
@@ -114,60 +209,42 @@ if (!function_exists('setupCheckRestoreSql')) {
 // ------------------------------
 if (!function_exists('importSqlFile')) {
     /**
-     * Import a SQL file via mysqli, supporting custom DELIMITER and multi statements.
-     * Executes a trailing, non-delimited statement at EOF (if present).
+     * Import a SQL file via mysqli. IT-RT9: the file is split by the dump checker's OWN scan (RivetSqlDumpFilter with a statement sink), not by a line rule of
+     * this function: the checker and the importer used to disagree about where a statement ends ("DROP TABLE x -- y;" is a comment to the checker and the
+     * server, but ended a statement here), so what ran was not what was checked. Handles DELIMITER blocks and a last statement without a delimiter exactly like
+     * the mysql client. $ctx is what setupCheckRestoreSql() returned; without it the file is scanned with a plain filter (same boundaries for any file the
+     * checker accepts; a file it refuses stops the import at that point).
+     *
+     * @param array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool}|null $ctx
      */
-    function importSqlFile(object $mysqli, string $path): void {
+    function importSqlFile(object $mysqli, string $path, ?array $ctx = null): void {
         if (!is_file($path) || !is_readable($path)) {
             throw new RuntimeException("SQL file not found or unreadable: $path");
         }
-        $fh = fopen($path, 'r');
+        require_once __DIR__ . '/../deploy/lib/sql_dump_filter.php';
+        $fh = fopen($path, 'rb');
         if (!$fh) throw new RuntimeException("Failed to open SQL file");
 
-        $delimiter = ';';
-        $statement = '';
-
-        while (($line = fgets($fh)) !== false) {
-            $trim = trim($line);
-
-            // skip comments and empty lines (IT-RT8: only BETWEEN statements; inside one the line is part of it, as the server reads it: a line that starts
-            // with "--" inside a multi-line string used to be dropped here, so this importer and the dump filter could disagree about where a string ends)
-            if ($statement === '' && ($trim === '' || str_starts_with($trim, '--') || str_starts_with($trim, '#'))) {
-                continue;
+        $filter = setupRestoreFilter($ctx ?? ['schemas' => [], 'version' => (string) ($mysqli->server_info ?? ''), 'cur' => '', 'privs' => null, 'binlog' => false]);
+        $filter->setStatementSink(static function (string $sql) use ($mysqli): void {
+            if ($sql === '') {
+                return;
             }
-
-            // handle DELIMITER changes (only between statements, as the client does)
-            if ($statement === '' && preg_match('/^DELIMITER\s+(.+)$/i', $trim, $m)) {
-                $delimiter = $m[1];
-                continue;
+            if ($mysqli->multi_query($sql) === false) {
+                throw new RuntimeException("SQL error: " . $mysqli->error);
             }
-
-            $statement .= $line;
-
-            // end of statement?
-            $stmtTrimmed = rtrim($statement);   // IT-RT5: the buffer ends in a newline; cutting the delimiter off the untrimmed text left a stray "$" for "$$"
-            if (substr($stmtTrimmed, -strlen($delimiter)) === $delimiter) {
-                $sql = substr($stmtTrimmed, 0, -strlen($delimiter));
-                if ($mysqli->multi_query($sql) === false) {
-                    fclose($fh);
+            // flush the result sets, and do not lose an error of a later one (next_result() returns false on it, which ended the loop silently before)
+            while ($mysqli->more_results()) {
+                if (!$mysqli->next_result()) {
                     throw new RuntimeException("SQL error: " . $mysqli->error);
                 }
-                while ($mysqli->more_results() && $mysqli->next_result()) { /* flush */ }
-                $statement = '';
             }
+        });
+        try {
+            $filter->run($fh);
+        } finally {
+            fclose($fh);
         }
-
-        // Trailing statement at EOF (no delimiter)
-        $trimStmt = trim($statement);
-        if ($trimStmt !== '') {
-            if ($mysqli->multi_query($trimStmt) === false) {
-                fclose($fh);
-                throw new RuntimeException("SQL error (EOF): " . $mysqli->error);
-            }
-            while ($mysqli->more_results() && $mysqli->next_result()) { /* flush */ }
-        }
-
-        fclose($fh);
     }
 }
 

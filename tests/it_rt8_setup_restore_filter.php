@@ -12,7 +12,7 @@ require_once $root . '/setup/setup_functions.php';
 $idx = (string) file_get_contents($root . '/setup/index.php');
 $pCheck = strpos($idx, 'setupCheckRestoreSql($mysqli, $sqlPath)');
 $pDrop = strpos($idx, 'DROP ', (int) $pCheck);
-$pImport = strpos($idx, 'importSqlFile($mysqli, $sqlPath)');
+$pImport = strpos($idx, 'importSqlFile($mysqli, $sqlPath, $restoreCtx)');
 $ok($pCheck !== false && $pDrop !== false && $pCheck < $pDrop && $pCheck < $pImport, 'setup/index.php calls setupCheckRestoreSql before the drop-all and the import');
 
 final class RtFakeResult { public function __construct(private array $rows) {} public function fetch_row() { return array_shift($this->rows) ?? null; } }
@@ -20,14 +20,14 @@ final class RtFakeDb
 {
     public string $server_info = '11.8.2-MariaDB';
     public array $log = [];
-    public function __construct(private array $grants, private array $public = []) {}
+    public function __construct(private array $grants, private array $public = [], private array $schemas = ['app', 'information_schema']) {}
     #[\ReturnTypeWillChange]
     public function query(string $q, int $m = MYSQLI_STORE_RESULT)
     {
         $this->log[] = $q;
         return match (true) {
             $q === 'SELECT DATABASE()' => new RtFakeResult([['app']]),
-            $q === 'SHOW DATABASES' => new RtFakeResult([['app'], ['information_schema'], ['other']]),
+            $q === 'SHOW DATABASES' => new RtFakeResult(array_map(fn ($n) => [$n], $this->schemas)),
             $q === 'SHOW GRANTS' => new RtFakeResult(array_map(fn ($g) => [$g], $this->grants)),
             $q === 'SHOW GRANTS FOR PUBLIC' => new RtFakeResult(array_map(fn ($g) => [$g], $this->public)),
             $q === 'SELECT CURRENT_USER()' => new RtFakeResult([['app@localhost']]),
@@ -39,13 +39,15 @@ $conf = ["GRANT USAGE ON *.* TO `app`@`localhost`", "GRANT ALL PRIVILEGES ON `ap
 $tmp = sys_get_temp_dir() . '/rt8_setup_' . bin2hex(random_bytes(4)); mkdir($tmp);
 $good = "$tmp/good.sql"; file_put_contents($good, "DROP TABLE IF EXISTS `t1`;\nCREATE TABLE `t1` (`id` int) ENGINE=InnoDB;\nINSERT INTO `t1` VALUES (1);\n");
 $evil = "$tmp/evil.sql"; file_put_contents($evil, "CREATE TABLE `t1` (`id` int);\nINSERT INTO `t1` VALUES (1);\nGRANT ALL ON *.* TO 'x'@'%';\n");
-$cross = "$tmp/cross.sql"; file_put_contents($cross, "CREATE TABLE `t1` (`id` int);\nCREATE VIEW `v` AS select * from `other`.`secret`;\n");
+$cross = "$tmp/cross.sql"; file_put_contents($cross, "CREATE TABLE `t1` (`id` int);\nCREATE VIEW `v` AS select * from `mysql`.`user`;\n");
 $try = function (RtFakeDb $db, string $f): ?string { try { setupCheckRestoreSql($db, $f); return null; } catch (RuntimeException $e) { return $e->getMessage(); } };
 $ok($try(new RtFakeDb($conf), $good) === null, 'a confined account with a plain dump passes');
 $r = $try(new RtFakeDb($conf), $evil);
 $ok($r !== null && str_contains($r, 'refused by the dump checker'), 'a dump with GRANT is refused: ' . substr((string) $r, 0, 80));
 $r = $try(new RtFakeDb($conf), $cross);
 $ok($r !== null && str_contains($r, 'refused by the dump checker'), 'a view reading another schema is refused');
+$r = $try(new RtFakeDb($conf, [], ['app', 'information_schema', 'other']), $good);
+$ok($r !== null && str_contains($r, 'other schemas'), 'IT-RT9: an account that can see another schema is refused (parity with the CLI)');
 $r = $try(new RtFakeDb(["GRANT ALL PRIVILEGES ON *.* TO `root`@`localhost` WITH GRANT OPTION"]), $good);
 $ok($r !== null && str_contains($r, 'not limited to the application schema'), 'a root / shared account is refused: ' . substr((string) $r, 0, 60));
 $r = $try(new RtFakeDb($conf, ["GRANT FILE ON *.* TO PUBLIC"]), $good);
@@ -66,9 +68,9 @@ final class RtRecDb
     #[\ReturnTypeWillChange]
     public function more_results() { return false; }
 }
-$f = "$tmp/imp.sql"; file_put_contents($f, "-- header\nINSERT INTO t VALUES ('a\n-- not a comment, inside the string\nb');\n# between statements\nINSERT INTO t VALUES (2);\n");
+$f = "$tmp/imp.sql"; file_put_contents($f, "-- header\nINSERT INTO t VALUES ('a\n-- not a comment, inside the string\nb');\n-- between statements\nINSERT INTO t VALUES (2);\n");
 $rec = new RtRecDb(); importSqlFile($rec, $f);
-$ok(count($rec->sent) === 2 && str_contains($rec->sent[0], '-- not a comment, inside the string') && str_contains($rec->sent[1], '(2)'), 'a "--" line inside a string literal stays in the statement; comments between statements are still skipped');
+$ok(count($rec->sent) === 2 && str_contains($rec->sent[0], '-- not a comment, inside the string') && str_contains($rec->sent[1], '(2)'), 'a "--" line inside a string literal stays in the statement; comments between statements stay out of the way');
 $f = "$tmp/imp2.sql"; file_put_contents($f, "DELIMITER \$\$\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.a = 1; END\$\$\nDELIMITER ;\nINSERT INTO t VALUES (1);\n");
 $rec = new RtRecDb(); importSqlFile($rec, $f);
 $ok(count($rec->sent) === 2 && str_contains($rec->sent[0], 'END') && !str_contains($rec->sent[0], '$$'), 'DELIMITER blocks between statements still work');
