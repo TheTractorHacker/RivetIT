@@ -151,7 +151,7 @@ itrtOk(\ITFlow\Oidc\OidcAudit::allow($m, 'token', 60, null) === false, 'G1: 21 r
 mysqli_query($m, "DELETE FROM oidc_events WHERE oev_ip LIKE '2001:db8:8:%'");
 itrtOk(\ITFlow\Mcp\OAuth\OAuthHttp::netKey('::ffff:203.0.113.5') === '203.0.113.5' && \ITFlow\Mcp\OAuth\OAuthHttp::netKey('2001:db8:1:2:3:4:5:6') === '2001:db8:1:2::/64', 'G2: an IPv4-mapped address is its IPv4 address (not one shared "::/64" bucket)');
 $wipeRl();
-$okRows = 0; for ($i = 0; $i < 80; $i++) { \ITFlow\Oidc\OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', '2001:db8:8:2::' . dechex($i + 1)); }
+$okRows = 0; for ($i = 0; $i < 80; $i++) { \ITFlow\Oidc\OidcAudit::record($m, 'authorize', 'refused', 'unknown_client', 0, 0, '', '2001:db8:8:2::' . dechex($i + 1)); }
 $okRows = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip LIKE '2001:db8:8:2:%'");
 itrtOk($okRows <= 60 && $okRows >= 1, "G3: 80 refused events from one /64 write $okRows rows (the per-bucket row budget is 60 per 5 minutes; was one per request, two tables)");
 mysqli_query($m, "DELETE FROM oidc_events WHERE oev_ip LIKE '2001:db8:8:%'");
