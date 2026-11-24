@@ -26,6 +26,14 @@ if ($cal_user === null) {
 $user_id   = intval($cal_user['user_id']);
 $user_name = (string) $cal_user['user_name'];
 
+// IT-RT5: the feed is a bearer credential like an API token: an agent blocked by MFA enforcement (not enrolled once the grace period is over) gets no ticket data from it either
+// (api/v1, api/v2, KB media, push and MCP already refuse such an account; this one answered 200 with subjects, departments, addresses and appointment notes).
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_policy.php';
+if (secMfaEnforcementState($mysqli, $user_id)['blocked']) {
+    http_response_code(403);
+    exit('Two-factor authentication must be set up in the web app before this calendar link works.');
+}
+
 // Fetch this user's scheduled tickets (upcoming + past 30 days)
 $cutoff = date('Y-m-d H:i:s', strtotime('-30 days'));
 $result = mysqli_query($mysqli,
