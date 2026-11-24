@@ -561,6 +561,10 @@ final class RivetSqlDumpFilter
             // IT-RT8: "`SLEEP`(5)" is the native function to the server, but the tokenizer calls it a quoted name, so DENY_WORDS never saw it
             $this->fail(trim($this->l1[1], '`') . '() is not accepted in a backup dump (a quoted function name is still the function)');
         }
+        if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W' && in_array($this->l1[1], ['CONNECTION_ID', 'VERSION'], true)
+            && ($this->tok[0][1] ?? '') === 'CREATE') {
+            $this->fail($this->l1[1] . '() in a view/trigger/routine body is not accepted (the value differs between the test server and the target)');
+        }
         $l1 = $this->l1;
         $l2 = $this->l2;
         $first = ($this->tok[0][0] ?? '') === 'W' ? $this->tok[0][1] : '';
@@ -570,6 +574,11 @@ final class RivetSqlDumpFilter
             $sv = strtolower(preg_replace('/^@@(session\.|local\.)?/i', '', $text) ?? '');
             if (str_contains($sv, '.') || str_starts_with(strtolower($text), '@@global') || str_starts_with(strtolower($text), '@@persist')) {
                 $this->fail('a global or qualified system variable (' . substr($text, 0, 40) . ') is not accepted in a backup dump');
+            }
+            // IT-RT8: a body or view may read only values that are the same on the private test server and on the real target; @@skip_networking, @@socket,
+            // @@datadir, @@hostname, @@port, @@server_id ... tell the two apart, so a trigger could behave only in the real import (after the drop)
+            if ($first === 'CREATE' && !preg_match('/^(sql_mode|time_zone|autocommit|foreign_key_checks|unique_checks|sql_notes|sql_quote_show_create|character_set_[a-z0-9_]+|collation_[a-z0-9_]+)$/', $sv)) {
+                $this->fail('@@' . substr($sv, 0, 30) . ' in a view/trigger/routine body is not accepted (only sql_mode, time_zone, character_set_* and collation_* may be read: the others differ between the test server and the target)');
             }
             // IT-RT7: a plain session READ inside a body or view is harmless and legitimate (SET x = @@session.sql_mode); every way to WRITE one is refused
             // by checkBodySet() (only NEW.col / @user_var / a parameter / a DECLAREd local may be assigned, SET STATEMENT and SET CHARSET are refused).

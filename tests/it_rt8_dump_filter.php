@@ -67,5 +67,15 @@ rt8_refuse('system variable inside a nested block', $trig('BEGIN DECLARE v INT; 
 rt8_refuse('DECLARE .. CONDITION name is not a variable', $trig("DECLARE max_statement_time CONDITION FOR SQLSTATE '45000'; SET max_statement_time = 0;"), 'SET of');
 rt8_refuse('DECLARE .. CURSOR name is not a variable', $trig('DECLARE max_statement_time CURSOR FOR SELECT 1; SET max_statement_time = 0;'), 'SET of');
 
+// --- IT-RT8-sysvar-reads: a body may not tell the private test server from the real target ----------------------------------------------------------------
+foreach (['@@skip_networking', '@@socket', '@@datadir', '@@hostname', '@@port', '@@server_id', '@@version_comment', '@@pid_file'] as $v) {
+    rt8_refuse("body reads $v", $trig("IF $v = 0 THEN SIGNAL SQLSTATE '45000'; END IF;"), 'body is not accepted');
+}
+rt8_refuse('body calls CONNECTION_ID()', $trig("IF CONNECTION_ID() > 100 THEN SIGNAL SQLSTATE '45000'; END IF;"), 'CONNECTION_ID');
+rt8_refuse('body calls VERSION()', $trig("IF VERSION() LIKE '11%' THEN SIGNAL SQLSTATE '45000'; END IF;"), 'VERSION');
+rt8_refuse('view reads @@datadir', "CREATE VIEW v AS SELECT @@datadir AS d;\n", 'body is not accepted');
+rt8_accept('body reads @@session.sql_mode / @@character_set_client', $trig('DECLARE m TEXT; SET m = @@session.sql_mode; SET @c = @@character_set_client;'));
+rt8_accept('mariadb-dump header: SET @saved = @@character_set_client', "/*!50003 SET @saved_cs_client      = @@character_set_client */ ;\n/*!50003 SET character_set_client  = @saved_cs_client */ ;\n");
+
 echo $fail === 0 ? "\nALL OK\n" : "\n$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
