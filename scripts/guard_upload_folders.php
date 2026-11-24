@@ -24,7 +24,13 @@ if (!is_dir($root) || is_link($root)) {
 $denied = "# IT-DS-34: never served directly; files are delivered by a PHP script after an access check.\nRequire all denied\n";
 $made = 0;
 $walk = function (string $dir) use (&$walk, $dry, $denied, $root, &$made): void {
-    if (!is_file($dir . '/index.php')) {
+    // IT-RT4: a symlink named index.php / .htaccess (dangling or not) is reported and never written through
+    foreach (['index.php', '.htaccess'] as $guard) {
+        if (is_link($dir . '/' . $guard)) {
+            fwrite(STDERR, "warning: $dir/$guard is a symlink, left alone\n");
+        }
+    }
+    if (!is_file($dir . '/index.php') && !is_link($dir . '/index.php')) {
         echo ($dry ? 'would guard  ' : 'guarded      ') . $dir . "\n";
         if (!$dry && @file_put_contents($dir . '/index.php', '') === false) {
             fwrite(STDERR, "warning: cannot write $dir/index.php\n");
@@ -32,7 +38,7 @@ $walk = function (string $dir) use (&$walk, $dry, $denied, $root, &$made): void 
         $made++;
     }
     $rel = trim(substr($dir, strlen($root)), '/');
-    if (preg_match('#^(kb|training|task_attachments)(/|$)#', $rel) && !is_file($dir . '/.htaccess')) {
+    if (preg_match('#^(kb|training|task_attachments)(/|$)#', $rel) && !is_file($dir . '/.htaccess') && !is_link($dir . '/.htaccess')) {
         echo ($dry ? 'would deny   ' : 'denied       ') . $dir . "\n";
         if (!$dry) {
             @file_put_contents($dir . '/.htaccess', $denied);
