@@ -33,7 +33,20 @@ function itrtDb(): mysqli
 /** @return array{0:int,1:resource} port, process. $env is merged over the DSC_* / PATH / Redis-isolation environment. */
 function itrtStartServer(string $router, array $env = [], string $docroot = ''): array
 {
-    $port = random_int(20000, 40000);
+    // IT-RT2: a random port is only used when nothing listens on it (a test must never talk to someone else's server).
+    $port = 0;
+    for ($try = 0; $try < 50 && $port === 0; $try++) {
+        $cand = random_int(20000, 40000);
+        $probe = @stream_socket_server("tcp://127.0.0.1:$cand");
+        if ($probe !== false) {
+            fclose($probe);
+            $port = $cand;
+        }
+    }
+    if ($port === 0) {
+        fwrite(STDERR, "no free port found\n");
+        exit(1);
+    }
     $base = ['DSC_DB' => itrtDbName(), 'DSC_SOCK' => getenv('DSC_SOCK') ?: '', 'DSC_USER' => getenv('DSC_USER') ?: 'root', 'DSC_PASS' => getenv('DSC_PASS') ?: '',
         'PATH' => (string) getenv('PATH'), 'PHP_INI_SCAN_DIR' => (string) getenv('PHP_INI_SCAN_DIR'), 'PHP_CLI_SERVER_WORKERS' => '12'] + rivetitTestRedisEnv();
     $proc = proc_open(array_values(array_filter([PHP_BINARY, '-S', "127.0.0.1:$port", $router === '' ? null : $router])), [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, $docroot ?: dirname(__DIR__, 2), $env + $base);
