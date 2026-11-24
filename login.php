@@ -691,7 +691,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             SELECT COUNT(log_id) AS ip_previous_logins
                             FROM logs
                             WHERE log_type = 'Login'
-                              AND log_action = 'Success'
+                              AND log_action IN ('Success', 'Success (API)')
                               AND log_ip = '$session_ip'
                               AND log_user_id = $user_id
                         "));
@@ -701,7 +701,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             SELECT COUNT(log_id) AS ua_previous_logins
                             FROM logs
                             WHERE log_type = 'Login'
-                              AND log_action = 'Success'
+                              AND log_action IN ('Success', 'Success (API)')
                               AND log_user_agent = '$session_user_agent'
                               AND log_user_id = $user_id
                         "));

@@ -439,9 +439,9 @@ function agentOidcSignIn(array $account): void
 
     // New-device notice, same rule as a password or passkey sign-in.
     $ip_prev = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(log_id) AS c FROM logs
-        WHERE log_type = 'Login' AND log_action = 'Success' AND log_ip = '$session_ip' AND log_user_id = $user_id"))['c'] ?? 0);
+        WHERE log_type = 'Login' AND log_action IN ('Success','Success (API)') AND log_ip = '$session_ip' AND log_user_id = $user_id"))['c'] ?? 0);
     $ua_prev = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(log_id) AS c FROM logs
-        WHERE log_type = 'Login' AND log_action = 'Success' AND log_user_agent = '$session_user_agent' AND log_user_id = $user_id"))['c'] ?? 0);
+        WHERE log_type = 'Login' AND log_action IN ('Success','Success (API)') AND log_user_agent = '$session_user_agent' AND log_user_id = $user_id"))['c'] ?? 0);
     if ((!empty($config_smtp_host) || !empty($config_smtp_provider)) && $ip_prev === 0 && $ua_prev === 0) {
         addToMailQueue([[
             'from' => $config_mail_from_email, 'from_name' => $config_mail_from_name,

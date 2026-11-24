@@ -5,6 +5,12 @@ defined('FROM_API') || die();
 
 require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
 
+// IT-RT3: this connection stamps times in the company zone, like the web does, BEFORE any branch below writes a sign-in row. The passkey failure and success
+// rows were written before the password path set it, so they carried the database server's clock and counted toward the lockouts for hours (UTC database,
+// US company zone) or never (east of UTC). rivetDbUseCompanyTimezone() is one settings read.
+require_once $DOCUMENT_ROOT . '/includes/redis_guards.php';
+rivetDbUseCompanyTimezone($mysqli);
+
 // ── Passkey begin (GET) ──────────────────────────────────────────────────────
 // Returns a WebAuthn assertion challenge stored in api_passkey_challenges.
 // No authentication required — anyone can request a challenge; identity is
@@ -215,9 +221,6 @@ if (!$username || !$password) api_error(400, 'username and password required');
 // IT-RT2: the sign-in failure rows below are written as 'API Login' (not 'Login'), so the web sign-in page's address lockout (login.php counts
 // 'Login' rows) no longer sees mobile failures; and this connection stamps times in the company zone like the web does, so rows from both
 // sides compare on one clock.
-require_once __DIR__ . '/../../includes/redis_guards.php';
-rivetDbUseCompanyTimezone($mysqli);
-
 $esc_user = mysqli_real_escape_string($mysqli, $username);
 $sql      = mysqli_query($mysqli,
     "SELECT user_id, user_name, user_email, user_type, user_password,
