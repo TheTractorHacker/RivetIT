@@ -23,12 +23,6 @@ if ($cal_user === null) {
     http_response_code(401);
     exit('Unauthorized');
 }
-// IT-RT5: the token is a bearer credential; an agent that MFA enforcement now blocks is refused here like on v1, v2, MCP and KB media
-require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_policy.php';
-if (secMfaEnforcementState($mysqli, intval($cal_user['user_id']))['blocked']) {
-    http_response_code(403);
-    exit('Forbidden');
-}
 $user_id   = intval($cal_user['user_id']);
 $user_name = (string) $cal_user['user_name'];
 
