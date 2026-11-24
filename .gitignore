@@ -76,6 +76,8 @@ tests/core/.phpunit.result.cache
 !/tests/support/
 !/tests/dsF_lib.php
 !/tests/i34_bootstrap.php
+!/tests/core/
+!/tests/fixtures/
 
 # RMM module state written at runtime (EndpointModuleState); never commit it
 **/rmm_state.json

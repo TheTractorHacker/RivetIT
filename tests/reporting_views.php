@@ -99,6 +99,7 @@ if (!$port || $rootpw === '') {
     echo "SKIP  conversion proof: set RIVETIT_TEST_TZ_PORT / RIVETIT_TEST_TZ_ROOT_PASSWORD (throwaway mariadb:10.11)\n";
     return;
 }
+require_once __DIR__ . '/support/test_db_guard.php'; rivetitTestRequirePrivateDb('127.0.0.1', '', (int) $port);   // IT-RT5
 mysqli_report(MYSQLI_REPORT_OFF);
 $m = new mysqli('127.0.0.1', 'root', $rootpw, '', (int) $port);
 $ok(!$m->connect_errno, 'throwaway MariaDB reachable');

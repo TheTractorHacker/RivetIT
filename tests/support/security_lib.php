@@ -53,7 +53,14 @@ function sec_start_server(string $sessionDir): string {
     $logf = sys_get_temp_dir() . "/sec_server_$port.log";
     $cmd = [PHP_BINARY, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', "error_log=$logf", '-d', "session.save_path=$sessionDir", '-S', "127.0.0.1:$port", "$root/tests/mobile_api_router.php"];
     $proc = proc_open($cmd, [0 => ['file', '/dev/null', 'r'], 1 => ['file', $logf, 'a'], 2 => ['file', $logf, 'a']], $pipes, $root, array_merge(getenv(), ['RIVETIT_WEBHOOK_ALLOW_PRIVATE' => '1']));
-    register_shutdown_function(function () use ($proc, $logf) { if (is_resource($proc)) { proc_terminate($proc); proc_close($proc); } @unlink($logf); });
+    $GLOBALS['__sec_server_procs'][] = $proc;   // IT-RT5: keep the handle alive until shutdown (a dropped handle never reached proc_terminate on an exit() path)
+    register_shutdown_function(function () use ($proc, $logf) {
+        if (is_resource($proc)) {
+            @proc_terminate($proc, 9);   // SIGKILL: php -S answers SIGTERM only after its current poll round
+            @proc_close($proc);
+        }
+        @unlink($logf);
+    });
     for ($i = 0; $i < 60; $i++) { if (@fsockopen('127.0.0.1', $port)) { break; } usleep(100000); }
     return "http://127.0.0.1:$port";
 }

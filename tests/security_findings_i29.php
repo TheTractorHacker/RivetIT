@@ -41,6 +41,7 @@ $ok(str_contains($src('scripts/setup_cli.php'), "module_name = 'module_kb'") && 
 
 $port = getenv('RIVETIT_TEST_I29_PORT'); $pw = (string) getenv('RIVETIT_TEST_I29_ROOT_PASSWORD');
 if ($port && $pw !== '') {
+    require_once __DIR__ . '/support/test_db_guard.php'; rivetitTestRequirePrivateDb('127.0.0.1', '', (int) $port);   // IT-RT5: a throwaway port, never the host's 3306
     mysqli_report(MYSQLI_REPORT_OFF);
     $db = new mysqli('127.0.0.1', 'root', $pw, '', (int) $port);
     $ok(!$db->connect_errno, 'throwaway MariaDB reachable');
