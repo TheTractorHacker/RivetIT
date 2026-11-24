@@ -71,6 +71,10 @@ if (isset($_POST['add_project_task'])) {
         redirect();
     }
 
+    // IT-RT4: a milestone must belong to this project
+    if ($milestone_id && !projectTaskMilestoneInProject($mysqli, $milestone_id, $project_id)) {
+        $milestone_id = 0;
+    }
     $milestone_id_sql = $milestone_id ? $milestone_id : "NULL";
     $assigned_to_sql = $assigned_to ? $assigned_to : "NULL";
     $task_start_sql = $task_start ? "'$task_start'" : "NULL";
@@ -121,6 +125,17 @@ if (isset($_POST['edit_project_task'])) {
         redirect();
     }
 
+    // IT-RT4-TASK-PROJECT-WRITE: when the task's project is another department's (a global ticket linked into it), the posted
+    // milestone and labels are ignored and the task keeps what it has; otherwise the milestone must belong to the project.
+    $project_hidden = projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx);
+    if ($project_hidden) {
+        $milestone_id = intval($ctx['row']['task_milestone_id'] ?? 0);
+        foreach (['label_ids', 'new_labels', 'labels_present', 'label_global'] as $k) {
+            unset($_POST[$k]);
+        }
+    } elseif ($milestone_id && !projectTaskMilestoneInProject($mysqli, $milestone_id, intval($ctx['project_id']))) {
+        $milestone_id = intval($ctx['row']['task_milestone_id'] ?? 0);
+    }
     $milestone_id_sql = $milestone_id ? $milestone_id : "NULL";
     $assigned_to_sql = $assigned_to ? $assigned_to : "NULL";
     $task_start_sql = $task_start ? "'$task_start'" : "NULL";
@@ -174,7 +189,7 @@ if (isset($_POST['duplicate_project_task'])) {
     $task_id = intval($_POST['task_id']);
 
     $ctx = taskEnforceAccess($mysqli, $task_id);
-    if (!$ctx || !$ctx['project_id']) {
+    if (!$ctx || !$ctx['project_id'] || projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx)) {   // IT-RT4: never copy into another department's project
         flash_alert("That task cannot be duplicated", 'error');
         redirect();
     }
@@ -201,7 +216,7 @@ if (isset($_POST['move_project_task'])) {
     $target_milestone_id = intval($_POST['target_milestone_id'] ?? 0);
 
     $ctx = taskEnforceAccess($mysqli, $task_id);
-    if (!$ctx || !$ctx['project_id']) {
+    if (!$ctx || !$ctx['project_id'] || projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx)) {   // IT-RT4: its project is another department's
         flash_alert("That task cannot be moved", 'error');
         redirect();
     }

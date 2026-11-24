@@ -77,7 +77,9 @@ function api_task_context(mysqli $mysqli, int $task_id): array
 {
     $ctx = projectTaskContext($mysqli, $task_id);
     if (!$ctx) api_error(404, 'Task not found');
-    if (!api_client_scope_or_internal_ok($ctx['client_id'])) api_error(403, 'Access denied');
+    // IT-RT4: the same rule as the web (taskEnforceAccess): the departments that govern the task (its ticket's and its project's) decide;
+    // client_id is for display and logging only. A task with no governing department is internal (a global ticket's checklist).
+    if (!$ctx['access_client_ids'] && !api_internal_records_ok()) api_error(403, 'Access denied');
     // IT-RT3-TASK-ACCESS: a task also belongs to its ticket's and its project's departments; an orphan (deleted ticket/project) is not reachable
     foreach ($ctx['access_client_ids'] as $cid) {
         if (!api_client_scope_ok($cid)) api_error(403, 'Access denied');
@@ -364,8 +366,14 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
     $body = json_decode(file_get_contents('php://input'), true);
     if (!is_array($body)) api_error(400, 'JSON body required');
 
+    // IT-RT4-TASK-PROJECT-WRITE: a global ticket's task inside a department project the caller cannot open keeps its milestone and labels
+    $scope_project = intval($ctx['project_id']);
+    if ($scope_project && !api_client_scope_or_internal_ok(intval(getFieldById('projects', $scope_project, 'project_client_id')))) {
+        $scope_project = 0;
+        unset($body['milestone_id'], $body['labels'], $body['label_ids']);
+    }
     api_task_tx_begin($mysqli);
-    api_task_apply($mysqli, $id, $ctx['project_id'], $body, $uid, false);
+    api_task_apply($mysqli, $id, $scope_project, $body, $uid, false);
     api_task_tx_commit($mysqli);
 
     logAction('Task', 'Edit', 'API edited task ' . sanitizeInput($ctx['row']['task_name']), $ctx['client_id'], $id);

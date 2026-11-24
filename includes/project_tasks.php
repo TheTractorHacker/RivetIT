@@ -290,6 +290,24 @@ function projectTaskVisibleProjectId($mysqli, int $user_id, bool $is_admin, int 
 }
 
 /**
+ * IT-RT4-TASK-PROJECT-WRITE: true when the task sits in a project whose department the caller cannot open. That happens for a global
+ * ticket (client 0) linked into a department project: the checklist stays usable (access_client_ids is empty) but the project's
+ * milestones, labels and task list are that department's, so no project-scoped write (milestone, labels, copy, move) may go there.
+ */
+function projectTaskProjectHidden($mysqli, int $user_id, bool $is_admin, array $ctx): bool
+{
+    $pid = intval($ctx['project_id'] ?? 0);
+
+    return $pid > 0 && projectTaskVisibleProjectId($mysqli, $user_id, $is_admin, $pid) === 0;
+}
+
+/** True when $milestone_id is a milestone of $project_id. */
+function projectTaskMilestoneInProject($mysqli, int $milestone_id, int $project_id): bool
+{
+    return $milestone_id > 0 && $project_id > 0 && (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM project_milestones WHERE milestone_id = $milestone_id AND milestone_project_id = $project_id LIMIT 1"));
+}
+
+/**
  * IT-RT2: department gate for ANY task handler. A task belongs to a department through its ticket, its project, or both;
  * check every one that resolves (a project-only task has no ticket, so reading only the ticket treats it as global).
  * Returns projectTaskContext() or null when the task does not exist (or is an orphan and the caller is not an administrator).
