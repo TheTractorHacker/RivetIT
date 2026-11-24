@@ -29,7 +29,10 @@ $db->query("INSERT INTO tickets SET ticket_id = 7, ticket_client_id = 3, ticket_
 $db->query("INSERT INTO ticket_replies SET ticket_reply_id = 1, ticket_reply = '<img src=\"/uploads/tickets/7/$inl\"> and <img src=\"/uploads/tickets/7/$tiny\"> and again <img src=\"/uploads/tickets/7/$tiny\">', ticket_reply_type = 'Public', ticket_reply_by = 1, ticket_reply_ticket_id = 7");
 // ticket 8's text names ITS OWN copy of the shared name, and ticket 9's text names ticket 7's folder
 $db->query("INSERT INTO ticket_replies SET ticket_reply_id = 2, ticket_reply = '<a href=\"/uploads/tickets/8/$dupe\">mine</a>', ticket_reply_type = 'Public', ticket_reply_by = 1, ticket_reply_ticket_id = 8");
+// ticket 9's reply names ticket 7's file: a cross-ticket reference, reported and never rewritten
+$db->query("INSERT INTO ticket_replies SET ticket_reply_id = 3, ticket_reply = '<a href=\"/uploads/tickets/7/$leg\">other ticket</a>', ticket_reply_type = 'Public', ticket_reply_by = 1, ticket_reply_ticket_id = 9");
 $r = rivetRenameLegacyUploads($db, $up, false);
+dsF_ok(str_contains(implode("\n", $r['skipped']), 'ticket_replies#3 (ticket 9) names tickets/7/') && str_contains(implode("\n", $r['skipped']), 'cross-ticket'), 'dry run reports the cross-ticket reference for manual review');
 dsF_ok($r['renamed'] === 0 && is_file("$up/tickets/7/$leg") && is_file("$up/tickets/7/$tiny"), 'dry run touches nothing');
 // planned: leg, inl, dupe(7), dupe(8), leg2, photo, tiny (no row)  = 7
 dsF_ok(count($r['planned']) === 7, 'dry run plans one rename per FILE, including the TinyMCE image with no row and the shared one (got ' . count($r['planned']) . ')');
@@ -37,6 +40,7 @@ dsF_ok(count(array_filter($r['planned'], fn ($l) => str_contains($l, 'shared by 
 $sk = implode("\n", $r['skipped']);
 dsF_ok(str_contains($sk, 'has no owner') && str_contains($sk, "$orph: file not found") && str_contains($sk, "clients/3/$unref: legacy name, but no row"), 'dry run reports: owner-0 row, missing file, and an unreferenced legacy file');
 $r = rivetRenameLegacyUploads($db, $up, true);
+dsF_ok(str_contains((string) $db->query("SELECT ticket_reply FROM ticket_replies WHERE ticket_reply_id = 3")->fetch_row()[0], "/uploads/tickets/7/$leg"), 'ticket 9\'s text naming ticket 7\'s folder is left exactly as it was');
 dsF_ok($r['renamed'] === 7, '--apply renames 7 files');
 $ref = fn (string $sql) => (string) $db->query($sql)->fetch_row()[0];
 $n1 = $ref("SELECT ticket_attachment_reference_name FROM ticket_attachments WHERE ticket_attachment_id = 1");

@@ -15,7 +15,7 @@
  *                       has no attachment row): the reference is rewritten in the same transaction as the rename
  * Several rows that name the same file share ONE rename and are all updated. A reference in text is matched by its folder, so the same bytes
  * uploaded to two tickets (same legacy name in two folders) never rewrite each other's links. Every skipped file is reported with the reason:
- * missing file, a row without an owner, a target that already exists, a failed update (the rename is undone), and a legacy-named file that
+ * missing file, a row without an owner, a target that already exists, a text reference to another ticket's folder (never rewritten), a failed update (the rename is undone), and a legacy-named file that
  * nothing references. Each file is renamed together with its database updates (a failure undoes that file only).
  * Dry run unless $apply is true. Old URLs stop working (the point), so tell people before running it.
  */
@@ -73,6 +73,11 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
             }
             foreach ($mm as $hit) {
                 $owner = ($hit[1] ?? '') !== '' ? (int) $hit[1] : (int) $row['tid'];
+                if ($owner !== (int) $row['tid']) {
+                    // IT-RT3: text of ticket A that names ticket B's folder is never rewritten (it is not this ticket's own file): report it
+                    $out['skipped'][] = "$t#{$row['id']} (ticket {$row['tid']}) names tickets/$owner/{$hit[2]}: cross-ticket reference, not rewritten - review by hand";
+                    continue;
+                }
                 $textIndex["tickets/$owner/{$hit[2]}"][$t . '#' . $row['id']] = [$t, $idCol, $col, (int) $row['id']];
             }
         }
@@ -180,7 +185,7 @@ function rivetLegacyRenameUpdateDb(\mysqli $db, array $g, string $new, array $te
             $body = (string) preg_replace_callback($pathRe, static function (array $m) use ($g, $new, $tid): string {
                 $owner = ($m[1] ?? '') !== '' ? (int) $m[2] : $tid;
 
-                return $owner === $g['owner'] ? ($m[1] ?? '') . $new : $m[0];
+                return ($owner === $tid && $owner === $g['owner']) ? ($m[1] ?? '') . $new : $m[0];
             }, (string) $row['body']);
             if ($body !== (string) $row['body']) {
                 $stmt = $db->prepare("UPDATE `$t` SET `$col` = ? WHERE `$idCol` = ?");
