@@ -9,6 +9,7 @@ require_once __DIR__ . '/support/it_rt_d.php';
  *  - the identifier tag is keyed (not a bare SHA-256), and a settled reservation no longer reads as a failure. Scratch DB, Redis down. */
 $root = dirname(__DIR__);
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
+putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1';   // IT-RT9: this test is a Redis-down test: force it, whatever the runner's environment offers
 $m = itrtDb();
 $GLOBALS['mysqli'] = $m;
 require_once $root . '/vendor/autoload.php';

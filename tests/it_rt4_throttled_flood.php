@@ -20,7 +20,7 @@ $clean = fn() => mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '203.0.113
 $clean();
 // 60 failed passwords for the account from 6 other addresses: the account-wide ceiling is spent (database counter, works without Redis)
 for ($i = 0; $i < 60; $i++) { mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Failed', log_description='x', log_ip='203.0.113." . (100 + $i % 6) . "', log_user_id=$u"); }
-[$web] = itrtStartServer('', [], $root);
+[$web] = itrtStartServer('', ['RIVETIT_REDIS_PORT' => '1'], $root);   // IT-RT9: part A is a Redis-down test: say so, whatever the runner's environment offers
 $post = fn(string $ip, string $email = 'tf@example.test') => itrtHttp("http://127.0.0.1:$web/login.php", 'POST', http_build_query(['login' => 1, 'email' => $email, 'password' => 'wrong-password-1']), ["X-Forwarded-For: $ip"]);
 $codes = [];
 for ($i = 0; $i < 150; $i++) { $codes[] = $post('203.0.113.7')['code']; }
