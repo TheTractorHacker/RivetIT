@@ -128,8 +128,13 @@ if (isset($_POST['edit_project_task'])) {
     // IT-RT4-TASK-PROJECT-WRITE: when the task's project is another department's (a global ticket linked into it), the posted
     // milestone and labels are ignored and the task keeps what it has; otherwise the milestone must belong to the project.
     $project_hidden = projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx);
+    $dropped_project_fields = false;
     if ($project_hidden) {
-        $milestone_id = intval($ctx['row']['task_milestone_id'] ?? 0);
+        // IT-RT6: say so when something the user posted is not saved (the edit form no longer offers the two fields for such a task, so this needs a hand-built post)
+        $current_milestone = intval($ctx['row']['task_milestone_id'] ?? 0);
+        $dropped_project_fields = ($milestone_id !== $current_milestone && isset($_POST['milestone_id']))
+            || !empty($_POST['label_ids']) || trim((string) ($_POST['new_labels'] ?? '')) !== '';
+        $milestone_id = $current_milestone;
         foreach (['label_ids', 'new_labels', 'labels_present', 'label_global'] as $k) {
             unset($_POST[$k]);
         }
@@ -148,7 +153,8 @@ if (isset($_POST['edit_project_task'])) {
 
     logAction("Task", "Edit", "$session_name edited task $task_name", $client_id, $task_id);
 
-    flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> edited");
+    flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> edited"
+        . ($dropped_project_fields ? ". The milestone and labels were not changed: this task's project belongs to another department." : ''), $dropped_project_fields ? 'warning' : 'success');
 
     redirect();
 
@@ -480,6 +486,21 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // project the ticket merely sits in. A project-only task has no ticket and keeps its project's department.
     $contacts_client_id = $ticket_id > 0 ? intval($tt_row['ticket_client_id'] ?? 0) : intval($ctx['client_id']);
 
+    // IT-RT6: a department (client-scope) approval is asked of a portal contact: refuse it when nobody could ever be asked, instead of saving an approval that blocks the
+    // task until a level-3 agent deletes it. A global ticket has no department (technical / billing contacts of "department 0" are not mailed), and "any" goes to
+    // the ticket's own contact, which a project-only task does not have.
+    if ($scope === 'client') {
+        $reachable = in_array($type, ['technical', 'billing'], true) ? $contacts_client_id > 0 : false;
+        if ($type === 'any') {
+            $reachable = $ticket_id > 0 && $ticket_contact_id > 0
+                && (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts WHERE contact_id = $ticket_contact_id AND contact_archived_at IS NULL LIMIT 1"));
+        }
+        if (!$reachable) {
+            flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
+            redirect();
+        }
+    }
+
     $required_user_id = "NULL";
     if ($type == 'specific') {
         $required_user_id = intval($_POST['approval_required_user_id']);
@@ -518,13 +539,20 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // checks in the approve_ticket_task handler above) - unlike client-scope
     // approvals, they must never link to the unauthenticated guest approve flow,
     // which has no way to enforce those identity checks.
-    $subject = "Ticket task approval required - [$ticket_prefix$ticket_number] - $ticket_subject";
+    // IT-RT6: a project-only task has no ticket: the mail is built from the project and the task (it said "[0] - " with a link to ticket 0)
+    $project_only_task = $ticket_id < 1;
+    $approval_project_id = intval($ctx['project_id'] ?? 0);
+    $subject = $project_only_task ? "Task approval required - $task_name" : "Ticket task approval required - [$ticket_prefix$ticket_number] - $ticket_subject";
     if ($scope == 'internal') {
-        $action_html = "To approve this task, please <a href=\'https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id\'>log in and view the ticket</a>.";
+        $action_html = $project_only_task
+            ? "To approve this task, please <a href=\'https://$config_base_url/agent/project_details.php?project_id=$approval_project_id\'>log in and view the project</a>."
+            : "To approve this task, please <a href=\'https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id\'>log in and view the ticket</a>.";
     } else {
         $action_html = "To approve this task, please click <a href=\'https://$config_base_url/guest/guest_approve_ticket_task.php?task_approval_id=$approval_id&url_key=$approval_url_key\'>here</a>.";
     }
-    $body = "<i style=\'color: #808080\'>##- Please type your reply above this line -##</i><br><br>Hello,<br><br>A ticket regarding $ticket_subject has a task requiring your approval:- <br>Task name: $task_name<br>Scope/Type: $scope - $type <br><br>$action_html<br>If you require further information, please reply to this e-mail.<br><br>Ticket: $ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Status: $ticket_status<br>Portal: <a href=\'https://$config_base_url/guest/guest_view_ticket.php?ticket_id=$ticket_id&url_key=$ticket_url_key\'>View ticket</a><br><br>--<br>$company_name - Support<br>$config_ticket_from_email<br>$company_phone";
+    $ticket_block = $project_only_task ? "" : "Ticket: $ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Status: $ticket_status<br>Portal: <a href=\'https://$config_base_url/guest/guest_view_ticket.php?ticket_id=$ticket_id&url_key=$ticket_url_key\'>View ticket</a><br><br>";
+    $intro = $project_only_task ? "A project task requires your approval:- " : "A ticket regarding $ticket_subject has a task requiring your approval:- ";
+    $body = "<i style=\'color: #808080\'>##- Please type your reply above this line -##</i><br><br>Hello,<br><br>$intro<br>Task name: $task_name<br>Scope/Type: $scope - $type <br><br>$action_html<br>If you require further information, please reply to this e-mail.<br><br>$ticket_block--<br>$company_name - Support<br>$config_ticket_from_email<br>$company_phone";
 
     if ($scope == 'internal' && $type == 'specific' && $session_user_id !== $required_user_id) {
         mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_name needs your approval for ticket $ticket_prefix$ticket_number task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_client_id = 0, notification_user_id = $required_user_id");
