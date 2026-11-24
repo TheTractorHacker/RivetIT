@@ -23,11 +23,11 @@
 /** The legacy upload name: md5 hex + two base64url characters + extension. */
 const RIVET_LEGACY_UPLOAD_NAME_RE = '[0-9a-f]{32}[A-Za-z0-9_-]{2}[.][A-Za-z0-9]{1,10}';
 
-/** @return array{renamed:int, skipped:list<string>, planned:list<string>} */
+/** @return array{renamed:int, skipped:list<string>, planned:list<string>, mapping:list<string>} mapping = "<folder>/<owner>/<old> -> <new>" for every renamed file */
 function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply): array
 {
     $uploadsDir = rtrim($uploadsDir, '/');
-    $out = ['renamed' => 0, 'skipped' => [], 'planned' => []];
+    $out = ['renamed' => 0, 'skipped' => [], 'planned' => [], 'mapping' => []];
     $legacy = '/^' . RIVET_LEGACY_UPLOAD_NAME_RE . '$/';
 
     // ---- 1. rows that name a file: group by (folder, owner, old name)
@@ -134,6 +134,7 @@ function rivetRenameLegacyUploads(\mysqli $db, string $uploadsDir, bool $apply):
             continue;
         }
         $out['renamed']++;
+        $out['mapping'][] = "$label -> $new";   // old -> new for every renamed file, so links can be traced afterwards
     }
 
     // ---- 4. legacy-named files that nothing references: report, never touch
