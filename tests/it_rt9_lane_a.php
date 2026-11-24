@@ -240,5 +240,41 @@ $names = array_map(fn($l) => $l['name'], (array) ($j['labels'] ?? []));
 itrtOk($st === 200 && $names === ['brand new'], 'G3: a name still creates / selects by name (' . json_encode($names) . ')');
 @proc_terminate($proc2);
 foreach (['task_label_links', 'task_labels', 'tasks', 'tickets', 'project_milestones', 'projects'] as $tb) { mysqli_query($m, "DELETE FROM $tb"); }
-$wipeRl();
+// ---- H: address lockout tiers, typed-name predicate, oauth failure counters, log-room note
+$cleanH = function () use ($m): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '2001:db8:97:%' OR log_ip LIKE '198.19.97.%' OR log_description LIKE '%r9h.test%' OR log_ip = '127.0.0.1'"); mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9h.test'"); mysqli_query($m, "DELETE FROM contacts WHERE contact_email LIKE '%r9h.test'"); mysqli_query($m, "DELETE FROM clients WHERE client_name LIKE 'R9H %'"); };
+$cleanH(); $wipeRl();
+for ($i = 0; $i < 10; $i++) { $ins('Login', 'Failed', "Failed login attempt using x$i@r9h.test", '2001:db8:97:1::a'); $ins('Login', 'Failed', "Failed login attempt using y$i@r9h.test", '2001:db8:97:1::b'); }
+$ex = rivetLoginAddressFailures($m, '2001:db8:97:1::a', 0, 600, true); $bk = rivetLoginAddressFailures($m, '2001:db8:97:1::a', 0, 600);
+itrtOk($ex === 10 && $bk === 20, "H1: exact-address count $ex (the host itself), bucket count $bk (its /64): one host's 15 failures no longer have to lock the neighbours (login.php blocks an address at 15 and its /64 at 60)");
+$lsrc = (string) file_get_contents($root . '/login.php');
+itrtOk(str_contains($lsrc, '$failed_login_exact >= 15 || $failed_login_count >= 60'), 'H1b (static): login.php uses the two tiers');
+// archived-department user: counted like an invented name
+mysqli_query($m, "INSERT INTO clients SET client_name = 'R9H archived dept', client_archived_at = NOW()");
+$archDept = (int) mysqli_insert_id($m);
+mysqli_query($m, "INSERT INTO users SET user_name='Arch Dept', user_email='arch@r9h.test', user_type=2, user_status=1, user_role_id=0, user_password='x'");
+$uArch = (int) mysqli_insert_id($m);
+mysqli_query($m, "INSERT INTO contacts SET contact_name='Arch', contact_email='arch@r9h.test', contact_client_id=$archDept, contact_user_id=$uArch");
+for ($i = 0; $i < 7; $i++) { $ins('Login', 'Failed', 'Failed login attempt using arch@r9h.test', '198.19.97.' . (10 + $i)); }
+$cnt = rivetLoginTypedFailures('arch@r9h.test', 300, true);
+itrtOk($cnt === 7, "H2: a department user whose department is archived (refused by the sign-in like an invented name) is counted by the typed-name ceiling ($cnt of 7; it was 0)");
+mysqli_query($m, "INSERT INTO clients SET client_name = 'R9H live dept'"); $liveDept = (int) mysqli_insert_id($m);
+mysqli_query($m, "UPDATE contacts SET contact_client_id = $liveDept WHERE contact_user_id = $uArch");
+itrtOk(rivetLoginTypedFailures('arch@r9h.test', 300, true) === 0, 'H2b: with a live department the account counts by id and the typed-name count steps aside (unchanged)');
+// oauth: refused with no row at all once the failure counter is spent
+$cleanH(); $wipeRl();
+[$port3, $proc3] = itrtStartServer($root . '/tests/support/oidc_router.php', ['RIVETIT_RL_LOCAL_DIR' => (string) getenv('RIVETIT_RL_LOCAL_DIR')], $root);
+$b3 = "http://127.0.0.1:$port3";
+for ($i = 0; $i < 25; $i++) { rivetRateLimit('oauth-fail:127.0.0.1', 1000, 600, false, true); }
+$r = itrtHttp($b3 . '/api/v1/oauth/token', 'POST', http_build_query(['grant_type' => 'client_credentials', 'client_id' => 'ic_' . str_repeat('0', 20), 'client_secret' => 'nope']), ['Content-Type: application/x-www-form-urlencoded']);
+itrtOk($r['code'] === 429, "H3: 25 failed token authentications counted (no audit row was needed: the room ceiling may have suppressed them): the next request is refused before any hashing ({$r['code']}; the throttle read rows only)");
+@proc_terminate($proc3);
+// log-room note label
+mysqli_query($m, "DELETE FROM logs WHERE log_type = 'R9 Note'"); $wipeRl();
+$GLOBALS['session_ip'] = '198.19.97.99';
+if (rivetLogRoom($m, 'R9 Note', 'Throttled', '198.19.97.99', 10, 300, 'Too many sign-in attempts for note@r9h.test')) { logAction('R9 Note', 'Throttled', 'Too many sign-in attempts for note@r9h.test'); }
+for ($i = 0; $i < 7; $i++) { rivetLogRoom($m, 'R9 Note', 'Throttled', '198.19.97.99', 10, 300, 'Too many sign-in attempts for note@r9h.test'); }
+$nd = (string) $val("SELECT log_description FROM logs WHERE log_type = 'R9 Note' ORDER BY log_id DESC LIMIT 1");
+itrtOk(str_contains($nd, '(at least 7 refused in this window)'), 'H4: the deduped row carries the running count as a lower bound, rewritten on every refusal up to 50 (' . $nd . ')');
+mysqli_query($m, "DELETE FROM logs WHERE log_type = 'R9 Note'");
+$cleanH(); $wipeRl();
 itrtDone();

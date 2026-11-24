@@ -402,7 +402,10 @@ function rivetLoginTypedFailures(string $email, int $windowSeconds = 300, bool $
         // IT-RT8: only an ACTIVE account counts as "an account has this e-mail" (an archived or disabled one is refused by the sign-in query like an invented name,
         // its failures carry no account id, so they must be counted here), and the keyless path counts the typed e-mail's rows whatever account id they carry (a
         // dual-role e-mail: the department contact's failure rows carry the contact's id)
-        $none = $unknownOnly ? ' AND NOT EXISTS (SELECT 1 FROM users WHERE user_email = ? AND user_status = 1 AND user_archived_at IS NULL)' : ' AND ? = ?';
+        // IT-RT9: "an account has this e-mail" is EXACTLY the sign-in query's test (login.php): active, not archived, and an agent, or a department user whose department is
+        // not archived. A department user of an archived department is refused by the sign-in like an invented name, so its failures are counted here like one.
+        $none = $unknownOnly ? ' AND NOT EXISTS (SELECT 1 FROM users su LEFT JOIN contacts sc ON sc.contact_user_id = su.user_id LEFT JOIN clients scl ON scl.client_id = sc.contact_client_id
+            WHERE su.user_email = ? AND su.user_status = 1 AND su.user_archived_at IS NULL AND (su.user_type = 1 OR (su.user_type = 2 AND scl.client_archived_at IS NULL)))' : ' AND ? = ?';
         $idSql = $unknownOnly ? ' AND log_user_id = 0' : '';
         $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action = 'Failed'$idSql AND log_description = ?
             AND log_created_at > ($now - INTERVAL $win SECOND)$none");
@@ -627,11 +630,12 @@ function rivetLoginAddressRelief(\mysqli $db, string $email, string $rawIp): boo
  * IT-RT5: failed web sign-ins ('Login' Failed / MFA Failed) from $ip's bucket in the last $seconds seconds, from the database (so it holds without Redis). An
  * IPv6 client owns its whole /64: the lockout used to count the exact address, so one address per guess never reached it. $floor from rivetLogsFloorIdSince().
  */
-function rivetLoginAddressFailures(\mysqli $db, string $ip, int $floor, int $seconds = 600): int
+function rivetLoginAddressFailures(\mysqli $db, string $ip, int $floor, int $seconds = 600, bool $exact = false): int
 {
     try {
         $now = rivetGuardNow($db);
-        $cond = rivetBucketSql(rivetAddressBucket($ip));
+        // IT-RT9: $exact counts the one address (a /128, or the IPv4 address); the default counts its whole bucket (an IPv6 /64)
+        $cond = $exact ? 'COALESCE(INET6_ATON(log_ip) = INET6_ATON(\'' . $db->real_escape_string($ip) . '\'), 0)' : rivetBucketSql(rivetAddressBucket($ip));
         $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'Login' AND log_action IN ('Failed', 'MFA Failed')
             AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . " SECOND) AND $cond");   // IT-RT7: the bucket is matched in SQL, one row comes back
         if (!$stmt) {
@@ -872,7 +876,7 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
         // IT-RT7: the row is rewritten at the 1st, 2nd, 4th, 8th... refusal (so the number it shows is never more than half of the true one, however short the burst)
         // and otherwise at most every 30 s. It used to be only every 30 s: after a burst of 500 the row said 27.
         $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
-        if (!$pow2 && !rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30, false, true)['allowed']) {
+        if (!$pow2 && $n > 50 && !rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30, false, true)['allowed']) {   // IT-RT9: every refusal up to 50 rewrites the row, then powers of two and every 30 s
             return;
         }
         $floor = rivetLogsFloorIdSince($db, $window);
@@ -894,7 +898,7 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
         }
         $stmt->close();
         if ($id > 0) {
-            $d = $base . ' (' . $n . ' refused in this window)';
+            $d = $base . ' (at least ' . $n . ' refused in this window)';   // IT-RT9: a lower bound: the last burst before the window ends is not flushed
             $up = $db->prepare('UPDATE logs SET log_description = ? WHERE log_id = ?');
             if ($up) {
                 $up->bind_param('si', $d, $id);
@@ -925,13 +929,13 @@ function rivetLoginThrottle(string $email, string $ip, bool $keyless = false): i
     // The shared per-address bucket is spent by the password step only: a second-factor step of the same sign-in no longer counts twice against it
     // (it halved how many people behind one office address could sign in); the pair and account buckets below still cap code guessing.
     if (!$isMfa) {
-        $byIp = rivetRateLimit('login:ip:' . $ip, 30, 300);
+        $byIp = rivetRateLimit('login:ip:' . $ip, 30, 300, false, true);   // IT-RT9: a local counter takes over when Redis is down
         if (!$byIp['allowed']) {
             return max(1, (int) $byIp['retry_after']);
         }
     }
     $acct = hash('sha256', strtolower($email));
-    $byPair = rivetRateLimit('login:pair:' . $acct . ':' . $ip, 10, 300);
+    $byPair = rivetRateLimit('login:pair:' . $acct . ':' . $ip, 10, 300, false, true);
     if (!$byPair['allowed']) {
         return max(1, (int) $byPair['retry_after']);
     }
@@ -1243,7 +1247,8 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
     }
     if ($silent) {
         // one audit row per address bucket and window, for a real and an invented name alike (the owner can see the guessing in the log)
-        $note = $uid > 0 ? 'Sign-in throttled: the account has had ' . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ' or more failed password attempts in 5 minutes (mobile / employee API)' : 'Sign-in throttled for an unknown account (mobile / employee API)';
+        // IT-RT9: the description names the account (its id) or the typed name's hash tag, so the log room's one-row-per-description dedupe is per target, not one row per address bucket for ALL accounts
+        $note = $uid > 0 ? 'Sign-in throttled: the account #' . $uid . ' has had ' . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ' or more failed password attempts in 5 minutes (mobile / employee API)' : 'Sign-in throttled for an unknown account ' . $tag . ' (mobile / employee API)';
         if (rivetLogRoom($db, 'API Login', 'Throttled', $ip, 10, 300, $note)) {
             $GLOBALS['session_user_id'] = max(0, $uid);
             $GLOBALS['session_ip'] = $ip;

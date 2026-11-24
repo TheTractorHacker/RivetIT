@@ -57,7 +57,10 @@ $failed_login_count = rivetLoginAddressFailures($mysqli, (string) $session_ip, $
 // lets a POST through for an e-mail this address has signed in to before; the per-pair, per-address and per-account limits of rivetLoginThrottle() still apply to that POST.
 // IT-RT9: that relief is rivetLoginAddressRelief(): a budget per address bucket for the lookups, a database-counted ceiling per (account, address), and it reads the
 // e-mail of the second-factor and role steps from their pending session (they post no e-mail).
-$login_addr_blocked = $failed_login_count >= 15 && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+// IT-RT9: two tiers. One ADDRESS (a /128, or an IPv4 address) is blocked at 15 failures in 10 minutes; its whole /64 only at 60: one host of a shared /64 used to lock all of its
+// neighbours out with 15 failures, and a guesser rotating addresses inside its /64 is still stopped (and by the per-account budgets).
+$failed_login_exact = $failed_login_count >= 15 ? rivetLoginAddressFailures($mysqli, (string) $session_ip, $login_log_floor, 600, true) : 0;
+$login_addr_blocked = ($failed_login_exact >= 15 || $failed_login_count >= 60) && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
 if ($login_addr_blocked) {
     // IT-RT9: the e-mail of this POST, RAW (an apostrophe is part of it): the password step posts it, the second-factor and role steps carry it in their pending session
     $typed_for_recog = trim((string) ($_POST['email'] ?? ''));
