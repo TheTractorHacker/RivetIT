@@ -414,6 +414,121 @@ function rivetLoginThrottle(string $email, string $ip): int
     return 0;
 }
 
+/**
+ * IT-RT3: true when the account-wide second-factor budget is spent for $email and $rawIp has no recognised-address exemption left (the exemption ends
+ * when that address has itself failed the budget's worth of codes). Used by the mobile / employee API; the web goes through rivetLoginThrottle().
+ */
+function rivetMfaAccountRefused(string $email, string $rawIp): bool
+{
+    if (rivetAccountFailures($email, 'mfa') < RIVET_LOGIN_ACCOUNT_BUDGET_MFA) {
+        return false;
+    }
+    if (!rivetLoginRecognisedIp($email, $rawIp)) {
+        return true;
+    }
+
+    return rivetAccountFailures($email, 'mfa', 300, $rawIp) >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA;
+}
+
+/** Failures one address may have for one submitted name / for one account, and across every name, inside 5 minutes (mobile and employee API sign-in). */
+const RIVET_API_SIGNIN_PAIR_LIMIT = 5;
+const RIVET_API_SIGNIN_ADDRESS_LIMIT = 25;
+
+/** IT-RT3: the marker a sign-in failure row carries for the identifier that was typed (a short hash; the name itself is not written). */
+function rivetApiSigninIdentTag(string $identifier): string
+{
+    return '[k:' . substr(hash('sha256', strtolower(trim($identifier))), 0, 16) . ']';
+}
+
+/**
+ * IT-RT3: one query, the same for a name that exists and a name that does not: how many failed mobile/employee sign-ins this address has in 5 minutes
+ * in all ('addr'), for this account ('pair', $uid < 1 matches nothing) and for this typed identifier ('ident').
+ * @return array{addr:int,pair:int,ident:int}
+ */
+function rivetApiSigninCounts(\mysqli $db, string $ip, int $uid, string $tag): array
+{
+    $out = ['addr' => 0, 'pair' => 0, 'ident' => 0];
+    try {
+        $floor = rivetLogsFloorIdSince($db, 300);
+        $like = '%' . $tag . '%';
+        $match = $uid > 0 ? $uid : -1;
+        $stmt = $db->prepare("SELECT COUNT(*), COALESCE(SUM(log_user_id = ?), 0), COALESCE(SUM(log_description LIKE ?), 0) FROM logs
+            WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
+        if (!$stmt) {
+            return $out;
+        }
+        $stmt->bind_param('isis', $match, $like, $floor, $ip);
+        $stmt->execute();
+        $a = 0;
+        $p = 0;
+        $i = 0;
+        $stmt->bind_result($a, $p, $i);
+        $stmt->fetch();
+        $stmt->close();
+        $out = ['addr' => (int) $a, 'pair' => (int) $p, 'ident' => (int) $i];
+    } catch (\Throwable $e) {
+        // counted as zero; the account-wide DB ceiling still applies
+    }
+
+    return $out;
+}
+
+/**
+ * IT-RT3: the gate in front of every password / second-factor check on the mobile and employee API. It answers a refusal the same way whether or not the
+ * submitted name is a real account (the counters are keyed on the typed identifier and on the address, never on an "unknown names" bucket), and it
+ * holds the per-account lock only for the few milliseconds of "count, then write a reservation row", NOT across Argon2 or the TOTP check: a flood of
+ * wrong passwords for one account used to queue the real user behind 5-second lock waits. The reservation is the failure row itself (written before the
+ * check, so parallel guesses see each other); the caller turns it into a non-counting row with rivetApiSigninSettle() when the check passes.
+ * $kind 'password' | 'mfa'. @return int the reservation row's log_id (> 0) when the attempt may proceed, 0 when refused (429), -1 when the lock was busy (429 "busy").
+ */
+function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $uid, string $email, string $kind, string $description): int
+{
+    $tag = rivetApiSigninIdentTag($identifier);
+    $isMfa = $kind === 'mfa';
+    $refused = static function () use ($db, $ip, $uid, $email, $tag, $isMfa): bool {
+        $c = rivetApiSigninCounts($db, $ip, $uid, $tag);
+        if ($c['pair'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['ident'] >= RIVET_API_SIGNIN_PAIR_LIMIT || $c['addr'] >= RIVET_API_SIGNIN_ADDRESS_LIMIT) {
+            return true;
+        }
+        // the account-wide ceilings (the same two queries run for a name that does not exist, with an empty e-mail)
+        $over = $isMfa ? rivetAccountFailures($email, 'mfa') >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA
+            : rivetAccountFailures($email, 'password', 300, null, true) >= RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD;
+        if (!$over) {
+            return false;
+        }
+
+        return $isMfa ? rivetMfaAccountRefused($email, $ip) : !rivetLoginRecognisedIp($email, $ip);
+    };
+    if ($refused()) {
+        return 0;
+    }
+    $lockKey = 'apisignin:' . ($uid > 0 ? 'u' . $uid : 'n' . $tag) . ':' . $kind;
+    if (!rivetSigninLock($db, $lockKey, 1)) {
+        return -1;
+    }
+    try {
+        if ($refused()) {   // a parallel request may have written its reservation in between
+            return 0;
+        }
+        $GLOBALS['session_user_id'] = max(0, $uid);
+        $GLOBALS['session_ip'] = $ip;
+        logAction('API Login', $isMfa ? 'MFA Failed' : 'Failed', $description . ' ' . $tag);
+
+        return max(1, (int) $db->insert_id);
+    } finally {
+        rivetSigninLockRelease($db, $lockKey);
+    }
+}
+
+/** IT-RT3: the attempt passed its check: its reservation row stops counting as a failure. */
+function rivetApiSigninSettle(\mysqli $db, int $reservationId, string $newAction): void
+{
+    if ($reservationId > 0) {
+        $a = $db->real_escape_string($newAction);
+        @$db->query("UPDATE logs SET log_action = '$a' WHERE log_id = " . $reservationId . " AND log_type = 'API Login'");
+    }
+}
+
 /** Requests per minute allowed for each authenticated REST API token / key / user (Administration > Redis). Default 300. */
 function rivetApiRateLimitPerMinute(?\mysqli $db = null): int
 {

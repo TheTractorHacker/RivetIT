@@ -49,32 +49,16 @@ $user = mysqli_fetch_assoc(mysqli_query($mysqli,
 require_once __DIR__ . '/../../includes/redis_guards.php';
 rivetDbUseCompanyTimezone($mysqli);   // IT-RT2: one clock with the web (see api/v1/auth.php)
 $pa_ip = (string) getIP();
-$pa_floor = rivetLogsFloorId($mysqli);
 $pa_uid = $user ? intval($user['user_id']) : 0;
-// IT-RT2: 5 failures from the same address for this account lock that address (an unknown name is counted on user id 0, so the 429 does not reveal
-// which names exist); the failure rows are 'API Login', not 'Login', so the web sign-in page's address lockout never sees them.
-if ($pa_uid > 0) {
-    // IT-RT2: count, verify and record happen one request at a time per account (parallel guesses all read the same count).
-    require_once __DIR__ . '/../../includes/api_account_proof.php';
-    if (!apiAccountProofLockAcquire($mysqli, $pa_uid, 'apisignin', 5)) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
-}
-$pa_fails = 0;
-$pa_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
-if ($pa_stmt) {
-    $pa_stmt->bind_param('iis', $pa_floor, $pa_uid, $pa_ip);
-    $pa_stmt->execute();
-    $pa_stmt->bind_result($pa_fails);
-    $pa_stmt->fetch();
-    $pa_stmt->close();
-}
-if ((int) $pa_fails >= 5) {
+// IT-RT3: same gate as api/v1/auth.php: the refusal does not depend on whether the typed name is an account (counters keyed on the typed identifier and the
+// address, no shared "unknown names" bucket), and the per-account lock is held only to count and write the reservation row, not across Argon2.
+$pa_reservation = rivetApiSigninGate($mysqli, $pa_ip, $username, $pa_uid, $user ? (string) $user['user_email'] : '', 'password',
+    $user ? "{$user['user_name']} failed password on the employee API" : 'Employee API sign-in failed for an unknown account');
+if ($pa_reservation === 0) {
     api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
-// The account-wide ceiling (25 failed passwords in 5 minutes, web and mobile together, from the failure rows: a real window) an address that has signed in before is exempt from.
-if ($user && rivetAccountFailures((string) $user['user_email'], 'password', 300, null, true) >= RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD && !rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
-    api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+if ($pa_reservation < 0) {
+    api_error(429, 'The server is busy. Try again in a moment.');
 }
 
 // Always verify a hash (a dummy one for an unknown login) so a wrong login and a wrong password take the same time.
@@ -84,14 +68,11 @@ $password_ok = password_verify($password, $user ? (string) $user['user_password'
 if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) {
     if ($user && !$password_ok) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . intval($user['user_id']));
-        $session_user_id = intval($user['user_id']); $session_ip = (string) getIP();
-        logAction('API Login', 'Failed', "{$user['user_name']} failed password on the employee API", 0, $session_user_id);
-    } elseif (!$user) {
-        $session_user_id = 0; $session_ip = $pa_ip;
-        logAction('API Login', 'Failed', 'Employee API sign-in failed for an unknown account');
     }
+    // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }
+rivetApiSigninSettle($mysqli, $pa_reservation, 'Password OK');   // right password (a disabled portal answered 401 above and keeps the failure row)
 
 $uid = intval($user['user_id']);
 $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);
@@ -103,15 +84,18 @@ if (!empty($totp_secret)) {
     if ($totp === '') {
         api_response(200, ['requires_2fa' => true]);
     }
-    if (rivetAccountFailures((string) $user['user_email'], 'mfa') >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA && !rivetLoginRecognisedIp((string) $user['user_email'], $pa_ip)) {
+    $pa_mfa_reservation = rivetApiSigninGate($mysqli, $pa_ip, $username, $uid, (string) $user['user_email'], 'mfa', "{$user['user_name']} failed 2FA on the employee API");
+    if ($pa_mfa_reservation === 0) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');   // IT-RT2: tight account-wide budget for second-factor guesses
+    }
+    if ($pa_mfa_reservation < 0) {
+        api_error(429, 'The server is busy. Try again in a moment.');
     }
     if (!(strlen($totp) === 6 && ctype_digit($totp) && TokenAuth6238::verifyOnce($totp_secret, $totp, 1))) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = $uid");
-        $session_user_id = $uid; $session_ip = (string) getIP();
-        logAction('API Login', 'MFA Failed', "{$user['user_name']} failed 2FA on the employee API", 0, $uid);
-        api_error(401, 'Invalid 2FA code');
+        api_error(401, 'Invalid 2FA code');   // the 'MFA Failed' row is the gate's reservation
     }
+    rivetApiSigninSettle($mysqli, $pa_mfa_reservation, 'MFA OK');
 } elseif (intval($user['user_config_force_mfa'] ?? 0) === 1) {
     // An administrator requires 2FA and this login has none yet: it must be set up in the web portal first (same gate as the web).
     api_error(403, 'Two-factor authentication is required. Set it up in the web portal first.');

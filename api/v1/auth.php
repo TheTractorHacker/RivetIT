@@ -245,47 +245,20 @@ $user = mysqli_fetch_assoc($sql);
 //    address that has signed in to this account before is exempt from it. users.user_failed_login_count is informational only (nothing reads it
 //    to decide a refusal).
 $auth_ip = (string) getIP();
-if (!$user) {
-    // IT-RT2: the same per-address limit for a name that does not exist (counted on user id 0), so a 429 after five failures no longer tells a real account name from an invented one.
-    $unk_fails = 0;
-    $unk_floor = rivetLogsFloorId($mysqli);
-    $unk_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action = 'Failed' AND log_user_id = 0 AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
-    if ($unk_stmt) {
-        $unk_stmt->bind_param('is', $unk_floor, $auth_ip);
-        $unk_stmt->execute();
-        $unk_stmt->bind_result($unk_fails);
-        $unk_stmt->fetch();
-        $unk_stmt->close();
-    }
-    if ((int) $unk_fails >= 5) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
+// IT-RT3: the refusal does not depend on whether the typed name is an account (see rivetApiSigninGate): the same counters, the same queries, the same
+// answer. A name that does not exist used to share ONE per-address bucket (counted on user id 0) while each real account kept its own, so after five
+// invented names every unknown name answered 429 and every real one 401 (a one-request account-existence oracle), and a known name held a 5 s lock
+// across the whole Argon2 check. The gate writes a reservation row (the failure row itself) under a lock held only for that, and the checks below run
+// without it; a correct password / code turns the reservation into a non-counting row.
+$uid_pair = $user ? intval($user['user_id']) : 0;
+$signin_email = $user ? (string) $user['user_email'] : '';
+$reservation = rivetApiSigninGate($mysqli, $auth_ip, $username, $uid_pair, $signin_email, 'password',
+    $user ? "{$user['user_name']} failed password on mobile API login" : 'Mobile API sign-in failed for an unknown account');
+if ($reservation === 0) {
+    api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
 }
-if ($user) {
-    $uid_pair = intval($user['user_id']);
-    // IT-RT2: count, verify and record happen one request at a time per account; parallel guesses all read the same count and were all verified.
-    require_once __DIR__ . '/../../includes/api_account_proof.php';
-    if (!apiAccountProofLockAcquire($mysqli, $uid_pair, 'apisignin', 5)) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
-    $pair_fails = 0;
-    $pair_floor = rivetLogsFloorId($mysqli);   // IT-RT2: a bounded primary-key range, not a scan of every log row
-    $pair_stmt = $mysqli->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = 'API Login' AND log_action IN ('Failed','MFA Failed') AND log_user_id = ? AND log_ip = ? AND log_created_at > (NOW() - INTERVAL 5 MINUTE)");
-    if ($pair_stmt) {
-        $pair_stmt->bind_param('iis', $pair_floor, $uid_pair, $auth_ip);
-        $pair_stmt->execute();
-        $pair_stmt->bind_result($pair_fails);
-        $pair_stmt->fetch();
-        $pair_stmt->close();
-    }
-    if ((int) $pair_fails >= 5) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
-    // IT-RT2: the account-wide ceiling is counted from the failure rows of the last 5 minutes (a real window: failures spaced under the
-    // per-address limit age out; it used to be a counter that restarted on every failure and so never decayed) and is shared with the web.
-    if (rivetAccountFailures((string) $user['user_email'], 'password', 300, null, true) >= RIVET_API_LOGIN_ACCOUNT_BUDGET_PASSWORD && !rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
+if ($reservation < 0) {
+    api_error(429, 'The server is busy. Try again in a moment.');
 }
 
 // ── Password verification (constant-time to prevent user enumeration) ─────────
@@ -313,14 +286,11 @@ if (!$user || !$password_ok) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid_fail"
         );
-        $session_user_id = $uid_fail; $session_ip = $auth_ip;
-        logAction('API Login', 'Failed', "{$user['user_name']} failed password on mobile API login", 0, $uid_fail);
-    } else {
-        $session_user_id = 0; $session_ip = $auth_ip;
-        logAction('API Login', 'Failed', 'Mobile API sign-in failed for an unknown account');
     }
+    // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }
+rivetApiSigninSettle($mysqli, $reservation, 'Password OK');   // the password was right: this attempt is not a failure
 
 // ── 2FA (TOTP) ───────────────────────────────────────────────────────────────
 // The failure counter is NOT reset by a correct password alone: with 2FA enabled the second factor must pass first,
@@ -341,9 +311,14 @@ if (!empty($totp_secret)) {
         api_response(200, ['requires_2fa' => true]);
     }
     // IT-RT2: a tight account-wide budget for second-factor guesses (10 failed codes per 5 minutes, web and mobile together), exempt for an address
-    // that has signed in to this account before. The per-address 5 above still applies to every address.
-    if (rivetAccountFailures((string) $user['user_email'], 'mfa') >= RIVET_LOGIN_ACCOUNT_BUDGET_MFA && !rivetLoginRecognisedIp((string) $user['user_email'], $auth_ip)) {
+    // that has signed in to this account before (IT-RT3: until that address has itself failed 10 codes). IT-RT3: the gate counts, then writes the
+    // 'MFA Failed' reservation row under a lock held only for that, so a parallel burst cannot exceed the budget and the check itself runs unlocked.
+    $mfa_reservation = rivetApiSigninGate($mysqli, $auth_ip, $username, $uid, (string) $user['user_email'], 'mfa', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
+    if ($mfa_reservation === 0) {
         api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    }
+    if ($mfa_reservation < 0) {
+        api_error(429, 'The server is busy. Try again in a moment.');
     }
     // A single-use recovery code (xxxxx-xxxxx) is accepted in place of the six digit code.
     $totp_via_recovery = secLooksLikeRecoveryCode($totp) && !ctype_digit($totp) && secRecoveryCodeConsume($mysqli, $uid, $totp, (string) getIP());
@@ -360,10 +335,9 @@ if (!empty($totp_secret)) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid"
         );
-        $session_user_id = $uid; $session_ip = $auth_ip;
-        logAction('API Login', 'MFA Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)", 0, $uid);
-        api_error(401, 'Invalid 2FA code');
+        api_error(401, 'Invalid 2FA code');   // the 'MFA Failed' row is the gate's reservation
     }
+    rivetApiSigninSettle($mysqli, $mfa_reservation, 'MFA OK');
 } else {
     // IT-DS-24: no second factor is enrolled. When the global MFA policy or the user's own "require MFA" flag applies and the
     // grace period is over, the web login confines this user to the enrolment page; a bearer token (which carries the vault key) must
