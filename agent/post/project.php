@@ -448,11 +448,26 @@ if (isset($_POST['link_ticket_to_project'])) {
         // The ticket end needs the same department check as the project end: otherwise a department-restricted
         // agent could pull another department's ticket into a project they can read. Check every ticket
         // before linking any, so a refusal doesn't leave a half-linked batch.
+        // IT-RT6: and the ticket must be one this project may take: not already in another project (it used to be moved out of another department's project, taking its
+        // tasks along) and not across departments (the same rule edit_ticket / bulk_add_ticket_project apply: ticketProjectOutsideClient).
         foreach ($_POST['tickets'] as $ticket) {
             $check_ticket_id = intval($ticket);
-            $ticket_client_id = intval(getFieldById('tickets', $check_ticket_id, 'ticket_client_id'));
+            $trow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_client_id, ticket_project_id FROM tickets WHERE ticket_id = $check_ticket_id LIMIT 1"));
+            if (!$trow) {
+                flash_alert("Cannot find one of the selected tickets. Nothing was linked.", 'error');
+                redirect();
+            }
+            $ticket_client_id = intval($trow['ticket_client_id']);
             if ($ticket_client_id) {
                 enforceClientAccess($ticket_client_id);
+            }
+            if (intval($trow['ticket_project_id']) !== 0 && intval($trow['ticket_project_id']) !== $project_id) {
+                flash_alert("One of the selected tickets is already in another project. Nothing was linked.", 'error');
+                redirect();
+            }
+            if (ticketProjectOutsideClient($mysqli, $ticket_client_id, $project_id)) {
+                flash_alert("One of the selected tickets belongs to a different department than this project. Nothing was linked.", 'error');
+                redirect();
             }
         }
 
