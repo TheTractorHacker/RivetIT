@@ -4335,7 +4335,7 @@ function rivetLogClockSql($db): string
 }
 
 function logAction($type, $action, $description, $client_id = 0, $entity_id = 0) {
-    global $mysqli, $session_user_agent, $session_ip, $session_user_id;
+    global $mysqli, $session_user_agent, $session_ip, $session_user_id, $session_name;
 
     $client_id = intval($client_id);
     $entity_id = intval($entity_id);
@@ -4353,6 +4353,11 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     // remember to do it themselves.
     $raw_log_type = (string) $type;
     $raw_log_action = (string) $action;
+    // IT-RT6: $session_name is sanitizeInput()'d (SQL-escaped, includes/load_user_session.php) and ~900 call sites interpolate it, so "Tech O'All" arrived here as
+    // Tech O\'All and the escape below doubled the backslash into the log row. Put the plain name back for exactly that escaped text.
+    if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
+        $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
+    }
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
