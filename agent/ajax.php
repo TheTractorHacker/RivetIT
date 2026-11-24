@@ -1458,7 +1458,11 @@ if (isset($_POST['update_ticket_tasks_order'])) {
     $positions = $_POST['positions'];
     $ticket_id = intval($_POST['ticket_id']);
 
-    // IT-DS-39: the ticket's department must be one the agent may open
+    // IT-DS-39: the ticket's department must be one the agent may open (IT-RT3: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        echo json_encode(['status' => 'error', 'message' => 'Ticket not found']);
+        exit;
+    }
     $ticket_client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     if ($ticket_client_id) {
         enforceClientAccess($ticket_client_id);
@@ -2078,13 +2082,14 @@ if (isset($_GET['apex_domain_check'])) {
 // Get internal users/techs
 if (isset($_GET['get_internal_users'])) {
     enforceUserPermission('module_support');
+    require_once __DIR__ . '/../includes/task_approval_guard.php';   // IT-RT3-APPROVER-LEVEL: only agents who can approve are offered
 
     $sql = mysqli_query(
         $mysqli,
-        "SELECT user_id, user_name
-         FROM users
-         WHERE user_type = 1 AND user_status = 1 AND user_archived_at IS NULL
-         ORDER BY user_name"
+        "SELECT u.user_id, u.user_name
+         FROM users u LEFT JOIN user_roles r ON r.role_id = u.user_role_id
+         WHERE u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL AND u.user_role_id > 0 AND " . TASK_APPROVER_CAN_APPROVE_SQL . "
+         ORDER BY u.user_name"
     );
 
     while ($row = mysqli_fetch_assoc($sql)) {
@@ -2215,13 +2220,10 @@ if (isset($_POST['update_task_schedule'])) {
     // Resolve owning project & enforce client access
     // IT-DS-39: projectTaskContext() also resolves the department of a ticket task that is outside any project
     require_once __DIR__ . '/../includes/project_tasks.php';
-    $task_ctx = projectTaskContext($mysqli, $task_id);
+    $task_ctx = taskEnforceAccess($mysqli, $task_id);   // IT-RT3-TASK-ACCESS
     if (!$task_ctx) {
         echo json_encode(['status' => 'error', 'message' => 'Task not found']);
         exit;
-    }
-    if ($task_ctx['client_id']) {
-        enforceClientAccess($task_ctx['client_id']);
     }
 
     $start_raw = $_POST['start'] ?? '';
@@ -2290,12 +2292,9 @@ if (isset($_POST['update_project_task_kanban'])) {
         // Resolve owning project & enforce client access
         // IT-DS-39: projectTaskContext() also resolves the department of a ticket task that is outside any project
         require_once __DIR__ . '/../includes/project_tasks.php';
-        $task_ctx = projectTaskContext($mysqli, $task_id);
+        $task_ctx = taskEnforceAccess($mysqli, $task_id);
         if (!$task_ctx) {
             continue;
-        }
-        if ($task_ctx['client_id']) {
-            enforceClientAccess($task_ctx['client_id']);
         }
 
         // IR20 / IT-DS-99: no Done lane for a task waiting for approval (or declined)

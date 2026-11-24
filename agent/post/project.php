@@ -420,12 +420,17 @@ if (isset($_POST['link_ticket_to_project'])) {
     // Get Project Name and Client ID for logging
     $sql = mysqli_query($mysqli, "SELECT project_client_id, project_name FROM projects WHERE project_id = $project_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        // IT-RT3: an unknown project is an error, not a global one
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval($row['project_client_id']);
     $project_name = sanitizeInput($row['project_name']);
 
     // Don't Enforce Client Access if Project doesn't have an assigned client
     if ($client_id) {
-        enforceClientAccess();
+        enforceClientAccess($client_id);
     }
 
     // Add Tickets
@@ -538,7 +543,11 @@ if (isset($_POST['add_milestone'])) {
     $milestone_due = sanitizeInput($_POST['due']);
     $milestone_order = intval($_POST['order']);
 
-    // Resolve client from the project for access checks/logging
+    // Resolve client from the project for access checks/logging (IT-RT3: an unknown project is an error, not a global one)
+    if (!getFieldById('projects', $project_id, 'project_id')) {
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
     if ($client_id) {
         enforceClientAccess($client_id);

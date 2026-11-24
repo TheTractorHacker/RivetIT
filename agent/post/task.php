@@ -55,7 +55,12 @@ if (isset($_POST['add_project_task'])) {
     if ($task_progress < 0) { $task_progress = 0; }
     if ($task_progress > 100) { $task_progress = 100; }
 
-    // Resolve client from the project for access checks/logging
+    // Resolve client from the project for access checks/logging (IT-RT3: an unknown project is an error, not a global one -
+    // otherwise a task could be planted under the id of a project another department creates next)
+    if (!getFieldById('projects', $project_id, 'project_id')) {
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
     if ($client_id) {
         enforceClientAccess($client_id);
@@ -104,15 +109,12 @@ if (isset($_POST['edit_project_task'])) {
     if ($task_progress > 100) { $task_progress = 100; }
 
     // Resolve client from the task's project (or its ticket) for access checks/logging
-    $ctx = projectTaskContext($mysqli, $task_id);
+    $ctx = taskEnforceAccess($mysqli, $task_id);   // IT-RT3-TASK-ACCESS: every governing department; an orphan is not reachable
     if (!$ctx) {
         flash_alert("That task no longer exists", 'error');
         redirect();
     }
     $client_id = $ctx['client_id'];
-    if ($client_id) {
-        enforceClientAccess($client_id);
-    }
 
     if ($task_start !== '' && $task_due !== '' && $task_due < $task_start) {
         flash_alert("The due date cannot be before the start date. Nothing was saved.", 'error');
@@ -146,13 +148,10 @@ if (isset($_POST['delete_project_task'])) {
 
     $task_id = intval($_POST['task_id']);
 
-    $ctx = projectTaskContext($mysqli, $task_id);
+    $ctx = taskEnforceAccess($mysqli, $task_id);
     if (!$ctx) {
         flash_alert("That task no longer exists", 'error');
         redirect();
-    }
-    if ($ctx['client_id']) {
-        enforceClientAccess($ctx['client_id']);
     }
     $task_name = sanitizeInput($ctx['row']['task_name']);
 
@@ -174,13 +173,10 @@ if (isset($_POST['duplicate_project_task'])) {
 
     $task_id = intval($_POST['task_id']);
 
-    $ctx = projectTaskContext($mysqli, $task_id);
+    $ctx = taskEnforceAccess($mysqli, $task_id);
     if (!$ctx || !$ctx['project_id']) {
         flash_alert("That task cannot be duplicated", 'error');
         redirect();
-    }
-    if ($ctx['client_id']) {
-        enforceClientAccess($ctx['client_id']);
     }
     $task_name = sanitizeInput($ctx['row']['task_name']);
 
@@ -204,13 +200,10 @@ if (isset($_POST['move_project_task'])) {
     $target_project_id = intval($_POST['target_project_id'] ?? 0);
     $target_milestone_id = intval($_POST['target_milestone_id'] ?? 0);
 
-    $ctx = projectTaskContext($mysqli, $task_id);
+    $ctx = taskEnforceAccess($mysqli, $task_id);
     if (!$ctx || !$ctx['project_id']) {
         flash_alert("That task cannot be moved", 'error');
         redirect();
-    }
-    if ($ctx['client_id']) {
-        enforceClientAccess($ctx['client_id']);
     }
     // The destination needs the same client access as the source
     $target_client_id = intval(getFieldById('projects', $target_project_id, 'project_client_id'));
@@ -241,7 +234,8 @@ if (isset($_POST['edit_ticket_task'])) {
 
     $task_id = intval($_POST['task_id']);
     $task_name = sanitizeInput($_POST['name']);
-    $task_order = intval($_POST['order']);
+    // IT-RT3: the pop-up has no order field; a save used to reset the task to position 0. Only a posted order changes it.
+    $task_order_sql = isset($_POST['order']) ? ', task_order = ' . intval($_POST['order']) : '';
     $task_completion_estimate = intval($_POST['completion_estimate']);
 
     // IT-RT2: department from the task's ticket AND its project (a project-only task has no ticket)
@@ -252,7 +246,7 @@ if (isset($_POST['edit_ticket_task'])) {
     }
     $client_id = $ctx['client_id'];
 
-    mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name', task_order = $task_order, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
+    mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name'$task_order_sql, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
 
     logAction("Task", "Edit", "$session_name edited task $task_name", $client_id, $task_id);
 
@@ -273,10 +267,10 @@ if (isset($_POST['edit_ticket_template_task'])) {
 
     $task_template_id = intval($_POST['task_template_id']);
     $task_name = sanitizeInput($_POST['name']);
-    $task_order = intval($_POST['order']);
+    $task_order_sql = isset($_POST['order']) ? ', task_template_order = ' . intval($_POST['order']) : '';   // IT-RT3: the pop-up has no order field
     $task_completion_estimate = intval($_POST['completion_estimate']);
 
-    mysqli_query($mysqli, "UPDATE task_templates SET task_template_name = '$task_name', task_template_order = $task_order, task_template_completion_estimate = $task_completion_estimate WHERE task_template_id = $task_template_id");
+    mysqli_query($mysqli, "UPDATE task_templates SET task_template_name = '$task_name'$task_order_sql, task_template_completion_estimate = $task_completion_estimate WHERE task_template_id = $task_template_id");
 
     logAction("Task", "Edit", "$session_name edited task $task_name", 0, $task_template_id);
 
@@ -295,13 +289,12 @@ if (isset($_GET['delete_task'])) {
     $task_id = intval($_GET['delete_task']);
 
     // Get Client ID, task name from the task (a project-only task has no ticket: its client comes from the project)
-    $ctx = projectTaskContext($mysqli, $task_id);
+    $ctx = taskEnforceAccess($mysqli, $task_id);
     if (!$ctx) {
         flash_alert("That task no longer exists", 'error');
         redirect();
     }
     $client_id = $ctx['client_id'];
-    enforceClientAccess($client_id);
     $task_name = sanitizeInput($ctx['row']['task_name']);
 
     projectTaskDelete($mysqli, $task_id);
@@ -461,19 +454,23 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $ticket_status = sanitizeInput($tt_row['ticket_status_name']);
     $ticket_url_key = sanitizeInput($tt_row['ticket_url_key']);
     $ticket_contact_id = intval($tt_row['ticket_contact_id']);
-    // Ticket-linked task: the ticket's department; project-only task: the project's department
-    if ($ticket_id) {
-        $client_id = intval($tt_row['ticket_client_id']);
-    } else {
-        $client_id = intval(getFieldById('projects', intval($tt_row['task_project_id']), 'project_client_id'));
+    // IT-RT3-TASK-ACCESS: every department that governs the task (ticket, project); an orphan is refused
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("Cannot find that task", 'error');
+        redirect();
     }
-    enforceClientAccess($client_id);
+    $client_id = $ctx['client_id'];
 
     $required_user_id = "NULL";
     if ($type == 'specific') {
         $required_user_id = intval($_POST['approval_required_user_id']);
         // A specific approver must be an active agent who can open this task's department, and cannot be the person asking
-        if ($required_user_id === (int) $session_user_id || !taskApproverEligible($mysqli, $required_user_id, $client_id)) {
+        $eligible = $required_user_id !== (int) $session_user_id && taskApproverEligible($mysqli, $required_user_id, 0);
+        foreach ($ctx['access_client_ids'] as $cid) {
+            $eligible = $eligible && taskApproverEligible($mysqli, $required_user_id, $cid);
+        }
+        if (!$eligible) {
             flash_alert("Choose a different agent to approve this task", 'error');
             redirect();
         }
@@ -655,13 +652,14 @@ if (isset($_GET['approve_ticket_task'])) {
     $created_by = intval($approval_row['approval_created_by']);
     $ticket_id = intval($approval_row['task_ticket_id']);
 
-    // IT-RT-IT-TENANT-4: the task's department (ticket, else project) must be one this user may access
-    if ($ticket_id) {
-        $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
-    } else {
-        $client_id = intval(getFieldById('projects', intval($approval_row['task_project_id']), 'project_client_id'));
+    // IT-RT-IT-TENANT-4 / IT-RT3-TASK-ACCESS: every department that governs the task must be one this user may access (an orphan is refused)
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("Cannot find/approve that task", 'error');
+        redirect();
+        exit;
     }
-    enforceClientAccess($client_id);
+    $client_id = $ctx['client_id'];
 
     // Validate approver (deny)
     if ($required_user > 0 && $required_user !== (int) $session_user_id) {
@@ -706,12 +704,13 @@ if (isset($_GET['delete_ticket_task_approver'])) {
         redirect();
         exit;
     }
-    if (intval($approval_row['task_ticket_id'])) {
-        $client_id = intval(getFieldById('tickets', intval($approval_row['task_ticket_id']), 'ticket_client_id'));
-    } else {
-        $client_id = intval(getFieldById('projects', intval($approval_row['task_project_id']), 'project_client_id'));
+    $ctx = taskEnforceAccess($mysqli, intval($approval_row['approval_task_id']));   // IT-RT3-TASK-ACCESS
+    if (!$ctx) {
+        flash_alert("Cannot find that approval request", 'error');
+        redirect();
+        exit;
     }
-    enforceClientAccess($client_id);
+    $client_id = $ctx['client_id'];
 
     mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $approval_id");
 
