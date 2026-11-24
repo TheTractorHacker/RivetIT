@@ -522,7 +522,7 @@ if (isset($_POST['link_closed_ticket_to_project'])) {
     }
 
     // Get ticket details
-    $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_client_id, ticket_prefix, ticket_number, ticket_subject, ticket_updated_at FROM tickets WHERE ticket_number = $ticket_number");
+    $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_client_id, ticket_project_id, ticket_prefix, ticket_number, ticket_subject, ticket_updated_at FROM tickets WHERE ticket_number = $ticket_number");
     if (mysqli_num_rows($sql) == 0) {
         flash_alert("Cannot merge into that ticket.", 'error');
         redirect();
@@ -546,8 +546,14 @@ if (isset($_POST['link_closed_ticket_to_project'])) {
         redirect();
     }
 
-    if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8
-        flash_alert("Cannot merge into that ticket.", 'error');
+    // IT-RT9: the same rules as link_ticket_to_project, with their own words: not out of another project's hands (a ticket in a project of a department this user
+    // cannot reach: IT-RT8), and a ticket that is already in a different project is not pulled out of it here
+    if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
+        redirect();
+    }
+    if (intval($row['ticket_project_id']) !== 0 && intval($row['ticket_project_id']) !== $project_id) {
+        flash_alert("That ticket is already in another project", 'error');
         redirect();
     }
 

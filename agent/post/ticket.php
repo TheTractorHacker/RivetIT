@@ -310,6 +310,9 @@ if (isset($_POST['edit_ticket'])) {
     // wiped them all, and the additional assets with them). The full form always sends contact_id.
     $full_ticket_form = array_key_exists('contact_id', $_POST);
     $cur_t = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_contact_id, ticket_assigned_to, ticket_category, ticket_vendor_id, ticket_vendor_ticket_number, ticket_asset_id, ticket_location_id FROM tickets WHERE ticket_id = $ticket_id LIMIT 1")) ?: [];
+    // IT-RT9: remember which references the form really SENT; only those are judged against the department below (a kept value the form never showed can be stale:
+    // a deleted vendor, an asset an RMM sync moved into a department, a location that moved, and the user could not see or fix it)
+    $sent_ref = ['contact' => array_key_exists('contact_id', $_POST), 'asset' => array_key_exists('asset_id', $_POST), 'location' => array_key_exists('location_id', $_POST), 'vendor' => array_key_exists('vendor_id', $_POST)];
     $_POST['contact_id'] ??= intval($cur_t['ticket_contact_id'] ?? 0);
     $_POST['assigned_to'] ??= intval($cur_t['ticket_assigned_to'] ?? 0);
     $_POST['category_id'] ??= intval($cur_t['ticket_category'] ?? 0);
@@ -354,7 +357,7 @@ if (isset($_POST['edit_ticket'])) {
 
     // The contact / asset / location / vendor must belong to this ticket's department
     // IR18: the additional assets and the project are department-scoped too
-    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, $vendor_id, array_map('intval', (array) ($_POST['additional_assets'] ?? [])))) {
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $sent_ref['contact'] ? $contact_id : 0, $sent_ref['asset'] ? $asset_id : 0, $sent_ref['location'] ? $location_id : 0, $sent_ref['vendor'] ? $vendor_id : 0, array_map('intval', (array) ($_POST['additional_assets'] ?? [])))) {
         flash_alert("That $bad_ref does not belong to this ticket's department", 'error');
         redirect();
     }
@@ -2012,6 +2015,8 @@ if (isset($_POST['bulk_ticket_reply'])) {
         // Get a Ticket Count
         $ticket_count = count($_POST['ticket_ids']);
 
+        $skip_other_dept = 0;
+        $skip_foreign_project = [];
         foreach ($_POST['ticket_ids'] as $ticket_id) {
             $ticket_id = intval($ticket_id);
 
@@ -2213,8 +2218,14 @@ if (isset($_POST['bulk_add_ticket_project'])) {
             }
 
             // IT-DS-101: skip tickets whose department does not match the project's
-            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id) || ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: and not out of a project this user cannot reach
+            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
                 $ticket_count--;
+                $skip_other_dept++;
+                continue;
+            }
+            if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: and not out of a project this user cannot reach
+                $ticket_count--;
+                $skip_foreign_project[] = $ticket_prefix . $ticket_number;
                 continue;
             }
 
@@ -2233,7 +2244,10 @@ if (isset($_POST['bulk_add_ticket_project'])) {
         if ($ticket_count > 0) {
             flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>");
         } else {
-            flash_alert("No tickets were added: the project does not belong to their department", 'error');
+            flash_alert("No tickets were added: " . ($skip_foreign_project ? 'the tickets are in a project of a department you cannot access' : 'the project does not belong to their department'), 'error');
+        }
+        if ($skip_foreign_project) {   // IT-RT9: say which tickets were left out, and why (they are in a project of a department this user cannot reach)
+            flash_alert(count($skip_foreign_project) . ' ticket(s) skipped because they are in a project of a department you cannot access: ' . htmlspecialchars(implode(', ', array_slice($skip_foreign_project, 0, 10)), ENT_QUOTES), 'warning');
         }
 
     }
@@ -2880,13 +2894,37 @@ if (isset($_POST['change_client_ticket'])) {
         redirect();
     }
 
+    // IT-RT9: moving the ticket to another department must not carry its other references along. A project that does not belong to the new department is let go
+    // (and only by somebody who may reach that project's department: the ticket is then leaving it, ticketMoveOutOfProjectBlocked); an asset, location or vendor that
+    // does not belong there is cleared, and so are the additional assets. They stayed, and made the ticket's Edit form unsavable.
+    $cur_ref = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_project_id, ticket_asset_id, ticket_location_id, ticket_vendor_id FROM tickets WHERE ticket_id = $ticket_id")) ?: [];
+    $drop_project = intval($cur_ref['ticket_project_id'] ?? 0) > 0 && ticketProjectOutsideClient($mysqli, $client_id, intval($cur_ref['ticket_project_id']));
+    if ($drop_project && ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, 0)) {
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
+        redirect();
+    }
+    $keep_asset = intval($cur_ref['ticket_asset_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, intval($cur_ref['ticket_asset_id']));
+    $keep_location = intval($cur_ref['ticket_location_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, 0, intval($cur_ref['ticket_location_id']));
+    $keep_vendor = intval($cur_ref['ticket_vendor_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, 0, 0, intval($cur_ref['ticket_vendor_id']));
+    $ref_sql = ($drop_project ? ', ticket_project_id = 0' : '') . ($keep_asset ? '' : ', ticket_asset_id = 0') . ($keep_location ? '' : ', ticket_location_id = 0') . ($keep_vendor ? '' : ', ticket_vendor_id = 0, ticket_vendor_ticket_number = NULL');
+    $extra_ids = [];
+    $extra_res = mysqli_query($mysqli, "SELECT asset_id FROM ticket_assets WHERE ticket_id = $ticket_id");
+    while ($extra_res && ($er = mysqli_fetch_row($extra_res))) {
+        $extra_ids[] = intval($er[0]);
+    }
+    foreach ($extra_ids as $extra_id) {
+        if (ticketReferenceOutsideClient($client_id, 0, $extra_id)) {
+            mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $extra_id");
+        }
+    }
+
     // Set any/all existing replies to internal
     mysqli_query($mysqli, "UPDATE ticket_replies SET ticket_reply_type = 'Internal' WHERE ticket_reply_ticket_id = $ticket_id");
 
     // Update ticket client & contact (IT-DS-twin-R14: the previous contact's emailed guest link stops working)
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
     // IR35 / IT-DS-117: the ticket keeps its contract only when that contract belongs to the new department (or to none); otherwise it is detached
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL) WHERE ticket_id = $ticket_id LIMIT 1");
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL)$ref_sql WHERE ticket_id = $ticket_id LIMIT 1");
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);
     }
