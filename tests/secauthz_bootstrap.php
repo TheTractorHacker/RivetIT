@@ -37,6 +37,7 @@ function validateCSRFToken($t = null) {}
 function flash_alert($m, $t = 'success') { $GLOBALS['T_flash'][] = [(string) $m, $t]; }
 function redirect($u = '') { throw new SecRedirect((string) $u); }
 function logAction(...$a) { $GLOBALS['T_log'][] = $a; }
+function logPlain($v) { return (string) $v; }
 function customAction(...$a) {}
 function enforceUserPermission($module, $level = 1) {
     if (($GLOBALS['T_perm'][$module] ?? 0) < $level) { throw new SecDenied("$module>=$level"); }

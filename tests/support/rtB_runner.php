@@ -30,7 +30,7 @@ function logAction($type, $action, $desc, $client_id = 0, $entity_id = 0) { $GLO
 function appNotify(...$a) { $GLOBALS['rt']['extra'][] = 'appNotify'; }
 function itflow_render_denied($m = '') { rt_emit('denied'); }
 $tok = token_get_all((string) file_get_contents($root . '/functions.php'));
-$want = ['sanitizeInput', 'getFieldById', 'enforceClientAccess'];
+$want = ['sanitizeInput', 'getFieldById', 'enforceClientAccess', 'logPlain'];
 for ($i = 0, $N = count($tok); $i < $N; $i++) {
     if (!is_array($tok[$i]) || $tok[$i][0] !== T_FUNCTION) { continue; }
     $j = $i + 1; while (is_array($tok[$j]) && $tok[$j][0] === T_WHITESPACE) { $j++; }

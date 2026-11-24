@@ -4334,6 +4334,16 @@ function rivetLogClockSql($db): string
     return $sql;
 }
 
+/**
+ * IT-RT8: undo sanitizeInput()'s mysqli_real_escape_string for ONE value that a handler is about to put in a logAction() description. logAction escapes the
+ * description itself, so an already-escaped name (Bob\'s task) came out with a literal backslash. Handlers wrap exactly the values they got from
+ * sanitizeInput(); never wrap a raw value (a real backslash would be read as an escape) and never apply this to a whole description.
+ */
+function logPlain($escaped): string
+{
+    return strtr((string) $escaped, ['\\0' => "\0", '\\n' => "\n", '\\r' => "\r", '\\Z' => "\x1a", "\\'" => "'", '\\"' => '"', '\\\\' => '\\']);
+}
+
 function logAction($type, $action, $description, $client_id = 0, $entity_id = 0) {
     global $mysqli, $session_user_agent, $session_ip, $session_user_id, $session_name;
 

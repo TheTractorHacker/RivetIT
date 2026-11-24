@@ -30,7 +30,7 @@ if (isset($_POST['add_task'])) {
 
     $task_id = mysqli_insert_id($mysqli);
 
-    logAction("Task", "Create", "$session_name created task $task_name", $client_id, $task_id);
+    logAction("Task", "Create", "$session_name created task " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("You created Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong>");
 
@@ -87,7 +87,7 @@ if (isset($_POST['add_project_task'])) {
     // Priority, description, colour, lane and labels (DB 2.6.207; a no-op until Update Database has run)
     projectTaskApplyPostedExtras($mysqli, $task_id, $project_id, intval($session_user_id), lookupUserPermission('module_support') >= 3);
 
-    logAction("Task", "Create", "$session_name created task $task_name", $client_id, $task_id);
+    logAction("Task", "Create", "$session_name created task " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("You created Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong>");
 
@@ -151,7 +151,7 @@ if (isset($_POST['edit_project_task'])) {
     // Priority, description, colour, lane, labels, assignees, reminder and repeat (DB 2.6.207 / 2.6.209; a no-op until Update Database has run)
     projectTaskApplyPostedExtras($mysqli, $task_id, $ctx['project_id'], intval($session_user_id), lookupUserPermission('module_support') >= 3, intval($ctx['row']['task_assigned_to'] ?? 0));
 
-    logAction("Task", "Edit", "$session_name edited task $task_name", $client_id, $task_id);
+    logAction("Task", "Edit", "$session_name edited task " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> edited"
         . ($dropped_project_fields ? ". The milestone and labels were not changed: this task's project belongs to another department." : ''), $dropped_project_fields ? 'warning' : 'success');
@@ -178,7 +178,7 @@ if (isset($_POST['delete_project_task'])) {
 
     projectTaskDelete($mysqli, $task_id);
 
-    logAction("Task", "Delete", "$session_name deleted task $task_name", $ctx['client_id'], $task_id);
+    logAction("Task", "Delete", "$session_name deleted task " . logPlain($task_name), $ctx['client_id'], $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> deleted", 'error');
 
@@ -203,7 +203,7 @@ if (isset($_POST['duplicate_project_task'])) {
 
     $new_id = projectTaskDuplicate($mysqli, $ctx);
 
-    logAction("Task", "Create", "$session_name duplicated task $task_name", $ctx['client_id'], $new_id);
+    logAction("Task", "Create", "$session_name duplicated task " . logPlain($task_name), $ctx['client_id'], $new_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> duplicated");
 
@@ -239,7 +239,7 @@ if (isset($_POST['move_project_task'])) {
         redirect();
     }
 
-    logAction("Task", "Edit", "$session_name moved task $task_name to project #$target_project_id", $ctx['client_id'], $task_id);
+    logAction("Task", "Edit", "$session_name moved task " . logPlain($task_name) . " to project #$target_project_id", $ctx['client_id'], $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> moved");
 
@@ -269,7 +269,7 @@ if (isset($_POST['edit_ticket_task'])) {
 
     mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name'$task_order_sql, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
 
-    logAction("Task", "Edit", "$session_name edited task $task_name", $client_id, $task_id);
+    logAction("Task", "Edit", "$session_name edited task " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> edited");
 
@@ -293,7 +293,7 @@ if (isset($_POST['edit_ticket_template_task'])) {
 
     mysqli_query($mysqli, "UPDATE task_templates SET task_template_name = '$task_name'$task_order_sql, task_template_completion_estimate = $task_completion_estimate WHERE task_template_id = $task_template_id");
 
-    logAction("Task", "Edit", "$session_name edited task $task_name", 0, $task_template_id);
+    logAction("Task", "Edit", "$session_name edited task " . logPlain($task_name), 0, $task_template_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> edited");
 
@@ -320,7 +320,7 @@ if (isset($_GET['delete_task'])) {
 
     projectTaskDelete($mysqli, $task_id);
 
-    logAction("Task", "Delete", "$session_name deleted task $task_name", $client_id, $task_id);
+    logAction("Task", "Delete", "$session_name deleted task " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> deleted", 'error');
 
@@ -383,7 +383,7 @@ if (isset($_GET['complete_task'])) {
         $ticket_reply_id = mysqli_insert_id($mysqli);
     }
 
-    logAction("Task", "Edit", "$session_name completed task $task_name", $client_id, $task_id);
+    logAction("Task", "Edit", "$session_name completed task " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> Completed");
 
@@ -429,7 +429,7 @@ if (isset($_GET['undo_complete_task'])) {
         $ticket_reply_id = mysqli_insert_id($mysqli);
     }
 
-    logAction("Task", "Edit", "$session_name marked task $task_name as incomplete", $client_id, $task_id);
+    logAction("Task", "Edit", "$session_name marked task " . logPlain($task_name) . " as incomplete", $client_id, $task_id);
 
     flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> marked as incomplete", 'error');
 
@@ -668,7 +668,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
     }
 
     // Logging
-    logAction("Task", "Edit", "$session_name added task approver for $task_name", $client_id, $task_id);
+    logAction("Task", "Edit", "$session_name added task approver for " . logPlain($task_name), $client_id, $task_id);
 
     flash_alert("Added approver");
     redirect();
@@ -728,7 +728,7 @@ if (isset($_GET['approve_ticket_task'])) {
     // TODO: Email agent
 
     // Logging
-    logAction("Task", "Edit", "$session_name approved task $task_name (approval $approval_id)", $client_id, $task_id);
+    logAction("Task", "Edit", "$session_name approved task " . $task_name . " (approval $approval_id)", $client_id, $task_id);
 
     flash_alert("Approved");
     redirect();
