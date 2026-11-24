@@ -106,16 +106,15 @@ if (isset($_GET['project_id'])) {
         $ticket_scope_snippet
         ORDER BY $sort $order"
     );
-    $ticket_count = mysqli_num_rows($sql_tickets);
+    $ticket_count_visible = mysqli_num_rows($sql_tickets);   // rows this agent may open (lists)
 
-    // Get Closed Ticket Count
-    $sql_closed_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id $ticket_scope_snippet AND ticket_closed_at IS NOT NULL");
-    $closed_ticket_count = mysqli_num_rows($sql_closed_tickets);
-
-    // Get Resolved Ticket Count
-    $sql_resolved_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id $ticket_scope_snippet AND ticket_resolved_at IS NOT NULL");
-
-    $resolved_ticket_count = mysqli_num_rows($sql_resolved_tickets);
+    // IT-RT5: progress and the Close button are computed over ALL of the project's tickets and tasks (counts only, nothing else is read), never over
+    // the visible subset: a restricted agent would see 100% and a Close button while another department's ticket is still open.
+    $tc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS n, SUM(ticket_closed_at IS NOT NULL) AS closed, SUM(ticket_resolved_at IS NOT NULL) AS resolved FROM tickets WHERE ticket_project_id = $project_id"));
+    $ticket_count = intval($tc['n']);
+    $closed_ticket_count = intval($tc['closed']);
+    $resolved_ticket_count = intval($tc['resolved']);
+    $tickets_hidden_count = $ticket_count - $ticket_count_visible;
 
     $tickets_closed_percent = 100; //Default
     if ($ticket_count) {
@@ -147,15 +146,15 @@ if (isset($_GET['project_id'])) {
     while ($task_row = mysqli_fetch_assoc($sql_tasks)) {
         $project_tasks[] = $task_row;
     }
-    $task_count = count($project_tasks);
+    $task_count_visible = count($project_tasks);
 
-    // Completed Task Count
-    $completed_task_count = 0;
-    foreach ($project_tasks as $task_row) {
-        if (!empty($task_row['task_completed_at'])) {
-            $completed_task_count++;
-        }
-    }
+    // Task totals over every task of the project (IT-RT5: counts only; the listed rows above stay department-scoped)
+    $tk = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS n, SUM(tasks.task_completed_at IS NOT NULL) AS done FROM tasks
+        LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+        WHERE (tickets.ticket_project_id = $project_id OR tasks.task_project_id = $project_id)"));
+    $task_count = intval($tk['n']);
+    $completed_task_count = intval($tk['done']);
+    $tasks_hidden_count = $task_count - $task_count_visible;
 
     // Tasks Completed Percent
     $tasks_completed_percent = 0;
@@ -491,6 +490,9 @@ if (isset($_GET['project_id'])) {
                 <div class="progress-bar bg-secondary" style="width: <?php echo $tasks_completed_percent; ?>%;"></div>
             </div>
         <?php } ?>
+        <?php if ($tickets_hidden_count > 0 || $tasks_hidden_count > 0) { ?>
+            <div class="text-secondary small mt-2"><i class="fa fa-fw fa-lock me-2"></i><?php echo intval($tickets_hidden_count); ?> ticket(s) and <?php echo intval($tasks_hidden_count); ?> task(s) are in departments you cannot open (counted in the progress).</div>
+        <?php } ?>
         <?php if ($ticket_collaborators) { ?>
             <div class=mt-1>
                 <i class="fas fa-fw fa-users me-2 text-secondary"></i><?php echo $ticket_collaborators; ?>
@@ -551,7 +553,7 @@ if (isset($_GET['project_id'])) {
 <div class="row">
     <div class="col-md-9">
 
-        <?php if ($milestone_count == 0 && $ticket_count == 0) { ?>
+        <?php if ($milestone_count == 0 && $ticket_count_visible == 0) { ?>
         <!-- Nothing to show here at all: no milestones, no linked tickets. Without
              this, col-md-9 rendered completely blank (both cards below are their
              own "if count > 0" blocks) while col-md-3 held only the Tasks card -

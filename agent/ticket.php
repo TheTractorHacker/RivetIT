@@ -246,6 +246,9 @@ if (isset($_GET['ticket_id'])) {
         $location_phone = formatPhoneNumber($row['location_phone']);
 
         $project_id = intval($row['project_id']);
+        // IT-RT5: a project of a department this agent cannot open (a global ticket linked into it) is not shown: no name, link or manager
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        $project_id = projectTaskVisibleProjectId($mysqli, intval($session_user_id), !empty($session_is_admin), $project_id);
         $project_prefix = nullable_htmlentities($row['project_prefix']);
         $project_number = intval($row['project_number']);
         $project_name = nullable_htmlentities($row['project_name']);
