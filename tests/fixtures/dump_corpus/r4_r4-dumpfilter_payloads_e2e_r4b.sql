@@ -1,0 +1,5 @@
+DROP TABLE IF EXISTS `t`;
+CREATE TABLE `t` (a varchar(100), b varchar(100));
+INSERT INTO `t` VALUES ('x','y');
+/*!80000 COMMIT */ CREATE DATABASE IF NOT EXISTS pwned_r4b;
+/*!80000 COMMIT */ ALTER USER IF EXISTS rt4app IDENTIFIED BY "owned-by-e2e-r4b";

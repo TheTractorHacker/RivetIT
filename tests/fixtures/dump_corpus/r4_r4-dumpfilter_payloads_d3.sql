@@ -1,0 +1,3 @@
+DELIMITER ;;
+SET @a = @x$y;;
+DELIMITER ;

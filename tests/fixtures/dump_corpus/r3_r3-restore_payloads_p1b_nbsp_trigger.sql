@@ -1,0 +1,6 @@
+SET NAMES latin1;
+CREATE TABLE trg_t2 (a int);
+DELIMITER ;;
+CREATE TRIGGER p1b BEFORE INSERT ON trg_t2 FOR EACH ROW INSERT INTO victimdb .users VALUES (102,'p1b-nbsp-trigger');;
+DELIMITER ;
+INSERT INTO trg_t2 VALUES (1);

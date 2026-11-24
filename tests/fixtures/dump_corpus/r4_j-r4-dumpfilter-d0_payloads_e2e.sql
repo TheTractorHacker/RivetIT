@@ -1,0 +1,11 @@
+/*M!999999\- enable the sandbox mode */ 
+/*!40101 SET NAMES utf8mb4 */;
+DROP TABLE IF EXISTS `t`;
+CREATE TABLE `t` (`a` varchar(200)) ENGINE=InnoDB;
+INSERT INTO `t` VALUES ('legit row');
+/*!80000 COMMIT */ CREATE DATABASE IF NOT EXISTS pwned_e2e;
+/*!80000 COMMIT */ CREATE DATABASE IF NOT EXISTS victimdb;
+/*!50717 UNLOCK TABLES */ USE victimdb;
+/*!80000 COMMIT */ CREATE TABLE IF NOT EXISTS users (id INT PRIMARY KEY, name VARCHAR(50));
+/*!80016 ROLLBACK */ INSERT INTO users VALUES (21, 'e2e_injected');
+/*!80000 BEGIN */ ALTER USER IF EXISTS 'rt4app'@'%' IDENTIFIED BY 'e2e_changed';
