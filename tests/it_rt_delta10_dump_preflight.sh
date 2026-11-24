@@ -169,23 +169,23 @@ printf "LOAD DATA LOCAL INFILE '%s' INTO TABLE lt;\n" "$SECRET" | mysql --defaul
 # the scratch-instance test import: a second private server
 if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; then
   D2="$T/s2"; mkdir -p "$D2/data"; mariadb-install-db --no-defaults --skip-test-db --datadir="$D2/data" --auth-root-authentication-method=normal >/dev/null 2>&1
-  mariadbd --no-defaults --datadir="$D2/data" --socket="$D2/s.sock" --skip-networking --max-allowed-packet=64M --pid-file="$D2/p.pid" --user="$(id -un)" >"$D2/log" 2>&1 & S2PID=$!
+  mariadbd --no-defaults --datadir="$D2/data" --socket="$D2/s.sock" --skip-networking --pid-file="$D2/p.pid" --user="$(id -un)" >"$D2/log" 2>&1 & S2PID=$!
   for _ in $(seq 1 40); do mariadb -S "$D2/s.sock" -uroot -e 'select 1' >/dev/null 2>&1 && break; sleep 0.5; done
   printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
   [[ "$(run "$T/good.sql")" == 0 ]] && grep -q "scratch instance passed" "$T/out" && ok "test import on an isolated scratch instance passes" || { bad "scratch import"; cat "$T/out"; }
-  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
+  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
   printf 'CREATE TABLE t (a int;\n' > "$T/syntax.sql"
   rc="$(run "$T/syntax.sql")"; [[ "$rc" != 0 ]] && grep -q "nothing in" "$T/out" && ok "a dump that does not import is refused before the target is touched" || bad "syntax error dump (rc=$rc)"
-  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "... and the throwaway schema is gone after the failure" || bad "schema left after failure"
+  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")" ]] && ok "... and the throwaway schema is gone after the failure" || bad "schema left after failure"
   # interrupt: SIGTERM while the test import runs still drops the schema (the import is made slow with many autocommitted inserts)
   php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE s (a int, b text) ENGINE=InnoDB;\n"); for($i=0;$i<300000;$i++){ fwrite($f,"INSERT INTO s VALUES ($i, \x27".str_repeat("x",200)."\x27);\n"); } fclose($f);' "$T/slow.sql"
   # (a fresh bash, like the restore scripts: the EXIT trap that runs the cleanup hooks is not inherited by a ( ) subshell)
   bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$T/slow.sql" "$DB" >/dev/null 2>&1 & p=$!
-  seen=""; for _ in $(seq 1 60); do seen="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")"; [[ -n "$seen" ]] && break; sleep 0.25; done
+  seen=""; for _ in $(seq 1 60); do seen="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")"; [[ -n "$seen" ]] && break; sleep 0.25; done
   [[ -n "$seen" ]] && ok "the throwaway schema exists while the import runs" || bad "never saw the throwaway schema"
   kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 1
-  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck_%'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
+  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
   # a scratch file pointing at the target's own server is refused
   chmod 600 "$T/d.cnf"; RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/d.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "same server" "$T/out" && ok "a scratch file that points at the target's server is refused" || bad "same-server scratch accepted"
   # IT-RT3: scratch defaults file must be trusted; plugin / init-command lines refused; a scratch server that holds schemas is refused
@@ -223,7 +223,13 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   rc="$(runb "$T/trunc.sql")"; grep -qiE "column count|ERROR [0-9]+" "$T/out" && ok "a failed test import shows the client's own error" || { bad "no reason shown (rc=$rc)"; tail -3 "$T/out"; }
   # a 20 MB row (a pasted image) imports: the temporary server is started with a large max_allowed_packet
   php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE big (v longtext);\nINSERT INTO big VALUES (\x27".str_repeat("a",20*1024*1024)."\x27);\n"); fclose($f);' "$T/bigrow.sql"
-  rc="$(runb "$T/bigrow.sql")"; [[ "$rc" == 0 ]] && ok "a 20 MB row passes the test import" || { bad "20 MB row refused (rc=$rc)"; tail -3 "$T/out"; }
+  # IT-RT9: the test import has the TARGET's max_allowed_packet (IT-RT8), so what a 20 MB row does depends on the target: set it here, both ways, and put it back
+  pkt0="$(mariadb -S "$DSC_SOCK" -uroot -N -e 'SELECT @@global.max_allowed_packet')"
+  mariadb -S "$DSC_SOCK" -uroot -e 'SET GLOBAL max_allowed_packet=16777216'
+  rc="$(runb "$T/bigrow.sql")"; [[ "$rc" != 0 ]] && ok "a 20 MB row is refused before any drop when the target accepts only 16 MB (the real import would fail the same way)" || bad "20 MB row passed a 16 MB target"
+  mariadb -S "$DSC_SOCK" -uroot -e 'SET GLOBAL max_allowed_packet=67108864'
+  rc="$(runb "$T/bigrow.sql")"; [[ "$rc" == 0 ]] && ok "a 20 MB row passes the test import when the target accepts 64 MB" || { bad "20 MB row refused at 64 MB (rc=$rc)"; tail -3 "$T/out"; }
+  mariadb -S "$DSC_SOCK" -uroot -e "SET GLOBAL max_allowed_packet=${pkt0:-16777216}"
   rm -f "$T/bigrow.sql"
   # the temporary folder is not owned by the server's account and the client file is in a root-only (here: owner-only) folder
   # (as non-root the server runs as this user; the root case needs a root run and is not exercised here)

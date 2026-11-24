@@ -11,7 +11,7 @@ $m = itrtDb();
 $root = dirname(__DIR__);
 $bin = null;
 foreach (['/usr/bin/mariadb', '/usr/bin/mysql'] as $b) { if (is_executable($b)) { $bin = $b; break; } }
-if ($bin === null) { echo "SKIP  (loud) no mysql client\n"; exit(0); }
+if ($bin === null) { echo "SKIP  (loud) no mysql client\n"; exit(77); }
 $sock = (string) getenv('DSC_SOCK');
 $victim = 'rt3drill_scratch_victim';
 $scratch = 'drill_' . date('Ymd');

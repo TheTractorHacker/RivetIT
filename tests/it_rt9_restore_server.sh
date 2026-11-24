@@ -7,8 +7,8 @@
 set -uo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 0; }
-[[ "$(id -u)" != 0 ]] || { echo "SKIP: run as an unprivileged user (the private server uses socket authentication for this OS user)"; exit 0; }
+command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 77; }
+[[ "$(id -u)" != 0 ]] || { echo "SKIP: run as an unprivileged user (the private server uses socket authentication for this OS user)"; exit 77; }
 W="$(mktemp -d /tmp/rt9srv.XXXXXX)"; fail=0
 ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 cleanup(){
@@ -149,6 +149,30 @@ PHP
   out="$(php "$W/old.php" "$SOCK" "$DB" "$W/old_sf.php" "$W/poc.sql" 2>&1)"
   echo "$out" | grep -q "max_statement_time=0" && ok "BEFORE (0e13a1fbe): the old importer ran the hidden SET and the pinned limit became 0 ($(echo "$out" | tr '\n' ' '))" || echo "note: old importer result: $(echo "$out" | tr '\n' ' ')"
 else echo "note: base commit 0e13a1fbe is not in this clone; BEFORE leg skipped"; fi
+
+# ---- RestoreDrill: a timed-out import's server thread is killed ---------------------------------------------------------------------------------------------------
+$R -e "CREATE USER 'rt9drill'@'localhost' IDENTIFIED BY 'dpw'; GRANT ALL ON \`drill\\_%\`.* TO 'rt9drill'@'localhost'; GRANT SET USER ON *.* TO 'rt9drill'@'localhost'" >/dev/null 2>&1
+$R -e "SET GLOBAL log_bin_trust_function_creators=1; DROP DATABASE IF EXISTS drill_20990101; CREATE DATABASE drill_20990101"
+cat > "$W/drill.php" <<'PHP'
+<?php
+require_once $argv[2] . '/src/Recovery/RestoreDrill.php';
+$work = $argv[3]; $sock = $argv[1];
+$live = new mysqli('localhost', 'rt9app', 'pw', null, 0, $sock);
+$d = new mysqli('localhost', 'rt9drill', 'dpw', null, 0, $sock); $d->select_db('drill_20990101');
+$drill = new ITFlow\Recovery\RestoreDrill($live, $argv[2], ['host' => 'localhost', 'user' => 'rt9drill', 'pass' => 'dpw', 'socket' => $sock, 'mysql_bin' => '/usr/bin/mariadb', 'import_timeout' => 3]);
+$ref = new ReflectionClass($drill);
+foreach (['d' => $d, 'scratch' => 'drill_20990101', 'work' => $work] as $k => $v) { $p = $ref->getProperty($k); $p->setAccessible(true); $p->setValue($drill, $v); }
+file_put_contents("$work/db.sql", "CREATE TABLE `t` (`a` int);\nDELIMITER \$\$\nCREATE TRIGGER `tl` BEFORE INSERT ON `t` FOR EACH ROW BEGIN DECLARE i BIGINT DEFAULT 0; WHILE i < 900000000000 DO SET i = i + 1; END WHILE; END\$\$\nDELIMITER ;\nINSERT INTO `t` VALUES (1);\n");
+$m = $ref->getMethod('import'); $m->setAccessible(true);
+try { $m->invoke($drill, "$work/db.sql"); echo "NO-ERROR\n"; } catch (Throwable $e) { echo "ERR " . $e->getMessage() . "\n"; }
+PHP
+mkdir -p "$W/drillwork"
+out="$(timeout 60 php "$W/drill.php" "$SOCK" "$ROOT" "$W/drillwork" 2>&1)"
+echo "$out" | grep -q "did not finish within the time limit" && ok "RestoreDrill: the looping-trigger import is stopped by its time limit" || bad "drill: $out"
+sleep 1
+n="$($R -N -B -e "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER='rt9drill' AND COMMAND='Query' AND ID <> CONNECTION_ID()")"
+[[ "$n" == 0 ]] && ok "RestoreDrill: its server thread is killed with the client (no thread of the drill account is running)" || bad "drill: $n thread(s) still running"
+$R -e "DROP DATABASE IF EXISTS drill_20990101" >/dev/null 2>&1
 
 [[ $fail -eq 0 ]] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fail
