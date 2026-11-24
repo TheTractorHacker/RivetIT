@@ -533,18 +533,32 @@ extract_zip() {
 # migration applied after this backup was taken, manual cruft, etc.) — a
 # plain `mysql < db.sql` would silently leave those behind, which is not
 # "an entire 1 to 1 copy".
-import_database() {
-    announce "Importing $(basename "${EXTRACT_DIR}/db.sql") into database '${DB_NAME}'. Every existing table in '${DB_NAME}' is dropped first, then everything db.sql contains is created and loaded."
-    local defaults_file
-    defaults_file="$(mktemp)"
-    chmod 600 "${defaults_file}"
-    register_tmpfile "${defaults_file}"
-    cat > "${defaults_file}" <<EOF
+# restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
+RESTORE_DEFAULTS_FILE=""
+restore_defaults_file() {
+    [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
+    RESTORE_DEFAULTS_FILE="$(mktemp)"
+    chmod 600 "${RESTORE_DEFAULTS_FILE}"
+    register_tmpfile "${RESTORE_DEFAULTS_FILE}"
+    cat > "${RESTORE_DEFAULTS_FILE}" <<EOF
 [client]
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
 EOF
+}
+
+# preflight_database(): IT-RT5 - the statement allowlist and the isolated test import run BEFORE the pre-restore safety backup (a refused dump no
+# longer writes a full backup first). Nothing in the target is touched.
+preflight_database() {
+    restore_defaults_file
+    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${EXTRACT_DIR}/db.sql" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+}
+
+import_database() {
+    announce "Importing $(basename "${EXTRACT_DIR}/db.sql") into database '${DB_NAME}'. Every existing table in '${DB_NAME}' is dropped first, then everything db.sql contains is created and loaded."
+    restore_defaults_file
+    local defaults_file="${RESTORE_DEFAULTS_FILE}"
 
     # Tables AND views (both live in information_schema.tables, VIEWS included — a
     # plain DROP TABLE IF EXISTS on a view name is a no-op in MySQL/MariaDB, so views
@@ -556,8 +570,6 @@ EOF
     # leftover from unrelated target-side work) would otherwise silently survive the
     # "restore" — not a true 1:1 result. Triggers are attached to their table and are
     # dropped automatically along with it, so they need no separate handling here.
-    sql_dump_preflight "${defaults_file}" "${EXTRACT_DIR}/db.sql" "${DB_NAME}"   # IT-RT-IT-DELTA-10: before anything is dropped
-
     local drop_sql
     drop_sql="$(mysql --defaults-extra-file="${defaults_file}" -N -B \
         -e "SELECT CONCAT('DROP ', IF(table_type='VIEW','VIEW','TABLE'), ' IF EXISTS \`', table_name, '\`;') FROM information_schema.tables WHERE table_schema = '${DB_NAME}'
@@ -647,12 +659,13 @@ main() {
         verify_admin_auth
     fi
 
-    run_pre_restore_backup
     extract_zip
     read_manifest_or_skip
     # IT-DS-8: nothing from the zip is imported before its signature checks out (candidate keys: the one read from the operator's key file or
     # the passphrase-opened manifest, then this target's own).
     rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
+    preflight_database
+    run_pre_restore_backup
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"

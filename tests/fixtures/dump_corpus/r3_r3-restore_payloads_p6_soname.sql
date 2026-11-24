@@ -1,0 +1,1 @@
+CREATE FUNCTION p6udf RETURNS STRING SONAME 'nonexistent_rt3.so';

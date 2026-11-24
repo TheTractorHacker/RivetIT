@@ -610,7 +610,14 @@ final class RestoreDrill
             throw new \RuntimeException('this mysql client has no --binary-mode, so it cannot import an untrusted dump safely');
         }
 
-        return array_merge($flags, ['--binary-mode', '--local-infile=0']);
+        // IT-RT5: a PINNED session (same as deploy/lib/common.sh): utf8mb4 and a plain sql_mode beat the server's own defaults, so the filter's model of
+        // quotes and backslashes is the one the client and server really use; MariaDB also gets a per-statement time limit (a looping trigger ends).
+        $mode = "SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
+        if (in_array('--sandbox', $flags, true)) {
+            $mode .= ', max_statement_time=3600';
+        }
+
+        return array_merge($flags, ['--binary-mode', '--local-infile=0', '--default-character-set=utf8mb4', '--init-command=' . $mode]);
     }
 
     private function import(string $sqlFile): void
@@ -636,7 +643,7 @@ final class RestoreDrill
         file_put_contents($cnf, implode("\n", $lines) . "\n");
         @chmod($cnf, 0600);
         $errFile = $this->work . '/import.err';
-        $cmd = array_merge([$bin, '--defaults-extra-file=' . $cnf], $flags, ['--default-character-set=utf8mb4', '--database=' . $this->scratch]);
+        $cmd = array_merge([$bin, '--defaults-extra-file=' . $cnf], $flags, ['--database=' . $this->scratch]);
         $proc = proc_open($cmd, [0 => ['file', $sqlFile, 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $errFile, 'w']], $pipes);
         if (!is_resource($proc)) {
             throw new \RuntimeException('cannot start the mysql client');

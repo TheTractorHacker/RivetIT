@@ -1,0 +1,6 @@
+SET @y='gbk';
+SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT;
+SET @OLD_CHARACTER_SET_CLIENT=@y;
+CREATE TABLE t (a varbinary(50), b varchar(50));
+SET CHARACTER_SET_CLIENT=@OLD_CHARACTER_SET_CLIENT;
+INSERT INTO t VALUES ('¿\', 'b'); CREATE TABLE judge_n1_hidden AS SELECT CURRENT_USER() AS u, @@sql_mode AS m, @@character_set_client AS c; CREATE DATABASE judge_n1_db; -- ', 'c');

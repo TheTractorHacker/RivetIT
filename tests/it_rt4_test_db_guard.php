@@ -19,10 +19,17 @@ $probe = static function (array $env, string $extra = '') use ($boot): array {
 $priv = sys_get_temp_dir() . '/rt4guard_' . bin2hex(random_bytes(3)) . '.sock';
 @touch($priv);
 $db = ['RIVETIT_TEST_DB' => '1', 'RIVETIT_TEST_DB_NAME' => 'x_scratch'];
-[$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => '/run/mysqld/mysqld.sock']);
-$ok($rc === 2 && str_contains($o, "host's database server"), 'RIVETIT_TEST_DB=1 with the host socket: every test exits 2 at the bootstrap');
-[$rc, $o] = $probe($db);
-$ok($rc === 2, 'RIVETIT_TEST_DB=1 and nothing private chosen (php.ini default = host socket): exit 2');
+// IT-RT5: the guard only recognises a host socket that EXISTS (a missing one just fails to connect). A box without /run/mysqld/mysqld.sock (CI, a container)
+// has no host server to protect, so the two "is the host" probes are skipped there, with a message, instead of failing falsely.
+$hasHostSock = file_exists('/run/mysqld/mysqld.sock');
+if ($hasHostSock) {
+    [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => '/run/mysqld/mysqld.sock']);
+    $ok($rc === 2 && str_contains($o, "host's database server"), 'RIVETIT_TEST_DB=1 with the host socket: every test exits 2 at the bootstrap');
+    [$rc, $o] = $probe($db);
+    $ok($rc === 2, 'RIVETIT_TEST_DB=1 and nothing private chosen (php.ini default = host socket): exit 2');
+} else {
+    echo "SKIP  host-socket probes: /run/mysqld/mysqld.sock does not exist on this box\n";
+}
 [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => $priv]);
 $ok($rc === 0 && str_contains($o, "default_socket=$priv"), 'a private socket: allowed, and direct new mysqli("localhost") connects are pointed at it (was: the host socket)');
 [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_HOST' => '127.0.0.1']);
@@ -46,16 +53,27 @@ foreach (glob($root . '/tests/*.php') ?: [] as $p) {
 $ok($direct > 50 && $bad === [], "all $direct tests that connect with new mysqli()/mysqli_connect() load the bootstrap (directly or through a helper that does)" . ($bad ? ': ' . implode(', ', $bad) : ''));
 
 // #94: every helper a tracked test requires from tests/ is itself tracked (a clean checkout must not die on a missing require)
-$tracked = array_flip(array_filter(explode("\n", (string) shell_exec('cd ' . escapeshellarg($root) . ' && git ls-files tests'))));
+$tracked = array_flip(array_filter(explode("\n", (string) shell_exec('cd ' . escapeshellarg($root) . ' && git ls-files tests 2>/dev/null'))));
 $missing = [];
+if ($tracked === []) {
+    echo "SKIP  tracked-helpers check: git ls-files returned nothing (not a git checkout)\n";
+}
 foreach (array_keys($tracked) as $t) {
     if (!str_ends_with($t, '.php')) { continue; }
     $s = (string) file_get_contents($root . '/' . $t);
-    if (preg_match_all('~require(?:_once)?\s*\(?\s*(?:__DIR__|dirname\(__FILE__\))\s*\.\s*[\'"]/([^\'"]+)[\'"]~', $s, $m)) {
+    if (preg_match_all('~^\s*@?require(?:_once)?\s*\(?\s*(?:__DIR__|dirname\(__FILE__\))\s*\.\s*[\'"]/([^\'"]+)[\'"]~m', $s, $m)) {
         foreach ($m[1] as $rel) {
             $abs = dirname($root . '/' . $t) . '/' . $rel;
+            $parts = [];
+            foreach (explode('/', $abs) as $seg) { if ($seg === '..') { array_pop($parts); } elseif ($seg !== '.' && $seg !== '') { $parts[] = $seg; } }
+            $abs = '/' . implode('/', $parts);
             $rp = realpath($abs);
-            if ($rp === false || !str_starts_with($rp, $root . '/tests/')) { continue; }   // outside tests/ (the app) or absent: not this check
+            if ($rp === false) {
+                // IT-RT5: a required file under tests/ that is not even present is the worst case of "untracked" (it used to pass silently)
+                if (str_starts_with(dirname($abs), $root . '/tests')) { $missing[$t . ' -> ' . $rel . ' (absent)'] = true; }
+                continue;
+            }
+            if (!str_starts_with($rp, $root . '/tests/')) { continue; }   // outside tests/ (the app)
             if (!isset($tracked[substr($rp, strlen($root) + 1)])) { $missing[$t . ' -> ' . substr($rp, strlen($root) + 1)] = true; }
         }
     }

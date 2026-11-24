@@ -26,6 +26,7 @@ if (!$port || $rootpw === '' || !is_file($dump)) {
     exit(0);
 }
 $dbname = getenv('RIVETIT_TEST_DB_NAME');
+require_once __DIR__ . '/support/test_db_guard.php'; rivetitTestRequirePrivateDb('127.0.0.1', '', (int) $port);   // IT-RT5
 mysqli_report(MYSQLI_REPORT_OFF);
 $srv = new mysqli('127.0.0.1', 'root', $rootpw, '', (int) $port);
 $ok(!$srv->connect_errno, 'throwaway MariaDB reachable');

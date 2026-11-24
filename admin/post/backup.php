@@ -80,24 +80,20 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         fwrite_ln($fh, "");
         $dr = $mysqli->query("SELECT * FROM `{$mysqli->real_escape_string($table)}`", MYSQLI_USE_RESULT);
         if ($dr) {
+            // IT-RT5: a BIT column comes back as decimal text ('21'), which does not load into a bit(5); it is written as a bit literal (b'10101')
+            $bitCols = [];
+            foreach ($dr->fetch_fields() as $fld) {
+                if ($fld->type === MYSQLI_TYPE_BIT) { $bitCols[$fld->name] = true; }
+            }
             while ($row = $dr->fetch_assoc()) {
                 $cols = array_map(fn($c) => '`' . $mysqli->real_escape_string($c) . '`', array_keys($row));
-                $vals = array_map(fn($v) => is_null($v) ? 'NULL' : "'" . $mysqli->real_escape_string($v) . "'", array_values($row));
+                $vals = [];
+                foreach ($row as $cn => $v) {
+                    $vals[] = is_null($v) ? 'NULL' : (isset($bitCols[$cn]) && ctype_digit((string) $v) ? "b'" . decbin((int) $v) . "'" : "'" . $mysqli->real_escape_string($v) . "'");
+                }
                 fwrite_ln($fh, "INSERT INTO `{$table}` (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ");");
             }
             $dr->close();
-            fwrite_ln($fh, "");
-        }
-    }
-
-    foreach ($views as $view) {
-        $vr = $mysqli->query("SHOW CREATE VIEW `{$mysqli->real_escape_string($view)}`");
-        if ($vr) {
-            $row = $vr->fetch_assoc();
-            $sql = $row['Create View'] ?? '';
-            $vr->close();
-            fwrite_ln($fh, "DROP VIEW IF EXISTS `{$view}`;");
-            fwrite_ln($fh, $sql . ";");
             fwrite_ln($fh, "");
         }
     }
@@ -113,7 +109,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 // IT-RT4: a BEGIN ... END body has bare ";" inside, so it needs its own delimiter (like the routines below)
                 fwrite_ln($fh, "DROP TRIGGER IF EXISTS `{$t['Trigger']}`;");
                 fwrite_ln($fh, "DELIMITER $$");
-                fwrite_ln($fh, $sql . "$$");
+                fwrite_ln($fh, $sql);
+                fwrite_ln($fh, '$$');   // IT-RT5: on its own line - a body ending in a "-- comment" would swallow a "$$" glued to it
                 fwrite_ln($fh, "DELIMITER ;");
                 fwrite_ln($fh, "");
             }
@@ -151,11 +148,25 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 if ($sql === '') continue;
                 fwrite_ln($fh, "DROP {$routineType} IF EXISTS `{$rName}`;");
                 fwrite_ln($fh, "DELIMITER $$");
-                fwrite_ln($fh, $sql . "$$");
+                fwrite_ln($fh, $sql);
+                fwrite_ln($fh, '$$');   // IT-RT5: own line (see the trigger loop)
                 fwrite_ln($fh, "DELIMITER ;");
                 fwrite_ln($fh, "");
             }
             $rr->close();
+        }
+    }
+
+    // IT-RT5: views come AFTER the triggers and routines: a view may call a stored function, which must exist when the view is created.
+    foreach ($views as $view) {
+        $vr = $mysqli->query("SHOW CREATE VIEW `{$mysqli->real_escape_string($view)}`");
+        if ($vr) {
+            $row = $vr->fetch_assoc();
+            $sql = $row['Create View'] ?? '';
+            $vr->close();
+            fwrite_ln($fh, "DROP VIEW IF EXISTS `{$view}`;");
+            fwrite_ln($fh, $sql . ";");
+            fwrite_ln($fh, "");
         }
     }
 

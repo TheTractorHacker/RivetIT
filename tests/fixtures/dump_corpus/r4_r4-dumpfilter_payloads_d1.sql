@@ -1,0 +1,3 @@
+DELIMITER $$
+SET @a = @x$$ CREATE DATABASE pwned_d1 $$
+DELIMITER ;

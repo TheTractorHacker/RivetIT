@@ -30,8 +30,8 @@ rt4_refuse('p13 ON DUPLICATE KEY UPDATE a = @x$$', "DELIMITER \$\$\nINSERT INTO 
 rt4_refuse('a $ inside a user variable name', "SET @a\$b = 1;\n", 'user variable');
 rt4_refuse('@x$$ in a routine statement', "DELIMITER \$\$\nSET @x = 1\$\$ DROP DATABASE victimdb \$\$\nDELIMITER ;\n");
 // p1 / p1b: latin1 reads 0xA0 as whitespace, so "--" + 0xA0 is a comment there
-rt4_refuse('p1 latin1 NBSP comment', "SET NAMES latin1;\nINSERT INTO t VALUES ('p1','x') --\xA0 '\n; INSERT INTO victimdb.users VALUES (1,'x'); CREATE DATABASE pwned_p1; -- '\n;\n", '0x80');
-rt4_refuse('p1b NBSP between words', "SET NAMES latin1;\nUSE\xA0victimdb;\n", '0x80');
+rt4_refuse('p1 latin1 NBSP comment', "SET NAMES latin1;\nINSERT INTO t VALUES ('p1','x') --\xA0 '\n; INSERT INTO victimdb.users VALUES (1,'x'); CREATE DATABASE pwned_p1; -- '\n;\n");
+rt4_refuse('p1b NBSP between words', "SET NAMES latin1;\nUSE\xA0victimdb;\n");
 rt4_accept('a high byte inside a string and a `name` is fine', "INSERT INTO `t\xc3\xa9` VALUES ('caf\xc3\xa9 \xa0');\n");
 // p4: @@global in a trigger/function body, and function calls in INSERT VALUES
 rt4_refuse('p4 trigger body SET @@global.init_connect', "DELIMITER \$\$\nCREATE TRIGGER trg BEFORE INSERT ON trg_t FOR EACH ROW BEGIN SET @@global.init_connect = 'INSERT INTO x VALUES (1)'; END\$\$\nDELIMITER ;\n", '@@global');

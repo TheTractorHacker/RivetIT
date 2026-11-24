@@ -412,11 +412,22 @@ defence in depth: the real isolation is the sandboxed client (`--sandbox --binar
 account that has rights on the target schema only.
 
 The temporary server needs the database **server** package on the restoring host (`mariadbd` and `mariadb-install-db`; a host with only the client
-cannot start one). It runs as an unprivileged system account that is never the live server's (`rivetit-restore` if it exists, else `nobody`;
-override with `RIVETIT_RESTORE_TEMP_USER`), in a root-only work folder under `/var/tmp` or `/tmp` (an AppArmor-confined mariadbd may not use
+cannot start one). As root it is started **as** an unprivileged system account (privileges are dropped with `setpriv` before the server and
+`mariadb-install-db` start; `--user` is never passed, which would hand the live server's PAM helper folder to that account and cannot work under
+AppArmor). The account is `rivetit-restore` (created on demand; override with `RIVETIT_RESTORE_TEMP_USER`) and is refused when it is root, the
+web user, the owner of the live data directory or the application folder, or has a login shell; there is no fallback to `nobody`. Once the server is up its folder is
+taken back by root and its `root` gets a random password only the root-only client file knows. It runs in a root-only work folder under `/var/tmp` or `/tmp` (an AppArmor-confined mariadbd may not use
 other places). On a client-only host (the Docker image, a remote database) set `RIVETIT_RESTORE_SCRATCH_DEFAULTS` to an isolated server, or
 skip the test import with `--skip-test-import` or `RIVETIT_RESTORE_SKIP_TEST_IMPORT=1` (the Docker entrypoint does this by itself when the image has
-no server binary). The restore also refuses a target whose `sql_mode` contains `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`.
+no server binary). Every connection of the restore is **pinned** (`--default-character-set=utf8mb4`, a plain `sql_mode`, and on MariaDB a
+per-statement `max_statement_time`, `RIVETIT_RESTORE_STATEMENT_TIMEOUT`, default 3600 s; the test import also has an overall limit,
+`RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT`, default 7200 s), so a target whose `sql_mode` contains `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`, or a
+client defaults file with a multi-byte character set, cannot change how the dump is read; the dump may only restore those values from the user
+variable it saved them in (`SET @OLD_SQL_MODE=@@SQL_MODE` ... `SET SQL_MODE=@OLD_SQL_MODE`), which no trigger/routine body may touch. The restore
+account must not hold server-wide privileges (`SHOW GRANTS` is checked; `RIVETIT_RESTORE_ALLOW_PRIVILEGED=1` accepts it knowingly); a dump whose
+objects carry another DEFINER than the restoring account needs `SET USER` and is refused by the server for a confined account. The dump
+(statement allowlist, scratch test import) is checked **before** the pre-restore safety backup is taken. The scratch-defaults file is an
+allowlist (client groups and connection options only; no `!include`, no `loose-`/`enable-` forms).
 
 **Testing a restore without touching a real instance:** point `--app-dir` at a disposable one instead —
 either `install.sh --domain=restore-test.local --skip-tls --skip-firewall --skip-fail2ban` on a spare box

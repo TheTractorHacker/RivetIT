@@ -29,5 +29,20 @@ if (getenv('RIVETIT_TEST_DB') === '1' && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !=
     } elseif ($rtSock !== '') {
         ini_set('mysqli.default_socket', $rtSock);
     }
-    unset($rtHost, $rtSock);
+    // IT-RT5: ini_set() is not inherited by the php -S servers and cron children a test starts (they would connect to the host's default socket with the
+    // scratch credentials). A one-line ini in a private folder, appended to PHP_INI_SCAN_DIR (which every child inherits), pins them as well.
+    $rtPin = $rtHost !== '' ? '/nonexistent/rivetit-test-no-host-socket' : $rtSock;
+    if ($rtPin !== '') {
+        $rtDir = sys_get_temp_dir() . '/rivetit-test-ini-' . bin2hex(random_bytes(6));
+        if (@mkdir($rtDir, 0700) && @file_put_contents($rtDir . '/zz-rivetit-test-db.ini', "mysqli.default_socket=\"" . $rtPin . "\"\n") !== false) {
+            $rtScan = (string) (getenv('PHP_INI_SCAN_DIR') ?: PHP_CONFIG_FILE_SCAN_DIR);
+            putenv('PHP_INI_SCAN_DIR=' . ($rtScan !== '' ? $rtScan . ':' : '') . $rtDir);
+            register_shutdown_function(static function () use ($rtDir): void {
+                @unlink($rtDir . '/zz-rivetit-test-db.ini');
+                @rmdir($rtDir);
+            });
+        }
+        unset($rtDir, $rtScan);
+    }
+    unset($rtHost, $rtSock, $rtPin);
 }
