@@ -137,6 +137,7 @@ function rivetLogsFloorIdSince(\mysqli $db, int $seconds): int
         if ($hi <= 0) {
             return 0;
         }
+        $hiMax = $hi;
         $slack = max(1, $seconds) + 60;
         $stmt = $db->prepare("SELECT log_id, log_created_at >= (NOW() - INTERVAL $slack SECOND) FROM logs WHERE log_id >= ? ORDER BY log_id LIMIT 1");
         if (!$stmt) {
@@ -160,7 +161,10 @@ function rivetLogsFloorIdSince(\mysqli $db, int $seconds): int
         }
         $stmt->close();
 
-        return max(0, $lo - 1);
+        // IT-RT4: the search assumes log_created_at rises with log_id. Rows written by a connection on another clock (a different session zone) break
+        // that and can push the result past real failures. logAction() now stamps every row on the company clock, but a row written some other way
+        // must not be able to blind the counters either: never let the floor sit above the newest 25000 rows (the count queries filter by time too).
+        return max(0, min($lo - 1, $hiMax - 25000));
     } catch (\Throwable $e) {
         return rivetLogsFloorId($db);
     }

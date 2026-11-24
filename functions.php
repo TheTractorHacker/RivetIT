@@ -4295,6 +4295,38 @@ function approvalRouteFromAction($action): ?array {
     return null;
 }
 
+/**
+ * IT-RT4: every log row is stamped on ONE clock, the company zone, whatever zone the writing connection happens to have. log_created_at is a
+ * DATETIME stamped by the connection's own session zone; the web (inc_set_timezone.php) and the sign-in endpoints pin theirs to the company zone, but
+ * most api/v1 resources, the SSO callbacks, ingest endpoints and cron jobs run in the database server's zone. The sign-in counters search the log by time
+ * (rivetLogsFloorIdSince), and rows on a second clock made that search jump past real failures. Returns ", log_created_at = ..." for the INSERT, or ''
+ * when the zone cannot be resolved (the column default then applies, as before).
+ */
+function rivetLogClockSql($db): string
+{
+    static $sql = null;
+    if ($sql !== null) {
+        return $sql;
+    }
+    $sql = '';
+    try {
+        $res = $db->query('SELECT config_timezone FROM settings WHERE company_id = 1');
+        $row = $res instanceof mysqli_result ? $res->fetch_assoc() : null;
+        $tz = (string) ($row['config_timezone'] ?? '');
+        try {
+            $zone = new DateTimeZone($tz !== '' ? $tz : 'UTC');
+        } catch (Throwable $e) {
+            $zone = new DateTimeZone('UTC');
+        }
+        $off = (new DateTime('now', $zone))->getOffset();
+        $sql = ', log_created_at = (UTC_TIMESTAMP() + INTERVAL ' . (int) $off . ' SECOND)';
+    } catch (Throwable $e) {
+        $sql = '';
+    }
+
+    return $sql;
+}
+
 function logAction($type, $action, $description, $client_id = 0, $entity_id = 0) {
     global $mysqli, $session_user_agent, $session_ip, $session_user_id;
 
@@ -4321,7 +4353,7 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     $session_ip_esc = mysqli_real_escape_string($mysqli, (string) $session_ip);
     $session_user_agent_esc = mysqli_real_escape_string($mysqli, (string) $session_user_agent);
 
-    mysqli_query($mysqli, "INSERT INTO logs SET log_type = '$type', log_action = '$action', log_description = '$description', log_ip = '$session_ip_esc', log_user_agent = '$session_user_agent_esc', log_client_id = $client_id, log_user_id = $session_user_id, log_entity_id = $entity_id");
+    mysqli_query($mysqli, "INSERT INTO logs SET log_type = '$type', log_action = '$action', log_description = '$description', log_ip = '$session_ip_esc', log_user_agent = '$session_user_agent_esc', log_client_id = $client_id, log_user_id = $session_user_id, log_entity_id = $entity_id" . rivetLogClockSql($mysqli));
 
     // Administrative and security entries are mirrored into the structured audit trail (e.g. "settings.edit", "user.disable").
     // Credential reveals are already audited explicitly where they happen, so "Credential / View" is not repeated here.
