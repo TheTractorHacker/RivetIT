@@ -170,8 +170,9 @@ function rivetLogsFloorIdSince(\mysqli $db, int $seconds): int
  * IT-RT2-AUTH-DB: make this connection stamp times in the company zone, as the web app does (includes/inc_set_timezone.php). The API otherwise
  * runs in the database server's own zone, so a row written by the API and read by the web (or the reverse) compared two different clocks.
  */
-function rivetDbUseCompanyTimezone(\mysqli $db): void
+function rivetDbUseCompanyTimezone(?\mysqli $db): void
 {
+    if ($db === null) { return; }
     try {
         $res = $db->query('SELECT config_timezone FROM settings WHERE company_id = 1');
         $row = $res ? $res->fetch_assoc() : null;

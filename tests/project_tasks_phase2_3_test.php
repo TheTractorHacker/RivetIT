@@ -1027,6 +1027,7 @@ $pt = array_values(array_filter($j['tasks'], fn($t) => $t['id'] === $ap))[0] ?? 
 ok(!array_diff(['checklist', 'subtasks', 'assignees', 'comment_count', 'attachment_count', 'repeat', 'parent_id', 'reminder_at'], array_keys($pt)) && !array_diff(['id', 'name', 'status', 'progress', 'due_at', 'start_at', 'milestone_id', 'completed_at', 'assigned_to', 'ticket_number', 'priority', 'labels'], array_keys($pt)), 'projects/{id} tasks gain the new fields and keep every old one');
 $db->query("INSERT INTO tasks SET task_name = 'Ticket-ish', task_ticket_id = 1, task_project_id = $projA");
 $ticketTask = $db->insert_id;
+$db->query("INSERT IGNORE INTO tickets SET ticket_id = 1, ticket_subject = 'fixture', ticket_client_id = 0"); // a real ticket row: a task whose ticket is gone is an orphan (404)
 [$st] = api('GET', "tasks/$ticketTask/checklist", $ADM);
 ok($st === 400, 'sub-resources of a ticket checklist item -> 400');
 $db->query("DELETE FROM tasks WHERE task_id = $ticketTask");

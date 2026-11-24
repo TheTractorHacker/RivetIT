@@ -1253,7 +1253,7 @@ rivetit_sync_uploads() {
     exec {fd}<&-
     # Back-fill the index.php guard into every restored upload folder (IT-RT3-PANEL-GUARD); never fatal.
     if [[ -f "${app}/scripts/guard_upload_folders.php" ]] && command -v php >/dev/null 2>&1; then
-        php "${app}/scripts/guard_upload_folders.php" >/dev/null 2>&1 || warn "guard_upload_folders.php failed; run it manually."
+        as_app_user "${app}" php "${app}/scripts/guard_upload_folders.php" >/dev/null 2>&1 || warn "guard_upload_folders.php failed; run it manually."
     fi
     success "uploads/ restored."
 }

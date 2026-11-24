@@ -13,7 +13,7 @@ require_once $root . '/vendor/autoload.php';
 require_once $root . '/functions.php';
 require_once $root . '/includes/redis_guards.php';
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
-mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_timezone = 'UTC' WHERE company_id = 1");
+mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_timezone = 'UTC', config_proxy_hops = 1 WHERE company_id = 1");
 mysqli_query($m, "DELETE FROM users WHERE user_email = 'lw@example.test'");
 mysqli_query($m, "INSERT INTO users SET user_name='lw', user_email='lw@example.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
 $u = (int) mysqli_insert_id($m);

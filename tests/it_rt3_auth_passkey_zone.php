@@ -34,7 +34,7 @@ if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$r
 $m = itrtDb();
 require_once $root . '/includes/webauthn.php';
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
-mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_timezone = 'UTC' WHERE company_id = 1");
+mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_timezone = 'UTC', config_proxy_hops = 1 WHERE company_id = 1");
 mysqli_query($m, "SET GLOBAL time_zone = '+05:00'");
 register_shutdown_function(static function () use ($m): void { mysqli_query($m, "SET GLOBAL time_zone = 'SYSTEM'"); });
 mysqli_query($m, "DELETE FROM users WHERE user_email = 'pk@example.test'");

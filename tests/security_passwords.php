@@ -104,7 +104,7 @@ $skel = sys_get_temp_dir() . '/sec_pw_skel_' . bin2hex(random_bytes(4));
 mkdir("$skel/scripts", 0700, true);
 copy("$root/scripts/setup_cli.php", "$skel/scripts/setup_cli.php");
 foreach (['functions.php', 'includes', 'vendor', 'plugins', 'src', 'db.sql'] as $f) { symlink("$root/$f", "$skel/$f"); }
-$cli = fn(string $pw) => sec_sh('cd ' . escapeshellarg("$skel/scripts") . ' && php setup_cli.php --host=localhost --username=x --password=y --database=nonexistent_scratch --base-url=t.test --locale=en_US --timezone=UTC --currency=USD --company-name=T --country="United States" --user-name="A B" --user-email=a@b.test --user-password=' . escapeshellarg($pw) . ' --non-interactive < /dev/null');
+$cli = fn(string $pw) => sec_sh('cd ' . escapeshellarg("$skel/scripts") . ' && RIVETIT_KEYFILE=' . escapeshellarg("$skel/scratch-keys.json") . ' php setup_cli.php --host=localhost --username=x --password=y --database=nonexistent_scratch --base-url=t.test --locale=en_US --timezone=UTC --currency=USD --company-name=T --country="United States" --user-name="A B" --user-email=a@b.test --user-password=' . escapeshellarg($pw) . ' --non-interactive < /dev/null');
 [$c, $o] = $cli('short');
 $ok($c !== 0 && str_contains($o, 'at least 12'), 'scripts/setup_cli.php refuses a password under 12 characters (non-zero exit)');
 [$c, $o] = $cli('a@b.test');

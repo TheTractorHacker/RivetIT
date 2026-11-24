@@ -130,7 +130,7 @@ foreach (['agent/modals/credential/credential_view.php', 'agent/modals/credentia
 $ok(substr_count($aj, 'vaultPageGateForSession(') === 2, 'IT-DS-20 share link and TOTP endpoint use the vault gate');
 
 // ---- IT-DS-39: project/ticket task writes use the department of the ticket too
-$ok(substr_count($aj, 'projectTaskContext($mysqli, $task_id)') === 2 && !str_contains($aj, 'COALESCE(tasks.task_project_id, tickets.ticket_project_id) AS pid'), 'IT-DS-39 schedule and kanban handlers use projectTaskContext');
+$ok(substr_count($aj, 'taskEnforceAccess($mysqli, $task_id)') === 2 && !str_contains($aj, 'COALESCE(tasks.task_project_id, tickets.ticket_project_id) AS pid'), 'IT-DS-39 schedule and kanban handlers use taskEnforceAccess (ticket and project department)');
 $ok(str_contains($aj, "getFieldById('tickets', \$ticket_id, 'ticket_client_id')"), 'IT-DS-39 update_ticket_tasks_order checks the ticket department');
 // ---- IT-DS-38
 $ok(str_contains($aj, "client_name LIKE '%\$name%'\n        \$access_permission_query") && str_contains($aj, "clientAccessScopeSql('contact_client_id')"), 'IT-DS-38 duplicate checks are department scoped');

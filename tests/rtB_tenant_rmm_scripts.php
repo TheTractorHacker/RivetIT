@@ -14,6 +14,7 @@ foreach ([[1, 100, 'own-output'], [2, 200, 'SECRET-foreign-output']] as [$id, $a
 }
 $db->query("INSERT INTO asset_rmm_links SET id = 1, asset_id = 100, hostname = 'h-a', rmm_status = 'online', tactical_agent_id = 'x1'");
 $db->query("INSERT INTO asset_rmm_links SET id = 2, asset_id = 200, hostname = 'h-b', rmm_status = 'online', tactical_agent_id = 'x2'");
+require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/rmm_scripts.php');
 $grab = function (string $from, string $to) use ($src): string { $a = strpos($src, $from); $b = strpos($src, $to, $a); if ($a === false || $b === false) { throw new RuntimeException("marker $from"); } return substr($src, $a, $b - $a); };
 $scope_code = str_contains($src, '$rmm_scoped =') ? $grab('$rmm_scoped =', '$scripts_where') : '$rmm_scoped = false; $rmm_run_scope = \'\';';   // the unfixed page has no scope variables
