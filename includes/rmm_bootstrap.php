@@ -12,6 +12,7 @@
  */
 
 require_once __DIR__ . '/event_bus.php';   // rivetCoreDb(), rivetWebhookUrlPolicy()
+require_once __DIR__ . '/rmm_longpoll_guard.php';   // rivetRmmRawAuthorization()
 
 use ITFlow\Core\Adapter\Endpoint\EndpointAccessPolicy;
 use ITFlow\Core\Adapter\Endpoint\EndpointAssets;
@@ -376,11 +377,7 @@ function rivetRmmRequest(string $endpoint, array $pathSegments = []): RmmRequest
     if (isset($_SERVER['CONTENT_TYPE'])) {
         $headers['content-type'] = (string) $_SERVER['CONTENT_TYPE'];
     }
-    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if ($auth === '' && function_exists('getallheaders')) {
-        $all = getallheaders();
-        $auth = $all['Authorization'] ?? $all['authorization'] ?? '';
-    }
+    $auth = rivetRmmRawAuthorization();
     if ($auth !== '') {
         $headers['authorization'] = (string) $auth;
     }
