@@ -1590,14 +1590,21 @@ function logoutConfirmPage(): never
     }
     // IT-RT3: the form posts to THIS script, named from its file under the document root, never from the request URI (a //evil.example/x%2F..%2F..%2Fagent/post.php
     // request reached this page and put the session's CSRF token in a form that posted to evil.example).
-    $action = '/login.php';
+    // IT-RT4: when the script is not under DOCUMENT_ROOT (an Apache Alias such as /rivetit -> /opt/rivetit) this used to fall back to /login.php, which has
+    // no sign-out handler: the button did nothing. SCRIPT_NAME is set by the server from its own mapping (never from the request URI text), so it is the
+    // second choice, and the last resort is a fixed handler for the area the signed-in user belongs to.
+    $action = ((int) ($GLOBALS['session_user_type'] ?? 1) === 2) ? '/client/post.php' : '/agent/post.php';
+    $shape = '#^/[A-Za-z0-9_][A-Za-z0-9_./-]*\.php$#';
     $sf = realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
     $dr = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+    $sn = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
     if ($sf !== false && $dr !== false && str_starts_with($sf, $dr . DIRECTORY_SEPARATOR)) {
         $rel = '/' . str_replace(DIRECTORY_SEPARATOR, '/', substr($sf, strlen($dr) + 1));
-        if (preg_match('#^/[A-Za-z0-9_][A-Za-z0-9_./-]*\.php$#', $rel) && !str_contains($rel, '..')) {
+        if (preg_match($shape, $rel) && !str_contains($rel, '..')) {
             $action = $rel;
         }
+    } elseif (preg_match($shape, $sn) && !str_contains($sn, '..') && !str_starts_with($sn, '//')) {
+        $action = $sn;
     }
     $action = htmlspecialchars($action, ENT_QUOTES);
     $tok = htmlspecialchars((string) $_SESSION['csrf_token'], ENT_QUOTES);

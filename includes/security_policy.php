@@ -366,8 +366,26 @@ if (!function_exists('secSetting')) {
         }
         $graceEnds = null;
         if (!$byFlag) {
-            $since = (int) strtotime((string) secSetting('mfa_policy_since', $mysqli));
-            $start = max($since, (int) strtotime((string) $u['user_created_at']));
+            // IT-RT4: both stamps are DATETIMEs written in the COMPANY zone; read them in that zone whatever date.timezone PHP runs with (the web and
+            // the mobile sign-in set the company zone, api/v1/index.php, api/v2, KB media and push did not, so the grace end moved by hours between them)
+            $tzRow = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_timezone FROM settings WHERE company_id = 1'));
+            try {
+                $zone = new DateTimeZone((string) ($tzRow['config_timezone'] ?? '') !== '' ? (string) $tzRow['config_timezone'] : 'UTC');
+            } catch (Throwable $e) {
+                $zone = new DateTimeZone('UTC');
+            }
+            $parse = static function (string $v) use ($zone): int {
+                if ($v === '' || str_starts_with($v, '0000')) {
+                    return 0;
+                }
+                try {
+                    return (new DateTimeImmutable($v, $zone))->getTimestamp();
+                } catch (Throwable $e) {
+                    return 0;
+                }
+            };
+            $since = $parse((string) secSetting('mfa_policy_since', $mysqli));
+            $start = max($since, $parse((string) $u['user_created_at']));
             $graceEnds = $start + secSettingInt('mfa_grace_days', $mysqli) * 86400;
         }
         $inGrace = !$enrolled && $graceEnds !== null && $now < $graceEnds;
