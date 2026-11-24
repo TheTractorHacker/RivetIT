@@ -116,7 +116,7 @@ for ($i = 0; $i < 10; $i++) {
         $GLOBALS['session_ip'] = $ip; logAction('R8 Test', 'Throttled', "Too many sign-in attempts for victim$i@r8.test"); $wrote++;
     }
 }
-itrtOk($wrote >= 3 && $wrote <= 6, "E1: ceiling 3: the first rows per distinct description are still reserved, up to twice the ceiling ($wrote rows written for 10 targets), then refused");
+itrtOk($wrote >= 3 && $wrote <= 8, "E1: ceiling 3: the first rows per distinct description are still reserved, up to a small reserve pool (5) above the ceiling ($wrote rows written for 10 targets), then refused");
 $summary = $val("SELECT log_description FROM logs WHERE log_type='R8 Test' AND log_description LIKE 'Further%' ORDER BY log_id DESC LIMIT 1");
 itrtOk($summary !== null && str_contains((string) $summary, 'attempts suppressed so far'), 'E2: the ceiling summary row carries the number of suppressed attempts (' . var_export($summary, true) . ')');
 $clean2();

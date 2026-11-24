@@ -74,7 +74,7 @@ $clean();
 $w = 0;
 for ($i = 0; $i < 90; $i++) { if ($write("198.18.9" . intdiv($i, 250) . "." . ($i % 250 + 1), "Too many sign-in attempts for t$i@example.test")) { $w++; } }
 $sum = $fam(" AND log_description LIKE 'Further %suppressed%'");
-itrtOk($w >= 40 && $w <= 80 && $sum === 1, "B3 [$mode]: 90 addresses, ceiling 40: $w rows written (40, plus the reserved first row of each further description, up to 80), then exactly $sum summary row (was: the rest vanished with no trace)");
+itrtOk($w >= 40 && $w <= 45 && $sum === 1, "B3 [$mode]: 90 addresses, ceiling 40: $w rows written (40, plus the reserved first row of each further description, up to 45: a reserve pool of an eighth), then exactly $sum summary row (was: the rest vanished with no trace)");
 $aud = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM audit_events WHERE event_type = 'auth.log_ceiling'"))[0];
 itrtOk($aud >= 1, "B4 [$mode]: and an audit event ($aud)");
 $clean();

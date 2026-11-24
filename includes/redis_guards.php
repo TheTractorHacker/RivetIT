@@ -771,8 +771,11 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
             return false;
         }
         // IT-RT8: the FIRST row per distinct description (an account or an address pair under attack) in a window is reserved: it is written even when the family's
-        // ceiling is full (up to twice the ceiling in all), so a flood of other rows cannot make the one that names the target disappear.
-        $reserved = $description !== null && $all < 2 * $globalMax && $n < $max
+        // ceiling is full (up to a small reserve pool above the ceiling), so a flood of other rows cannot make the one that names the target disappear.
+        // IT-RT9: the reserve is a SMALL separate pool (an eighth of the ceiling, at least 5 rows), not a second ceiling: it was up to twice the ceiling, which doubled the
+        // flood a family could write (800 rows per 5 minutes) and still let invented names use the whole second half
+        $reservePool = max(5, intdiv($globalMax + 7, 8));
+        $reserved = $description !== null && $all < $globalMax + $reservePool && $n < $max
             && rivetRateLimit('logroom-first:' . sha1($type . '|' . $action . '|' . $description), 1, $window, false, true)['allowed'];
         if ($all >= $globalMax && !$reserved) {
             rivetLogRoomCeiling($db, $type, $action, $ip, $window, $globalMax, $capLike);
