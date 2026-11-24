@@ -582,7 +582,8 @@ final class RestoreDrill
             throw new \RuntimeException('cannot read db.sql');
         }
         try {
-            (new \RivetSqlDumpFilter($deny))->run($fh);
+            // IT-RT6: the server's version decides whether "/*M!100616" comments are executed (MariaDB >= 10.6.16) or ignored; unknown = only the exact header lines
+            (new \RivetSqlDumpFilter($deny, $this->d ? (string) $this->d->server_info : ''))->run($fh);
         } catch (\RuntimeException $e) {
             throw new \RuntimeException('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300));
         } finally {
@@ -614,7 +615,8 @@ final class RestoreDrill
         // quotes and backslashes is the one the client and server really use; MariaDB also gets a per-statement time limit (a looping trigger ends).
         $mode = "SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
         if (in_array('--sandbox', $flags, true)) {
-            $mode .= ', max_statement_time=3600';
+            // IT-RT6: in a MariaDB-only executable comment (a MySQL SERVER behind a MariaDB client ignores it instead of failing every connection); 900 s
+            $mode .= ' /*M!100108 , max_statement_time=900 */';
         }
 
         return array_merge($flags, ['--binary-mode', '--local-infile=0', '--default-character-set=utf8mb4', '--init-command=' . $mode]);

@@ -588,7 +588,7 @@ import_database() {
         info "No existing tables, views or routines in '${DB_NAME}' to drop."
     fi
 
-    if ! mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}" < "${EXTRACT_DIR}/db.sql"; then
+    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}/db.sql"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored (every old table was already dropped), and no pre-restore safety backup was taken. Investigate manually before running the app."
         else
