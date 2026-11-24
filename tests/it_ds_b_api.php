@@ -12,6 +12,11 @@ require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach t
  * No secret values: every password here is a throwaway fixture.
  */
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
+// IT-RT2: these tests drive the REAL mobile / employee sign-in over HTTP, which FAILS CLOSED when Redis is unreachable (IT-RT-IT-AUTH-5), so they need a
+// Redis of their own: a throwaway redis-server on a free port (never the live one). Without redis-server on PATH they skip, loudly, instead of failing.
+if (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1') {
+    if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(0); }
+}
 if (!preg_match('/scratch/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain 'scratch'\n"); exit(2); }
 $root = dirname(__DIR__);
 $cfg = @file_get_contents("$root/config.php");
@@ -111,12 +116,14 @@ $login = fn(string $base, string $user, string $pw = null, array $extra = []) =>
 
 $utc = $start('UTC'); $tokyo = $start('Asia/Tokyo'); $chicago = $start('America/Chicago');
 
-// ---------------------------------------------------------------- IT-DS-5: lockout is a UTC comparison
+// ---------------------------------------------------------------- IT-DS-5: lockout is a real 5-minute window, whatever the server's time zone
+// IT-RT2: the account-wide ceiling is counted from 'API Login' / 'Failed' rows (25 inside the last 5 minutes), not from a counter that restarts on each failure.
+$seed = function (int $uid, string $age) use ($q) { for ($i = 1; $i <= 25; $i++) { $q("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='seed', log_ip='198.51.100.$i', log_user_id=$uid, log_created_at = UTC_TIMESTAMP() - INTERVAL $age"); } };
+$seed(20, '1 MINUTE'); $seed(21, '10 MINUTE');
 [$c, $j] = $login($tokyo, 'east@example.test');
-$ok($c === 429, "IT-DS-5: 5 fresh failures lock the account on a server east of UTC (got $c; was: no lockout at all)");
+$ok($c === 429, "IT-DS-5: 25 fresh failures lock the account for an unknown address on a server east of UTC (got $c; was: no lockout at all)");
 [$c, $j] = $login($chicago, 'west@example.test');
-$ok($c === 200 && !empty($j['token']), "IT-DS-5: a 10-minute-old lockout is over on a server west of UTC (got $c; was: locked for ~6 hours)");
-$ok((int) $one("SELECT user_failed_login_count FROM users WHERE user_id=21") === 0, 'IT-DS-5: the expired counter is reset');
+$ok($c === 200 && !empty($j['token']), "IT-DS-5: 10-minute-old failures no longer count on a server west of UTC (got $c; was: locked for ~6 hours)");
 
 // ---------------------------------------------------------------- IT-DS-24: MFA policy on the mobile password login
 [$c, $j] = $login($utc, 'force@example.test');
