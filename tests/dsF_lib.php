@@ -28,15 +28,12 @@ function dsF_db(): \mysqli
     $n = (string) getenv('RIVETIT_TEST_DB_NAME');
     if (!preg_match('/scratch/i', $n)) { fwrite(STDERR, "Refusing: RIVETIT_TEST_DB_NAME must contain 'scratch'\n"); exit(2); }
     mysqli_report(MYSQLI_REPORT_OFF);
-    // IT-RT2: never fall back silently to the host's own MariaDB socket (it holds the live databases). A private server is chosen with
-    // RIVETIT_TEST_DB_SOCK (a unix socket), RIVETIT_TEST_DB_HOST (+ RIVETIT_TEST_DB_PORT), or php -d mysqli.default_socket=...; using the host's
-    // default socket needs RIVETIT_TEST_ALLOW_HOST_DB=1 said out loud.
+    // IT-RT2 / IT-RT3: never fall back silently to the host's own MariaDB (it holds the live databases). A private server is chosen with
+    // RIVETIT_TEST_DB_SOCK (a unix socket), RIVETIT_TEST_DB_HOST (+ RIVETIT_TEST_DB_PORT), or php -d mysqli.default_socket=...; the shared check
+    // (tests/support/test_db_guard.php) compares sockets by inode and treats loopback:3306 as the host server. RIVETIT_TEST_ALLOW_HOST_DB=1 overrides.
     $sock = (string) (getenv('RIVETIT_TEST_DB_SOCK') ?: ini_get('mysqli.default_socket'));
     $host = (string) getenv('RIVETIT_TEST_DB_HOST');
-    if ($host === '' && ($sock === '' || $sock === '/run/mysqld/mysqld.sock' || $sock === '/var/run/mysqld/mysqld.sock') && getenv('RIVETIT_TEST_ALLOW_HOST_DB') !== '1') {
-        fwrite(STDERR, "Refusing: no private test database server. Set RIVETIT_TEST_DB_SOCK (or RIVETIT_TEST_DB_HOST/_PORT), or RIVETIT_TEST_ALLOW_HOST_DB=1 to use the host's MariaDB.\n");
-        exit(2);
-    }
+    rivetitTestRequirePrivateDb($host, (string) getenv('RIVETIT_TEST_DB_SOCK'), $host !== '' ? (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306) : null);
     $db = $host !== ''
         ? new mysqli($host, (string) getenv('RIVETIT_TEST_DB_USER'), (string) getenv('RIVETIT_TEST_DB_PASS'), $n, (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306))
         : new mysqli('localhost', (string) getenv('RIVETIT_TEST_DB_USER'), (string) getenv('RIVETIT_TEST_DB_PASS'), $n, 0, $sock !== '' ? $sock : null);

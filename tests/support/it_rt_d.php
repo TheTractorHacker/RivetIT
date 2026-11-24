@@ -20,6 +20,7 @@ function itrtDbName(): string
 function itrtDb(): mysqli
 {
     mysqli_report(MYSQLI_REPORT_OFF);
+    rivetitTestRequirePrivateDb('', (string) (getenv('DSC_SOCK') ?: ''));   // IT-RT3: never the host's own server
     $m = mysqli_connect(null, getenv('DSC_USER') ?: 'root', getenv('DSC_PASS') ?: '', itrtDbName(), 0, getenv('DSC_SOCK') ?: null);
     if (!$m) {
         fwrite(STDERR, "scratch DB connect failed\n");
