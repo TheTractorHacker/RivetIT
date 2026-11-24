@@ -178,9 +178,9 @@ $kanban = array_values($statuses);
 
 <?php
 echo "<script nonce=\"" . htmlspecialchars($csp_nonce ?? '') . "\">";
-echo "const CONFIG_TICKET_MOVING_COLUMNS = " . json_encode($config_ticket_moving_columns) . ";";
-echo "const CONFIG_TICKET_ORDERING = " . json_encode($config_ticket_ordering) . ";";
-echo "const KANBAN_CSRF_TOKEN = " . json_encode($_SESSION['csrf_token']) . ";";
+echo "const CONFIG_TICKET_MOVING_COLUMNS = " . jsonForScript($config_ticket_moving_columns) . ";";
+echo "const CONFIG_TICKET_ORDERING = " . jsonForScript($config_ticket_ordering) . ";";
+echo "const KANBAN_CSRF_TOKEN = " . jsonForScript($_SESSION['csrf_token']) . ";";
 echo "</script>";
 ?>
 

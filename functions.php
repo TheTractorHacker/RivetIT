@@ -615,6 +615,17 @@ function formatPhoneNumber($phoneNumber, $country_code = '', $show_country_code 
     return $show_country_code && $country_code ? "+$country_code $formatted" : $formatted;
 }
 
+/**
+ * IT-RT2 (IT-RMM-5): json_encode() for a value printed inside a <script> block or a quoted HTML attribute. The HEX flags turn < > & ' " into
+ * \u003C \u003E \u0026 \u0027 \u0022, so a device or user supplied string such as "<!--<script>" or "</script>" can neither end the script
+ * block nor open an HTML comment, and cannot break out of an attribute. Use it for every inline-script value; plain json_encode() stays for
+ * API responses.
+ */
+function jsonForScript($value): string {
+    $json = json_encode($value, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    return $json === false ? 'null' : $json;
+}
+
 function mkdirMissing($dir) {
     if (!is_dir($dir)) {
         mkdir($dir);

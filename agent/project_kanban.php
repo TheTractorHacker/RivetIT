@@ -417,7 +417,7 @@ $can_write_task = lookupUserPermission('module_support') >= 2;
 <?php require_once "../includes/footer.php"; ?>
 
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-    const PROJECT_KANBAN_CSRF = <?= json_encode($_SESSION['csrf_token']) ?>;
+    const PROJECT_KANBAN_CSRF = <?= jsonForScript($_SESSION['csrf_token']) ?>;
 </script>
 <script src="../plugins/SortableJS/Sortable.min.js"></script>
 <script src="js/project_kanban.js?v=<?= file_exists(__DIR__ . '/js/project_kanban.js') ? filemtime(__DIR__ . '/js/project_kanban.js') : time() ?>"></script>

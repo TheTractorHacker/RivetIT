@@ -232,7 +232,7 @@ if ($f['group'] !== '') {
     .rmmx-scroll td.text-end .btn { padding-left: .5rem; padding-right: .5rem; }
     @media (max-width: 1699px) { #alertsTable td.text-end { white-space: normal !important; min-width: 9rem; } #alertsTable td.text-end .btn { margin: 0 0 .25rem .25rem !important; } }
 </style>
-<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.ALERT_ENDPOINTS = <?= json_encode($endpointFor) ?>;</script>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.ALERT_ENDPOINTS = <?= jsonForScript($endpointFor) ?>;</script>
 <script src="/agent/js/alerts_central.js?v=<?= filemtime(__DIR__ . '/js/alerts_central.js') ?>"></script>
 
 <?php require_once "../includes/footer.php"; ?>
