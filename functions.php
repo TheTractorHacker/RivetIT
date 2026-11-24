@@ -1553,9 +1553,14 @@ function validateCSRFToken($token)
  */
 function logoutRequestAuthorised(): bool
 {
-    if (!empty($_SESSION['logout_authorised'])) {
+    if (isset($_SESSION['logout_authorised'])) {
+        // IT-RT3: the mark is a timestamp and is good for 30 seconds: a redirect that was never followed (a fetch with redirect:'manual', an aborted
+        // navigation) used to leave it behind, so a later bare GET ?logout from another site would have ended the session.
+        $at = (int) $_SESSION['logout_authorised'];
         unset($_SESSION['logout_authorised']);
-        return true;
+        if ($at > 0 && (time() - $at) >= 0 && (time() - $at) < 30) {
+            return true;
+        }
     }
     $t = $_POST['csrf_token'] ?? $_GET['csrf_token'] ?? null;
 
@@ -1581,7 +1586,18 @@ function logoutConfirmPage(): never
         header('Location: /login.php');
         exit;
     }
-    $action = htmlspecialchars((string) strtok((string) ($_SERVER['REQUEST_URI'] ?? ''), '?'), ENT_QUOTES);
+    // IT-RT3: the form posts to THIS script, named from its file under the document root, never from the request URI (a //evil.example/x%2F..%2F..%2Fagent/post.php
+    // request reached this page and put the session's CSRF token in a form that posted to evil.example).
+    $action = '/login.php';
+    $sf = realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    $dr = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+    if ($sf !== false && $dr !== false && str_starts_with($sf, $dr . DIRECTORY_SEPARATOR)) {
+        $rel = '/' . str_replace(DIRECTORY_SEPARATOR, '/', substr($sf, strlen($dr) + 1));
+        if (preg_match('#^/[A-Za-z0-9_][A-Za-z0-9_./-]*\.php$#', $rel) && !str_contains($rel, '..')) {
+            $action = $rel;
+        }
+    }
+    $action = htmlspecialchars($action, ENT_QUOTES);
     $tok = htmlspecialchars((string) $_SESSION['csrf_token'], ENT_QUOTES);
     header('Content-Type: text/html; charset=utf-8');
     header('X-Frame-Options: DENY');

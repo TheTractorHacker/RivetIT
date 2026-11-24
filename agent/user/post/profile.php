@@ -123,6 +123,7 @@ if (isset($_POST['edit_your_user_details'])) {
     flash_alert("User details updated");
 
     if ($logout) {
+        logoutAuthorise();   // IT-RT3: the redirect is the app's own sign-out (a bare GET ?logout only shows the confirmation page)
         redirect('post.php?logout');
     } else {
         redirect();
@@ -222,7 +223,12 @@ if (isset($_POST['edit_your_user_password'])) {
 
     flash_alert("Your password was updated");
 
-    redirect('post.php?logout');
+    // IT-RT3: the sessions were just revoked, this one included, so the next request would be caught by the session check and sent to the sign-in page with
+    // last_visited = this sign-out URL (which later showed a 'Sign out?' page after the next sign-in). End this session here instead, as post/logout.php does.
+    logoutAuthorise();
+    $_GET['logout'] = '1';
+    require __DIR__ . '/../../../post/logout.php';
+    exit;
 }
 
 /*
@@ -539,7 +545,11 @@ if (isset($_POST['sign_out_everywhere'])) {
     logAction("User Account", "Edit", "$session_name signed out of every session ($ended)");
     \ITFlow\Audit\AuditService::record('auth.sign_out_everywhere', $session_user_id, 'user', $session_user_id, 'success', "$session_name signed out of every session", ['sessions' => $ended]);
 
-    redirect('post.php?logout');
+    // IT-RT3: see the password change above: end this session here, do not leave a revoked one to be bounced through the sign-in page.
+    logoutAuthorise();
+    $_GET['logout'] = '1';
+    require __DIR__ . '/../../../post/logout.php';
+    exit;
 }
 
 if (isset($_POST['revoke_your_2fa_remember_tokens'])) {

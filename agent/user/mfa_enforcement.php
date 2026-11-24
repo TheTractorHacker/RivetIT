@@ -166,7 +166,7 @@ $data = "otpauth://totp/" . rawurlencode(APP_NAME) . ":$session_email?secret=$to
 
                         <button type="submit" name="enable_mfa" class="btn btn-primary w-100 mb-3"><i class="fa fa-check me-2"></i>Enable MFA</button>
                     </form>
-                    <a href="<?= nullable_htmlentities(logoutUrl('/agent/post.php')) ?>" class="small text-muted">Sign out instead</a>
+                    <a href="<?= nullable_htmlentities(logoutUrl('/agent/user/post.php')) ?>" class="small text-muted">Sign out instead</a>
 
                 </div>
                 <!-- /.card-body -->
