@@ -28,7 +28,7 @@ function validateCSRFToken($t) { return true; }
 function enforceUserPermission($m, $l = 1) { return true; }
 function flash_alert(string $m, string $t = 'success'): void { $GLOBALS['rt']['flashes'][] = [$t, strip_tags($m)]; }
 function redirect($url = null, $permanent = false) { rt_emit($url && str_contains((string) $url, 'clients.php') ? 'denied' : 'redirect'); }
-function logAction($type, $action, $desc, $client_id = 0, $entity_id = 0) { $GLOBALS['rt']['logs'][] = [$type, $action, (int) $client_id]; }
+function logAction($type, $action, $desc, $client_id = 0, $entity_id = 0) { $GLOBALS['rt']['logs'][] = [$type, $action, (int) $client_id, (string) $desc]; }
 function appNotify(...$a) { $GLOBALS['rt']['extra'][] = 'appNotify'; }
 function itflow_render_denied($m = '') { rt_emit('denied'); }
 $tok = token_get_all((string) file_get_contents($root . '/functions.php'));
