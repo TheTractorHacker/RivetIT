@@ -20,13 +20,16 @@ $task_name = nullable_htmlentities($row['task_name']);
 // (a global ticket has none); "ticket contact" needs a ticket with a contact (a project-only task has neither)
 $ap_ticket_id = intval($row['task_ticket_id'] ?? 0);
 $ap_contacts_client = $ap_ticket_id > 0 ? intval($row['ticket_client_id'] ?? 0) : intval($client_id);
-$ap_contact_ok = false;
+$ap_cid = 0;
 if ($ap_ticket_id > 0) {
     $ap_cr = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_contact_id FROM tickets WHERE ticket_id = $ap_ticket_id LIMIT 1"));
     $ap_cid = intval($ap_cr['ticket_contact_id'] ?? 0);
-    $ap_contact_ok = $ap_cid > 0 && (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts WHERE contact_id = $ap_cid AND contact_archived_at IS NULL LIMIT 1"));
 }
-$ap_can_dept = $ap_contacts_client > 0;
+// IT-RT8: the same reachability the save handler enforces (flagged or primary contacts with a valid e-mail)
+$ap_contact_ok = $ap_cid > 0 && taskClientApprovalReachable($mysqli, 'any', 0, $ap_cid);
+$ap_can_tech = taskClientApprovalReachable($mysqli, 'technical', $ap_contacts_client, 0);
+$ap_can_bill = taskClientApprovalReachable($mysqli, 'billing', $ap_contacts_client, 0);
+$ap_can_dept = $ap_can_tech || $ap_can_bill;
 
 // Generate the HTML form content using output buffering.
 ob_start();
@@ -122,8 +125,8 @@ ob_start();
         if (scope === 'client') {
             typeSelect.append('<option value="">Select...</option>');
             <?php if ($ap_contact_ok) { ?>typeSelect.append('<option value="any">Ticket contact</option>');<?php } ?>
-            <?php if ($ap_can_dept) { ?>typeSelect.append('<option value="technical">Technical contacts</option>');
-            typeSelect.append('<option value="billing">Billing contacts</option>');<?php } ?>
+            <?php if ($ap_can_tech) { ?>typeSelect.append('<option value="technical">Technical contacts</option>');<?php } ?>
+            <?php if ($ap_can_bill) { ?>typeSelect.append('<option value="billing">Billing contacts</option>');<?php } ?>
         }
     });
 

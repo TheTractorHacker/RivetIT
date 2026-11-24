@@ -306,6 +306,17 @@ if (isset($_POST['edit_ticket'])) {
     enforceUserPermission('module_support', 2);
 
     $ticket_id = intval($_POST['ticket_id']);
+    // IT-RT8: a field the form did not send keeps its value (the form of a global ticket has no contact, vendor, asset, location or assignment fields: saving it
+    // wiped them all, and the additional assets with them). The full form always sends contact_id.
+    $full_ticket_form = array_key_exists('contact_id', $_POST);
+    $cur_t = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_contact_id, ticket_assigned_to, ticket_category, ticket_vendor_id, ticket_vendor_ticket_number, ticket_asset_id, ticket_location_id FROM tickets WHERE ticket_id = $ticket_id LIMIT 1")) ?: [];
+    $_POST['contact_id'] ??= intval($cur_t['ticket_contact_id'] ?? 0);
+    $_POST['assigned_to'] ??= intval($cur_t['ticket_assigned_to'] ?? 0);
+    $_POST['category_id'] ??= intval($cur_t['ticket_category'] ?? 0);
+    $_POST['vendor_id'] ??= intval($cur_t['ticket_vendor_id'] ?? 0);
+    $_POST['vendor_ticket_number'] ??= (string) ($cur_t['ticket_vendor_ticket_number'] ?? '');
+    $_POST['asset_id'] ??= intval($cur_t['ticket_asset_id'] ?? 0);
+    $_POST['location_id'] ??= intval($cur_t['ticket_location_id'] ?? 0);
     $contact_id = intval($_POST['contact_id']);
     $assigned_to = intval($_POST['assigned_to']);
     $notify = intval($_POST['contact_notify'] ?? 0);
@@ -351,6 +362,10 @@ if (isset($_POST['edit_ticket'])) {
         flash_alert("That project does not belong to this ticket's department", 'error');
         redirect();
     }
+    if ($project_id !== $current_project_id && ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: not out of a project of a department this user cannot reach
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
+        redirect();
+    }
 
     // Per-category SLA-exempt / Non-billable (DB 2.6.205): snapshot the OLD category/billable state before the UPDATE.
     $old_ticket_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_category, ticket_billable" . (ticketBillableOverrideColumnExists($mysqli) ? ", ticket_billable_overridden" : "") . " FROM tickets WHERE ticket_id = $ticket_id LIMIT 1"));
@@ -373,8 +388,10 @@ if (isset($_POST['edit_ticket'])) {
     recalculateTicketSla($mysqli, $ticket_id);
     queueWebhookEvent('ticket.updated', getWebhookTicketPayload($ticket_id) + ['changed' => 'details', 'changed_by_user_id' => intval($session_user_id)]);
 
-    // Add Additional Assets
-    if (isset($_POST['additional_assets'])) {
+    // Add Additional Assets (IT-RT8: only when the form carried them: a form without the asset fields leaves them alone)
+    if (!$full_ticket_form) {
+        // nothing to do
+    } elseif (isset($_POST['additional_assets'])) {
         mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id");
         foreach ($_POST['additional_assets'] as $additional_asset) {
             $additional_asset_id = intval($additional_asset);
@@ -739,6 +756,10 @@ if (isset($_POST['edit_ticket_project'])) {
     // IT-DS-101: the project must be global or in the ticket's department (checked before its name is echoed)
     if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
         flash_alert("That project does not belong to this ticket's department", 'error');
+        redirect();
+    }
+    if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
         redirect();
     }
 
@@ -2192,7 +2213,7 @@ if (isset($_POST['bulk_add_ticket_project'])) {
             }
 
             // IT-DS-101: skip tickets whose department does not match the project's
-            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id) || ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: and not out of a project this user cannot reach
                 $ticket_count--;
                 continue;
             }

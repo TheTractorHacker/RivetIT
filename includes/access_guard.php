@@ -228,3 +228,26 @@ if (!function_exists('userMayAccessClient')) {
         return $pc !== 0 && $pc !== $ticketClientId;
     }
 }
+
+/*
+ * IT-RT8: moving a ticket OUT of its current project. A ticket that sits in another project (it can be a global ticket linked into one department's project by the
+ * pre-IT-RT6 handler) may be moved or unlinked only by someone who may reach that project's department; every handler that sets tickets.ticket_project_id calls
+ * this. True = refuse. A ticket in no project, or being set to the project it already has, is never refused here.
+ */
+if (!function_exists('ticketMoveOutOfProjectBlocked')) {
+    function ticketMoveOutOfProjectBlocked(\mysqli $mysqli, int $ticketId, int $targetProjectId): bool
+    {
+        global $session_user_id, $session_is_admin;
+        $row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_project_id FROM tickets WHERE ticket_id = $ticketId"));
+        $current = (int) ($row[0] ?? 0);
+        if ($current === 0 || $current === $targetProjectId) {
+            return false;
+        }
+        $p = mysqli_fetch_row(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $current"));
+        if (!$p) {
+            return false;   // the project is gone: nothing to protect
+        }
+
+        return !userMayAccessClient($mysqli, (int) ($session_user_id ?? 0), (bool) ($session_is_admin ?? false), (int) $p[0]);
+    }
+}

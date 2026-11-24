@@ -490,11 +490,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // task until a level-3 agent deletes it. A global ticket has no department (technical / billing contacts of "department 0" are not mailed), and "any" goes to
     // the ticket's own contact, which a project-only task does not have.
     if ($scope === 'client') {
-        $reachable = in_array($type, ['technical', 'billing'], true) ? $contacts_client_id > 0 : false;
-        if ($type === 'any') {
-            $reachable = $ticket_id > 0 && $ticket_contact_id > 0
-                && (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts WHERE contact_id = $ticket_contact_id AND contact_archived_at IS NULL LIMIT 1"));
-        }
+        // IT-RT8: the recipients are resolved BEFORE the INSERT (flagged or primary contacts with a valid e-mail; the ticket's own contact for 'any')
+        $reachable = taskClientApprovalReachable($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0);
         if (!$reachable) {
             flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
             redirect();
@@ -555,7 +552,10 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $body = "<i style=\'color: #808080\'>##- Please type your reply above this line -##</i><br><br>Hello,<br><br>$intro<br>Task name: $task_name<br>Scope/Type: $scope - $type <br><br>$action_html<br>If you require further information, please reply to this e-mail.<br><br>$ticket_block--<br>$company_name - Support<br>$config_ticket_from_email<br>$company_phone";
 
     if ($scope == 'internal' && $type == 'specific' && $session_user_id !== $required_user_id) {
-        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_name needs your approval for ticket $ticket_prefix$ticket_number task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_client_id = 0, notification_user_id = $required_user_id");
+        // IT-RT8: a project-only task has no ticket: the notice names the task and links to the project (it said "ticket 0")
+        $notice_text = $project_only_task ? "$session_name needs your approval for task $task_name" : "$session_name needs your approval for ticket $ticket_prefix$ticket_number task $task_name";
+        $notice_action = $project_only_task ? 'project_details.php?project_id=' . $approval_project_id : 'ticket.php?ticket_id=' . $ticket_id;
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$notice_text', notification_action = '$notice_action', notification_client_id = 0, notification_user_id = $required_user_id");
 
         if (!empty($config_smtp_host)) {
             $agent_contact = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_name, user_email FROM users WHERE user_id = $required_user_id AND user_archived_at IS NULL"));
@@ -606,7 +606,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
         $sql_technical_contacts = mysqli_query(
             $mysqli,
             "SELECT contact_name, contact_email FROM contacts
-            WHERE contact_technical = 1
+            WHERE (contact_technical = 1 OR contact_primary = 1)
+            AND contact_archived_at IS NULL
             AND contact_email != ''
             AND contact_client_id = $contacts_client_id"
         );
@@ -639,7 +640,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
         $sql_billing_contacts = mysqli_query(
             $mysqli,
             "SELECT contact_name, contact_email FROM contacts
-            WHERE contact_billing = 1
+            WHERE (contact_billing = 1 OR contact_primary = 1)
+            AND contact_archived_at IS NULL
             AND contact_email != ''
             AND contact_client_id = $contacts_client_id"
         );

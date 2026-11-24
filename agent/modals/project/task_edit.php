@@ -35,7 +35,7 @@ ob_start();
     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
     <input type="hidden" name="task_id" value="<?php echo $task_id; ?>">
     <div class="modal-body">
-        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row]); ?>
+        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), ['project_id' => intval($ctx['project_id'])])]);   // IT-RT8: judged on the task's REAL project (the id above is zeroed when it is hidden) ?>
     </div>
     <div class="modal-footer">
         <button type="submit" name="edit_project_task" class="btn btn-primary text-bold">

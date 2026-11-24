@@ -75,7 +75,7 @@ $ticket_details = $purifier->purify($task_row['ticket_details']);
     <div class="card mt-3">
         <div class="card-header bg-dark text-center">
             <h4 class="mt-1 text-white">
-                Task Approval for Ticket <?php echo $ticket_prefix, $ticket_number ?>
+                <?php echo $ticket_number > 0 ? 'Task Approval for Ticket ' . $ticket_prefix . $ticket_number : 'Task Approval: ' . $task_name; ?>   <!-- IT-RT8: a project-only task has no ticket -->
             </h4>
         </div>
 

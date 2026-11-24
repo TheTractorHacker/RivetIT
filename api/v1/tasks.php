@@ -388,9 +388,10 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
                 $want_ids[] = intval($lid);
             }
             foreach ((is_array($body['labels'] ?? null) ? $body['labels'] : []) as $lab) {
-                if (is_array($lab) && isset($lab['id']) && intval($lab['id']) > 0) {
+                // IT-RT8: judged the way the writer reads it (api_task_apply uses the NAME of an object and ignores its id): a name wins over an id
+                if (is_array($lab) && trim((string) ($lab['name'] ?? '')) === '' && isset($lab['id']) && intval($lab['id']) > 0) {
                     $want_ids[] = intval($lab['id']);
-                } elseif (is_array($lab) && isset($lab['label_id']) && intval($lab['label_id']) > 0) {
+                } elseif (is_array($lab) && trim((string) ($lab['name'] ?? '')) === '' && isset($lab['label_id']) && intval($lab['label_id']) > 0) {
                     $want_ids[] = intval($lab['label_id']);
                 } else {
                     $lname = mb_strtolower(trim(is_array($lab) ? (string) ($lab['name'] ?? '') : (string) $lab));

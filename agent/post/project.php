@@ -546,6 +546,11 @@ if (isset($_POST['link_closed_ticket_to_project'])) {
         redirect();
     }
 
+    if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8
+        flash_alert("Cannot merge into that ticket.", 'error');
+        redirect();
+    }
+
     $ticket_updated_sql = $ticket_updated !== '' ? "'$ticket_updated'" : "NULL";
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id, ticket_updated_at = $ticket_updated_sql WHERE ticket_id = $ticket_id");
 

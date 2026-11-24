@@ -19,7 +19,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
     // IT-RT6: a task on a global ticket linked into ANOTHER department's project: that department's milestones and labels are not offered (and would be ignored
     // on save, with a success message: agent/post/task.php); a note stands in for the two fields.
     global $session_user_id, $session_is_admin;
-    $project_hidden = $t !== null && projectTaskProjectHidden($mysqli, intval($session_user_id ?? 0), !empty($session_is_admin), ['project_id' => $project_id]);
+    $project_hidden = array_key_exists('project_hidden', $tf) ? (bool) $tf['project_hidden'] : ($t !== null && projectTaskProjectHidden($mysqli, intval($session_user_id ?? 0), !empty($session_is_admin), ['project_id' => $project_id]));
 
     $name = nullable_htmlentities($t['task_name'] ?? '');
     $description = nullable_htmlentities($t['task_description'] ?? '');

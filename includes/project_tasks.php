@@ -659,3 +659,31 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
         'labels' => $labels,
     ];
 }
+
+/**
+ * IT-RT8: could a department (client-scope) approval of this type ever reach somebody? 'any' goes to the ticket's own contact (not archived, with a valid
+ * e-mail); technical / billing go to the department's flagged contacts and its primary contacts (not archived, with a valid e-mail). Used by the save handler and
+ * the modal, so the form offers only what can be answered.
+ */
+function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId): bool
+{
+    if ($type === 'any') {
+        $where = 'contact_id = ' . $ticketContactId;
+    } elseif ($type === 'technical' || $type === 'billing') {
+        if ($contactsClientId < 1) {
+            return false;
+        }
+        $flag = $type === 'technical' ? 'contact_technical' : 'contact_billing';
+        $where = "contact_client_id = $contactsClientId AND ($flag = 1 OR contact_primary = 1)";
+    } else {
+        return false;
+    }
+    $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE $where AND contact_archived_at IS NULL AND contact_email IS NOT NULL AND contact_email != '' LIMIT 200");
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        if (filter_var((string) $r[0], FILTER_VALIDATE_EMAIL) !== false) {
+            return true;
+        }
+    }
+
+    return false;
+}
