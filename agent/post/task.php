@@ -7,6 +7,7 @@
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
 require_once __DIR__ . '/../../includes/project_tasks.php';
+require_once __DIR__ . '/../../includes/task_approval_guard.php';
 
 if (isset($_POST['add_task'])) {
 
@@ -17,7 +18,11 @@ if (isset($_POST['add_task'])) {
     $ticket_id = intval($_POST['ticket_id']);
     $task_name = sanitizeInput($_POST['name']);
 
-    // Get Client ID from tickets using the ticket_id
+    // Get Client ID from tickets using the ticket_id (IT-RT2: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        flash_alert("Cannot find that ticket", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 
@@ -239,11 +244,13 @@ if (isset($_POST['edit_ticket_task'])) {
     $task_order = intval($_POST['order']);
     $task_completion_estimate = intval($_POST['completion_estimate']);
 
-    // Get Client ID
-    $sql = mysqli_query($mysqli, "SELECT * FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id WHERE task_id = $task_id");
-    $row = mysqli_fetch_assoc($sql);
-    $client_id = intval($row['ticket_client_id']);
-    enforceClientAccess($client_id);
+    // IT-RT2: department from the task's ticket AND its project (a project-only task has no ticket)
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("That task no longer exists", 'error');
+        redirect();
+    }
+    $client_id = $ctx['client_id'];
 
     mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name', task_order = $task_order, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
 
@@ -260,6 +267,9 @@ if (isset($_POST['edit_ticket_template_task'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     enforceUserPermission('module_support', 2);
+
+    // IT-RT2: template tasks are global and shared by every department; only an administrator edits them (the admin pages already require it)
+    enforceAdminPermission();
 
     $task_template_id = intval($_POST['task_template_id']);
     $task_name = sanitizeInput($_POST['name']);
@@ -312,9 +322,13 @@ if (isset($_GET['complete_task'])) {
 
     $task_id = intval($_GET['complete_task']);
 
-    // Task may be ticket-linked or project-only (no ticket)
-    $sql = mysqli_query($mysqli, "SELECT * FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id WHERE task_id = $task_id");
-    $row = mysqli_fetch_assoc($sql);
+    // Task may be ticket-linked or project-only (no ticket); IT-RT2: department checked against the ticket and the project
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("That task no longer exists", 'error');
+        redirect();
+    }
+    $row = $ctx['row'];
     $task_name = sanitizeInput($row['task_name']);
     $task_completion_estimate = intval($row['task_completion_estimate']);
     $ticket_id = intval($row['task_ticket_id']);
@@ -371,9 +385,13 @@ if (isset($_GET['undo_complete_task'])) {
 
     $task_id = intval($_GET['undo_complete_task']);
 
-    // Task may be ticket-linked or project-only (no ticket)
-    $sql = mysqli_query($mysqli, "SELECT * FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id WHERE task_id = $task_id");
-    $row = mysqli_fetch_assoc($sql);
+    // Task may be ticket-linked or project-only (no ticket); IT-RT2: department checked against the ticket and the project
+    $ctx = taskEnforceAccess($mysqli, $task_id);
+    if (!$ctx) {
+        flash_alert("That task no longer exists", 'error');
+        redirect();
+    }
+    $row = $ctx['row'];
     $task_name = sanitizeInput($row['task_name']);
     $ticket_id = intval($row['task_ticket_id']);
     $task_project_id = intval($row['task_project_id']);
@@ -423,19 +441,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
         redirect();
     }
 
-    $required_user_id = "NULL";
-    if ($type == 'specific') {
-        $required_user_id = intval($_POST['approval_required_user_id']);
-        // A specific approver must be a real, active agent and cannot be the person asking for the approval
-        $approver_ok = $required_user_id > 0 && $required_user_id !== (int) $session_user_id
-            && mysqli_num_rows(mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_id = $required_user_id AND user_archived_at IS NULL")) > 0;
-        if (!$approver_ok) {
-            flash_alert("Choose a different agent to approve this task", 'error');
-            redirect();
-        }
-    }
-
-    // Task/Ticket Info
+    // Task/Ticket Info (IT-RT2: a missing task is refused before any field is read)
     $tt_row = mysqli_fetch_assoc(mysqli_query($mysqli, "
         SELECT * FROM tasks
         LEFT JOIN tickets ON ticket_id = task_ticket_id
@@ -443,6 +449,10 @@ if (isset($_POST['add_ticket_task_approver'])) {
         WHERE task_id = $task_id LIMIT 1
         ")
     );
+    if (!$tt_row) {
+        flash_alert("Cannot find that task", 'error');
+        redirect();
+    }
     $task_name = sanitizeInput($tt_row['task_name']);
     $ticket_id = intval($tt_row['task_ticket_id']);
     $ticket_prefix = sanitizeInput($tt_row['ticket_prefix']);
@@ -451,10 +461,6 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $ticket_status = sanitizeInput($tt_row['ticket_status_name']);
     $ticket_url_key = sanitizeInput($tt_row['ticket_url_key']);
     $ticket_contact_id = intval($tt_row['ticket_contact_id']);
-    if (!$tt_row) {
-        flash_alert("Cannot find that task", 'error');
-        redirect();
-    }
     // Ticket-linked task: the ticket's department; project-only task: the project's department
     if ($ticket_id) {
         $client_id = intval($tt_row['ticket_client_id']);
@@ -462,6 +468,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
         $client_id = intval(getFieldById('projects', intval($tt_row['task_project_id']), 'project_client_id'));
     }
     enforceClientAccess($client_id);
+
+    $required_user_id = "NULL";
+    if ($type == 'specific') {
+        $required_user_id = intval($_POST['approval_required_user_id']);
+        // A specific approver must be an active agent who can open this task's department, and cannot be the person asking
+        if ($required_user_id === (int) $session_user_id || !taskApproverEligible($mysqli, $required_user_id, $client_id)) {
+            flash_alert("Choose a different agent to approve this task", 'error');
+            redirect();
+        }
+    }
 
     mysqli_query($mysqli, "INSERT INTO task_approvals SET approval_scope = '$scope', approval_type = '$type', approval_required_user_id = $required_user_id, approval_status = 'pending', approval_created_by = $session_user_id, approval_url_key = '$approval_url_key', approval_task_id = $task_id");
 
@@ -715,7 +731,11 @@ if (isset($_GET['complete_all_tasks'])) {
 
     $ticket_id = intval($_GET['complete_all_tasks']);
 
-    // Get Client ID
+    // Get Client ID (IT-RT2: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        flash_alert("Cannot find that ticket", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 
@@ -743,7 +763,11 @@ if (isset($_GET['undo_complete_all_tasks'])) {
 
     $ticket_id = intval($_GET['undo_complete_all_tasks']);
 
-    // Get Client ID
+    // Get Client ID (IT-RT2: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        flash_alert("Cannot find that ticket", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess($client_id);
 

@@ -62,7 +62,7 @@ if ($sub === 'articles') {
             "SELECT kb_articles.*, clients.client_name, kb_categories.kb_category_name
              FROM kb_articles
              LEFT JOIN clients ON clients.client_id = kb_articles.kb_article_client_id
-             LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id
+             LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id AND (kb_categories.kb_category_client_id = 0 OR " . api_client_scope_sql('kb_categories.kb_category_client_id') . ")
              WHERE kb_articles.kb_article_id = $id AND kb_article_archived_at IS NULL AND $kb_client_scope_clause LIMIT 1"
         ));
         if (!$row) api_error(404, 'Article not found');
@@ -454,7 +454,7 @@ if ($sub === 'articles') {
                 clients.client_name, kb_categories.kb_category_name
          FROM kb_articles
          LEFT JOIN clients ON clients.client_id = kb_articles.kb_article_client_id
-         LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id
+         LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id AND (kb_categories.kb_category_client_id = 0 OR " . api_client_scope_sql('kb_categories.kb_category_client_id') . ")
          WHERE $w
          ORDER BY kb_articles.kb_article_title ASC
          LIMIT $limit OFFSET $offset"

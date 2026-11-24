@@ -24,5 +24,11 @@ $r = $run(['delete_ticket_additional_asset' => 100, 'ticket_id' => 1]);
 dsF_ok($hist(1) === 1 && (int) $db->query("SELECT COUNT(*) FROM ticket_assets")->fetch_row()[0] === 0, 'T9: own ticket + linked asset removes the link and records history');
 $r = $run(['delete_ticket_additional_asset' => 100, 'ticket_id' => 424242]);
 dsF_ok(($r['flashes'][0][1] ?? '') === 'Ticket not found.', 'T9: missing ticket is an error');
+// IT-RT2: the asset name is escaped once (no stray backslash in the history line)
+$db->query("INSERT INTO assets SET asset_id = 101, asset_name = 'O\\'Brien PC', asset_client_id = 1");
+$db->query("INSERT INTO ticket_assets SET ticket_id = 1, asset_id = 101");
+$run(['delete_ticket_additional_asset' => 101, 'ticket_id' => 1]);
+$d = (string) ($db->query("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_description LIKE '%Brien%' LIMIT 1")->fetch_row()[0] ?? '');
+dsF_ok(str_contains($d, "removed additional asset O'Brien PC") && !str_contains($d, '\\'), 'T9: asset name with an apostrophe is stored once-escaped (no backslash in history)');
 $clean();
 dsF_done();

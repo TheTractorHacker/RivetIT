@@ -841,7 +841,7 @@ $sql_ticket_tags_filter = mysqli_query($mysqli, "SELECT * FROM tags WHERE tag_ty
                                     <option value="" <?php if ($ticket_project_filter_id == "") { echo "selected"; } ?>>Project: any</option>
 
                                     <?php
-                                    $sql_projects = mysqli_query($mysqli, "SELECT * FROM projects WHERE project_completed_at IS NULL and project_archived_at IS NULL ORDER BY project_name ASC");
+                                    $sql_projects = mysqli_query($mysqli, "SELECT * FROM projects WHERE project_completed_at IS NULL and project_archived_at IS NULL" . clientAccessScopeSql('project_client_id') . " ORDER BY project_name ASC");
                                     while ($row = mysqli_fetch_assoc($sql_projects)) {
                                         $project_id = intval($row['project_id']);
                                         $project_prefix = nullable_htmlentities($row['project_prefix']);

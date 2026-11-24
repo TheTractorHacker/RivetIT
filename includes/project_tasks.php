@@ -235,6 +235,27 @@ function projectTaskContext($mysqli, int $task_id): ?array
 }
 
 /**
+ * IT-RT2: department gate for ANY task handler. A task belongs to a department through its ticket, its project, or both;
+ * check every one that resolves (a project-only task has no ticket, so reading only the ticket treats it as global).
+ * Returns projectTaskContext() or null when the task does not exist. A caller without access is bounced by enforceClientAccess().
+ */
+function taskEnforceAccess($mysqli, int $task_id): ?array
+{
+    $ctx = projectTaskContext($mysqli, $task_id);
+    if (!$ctx) {
+        return null;
+    }
+    $ids = array_unique([intval($ctx['client_id']), intval($ctx['row']['ticket_client_id'] ?? 0)]);
+    foreach ($ids as $cid) {
+        if ($cid) {
+            enforceClientAccess($cid);
+        }
+    }
+
+    return $ctx;
+}
+
+/**
  * SET fragment (no leading comma) that moves a task into a lane with the same rules as the Kanban drag in agent/ajax.php:
  * Done completes it (keeping an earlier completion time/author), any other lane clears completion. Returns '' for an unknown lane.
  */

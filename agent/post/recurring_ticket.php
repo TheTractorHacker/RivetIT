@@ -487,7 +487,6 @@ if (isset($_POST['bulk_assign_recurring_ticket'])) {
             $sql = mysqli_query($mysqli, "SELECT * FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
 
-            $recurring_ticket_name = sanitizeInput($row['recurring_ticket_name']);
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
             $client_id = intval($row['recurring_ticket_client_id']);
 
@@ -669,7 +668,7 @@ if (isset($_POST['bulk_edit_recurring_ticket_billable'])) {
         foreach ($_POST['recurring_ticket_ids'] as $recurring_ticket_id) {
             $recurring_ticket_id = intval($recurring_ticket_id);
 
-            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
+            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id, recurring_ticket_billable, recurring_ticket_next_run FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
 
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
@@ -714,7 +713,7 @@ if (isset($_POST['bulk_edit_recurring_ticket_next_run_date'])) {
         foreach ($_POST['recurring_ticket_ids'] as $recurring_ticket_id) {
             $recurring_ticket_id = intval($recurring_ticket_id);
 
-            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
+            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id, recurring_ticket_billable, recurring_ticket_next_run FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
 
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
