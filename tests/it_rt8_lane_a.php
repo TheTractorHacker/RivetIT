@@ -137,7 +137,7 @@ itrtOk(rivetLoginTypedFailures('old@r8.test', 300, true) === 7, 'F2: an archived
 mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.90.%'");
 mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r8.test'");
 $lsrc = (string) file_get_contents($root . '/login.php');
-itrtOk(str_contains($lsrc, "(\$_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'") && str_contains($lsrc, 'rivetLoginRecognisedIp($typed_for_recog'), 'F3 (static): the address lockout never blocks a GET and lets a recognised e-mail\'s POST through');
+itrtOk(str_contains($lsrc, "(\$_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'") && str_contains($lsrc, 'rivetLoginAddressRelief($mysqli'), 'F3 (static): the address lockout never blocks a GET and lets a recognised e-mail\'s POST through');
 itrtOk(str_contains($lsrc, "!filter_var(trim((string) (\$_POST['email'] ?? '')), FILTER_VALIDATE_EMAIL)"), 'F4 (static): the e-mail is validated raw (an apostrophe is a valid address)');
 
 // ---- G: OIDC audit bucket

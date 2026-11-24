@@ -567,6 +567,12 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
             }
         }
     } catch (\Throwable $e) { /* the lookup below */ }
+    // IT-RT9: the log scan below can read up to 3,000,000 rows and runs for ANY typed name from ANY address (a fresh name or a fresh /64 misses both caches). Misses are
+    // budgeted: 6 a minute per address bucket and 60 per 10 seconds across the install, counted in Redis or the local slot file. A spent budget means "not recognised"
+    // (recognition only ever RELAXES a limit), never a refusal, so the budget cannot be turned into a lockout; Redis-remembered recognition above is unaffected.
+    if (!rivetRateLimit('recog-scan:' . $bucket, 6, 60, false, true)['allowed'] || !rivetRateLimit('recog-scan-all', 60, 10, false, true)['allowed']) {
+        return $memo[$mk] = false;
+    }
     try {
         $floor = rivetRecognisedFloor($db);
         $e = strtolower($email);
@@ -592,6 +598,29 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     } catch (\Throwable $e) {
         return false;
     }
+}
+
+/**
+ * IT-RT9: may a POST from an address that has hit the web address lockout (15 failures in 10 minutes from its bucket) go on, because $email (RAW, as typed) is one this
+ * address has signed in to before? The relief is a convenience for the real user behind a shared address; it must never become the way round the lockout:
+ *  - only for a well-formed address; the lookups of the recognition are budgeted per address bucket (20 per 10 minutes, Redis or the local file), so the cost an
+ *    anonymous caller can cause is bounded and the same for a real and an invented name (the budget is spent before the name is looked at);
+ *  - Redis down or not: a database-counted ceiling per (account, address bucket): once the account has 10 failed passwords or 10 failed codes from this bucket in 10
+ *    minutes the lockout applies again (the per-pair bucket that used to be the only brake is Redis-only).
+ */
+function rivetLoginAddressRelief(\mysqli $db, string $email, string $rawIp): bool
+{
+    if ($email === '' || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        return false;
+    }
+    if (!rivetRateLimit('loginrelief:' . rivetAddressBucket($rawIp), 20, 600, false, true)['allowed']) {
+        return false;
+    }
+    if (!rivetLoginRecognisedIp($email, $rawIp)) {
+        return false;
+    }
+
+    return rivetAccountFailures($email, 'password', 600, $rawIp) < 10 && rivetAccountFailures($email, 'mfa', 600, $rawIp) < RIVET_LOGIN_ACCOUNT_BUDGET_MFA;
 }
 
 /**

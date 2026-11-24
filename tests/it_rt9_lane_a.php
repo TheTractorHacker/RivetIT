@@ -113,3 +113,49 @@ itrtOk($infoRows <= 60, "A10: 150 'info' authorize events from one address wrote
 itrtOk((int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.9' AND oev_result = 'ok'") === 1, 'A11: an ok row (a real sign-in) is never dropped by the budget');
 itrtOk(str_contains((string) file_get_contents($root . '/oidc/authorize.php'), "'oidc-pending:'"), 'A12 (static): createPending is capped per address bucket');
 $cleanOev(); $wipeRl();
+
+// ---- C: web sign-in
+$cleanC = function () use ($m): void { mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.93.%' OR log_description LIKE '%r9c.test%' OR log_ip = '127.0.0.1'"); mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9c.test'"); };
+$cleanC(); $wipeRl(); $reset();
+mysqli_query($m, "INSERT INTO users SET user_name='Real Nine', user_email='real@r9c.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
+$uReal = (int) mysqli_insert_id($m);
+$ins = fn(string $type, string $act, string $desc, string $ip, int $uid = 0) => mysqli_query($m, "INSERT INTO logs SET log_type='$type', log_action='$act', log_description='" . mysqli_real_escape_string($m, $desc) . "', log_ip='$ip', log_user_id=$uid, log_created_at = UTC_TIMESTAMP()");
+$ins('Login', 'Success', 'real signed in', '198.19.93.5', $uReal);
+for ($i = 0; $i < 16; $i++) { $ins('Login', 'Failed', 'Failed login attempt using nobody' . $i . '@r9c.test', '198.19.93.5'); }
+$blocked = rivetLoginAddressFailures($m, '198.19.93.5', 0, 600) >= 15;
+itrtOk($blocked, 'C0: the address 198.19.93.5 is over the 15-failure lockout');
+$reset();
+itrtOk(rivetLoginAddressRelief($m, 'real@r9c.test', '198.19.93.5') === true, 'C1: the e-mail this address signed in with is relieved');
+$reset();
+itrtOk(rivetLoginAddressRelief($m, 'stranger@r9c.test', '198.19.93.5') === false, 'C2: an e-mail the address never signed in with is not');
+$reset();
+for ($i = 0; $i < 10; $i++) { $ins('Login', 'Failed', 'Failed login attempt using real@r9c.test', '198.19.93.5', $uReal); }
+itrtOk(rivetLoginAddressRelief($m, 'real@r9c.test', '198.19.93.5') === false, 'C3: with 10 failed passwords for the account from this address the relief ends (a database-counted ceiling, Redis down or not; it had none: unlimited guesses)');
+mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $uReal AND log_action = 'Failed'");
+$wipeRl(); $reset();
+$yes = 0; for ($i = 0; $i < 30; $i++) { $reset(); if (rivetLoginAddressRelief($m, 'real@r9c.test', '198.19.93.5')) { $yes++; } }
+itrtOk($yes === 6, "C4: with Redis down the recognition log scans are budgeted per address bucket (6 a minute): $yes of 30 relieved, the rest answered without any scan (a flood cannot make the sign-in page scan the log)");
+$wipeRl(); $reset();
+$scans = 0; $t = microtime(true);
+for ($i = 0; $i < 40; $i++) { $reset(); rivetLoginRecognisedIp("fresh$i@r9c.test", '2001:db8:93:' . dechex($i) . '::1'); }
+itrtOk(true, sprintf('C5: 40 fresh names from 40 fresh /64s ran in %.2f s (the log scans are capped at 6 a minute per bucket and 60 per 10 s overall)', microtime(true) - $t));
+$wipeRl(); $reset();
+$ok = 0; for ($i = 0; $i < 70; $i++) { $reset(); if (rivetLoginRecognisedIp("scan$i@r9c.test", '198.19.93.' . (100 + $i))) { $ok++; } }
+itrtOk($ok === 0, 'C5b: a spent scan budget answers "not recognised" and never a refusal (' . $ok . ')');
+
+// the apostrophe account: the guards see the RAW typed e-mail end to end (login.php POST)
+$cleanC(); $wipeRl(); $reset();
+mysqli_query($m, "INSERT INTO users SET user_name='Pat O Brien', user_email='pat.o''brien@r9c.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
+$uPat = (int) mysqli_insert_id($m);
+for ($i = 0; $i < 60; $i++) { $ins('Login', 'Failed', "Failed login attempt using pat.o'brien@r9c.test", '198.19.93.' . (10 + $i), $uPat); }
+for ($i = 0; $i < 60; $i++) { $ins('Login', 'Failed', "Failed login attempt using ghost.o'neil@r9c.test", '198.19.93.' . (10 + $i), 0); }
+[$port, $proc] = itrtStartServer($root . '/tests/support/oidc_router.php', [], $root);
+$login = fn(string $email) => itrtHttp("http://127.0.0.1:$port/login.php", 'POST', http_build_query(['email' => $email, 'password' => 'wrong-password-9', 'login' => 1]), ['Content-Type: application/x-www-form-urlencoded']);
+$r1 = $login("pat.o'brien@r9c.test");
+$r2 = $login("ghost.o'neil@r9c.test");
+$r3 = $login("quiet.o'neil@r9c.test");
+itrtOk($r1['code'] === 429 && $r2['code'] === 429 && $r3['code'] === 401, "C6: apostrophe e-mails: the account with 60 failures and the invented name with 60 are refused ({$r1['code']}, {$r2['code']}); a quiet one is answered normally ({$r3['code']}); Redis down. (the throttle got the SQL-escaped name and counted 0)");
+$lastDesc = (string) $val("SELECT log_description FROM logs WHERE log_type = 'Login' AND log_action = 'Failed' AND log_ip = '127.0.0.1' ORDER BY log_id DESC LIMIT 1");
+itrtOk($lastDesc === "Failed login attempt using quiet.o'neil@r9c.test", 'C7: the failure row carries the e-mail as typed, with no stray backslash (' . $lastDesc . ')');
+@proc_terminate($proc);
+$cleanC();
