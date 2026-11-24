@@ -102,7 +102,8 @@ mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', l
 itrtOk($login('t@example.test', '203.0.113.121', 'Correct-Horse-1!', '000000')['code'] === 401, 'api MFA: a recognised address still gets the normal 401');
 // password ceiling: 25 failures spaced across addresses, then they age out
 for ($i = 1; $i <= 25; $i++) { $login('a@example.test', '198.51.100.' . (100 + $i)); }
-itrtOk($login('a@example.test', '192.0.2.222', 'Correct-Horse-1!')['code'] === 429, 'api password: 25 failures from 25 addresses lock unknown addresses');
+$r222 = $login('a@example.test', '192.0.2.222', 'Correct-Horse-1!');
+itrtOk($r222['code'] === 401 && !str_contains((string) $r222['body'], 'token'), 'api password: 25 failures from 25 addresses lock unknown addresses (IT-RT6: a silent 401, even for the right password)');
 mysqli_query($m, "UPDATE logs SET log_created_at = NOW() - INTERVAL 6 MINUTE WHERE log_user_id = $a AND log_type = 'API Login'");
 itrtOk($login('a@example.test', '192.0.2.222', 'Correct-Horse-1!')['code'] === 200, 'api password: the lock lifts once the failures leave the 5-minute window (no never-decaying counter)');
 itrtOk(rivetLogsFloorId($m, 5) === max(0, (int) mysqli_fetch_row(mysqli_query($m, 'SELECT MAX(log_id) FROM logs'))[0] - 5), 'rivetLogsFloorId bounds the scan to the newest rows');

@@ -56,6 +56,7 @@ function sec_fn(array $names, string $file = SECAUTHZ_ROOT . '/functions.php'): 
 sec_fn(['sanitizeInput', 'enforceClientAccess', 'getFieldById', 'cleanInput', 'randomString']);
 require_once SECAUTHZ_ROOT . '/includes/security_policy.php';   // client/post.php handlers call secPasswordHash() (IT-RT-IT-AUTH-6)
 require_once SECAUTHZ_ROOT . '/includes/ticket_outtake_gate.php';   // functions.php calls ticketClosedStatusId() (RR3-5)
+require_once SECAUTHZ_ROOT . '/includes/access_guard.php';   // IT-RT6: agent/post/project.php calls ticketProjectOutsideClient() (functions.php loads it in production)
 
 /** Source of the top-level `if (isset($_POST|$_GET['key'])) {...}` block. */
 function sec_block(string $relFile, string $key): string {
