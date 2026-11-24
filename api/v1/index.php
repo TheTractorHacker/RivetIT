@@ -285,7 +285,8 @@ if ($integration_client === null && preg_match('/^Bearer\s+(\S+)$/i', $authHeade
         // web for the same reason: otherwise it is a way around the confinement to the enrolment page. Sign-out stays possible; the app can show the code.
         require_once __DIR__ . '/../../includes/security_policy.php';
         $api_mfa_state = secMfaEnforcementState($mysqli, $api_user_id);
-        if ($api_mfa_state['blocked'] && !($resource === 'auth' && $method === 'DELETE')) {
+        // IT-RT3: crash-reports (and the public csat widget) must keep working for a blocked user's app: the crash the app most needs to report is the one right after these 403s.
+        if ($api_mfa_state['blocked'] && !($resource === 'auth' && $method === 'DELETE') && $resource !== 'crash-reports' && $resource !== 'csat') {
             api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can use this app.', 'code' => 'mfa_required']);
         }
         mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");

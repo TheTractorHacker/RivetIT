@@ -70,6 +70,12 @@ if (preg_match('/^Bearer\s+(\S+)$/i', $authHeader, $m)) {
          LIMIT 1"
     ));
     if ($row) {
+        // IT-RT3: the same MFA confinement as api/v1/index.php: a token from the grace period (or from before 'require MFA' was switched on) stops working
+        // once the account is blocked from the web for the same reason, here too (it returned the Departments workflow runs to a blocked user).
+        require_once __DIR__ . '/../../includes/security_policy.php';
+        if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
+            api_v2_error(403, 'Two-factor authentication must be set up in the web app before you can use this app.');
+        }
         $api_user_id = intval($row['user_id']);
         mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");
     }
