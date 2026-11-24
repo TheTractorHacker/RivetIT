@@ -49,7 +49,11 @@ function apiRewrapUserVaultKey(mysqli $mysqli, int $userId, string $oldPassword,
  */
 function apiAccountProofLockAcquire(mysqli $mysqli, int $userId, string $name = 'acctproof', int $waitSeconds = 5): bool
 {
-    $key = $name . ':' . $userId;
+    // IT-RT2: GET_LOCK names are server-wide, not per database; two installs on one MariaDB server would block each other's users. The name carries a
+    // digest of the database name (same pattern as vaultRevealLockName(); lock names are limited to 64 characters).
+    $dbr = @mysqli_query($mysqli, 'SELECT DATABASE()');
+    $dbrow = $dbr instanceof mysqli_result ? mysqli_fetch_row($dbr) : null;
+    $key = substr(sha1((string) ($dbrow[0] ?? '')), 0, 12) . ':' . $name . ':' . $userId;
     $r = mysqli_query($mysqli, "SELECT GET_LOCK('" . mysqli_real_escape_string($mysqli, $key) . "', " . max(0, $waitSeconds) . ')');
     $row = $r instanceof mysqli_result ? mysqli_fetch_row($r) : null;
     if ((int) ($row[0] ?? 0) !== 1) {

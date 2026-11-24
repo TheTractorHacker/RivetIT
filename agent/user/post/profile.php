@@ -326,7 +326,7 @@ if (isset($_POST['enable_mfa'])) {
     require_once "../../plugins/totp/totp.php";
 
     // Grab the code from the user
-    $verify_code = trim($_POST['verify_code']);
+    $verify_code = is_string($_POST['verify_code'] ?? null) ? trim($_POST['verify_code']) : '';   // IT-RT2: verify_code[] (an array) was a TypeError / HTTP 500
     // Ensure it's numeric
     if (!ctype_digit($verify_code)) {
         $verify_code = '';
