@@ -3,13 +3,13 @@ require_once "includes/inc_all_user.php";
 
 $sql_logins = mysqli_query($mysqli,
     "SELECT * FROM logs
-     WHERE (log_type = 'Login' OR log_type = 'Login 2FA') AND log_action = 'Success' AND log_user_id = $session_user_id
+     WHERE (log_type = 'Login' OR log_type = 'Login 2FA') AND log_action IN ('Success', 'Success (API)') AND log_user_id = $session_user_id
      ORDER BY log_id DESC LIMIT 10"
 );
 
 $sql_activity = mysqli_query($mysqli,
     "SELECT * FROM logs
-     WHERE log_user_id = $session_user_id AND log_type NOT LIKE 'Login%'
+     WHERE log_user_id = $session_user_id AND log_type NOT LIKE 'Login%' AND log_type <> 'API Login'
      ORDER BY log_id DESC LIMIT 15"
 );
 ?>
@@ -27,6 +27,7 @@ $sql_activity = mysqli_query($mysqli,
                     <th>Device</th>
                     <th>Browser</th>
                     <th>IP Address</th>
+                    <th>Via</th>
                 </tr>
             </thead>
             <tbody>
@@ -53,10 +54,11 @@ $sql_activity = mysqli_query($mysqli,
                     <td><i class="fas fa-fw fa-<?= $os_icon ?> text-secondary me-1"></i><?= $log_os ?></td>
                     <td><?= $log_browser ?></td>
                     <td><code class="text-secondary"><?= $log_ip ?></code></td>
+                    <td class="small"><?= $row['log_action'] === 'Success (API)' ? '<i class="fas fa-fw fa-mobile-alt text-secondary me-1"></i>Mobile app' : 'Web' ?></td>
                 </tr>
             <?php }
             if ($login_count === 0) { ?>
-                <tr><td colspan="4" class="text-center text-muted py-3">No sign-in history found.</td></tr>
+                <tr><td colspan="5" class="text-center text-muted py-3">No sign-in history found.</td></tr>
             <?php } ?>
             </tbody>
         </table></div>
