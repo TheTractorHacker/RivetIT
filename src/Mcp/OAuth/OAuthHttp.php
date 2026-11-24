@@ -98,7 +98,9 @@ final class OAuthHttp
     public static function allow(string $bucket, int $limit, int $windowSeconds): bool
     {
         try {
-            $limiter = new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), 'rivetit:');
+            // IT-RT6: the per-install namespace (rivetRedisKeyPrefix), like every other guard: installs sharing one Redis server must not share these counters
+            require_once __DIR__ . '/../../../includes/redis_guards.php';
+            $limiter = new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), rivetRedisKeyPrefix());
             $hit = $limiter->hit($bucket, $limit, $windowSeconds);
             if (!$hit['allowed']) {
                 header('Retry-After: ' . $hit['retry_after']);

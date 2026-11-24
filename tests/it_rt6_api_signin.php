@@ -76,7 +76,7 @@ mysqli_query($m, "SET GLOBAL log_output = 'TABLE'");
 mysqli_query($m, "SET GLOBAL general_log = 1");
 $tid = (int) $val('SELECT CONNECTION_ID()');
 $stmts = function () use ($m, $tid): int {
-    $r = mysqli_query($m, "SELECT COUNT(*) FROM mysql.general_log WHERE thread_id = $tid AND command_type IN ('Query','Execute') AND argument NOT LIKE '%general_log%'");
+    $r = mysqli_query($m, "SELECT COUNT(*) FROM mysql.general_log WHERE thread_id = $tid AND command_type IN ('Query','Execute') AND argument NOT LIKE '%general_log%' AND argument NOT LIKE 'SELECT log_id, log_created_at >= (%'");   // the log-window binary search (rivetLogsFloorIdSince) takes as many probes as the table's shape needs, whoever asks
     return (int) mysqli_fetch_row($r)[0];
 };
 $probe = function (string $ip, string $name, int $uid, string $email) use ($gate, $stmts, $reset): array {
@@ -154,6 +154,21 @@ if ($redis === null) {
     for ($i = 0; $i < 400; $i++) { if (api_crash_report_allowed('2001:db8:60:' . dechex(0x100 + $i) . '::1')) { $ok2++; } }
     itrtOk($ok + $ok2 <= 200, 'D2: the global ceiling holds: ' . ($ok + $ok2) . ' accepted in total from many addresses (cap 200 per 10 minutes)');
     itrtOk(!api_crash_report_allowed('198.18.92.1'), 'D3: after the ceiling a brand-new address is refused too');
+}
+// ---- E: the install namespace on the limiters that used the bare 'rivetit:' prefix
+if ($redis !== null) {
+    $client = rivetRedisProvider()->client();
+    $client->flushdb();
+    \ITFlow\Mcp\OAuth\OAuthHttp::allow('oauth:register:all', 60, 3600);
+    \ITFlow\Redis\RateLimit::hit('cron-run:x', 3, 60);
+    \ITFlow\Redis\Lock::acquire('cron:rt6', 30);
+    $keys = $client->keys('*');
+    $bare = array_values(array_filter($keys, fn($k) => str_starts_with((string) $k, 'rivetit:rl:') || str_starts_with((string) $k, 'rivetit:lock:')));
+    $ns = array_values(array_filter($keys, fn($k) => str_starts_with((string) $k, rivetRedisKeyPrefix())));
+    itrtOk($bare === [] && count($ns) >= 3, 'E1: the MCP OAuth limiter, the cron run-now limiter and the lock shim use the install namespace (' . implode(', ', array_map(fn($k) => substr((string) $k, 0, 40), $keys)) . ')');
+    $rt = (string) file_get_contents($root . '/mcp_server/ReadTools.php');
+    itrtOk(!str_contains($rt, "GlobalRedisClientProvider(), 'rivetit:')") && str_contains($rt, 'self::redisPrefix()'), 'E2: the MCP read limiter takes the install namespace');
+    $client->flushdb();
 }
 mysqli_query($m, "DELETE FROM users WHERE user_id = $u");
 $clean();
