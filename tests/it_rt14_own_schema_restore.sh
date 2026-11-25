@@ -71,6 +71,11 @@ check "view naming the own schema passes the backup-time check" ownview "$W/root
 check "view naming ANOTHER schema is refused" otherview "$W/root.cnf" 3
 check "view naming a case variant of the own schema is refused" casevariant "$W/root.cnf" 3
 check "trigger body naming the own schema is refused" ownbody "$W/root.cnf" 3
+# IT-RT14: the backup-time checker is bounded: a php that never returns ends as exit 124 after RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT seconds
+printf '#!/bin/sh\nsleep 60\n' > "$W/phpsleep"; chmod 755 "$W/phpsleep"
+t0=$SECONDS; rc=0
+( source "$LIB/common.sh"; set +e; RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT=2 rivetit_backup_dump_check "$W/root.cnf" "$W/ownview.sql" "$DB" "$W/phpsleep" ) >/dev/null 2>&1 || rc=$?
+[[ $rc -eq 124 && $((SECONDS - t0)) -lt 30 ]] && ok "a stuck checker is cut off (rc 124 after $((SECONDS - t0)) s)" || bad "timeout: rc=$rc after $((SECONDS - t0)) s (BEFORE code has no timeout and waits 60 s)"
 if grep -q -- '--deny-schemas-file=.*\.f$' "$W/php.args"; then bad "the checker still gets a predictable '<tmp>.f' deny list ($(grep deny-schemas "$W/php.args"))"; else ok "the deny list is the single mktemp file (no '.f' sibling): $(grep deny-schemas "$W/php.args" | sed 's|/tmp/[^ ]*/||' | cut -c1-60)"; fi
 if [[ -z "$(find "$W/tmp" /tmp -maxdepth 1 -name 'tmp.*.f' -newer "$W/install.log" 2>/dev/null)" ]]; then ok "no 'tmp.*.f' file was left in /tmp"; else bad "a 'tmp.*.f' file exists"; fi
 if grep -q "not confined" "$W/stderr" 2>/dev/null; then ok "the unconfined backup account is reported on stderr"; else bad "no note for the unconfined account ($(head -c 150 "$W/stderr"))"; fi

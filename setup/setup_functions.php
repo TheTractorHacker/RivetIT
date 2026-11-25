@@ -246,6 +246,11 @@ if (!function_exists('setupCheckRestoreSql')) {
             });
             $f->run($fh);
         } catch (RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'max_allowed_packet') && $stmtCap >= 256 * 1024 * 1024 && $packet - 16 >= 256 * 1024 * 1024) {
+                // IT-RT14: the binding cap is the wizard's own 256 MB, not the server's packet: telling the admin to raise max_allowed_packet would not help
+                throw new SetupRestoreRefused('a statement exceeds the wizard\'s statement limit (' . $stmtCap . '): ' . substr($e->getMessage(), 0, 200),
+                    'db.sql holds a statement larger than the browser restore accepts (256 MB); restore with deploy/restore_admin_zip.sh');
+            }
             if (str_contains($e->getMessage(), 'max_allowed_packet')) {
                 throw new SetupRestoreRefused('a statement exceeds the target\'s max_allowed_packet (' . $packet . '): ' . substr($e->getMessage(), 0, 200),
                     'db.sql holds a statement larger than the database server accepts (max_allowed_packet); raise it or restore with deploy/restore_admin_zip.sh');
@@ -472,20 +477,22 @@ if (!class_exists('SetupDiskBudget', false)) {
             // IT-RT13: the shared reservation file only coordinates CONCURRENT requests. When it cannot be trusted (another local account pre-created the directory,
             // a link, a file it owns) the request used to be refused, so one local account could block every setup restore. It now falls back to the live free-space
             // floor alone (this request's own chunk against the real free space; the byte caps are unchanged): other requests are no longer counted, but nobody is locked out.
-            if (!$this->lockDirOk(true) || is_link($this->lockFile)) {
+            // IT-RT14: without the posix extension the owner of the directory / file cannot be checked and the directory name would be one shared name ("rivetit-setup-u"): no shared file then
+            if (!function_exists('posix_geteuid') || !$this->lockDirOk(true) || is_link($this->lockFile)) {
                 return $this->reserveUnshared();
             }
             $fh = @fopen($this->lockFile, 'c+');
             if ($fh === false) {
                 return $this->reserveUnshared();
             }
-            @chmod($this->lockFile, 0600);
+            // IT-RT14: the inode / owner / link checks come BEFORE any chmod (a chmod follows a link that was swapped in after the open)
             $fst = @fstat($fh);
             $lst = @lstat($this->lockFile);
-            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile) || (function_exists('posix_geteuid') && (int) $fst['uid'] !== posix_geteuid())) {
+            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile) || (int) $fst['uid'] !== posix_geteuid()) {
                 fclose($fh);
                 return $this->reserveUnshared();
             }
+            @chmod($this->lockFile, 0600);
             try {
                 if (!flock($fh, LOCK_EX)) {
                     return $this->reserveUnshared();
@@ -497,7 +504,7 @@ if (!class_exists('SetupDiskBudget', false)) {
                 $now = time();
                 foreach ($map as $k => $e) {
                     $alive = is_array($e) && ($now - (int) ($e['t'] ?? 0)) < 21600
-                        && (!function_exists('posix_kill') || !isset($e['pid']) || @posix_kill((int) $e['pid'], 0));
+                        && (!function_exists('posix_kill') || !isset($e['pid']) || @posix_kill((int) $e['pid'], 0));   // (the file is only used with posix present)
                     if (!$alive || $k === $this->token) {
                         unset($map[$k]);
                         continue;

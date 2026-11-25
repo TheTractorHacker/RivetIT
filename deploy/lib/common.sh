@@ -611,7 +611,8 @@ rivetit_backup_dump_check() {
         # (no second, predictable temp file: the filtered list used to be "${deny_file}.f" in /tmp, which a local account could plant)
         args+=(--own-schema="${db}")
         [[ "$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && args+=(--own-schema-ci)
-        "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
+        # IT-RT14: bounded (the checker reads about 9 MB/s): a stuck or very slow run ends as exit 124, which deploy/backup.sh reports as "the restore check did not complete"
+        timeout "${RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT:-1800}" "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
         exit "${rc}"
     )
 }
