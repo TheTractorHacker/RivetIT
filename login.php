@@ -295,7 +295,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
             header("HTTP/1.1 429 Too Many Requests");
             header("Retry-After: $pm_wait");
             $pm_thr_desc = "Too many department MFA attempts for " . $pm_row['user_email'];   // IT-RT9: raw (logAction escapes once)
-            if (!$pm_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, $pm_thr_desc, 400, 'Too many department MFA attempts for %')) {   // IT-RT4: deduped like the password step
+            if (!$pm_busy && rivetLogRoomWide('Login', 'Throttled', $pm_thr_desc, 'Department MFA lock: further refused attempts in this window are not logged one by one (first row per account, then this summary)')) {   // IT-RT11: one row per account + one summary per window, not one per attacker address
                 logAction("Login", "Throttled", $pm_thr_desc);
             }
             // IT-RT5: a busy lock (another code check for the same account is running) is not a throttle: say so, the person can retry at once
@@ -683,7 +683,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             $mfa_throttled = true;
                             header("HTTP/1.1 429 Too Many Requests");
                             header("Retry-After: $mfa_wait");
-                            if (!$mfa_busy && rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many MFA attempts for " . $selectedRow['user_email'], 400, 'Too many MFA attempts for %')) {   // IT-RT4: deduped like the password step
+                            if (!$mfa_busy && rivetLogRoomWide('Login', 'Throttled', "Too many MFA attempts for " . $selectedRow['user_email'], 'MFA lock: further refused attempts in this window are not logged one by one (first row per account, then this summary)')) {   // IT-RT11: one row per account + one summary per window   // IT-RT4: deduped like the password step
                                 logAction("Login", "Throttled", "Too many MFA attempts for " . $selectedRow['user_email']);
                             }
                             $response = "

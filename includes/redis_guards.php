@@ -883,6 +883,24 @@ function rivetRecognisedCached(\mysqli $db, string $email, string $ip): bool
 }
 
 /**
+ * IT-RT11: room to write a 'Throttled' row for a flood that comes from MANY addresses at ONE target (the web second-factor lock: 40 addresses guessing one account's code wrote
+ * one row per address, rivetLogRoom() being per address bucket). One full row per distinct description (the target) per window, then ONE summary row per type + action per
+ * window; the rest are not written. The counters run with Redis or, without it, in the local slot store, so a database-only install is bounded too.
+ * @return bool true when the caller should write its own full row (the first one for this description in the window)
+ */
+function rivetLogRoomWide(string $type, string $action, string $description, string $summaryText, int $window = 300): bool
+{
+    if (rivetRateLimit('logroomw-first:' . sha1($type . '|' . $action . '|' . $description), 1, $window, false, true)['allowed']) {
+        return true;
+    }
+    if (rivetRateLimit('logroomw-summary:' . sha1($type . '|' . $action), 1, $window, false, true)['allowed'] && function_exists('logAction')) {
+        logAction($type, $action, $summaryText);
+    }
+
+    return false;
+}
+
+/**
  * IT-RT4: room to write one more refusal / failure log row. A refused request used to write a row every time (373 rows/s from one address), which fills
  * the disk and pushes real rows (a user's recognised sign-in) out of every row-bounded lookup. At most $max rows of this type+action per client address BUCKET
  * per $window seconds, and when $description is given an identical one is written once. A Redis counter filters the repeats cheaply; the database check
