@@ -1,5 +1,9 @@
 <?php
 require_once "includes/inc_all_admin.php";
+// IT-RT12: an install with a mail server but no provider is sent as standard SMTP (cron/mail_queue.php, mailConfigured()); show what is really happening, and saving unchanged keeps it on.
+if (empty($config_smtp_provider) && !empty($config_smtp_host)) {
+    $config_smtp_provider = 'standard_smtp';
+}
  ?>
 
     <div class="card">
