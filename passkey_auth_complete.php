@@ -131,13 +131,16 @@ try {
     ))['c']);
 
     if ($ip_prev === 0 && $ua_prev === 0 && !empty($config_smtp_host)) {
+        // IT-RT13: the queue binds its values, so they go in RAW (the $user_name / $session_* copies are SQL-escaped: O\'Neil); only the HTML body is escaped, once, per sink
+        $rawName = (string) $userRow['user_name'];
+        $rawUa = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
         $data = [[
             'from'           => $config_mail_from_email,
-            'from_name'      => $config_mail_from_name,
-            'recipient'      => $user_email,
-            'recipient_name' => $user_name,
+            'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+            'recipient'      => (string) $userRow['user_email'],
+            'recipient_name' => $rawName,
             'subject'        => 'New login to your ' . APP_NAME . ' account',
-            'body'           => "Hi $user_name,<br><br>A passkey sign-in was detected from a new device or location.<br><br>IP: $session_ip<br>Browser: $session_user_agent<br><br>If this was not you, please contact your administrator immediately.",
+            'body'           => 'Hi ' . htmlspecialchars($rawName, ENT_QUOTES, 'UTF-8') . ',<br><br>A passkey sign-in was detected from a new device or location.<br><br>IP: ' . htmlspecialchars((string) getIP(), ENT_QUOTES, 'UTF-8') . '<br>Browser: ' . htmlspecialchars($rawUa, ENT_QUOTES, 'UTF-8') . '<br><br>If this was not you, please contact your administrator immediately.',
         ]];
         addToMailQueue($data);
     }

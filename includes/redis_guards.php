@@ -1064,7 +1064,7 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
         $text = "Further '$action' rows are suppressed: the ceiling of $globalMax rows per " . max(1, intdiv($window, 60)) . ' minutes across all addresses was reached' . ($capLike !== '' ? ' (' . rtrim($capLike, '%') . '...)' : '');
         // IT-RT8: count the suppressed refusals (Redis, or the local file counter without it) and keep that number in the summary row: 1st, 2nd, 4th, 8th... and every 30 s
         $ck = 'logroom-supp:' . sha1($type . '|' . $action . '|' . $capLike);
-        $n = 1000000 - (int) rivetRateLimit($ck, 1000000, max(1, $window), false, true)['remaining'];
+        $n = max(1, 1000000 - (int) rivetRateLimit($ck, 1000000, max(1, $window), false, true)['remaining']);   // IT-RT13: a store that cannot count answers remaining = limit (n 0): this refusal is at least 1
         $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
         $floor = rivetLogsFloorIdSince($db, $window);
         $now = rivetGuardNow($db);
@@ -1115,7 +1115,7 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
     try {
         // IT-RT8: the counter also runs without Redis (a local file counter), so a database-only install records how many attempts were refused too
         $nk = 'logroom-n:' . sha1($type . '|' . $action . '|' . $bucket . '|' . $description);
-        $n = 1000000 - (int) rivetRateLimit($nk, 1000000, max(1, $window), false, true)['remaining'];
+        $n = max(1, 1000000 - (int) rivetRateLimit($nk, 1000000, max(1, $window), false, true)['remaining']);   // IT-RT13: as above
         // IT-RT7: the row is rewritten at the 1st, 2nd, 4th, 8th... refusal (so the number it shows is never more than half of the true one, however short the burst)
         // and otherwise at most every 30 s. It used to be only every 30 s: after a burst of 500 the row said 27.
         $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
