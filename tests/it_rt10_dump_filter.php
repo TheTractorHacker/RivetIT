@@ -71,5 +71,18 @@ rt10_accept('SET on a ROW variable field', $trig("DECLARE r ROW (a INT, b INT); 
 rt10_refuse('SET on a system variable still refused', $trig("SET max_statement_time = 0;"));
 rt10_refuse('SET session.x still refused', $trig("SET session.max_statement_time = 0;"));
 
+// --- DROP / LOCK TABLES exact shapes (the server refuses the rest after the drops) ---------------------------------------------------------------------------
+rt10_accept('DROP TABLE IF EXISTS `x`', "DROP TABLE IF EXISTS `x`;\n");
+rt10_accept('DROP VIEW x', "DROP VIEW x;\n");
+rt10_accept('DROP TRIGGER IF EXISTS `x`', "DROP TRIGGER IF EXISTS `x`;\n");
+rt10_refuse('DROP TABLE with a trailing statement fragment', "DROP TABLE IF EXISTS `zz1` -- x\nSET SESSION foo = 1;\n");
+rt10_refuse('DROP TABLE a, b', "DROP TABLE `a`, `b`;\n");
+rt10_refuse('DROP TABLE IF EXISTS `x` CASCADE', "DROP TABLE IF EXISTS `x` CASCADE;\n");
+rt10_refuse('DROP TABLE without a name', "DROP TABLE;\n");
+rt10_accept('LOCK TABLES `x` WRITE', "LOCK TABLES `x` WRITE;\n");
+rt10_accept('LOCK TABLES a READ LOCAL, b LOW_PRIORITY WRITE', "LOCK TABLES `a` READ LOCAL, `b` LOW_PRIORITY WRITE;\n");
+rt10_refuse('LOCK TABLES junk', "LOCK TABLES `x` WRITE junk;\n");
+rt10_refuse('LOCK TABLES trailing comma', "LOCK TABLES `x` WRITE,;\n");
+
 echo $fail === 0 ? "PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

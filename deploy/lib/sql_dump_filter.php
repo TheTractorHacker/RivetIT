@@ -949,6 +949,15 @@ final class RivetSqlDumpFilter
                 if ($qual || $over > 0) {
                     $this->fail('a schema-qualified name (or an overlong list) in DROP');
                 }
+                // IT-RT10: exactly "DROP <kind> [IF EXISTS] name" (the server refuses anything else, after the earlier drops have run)
+                $di = 2;
+                if (($t[$di][1] ?? '') === 'IF' && ($t[$di + 1][1] ?? '') === 'EXISTS' && ($t[$di][0] ?? '') === 'W') {
+                    $di += 2;
+                }
+                if (!isset($t[$di]) || !in_array($t[$di][0], ['Q', 'W'], true)) {
+                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name"');
+                }
+                $this->exactly($t, $di + 1, 'DROP <kind> [IF EXISTS] name');
                 foreach ($t as $x) {
                     if ($x[0] === 'P' && $x[1] === '.') {
                         $this->fail('a schema-qualified name in DROP');
@@ -994,6 +1003,32 @@ final class RivetSqlDumpFilter
                 $this->needPriv('SELECT', 'LOCK TABLES');
                 if ($qual || $over > 0) {
                     $this->fail('a schema-qualified name (or an overlong list) in LOCK TABLES');
+                }
+                // IT-RT10: "LOCK TABLES `a` WRITE, `b` READ LOCAL ..." and nothing else (the server refuses the rest after the drops)
+                $li = 2;
+                $nt = count($t);
+                while (true) {
+                    if (!isset($t[$li]) || !in_array($t[$li][0], ['Q', 'W'], true)) {
+                        $this->fail('LOCK TABLES is only accepted as "LOCK TABLES `name` [READ [LOCAL] | [LOW_PRIORITY] WRITE], ..."');
+                    }
+                    $li++;
+                    if (($t[$li][1] ?? '') === 'READ') {
+                        $li++;
+                        if (($t[$li][1] ?? '') === 'LOCAL') {
+                            $li++;
+                        }
+                    } elseif (($t[$li][1] ?? '') === 'LOW_PRIORITY' && ($t[$li + 1][1] ?? '') === 'WRITE') {
+                        $li += 2;
+                    } elseif (($t[$li][1] ?? '') === 'WRITE') {
+                        $li++;
+                    }
+                    if ($li >= $nt) {
+                        break;
+                    }
+                    if (($t[$li][1] ?? '') !== ',' || ($t[$li][0] ?? '') !== 'P') {
+                        $this->fail('LOCK TABLES is only accepted as "LOCK TABLES `name` [READ [LOCAL] | [LOW_PRIORITY] WRITE], ..."');
+                    }
+                    $li++;
                 }
                 foreach ($t as $x) {
                     if ($x[0] === 'P' && $x[1] === '.') {
