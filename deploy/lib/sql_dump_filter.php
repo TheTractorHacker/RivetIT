@@ -59,7 +59,9 @@ final class RivetSqlDumpFilter
     private const QUOTED_FUNC_DENY = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
         'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT'];
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
-    private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
+    private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
+    /** IT-RT10: functions whose value differs between the private test server and the target (or between two runs): refused in every expression of a CREATE TABLE (DEFAULT, generated column, CHECK, PARTITION BY), quoted or not, with or without parentheses */
+    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'SYS_GUID', 'RAND', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK'];
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -640,6 +642,11 @@ final class RivetSqlDumpFilter
             // IT-RT9: views too (the trigger / routine checks run at the end of the statement and only for those): the test import runs as another account in a schema of another server
             $this->fail('an environment function (' . trim($this->l1[1], '`') . '()) in a view body is not accepted (the test import runs as another account)');
         }
+        if ($type === 'W' && in_array($text, ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER'], true) && ($this->tok[0][1] ?? '') === 'CREATE'
+            && $this->inBody() && $this->isViewStatement() && !($this->l1 !== null && $this->l1[0] === 'P' && $this->l1[1] === '.')) {
+            // IT-RT10: CURRENT_USER needs no parentheses: a view that selects it runs as the test account in the test import and as the real one later
+            $this->fail('an environment function (' . $text . ') in a view body is not accepted (the test import runs as another account)');
+        }
         if ($type === 'W' && $text === 'DIAGNOSTICS' && ($this->tok[0][1] ?? '') === 'CREATE' && $this->inBody()
             && !($this->l1 !== null && $this->l1[0] === 'P' && $this->l1[1] === '.')) {
             // IT-RT9: GET DIAGNOSTICS hands a body the server's own error text (which names the schema, the version, the paths), so a body can branch on where it runs.
@@ -660,8 +667,8 @@ final class RivetSqlDumpFilter
             // @@datadir, @@hostname, @@port, @@server_id ... tell the two apart, so a trigger could behave only in the real import (after the drop)
             // IT-RT9: only the SESSION variables the import itself pins (or the dump writes); @@collation_database / _server, @@character_set_database / _server / _system
             // and the rest depend on the schema's default collation or on the server's configuration, which the test import cannot reproduce for every setup
-            if ($first === 'CREATE' && !preg_match('/^(sql_mode|time_zone|autocommit|foreign_key_checks|unique_checks|sql_notes|sql_quote_show_create|character_set_client|character_set_connection|character_set_results|collation_connection)$/', $sv)) {
-                $this->fail('@@' . substr($sv, 0, 30) . ' in a view/trigger/routine body is not accepted (only sql_mode, time_zone and the client / connection / results character set and connection collation may be read: the others differ between the test server and the target)');
+            if ($first === 'CREATE' && !preg_match('/^(sql_mode|autocommit|foreign_key_checks|unique_checks|sql_notes|sql_quote_show_create|character_set_client|character_set_connection|character_set_results)$/', $sv)) {
+                $this->fail('@@' . substr($sv, 0, 30) . ' in a view/trigger/routine body is not accepted (only sql_mode and the client / connection / results character set may be read; time_zone and collation_connection follow the own configuration of the target: the others differ between the test server and the target)');
             }
             // IT-RT7: a plain session READ inside a body or view is harmless and legitimate (SET x = @@session.sql_mode); every way to WRITE one is refused
             // by checkBodySet() (only NEW.col / @user_var / a parameter / a DECLAREd local may be assigned, SET STATEMENT and SET CHARSET are refused).
@@ -1121,6 +1128,9 @@ final class RivetSqlDumpFilter
                 $this->fail('CREATE TABLE must be "CREATE TABLE name (...)" with no LIKE / AS / SELECT / schema-qualified name');
             }
         }
+        if ($type === 'TABLE') {
+            $this->checkTableExpressions($t, $j + 1);
+        }
         if ($type === 'INDEX' && $qual) {
             $this->fail('a schema-qualified name in CREATE INDEX');
         }
@@ -1137,6 +1147,65 @@ final class RivetSqlDumpFilter
         }
 
         return $type === 'TRIGGER' || $type === 'PROCEDURE' || $type === 'FUNCTION';
+    }
+
+    /**
+     * IT-RT10: a CREATE TABLE expression (DEFAULT, generated column AS, CHECK, PARTITION BY) is evaluated by the server at INSERT time, so a call to
+     * something environment-dependent (USER(), `CONNECTION_ID`(), `UUID_SHORT`(), VERSION(), CURRENT_USER ...) lets a dump pass the test import and fail in
+     * the real one after the drop. Refused quoted or not, with or without parentheses; only name positions (REFERENCES `version` (...), a key part list
+     * "KEY `k` (`version`(10))") are left alone: they sit outside an expression, which starts at DEFAULT / AS / CHECK / PARTITION and ends at the next
+     * comma (or closing parenthesis) of the same level.
+     *
+     * @param list<array{0:string,1:string}> $t
+     */
+    private function checkTableExpressions(array $t, int $open): void
+    {
+        $n = count($t);
+        $depth = 0;
+        $exprAt = -1;   // the depth the current expression started at, -1 = not in an expression
+        for ($k = $open; $k < $n; $k++) {
+            [$ty, $tx] = $t[$k];
+            if ($ty === 'P') {
+                if ($tx === '(') {
+                    $depth++;
+                } elseif ($tx === ')') {
+                    $depth--;
+                    if ($exprAt >= 0 && $depth < $exprAt) {
+                        $exprAt = -1;
+                    }
+                } elseif ($tx === ',' && $exprAt >= 0 && $depth === $exprAt) {
+                    $exprAt = -1;
+                }
+                continue;
+            }
+            if ($ty === 'W' && in_array($tx, ['DEFAULT', 'AS', 'CHECK', 'PARTITION'], true) && $exprAt < 0) {
+                // "DEFAULT CHARSET=utf8mb4" after the column list is a table option; harmless (no call follows) and handled the same way
+                $exprAt = $tx === 'PARTITION' ? 0 : $depth;
+                continue;
+            }
+            if ($exprAt < 0 || !in_array($ty, ['W', 'Q'], true)) {
+                continue;
+            }
+            $name = strtoupper(trim($tx, '`'));
+            if (!in_array($name, self::TABLE_EXPR_DENY, true)) {
+                continue;
+            }
+            $prev = $t[$k - 1] ?? ['', ''];
+            if ($prev[0] === 'P' && $prev[1] === '.') {
+                continue;   // t.`version`: a column of a table
+            }
+            if ($prev[0] === 'W' && in_array($prev[1], ['REFERENCES', 'TABLE', 'INTO'], true)) {
+                continue;
+            }
+            $call = ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(';
+            if ($ty === 'Q' && !$call) {
+                continue;   // a quoted name that is not called is a column
+            }
+            if ($ty === 'W' && !$call && !in_array($name, ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER'], true)) {
+                continue;
+            }
+            $this->fail($name . ' in a CREATE TABLE expression (DEFAULT / generated column / CHECK) is not accepted in a backup dump (its value differs between the test import and the real one)');
+        }
     }
 
     /** The text of a name token: `name` and 'name' unquoted (doubled quotes folded), a word as it is. */
@@ -1243,6 +1312,7 @@ final class RivetSqlDumpFilter
         }
         for ($k = $bs; $k < $n; $k++) {
             if ($t[$k][0] === 'Q' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !(($t[$k - 1][0] ?? '') === 'P' && ($t[$k - 1][1] ?? '') === '.')
+                && !(($t[$k - 1][0] ?? '') === 'W' && ($t[$k - 1][1] ?? '') === 'INTO')   // IT-RT10: INSERT INTO `user` (`id`) names a table
                 && in_array(strtoupper(trim($t[$k][1], '`')), self::BODY_ENV_FUNCS, true)) {
                 $this->fail('a quoted environment function (' . trim($t[$k][1], '`') . '()) in a trigger/routine body is not accepted (the test import runs in a differently named schema and as another account)');
             }
@@ -1251,12 +1321,18 @@ final class RivetSqlDumpFilter
             }
             if ($t[$k][1] === 'SET') {
                 $this->checkBodySet($t, $k, $bs, $locals);
-            } elseif (in_array($t[$k][1], ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][1] ?? '') === '(') {
+            } elseif (in_array($t[$k][1], ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][1] ?? '') === '(' && !$this->afterInto($t, $k)) {
                 $this->fail('DATABASE() / SCHEMA() in a trigger/routine body is not accepted (the test import runs in a differently named schema)');
-            } elseif (in_array($t[$k][1], ['CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'], true) || ($t[$k][1] === 'USER' && ($t[$k + 1][1] ?? '') === '(')) {
+            } elseif (in_array($t[$k][1], ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER'], true) || ($t[$k][1] === 'USER' && ($t[$k + 1][1] ?? '') === '(' && !$this->afterInto($t, $k))) {
                 $this->fail('a user function in a trigger/routine body is not accepted (the test import runs as another account)');
             }
         }
+    }
+
+    /** IT-RT10: the word at $k is a table name: it follows INTO ("INSERT INTO user (id) ..."), so the "(" is a column list, not a call */
+    private function afterInto(array $t, int $k): bool
+    {
+        return ($t[$k - 1][0] ?? '') === 'W' && ($t[$k - 1][1] ?? '') === 'INTO';
     }
 
     /** IT-RT6: the first word of a statement; a BEGIN after THEN / ELSE / DO / LOOP / REPEAT is a block only when one of these follows (an expression cannot continue with them). */
@@ -1312,6 +1388,8 @@ final class RivetSqlDumpFilter
                 $j = $i + 1;
                 if (in_array(strtolower(trim($tk[1], '`')), ['new', 'old'], true) && $tk[0] !== 'V') {
                     $j = $i + 3;   // NEW . column
+                } elseif ($tk[0] !== 'V' && ($t[$i + 1][0] ?? '') === 'P' && ($t[$i + 1][1] ?? '') === '.') {
+                    $j = $i + 3;   // IT-RT10: a field of a DECLAREd ROW variable ("SET r.a = 1")
                 }
                 $nx = $t[$j] ?? ['', ''];
                 $ok = $nx[0] === 'P' && ($nx[1] === '=' || ($nx[1] === ':' && ($t[$j + 1][0] ?? '') === 'P' && ($t[$j + 1][1] ?? '') === '='));
@@ -1490,6 +1568,7 @@ final class RivetSqlDumpFilter
                     }
                 }
             } elseif ($ty === 'Q' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !($prevT[0] === 'P' && $prevT[1] === '.')
+                && !($prevT[0] === 'W' && $prevT[1] === 'INTO')   // IT-RT10: INSERT INTO `user` (`id`) names a table
                 && in_array(strtoupper(trim($tx, '`')), self::BODY_ENV_FUNCS, true)) {
                 $this->fail($why . ' (a quoted environment function ' . trim($tx, '`') . '() in a body: the test import runs in another schema and as another account)');
             } elseif ($ty === 'W' && $tx === 'SET') {
@@ -1498,9 +1577,9 @@ final class RivetSqlDumpFilter
                     $visible += $sc;
                 }
                 $this->checkBodySet($t, $k, $bs, $visible);
-            } elseif ($ty === 'W' && in_array($tx, ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(') {
+            } elseif ($ty === 'W' && in_array($tx, ['DATABASE', 'SCHEMA'], true) && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !$this->afterInto($t, $k)) {
                 $this->fail($why . ' (DATABASE() / SCHEMA() in a body: the test import runs in a differently named schema, so a body could behave differently there)');
-            } elseif ($ty === 'W' && (in_array($tx, ['CURRENT_USER', 'SESSION_USER', 'SYSTEM_USER'], true) || ($tx === 'USER' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '('))) {
+            } elseif ($ty === 'W' && (in_array($tx, ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER'], true) || ($tx === 'USER' && ($t[$k + 1][0] ?? '') === 'P' && ($t[$k + 1][1] ?? '') === '(' && !$this->afterInto($t, $k)))) {
                 $this->fail($why . ' (a user function in a body: the test import runs as another account, so a body could behave differently there)');
             } elseif ($ty === 'W' && $tx === 'END') {
                 $closes = ($prevIsSemi || isset($opened[$k - 1]))

@@ -40,7 +40,7 @@ foreach (['@@collation_database', '@@collation_server', '@@character_set_databas
     rt9_refuse("body reads $v", $trig("IF $v <> 'x' THEN SET NEW.a = 1; END IF;"), 'not accepted');
     rt9_refuse("single statement reads $v", $one("SET NEW.a = $v"), 'not accepted');
 }
-foreach (['@@sql_mode', '@@time_zone', '@@character_set_client', '@@collation_connection', '@@character_set_results', '@@character_set_connection', '@@foreign_key_checks'] as $v) {
+foreach (['@@sql_mode', '@@character_set_client', '@@character_set_results', '@@character_set_connection', '@@foreign_key_checks'] as $v) {
     rt9_accept("body reads $v", $trig("SET NEW.a = $v;"));
 }
 foreach (['UUID_SHORT()', '`UUID_SHORT`()'] as $f) {
