@@ -22,7 +22,7 @@ if (function_exists('backup_column_is_generated')) {
     $ok(false, 'backup_column_is_generated() does not exist (BEFORE code)');
 }
 $sock = (string) getenv('DSC_SOCK'); $db = (string) getenv('DSC_DB'); $u = (string) getenv('DSC_USER'); $pw = (string) getenv('DSC_PASS');
-if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "NOTE: part 2 skipped (no private scratch server)\n"; echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1); }
+if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "SKIP  part 2 (no private scratch server: DSC_SOCK under /tmp, DSC_DB containing scratch)\n"; echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1); }
 mysqli_report(MYSQLI_REPORT_OFF);
 $m = new mysqli('localhost', $u, $pw, $db, 0, $sock); $m->set_charset('utf8mb4');
 $m->query('DROP TABLE IF EXISTS g_t');
