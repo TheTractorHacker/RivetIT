@@ -140,6 +140,7 @@ function taskStatus(mysqli $db, int $runId, string $title): ?string { return q1(
 section('Schema: this scratch DB is at the base version, then the lifecycle migration upgrades it');
 $suffix = substr(md5((string) getmypid() . microtime()), 0, 6);
 $SKIP_MIG = getenv('RIVETIT_TEST_SKIP_MIGRATION') === '1'; // loading two full db.sql copies is slow on a busy server; run the full test before release
+if ($SKIP_MIG) { fwrite(STDERR, "SKIP: migration section skipped by RIVETIT_TEST_SKIP_MIGRATION=1 (the rest of the test ran); run it without the variable before a release.\n"); echo "SKIP: migration section skipped by RIVETIT_TEST_SKIP_MIGRATION=1\n"; }
 if (!$SKIP_MIG) {
 $ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '';
 if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases). Exiting 77 = SKIPPED, not passed.\n"); exit(77); }

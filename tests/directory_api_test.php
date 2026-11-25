@@ -531,7 +531,7 @@ if ($RATE) {
     [$s] = get('/api/v1/departments/' . $dA, $tA);
     ok($s === 200, 'the limit is per client: another client is unaffected');
 } else {
-    echo "  skip rate-limit check (run with DIRTEST_RATELIMIT=1; Redis guards are off in this mode)\n";
+    echo "SKIP: rate-limit check (run with DIRTEST_RATELIMIT=1; Redis guards are off in this mode)\n";
 }
 
 echo "\n" . $PASS . " passed, " . count($FAIL) . " failed\n";
