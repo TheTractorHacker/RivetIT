@@ -61,6 +61,11 @@ if (!is_string($lx_name) || !is_string($lx_version) || rivetLxParseName($lx_name
 if (!rivetLxReady($mysqli)) {
     lx_reply(503, ['error' => 'Not available.', 'code' => 'unavailable']);
 }
+// IT-RT10: the failure budget is looked at BEFORE the credential is checked (a peek, nothing spent): once an address bucket has used up its 10 failures in 10 minutes nothing
+// more is verified or written for it (the refusal rows used to continue after the 429)
+if (rivetRateLimitSpent('api:lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600)) {
+    lx_reply(429, ['error' => 'Too many failed attempts. Try again later.', 'code' => 'rate_limited'], ['Retry-After: 60']);
+}
 $lx_v = rivetLxVerifyCredential($mysqli, $lx_cred, $lx_name, $lx_version);
 if (!$lx_v['ok']) {
     $lx_ok = api_rate_limit('lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600, false, true);   // IT-RT8: per address bucket; the row below is written only inside the budget and the room
