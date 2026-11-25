@@ -75,8 +75,11 @@ if ($oauth_auth === null) {
     if ($oauth_cid > 0) {
         rivetRateLimit('oauth-fail-cl:' . substr(hash('sha256', $oauth_cid . '|' . $oauth_bucket), 0, 24), 1000, 600, false, true);
     }
-    // IT-RT6: room-limited like the other refusal rows (per bucket, and a global ceiling), so a flood cannot write a log row per request
-    if (rivetLogRoom($mysqli, 'Integration Token', 'Failed', $oauth_ip, 25, 600, null, 400)) {
+    // IT-RT6: room-limited like the other refusal rows (per bucket, and a global ceiling), so a flood cannot write a log row per request.
+    // IT-RT14: these rows ARE the database-counted brake behind the local counters (recentFailures() above, the only limit left when Redis is down and a source has filled its own
+    // counter slice), so the all-addresses ceiling is 4000 per 10 minutes, not 400: 20 buckets at 20 failures each used to spend it and switch the brake off for everybody else
+    // (a single source then ran unlimited bcrypt checks). The per-bucket cap of 25 still bounds one source; 4000 rows is about 200 buckets all guessing at once.
+    if (rivetLogRoom($mysqli, 'Integration Token', 'Failed', $oauth_ip, 25, 600, null, 4000)) {
         IntegrationAuth::audit($mysqli, 'Integration Token', 'Failed', 'Token request refused (invalid client credentials, revoked or expired client or secret, or IP not allowed)', $oauth_cid, $oauth_ip);
     }
     ApiResponse::error(401, 'invalid_client', 'Client authentication failed.');

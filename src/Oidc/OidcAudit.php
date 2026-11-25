@@ -54,7 +54,7 @@ final class OidcAudit
         if ($result !== 'ok' && $type !== 'budget' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
             $b = rivetAddressBucket($ip);
             $fam = $counted ? 'oidc-rows-cnt' : ($result === 'refused' ? 'oidc-rows' : 'oidc-rows-info');
-            $famAll = $counted ? 200 : 600;
+            $famAll = $counted ? 4000 : 600;   // IT-RT14: the counted rows ARE the database lockout (allow() below); 200 per 5 minutes was spent by ~4 buckets, then one source guessed unchecked with Redis down and its slice full
             if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true, $b)['allowed'] || !rivetRateLimit($fam . '-all', $famAll, 300, false, true)['allowed']) {
                 if ($result === 'refused' && rivetRateLimit('oidc-rows-summary', 1, 300, false, true)['allowed']) {
                     self::record($db, 'budget', 'info', 'refused_rows_suppressed', 0, 0, 'refused-event rows are being dropped (flood); the lockout still counts failed client authentication');
