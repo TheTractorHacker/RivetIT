@@ -68,14 +68,15 @@ if (isset($_POST['edit_your_user_details'])) {
         $subject = "$config_app_name account update confirmation for $name";
         $body = "Hi $name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>$details</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name<br>$session_company_name";
 
+        // IT-RT12: every value above went through sanitizeInput() (O\'Brien): the queue binds its values, so they go in as typed (as login.php does)
         $data = [
             [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $user_old_email,
+                'from' => mailTemplateUndoSqlEscape((string) $config_mail_from_email),
+                'from_name' => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+                'recipient' => mailTemplateUndoSqlEscape((string) $user_old_email),
                 'recipient_name' => $name,
-                'subject' => $subject,
-                'body' => $body
+                'subject' => mailTemplateUndoSqlEscape((string) $subject),
+                'body' => mailTemplateUndoSqlEscape((string) $body)
             ]
         ];
         $mail = addToMailQueue($data);
@@ -196,14 +197,15 @@ if (isset($_POST['edit_your_user_password'])) {
         $subject = "$config_app_name account update confirmation for $name";
         $body = "Hi $name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>$details</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name";
 
+        // IT-RT12: every value above went through sanitizeInput() (O\'Brien): the queue binds its values, so they go in as typed (as login.php does)
         $data = [
             [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $user_email,
+                'from' => mailTemplateUndoSqlEscape((string) $config_mail_from_email),
+                'from_name' => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+                'recipient' => mailTemplateUndoSqlEscape((string) $user_email),
                 'recipient_name' => $name,
-                'subject' => $subject,
-                'body' => $body
+                'subject' => mailTemplateUndoSqlEscape((string) $subject),
+                'body' => mailTemplateUndoSqlEscape((string) $body)
             ]
         ];
         $mail = addToMailQueue($data);
@@ -465,14 +467,15 @@ if (isset($_POST['disable_mfa'])){
         $subject = "$config_app_name account update confirmation for $session_name";
         $body = "Hi $session_name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>2FA was disabled.</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name<br>$session_company_name";
 
+        // IT-RT12: every value above went through sanitizeInput() (O\'Brien): the queue binds its values, so they go in as typed (as login.php does)
         $data = [
             [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $session_email,
+                'from' => mailTemplateUndoSqlEscape((string) $config_mail_from_email),
+                'from_name' => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+                'recipient' => mailTemplateUndoSqlEscape((string) $session_email),
                 'recipient_name' => $session_name,
-                'subject' => $subject,
-                'body' => $body
+                'subject' => mailTemplateUndoSqlEscape((string) $subject),
+                'body' => mailTemplateUndoSqlEscape((string) $body)
             ]
             ];
         $mail = addToMailQueue($data);
