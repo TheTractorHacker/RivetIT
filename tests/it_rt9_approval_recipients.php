@@ -21,7 +21,10 @@ itrtOk($names('technical') === ['Tech'], 'A1: technical approval goes to the fla
 itrtOk($names('billing') === ['Prim'], 'A2: billing with nobody flagged falls back to the primary contact (' . implode(',', $names('billing')) . ')');
 $ins("contact_name='Bill', contact_email='not-an-address', contact_client_id=$cid, contact_billing=1");
 itrtOk($names('billing') === ['Prim'], 'A3: a flagged contact without a valid e-mail does not count, the fallback still applies');
+mysqli_query($m, "INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.237' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
+mysqli_query($m, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT10: set its own precondition (mail on)
 itrtOk(taskClientApprovalReachable($m, 'technical', $cid, 0) && taskClientApprovalReachable($m, 'billing', $cid, 0) && !taskClientApprovalReachable($m, 'technical', 0, 0), 'A4: the reachability check follows the same rule');
 itrtOk(taskClientApprovalRecipients($m, 'any', $cid) === [] && taskClientApprovalRecipients($m, 'technical', 0) === [], 'A5: other types / no department: nobody');
 mysqli_query($m, "DELETE FROM contacts WHERE contact_email LIKE '%r9appr.test'");
+mysqli_query($m, "UPDATE settings SET config_smtp_host = '' WHERE company_id = 1");
 itrtDone();

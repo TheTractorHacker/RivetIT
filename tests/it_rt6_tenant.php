@@ -154,8 +154,9 @@ foreach ($cases as [$tk, $sc, $ty, $label]) {
     $b = $n(); $r = $appr($tk, $sc, $ty);
     dsF_ok($n() === $b && ($r['flashes'][0][0] ?? '') === 'error', "ND-13/14: $label: refused, no approval row is written (" . ($r['flashes'][0][1] ?? '') . ')');
 }
+// IT-RT10: mail is switched on BEFORE the first control (the technical approval below needs a mailable contact or a portal login)
+mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // mail on; the no-mail portal rules are tested in it_rt9_approval_recipients
 $b = $n(); $r = $appr(46, 'client', 'technical'); dsF_ok($n() === $b + 1, 'control: a department ticket\'s technical approval is accepted');
-mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT9: with no mail configured a contact needs a portal login
 $b = $n(); $r = $appr(46, 'client', 'any'); dsF_ok($n() === $b + 1, 'control: the ticket contact approval is accepted when the ticket has a contact');
 $b = $n(); $r = $appr(47, 'client', 'technical'); dsF_ok($n() === $b + 1, 'control: a project-only task of a department may ask that department\'s technical contacts');
 $b = $n(); $r = $appr(45, 'internal', 'any'); dsF_ok($n() === $b + 1, 'control: an internal approval on a global ticket is accepted');
