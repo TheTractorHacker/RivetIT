@@ -663,11 +663,11 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
 
 /**
  * IT-RT10: SQL condition (starts with " AND") for "this contact can sign in to the client portal right now": the portal is switched on and the contact's linked login
- * is an active, unarchived department login (the same gate as client/includes/check_login.php).
+ * is an active, unarchived department login of a department that is not archived (the same gate as client/includes/check_login.php, which also refuses an archived department). IT-RT11: the department check; the column must belong to the `contacts` table of the query.
  */
 function taskPortalLoginSql(string $userIdColumn): string
 {
-    return " AND (SELECT config_client_portal_enable FROM settings WHERE company_id = 1 LIMIT 1) = 1 AND EXISTS (SELECT 1 FROM users pu WHERE pu.user_id = $userIdColumn AND pu.user_type = 2 AND pu.user_status = 1 AND pu.user_archived_at IS NULL)";
+    return " AND (SELECT config_client_portal_enable FROM settings WHERE company_id = 1 LIMIT 1) = 1 AND EXISTS (SELECT 1 FROM users pu WHERE pu.user_id = $userIdColumn AND pu.user_type = 2 AND pu.user_status = 1 AND pu.user_archived_at IS NULL) AND EXISTS (SELECT 1 FROM clients pc WHERE pc.client_id = contacts.contact_client_id AND pc.client_archived_at IS NULL)";
 }
 
 /**
@@ -704,7 +704,7 @@ function taskClientApprovalRecipients($mysqli, string $type, int $contactsClient
 /**
  * IT-RT10: is outgoing mail configured? ONE predicate for "mail is on", used by the approval reachability check AND by every place that sends an approval mail
  * (agent/post/task.php used to test only smtp_host while reachability also counted smtp_provider, so on Microsoft 365 / Google OAuth installs an approval was accepted
- * as reachable and never mailed). cron/mail_queue.php sends when a provider is set as well as when a host is.
+ * as reachable and never mailed). cron/mail_queue.php sends when a provider is set as well as when a host is (IT-RT11: it used to exit on an empty provider, so a host-only install that never re-saved its mail settings accepted approvals that were never mailed; it now treats a host alone as standard SMTP, which is what the sender below already did).
  */
 function mailConfigured($mysqli): bool
 {

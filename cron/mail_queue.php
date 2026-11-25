@@ -85,7 +85,9 @@ if ($config_enable_cron == 0) {
     exit("Cron: is not enabled -- Quitting..");
 }
 
-if (empty($config_smtp_provider)) {
+// IT-RT11: a host with no provider is standard SMTP (deliverQueueRow() already sends it that way, and mailConfigured() / the rest of the app count a host as mail on): an
+// upgraded install that never re-saved its mail settings queued mail that no cron ever sent.
+if (empty($config_smtp_provider) && empty($config_smtp_host)) {
     logApp("Cron-Mail-Queue", "info", "SMTP sending skipped: provider not configured.");
     exit(0);
 }
