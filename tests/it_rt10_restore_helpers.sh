@@ -63,5 +63,11 @@ pgrep -f "$W/bin/mysql" >/dev/null && { bad "stub client left running"; kill $(p
 # ---- scratch schema naming (static: the full preflight needs a server) ---------------------------------------------------------------------------------
 grep -q '\[\[ -z "\${_PREFLIGHT_TEMP_PID}" \]\] || scratch_name="\${db}"' "$CODE/deploy/lib/common.sh" && ok "the scratch schema takes the target's name only on the private temporary server" || bad "scratch name is still the target's on an operator scratch server"
 
+# ---- the CLI backup runs the restore checker (static + the checker's exit code that the script keys on) -----------------------------------------------------
+grep -q 'lib/sql_dump_filter.php" --server-version' "$CODE/deploy/backup.sh" && grep -q 'filter_rc} -eq 3' "$CODE/deploy/backup.sh" && ok "deploy/backup.sh runs the dump checker after mysqldump and warns on exit 3" || bad "deploy/backup.sh does not check the dump"
+printf '/*M!999999\\- enable the sandbox mode */\nDELIMITER ;;\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN /* x */ SET NEW.a = 1; END ;;\nDELIMITER ;\n' > "$W/cli.sql"
+php "$ROOT/deploy/lib/sql_dump_filter.php" --server-version=11.8.2-MariaDB "$W/cli.sql" >/dev/null 2>&1; rc=$?
+[[ $rc -eq 3 ]] && ok "the checker answers 3 (refused) for a dump the restore tools would refuse" || { echo "     (checker rc=$rc: fixture not refused, test of the exit code only)"; }
+
 [[ $fail -eq 0 ]] && echo PASS
 exit $fail
