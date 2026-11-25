@@ -243,7 +243,31 @@ final class IntegrationAuth
      */
     public static function listedAddress(?string $allowlist, string $ip): bool
     {
-        return $allowlist !== null && trim($allowlist) !== '' && self::ipAllowed($allowlist, $ip);
+        if ($allowlist === null || trim($allowlist) === '' || !self::ipAllowed($allowlist, $ip)) {
+            return false;
+        }
+        // IT-RT10: only an entry that names ONE address counts. Anywhere inside a CIDR range ("2001:db8:1::/64", "10.0.0.0/8") is not "the address the administrator named":
+        // every address of the range would get a fresh per-address counter, i.e. unlimited guesses for a host inside a wide range.
+        $want = @inet_pton($ip);
+        if ($want === false) {
+            return false;
+        }
+        foreach (preg_split('/[\s,;]+/', trim($allowlist), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $entry) {
+            $addr = $entry;
+            if (str_contains($entry, '/')) {
+                [$addr, $len] = explode('/', $entry, 2);
+                $max = str_contains($addr, ':') ? 128 : 32;
+                if (!ctype_digit($len) || (int) $len !== $max) {
+                    continue;   // a real range
+                }
+            }
+            $bin = @inet_pton($addr);
+            if ($bin !== false && $bin === $want) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     // ---- client / secret management (admin page) ----------------------------------------------------------------------
