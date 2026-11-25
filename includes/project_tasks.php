@@ -738,7 +738,10 @@ function taskClientApprovalReachable($mysqli, string $type, int $contactsClientI
         if (!$taskHasTicket) {
             return false;
         }
-        $where .= taskPortalLoginSql('contacts.contact_user_id');
+        $portal = taskPortalLoginSql('contacts.contact_user_id');
+        // IT-RT13: the portal is wider than the ticket's own contact: a primary or technical contact sees every ticket of the department (client/ticket.php) and is offered Approve on
+        // an 'any' approval, so one of them with a portal login can answer it too (a department move with no contact would otherwise call it unanswerable while the portal shows it).
+        $where = '(' . $where . ($contactsClientId > 0 ? ' OR (contact_client_id = ' . $contactsClientId . ' AND (contact_primary = 1 OR contact_technical = 1))' : '') . ')' . $portal;
     }
     $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE $where AND contact_archived_at IS NULL" . ($mailOn ? " AND contact_email IS NOT NULL AND contact_email != ''" : '') . " LIMIT 200");
     while ($res && ($r = mysqli_fetch_row($res))) {
