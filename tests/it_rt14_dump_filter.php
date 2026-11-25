@@ -96,5 +96,19 @@ rt14_accept('case-variant on a server that folds names (lower_case_table_names=1
 rt14_refuse('another schema in a view', "CREATE VIEW `v` AS SELECT `a` FROM `victimdb`.`t`;\n", 'rivetit');
 rt14_refuse('own schema in a table expression / other statement', "INSERT INTO `rivetit`.`t` VALUES (1);\n", 'rivetit');
 
+// ---- SO40/42: DROP / LOCK TABLES names and shapes the server refuses after the drops
+rt14_refuse('DROP TABLE IF EXISTS 123', "DROP TABLE IF EXISTS 123;\n");
+rt14_refuse('DROP TABLE IF EXISTS a keyword', "DROP TABLE IF EXISTS READ;\n");
+rt14_refuse('DROP VIEW with a list item that is a keyword', "DROP VIEW IF EXISTS `a`, WRITE;\n");
+rt14_accept('DROP TABLE IF EXISTS `x`', "DROP TABLE IF EXISTS `x`;\n");
+rt14_accept('DROP TABLE IF EXISTS plain_name', "DROP TABLE IF EXISTS plain_name;\n");
+rt14_accept('DROP TABLE IF EXISTS `a`, `b` (list)', "DROP TABLE IF EXISTS `a`, `b`;\n");
+rt14_refuse('LOCK TABLES with no lock type', "LOCK TABLES `a`;\n");
+rt14_refuse('LOCK TABLES, no type on the second name', "LOCK TABLES `a` WRITE, `b`;\n");
+rt14_refuse('LOCK TABLES the same name twice', "LOCK TABLES `a` WRITE, `a` READ;\n");
+rt14_refuse('LOCK TABLES a keyword as name', "LOCK TABLES READ WRITE;\n");
+rt14_accept('LOCK TABLES two tables (mysqldump)', "LOCK TABLES `a` WRITE, `b` READ;\n");
+rt14_accept('LOCK TABLES `x` WRITE', "LOCK TABLES `x` WRITE;\n");
+
 echo $fail === 0 ? "ALL OK\n" : "FAILED: $fail\n";
 exit($fail === 0 ? 0 : 1);

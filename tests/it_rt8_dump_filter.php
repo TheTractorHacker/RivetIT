@@ -105,6 +105,7 @@ rt8_accept('DELIMITER ;;<spaces><CR>', "DELIMITER ;;  \r\nSET @a=1;;\r\nDELIMITE
 $src = (string) file_get_contents(__DIR__ . '/../admin/post/backup.php');
 if (preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm)) {
     if (preg_match('/function backup_view_sql_skeleton\(.*?\n}\n/s', $src, $m2)) { eval($m2[0]); }
+    if (preg_match('/function backup_rename_extract_trim_from\(.*?\n}\n/s', $src, $m3)) { eval($m3[0]); }   // IT-RT14
     eval($mm[0]);
     $o = backup_order_views(['v1' => 'CREATE VIEW `v1` AS select `t`.`id` AS `v2` from `t`', 'v2' => 'CREATE VIEW `v2` AS select `v1`.`v2` AS `x` from `v1`']);
     if ($o === ['v1', 'v2']) { echo "ok    alias `v2` in v1 does not reverse v2's dependency on v1\n"; } else { echo 'FAIL  alias order: ' . implode(',', $o) . "\n"; $fail++; }

@@ -999,6 +999,17 @@ final class RivetSqlDumpFilter
     }
 
     /** @param array{0:string,1:string} $t a Q token or a word that is not a number (1, 1.5, 1E5, 0x1F are not qualified names; "1db" is a name) */
+    /** IT-RT14: a name the server accepts as a table name in DROP / LOCK TABLES: a backtick name, or a bare word that is a plain identifier and not a keyword of those statements */
+    private static function plainTableName(array $t): bool
+    {
+        if ($t[0] === 'Q') {
+            return true;
+        }
+
+        return $t[0] === 'W' && preg_match('/^[A-Z_$][A-Z0-9_$]*$/', $t[1]) === 1
+            && !in_array($t[1], ['IF', 'EXISTS', 'READ', 'WRITE', 'LOCAL', 'LOW_PRIORITY', 'KEY', 'INDEX', 'SELECT', 'FROM', 'WHERE', 'TABLE', 'TABLES', 'VIEW', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'AND', 'OR', 'NOT', 'NULL', 'ON', 'AS', 'BY', 'IN', 'IS', 'TO', 'FOR', 'ALL'], true);
+    }
+
     private function isIdent(array $t): bool
     {
         return $t[0] === 'Q' || ($t[0] === 'W' && !preg_match('/^(\d+(E\d*)?|0X[0-9A-F]+)$/', $t[1]));
@@ -1293,13 +1304,13 @@ final class RivetSqlDumpFilter
                 if (($t[$di][1] ?? '') === 'IF' && ($t[$di + 1][1] ?? '') === 'EXISTS' && ($t[$di][0] ?? '') === 'W') {
                     $di += 2;
                 }
-                if (!isset($t[$di]) || !$this->isIdent($t[$di])) {
-                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name"');
+                if (!isset($t[$di]) || !$this->isIdent($t[$di]) || !self::plainTableName($t[$di])) {
+                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name" (a backtick name, or a plain bare identifier that is not a keyword)');
                 }
                 // IT-RT11: DROP TABLE / VIEW accept a list ("DROP TABLE IF EXISTS a, b": the server takes it, and only with IF EXISTS, and a dump a person assembled may hold it)
                 $de = $di + 1;
                 if (in_array($t[1][1], ['TABLE', 'VIEW'], true) && $di === 4) {   // only with IF EXISTS: without it the second name may not exist and the server stops after the first drop
-                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && isset($t[$de + 1]) && $this->isIdent($t[$de + 1]) && !in_array($t[$de + 1][1], ['EXISTS', 'IF', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'TABLE', 'VIEW', 'SELECT', 'FROM', 'WHERE'], true)) {
+                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && isset($t[$de + 1]) && $this->isIdent($t[$de + 1]) && self::plainTableName($t[$de + 1]) && !in_array($t[$de + 1][1], ['EXISTS', 'IF', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'TABLE', 'VIEW', 'SELECT', 'FROM', 'WHERE'], true)) {
                         $de += 2;
                     }
                 }
@@ -1353,11 +1364,22 @@ final class RivetSqlDumpFilter
                 // IT-RT10: "LOCK TABLES `a` WRITE, `b` READ LOCAL ..." and nothing else (the server refuses the rest after the drops)
                 $li = 2;
                 $nt = count($t);
+                $lockNames = [];
                 while (true) {
-                    if (!isset($t[$li]) || !in_array($t[$li][0], ['Q', 'W'], true)) {
+                    if (!isset($t[$li]) || !self::plainTableName($t[$li])) {
                         $this->fail('LOCK TABLES is only accepted as "LOCK TABLES `name` [READ [LOCAL] | [LOW_PRIORITY] WRITE], ..."');
                     }
+                    // IT-RT14: a name twice in one statement is error 1066 on the server
+                    $lk = strtolower(trim($t[$li][1], '`'));
+                    if (isset($lockNames[$lk])) {
+                        $this->fail('LOCK TABLES names `' . substr($lk, 0, 40) . '` twice (the server refuses it)');
+                    }
+                    $lockNames[$lk] = true;
                     $li++;
+                    $hasType = in_array($t[$li][1] ?? '', ['READ', 'WRITE', 'LOW_PRIORITY'], true);
+                    if (!$hasType) {
+                        $this->fail('LOCK TABLES needs READ or WRITE after every table name (the server refuses it)');
+                    }
                     if (($t[$li][1] ?? '') === 'READ') {
                         $li++;
                         if (($t[$li][1] ?? '') === 'LOCAL') {
