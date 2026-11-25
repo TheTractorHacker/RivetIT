@@ -1028,7 +1028,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             if (str_ends_with($name, '/')) continue;
 
             // IT-RT12: a name is at most 512 bytes and 24 segments deep, and every distinct directory it implies costs the budget one filesystem block
-            // (a 1 KB upload made 60,000 directories: the commit phase mkdir()s every chain and the byte budget never saw them); at most 50,000 directories
+            // (a 1 KB upload made 60,000 directories: the commit phase mkdir()s every chain and the byte budget never saw them); at most 200,000 directories (IT-RT13: was 50,000, which refused a real tree with one uploads/tickets/<id>/ per ticket; each is charged a block, so the budget is the real limit)
             if (strlen($name) > 512 || substr_count($name, '/') > 24) {
                 $issues[] = ['path' => substr($name, 0, 120), 'reason' => 'The path is too long or too deep for a backup'];
                 continue;
@@ -1040,7 +1040,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
                     continue;
                 }
                 $dirSeen[$dirPath] = true;
-                if (count($dirSeen) > 50000) {
+                if (count($dirSeen) > 200000) {
                     $issues[] = ['path' => '(archive)', 'reason' => 'The archive holds too many directories'];
                     break 2;
                 }
@@ -1105,6 +1105,14 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
                 fclose($stream);
                 $issues[] = ['path' => $name, 'reason' => 'Dangerous or disallowed file extension'];
                 continue;
+            }
+
+            // IT-RT13: every staged file costs a filesystem block and an inode whatever its length (200,000 one-byte files were charged 200 KB and wrote 800 MB):
+            // charge 4 KB per file BEFORE the scratch file exists, on top of the bytes counted below
+            if ($budget !== null && ($why = $budget->account(4096)) !== null) {
+                fclose($stream);
+                $issues[] = ['path' => substr($name, 0, 120), 'reason' => ucfirst($why)];
+                break;
             }
 
             // Buffer to temp with per-file & total size caps
