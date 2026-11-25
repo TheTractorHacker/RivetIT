@@ -4,7 +4,7 @@
 set -u
 ROOT="${RIVETIT_RT12_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}"
 fail=0; ok() { if [[ "$1" == 0 ]]; then echo "ok    $2"; else echo "FAIL  $2"; fail=$((fail+1)); fi; }
-grep -q 'backup_report_status 0 "the backup was written, but its database dump would be refused by the restore tools' "$ROOT/deploy/backup.sh"; ok $? "rc 3 is reported to the application"
+grep -q 'BACKUP_DUMP_CHECK_ERROR="the backup was written, but its database dump would be refused by the restore tools' "$ROOT/deploy/backup.sh"; ok $? "rc 3 is reported to the application"
 grep -q 'filter_rc} -ne 0' "$ROOT/deploy/backup.sh"; ok $? "an unexpected checker exit (not 0 or 3) is no longer silent"
 grep -q 'refused by the restore tools' "$ROOT/src/Recovery/BackupStatus.php"; ok $? "BackupStatus gives that error its hint"
 T="$(mktemp -d /tmp/rt12B_cli.XXXXXX)"; trap 'rm -rf "$T"' EXIT

@@ -2,8 +2,9 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /*
- * IT-RT11: the wizard reads SHOW GRANTS FOR PUBLIC strictly: IT-RT12 supersedes IT-RT11: ANY failure of SHOW GRANTS FOR PUBLIC means "no PUBLIC role" (MySQL 8 / MariaDB<10.11 return 1064/1141/1147/1227; refusing locked every restore out). Real private MariaDB: DSC_SOCK / DSC_DB (contains "scratch") / DSC_USER / DSC_PASS,
- * the user holding ALL on that one schema only. Skips (exit 77) without them.
+ * IT-RT11 / IT-RT12 (header corrected in IT-RT13): the wizard reads SHOW GRANTS FOR PUBLIC strictly. A failure means "no PUBLIC role" only where the server cannot have one
+ * (MySQL, MariaDB < 10.11: setupServerHasPublicRole()) or on a syntax error (1064); on MariaDB >= 10.11 every other failure (1141, 1147, 1227, 2006 ...) REFUSES. Real private
+ * MariaDB: DSC_SOCK / DSC_DB (contains "scratch") / DSC_USER / DSC_PASS, the user holding ALL on that one schema only. Skips (exit 77) without them.
  * BEFORE: RIVETIT_RT11_BASE_ROOT=<checkout of 1f66143e7>.
  */
 $root = getenv('RIVETIT_RT11_BASE_ROOT') ?: dirname(__DIR__);

@@ -83,6 +83,18 @@ It **always** drops the scratch database and deletes its temp files, records the
 `restore_drill.failed` on a failure. It **never** starts the application against the scratch database and never runs integration
 syncs, cron jobs, mail or webhooks against it: it uses plain SQL reads and the `mysql` client.
 
+### What the restore-time dump checks do and do not prove (IT-RT13)
+`deploy/lib/sql_dump_filter.php` reads `db.sql` before anything is dropped and refuses what it does not recognise (other schemas, GRANT / USE / LOAD, wait
+functions, a DEFINER the restore account cannot use, a trigger the binary-log gate would stop ...). It runs at backup time too (in-app and `backup.sh`; the CLI
+backup passes the restore's own context: schemas, account privileges, DEFINER, binary-log gate), so a dump the restore would refuse is reported as a failed
+backup run the same night. The **test import** on a throwaway server (restore scripts and the drill) is *advisory*: it catches syntax and object errors, but it
+cannot be a perfect replica of the target. A dump whose trigger or view body branches on the clock, `RAND()`, a UUID, the character-set / collation mapping of the
+target or other state of the real server can behave differently there; the checker refuses the functions that read that state directly (`DATABASE()`, `USER()`,
+`CONNECTION_ID()`, `VERSION()`, `COLLATION()`, lock and binlog state, `@@` reads other than the pinned session variables) and in `CREATE TABLE` expressions, but
+the clock / random / UUID class is accepted by design. The only function of that kind allowed in a view is `CONVERT_TZ(column, 'Zone/Name', 'UTC')` with two literal
+zone strings (RivetIT's own reporting views use it when the company time zone is not UTC); a view is not evaluated at import, a trigger or routine may not call it.
+A restore that passes the checks can still fail on the target for reasons that only show in the real import; the pre-restore safety backup is the way back.
+
 ### Setup (once)
 The drill uses its own database account, which can create and fill only databases named `drill_*`. It has no rights on the live
 database, so a mistake cannot touch live data. As the database administrator:
