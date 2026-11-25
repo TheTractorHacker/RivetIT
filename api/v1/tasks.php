@@ -398,8 +398,9 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
         // IT-RT5: say so instead of answering 200 for an edit that was not saved (the app showed it as saved): nothing is written, and the code is machine-readable.
         // IT-RT6: only for a value that would CHANGE something: a client that reads the task and sends the whole object back (same milestone_id, same labels) is
         // not refused, the unchanged keys are simply dropped.
-        $cur_ms = intval($ctx['row']['task_milestone_id'] ?? 0);
-        $cur_labels = projectTaskLabelsByTask($mysqli, [$id])[$id] ?? [];
+        // IT-RT10: compared against what GET shows this caller (the hidden project's milestone is null, its project labels are gone), so a read -> PATCH round trip changes nothing
+        $cur_ms = 0;
+        $cur_labels = array_values(array_filter(projectTaskLabelsByTask($mysqli, [$id])[$id] ?? [], static fn($l) => ($l['label_project_id'] ?? null) === null));
         $cur_ids = array_map(fn($l) => intval($l['label_id']), $cur_labels);
         $cur_names = array_map(fn($l) => mb_strtolower((string) $l['label_name']), $cur_labels);
         $changes = array_key_exists('milestone_id', $body) && intval($body['milestone_id'] ?? 0) !== $cur_ms;
