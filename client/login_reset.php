@@ -91,6 +91,18 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
         // make a known address slower to answer than an unknown one. They run after the answer is sent (a shutdown function that ends the
         // request first with fastcgi_finish_request() where PHP-FPM provides it), so both cases answer after the same single SELECT.
         $reset_job = null;
+        // IT-RT14: the 2-minute per-account ceiling above was check-then-act (the stamp it reads was written later, by the job after the answer), so a burst of parallel requests
+        // from many sources all passed it. The stamp is now CLAIMED here with one atomic UPDATE (affected rows 1 = this request owns the send); every other request, and an unknown
+        // address, runs the same single UPDATE statement (against no row) so the answer time does not tell them apart.
+        if ($row && portalResetEmailMatches((string) $row['user_email'], $email_raw)) {
+            $claim_id = (int) $row['user_id'];
+            mysqli_query($mysqli, "UPDATE users SET user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = $claim_id AND (user_password_reset_token_expire IS NULL OR user_password_reset_token_expire <= NOW() + INTERVAL 58 MINUTE)");
+            if (mysqli_affected_rows($mysqli) !== 1) {
+                $row = null;
+            }
+        } else {
+            mysqli_query($mysqli, "UPDATE users SET user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = 0 AND (user_password_reset_token_expire IS NULL OR user_password_reset_token_expire <= NOW() + INTERVAL 58 MINUTE)");
+        }
         if ($row && portalResetEmailMatches((string) $row['user_email'], $email_raw)) {
           $reset_job = static function () use ($mysqli, $row, $email, $email_raw, $ip, $user_agent, $config_base_url, $company_name, $company_phone, $config_ticket_from_email, $config_mail_from_email, $config_mail_from_name): void {
             $id = intval($row['contact_id']);
