@@ -70,9 +70,10 @@ if (!class_exists('SetupRestoreRefused')) {
 
 if (!function_exists('setupServerHasPublicRole')) {
     /** IT-RT12: only MariaDB >= 10.11 has the PUBLIC role; MySQL (any version) and older MariaDB cannot. An unreadable version counts as "has it" (fail closed). */
-    function setupServerHasPublicRole(string $serverInfo): bool {
+    function setupServerHasPublicRole(string $serverInfo, string $versionComment = ''): bool {
         if (stripos($serverInfo, 'mariadb') === false) {
-            return trim($serverInfo) === '';
+            // IT-RT14: the handshake string is rewritten by "mariadbd --version=8.0.x" and by SQL proxies; @@version_comment still says what the server is (MariaDB: unknown version, fail closed)
+            return trim($serverInfo) === '' || stripos($versionComment, 'mariadb') !== false;
         }
         $v = preg_replace('/^5\.5\.5-/', '', trim($serverInfo));
         if (!preg_match('/^(\d+)\.(\d+)/', (string) $v, $m)) {
@@ -190,7 +191,7 @@ if (!function_exists('setupCheckRestoreSql')) {
             $pubErr = (int) $e->getCode();
             $pubRows = null;
         }
-        if ($pubRows === null && $pubErr !== 1064 && setupServerHasPublicRole(method_exists($mysqli, 'rt12ServerInfo') ? (string) $mysqli->rt12ServerInfo() : (string) ($mysqli->server_info ?? ''))) {
+        if ($pubRows === null && $pubErr !== 1064 && setupServerHasPublicRole(method_exists($mysqli, 'rt12ServerInfo') ? (string) $mysqli->rt12ServerInfo() : (string) ($mysqli->server_info ?? ''), (string) ($one('SELECT @@version_comment') ?? ''))) {
             throw new SetupRestoreRefused('SHOW GRANTS FOR PUBLIC failed (error ' . $pubErr . ')', 'the privileges granted to every account (PUBLIC) cannot be read; restore with deploy/restore_admin_zip.sh');
         }
         foreach ($pubRows ?? [] as $r) {
