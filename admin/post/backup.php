@@ -122,9 +122,11 @@ function backup_order_views(array $viewSql): array {
     $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
     $cte = [];   // IT-RT10: view => [name defined by its own WITH clause => true]
     foreach ($skel as $vn => $text) {
-        if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)`((?:[^`]|``)+)`\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
-            foreach ($mm[1] as $nm0) {
-                $cte[(string) $vn][str_replace('``', '`', $nm0)] = true;
+        if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$]+))\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
+            // IT-RT12: MariaDB prints a CTE name UNQUOTED in SHOW CREATE VIEW (MySQL quotes it): read both spellings
+            foreach ($mm[1] as $ix => $nm0) {
+                $nm0 = $nm0 !== '' ? str_replace('``', '`', $nm0) : (string) $mm[2][$ix];
+                $cte[(string) $vn][$nm0] = true;
             }
         }
     }
