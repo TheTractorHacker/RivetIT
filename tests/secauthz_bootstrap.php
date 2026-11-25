@@ -98,7 +98,7 @@ function sec_run(string $relFile, string $key, array $post, array $globals = [])
     $block = str_replace("__DIR__ . '/../../includes/", var_export(dirname(__DIR__), true) . " . '/includes/", $block);
     $names = ['mysqli', 'client_id', 'session_user_id', 'session_name', 'session_is_admin', 'session_client_id', 'session_contact_id', 'session_contact_primary',
         'session_contact_name', 'session_contact_is_technical_contact', 'config_mail_from_email', 'config_mail_from_name', 'config_invoice_from_email',
-        'config_invoice_from_name', 'config_quote_from_email', 'config_quote_from_name', 'config_ticket_from_email', 'config_ticket_from_name'];
+        'config_invoice_from_name', 'config_quote_from_email', 'config_quote_from_name', 'config_ticket_from_email', 'config_ticket_from_name', 'session_ip', 'session_email', 'session_company_name', 'config_app_name', 'config_smtp_host', 'config_smtp_provider'];   // IT-RT14: the own-password-change handlers read these
     $fn = function () use ($block, $names) {
         eval('global $' . implode(',$', $names) . '; ' . $block);
     };

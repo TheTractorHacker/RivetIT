@@ -11,8 +11,8 @@ declare(strict_types=1);
 
 if (!function_exists('userRevokeBearerCredentials')) {
     /**
-     * IT-RT13: $ownChangeFromIp = the address of the request when the OWNER changes their own password. If that address is already recognised for the account the recognised addresses
-     * are kept (the owner's own change is not a reason to forget them: they would be locked out of mobile sign-in from every network until each is re-learned). They are cleared
+     * IT-RT13: $ownChangeFromIp = the address of the request when the OWNER changes their own password. If that address is already recognised for the account (inside the 30-day window) ONLY that address is kept
+     * (IT-RT14; the owner would otherwise be locked out of their own network, but an address an attacker used with the old password must not stay recognised). They are cleared
      * for an administrator's reset (null), a disable, a removed login, or when the owner changes the password from an address that is not recognised.
      */
     function userRevokeBearerCredentials(mysqli $mysqli, int $userId, ?string $keepApiTokenHash = null, ?string $ownChangeFromIp = null): void
@@ -29,15 +29,27 @@ if (!function_exists('userRevokeBearerCredentials')) {
         try {
             // IT-RT12: the "this account signed in from this address" record (DB 2.6.238) ends with the credentials (a password reset, a removed login): the addresses of a
             // deleted user, or of an account whose password was just reset, must not stay recognised. IT-RT13: not for the owner's own change from a recognised address.
-            $keepRecognised = false;
+            // IT-RT14: the helper is defined in includes/redis_guards.php, which the agent web (agent/user/post/profile.php) and the department portal (client/post.php) do not load:
+            // load it here (the R13 keep branch was dead code on those paths). A helper that cannot be loaded means "not recognised": everything is cleared.
+            if (!function_exists('rivetAddressBucket') && is_file(__DIR__ . '/redis_guards.php')) {
+                try {
+                    require_once __DIR__ . '/redis_guards.php';
+                } catch (\Throwable $e) {
+                    // fall through: nothing is kept
+                }
+            }
+            $keepBucket = '';
             if ($ownChangeFromIp !== null && $ownChangeFromIp !== '' && function_exists('rivetAddressBucket')) {
                 $bk = mysqli_real_escape_string($mysqli, rivetAddressBucket($ownChangeFromIp));
-                $res = mysqli_query($mysqli, "SELECT 1 FROM login_recognition WHERE user_id = $userId AND bucket = '$bk' LIMIT 1");
-                $keepRecognised = $res && mysqli_num_rows($res) > 0;
+                // only a row inside the 30-day recognition window counts as "recognised"
+                $res = mysqli_query($mysqli, "SELECT 1 FROM login_recognition WHERE user_id = $userId AND bucket = '$bk' AND last_seen > (UTC_TIMESTAMP() - INTERVAL 30 DAY) LIMIT 1");
+                if ($res && mysqli_num_rows($res) > 0) {
+                    $keepBucket = $bk;
+                }
             }
-            if (!$keepRecognised) {
-                mysqli_query($mysqli, "DELETE FROM login_recognition WHERE user_id = $userId");
-            }
+            // IT-RT14: keep ONLY the address the owner is changing the password from (they would otherwise be locked out of their own network); every other recognised address,
+            // including one an attacker signed in from with the old password, is forgotten and re-learned on the next sign-in.
+            mysqli_query($mysqli, "DELETE FROM login_recognition WHERE user_id = $userId" . ($keepBucket !== '' ? " AND bucket <> '$keepBucket'" : ''));
         } catch (\Throwable $e) {
             // the database is not on 2.6.238 yet
         }

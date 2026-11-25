@@ -17,7 +17,7 @@ $seed = function () use ($m, $uid): void {
 };
 $seed();
 userRevokeBearerCredentials($m, $uid, null, '198.19.113.1');
-itrtOk($rows() === 2, 'A1: the owner changes their password from a recognised address: both recognised addresses stay (' . $rows() . ')');
+itrtOk($rows() === 1, 'A1: the owner changes their password from a recognised address: that address stays, the other is forgotten (IT-RT14; ' . $rows() . ')');
 userRevokeBearerCredentials($m, $uid, null, '203.0.113.200');
 itrtOk($rows() === 0, 'A2: the owner changes it from an address that is NOT recognised: they are cleared (' . $rows() . ')');
 $seed();
