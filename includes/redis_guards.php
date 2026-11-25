@@ -65,16 +65,27 @@ function rivetWithLock(string $name, int $ttlSeconds, callable $fn): array
     return $locks->run($name, $ttlSeconds, $fn);
 }
 
-const RIVET_RL_LOCAL_SLOTS = 4096;
+const RIVET_RL_LOCAL_GROUPS = 256;       // groups of 16 slots (15 counters + 1 overflow counter)
+const RIVET_RL_LOCAL_WAYS = 16;
+const RIVET_RL_LOCAL_RESERVED = 32;      // slots kept for install-wide / daily ceilings (never shared with the hashed groups)
+const RIVET_RL_LOCAL_HEADER = 32;        // 16 bytes of per-install secret, 16 spare
+const RIVET_RL_LOCAL_SLOTS = RIVET_RL_LOCAL_GROUPS * RIVET_RL_LOCAL_WAYS + RIVET_RL_LOCAL_RESERVED;
+const RIVET_RL_LOCAL_SIZE = RIVET_RL_LOCAL_HEADER + RIVET_RL_LOCAL_SLOTS * 32;
+const RIVET_RL_LOCAL_OVERFLOW_LIMIT = 60; // per group and minute, for keys that find their group full of live counters
 
 /**
- * IT-RT8/IT-RT9: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake,
- * the token endpoints, the agent build host). IT-RT9: ONE file of fixed size (RIVET_RL_LOCAL_SLOTS slots of 32 bytes, 128 KB in all) in a private folder of the system
- * temp directory, flock-ed, with hashed buckets: it used to be one file per bucket, so a flood of invented keys created an inode per request, kept each for 24 h, and
- * swept the whole folder with a glob. A bucket lives in one of 4 slots chosen by its hash; a slot of an expired window, or the oldest of the 4 when all are live, is
- * reused. A flood of invented keys can therefore push a live counter out (its window then restarts: a little more lenient, never stricter), but it can never use more than
- * 128 KB or more than one inode. The folder is per effective user and per install and must be a real directory we own with no group / other access, otherwise this fails open
- * (a squatted name must not be trusted). Per web server host (it is not shared between hosts).
+ * IT-RT8/IT-RT9/IT-RT10: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake,
+ * the token endpoints, the agent build host). ONE file of fixed size (RIVET_RL_LOCAL_SIZE, about 130 KB) in a private folder of the system temp directory, flock-ed.
+ * IT-RT10 design, against a caller who crafts keys to push another counter out:
+ *  - the slot of a bucket is chosen by an HMAC of the bucket name under a random per-install secret kept in the file header (the folder is 0700), so nobody can compute
+ *    which keys share a group with a target counter;
+ *  - a slot records the END of its window, and is reused only once that window has ended. A live counter is NEVER evicted;
+ *  - a bucket whose group has no free slot is counted in the group's overflow counter instead (RIVET_RL_LOCAL_OVERFLOW_LIMIT a minute for the whole group) and refused beyond
+ *    it: the store fails closed, it never forgets a count;
+ *  - install-wide and daily ceilings ('...-all', '...:all', summaries, alerts) have 32 reserved slots no hashed key can touch;
+ *  - a group is 16 slots read with one fread.
+ * The folder is per effective user and per install and must be a real directory we own with no group / other access, otherwise this fails open (a squatted name must not
+ * be trusted). Per web server host (it is not shared between hosts).
  * @return array{allowed:bool, remaining:int, retry_after:int}
  */
 function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, bool $peek = false): array
@@ -92,68 +103,121 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
         if ($st === false || ($st['mode'] & 0170000) !== 0040000 || ($st['mode'] & 0077) !== 0 || (function_exists('posix_geteuid') && $st['uid'] !== $uid)) {
             return $open;   // a symlink, somebody else's folder or one others can write to: not trusted
         }
-        $file = $dir . '/slots.rl';
+        // IT-RT10: the round-8 per-key folder (rivetit-rl-<hash>) and the round-9 slots.rl are never read any more: remove what we own
+        foreach (['/slots.rl'] as $old) {
+            if (is_file($dir . $old)) {
+                @unlink($dir . $old);
+            }
+        }
+        $legacy = $base . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);
+        if (is_dir($legacy) && !is_link($legacy) && (function_exists('posix_geteuid') ? (@fileowner($legacy) === $uid) : true)) {
+            $n = 0;
+            foreach ((array) @scandir($legacy) as $f) {
+                if ($f !== '.' && $f !== '..' && is_file($legacy . '/' . $f) && !is_link($legacy . '/' . $f) && $n++ < 500) {
+                    @unlink($legacy . '/' . $f);
+                }
+            }
+            @rmdir($legacy);
+        }
+        $file = $dir . '/slots3.rl';
+        if (is_link($file)) {
+            return $open;
+        }
         $h = @fopen($file, 'c+');
         if (!$h) {
             return $open;
         }
         try {
-            if (!flock($h, LOCK_EX)) {
+            $locked = false;
+            for ($try = 0; $try < 50 && !$locked; $try++) {   // IT-RT10: a bounded wait (about 250 ms), not an unbounded blocking lock
+                $locked = flock($h, LOCK_EX | LOCK_NB);
+                if (!$locked) {
+                    usleep(5000);
+                }
+            }
+            if (!$locked) {
                 return $open;
             }
             $fst = fstat($h);
             if ($fst !== false && ($fst['uid'] !== $uid && function_exists('posix_geteuid'))) {
                 return $open;
             }
-            $size = RIVET_RL_LOCAL_SLOTS * 32;
-            if (($fst['size'] ?? 0) !== $size) {
+            if (($fst['size'] ?? 0) !== RIVET_RL_LOCAL_SIZE) {
                 ftruncate($h, 0);
-                ftruncate($h, $size);   // zero-filled: every slot free
+                ftruncate($h, RIVET_RL_LOCAL_SIZE);   // zero-filled: every slot free
+                fseek($h, 0);
+                fwrite($h, random_bytes(16));
             }
-            $key = substr(sha1($bucket, true), 0, 16);   // the slot's identity (16 bytes of the bucket's SHA-1)
-            $first = (int) (hexdec(bin2hex(substr($key, 0, 4))) % (RIVET_RL_LOCAL_SLOTS / 4)) * 4;
+            fseek($h, 0);
+            $secret = (string) fread($h, 16);
+            if (strlen($secret) !== 16 || $secret === str_repeat("\0", 16)) {
+                return $open;
+            }
+            $key = substr(hash_hmac('sha256', $bucket, $secret, true), 0, 16);
             $now = time();
+            $reserved = (bool) preg_match('/(^|:)all(:|$)|-all(:|$)|summary|^apisignin-alert$|^logroom-all/', $bucket);
+            $slotsBase = RIVET_RL_LOCAL_HEADER;
+            $groupFirst = RIVET_RL_LOCAL_RESERVED + (int) (hexdec(bin2hex(substr($key, 0, 4))) % RIVET_RL_LOCAL_GROUPS) * RIVET_RL_LOCAL_WAYS;
+            // the region this bucket may live in: the reserved slots (install-wide ceilings) or its hashed group
+            $first = $reserved ? 0 : $groupFirst;
+            $n = $reserved ? RIVET_RL_LOCAL_RESERVED : RIVET_RL_LOCAL_WAYS - 1;   // a group keeps its last slot for overflow
+            fseek($h, $slotsBase + $first * 32);
+            $buf = (string) fread($h, $n * 32);
+            $buf = str_pad($buf, $n * 32, "\0");
             $pick = -1;
-            $oldest = -1;
-            $oldestStart = PHP_INT_MAX;
-            $count = 0;
+            $free = -1;
             $start = 0;
-            for ($i = 0; $i < 4; $i++) {
-                fseek($h, ($first + $i) * 32);
-                $rec = (string) fread($h, 32);
-                if (strlen($rec) !== 32) {
-                    $rec = str_repeat("\0", 32);
-                }
-                $rk = substr($rec, 0, 16);
-                $rs = unpack('Nstart/Ncount', substr($rec, 16, 8));
-                if ($rk === $key) {
+            $count = 0;
+            for ($i = 0; $i < $n; $i++) {
+                $rec = substr($buf, $i * 32, 32);
+                $rs = unpack('Nstart/Nend/Ncount', substr($rec, 16, 12));
+                if (substr($rec, 0, 16) === $key && (int) $rs['start'] > 0) {
                     $pick = $first + $i;
                     $start = (int) $rs['start'];
                     $count = (int) $rs['count'];
+                    $end = (int) $rs['end'];
                     break;
                 }
-                $live = (int) $rs['start'] > 0 && $now - (int) $rs['start'] < 86400;   // a slot of another bucket: free when its start is 0 or older than a day
-                $rank = $live ? (int) $rs['start'] : 0;
-                if ($rank < $oldestStart) {
-                    $oldestStart = $rank;
-                    $oldest = $first + $i;
+                if ($free < 0 && ((int) $rs['start'] === 0 || (int) $rs['end'] <= $now)) {
+                    $free = $first + $i;   // a slot whose window has ended (or never used): only these are reused
                 }
             }
-            if ($pick < 0) {
-                $pick = $oldest;   // a free slot, else the one that started longest ago
-                $start = 0;
-                $count = 0;
-            }
-            if ($start <= 0 || $now - $start >= $win) {
+            if ($pick >= 0) {
+                if ($end <= $now) {   // our own window ended: restart it
+                    $start = $now;
+                    $count = 0;
+                }
+            } elseif ($free >= 0) {
+                $pick = $free;
                 $start = $now;
                 $count = 0;
+            } else {
+                // no free slot in the group: count it in the group's overflow slot (fixed 60 s window), refuse beyond its limit
+                $ov = $groupFirst + RIVET_RL_LOCAL_WAYS - 1;
+                fseek($h, $slotsBase + $ov * 32);
+                $rec = str_pad((string) fread($h, 32), 32, "\0");
+                $rs = unpack('Nstart/Nend/Ncount', substr($rec, 16, 12));
+                $ostart = (int) $rs['start'];
+                $ocount = (int) $rs['count'];
+                if ($ostart <= 0 || (int) $rs['end'] <= $now) {
+                    $ostart = $now;
+                    $ocount = 0;
+                }
+                if (!$peek) {
+                    $ocount++;
+                    fseek($h, $slotsBase + $ov * 32);
+                    fwrite($h, str_repeat("\1", 16) . pack('NNN', $ostart, $ostart + 60, $ocount) . str_repeat("\0", 4));
+                }
+                $over = $peek ? $ocount >= RIVET_RL_LOCAL_OVERFLOW_LIMIT : $ocount > RIVET_RL_LOCAL_OVERFLOW_LIMIT;
+
+                return $over ? ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $ostart + 60 - $now)] : ['allowed' => true, 'remaining' => max(0, RIVET_RL_LOCAL_OVERFLOW_LIMIT - $ocount), 'retry_after' => 0];
             }
-            if ($peek) {   // IT-RT9: read only; would the NEXT hit be refused?
+            if ($peek) {   // read only; would the NEXT hit be refused?
                 return $count < $limit ? $open : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $start + $win - $now)];
             }
             $count++;
-            fseek($h, $pick * 32);
-            fwrite($h, $key . pack('NN', $start, min($count, 0xFFFFFFFF)) . str_repeat("\0", 8));
+            fseek($h, $slotsBase + $pick * 32);
+            fwrite($h, $key . pack('NNN', $start, $start + $win, min($count, 0xFFFFFFFF)) . str_repeat("\0", 4));
             $retry = max(1, $start + $win - $now);
         } finally {
             fclose($h);   // releases the lock

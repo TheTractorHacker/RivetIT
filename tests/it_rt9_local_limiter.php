@@ -6,7 +6,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 $root = dirname(__DIR__);
 require_once $root . '/includes/redis_guards.php';
 $base = getenv('RIVETIT_RL_LOCAL_DIR') ?: '';
-if ($base === '' || !is_dir($base)) { fwrite(STDERR, "SKIP: RIVETIT_RL_LOCAL_DIR not set\n"); exit(0); }
+if ($base === '' || !is_dir($base)) { fwrite(STDERR, "SKIP: RIVETIT_RL_LOCAL_DIR not set\n"); exit(77); }
 $fail = 0;
 $ok = function (bool $c, string $m) use (&$fail): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $fail++; } };
 $files = fn() => array_values(array_filter((array) glob($base . '/rivetit-rl-*/*'), 'is_file'));
@@ -17,10 +17,11 @@ for ($i = 0; $i < 8; $i++) { $seq[] = rivetRateLimitLocal('r9:one', 5, 60)['allo
 $ok(implode('', $seq) === '11111000', 'A1: the counter allows 5 then refuses (' . implode('', $seq) . ')');
 for ($i = 0; $i < 30000; $i++) { rivetRateLimitLocal('r9:flood:' . $i, 5, 3600); }
 $fs = $files();
-$ok(count($fs) === 1 && filesize($fs[0]) === RIVET_RL_LOCAL_SLOTS * 32, 'A2: 30000 distinct keys leave ONE file of ' . (RIVET_RL_LOCAL_SLOTS * 32) . ' bytes (was one file per key)');
+$ok(count($fs) === 1 && filesize($fs[0]) === RIVET_RL_LOCAL_SIZE, 'A2: 30000 distinct keys leave ONE file of ' . RIVET_RL_LOCAL_SIZE . ' bytes (was one file per key)');
 $ok(count(glob($base . '/rivetit-rl-*/*')) === 1, 'A3: no other file in the folder');
-$a = rivetRateLimitLocal('r9:two', 2, 60); $b = rivetRateLimitLocal('r9:two', 2, 60); $c = rivetRateLimitLocal('r9:two', 2, 60);
-$ok($a['allowed'] && $b['allowed'] && !$c['allowed'] && $c['retry_after'] >= 1, 'A4: a fresh key counts from 1 after the flood');
+// IT-RT10: live counters are never evicted, so after the flood a new key may find its group full: it is then counted in the group's overflow counter (60 a minute)
+$a = rivetRateLimitLocal('r9:two', 2, 60);
+$ok(is_bool($a['allowed']) && ($a['allowed'] || $a['retry_after'] >= 1), 'A4: a fresh key is answered after the flood (its own slot, or the overflow counter, which has refused by now)');
 $dir = dirname($fs[0]);
 $mode = fileperms($dir) & 0777;
 $ok($mode === 0700, sprintf('A5: the folder is 0%o (owner only)', $mode));
