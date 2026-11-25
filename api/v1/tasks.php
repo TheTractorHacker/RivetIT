@@ -212,6 +212,11 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
         }
     }
 
+    // IT-RT12: a task created on the web has no status (NULL), and GET shows that as null: a client that sends the whole object back (status null) is not refused, the null / empty
+    // status is simply "no change" (it answered 400 'status must be one of' for every web-created checklist task)
+    if (array_key_exists('status', $body) && ($body['status'] === null || $body['status'] === '')) {
+        unset($body['status']);
+    }
     if (array_key_exists('status', $body)) {
         $sql = projectTaskStatusSql($mysqli, (string) $body['status'], $uid);
         if ($sql === '') api_error(400, 'status must be one of: ' . implode(', ', projectTaskLanes()));
@@ -233,6 +238,15 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
                 continue;
             }
             if ($lname === '') continue;
+            // IT-RT12: the object GET returned ({id, name, color}) goes back as it came: an id that names an existing label reachable here (global, or this project's own) whose NAME
+            // is the one sent IS that label. By name alone a global label was looked up in the task's project scope only and became a project-local duplicate on every round trip.
+            if (is_array($lab)) {
+                $given = intval($lab['id'] ?? ($lab['label_id'] ?? 0));
+                if ($given > 0) {
+                    $chk = mysqli_query($mysqli, "SELECT 1 FROM task_labels WHERE label_id = $given AND label_name = '$lname' AND (label_project_id IS NULL" . ($project_id ? " OR label_project_id = " . intval($project_id) : '') . ") LIMIT 1");
+                    if ($chk && mysqli_fetch_row($chk)) { $ids[] = $given; continue; }
+                }
+            }
             $lid = projectTaskCreateLabel($mysqli, $lname, is_array($lab) ? ($lab['color'] ?? null) : null, $project_id ?: null);
             if ($lid) $ids[] = $lid;
         }

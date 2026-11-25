@@ -272,7 +272,7 @@ itrtOk(rivetLoginTypedFailures('arch@r9h.test', 300, true) === 0, 'H2b: with a l
 $cleanH(); $wipeRl();
 [$port3, $proc3] = itrtStartServer($root . '/tests/support/oidc_router.php', ['RIVETIT_RL_LOCAL_DIR' => (string) getenv('RIVETIT_RL_LOCAL_DIR')], $root);
 $b3 = "http://127.0.0.1:$port3";
-for ($i = 0; $i < 25; $i++) { rivetRateLimit('oauth-fail:127.0.0.1', 1000, 600, false, true); }
+for ($i = 0; $i < 25; $i++) { rivetRateLimit('oauth-fail:127.0.0.1', 1000, 600, false, true, '127.0.0.1'); }   // IT-RT12: the server counts and peeks as its caller's source
 $r = itrtHttp($b3 . '/api/v1/oauth/token', 'POST', http_build_query(['grant_type' => 'client_credentials', 'client_id' => 'ic_' . str_repeat('0', 20), 'client_secret' => 'nope']), ['Content-Type: application/x-www-form-urlencoded']);
 itrtOk($r['code'] === 429, "H3: 25 failed token authentications counted (no audit row was needed: the room ceiling may have suppressed them): the next request is refused before any hashing ({$r['code']}; the throttle read rows only)");
 @proc_terminate($proc3);
