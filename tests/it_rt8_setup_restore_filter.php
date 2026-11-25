@@ -64,7 +64,7 @@ final class RtRecDb
     public array $sent = [];
     public function __construct() {}
     #[\ReturnTypeWillChange]
-    public function multi_query(string $q) { $this->sent[] = $q; return true; }
+    public function query(string $q) { if (!preg_match('/^(COMMIT|ROLLBACK|SET autocommit)/i', $q)) { $this->sent[] = $q; } return true; }
     #[\ReturnTypeWillChange]
     public function more_results() { return false; }
 }

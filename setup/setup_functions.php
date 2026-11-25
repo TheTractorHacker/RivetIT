@@ -114,12 +114,37 @@ if (!function_exists('setupCheckRestoreSql')) {
                 return null;
             }
         };
+        // IT-RT10: like $one, but a FAILURE is told apart from "no row": [ok, value, errno]. A statement this server does not know (an old MySQL has no CURRENT_ROLE,
+        // no APPLICABLE_ROLES) is "not applicable"; any other error (a denied or broken probe) must not read as "no role" / "no other schema"
+        $probe = static function (string $q) use ($mysqli): array {
+            try {
+                $r = $mysqli->query($q);
+                if ($r === false) {
+                    return [false, null, (int) ($mysqli->errno ?? 0)];
+                }
+                if (!is_object($r)) {
+                    return [true, null, 0];
+                }
+                $row = $r->fetch_row();
+                return [true, $row === null || $row === false ? null : (string) ($row[0] ?? ''), 0];
+            } catch (Throwable $e) {
+                return [false, null, (int) $e->getCode()];
+            }
+        };
+        $absent = static fn (int $errno): bool => in_array($errno, [1064, 1109, 1146, 1305, 1630], true);   // syntax, unknown table in information_schema, no such table / function
         $db = (string) $one('SELECT DATABASE()');
         if ($db === '') {
             throw new SetupRestoreRefused('no database is selected', 'no database is selected');
         }
         $schemas = [];
-        foreach ($all('SHOW DATABASES') ?? [] as $r) {
+        // IT-RT10: under --skip-show-database SHOW DATABASES fails (ERROR 1227) although other schemas stay readable through grants SHOW GRANTS does not list
+        // (an anonymous ''@'%' row): a failed listing used to be an EMPTY listing, which switched both the visible-schema check and the filter's deny list off.
+        // information_schema.SCHEMATA is the second source; with neither, nothing is imported.
+        $listed = $all('SHOW DATABASES') ?? $all('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA');
+        if ($listed === null) {
+            throw new SetupRestoreRefused('the schema list cannot be read', 'the schemas the database account can see cannot be listed, so it cannot be shown to be limited to the application schema; restore with deploy/restore_admin_zip.sh');
+        }
+        foreach ($listed as $r) {
             $schemas[] = (string) $r[0];
         }
         $grants = [];
@@ -141,11 +166,17 @@ if (!function_exists('setupCheckRestoreSql')) {
                 'the database account in config.php is not limited to the application schema; restore with deploy/restore_admin_zip.sh instead, or use the account install.sh created');
         }
         // parity with deploy/lib/common.sh _restore_account_reason: a role carries privileges SHOW GRANTS does not list, and another visible schema means the account is not confined
-        $role = $one("SELECT IFNULL(CURRENT_ROLE(), '')");
+        [$roleOk, $role, $roleErr] = $probe("SELECT IFNULL(CURRENT_ROLE(), '')");
+        if (!$roleOk && !$absent($roleErr)) {
+            throw new SetupRestoreRefused('the active role cannot be read (error ' . $roleErr . ')', 'the database account\'s active role cannot be read; restore with deploy/restore_admin_zip.sh');
+        }
         if ($role !== null && $role !== '' && strtoupper($role) !== 'NONE') {
             throw new SetupRestoreRefused('the restore session has an active role (' . $role . ')', 'the database account has an active role, which carries privileges that cannot be checked; restore with deploy/restore_admin_zip.sh');
         }
-        $roles = $one('SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES');
+        [$rolesOk, $roles, $rolesErr] = $probe('SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES');
+        if (!$rolesOk && !$absent($rolesErr)) {
+            throw new SetupRestoreRefused('the usable roles cannot be read (error ' . $rolesErr . ')', 'the roles of the database account cannot be read; restore with deploy/restore_admin_zip.sh');
+        }
         if ($roles !== null && ctype_digit($roles) && (int) $roles > 0) {
             throw new SetupRestoreRefused('the restore account can use ' . $roles . ' role(s)', 'the database account can use roles, which carry privileges that cannot be checked; restore with deploy/restore_admin_zip.sh');
         }
@@ -226,24 +257,29 @@ if (!function_exists('importSqlFile')) {
         if (!$fh) throw new RuntimeException("Failed to open SQL file");
 
         $filter = setupRestoreFilter($ctx ?? ['schemas' => [], 'version' => (string) ($mysqli->server_info ?? ''), 'cur' => '', 'privs' => null, 'binlog' => false]);
+        // IT-RT10: ONE statement per query() (never multi_query): the checker lets a ";" through only inside one trigger / routine BEGIN ... END body, and the
+        // server itself then refuses any text after that compound statement, whatever a future misjudgment of a body's end would have let through
         $filter->setStatementSink(static function (string $sql) use ($mysqli): void {
             if ($sql === '') {
                 return;
             }
-            if ($mysqli->multi_query($sql) === false) {
+            if ($mysqli->query($sql) === false) {
                 throw new RuntimeException("SQL error: " . $mysqli->error);
             }
-            // flush the result sets, and do not lose an error of a later one (next_result() returns false on it, which ended the loop silently before)
-            while ($mysqli->more_results()) {
-                if (!$mysqli->next_result()) {
-                    throw new RuntimeException("SQL error: " . $mysqli->error);
-                }
-            }
         });
+        $done = false;
         try {
             $filter->run($fh);
+            $done = true;
         } finally {
             fclose($fh);
+            // IT-RT10: the in-app dump writes SET AUTOCOMMIT = 0 and never sets it back: the connection would stay in a transaction that is rolled back at the
+            // end of the request (the 'Backup Restore' log row and every later write of the wizard were lost). Commit what was imported, or undo a failed tail.
+            try {
+                $mysqli->query($done ? 'COMMIT' : 'ROLLBACK');
+                $mysqli->query('SET autocommit = 1');
+            } catch (Throwable $e) {
+            }
         }
     }
 }
