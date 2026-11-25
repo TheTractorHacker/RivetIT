@@ -60,5 +60,8 @@ P=$!
 sleep 2; kill -TERM "$P" 2>/dev/null; wait "$P" 2>/dev/null; rm -f "$W/sleep"
 grep -q "INTERRUPTED" "$W/int.out" && ok "TERM during the import prints the partial-restore warning" || bad "no warning after TERM: $(tail -3 "$W/int.out")"
 pgrep -f "$W/bin/mysql" >/dev/null && { bad "stub client left running"; kill $(pgrep -f "$W/bin/mysql") 2>/dev/null; } || ok "no client left behind"
+# ---- scratch schema naming (static: the full preflight needs a server) ---------------------------------------------------------------------------------
+grep -q '\[\[ -z "\${_PREFLIGHT_TEMP_PID}" \]\] || scratch_name="\${db}"' "$CODE/deploy/lib/common.sh" && ok "the scratch schema takes the target's name only on the private temporary server" || bad "scratch name is still the target's on an operator scratch server"
+
 [[ $fail -eq 0 ]] && echo PASS
 exit $fail

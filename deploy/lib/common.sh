@@ -679,7 +679,7 @@ sql_dump_preflight() {
     local user_schemas
     user_schemas="$(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema','mysql','performance_schema','sys') AND SCHEMA_NAME NOT LIKE 'rcheck\\_%'" 2>/dev/null)" \
         || die "Cannot list the schemas on the scratch instance. Nothing in '${db}' was changed."
-    [[ -z "${user_schemas}" ]] || die "The scratch instance holds schemas of its own ($(echo "${user_schemas}" | head -3 | tr '\n' ' ')...): a test import server must hold no data (it may be the target's server or a replica of it). Nothing in '${db}' was changed."
+    [[ -z "${user_schemas}" ]] || die "The scratch instance holds schemas of its own ($(echo "${user_schemas}" | head -3 | tr '\n' ' ')...): a test import server must hold no data (it may be the target's server or a replica of it; a schema that is not named rcheck_* was not left by this tool). Nothing in '${db}' was changed."
     _PREFLIGHT_SCRATCH_DEFAULTS="${scratch_defaults}"
     _PREFLIGHT_SCRATCH_OPT="${scratch_opt}"
     register_exit_hook _preflight_drop_scratch
@@ -691,8 +691,10 @@ sql_dump_preflight() {
     # behave only in the real import, after the drops. The scratch server was just proven to hold no schema of its own, so the name is free; it is dropped
     # again on exit (only after this CREATE succeeded, so a schema that already existed is never dropped).
     local scratch_name="rcheck_$$_${RANDOM}" tcs tcol cs_clause=""
+    # IT-RT10: the target's NAME only on the private temporary server (it is fresh and thrown away, so a leftover cannot exist); an operator's scratch server keeps
+    # an rcheck_ name, which the "holds schemas of its own" check above tolerates, so a run that was killed hard (no exit hook) does not block every later restore
     if [[ "${db}" =~ ^[A-Za-z0-9_]{1,64}$ ]]; then
-        scratch_name="${db}"
+        [[ -z "${_PREFLIGHT_TEMP_PID}" ]] || scratch_name="${db}"
         tcs="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${db}'" 2>/dev/null | head -n1 || true)"
         if [[ "${tcs}" =~ ^([a-z0-9_]+)\ ([A-Za-z0-9_]+)$ ]]; then
             tcol="${BASH_REMATCH[2]}"; cs_clause=" CHARACTER SET ${BASH_REMATCH[1]} COLLATE ${tcol}"
