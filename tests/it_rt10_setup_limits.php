@@ -53,7 +53,7 @@ if (!function_exists('setupZipBudgetReason')) {
     $z = $mk('bomb.zip', ['db.sql' => str_repeat('0', 80 * 1024 * 1024)]);   // a few KB of deflate
     $sz = (int) filesize("$tmp/bomb.zip");
     $why = setupZipBudgetReason($z, $sz, $tmp);
-    $ok($why !== null && str_contains($why, 'zip bomb'), "an 80 MB entry in a {$sz}-byte upload is refused as a bomb (" . (string) $why . ')');
+    $ok($why !== null && str_contains($why, 'out of proportion'), "an 80 MB entry in a {$sz}-byte upload is refused as a bomb (" . (string) $why . ')');
     $entries = []; for ($i = 0; $i < 20001; $i++) { $entries["f$i"] = ''; }
     $z = $mk('many.zip', $entries);
     $why = setupZipBudgetReason($z, (int) filesize("$tmp/many.zip"), $tmp);

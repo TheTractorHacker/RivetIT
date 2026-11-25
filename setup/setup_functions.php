@@ -233,9 +233,9 @@ if (!function_exists('setupCheckRestoreSql')) {
         $maxLen = 0;
         try {
             $f = setupRestoreFilter($ctx);
-            if ($packet > 0) {
-                $f->setSinkMaxBytes($packet - 16);   // IT-RT10: a statement the server would refuse stops the scan before it is held in memory
-            }
+            // IT-RT12: the same cap importSqlFile applies (min(packet - 16, 256 MB)), so a statement the import would refuse is refused BEFORE the drop-all
+            $stmtCap = $packet > 16 ? min(256 * 1024 * 1024, $packet - 16) : 256 * 1024 * 1024;
+            $f->setSinkMaxBytes($stmtCap);   // IT-RT10: a statement the server would refuse stops the scan before it is held in memory
             // IT-RT11: length only: this pass needs the longest statement, not its text (a 600 MB INSERT no longer pins memory while it is only measured)
             $f->setStatementLengthSink(static function (int $len) use (&$maxLen): void {
                 $maxLen = max($maxLen, $len);
@@ -251,6 +251,10 @@ if (!function_exists('setupCheckRestoreSql')) {
                 'db.sql was refused by the dump checker' . $line . '; nothing was changed. The reason is in the server\'s error log.');
         } finally {
             fclose($fh);
+        }
+        if ($maxLen > $stmtCap) {
+            throw new SetupRestoreRefused('a statement of ' . $maxLen . ' bytes exceeds the wizard\'s statement limit (' . $stmtCap . ')',
+                'db.sql holds a statement larger than the browser restore accepts (256 MB or the server\'s max_allowed_packet); restore with deploy/restore_admin_zip.sh');
         }
         if ($packet > 0 && $maxLen + 16 > $packet) {
             throw new SetupRestoreRefused('a statement of ' . $maxLen . ' bytes exceeds the target\'s max_allowed_packet (' . $packet . ')',
@@ -349,15 +353,19 @@ if (!function_exists('setupZipBudgetReason')) {
             return 'the backup holds too many files (' . $n . ')';
         }
         $total = 0;
+        $read = ['db.sql' => 1, 'uploads.zip' => 1, 'version.txt' => 1, 'backup-manifest.json' => 1, 'backup-manifest.json.enc' => 1];   // IT-RT12: only what setupExtractOuterZip writes
         for ($i = 0; $i < $n; $i++) {
             $st = $zip->statIndex($i);
-            $total += is_array($st) ? max(0, (int) ($st['size'] ?? 0)) : 0;
+            if (!is_array($st) || !isset($read[(string) ($st['name'] ?? '')])) {
+                continue;
+            }
+            $total += max(0, (int) ($st['size'] ?? 0));
             if ($total > 6 * 1024 * 1024 * 1024) {   // IT-RT11: db.sql plus uploads.zip together (each up to 4 GB on its own, streamed against the real-bytes budget)
                 return 'the backup would expand to more than 6 GB';
             }
         }
         if ($total > 64 * max(0, $archiveBytes) + 64 * 1024 * 1024) {
-            return 'the backup would expand to ' . (int) ($total / 1048576) . ' MB, which is out of proportion to its size (a zip bomb)';
+            return 'the backup would expand to ' . (int) ($total / 1048576) . ' MB, which is out of proportion to its size';
         }
         $free = @disk_free_space($tmpDir);
         if ($free !== false && $total * 2 > $free) {
@@ -387,10 +395,37 @@ if (!class_exists('SetupDiskBudget', false)) {
         private int $used = 0;
         private bool $released = false;
 
-        public function __construct(private string $tmpDir, private int $cap, private int $floor = 256 * 1024 * 1024)
+        public function __construct(private string $tmpDir, private int $cap, private ?int $floor = null)
         {
-            $this->lockFile = rtrim($tmpDir, '/\\') . '/rivetit_setup_inflight.json';
+            // IT-RT12: the lock lives in a private per-user directory (0700, owned by the effective uid), not under a fixed name in the shared temp dir where
+            // another local account could pre-create, symlink or forge it and block every restore; and the free-space floor is 10% of the disk, 256 MB to 1 GB
+            $this->lockFile = rtrim($tmpDir, '/\\') . '/rivetit-setup-' . (function_exists('posix_geteuid') ? posix_geteuid() : 'u') . '/inflight.json';
             $this->token = bin2hex(random_bytes(8));
+            if ($this->floor === null) {
+                $total = @disk_total_space($tmpDir);
+                $this->floor = $total === false ? 1024 * 1024 * 1024 : (int) min(1024 * 1024 * 1024, max(256 * 1024 * 1024, $total / 10));
+            }
+        }
+
+        /** IT-RT12: the staging (uploads.zip contents) gets its own byte allowance, so db.sql + uploads.zip are not counted a second time; floor and reservation stay shared. */
+        public function startPhase(int $cap): void
+        {
+            $this->used = 0;
+            $this->cap = $cap;
+        }
+
+        /** The lock file's directory, created 0700 and verified: a directory (not a link) owned by this user. Null when it cannot be trusted. */
+        private function lockDirOk(bool $create): bool
+        {
+            $dir = dirname($this->lockFile);
+            if ($create && !is_link($dir) && !is_dir($dir)) {
+                @mkdir($dir, 0700);
+            }
+            $st = @lstat($dir);
+            if ($st === false || is_link($dir) || !is_dir($dir) || (function_exists('posix_geteuid') && (int) $st['uid'] !== posix_geteuid())) {
+                return false;
+            }
+            return ((int) $st['mode'] & 0022) === 0;
         }
 
         public function used(): int
@@ -403,7 +438,7 @@ if (!class_exists('SetupDiskBudget', false)) {
         {
             $this->used += $bytes;
             if ($this->used > $this->cap) {
-                return 'the backup expanded to more than ' . (int) ($this->cap / 1048576) . ' MB while it was being unpacked (a zip bomb)';
+                return 'the backup expanded to more than ' . (int) ($this->cap / 1048576) . ' MB while it was being unpacked, which is more than this server can unpack here (limit ' . (int) ($this->cap / 1048576) . ' MB); restore with deploy/restore_admin_zip.sh';
             }
             $this->ahead -= $bytes;
             if ($this->ahead < self::CHUNK / 2) {
@@ -415,12 +450,19 @@ if (!class_exists('SetupDiskBudget', false)) {
         /** Reserve the next chunk against the live free space minus what every other running request has reserved. */
         private function reserve(): ?string
         {
-            if (is_link($this->lockFile)) {
+            if (!$this->lockDirOk(true) || is_link($this->lockFile)) {
                 return 'the temporary directory is not safe to use';
             }
             $fh = @fopen($this->lockFile, 'c+');
             if ($fh === false) {
                 return 'the unpack budget cannot be tracked in the temporary directory';
+            }
+            @chmod($this->lockFile, 0600);
+            $fst = @fstat($fh);
+            $lst = @lstat($this->lockFile);
+            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile)) {
+                fclose($fh);
+                return 'the temporary directory is not safe to use';
             }
             try {
                 if (!flock($fh, LOCK_EX)) {
@@ -447,10 +489,14 @@ if (!class_exists('SetupDiskBudget', false)) {
                 }
                 $this->ahead = self::CHUNK;
                 $map[$this->token] = ['ahead' => $this->ahead, 'pid' => getmypid(), 't' => $now];
+                $json = (string) json_encode($map);
                 ftruncate($fh, 0);
                 rewind($fh);
-                fwrite($fh, (string) json_encode($map));
-                fflush($fh);
+                // IT-RT12: a failed write (full disk) must not leave an emptied map (it failed open): refuse instead
+                if (fwrite($fh, $json) !== strlen($json) || !fflush($fh)) {
+                    $this->ahead = 0;
+                    return 'the unpack budget cannot be tracked in the temporary directory';
+                }
             } finally {
                 @flock($fh, LOCK_UN);
                 fclose($fh);
@@ -465,7 +511,10 @@ if (!class_exists('SetupDiskBudget', false)) {
                 return;
             }
             $this->released = true;
-            $fh = @fopen($this->lockFile, 'c+');
+            if (!$this->lockDirOk(false) || is_link($this->lockFile) || !is_file($this->lockFile)) {
+                return;   // IT-RT12: never follow a link or create the file just to remove an entry
+            }
+            $fh = @fopen($this->lockFile, 'r+');
             if ($fh === false) {
                 return;
             }
@@ -540,7 +589,7 @@ if (!function_exists('setupExtractOuterZip')) {
                     break;
                 }
                 if ($real > $ratioCap) {
-                    $why = 'the backup expanded to more than ' . (int) ($ratioCap / 1048576) . ' MB, which is out of proportion to its size (a zip bomb)';
+                    $why = 'the backup expanded to more than ' . (int) ($ratioCap / 1048576) . ' MB, which is out of proportion to its size';
                     break;
                 }
                 $why = $budget->account($len);
@@ -948,6 +997,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
         }
 
         $pending    = []; // list of ['tmp','target','name']
+        $dirSeen    = [];
         $totalBytes = 0;
 
         for ($i = 0; $i < $zip->numFiles; $i++) {
@@ -977,6 +1027,29 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             // Directories: defer creation to commit phase
             if (str_ends_with($name, '/')) continue;
 
+            // IT-RT12: a name is at most 512 bytes and 24 segments deep, and every distinct directory it implies costs the budget one filesystem block
+            // (a 1 KB upload made 60,000 directories: the commit phase mkdir()s every chain and the byte budget never saw them); at most 50,000 directories
+            if (strlen($name) > 512 || substr_count($name, '/') > 24) {
+                $issues[] = ['path' => substr($name, 0, 120), 'reason' => 'The path is too long or too deep for a backup'];
+                continue;
+            }
+            $dirPath = '';
+            foreach (array_slice(explode('/', $name), 0, -1) as $seg) {
+                $dirPath .= $seg . '/';
+                if (isset($dirSeen[$dirPath])) {
+                    continue;
+                }
+                $dirSeen[$dirPath] = true;
+                if (count($dirSeen) > 50000) {
+                    $issues[] = ['path' => '(archive)', 'reason' => 'The archive holds too many directories'];
+                    break 2;
+                }
+                if ($budget !== null && ($why = $budget->account(4096)) !== null) {
+                    $issues[] = ['path' => substr($name, 0, 120), 'reason' => ucfirst($why)];
+                    break 2;
+                }
+            }
+
             // The app's own uploads/ placeholders (every subdirectory's empty
             // index.php, and .htaccess disabling script execution there) are
             // a normal part of every real backup, but would otherwise be
@@ -985,17 +1058,24 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             // under a familiar filename (see isKnownSafeUploadsPlaceholder).
             $base_name = basename($name);
             if ($base_name === 'index.php' || $base_name === '.htaccess') {
-                // IT-RT11: a placeholder is a few lines; read at most 64 KB through a stream instead of a whole (possibly huge) entry into memory
+                // IT-RT11: a placeholder is a few lines; read at most 1 KB (IT-RT12: was 64 KB, and the bytes were never counted: 2000 whitespace index.php entries
+                // of 64 KB each bypassed the ratio cap, the floor and the reservation) through a stream. A longer one is not a placeholder and falls to the
+                // ordinary path below (which refuses it by extension).
                 $placeholder_content = false;
                 $ps = $zip->getStream($name);
                 if ($ps !== false) {
-                    $placeholder_content = stream_get_contents($ps, 65537);
+                    $placeholder_content = stream_get_contents($ps, 1025);
                     fclose($ps);
-                    if ($placeholder_content !== false && strlen($placeholder_content) > 65536) {
+                    if ($placeholder_content !== false && strlen($placeholder_content) > 1024) {
                         $placeholder_content = false;
                     }
                 }
                 if ($placeholder_content !== false && isKnownSafeUploadsPlaceholder($name, $placeholder_content)) {
+                    // IT-RT12: every staged byte goes through the budget (ratio cap, free-space floor, reservation) BEFORE it is written
+                    if ($budget !== null && ($why = $budget->account(strlen($placeholder_content) + 4096)) !== null) {
+                        $issues[] = ['path' => $name, 'reason' => ucfirst($why)];
+                        break;
+                    }
                     $tmp = tempnam($scratchDir, 'uplscan_');
                     if ($tmp === false) { $issues[] = ['path' => $name, 'reason' => 'Failed to create temp file']; continue; }
                     if (file_put_contents($tmp, $placeholder_content) === false) {
