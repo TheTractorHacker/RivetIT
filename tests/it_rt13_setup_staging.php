@@ -47,4 +47,16 @@ $p = $mk('dirs.zip', $e); $z = new ZipArchive(); $z->open($p); $sc = $dir('sc_d'
 $r = extractUploadsZipWithValidationReport($z, "$st/o", $opts($sc, new SetupDiskBudget($tmp, 4 * 1024 * 1024 * 1024, 1024)));
 $ok($r['ok'] === true && is_file("$st/o/tickets/59999/a.txt"), '60,000 ticket directories restore with a sufficient budget (' . ($r['issues'][0]['reason'] ?? 'ok') . ')');
 $z->close();
+// 4. a squatted lock directory no longer blocks the restore (R13); the live free-space floor still applies
+$t6 = $dir('lk_sq'); mkdir("$tmp/victim2", 0700); symlink("$tmp/victim2", "$t6/rivetit-setup-" . posix_geteuid());
+$b = new SetupDiskBudget($t6, 1 << 30, 1024);
+$ok($b->account(10) === null && !file_exists("$tmp/victim2/inflight.json"), 'a symlink squatting the lock directory: the restore goes on (before: refused), nothing is followed');
+$b->release();
+$t7 = $dir('lk_sq2'); mkdir("$t7/rivetit-setup-" . posix_geteuid(), 0777); chmod("$t7/rivetit-setup-" . posix_geteuid(), 0777);
+$b = new SetupDiskBudget($t7, 1 << 30, 1024);
+$ok($b->account(10) === null, 'a world-writable squatted lock directory: the restore goes on (before: refused)');
+$b->release();
+$b = new SetupDiskBudget($t6, 1 << 30, PHP_INT_MAX >> 2);
+$ok($b->account(10) !== null, 'with the lock directory unusable the free-space floor still refuses a request that would cross it');
+$b->release();
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1);

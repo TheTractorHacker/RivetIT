@@ -447,26 +447,41 @@ if (!class_exists('SetupDiskBudget', false)) {
             return null;
         }
 
+        /** IT-RT13: this request's next chunk against the live free space and the floor only (no shared reservation file). */
+        private function reserveUnshared(): ?string
+        {
+            $free = @disk_free_space($this->tmpDir);
+            $want = self::CHUNK - max(0, $this->ahead);
+            if ($free !== false && ($free - $this->floor) < $want) {
+                return 'there is not enough free space in the temporary directory to unpack the backup';
+            }
+            $this->ahead = self::CHUNK;
+            return null;
+        }
+
         /** Reserve the next chunk against the live free space minus what every other running request has reserved. */
         private function reserve(): ?string
         {
+            // IT-RT13: the shared reservation file only coordinates CONCURRENT requests. When it cannot be trusted (another local account pre-created the directory,
+            // a link, a file it owns) the request used to be refused, so one local account could block every setup restore. It now falls back to the live free-space
+            // floor alone (this request's own chunk against the real free space; the byte caps are unchanged): other requests are no longer counted, but nobody is locked out.
             if (!$this->lockDirOk(true) || is_link($this->lockFile)) {
-                return 'the temporary directory is not safe to use';
+                return $this->reserveUnshared();
             }
             $fh = @fopen($this->lockFile, 'c+');
             if ($fh === false) {
-                return 'the unpack budget cannot be tracked in the temporary directory';
+                return $this->reserveUnshared();
             }
             @chmod($this->lockFile, 0600);
             $fst = @fstat($fh);
             $lst = @lstat($this->lockFile);
-            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile)) {
+            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile) || (function_exists('posix_geteuid') && (int) $fst['uid'] !== posix_geteuid())) {
                 fclose($fh);
-                return 'the temporary directory is not safe to use';
+                return $this->reserveUnshared();
             }
             try {
                 if (!flock($fh, LOCK_EX)) {
-                    return 'the unpack budget cannot be tracked in the temporary directory';
+                    return $this->reserveUnshared();
                 }
                 $raw = stream_get_contents($fh);
                 $map = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
