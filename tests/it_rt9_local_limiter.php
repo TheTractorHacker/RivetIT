@@ -31,7 +31,7 @@ putenv('RIVETIT_RL_LOCAL_DIR=' . $bad);
 $d2 = $bad . '/rivetit-rl-' . (function_exists('posix_geteuid') ? posix_geteuid() : 0) . '-' . substr(sha1(dirname($root . '/includes/redis_guards.php')), 0, 12);
 @mkdir($d2, 0777); chmod($d2, 0777);
 $r = rivetRateLimitLocal('r9:squat', 1, 60); $r2 = rivetRateLimitLocal('r9:squat', 1, 60);
-$ok($r['allowed'] && $r2['allowed'] && !is_file($d2 . '/slots.rl'), 'A6: a group/other-writable (squatted) folder is not used: fails open, writes nothing');
+$ok($r['allowed'] && !$r2['allowed'] && !is_file($d2 . '/slots4.rl') && !is_file($d2 . '/slots3.rl'), 'A6: a group/other-writable (squatted) folder is not used and nothing is written (IT-RT12: a per-process counter answers, not \'allowed\')');
 @rmdir($d2); @rmdir($bad); putenv('RIVETIT_RL_LOCAL_DIR=' . $base);
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
