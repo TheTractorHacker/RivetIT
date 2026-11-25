@@ -65,27 +65,60 @@ function rivetWithLock(string $name, int $ttlSeconds, callable $fn): array
     return $locks->run($name, $ttlSeconds, $fn);
 }
 
-const RIVET_RL_LOCAL_GROUPS = 256;       // groups of 16 slots (15 counters + 1 overflow counter)
+const RIVET_RL_LOCAL_GROUPS = 256;       // groups of 16 slots (the whole group holds counters)
 const RIVET_RL_LOCAL_WAYS = 16;
 const RIVET_RL_LOCAL_RESERVED = 32;      // slots kept for install-wide / daily ceilings (never shared with the hashed groups)
 const RIVET_RL_LOCAL_HEADER = 32;        // 16 bytes of per-install secret, 16 spare
 const RIVET_RL_LOCAL_SLOTS = RIVET_RL_LOCAL_GROUPS * RIVET_RL_LOCAL_WAYS + RIVET_RL_LOCAL_RESERVED;
-const RIVET_RL_LOCAL_SIZE = RIVET_RL_LOCAL_HEADER + RIVET_RL_LOCAL_SLOTS * 32;
-const RIVET_RL_LOCAL_OVERFLOW_LIMIT = 60; // per group and minute, for keys that find their group full of live counters
+const RIVET_RL_LOCAL_CELLS = 16384;      // IT-RT11: overflow cells, 16 bytes each, picked by the HMAC of the key (colliding keys share a cell: that only ever refuses MORE)
+const RIVET_RL_LOCAL_SRC_CELLS = 512;    // IT-RT11: per-source counters of NEW slots handed out
+const RIVET_RL_LOCAL_SRC_NEW = 40;       // new slots one source (address bucket) may take per 10 minutes; beyond that its new keys run on overflow cells
+const RIVET_RL_LOCAL_CELLS_BASE = RIVET_RL_LOCAL_HEADER + RIVET_RL_LOCAL_SLOTS * 32;
+const RIVET_RL_LOCAL_SRC_BASE = RIVET_RL_LOCAL_CELLS_BASE + RIVET_RL_LOCAL_CELLS * 16;
+const RIVET_RL_LOCAL_SIZE = RIVET_RL_LOCAL_SRC_BASE + RIVET_RL_LOCAL_SRC_CELLS * 16;
 
 /**
- * IT-RT8/IT-RT9/IT-RT10: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake,
- * the token endpoints, the agent build host). ONE file of fixed size (RIVET_RL_LOCAL_SIZE, about 130 KB) in a private folder of the system temp directory, flock-ed.
- * IT-RT10 design, against a caller who crafts keys to push another counter out:
+ * IT-RT11: count one hit in a 16-byte cell {start, end, count, pad} at $off of the open, locked slot file. A cell whose window has ended restarts. Used for the overflow
+ * path (the caller's OWN limit and window) and for the per-source slot allowance.
+ * @return array{0:int,1:int,2:int} count after this hit (or the current count when peeking), window start, window end
+ */
+function rivetRateLimitCell($h, int $off, int $win, int $now, bool $peek): array
+{
+    fseek($h, $off);
+    $rec = str_pad((string) fread($h, 16), 16, "\0");
+    $c = unpack('Nstart/Nend/Ncount', substr($rec, 0, 12));
+    $start = (int) $c['start'];
+    $end = (int) $c['end'];
+    $count = (int) $c['count'];
+    if ($start <= 0 || $end <= $now) {
+        $start = $now;
+        $end = $now + $win;
+        $count = 0;
+    }
+    if (!$peek) {
+        $count = min($count + 1, 0xFFFFFFFF);
+        fseek($h, $off);
+        fwrite($h, pack('NNN', $start, $end, $count) . "\0\0\0\0");
+    }
+
+    return [$count, $start, $end];
+}
+
+/**
+ * IT-RT8/IT-RT9/IT-RT10/IT-RT11: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake,
+ * the token endpoints, the agent build host). ONE file of fixed size (RIVET_RL_LOCAL_SIZE, about 400 KB) in a private folder of the system temp directory, flock-ed.
+ * Design, against a caller who crafts keys to push another counter out or to fill the table:
  *  - the slot of a bucket is chosen by an HMAC of the bucket name under a random per-install secret kept in the file header (the folder is 0700), so nobody can compute
- *    which keys share a group with a target counter;
+ *    which keys share a group with a target counter. A header that is short, all zero or unreadable is regenerated (a full disk at creation used to leave a zero header
+ *    that turned the limiter off for good); if it cannot be written the file is cut back to nothing so the next request tries again;
  *  - a slot records the END of its window, and is reused only once that window has ended. A live counter is NEVER evicted;
- *  - a bucket whose group has no free slot is counted in the group's overflow counter instead (RIVET_RL_LOCAL_OVERFLOW_LIMIT a minute for the whole group) and refused beyond
- *    it: the store fails closed, it never forgets a count;
- *  - install-wide and daily ceilings ('...-all', '...:all', summaries, alerts) have 32 reserved slots no hashed key can touch;
+ *  - one source (the address bucket named in the key) may take RIVET_RL_LOCAL_SRC_NEW new slots per 10 minutes, so one source cannot fill the table;
+ *  - a key that finds no slot (its group is full, or its source used its allowance) is counted in an overflow CELL chosen by the same HMAC, with the CALLER'S OWN limit
+ *    and window, and refused beyond it: new keys are neither lenient nor locked out by one shared pool, and 'remaining' is in the caller's units;
+ *  - install-wide and daily ceilings ('...-all', '...:all', summaries, alerts) have 32 reserved slots no hashed key can touch (and fall back to a cell too);
  *  - a group is 16 slots read with one fread.
  * The folder is per effective user and per install and must be a real directory we own with no group / other access, otherwise this fails open (a squatted name must not
- * be trusted). Per web server host (it is not shared between hosts).
+ * be trusted). Per web server host (it is not shared between hosts). A lock that cannot be taken in about 250 ms also fails open (a stuck request must not stop the site).
  * @return array{allowed:bool, remaining:int, retry_after:int}
  */
 function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, bool $peek = false): array
@@ -142,16 +175,19 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
             if ($fst !== false && ($fst['uid'] !== $uid && function_exists('posix_geteuid'))) {
                 return $open;
             }
-            if (($fst['size'] ?? 0) !== RIVET_RL_LOCAL_SIZE) {
-                ftruncate($h, 0);
-                ftruncate($h, RIVET_RL_LOCAL_SIZE);   // zero-filled: every slot free
-                fseek($h, 0);
-                fwrite($h, random_bytes(16));
-            }
             fseek($h, 0);
             $secret = (string) fread($h, 16);
-            if (strlen($secret) !== 16 || $secret === str_repeat("\0", 16)) {
-                return $open;
+            if (($fst['size'] ?? 0) !== RIVET_RL_LOCAL_SIZE || strlen($secret) !== 16 || $secret === str_repeat("\0", 16)) {
+                // IT-RT11: (re)initialise: wrong size, or a header that is short / all zero (a failed or interrupted creation, corruption). Counters start empty.
+                $secret = random_bytes(16);
+                ftruncate($h, 0);
+                $okInit = ftruncate($h, RIVET_RL_LOCAL_SIZE);   // zero-filled: every slot free
+                fseek($h, 0);
+                $okInit = $okInit && fwrite($h, $secret) === 16 && fflush($h);
+                if (!$okInit) {
+                    ftruncate($h, 0);   // a full disk: leave nothing behind that looks initialised; the next request tries again
+                    return $open;
+                }
             }
             $key = substr(hash_hmac('sha256', $bucket, $secret, true), 0, 16);
             $now = time();
@@ -160,7 +196,7 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
             $groupFirst = RIVET_RL_LOCAL_RESERVED + (int) (hexdec(bin2hex(substr($key, 0, 4))) % RIVET_RL_LOCAL_GROUPS) * RIVET_RL_LOCAL_WAYS;
             // the region this bucket may live in: the reserved slots (install-wide ceilings) or its hashed group
             $first = $reserved ? 0 : $groupFirst;
-            $n = $reserved ? RIVET_RL_LOCAL_RESERVED : RIVET_RL_LOCAL_WAYS - 1;   // a group keeps its last slot for overflow
+            $n = $reserved ? RIVET_RL_LOCAL_RESERVED : RIVET_RL_LOCAL_WAYS;
             fseek($h, $slotsBase + $first * 32);
             $buf = (string) fread($h, $n * 32);
             $buf = str_pad($buf, $n * 32, "\0");
@@ -168,6 +204,7 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
             $free = -1;
             $start = 0;
             $count = 0;
+            $end = 0;
             for ($i = 0; $i < $n; $i++) {
                 $rec = substr($buf, $i * 32, 32);
                 $rs = unpack('Nstart/Nend/Ncount', substr($rec, 16, 12));
@@ -187,30 +224,31 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
                     $start = $now;
                     $count = 0;
                 }
-            } elseif ($free >= 0) {
-                $pick = $free;
-                $start = $now;
-                $count = 0;
             } else {
-                // no free slot in the group: count it in the group's overflow slot (fixed 60 s window), refuse beyond its limit
-                $ov = $groupFirst + RIVET_RL_LOCAL_WAYS - 1;
-                fseek($h, $slotsBase + $ov * 32);
-                $rec = str_pad((string) fread($h, 32), 32, "\0");
-                $rs = unpack('Nstart/Nend/Ncount', substr($rec, 16, 12));
-                $ostart = (int) $rs['start'];
-                $ocount = (int) $rs['count'];
-                if ($ostart <= 0 || (int) $rs['end'] <= $now) {
-                    $ostart = $now;
-                    $ocount = 0;
+                if ($free >= 0 && !$peek && !$reserved && preg_match('/(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{16}\/64)/', $bucket, $sm)) {
+                    // one source may take only so many NEW slots per 10 minutes; past that it runs on overflow cells
+                    $sk = substr(hash_hmac('sha256', 'src|' . $sm[1], $secret, true), 0, 4);
+                    $srcOff = RIVET_RL_LOCAL_SRC_BASE + ((int) hexdec(bin2hex($sk)) % RIVET_RL_LOCAL_SRC_CELLS) * 16;
+                    if (rivetRateLimitCell($h, $srcOff, 600, $now, true)[0] >= RIVET_RL_LOCAL_SRC_NEW) {
+                        $free = -1;
+                    } else {
+                        rivetRateLimitCell($h, $srcOff, 600, $now, false);
+                    }
                 }
-                if (!$peek) {
-                    $ocount++;
-                    fseek($h, $slotsBase + $ov * 32);
-                    fwrite($h, str_repeat("\1", 16) . pack('NNN', $ostart, $ostart + 60, $ocount) . str_repeat("\0", 4));
-                }
-                $over = $peek ? $ocount >= RIVET_RL_LOCAL_OVERFLOW_LIMIT : $ocount > RIVET_RL_LOCAL_OVERFLOW_LIMIT;
+                if ($free >= 0) {
+                    $pick = $free;
+                    $start = $now;
+                    $count = 0;
+                } else {
+                    // no slot for this key: its own limit and window, counted in an overflow cell of the same HMAC
+                    $cellOff = RIVET_RL_LOCAL_CELLS_BASE + ((int) hexdec(bin2hex(substr($key, 4, 4))) % RIVET_RL_LOCAL_CELLS) * 16;
+                    [$cc, $cs, $ce] = rivetRateLimitCell($h, $cellOff, $win, $now, $peek);
+                    if ($peek) {
+                        return $cc < $limit ? $open : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $ce - $now)];
+                    }
 
-                return $over ? ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $ostart + 60 - $now)] : ['allowed' => true, 'remaining' => max(0, RIVET_RL_LOCAL_OVERFLOW_LIMIT - $ocount), 'retry_after' => 0];
+                    return ['allowed' => $cc <= $limit, 'remaining' => max(0, $limit - $cc), 'retry_after' => $cc <= $limit ? 0 : max(1, $ce - $now)];
+                }
             }
             if ($peek) {   // read only; would the NEXT hit be refused?
                 return $count < $limit ? $open : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $start + $win - $now)];
