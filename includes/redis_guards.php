@@ -637,7 +637,9 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     // IT-RT9: the log scan below can read up to 3,000,000 rows and runs for ANY typed name from ANY address (a fresh name or a fresh /64 misses both caches). Misses are
     // budgeted: 6 a minute per address bucket and 60 per 10 seconds across the install, counted in Redis or the local slot file. A spent budget means "not recognised"
     // (recognition only ever RELAXES a limit), never a refusal, so the budget cannot be turned into a lockout; Redis-remembered recognition above is unaffected.
-    if (!rivetRateLimit('recog-scan:' . $bucket, 6, 60, false, true)['allowed'] || !rivetRateLimit('recog-scan-all', 60, 10, false, true)['allowed']) {
+    // IT-RT10: the install-wide 'recog-scan-all' budget is gone: anyone could hold it empty from a few dozen /64s, which turned the recognised-address exemption off for every
+    // real owner (and, with Redis down, there is no positive cache to fall back on). The per-bucket budget stays: it bounds the cost one address can cause and is spent only by the bucket's own users.
+    if (!rivetRateLimit('recog-scan:' . $bucket, 6, 60, false, true)['allowed']) {
         return $memo[$mk] = false;
     }
     try {
@@ -680,7 +682,10 @@ function rivetLoginAddressRelief(\mysqli $db, string $email, string $rawIp): boo
     if ($email === '' || strlen($email) > 254 || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         return false;
     }
-    if (!rivetRateLimit('loginrelief:' . rivetAddressBucket($rawIp), 20, 600, false, true)['allowed']) {
+    // IT-RT10: the budget is per (address bucket, typed e-mail): it used to be one budget per bucket, which any POST from a co-located host (any well-formed e-mail) could
+    // spend, locking every recognised user of that address out. Stranger traffic can now only spend the budget of the e-mail it types; the cost of the scans behind it is
+    // still bounded per bucket by 'recog-scan:'.
+    if (!rivetRateLimit('loginrelief:' . rivetAddressBucket($rawIp) . ':' . substr(hash('sha256', strtolower($email)), 0, 24), 20, 600, false, true)['allowed']) {
         return false;
     }
     if (!rivetLoginRecognisedIp($email, $rawIp)) {
