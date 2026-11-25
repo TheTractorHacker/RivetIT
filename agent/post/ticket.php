@@ -316,6 +316,14 @@ if (isset($_POST['edit_ticket'])) {
     $_POST['contact_id'] ??= intval($cur_t['ticket_contact_id'] ?? 0);
     $_POST['assigned_to'] ??= intval($cur_t['ticket_assigned_to'] ?? 0);
     $_POST['category_id'] ??= intval($cur_t['ticket_category'] ?? 0);
+    // IT-RT12: the Edit form offers a linked location / vendor of another department only as the sentinel "keep" (its name is not shown); an id equal to the current link is the
+    // same thing and is not judged again (the ticket already had it). Only a CHANGED value is checked against the department.
+    foreach (['vendor_id' => 'ticket_vendor_id', 'location_id' => 'ticket_location_id'] as $post_key => $cur_col) {
+        if (array_key_exists($post_key, $_POST) && ($_POST[$post_key] === 'keep' || (intval($_POST[$post_key]) > 0 && intval($_POST[$post_key]) === intval($cur_t[$cur_col] ?? 0)))) {
+            $_POST[$post_key] = intval($cur_t[$cur_col] ?? 0);
+            $sent_ref[$post_key === 'vendor_id' ? 'vendor' : 'location'] = false;
+        }
+    }
     $_POST['vendor_id'] ??= intval($cur_t['ticket_vendor_id'] ?? 0);
     $_POST['vendor_ticket_number'] ??= (string) ($cur_t['ticket_vendor_ticket_number'] ?? '');
     $_POST['asset_id'] ??= intval($cur_t['ticket_asset_id'] ?? 0);
