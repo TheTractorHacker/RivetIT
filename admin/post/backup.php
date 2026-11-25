@@ -809,6 +809,11 @@ if (isset($_GET['backup_download_fresh'])) {
     }
     register_shutdown_function(function() use ($result) { @unlink($result['path']); });
 
+    if (empty($result['restorable'])) {
+        // IT-RT13: a download cannot carry a flash message: say it in the header and the audit log
+        header('X-Backup-Restorable: no');
+        logAction('System', 'Backup Download', "$session_name downloaded a manual backup that the restore tools would REFUSE (" . substr((string) ($result['restorable_reason'] ?? ''), 0, 200) . ')');
+    }
     header('Content-Type: application/zip');
     header('Content-Disposition: attachment; filename="' . $result['name'] . '"');
     header('Content-Length: ' . filesize($result['path']));
@@ -872,6 +877,10 @@ if (isset($_GET['backup_s3_now'])) {
     if ($s3_ok) {
         logAction('System', 'Backup S3', "$session_name backed up {$result['name']} to remote storage");
         flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage");
+        if (empty($result['restorable'])) {
+            // IT-RT13: uploaded, but the restore tools would refuse its db.sql: not a bare success
+            flash_alert('This backup was uploaded, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
+        }
     } else {
         flash_alert('Remote storage upload failed: ' . htmlspecialchars($GLOBALS['backup_s3_last_error'] ?: 'unknown error', ENT_QUOTES), 'error');
     }

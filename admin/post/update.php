@@ -36,6 +36,11 @@ function update_pre_backup(bool $reuseRecent = false): ?string {
 
     try {
         $result = build_backup($mysqli, 'manual', $BACKUP_DIR);
+        if (empty($result['restorable'])) {
+            // IT-RT13: the pre-update backup is the way back; one the restore tools would refuse is not a safety net (BackupStatus recorded the run as failed)
+            logApp('Backup', 'error', 'Pre-update backup ' . $result['name'] . ' would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
+            return 'The backup was written, but its database dump would be refused when you restore it (' . htmlspecialchars(substr((string) ($result['restorable_reason'] ?? ''), 0, 300), ENT_QUOTES) . '), so the update was not run. Fix that object and back up again, or turn off "Back up first" to update without a restorable backup.';
+        }
         logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server before an update");
         backup_upload_to_s3($result['path'], $result['name']);
     } catch (\Throwable $e) {
