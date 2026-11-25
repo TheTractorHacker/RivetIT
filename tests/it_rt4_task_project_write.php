@@ -63,6 +63,7 @@ $mails = function (int $task, string $type, array $pre) use ($run) {
     return count(array_filter($r['extra'] ?? [], fn($x) => $x === 'mail'));
 };
 $smtp = ['tests/support/rtB_stub_task.php', 'tests/support/rtC_stub_smtp.php'];
+mysqli_query($db, "INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");   // IT-RT13: a schema-only scratch DB has no settings row
 mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT10: reachability reads the settings row (mail on), not only the stub's global
 dsF_ok($mails(6, 'technical', $smtp) === 0 && $mails(6, 'billing', $smtp) === 0, 'global ticket in a Dept B project: technical/billing approval mails nobody');
 dsF_ok($mails(9, 'technical', $smtp) === 1, 'control: a Dept A ticket still mails its own department\'s technical contact');

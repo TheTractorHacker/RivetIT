@@ -123,8 +123,7 @@ $utc = $start('UTC'); $tokyo = $start('Asia/Tokyo'); $chicago = $start('America/
 
 // ---------------------------------------------------------------- IT-DS-5: lockout is a real 5-minute window, whatever the server's time zone
 // IT-RT2: the account-wide ceiling is counted from 'API Login' / 'Failed' rows (25 inside the last 5 minutes), not from a counter that restarts on each failure.
-$seed = function (int $uid, string $age) use ($q) { for ($i = 1; $i <= 25; $i++) { $q("INSERT INTO logs SET log_type='API Login', log_action='Failed', log_description='seed', log_ip='198.51.100.$i', log_user_id=$uid, log_created_at = UTC_TIMESTAMP() - INTERVAL $age"); } };
-$seed(20, '1 MINUTE'); $seed(21, '10 MINUTE');
+// IT-RT13: the old $seed() fixture (25 'API Login' failures for two users) was dead setup: no assertion read it. The real failures made over HTTP below are the fixture.
 // IT-RT5: the uid-keyed account-wide API ceiling was removed (it was an account-existence oracle); the identifier-keyed ceiling and the time-zone window are covered by it_rt4_api_ident / it_rt5_guards.
 // IT-RT9: the old assertion here no longer tested anything (no ceiling was left to seed). Now real failures are made over HTTP: the identifier ceiling must bite while they are
 // fresh, and must let go once they are 10 minutes old, on a server whose PHP zone is west of UTC (a PHP-clock window would still count them for hours).

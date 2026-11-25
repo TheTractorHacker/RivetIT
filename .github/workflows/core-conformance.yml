@@ -3,7 +3,7 @@ name: Core conformance
 # Runs the RivetCore adapter conformance kit (rivet-core docs/conformance.md) against RivetIT's adapters in tests/core/:
 # ServerRequestContext, GlobalRedisClientProvider, WebhooksTableSubscriptions, TicketsProblemLink and UsersAgentDirectory.
 # The kit ships with rivet-core >= 1.0.0-rc.1. While the version pinned in composer.lock is older, the *ConformanceTest
-# classes skip with a message ("conformance kit not available") and the job stays green; --fail-on-skipped is therefore
+# classes skip with a message ("conformance kit not available") and the job stays green; --fail-on-skip is therefore
 # NOT used. Once the pin carries the kit, add it (a skipped rule is an unverified rule).
 #
 # Release gate for rivet-core: run this workflow by hand with core_ref set to the release candidate.

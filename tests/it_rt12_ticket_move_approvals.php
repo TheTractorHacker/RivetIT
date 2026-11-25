@@ -13,7 +13,7 @@ $db->query("DELETE FROM modules"); $db->query("DELETE FROM user_role_permissions
 $db->query("INSERT INTO modules SET module_id = 1, module_name = 'module_support'");
 $db->query("INSERT INTO user_roles SET role_id = 1, role_name = 'adm', role_is_admin = 1");
 $db->query("INSERT INTO users SET user_id = 1, user_name = 'adm', user_email = 'adm@r12d.test', user_type = 1, user_status = 1, user_role_id = 1");
-$db->query("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'"); $db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'");
+$db->query("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'"); $db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'"); $db->query("INSERT INTO clients SET client_id = 3, client_name = 'Dept C (nobody can sign in)'");
 $db->query("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 $mail = function (bool $on) use ($db): void { $db->query("UPDATE settings SET config_smtp_host = '" . ($on ? 'smtp.r12d.test' : '') . "', config_smtp_provider = '', config_client_portal_enable = 1 WHERE company_id = 1"); };
 $mail(false);
@@ -22,6 +22,7 @@ $db->query("INSERT INTO contacts SET contact_id = 101, contact_name = 'A contact
 $db->query("INSERT INTO contacts SET contact_id = 102, contact_name = 'A other', contact_email = 'a2@r12d.test', contact_client_id = 1");
 $db->query("INSERT INTO contacts SET contact_id = 201, contact_name = 'B tech', contact_email = 'b@r12d.test', contact_client_id = 2, contact_technical = 1, contact_user_id = 70");
 $db->query("INSERT INTO contacts SET contact_id = 202, contact_name = 'B mail only', contact_email = 'bm@r12d.test', contact_client_id = 2");
+$db->query("INSERT INTO contacts SET contact_id = 301, contact_name = 'C mail only', contact_email = 'c@r12d.test', contact_client_id = 3");
 $val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
 $run = function (array $post, int $level, array $env = []): array {
     $env += ['RT12_LEVEL' => (string) $level];
@@ -48,22 +49,29 @@ dsF_ok((string) $val("SELECT approval_status FROM task_approvals WHERE approval_
 dsF_ok(str_contains($logText($r1), 'approval') && str_contains($logText($r1), 'level'), '1d: the move writes an audit row that names the approvals it could not withdraw (' . substr($logText($r1), 0, 200) . ')');
 dsF_ok(str_contains(json_encode($r1['flashes'] ?? []), 'level-3') || str_contains(json_encode($r1['flashes'] ?? []), 'level 3'), '1e: the agent is told a level-3 user has to clear them');
 
-// ---- 2: a level-3 user withdraws the approval nobody can answer, with one audit row per approval
+// ---- 2: a level-3 user withdraws the approvals nobody can answer, with one audit row per approval (Dept C: no contact there can sign in to the portal)
 $mkTicket(2, 1, 101);
 $b1 = $mkApproval(20, 2, 'any', 'pending', 'k-any-2');
 $b2 = $mkApproval(21, 2, 'any', 'pending', 'k-any-2b');
-$b3 = $mkApproval(22, 2, 'technical', 'pending', 'k-tech-2');   // B has a flagged technical with a portal login: kept
-$r = $run($move(2, 2, 0), 3);
-dsF_ok(!$exists($b1) && !$exists($b2) && $exists($b3), '2a: level 3: the two unanswerable approvals are withdrawn, the answerable one stays');
-dsF_ok(substr_count($logText($r), 'withdrew client approval') === 2 && str_contains($logText($r), (string) $b1) && str_contains($logText($r), (string) $b2), '2b: one audit row per withdrawn approval (ids named) (' . substr($logText($r), 0, 300) . ')');
+$b3 = $mkApproval(22, 2, 'technical', 'pending', 'k-tech-2');
+$r = $run($move(2, 3, 0), 3);
+dsF_ok(!$exists($b1) && !$exists($b2) && !$exists($b3), '2a: level 3: the three approvals nobody in Dept C can answer are withdrawn');
+dsF_ok(substr_count($logText($r), 'withdrew client approval') === 3 && str_contains($logText($r), (string) $b1) && str_contains($logText($r), (string) $b2), '2b: one audit row per withdrawn approval (ids named) (' . substr($logText($r), 0, 300) . ')');
+// IT-RT13: Dept B has a technical contact with a portal login: that contact sees every ticket of the department and is offered Approve on an 'any' approval (client/ticket.php), so
+// an 'any' approval is answerable there even with no ticket contact, and level 3 must not withdraw it
+$mkTicket(26, 1, 101);
+$e1 = $mkApproval(260, 26, 'any', 'pending', 'k-any-26');
+$e2 = $mkApproval(261, 26, 'technical', 'pending', 'k-tech-26');
+$r = $run($move(26, 2, 0), 3);
+dsF_ok($exists($e1) && $exists($e2) && substr_count($logText($r), 'withdrew client approval') === 0, '2z: level 3: an any approval stays when a technical contact with a portal login can answer it in Dept B (' . substr($logText($r), 0, 160) . ')');
 
 // ---- 3: a long approval list + a long agent name under STRICT sql_mode and exception mode: the move completes, the history row fits
 $mkTicket(3, 1, 101);
 for ($i = 0; $i < 12; $i++) { $mkApproval(300 + $i, 3, 'any', 'pending', "k-long-$i"); }
 $db->query("INSERT INTO ticket_watchers SET watcher_name = 'w', watcher_email = 'w3@r12d.test', watcher_ticket_id = 3");
-$r = $run($move(3, 2, 0), 3, ['RT12_STRICT' => '1', 'RT12_NAME' => str_repeat('Longname ', 12)]);
+$r = $run($move(3, 3, 0), 3, ['RT12_STRICT' => '1', 'RT12_NAME' => str_repeat('Longname ', 12)]);
 $hist = (string) $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 3 ORDER BY ticket_history_id DESC LIMIT 1");
-dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 3") === 2 && ($r['outcome'] ?? '') === 'redirect', '3a: strict mode + exceptions + 12 withdrawals + a long agent name: the move completes (' . ($r['outcome'] ?? '?') . ')');
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 3") === 3 && ($r['outcome'] ?? '') === 'redirect', '3a: strict mode + exceptions + 12 withdrawals + a long agent name: the move completes (' . ($r['outcome'] ?? '?') . ')');
 dsF_ok($hist !== '' && strlen($hist) <= 255 && str_contains($hist, 'changed the department'), '3b: the history row exists and fits varchar(255) (' . strlen($hist) . ' bytes)');
 dsF_ok(str_contains($logText($r), 'ticket client') && (int) $val("SELECT COUNT(*) FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = 3") === 0, '3c: the audit row for the move is written and all 12 withdrawals happened');
 
@@ -82,7 +90,7 @@ $mail(true);
 $mkTicket(5, 1, 202);   // contact 202 will not exist in A; use a ticket contact of A, moved to B contact 202 (mail-only)
 $db->query("UPDATE tickets SET ticket_contact_id = 101 WHERE ticket_id = 5");
 $d1 = $mkApproval(50, 5, 'any', 'pending', 'k-any-5');
-$r = $run($move(5, 2, 202), 3);
+$r = $run($move(5, 3, 301), 3);
 dsF_ok(!$exists($d1), '5a: mail on, new contact has an e-mail but no portal login: nobody is mailed, so the approval is withdrawn (it used to stay and block the task)');
 $mail(false);
 

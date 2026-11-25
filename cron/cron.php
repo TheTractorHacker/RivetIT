@@ -180,9 +180,17 @@ $log_retention_days = $has_retention_policy ? \RivetCore\Compliance\RetentionPol
 $audit_retention_days = $has_retention_policy ? \RivetCore\Compliance\RetentionPolicy::effectiveDays($compliance_profile, $audit_retention_stored) : max(0, $audit_retention_stored);
 
 // IT-RT12: login_recognition (DB 2.6.238) only answers "signed in from this address in the last 30 days" (rivetRecognisedTable), so older rows are dead weight and personal
-// data (a user's address history); they also go with a deleted account. Independent of the log-retention setting. Never fatal: the table may not exist before the update.
-@mysqli_query($mysqli, "DELETE FROM login_recognition WHERE last_seen < (NOW() - INTERVAL 31 DAY)");
-@mysqli_query($mysqli, "DELETE r FROM login_recognition r LEFT JOIN users u ON u.user_id = r.user_id WHERE u.user_id IS NULL");
+// data (a user's address history); they also go with a deleted account. Independent of the log-retention setting. Never fatal: the table does not exist before the update (or after a
+// failed one) and '@' does not stop the mysqli_sql_exception that PHP 8.1+ throws, which used to end every cron run here (the later sections and the inline auto-backup never ran).
+try {
+    $__rr_t = mysqli_query($mysqli, "SHOW TABLES LIKE 'login_recognition'");
+    if ($__rr_t && mysqli_num_rows($__rr_t) > 0) {
+        mysqli_query($mysqli, "DELETE FROM login_recognition WHERE last_seen < (NOW() - INTERVAL 31 DAY)");
+        mysqli_query($mysqli, "DELETE r FROM login_recognition r LEFT JOIN users u ON u.user_id = r.user_id WHERE u.user_id IS NULL");
+    }
+} catch (\Throwable $e) {
+    error_log('login_recognition prune skipped: ' . $e->getMessage());
+}
 
 // Cleanup old audit, app/debug and auth logs.
 if ($log_retention_days >= 1) {
@@ -190,8 +198,12 @@ if ($log_retention_days >= 1) {
     mysqli_query($mysqli, "DELETE FROM app_logs WHERE app_log_created_at < CURDATE() - INTERVAL $log_retention_days DAY");
     mysqli_query($mysqli, "DELETE FROM auth_logs WHERE auth_log_created_at < CURDATE() - INTERVAL $log_retention_days DAY");
     // Event-rule run log (Administration > Automation) follows the same horizon; the once-only SLA markers are kept twice as long.
-    @mysqli_query($mysqli, "DELETE FROM automation_rule_runs WHERE created_at < CURDATE() - INTERVAL $log_retention_days DAY");
-    @mysqli_query($mysqli, "DELETE FROM automation_sla_marks WHERE created_at < CURDATE() - INTERVAL " . (2 * $log_retention_days) . " DAY");
+    try {
+        mysqli_query($mysqli, "DELETE FROM automation_rule_runs WHERE created_at < CURDATE() - INTERVAL $log_retention_days DAY");
+        mysqli_query($mysqli, "DELETE FROM automation_sla_marks WHERE created_at < CURDATE() - INTERVAL " . (2 * $log_retention_days) . " DAY");
+    } catch (\Throwable $e) {
+        error_log('automation log prune skipped: ' . $e->getMessage());
+    }
 }
 
 // RivetCore's own log tables: the audit trail has its own horizon; the webhook delivery log and finished integration jobs
