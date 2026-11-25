@@ -148,6 +148,7 @@ $db->query("INSERT INTO projects SET project_id = 13, project_name = 'global pro
 $db->query("INSERT INTO tasks SET task_id = 48, task_name = 'global project task', task_project_id = 13");
 $appr = fn(int $task, string $scope, string $type, int $u = 1, bool $admin = true) => $run(['add_ticket_task_approver' => 1, 'task_id' => $task, 'approval_scope' => $scope, 'approval_type' => $type], $u, $admin);
 $n = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals");
+mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT10: the whole section runs with mail on (the no-mail rules have their own block below)
 $cases = [[45, 'client', 'technical', 'global ticket, technical'], [45, 'client', 'billing', 'global ticket, billing'], [45, 'client', 'any', 'global ticket, ticket contact (none)'],
     [47, 'client', 'any', 'project-only task, ticket contact'], [48, 'client', 'technical', 'global project task, technical']];
 foreach ($cases as [$tk, $sc, $ty, $label]) {
@@ -155,10 +156,37 @@ foreach ($cases as [$tk, $sc, $ty, $label]) {
     dsF_ok($n() === $b && ($r['flashes'][0][0] ?? '') === 'error', "ND-13/14: $label: refused, no approval row is written (" . ($r['flashes'][0][1] ?? '') . ')');
 }
 $b = $n(); $r = $appr(46, 'client', 'technical'); dsF_ok($n() === $b + 1, 'control: a department ticket\'s technical approval is accepted');
-mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT9: with no mail configured a contact needs a portal login
 $b = $n(); $r = $appr(46, 'client', 'any'); dsF_ok($n() === $b + 1, 'control: the ticket contact approval is accepted when the ticket has a contact');
 $b = $n(); $r = $appr(47, 'client', 'technical'); dsF_ok($n() === $b + 1, 'control: a project-only task of a department may ask that department\'s technical contacts');
 $b = $n(); $r = $appr(45, 'internal', 'any'); dsF_ok($n() === $b + 1, 'control: an internal approval on a global ticket is accepted');
+// IT-RT10: mail OFF = the approval is answerable only through the portal: an ACTIVE department login, the portal switched on, and (billing) a contact the portal lets open the ticket
+mysqli_query($db, "UPDATE settings SET config_smtp_host = '', config_smtp_provider = '', config_client_portal_enable = 1 WHERE company_id = 1");
+$db->query("INSERT INTO users SET user_id = 70, user_name = 'p70', user_email = 'p70@example.test', user_type = 2, user_status = 1, user_password = 'x'");
+$db->query("INSERT INTO users SET user_id = 71, user_name = 'p71', user_email = 'p71@example.test', user_type = 2, user_status = 1, user_password = 'x'");
+$db->query("INSERT INTO contacts SET contact_id = 62, contact_name = 'billing only', contact_email = 'b62@example.test', contact_billing = 1, contact_client_id = 1, contact_user_id = 71");
+$nomail = function (string $type, string $label, bool $want) use ($appr, $n) { $b = $n(); $appr(46, 'client', $type); dsF_ok(($n() === $b + 1) === $want, "IT-RT10 no mail: $label " . ($want ? 'accepted' : 'refused')); };
+$nomail('technical', 'technical, the technical contact has no portal login:', false);
+$db->query("UPDATE contacts SET contact_user_id = 70 WHERE contact_id = 61");
+$nomail('technical', 'technical, active portal login:', true);
+$nomail('billing', 'billing, the ticket\'s own technical+billing contact has a login:', true);
+$db->query("UPDATE contacts SET contact_billing = 0 WHERE contact_id = 61");
+$nomail('billing', 'billing, only a billing-flagged login that cannot open the ticket (not primary / technical / ticket contact):', false);
+$db->query("UPDATE contacts SET contact_billing = 1 WHERE contact_id = 61");
+$db->query("UPDATE users SET user_status = 0 WHERE user_id = 70");
+$nomail('technical', 'technical, the login is disabled:', false);
+$db->query("UPDATE users SET user_status = 1, user_archived_at = NOW() WHERE user_id = 70");
+$nomail('any', 'ticket contact, the login is archived:', false);
+$db->query("UPDATE users SET user_archived_at = NULL WHERE user_id = 70");
+$nomail('any', 'ticket contact with an active login:', true);
+$db->query("UPDATE contacts SET contact_user_id = 9999 WHERE contact_id = 61");
+$nomail('technical', 'technical, contact_user_id points at no user:', false);
+$db->query("UPDATE contacts SET contact_user_id = 70 WHERE contact_id = 61");
+mysqli_query($db, "UPDATE settings SET config_client_portal_enable = 0 WHERE company_id = 1");
+$nomail('technical', 'technical, the client portal is switched off:', false);
+$nomail('any', 'ticket contact, the client portal is switched off:', false);
+mysqli_query($db, "UPDATE settings SET config_client_portal_enable = 1 WHERE company_id = 1");
+$nomail('technical', 'technical again with the portal on:', true);
+mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");
 $src = (string) file_get_contents($root . '/agent/post/task.php');
 dsF_ok(str_contains($src, '$project_only_task = $ticket_id < 1;') && str_contains($src, 'project_details.php?project_id=$approval_project_id'), 'ND-14: a project-only task\'s mail is built from the project and the task, not "[0] - " and ticket 0');
 

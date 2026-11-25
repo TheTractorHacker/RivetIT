@@ -63,8 +63,10 @@ $mails = function (int $task, string $type, array $pre) use ($run) {
     return count(array_filter($r['extra'] ?? [], fn($x) => $x === 'mail'));
 };
 $smtp = ['tests/support/rtB_stub_task.php', 'tests/support/rtC_stub_smtp.php'];
+mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT10: reachability reads the settings row (mail on), not only the stub's global
 dsF_ok($mails(6, 'technical', $smtp) === 0 && $mails(6, 'billing', $smtp) === 0, 'global ticket in a Dept B project: technical/billing approval mails nobody');
 dsF_ok($mails(9, 'technical', $smtp) === 1, 'control: a Dept A ticket still mails its own department\'s technical contact');
+mysqli_query($db, "UPDATE settings SET config_smtp_host = '' WHERE company_id = 1");
 
 // ---- single task delete removes its approvals; delete_project removes every task approval
 $db->query("INSERT INTO task_approvals SET approval_scope = 'internal', approval_type = 'any', approval_status = 'pending', approval_created_by = 9, approval_url_key = 'kk1', approval_task_id = 10");

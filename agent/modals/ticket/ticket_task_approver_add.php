@@ -27,8 +27,8 @@ if ($ap_ticket_id > 0) {
 }
 // IT-RT8: the same reachability the save handler enforces (flagged or primary contacts with a valid e-mail)
 $ap_contact_ok = $ap_cid > 0 && taskClientApprovalReachable($mysqli, 'any', 0, $ap_cid, $ap_ticket_id > 0);
-$ap_can_tech = taskClientApprovalReachable($mysqli, 'technical', $ap_contacts_client, 0, $ap_ticket_id > 0);
-$ap_can_bill = taskClientApprovalReachable($mysqli, 'billing', $ap_contacts_client, 0, $ap_ticket_id > 0);
+$ap_can_tech = taskClientApprovalReachable($mysqli, 'technical', $ap_contacts_client, $ap_cid, $ap_ticket_id > 0);
+$ap_can_bill = taskClientApprovalReachable($mysqli, 'billing', $ap_contacts_client, $ap_cid, $ap_ticket_id > 0);
 $ap_can_dept = $ap_can_tech || $ap_can_bill;
 
 // Generate the HTML form content using output buffering.

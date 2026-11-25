@@ -662,11 +662,20 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
 }
 
 /**
+ * IT-RT10: SQL condition (starts with " AND") for "this contact can sign in to the client portal right now": the portal is switched on and the contact's linked login
+ * is an active, unarchived department login (the same gate as client/includes/check_login.php).
+ */
+function taskPortalLoginSql(string $userIdColumn): string
+{
+    return " AND (SELECT config_client_portal_enable FROM settings WHERE company_id = 1 LIMIT 1) = 1 AND EXISTS (SELECT 1 FROM users pu WHERE pu.user_id = $userIdColumn AND pu.user_type = 2 AND pu.user_status = 1 AND pu.user_archived_at IS NULL)";
+}
+
+/**
  * IT-RT9: the recipients of a department (client-scope) technical / billing approval: the department's FLAGGED contacts (not archived, valid e-mail); only when
  * none of them can be reached, its primary contacts as the fallback. (IT-RT8 sent to flagged AND primary contacts, which widened who could act on the link.)
  * @return list<array{contact_name:string,contact_email:string}> raw database values (escape on output)
  */
-function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId, bool $portalOnly = false): array
+function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId, bool $portalOnly = false, int $ticketContactId = 0): array
 {
     if (($type !== 'technical' && $type !== 'billing') || $contactsClientId < 1) {
         return [];
@@ -674,8 +683,11 @@ function taskClientApprovalRecipients($mysqli, string $type, int $contactsClient
     $flag = $type === 'technical' ? 'contact_technical' : 'contact_billing';
     foreach (["$flag = 1", 'contact_primary = 1'] as $cond) {
         $out = [];
-        // $portalOnly (no outgoing mail configured): only a contact with a portal login can ever see the approval, and no e-mail address is needed
-        $res = mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL" . ($portalOnly ? ' AND contact_user_id > 0' : " AND contact_email IS NOT NULL AND contact_email != ''") . ' LIMIT 200');
+        // $portalOnly (no outgoing mail configured): only a contact who can really sign in to the portal and open the ticket can ever see the approval, and no e-mail address
+        // is needed. IT-RT10: that is an ACTIVE, unarchived department login (user_type 2) with the portal switched on, and, for billing, a contact the portal lets open the
+        // ticket (primary, technical, or the ticket's own contact: client/ticket.php), not any billing-flagged login.
+        $portalWhere = $portalOnly ? taskPortalLoginSql('contacts.contact_user_id') . ($type === 'billing' ? ' AND (contact_primary = 1 OR contact_technical = 1 OR contact_id = ' . max(0, $ticketContactId) . ')' : '') : " AND contact_email IS NOT NULL AND contact_email != ''";
+        $res = mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL" . $portalWhere . ' LIMIT 200');
         while ($res && ($r = mysqli_fetch_assoc($res))) {
             if ($portalOnly || filter_var((string) $r['contact_email'], FILTER_VALIDATE_EMAIL) !== false) {
                 $out[] = ['contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email']];
@@ -707,14 +719,14 @@ function taskClientApprovalReachable($mysqli, string $type, int $contactsClientI
         if (!$mailOn && !$taskHasTicket) {
             return false;
         }
-        return taskClientApprovalRecipients($mysqli, $type, $contactsClientId, !$mailOn) !== [];
+        return taskClientApprovalRecipients($mysqli, $type, $contactsClientId, !$mailOn, $ticketContactId) !== [];
     }
     $where = 'contact_id = ' . $ticketContactId;
     if (!$mailOn) {
         if (!$taskHasTicket) {
             return false;
         }
-        $where .= ' AND contact_user_id > 0';
+        $where .= taskPortalLoginSql('contacts.contact_user_id');
     }
     $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE $where AND contact_archived_at IS NULL" . ($mailOn ? " AND contact_email IS NOT NULL AND contact_email != ''" : '') . " LIMIT 200");
     while ($res && ($r = mysqli_fetch_row($res))) {
