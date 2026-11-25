@@ -44,5 +44,18 @@ rt13_refuse('table DEFAULT / CHECK expression', "CREATE TABLE `t` (`a` int, CONS
 rt13_refuse('table expression, quoted call', "CREATE TABLE `t` (`a` int, CONSTRAINT `c` CHECK (`CONVERT_TZ`('2020-01-01 00:00:00','UTC','Europe/Paris') IS NOT NULL));\n");
 rt13_refuse('function body returning CONVERT_TZ', "DELIMITER ;;\nCREATE FUNCTION `f`() RETURNS int DETERMINISTIC BEGIN RETURN CONVERT_TZ('2020-01-01 00:00:00','UTC','Europe/Paris') IS NULL; END ;;\nDELIMITER ;\n");
 rt13_refuse('unclosed call at the end of the statement', "CREATE VIEW `rpt_x` AS SELECT CONVERT_TZ(a, 'UTC', 'UTC';\n");
+
+// IT-RT13: quoted calls and RELEASE_LOCK. BEFORE: quoted WSREP_*() slipped through everywhere, quoted COLLATION/CHARSET/COERCIBILITY through table expressions, RELEASE_LOCK() everywhere
+$trig = static fn (string $e): string => "DELIMITER ;;\nCREATE TRIGGER `tr` BEFORE INSERT ON `t` FOR EACH ROW BEGIN IF $e THEN SET NEW.`v` = 1; END IF; END ;;\nDELIMITER ;\n";
+$chk = static fn (string $e): string => "CREATE TABLE `t` (`a` int, CONSTRAINT `c` CHECK ($e));\n";
+$def = static fn (string $e): string => "CREATE TABLE `t` (`a` varchar(40) DEFAULT ($e));\n";
+foreach (["`WSREP_LAST_SEEN_GTID`() = ''", "WSREP_LAST_SEEN_GTID() = ''", "RELEASE_LOCK('x') = 1", "`RELEASE_LOCK`('x') = 1", "`COLLATION`('a') = 'x'", "`CHARSET`('a') = 'x'", "`COERCIBILITY`('a') = 1", "COLLATION('a') = 'x'", "CHARSET('a') = 'x'"] as $e) {
+    rt13_refuse("trigger: $e", $trig($e));
+    rt13_refuse("view: $e", $v($e));
+    rt13_refuse("CHECK: $e", $chk($e));
+    rt13_refuse("DEFAULT: $e", $def($e));
+}
+rt13_accept('DEFAULT CHARSET table option is not the function', "CREATE TABLE `t` (`a` int) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;\n");
+rt13_accept('a column named `charset` / `collation` in a CHECK is a column', "CREATE TABLE `t` (`charset` varchar(9), `collation` varchar(9), CONSTRAINT `c` CHECK (`charset` <> `collation`));\n");
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

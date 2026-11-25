@@ -59,11 +59,11 @@ final class RivetSqlDumpFilter
     private const QUOTED_FUNC_DENY = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
         'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT',
         // IT-RT12: state of the target that a private test server does not share (binlog, locks, time-zone tables, collation of the connection)
-        'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY'];
+        'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'RELEASE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY'];   // IT-RT13: RELEASE_LOCK tells whether a lock of that name exists (and who holds it)
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
     private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
     /** IT-RT10: functions whose value differs between the private test server and the target (or between two runs): refused in every expression of a CREATE TABLE (DEFAULT, generated column, CHECK, PARTITION BY), quoted or not, with or without parentheses */
-    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID', 'RAND', 'RANDOM_BYTES', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK'];
+    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID', 'RAND', 'RANDOM_BYTES', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'RELEASE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY', 'CONVERT_TZ'];   // IT-RT13: + the R12 body-only names (a call only: "DEFAULT CHARSET=x" has no "("), WSREP_* by prefix below
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -725,12 +725,12 @@ final class RivetSqlDumpFilter
             // IT-RT9: only where a call can be: inside a view / trigger / routine body. A column list, an index prefix ("KEY `k` (`version`(10))") or a foreign key
             // ("REFERENCES `version` (`id`)") of a CREATE TABLE or an INSERT column list names things that merely look like a call; they were refused as a call
             && ($this->tok[0][1] ?? '') === 'CREATE' && $this->inBody()
-            && in_array(strtoupper(trim($this->l1[1], '`')), self::QUOTED_FUNC_DENY, true)) {
+            && (in_array(strtoupper(trim($this->l1[1], '`')), self::QUOTED_FUNC_DENY, true) || str_starts_with(strtoupper(trim($this->l1[1], '`')), 'WSREP_'))) {   // IT-RT13: `WSREP_x`() too
             // IT-RT8: "`SLEEP`(5)" is the native function to the server, but the tokenizer calls it a quoted name, so DENY_WORDS never saw it
             $this->fail(trim($this->l1[1], '`') . '() is not accepted in a backup dump (a quoted function name is still the function)');
         }
         if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W'
-            && (in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY'], true)
+            && (in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'RELEASE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY'], true)
                 || str_starts_with($this->l1[1], 'WSREP_'))   // IT-RT12: binlog / Galera / lock / time-zone-table / collation state differs between the test server and the target
             && ($this->tok[0][1] ?? '') === 'CREATE') {
             $this->fail($this->l1[1] . '() in a view/trigger/routine body is not accepted (the value differs between the test server and the target)');
@@ -1391,7 +1391,7 @@ final class RivetSqlDumpFilter
                 continue;
             }
             $name = strtoupper(trim($tx, '`'));
-            if (!in_array($name, self::TABLE_EXPR_DENY, true)) {
+            if (!in_array($name, self::TABLE_EXPR_DENY, true) && !str_starts_with($name, 'WSREP_')) {
                 continue;
             }
             $prev = $t[$k - 1] ?? ['', ''];
