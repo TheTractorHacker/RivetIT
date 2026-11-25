@@ -63,7 +63,9 @@ function api_rate_limit_retry_after(): int {
  */
 function api_crash_report_allowed(string $ip, int $userId = 0): bool {
     if ($userId > 0) {
-        return api_rate_limit('crash_user:' . $userId, 30, 300, false, true);
+        // IT-RT14: the local counter fails open when the caller's slice is full (Redis down), so a signed-in token holder could store unlimited 4 KB rows: the database count of that
+        // user's own stored reports (30 per 5 minutes, the same number) is the backstop
+        return api_rate_limit('crash_user:' . $userId, 30, 300, false, true) && api_crash_report_user_db_ok($userId);
     }
 
     // IT-RT9: only the PER-ADDRESS budgets here; the install-wide ones are spent by api_crash_report_global_ok() once the report is known to be new and will be stored
@@ -83,7 +85,9 @@ function api_crash_report_global_ok(int $userId = 0): bool {
     if (api_rate_limit('crash_all', 200, 600, false, true) && api_rate_limit('crash_all_day', 2000, 86400, false, true) && api_crash_report_db_ok()) {
         return true;
     }
-    if (function_exists('logApp') && rivetRateLimit('crash-refused-note', 1, 600, false, true)['allowed']) {
+    // IT-RT14: ONE warning per 10 minutes for the install, decided in the database as well (the local counter is per source and fails open when its slice is full: one row per refused
+    // request); the note itself is a 'mobile_crash' warning, found again by its fixed text in the newest rows
+    if (function_exists('logApp') && rivetRateLimit('crash-refused-note', 1, 600, false, true)['allowed'] && !api_crash_note_recent()) {
         logApp('mobile_crash', 'warning', 'Anonymous crash reports are being refused: the install-wide ceiling (200 per 10 minutes, 2000 a day) was reached');
     }
 
@@ -101,7 +105,8 @@ function api_crash_report_db_ok(): bool {
         return true;
     }
     try {
-        $res = $db->query("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 3000 FROM app_logs) AND app_log_category = 'mobile_crash'"
+        // IT-RT14: the newest 20000 rows (a bounded primary-key range), not 3000: other app_logs writers (refusal notes, the Comet warning) push stored crashes out of a short range
+        $res = $db->query("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash'"
             . " AND app_log_created_at > NOW() - INTERVAL 10 MINUTE AND app_log_details LIKE '%Caller: unauthenticated%'");
         $n = $res ? (int) ($res->fetch_row()[0] ?? 0) : 0;
     } catch (\Throwable $e) {
@@ -109,6 +114,48 @@ function api_crash_report_db_ok(): bool {
     }
 
     return $n < 200;
+}
+
+/** IT-RT14: a signed-in caller's own stored crash reports in the last 5 minutes (database-counted): 30 at most. Fails open when the table cannot be read. */
+function api_crash_report_user_db_ok(int $userId): bool {
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli) || $userId <= 0) {
+        return true;
+    }
+    try {
+        $like = '%Caller: user #' . $userId . "\n%";
+        $st = $db->prepare("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash'"
+            . " AND app_log_created_at > NOW() - INTERVAL 5 MINUTE AND app_log_details LIKE ?");
+        if (!$st) {
+            return true;
+        }
+        $st->bind_param('s', $like);
+        $st->execute();
+        $n = 0;
+        $st->bind_result($n);
+        $st->fetch();
+        $st->close();
+    } catch (\Throwable $e) {
+        return true;
+    }
+
+    return (int) $n < 30;
+}
+
+/** IT-RT14: has the "crash reports are being refused" note been written in the last 10 minutes? (database check behind the local dedupe). Fails toward "not yet written". */
+function api_crash_note_recent(): bool {
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli)) {
+        return false;
+    }
+    try {
+        $res = $db->query("SELECT 1 FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash' AND app_log_type = 'warning'"
+            . " AND app_log_created_at > NOW() - INTERVAL 10 MINUTE AND app_log_details LIKE 'Anonymous crash reports are being refused%' LIMIT 1");
+
+        return $res && $res->num_rows > 0;
+    } catch (\Throwable $e) {
+        return false;
+    }
 }
 
 /**
