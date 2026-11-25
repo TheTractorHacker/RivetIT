@@ -5,7 +5,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
  * approval gate; level 3 can, and the act is audited by name; (2) anonymising a contact no longer rewrites short numeric/name substrings of unrelated rows. Scratch DB. */
 require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
-foreach (['tickets', 'ticket_replies', 'contacts', 'clients', 'logs', 'users'] as $t) { $db->query("DELETE FROM `$t`"); }
+foreach (['tickets', 'ticket_replies', 'contacts', 'clients', 'logs', 'users', 'tasks', 'task_approvals'] as $t) { $db->query("DELETE FROM `$t`"); }
 $db->query("INSERT INTO users SET user_id = 1, user_name = 'adm', user_email = 'adm@r13d.test', user_type = 1, user_status = 1");
 $db->query("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'");
 $db->query("INSERT INTO contacts SET contact_id = 70, contact_name = 'A Tech', contact_email = 'atech@r13d.test', contact_client_id = 1, contact_technical = 1");
@@ -53,4 +53,17 @@ dsF_ok(!stripos($l[2][0], 'Dana Roe') && !stripos($l[2][0], 'dana@') && !str_con
 dsF_ok(!str_contains($l[2][0], 'Dana Roe') && !str_contains($l[2][0], 'dana@r13d') && !preg_match('/\bDana\b/', $l[2][0]), '2c: the contact\'s own name, e-mail and whole first name are redacted');
 $r = rtB_run('agent/post/contact.php', ['anonymize_contact' => 9, 'csrf_token' => 'x'], [], 1, true, ['tests/support/rt13_stub_contact.php']);
 $db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'rang 5550142 about 15550142999', log_client_id = 1, log_user_id = 1");
+
+// ---- 3: move_contact_department: the moved person's guest link and 'any' approval link to the OLD department's tickets stop working; an open ticket loses the reference
+$db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'");
+$db->query("INSERT INTO contacts SET contact_id = 96, contact_name = 'Mover', contact_email = 'mover@r13d.test', contact_client_id = 1");
+$db->query("INSERT INTO tickets SET ticket_id = 190, ticket_client_id = 1, ticket_contact_id = 96, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1, ticket_url_key = 'guestkey190'");
+$db->query("INSERT INTO tickets SET ticket_id = 191, ticket_client_id = 1, ticket_contact_id = 96, ticket_subject = 'S', ticket_details = 'd', ticket_status = 5, ticket_closed_at = NOW(), ticket_url_key = 'guestkey191'");
+$db->query("INSERT INTO tasks SET task_id = 900, task_name = 't', task_ticket_id = 190");
+$db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-any-190', approval_task_id = 900");
+$r = rtB_run('agent/post/contact.php', [], ['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 96, 'new_client_id' => 2], 1, true, ['tests/support/rt13_stub_contact.php']);
+dsF_ok((string) $val("SELECT ticket_url_key FROM tickets WHERE ticket_id = 190") !== 'guestkey190' && (string) $val("SELECT ticket_url_key FROM tickets WHERE ticket_id = 191") !== 'guestkey191', '3a: guest keys of both of the moved contact\'s old tickets are rotated (' . ($r['outcome'] ?? '?') . ')');
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 900") === 1 && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_task_id = 900") !== 'k-any-190', '3b: the pending any-approval link is re-keyed');
+dsF_ok((int) $val("SELECT ticket_contact_id FROM tickets WHERE ticket_id = 190") === 0 && (int) $val("SELECT ticket_contact_id FROM tickets WHERE ticket_id = 191") === 96, '3c: the open ticket drops the moved contact, the closed one keeps it for the record');
+dsF_ok(str_contains(json_encode($r['flashes'] ?? []), 're-keyed') && str_contains(json_encode($r['logs'] ?? []), 're-keyed'), '3d: flash and audit row report the re-keyed approvals');
 dsF_done();

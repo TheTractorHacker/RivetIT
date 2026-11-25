@@ -1049,6 +1049,19 @@ if (isset($_POST['move_contact_department'])) {
 
     mysqli_query($mysqli, "UPDATE contacts SET contact_client_id = $new_client_id, contact_primary = 0, contact_location_id = $location_id WHERE contact_id = $contact_id");
 
+    // IT-RT13: the person has left the department, so the tickets they raised there no longer belong to a contact of that department (IR18): their guest link and 'any' approval
+    // link (both e-mailed to them) stop working, and an open ticket loses the reference to the moved contact. Closed tickets keep the contact for the record.
+    $rekeyed_total = 0;
+    $old_tickets = mysqli_query($mysqli, "SELECT ticket_id, ticket_closed_at FROM tickets WHERE ticket_client_id = $old_client_id AND ticket_contact_id = $contact_id");
+    while ($old_tickets && ($ot = mysqli_fetch_assoc($old_tickets))) {
+        $ot_id = intval($ot['ticket_id']);
+        ticketRotateGuestKey($mysqli, $ot_id);
+        $rekeyed_total += intval(ticketRotateClientApprovalKeys($mysqli, $ot_id, true));
+        if (empty($ot['ticket_closed_at'])) {
+            mysqli_query($mysqli, "UPDATE tickets SET ticket_contact_id = 0 WHERE ticket_id = $ot_id AND ticket_contact_id = $contact_id");
+        }
+    }
+
     $unassigned = '';
     if (!empty($_POST['unassign_items'])) {
         mysqli_query($mysqli, "UPDATE assets SET asset_contact_id = 0 WHERE asset_contact_id = $contact_id AND asset_client_id = $old_client_id");
@@ -1060,9 +1073,9 @@ if (isset($_POST['move_contact_department'])) {
 
     \ITFlow\Workflow\LifecycleEvents::afterChange($mysqli, $contact_id, $lifecycle_before);
 
-    logAction("Contact", "Move", "$session_name moved contact $contact_name from department $old_client_name to $new_client_name$unassigned", $new_client_id, $contact_id);
+    logAction("Contact", "Move", "$session_name moved contact $contact_name from department $old_client_name to $new_client_name$unassigned" . ($rekeyed_total > 0 ? "; $rekeyed_total pending client approval(s) of their old tickets were re-keyed" : ''), $new_client_id, $contact_id);
 
-    flash_alert("<strong>$contact_name</strong> moved to <strong>$new_client_name</strong>");
+    flash_alert("<strong>$contact_name</strong> moved to <strong>$new_client_name</strong>" . ($rekeyed_total > 0 ? ". $rekeyed_total pending client approval(s) of their open tickets in the old department were re-keyed (the e-mailed links stopped working): ask again if needed." : ''));
 
     redirect();
 
