@@ -7,6 +7,6 @@ require __DIR__ . '/dsF_lib.php';
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/modals/ticket/ticket_edit.php');
 dsF_ok(str_contains($src, 'Deleted location - will be cleared') && str_contains($src, 'Deleted vendor - will be cleared'), '1a: deleted location / vendor have their own label');
 dsF_ok(preg_match('/\$location_gone.*?elseif \(intval\(\$location_id\) > 0 && ticketReferenceOutsideClient/s', $src) === 1 && preg_match('/\$vendor_gone.*?elseif \(intval\(\$vendor_id\) > 0 && ticketReferenceOutsideClient/s', $src) === 1, '1b: the "another department / keep" label applies only when the row still exists');
-dsF_ok(preg_match('/Deleted location - will be cleared<\/option>/', $src) === 1 && preg_match('/<option selected value="0">Deleted/', $src) === 2, '1c: the deleted entry posts value 0 (Save clears it)');
+dsF_ok(preg_match('/Deleted location - will be cleared<\/option>/', $src) === 1 && preg_match_all("/<option selected value=\"0\">Deleted/", $src) === 2, '1c: the deleted entry posts value 0 (Save clears it)');
 dsF_ok(str_contains($src, 'location_archived_at') && str_contains($src, "(archived)") && str_contains($src, 'vendor_archived_at'), '1d: archived current entries are marked');
 dsF_done();
