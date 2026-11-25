@@ -79,6 +79,7 @@ dsF_ok($n81 && str_contains($n81['notification'], 'approved task proj only C:\\n
 
 // ---- 4: client approvals with no mail
 require_once dirname(__DIR__) . '/includes/project_tasks.php';
+$db->query("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");   // IT-RT13: a schema-only scratch DB has no settings row: the UPDATEs below would match nothing
 $db->query("UPDATE settings SET config_smtp_host = '', config_smtp_provider = '' WHERE company_id = 1");
 $db->query("INSERT INTO users SET user_id = 9, user_name = 'portal', user_email = 'portal@r9a.test', user_type = 2, user_status = 1");
 $db->query("INSERT INTO contacts SET contact_id = 90, contact_name = 'With login', contact_email = 'wl@r9a.test', contact_client_id = 2, contact_technical = 1, contact_user_id = 9");

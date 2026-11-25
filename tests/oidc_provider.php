@@ -100,7 +100,9 @@ function rlReset(): void
     foreach ((array) glob($rlOwnDir . '/*/*') as $f) { @unlink($f); }
 }
 $BASE = 'http://127.0.0.1:8765';
-$ISS = 'https://127.0.0.1:8765';   // what the configured base URL yields: https:// + host (IntegrationAuth::issuer)
+// IT-RT13: the issuer is what the configured base URL yields (https:// + host, IntegrationAuth::issuer): read it from config.php instead of assuming 127.0.0.1:8765
+$ISS = 'https://127.0.0.1:8765';
+if (preg_match('/\$config_base_url\s*=\s*[\'"]([^\'"]+)[\'"]/', (string) @file_get_contents($root . '/config.php'), $__bu)) { $ISS = 'https://' . preg_replace('#^https?://#i', '', trim($__bu[1], '/')); }
 $REDIRECT = 'https://datum.example/auth/callback';
 $PORTAL_PW = 'T3st-Portal-Pw#2026';
 
@@ -154,7 +156,14 @@ function http(string $method, string $path, array $o = []): array
     return ['status' => $status, 'h' => $headers, 'body' => $b, 'json' => json_decode($b, true), 'loc' => $headers['location'][0] ?? null];
 }
 function qs(string $url): array { parse_str((string) parse_url($url, PHP_URL_QUERY), $o); return $o; }
-function newJar(): string { $f = tempnam(sys_get_temp_dir(), 'oidcjar'); return $f; }
+function newJar(): string
+{
+    static $registered = false;
+    $f = tempnam(sys_get_temp_dir(), 'oidcjar');
+    $GLOBALS['__oidc_jars'][] = $f;   // IT-RT13: removed at exit (6 leaked per run)
+    if (!$registered) { $registered = true; register_shutdown_function(static function (): void { foreach ((array) ($GLOBALS['__oidc_jars'] ?? []) as $j) { @unlink($j); } }); }
+    return $f;
+}
 
 /** Authorize query for the test client. */
 function authq(array $over = []): string
