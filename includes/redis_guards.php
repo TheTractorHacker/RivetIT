@@ -906,7 +906,7 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
         $stmt->close();
         if ($row) {
             if ($n > 1 && ($pow2 || rivetRateLimit('logroom-supp-upd:' . sha1($ck), 1, 30, false, true)['allowed'])) {
-                $d = $text . ' (' . $n . ' attempts suppressed so far)';
+                $d = $text . ' (' . $n . ' refused rows counted so far; more attempts than this were turned away earlier)';
                 $up = $db->prepare('UPDATE logs SET log_description = ? WHERE log_id = ?');
                 if ($up) {
                     $id = (int) $row[0];

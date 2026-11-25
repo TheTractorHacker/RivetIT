@@ -118,7 +118,7 @@ for ($i = 0; $i < 10; $i++) {
 }
 itrtOk($wrote >= 3 && $wrote <= 8, "E1: ceiling 3: the first rows per distinct description are still reserved, up to a small reserve pool (5) above the ceiling ($wrote rows written for 10 targets), then refused");
 $summary = $val("SELECT log_description FROM logs WHERE log_type='R8 Test' AND log_description LIKE 'Further%' ORDER BY log_id DESC LIMIT 1");
-itrtOk($summary !== null && str_contains((string) $summary, 'attempts suppressed so far'), 'E2: the ceiling summary row carries the number of suppressed attempts (' . var_export($summary, true) . ')');
+itrtOk($summary !== null && str_contains((string) $summary, 'refused rows counted so far'), 'E2: the ceiling summary row carries the number of suppressed attempts (' . var_export($summary, true) . ')');
 $clean2();
 $wipeRl();
 
