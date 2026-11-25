@@ -3,6 +3,7 @@
 # MariaDB < 10.11 or a syntax error (1064); on MariaDB >= 10.11 every other failure refuses. A stub "mysql" on PATH answers; no server is touched.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/support/test_env.sh"   # RR4-9: never reach the live Redis from a child (the isolation scan requires it)
 command -v php >/dev/null || { echo "SKIP: needs php"; exit 77; }
 W="$(mktemp -d /tmp/rt13p.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }

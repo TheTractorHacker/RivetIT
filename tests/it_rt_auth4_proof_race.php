@@ -17,6 +17,7 @@ if (getenv('ITRT_CHILD') === '1') {
     require_once $DOCUMENT_ROOT . '/api/v1/includes/api_ratelimit.php';
     function randomString(int $l = 16): string { return substr(bin2hex(random_bytes($l)), 0, $l); }
     function userRevokeBearerCredentials(...$a) {}
+    function getIP() { return '203.0.113.9'; }   // IT-RT13: api/v1/me.php passes the caller's address to userRevokeBearerCredentials (index.php sets $session_ip in production)
     function logAction(...$a) {}
     $api_user_id = (int) $_GET['uid']; $session_name = 'T';
     require $DOCUMENT_ROOT . '/api/v1/me.php';

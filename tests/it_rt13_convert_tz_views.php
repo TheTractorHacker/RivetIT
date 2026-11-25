@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common bootstrap (the isolation scan requires it first)
 /*
  * IT-RT13 helper for tests/it_rt13_convert_tz_restore.sh (also usable alone): modes against a PRIVATE scratch server.
  *   php it_rt13_convert_tz_views.php build  SOCK DB USER PW   load db.sql, create the six rpt_ views with CONVERT_TZ('America/Chicago') as USER, add rows
@@ -7,6 +8,7 @@ declare(strict_types=1);
  *   php it_rt13_convert_tz_views.php count  SOCK DB USER PW   print "views=N rows=M conv=K" (views present, tickets rows, views whose text has convert_tz)
  */
 $mode = $argv[1] ?? ''; $sock = (string) ($argv[2] ?? ''); $db = (string) ($argv[3] ?? ''); $u = (string) ($argv[4] ?? ''); $pw = (string) ($argv[5] ?? '');
+if ($mode === '') { echo "helper for tests/it_rt13_convert_tz_restore.sh (modes: build | dump | count); run on its own it does nothing\n"; exit(0); }   // the suite and the launch gate run every tests/it_rt1*_*.php
 if (!str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { fwrite(STDERR, "refusing: socket must be under /tmp and the schema name must contain 'scratch'\n"); exit(2); }
 mysqli_report(MYSQLI_REPORT_OFF);
 $m = new mysqli('localhost', $u, $pw, $db, 0, $sock);

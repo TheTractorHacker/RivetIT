@@ -225,7 +225,10 @@ if (!function_exists('setupCheckRestoreSql')) {
         $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
         $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
         $packet = (int) $one('SELECT @@max_allowed_packet');
-        $ctx = ['schemas' => $schemas, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
+        // the application's OWN schema is not "another database": SHOW CREATE VIEW (MariaDB and MySQL) writes view bodies with `<schema>`.`<table>`.`<column>`, so every real
+        // dump of an install with views names it; the filter's deny list is the OTHER schemas the account can see
+        $deny = array_values(array_filter($schemas, static fn (string $n): bool => strtolower($n) !== strtolower($db)));
+        $ctx = ['schemas' => $schemas, 'deny' => $deny, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
         $fh = @fopen($sqlPath, 'rb');
         if (!$fh) {
             throw new SetupRestoreRefused('cannot read db.sql', 'cannot read db.sql');
@@ -276,7 +279,7 @@ if (!function_exists('setupCheckRestoreSql')) {
 if (!function_exists('setupRestoreFilter')) {
     /** @param array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool} $ctx a filter configured exactly as setupCheckRestoreSql checked the file */
     function setupRestoreFilter(array $ctx): RivetSqlDumpFilter {
-        $f = new RivetSqlDumpFilter($ctx['schemas'], $ctx['version'], $ctx['cur'], $ctx['privs']);
+        $f = new RivetSqlDumpFilter($ctx['deny'] ?? $ctx['schemas'], $ctx['version'], $ctx['cur'], $ctx['privs']);
         $f->setBinlogNoTrust($ctx['binlog']);
 
         return $f;

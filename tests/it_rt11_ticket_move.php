@@ -28,7 +28,7 @@ $guestFinds = fn(int $id, string $key) => (int) $val("SELECT COUNT(*) FROM task_
 
 // ---- 1: department move, contact 101 -> 0 in a department with ONE technical login
 $mkTicket(1, 1, 101);
-$a1 = $mkApproval(10, 1, 'any', 'pending', 'oldkeyANY');          // answered by the ticket's own contact only: nobody in B (contact 0) -> withdrawn
+$a1 = $mkApproval(10, 1, 'billing', 'pending', 'oldkeyANY');     // IT-RT13: an 'any' approval is now answerable by a primary / technical contact with a portal login (B has one), so the unanswerable case is a billing approval: B has no billing or primary contact -> withdrawn
 $a2 = $mkApproval(11, 1, 'technical', 'pending', 'oldkeyTECH');   // B has a flagged technical contact with a portal login -> kept, re-keyed
 $a3 = $mkApproval(12, 1, 'any', 'approved', 'oldkeyDONE');        // already answered: its link still showed the ticket: re-keyed too
 $db->query("INSERT INTO ticket_watchers SET watcher_name = 'w', watcher_email = 'w@r11m.test', watcher_ticket_id = 1");

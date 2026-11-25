@@ -3,6 +3,7 @@
 # the MySQL EXTRA values are covered by the pure part of the PHP test.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/support/test_env.sh"   # RR4-9: never reach the live Redis from a child (the isolation scan requires it)
 for c in mariadbd mariadb-install-db mariadb php; do command -v "$c" >/dev/null || { echo "SKIP: needs $c"; exit 77; }; done
 [[ "$(id -u)" != 0 ]] || { echo "SKIP: unprivileged user only"; exit 77; }
 W="$(mktemp -d /tmp/rt13g.XXXXXX)"

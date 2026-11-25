@@ -169,7 +169,8 @@ $db->query("INSERT IGNORE INTO clients SET client_id = 1, client_name = 'rt6 dep
 $db->query("INSERT INTO users SET user_id = 70, user_name = 'p70', user_email = 'p70@example.test', user_type = 2, user_status = 1, user_password = 'x'");
 $db->query("INSERT INTO users SET user_id = 71, user_name = 'p71', user_email = 'p71@example.test', user_type = 2, user_status = 1, user_password = 'x'");
 $db->query("INSERT INTO contacts SET contact_id = 62, contact_name = 'billing only', contact_email = 'b62@example.test', contact_billing = 1, contact_client_id = 1, contact_user_id = 71");
-$nomail = function (string $type, string $label, bool $want) use ($appr, $n) { $b = $n(); $appr(46, 'client', $type); dsF_ok(($n() === $b + 1) === $want, "IT-RT10 no mail: $label " . ($want ? 'accepted' : 'refused')); };
+// IT-RT13: asking again SUPERSEDES the older pending approval of the same type (the row count does not grow), so "accepted" is a NEW approval id, not one more row
+$nomail = function (string $type, string $label, bool $want) use ($appr, $val) { $b = (int) $val("SELECT COALESCE(MAX(approval_id), 0) FROM task_approvals"); $appr(46, 'client', $type); dsF_ok(((int) $val("SELECT COALESCE(MAX(approval_id), 0) FROM task_approvals") > $b) === $want, "IT-RT10 no mail: $label " . ($want ? 'accepted' : 'refused')); };
 $nomail('technical', 'technical, the technical contact has no portal login:', false);
 $db->query("UPDATE contacts SET contact_user_id = 70 WHERE contact_id = 61");
 $nomail('technical', 'technical, active portal login:', true);
@@ -229,7 +230,7 @@ if (preg_match('~\$ms_q = mysqli_query\(\$mysqli, "(SELECT tasks\.task_milestone
 
 // ---------------------------------------------------------------- H: logAction does not double-escape the agent's name (ND-19)
 $tok = token_get_all((string) file_get_contents($root . '/functions.php'));
-foreach (['rivetLogClockSql', 'logAction'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
+foreach (['rivetLogClockSql', 'logOneLine', 'logAction'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
 if (!function_exists('mb_scrub')) { function mb_scrub($s, $e = null) { return $s; } }
 $mysqli = $db;
 $session_name = mysqli_real_escape_string($db, "Tech O'All");   // what load_user_session.php stores: sanitizeInput()'d

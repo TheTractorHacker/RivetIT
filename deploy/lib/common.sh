@@ -585,7 +585,7 @@ rivetit_backup_dump_check() {
         local defaults_file="$1" dump="$2" db="$3" php_bin="${4:-php}" deny_file privs_file cur_user server_version binlog_v rc=0 args=()
         deny_file="$(mktemp)" || exit 70
         privs_file="$(mktemp)" || { rm -f -- "${deny_file}"; exit 70; }
-        trap 'rm -f -- "${deny_file}" "${privs_file}"' EXIT
+        trap 'rm -f -- "${deny_file}" "${deny_file}.f" "${privs_file}"' EXIT
         MYSQL_SANDBOX_ARGS=()
         # die() exits the shell it runs in: probe in a nested subshell first, so an unsuitable client is exit 71 and not a stray exit 1
         ( mysql_require_sandbox ) >/dev/null 2>&1 || exit 71
@@ -599,7 +599,9 @@ rivetit_backup_dump_check() {
             args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
             [[ -z "${cur_user}" ]] || args+=(--current-user="${cur_user}")
         fi
-        "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
+        # the target's own schema is not "another database": SHOW CREATE VIEW writes view bodies as `<schema>`.`<table>`.`<column>`
+        grep -vixF -- "${db}" "${deny_file}" > "${deny_file}.f" 2>/dev/null || true
+        "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}.f" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
         exit "${rc}"
     )
 }
@@ -664,7 +666,9 @@ sql_dump_preflight() {
     # IT-RT6: "/*M!100616" comments are executed only by MariaDB >= 10.6.16; the checker needs to know which server will read the dump.
     local server_version
     server_version="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null || true)"
-    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" --definers-file="${definers_file}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
+    # the target's own schema is not "another database": SHOW CREATE VIEW writes view bodies as `<schema>`.`<table>`.`<column>` (mysqldump / mariadb-dump keep that)
+    grep -vixF -- "${db}" "${deny_file}" > "${deny_file}.f" 2>/dev/null || true; register_tmpfile "${deny_file}.f"
+    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}.f" --server-version="${server_version}" --definers-file="${definers_file}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
     fi
