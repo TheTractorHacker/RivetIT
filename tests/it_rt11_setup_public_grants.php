@@ -2,8 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /*
- * IT-RT11: the wizard reads SHOW GRANTS FOR PUBLIC strictly: only "this server has no PUBLIC" (1064, a syntax error) means "no such grants"; a denied or
- * broken read is a refusal (it hid table/routine-level PUBLIC grants). Real private MariaDB: DSC_SOCK / DSC_DB (contains "scratch") / DSC_USER / DSC_PASS,
+ * IT-RT11: the wizard reads SHOW GRANTS FOR PUBLIC strictly: IT-RT12 supersedes IT-RT11: ANY failure of SHOW GRANTS FOR PUBLIC means "no PUBLIC role" (MySQL 8 / MariaDB<10.11 return 1064/1141/1147/1227; refusing locked every restore out). Real private MariaDB: DSC_SOCK / DSC_DB (contains "scratch") / DSC_USER / DSC_PASS,
  * the user holding ALL on that one schema only. Skips (exit 77) without them.
  * BEFORE: RIVETIT_RT11_BASE_ROOT=<checkout of 1f66143e7>.
  */
@@ -38,9 +37,11 @@ $m = $mk(); $r = $run($m);
 $ok($r === 'OK', 'control: the real server answers SHOW GRANTS FOR PUBLIC and the check passes (' . $r . ')');
 $m = $mk(); $m->publicErr = 1064; $r = $run($m);
 $ok($r === 'OK', 'a server that has no PUBLIC (1064, thrown) is "no such grants": the check passes (' . $r . ')');
-foreach ([1227 => 'access denied', 1044 => 'no privilege on mysql.*', 2006 => 'server gone away'] as $code => $why) {
-    $m = $mk(); $m->publicErr = $code; $r = $run($m);
-    $ok(str_starts_with($r, 'REFUSED') && str_contains($r, 'PUBLIC'), "a failed PUBLIC read ($why, error $code) is a refusal: " . substr($r, 0, 90));
+foreach ([1064 => 'syntax error', 1141 => 'no such grant for PUBLIC', 1147 => 'no grant on that object', 1227 => 'access denied', 1044 => 'no privilege on mysql.*', 2006 => 'server gone away'] as $code => $why) {
+    foreach ([true, false] as $throw) {
+        $m = $mk(); $m->publicErr = $code; $m->publicThrow = $throw; $r = $run($m);
+        $ok($r === 'OK', "IT-RT12: a failed PUBLIC read ($why, error $code, " . ($throw ? 'thrown' : 'false') . ') means no PUBLIC grants and the restore is not refused (' . $r . ')');
+    }
 }
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

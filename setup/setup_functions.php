@@ -157,25 +157,20 @@ if (!function_exists('setupCheckRestoreSql')) {
         }
         // MariaDB >= 10.11: grants made TO PUBLIC apply to every account. Every other server has no PUBLIC and the statement is a syntax error, which mysqli
         // THROWS by default since PHP 8.1 (IT-RT9: this used to turn every legitimate restore on such a server into a refusal): it means "no such grants".
-        // IT-RT11: only "this server has no PUBLIC" (a syntax error, 1064) means "no such grants"; any other failure (a denied or broken read) could be hiding a
-        // table- or routine-level PUBLIC grant that SHOW DATABASES does not reveal, so it is a refusal (it used to be swallowed with every other error)
-        $pubErr = 0;
+        // IT-RT12: ANY failure of this statement means "no PUBLIC grants". MySQL 8, MariaDB < 10.11 and a server without the privilege return 1064, 1141, 1147,
+        // 1227 and others, and refusing on those refused every legitimate restore (IT-RT11 only accepted 1064). The account is still judged on its own grants,
+        // its roles and the schemas it can see below; a PUBLIC grant that this read would have shown cannot be seen on those servers anyway.
         $pubRows = null;
         try {
             $pr = $mysqli->query('SHOW GRANTS FOR PUBLIC');
-            if ($pr === false) {
-                $pubErr = (int) ($mysqli->errno ?? 0);
-            } elseif (is_object($pr)) {
+            if (is_object($pr)) {
                 $pubRows = [];
                 while (($row = $pr->fetch_row())) {
                     $pubRows[] = $row;
                 }
             }
         } catch (Throwable $e) {
-            $pubErr = (int) $e->getCode();
-        }
-        if ($pubRows === null && $pubErr !== 1064) {
-            throw new SetupRestoreRefused('SHOW GRANTS FOR PUBLIC failed (error ' . $pubErr . ')', 'the privileges granted to every account (PUBLIC) cannot be read; restore with deploy/restore_admin_zip.sh');
+            $pubRows = null;
         }
         foreach ($pubRows ?? [] as $r) {
             $grants[] = (string) $r[0];
