@@ -9,6 +9,8 @@ require_once __DIR__ . '/support/it_rt_d.php';
  *  D  API sign-in gate: refuse first (stale-duplicate proof of the delay order)
  *  E  log room reserve, alert targeting, misc */
 define('FROM_API', 1);
+// IT-RT13: Redis is forced off HERE (an unreachable port, whatever the caller's environment named), not left to the bootstrap default; asserted below
+putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1';
 $root = dirname(__DIR__);
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
 $m = itrtDb();
@@ -27,6 +29,9 @@ $wipeRl = function (): void { foreach ((array) glob(rtrim((string) getenv('RIVET
 $wipeRl();
 $reset = function (): void { unset($GLOBALS['rivet_addr_recognised'], $GLOBALS['rivet_recog_memo']); };
 echo '  redis guards on: ' . (rivetRedisGuardsOn() ? 'yes (but the port is unreachable)' : 'no') . "\n";
+$__rp = @fsockopen('127.0.0.1', (int) getenv('RIVETIT_REDIS_PORT'), $__en, $__es, 0.5);
+itrtOk($__rp === false && getenv('RIVETIT_REDIS_PORT') === '1', 'R0: Redis is really off for this test (port ' . getenv('RIVETIT_REDIS_PORT') . ' refuses the connection): every limiter below ran on the local counters and the database');
+if (is_resource($__rp)) { fclose($__rp); }
 mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.19.9%' OR log_ip = '127.0.0.1' OR log_description LIKE '%r9.test%'");
 
 // ---- A: the token endpoint has no install-wide bucket
@@ -45,6 +50,12 @@ $codes = [];
 for ($i = 0; $i < 35; $i++) { $codes[] = $post(['grant_type' => 'client_credentials', 'client_id' => 'ic_nope' . $i, 'client_secret' => 'x'])['code']; }
 itrtOk(in_array(429, $codes, true) && $codes[0] === 401, 'A3: junk from one address is refused (401s, then 429 at that address\'s own per-minute cap)');
 @proc_terminate($proc);
+// IT-RT13: the client's own issue budget (oauth_issue:<client_id>, 120 a minute) is spent only after the secret verified: it refuses the 121st issue of ONE client and not another client's
+$wipeRl();
+$issued = 0; for ($i = 0; $i < 125; $i++) { if (api_rate_limit('oauth_issue:' . (int) $cl['client_id'], 120, 60, false, true)) { $issued++; } }
+itrtOk($issued === 120 && api_rate_limit('oauth_issue:' . ((int) $cl['client_id'] + 1), 120, 60, false, true), "A4: oauth_issue:<client_id> allows exactly 120 a minute for one client ($issued) and does not touch another client's budget");
+itrtOk(preg_match("/IntegrationAuth::authenticate.*?api_rate_limit\\('oauth_issue:'/s", $oauthSrc) === 1, 'A4b (static): the oauth_issue budget is spent after IntegrationAuth::authenticate (a verified client), never before');
+$wipeRl();
 
 // ---- B: crash reports
 $wipeRl();
@@ -144,9 +155,18 @@ $yes = 0; for ($i = 0; $i < 30; $i++) { $reset(); if (rivetLoginAddressRelief($m
 mysqli_query($m, "RENAME TABLE login_recognition_off TO login_recognition");
 itrtOk($yes === 6, "C4b: without the table (not updated to 2.6.238) the recognition log scans are budgeted per address bucket (6 a minute): $yes of 30 relieved, the rest answered without any scan");
 $wipeRl(); $reset();
-$scans = 0; $t = microtime(true);
-for ($i = 0; $i < 40; $i++) { $reset(); rivetLoginRecognisedIp("fresh$i@r9c.test", '2001:db8:93:' . dechex($i) . '::1'); }
-itrtOk(true, sprintf('C5: 40 fresh names from 40 fresh /64s ran in %.2f s (the log scans are capped at 6 a minute per bucket and 60 per 10 s overall)', microtime(true) - $t));
+$t = microtime(true); $recog = 0;
+for ($i = 0; $i < 40; $i++) { $reset(); if (rivetLoginRecognisedIp("fresh$i@r9c.test", '2001:db8:93:' . dechex($i) . '::1')) { $recog++; } }
+$el = microtime(true) - $t;
+itrtOk($recog === 0 && $el < 10.0, sprintf('C5: 40 names nobody ever signed in with, from 40 fresh /64s: none is recognised and the 40 lookups ran in %.2f s (limit 10 s)', $el));
+// the same through the old log-scan fallback (a database that has no recognition table yet): still none recognised, and the scans stay bounded in time by their budget
+$wipeRl(); $reset();
+mysqli_query($m, "RENAME TABLE login_recognition TO login_recognition_off");
+$t = microtime(true); $recog = 0;
+for ($i = 0; $i < 40; $i++) { $reset(); if (rivetLoginRecognisedIp("fresh$i@r9c.test", '2001:db8:93:' . dechex($i) . '::1')) { $recog++; } }
+$el = microtime(true) - $t;
+mysqli_query($m, "RENAME TABLE login_recognition_off TO login_recognition");
+itrtOk($recog === 0 && $el < 10.0, sprintf('C5a: the same 40 lookups through the log-scan fallback: none recognised, %.2f s (limit 10 s)', $el));
 $wipeRl(); $reset();
 $ok = 0; for ($i = 0; $i < 70; $i++) { $reset(); if (rivetLoginRecognisedIp("scan$i@r9c.test", '198.19.93.' . (100 + $i))) { $ok++; } }
 itrtOk($ok === 0, 'C5b: a spent scan budget answers "not recognised" and never a refusal (' . $ok . ')');
