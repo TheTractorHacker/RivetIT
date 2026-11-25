@@ -690,6 +690,18 @@ function taskClientApprovalRecipients($mysqli, string $type, int $contactsClient
 }
 
 /**
+ * IT-RT10: is outgoing mail configured? ONE predicate for "mail is on", used by the approval reachability check AND by every place that sends an approval mail
+ * (agent/post/task.php used to test only smtp_host while reachability also counted smtp_provider, so on Microsoft 365 / Google OAuth installs an approval was accepted
+ * as reachable and never mailed). cron/mail_queue.php sends when a provider is set as well as when a host is.
+ */
+function mailConfigured($mysqli): bool
+{
+    $set = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_smtp_host, config_smtp_provider FROM settings WHERE company_id = 1')) ?: [];
+
+    return !empty($set['config_smtp_host']) || !empty($set['config_smtp_provider']);
+}
+
+/**
  * IT-RT8: could a department (client-scope) approval of this type ever reach somebody? 'any' goes to the ticket's own contact (not archived, with a valid
  * e-mail); technical / billing go to the department's flagged contacts, or its primary contacts when none is flagged (taskClientApprovalRecipients). Used by the save handler and
  * the modal, so the form offers only what can be answered.
@@ -701,8 +713,7 @@ function taskClientApprovalReachable($mysqli, string $type, int $contactsClientI
     }
     // IT-RT9: with no outgoing mail configured nothing is e-mailed: the approval is reachable only through the department portal, which lists approvals per TICKET
     // (never for a project-only task) and only for a contact that has a portal login
-    $set = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_smtp_host, config_smtp_provider FROM settings WHERE company_id = 1')) ?: [];
-    $mailOn = !empty($set['config_smtp_host']) || !empty($set['config_smtp_provider']);
+    $mailOn = mailConfigured($mysqli);
     if ($type !== 'any') {
         if (!$mailOn && !$taskHasTicket) {
             return false;

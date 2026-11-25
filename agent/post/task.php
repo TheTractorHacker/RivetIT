@@ -498,6 +498,12 @@ if (isset($_POST['add_ticket_task_approver'])) {
         }
     }
 
+    // IT-RT10: an internal approval of a project-only task would be announced (notification, mail) with a link to a page that has no approve action: refuse it
+    if ($scope === 'internal' && $ticket_id < 1) {
+        flash_alert("Internal approvals need a ticket: a project-only task has no page where an agent can approve it. Link the task to a ticket first.", 'error');
+        redirect();
+    }
+
     $required_user_id = "NULL";
     if ($type == 'specific') {
         $required_user_id = intval($_POST['approval_required_user_id']);
@@ -538,6 +544,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // which has no way to enforce those identity checks.
     // IT-RT6: a project-only task has no ticket: the mail is built from the project and the task (it said "[0] - " with a link to ticket 0)
     $project_only_task = $ticket_id < 1;
+    $mail_on = mailConfigured($mysqli);   // IT-RT10: host OR provider, the same predicate the reachability check uses
     $approval_project_id = intval($ctx['project_id'] ?? 0);
     $subject = $project_only_task ? "Task approval required - $task_name" : "Ticket task approval required - [$ticket_prefix$ticket_number] - $ticket_subject";
     if ($scope == 'internal') {
@@ -557,7 +564,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
         $notice_action = $project_only_task ? 'project_details.php?project_id=' . $approval_project_id : 'ticket.php?ticket_id=' . $ticket_id;
         mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$notice_text', notification_action = '$notice_action', notification_client_id = 0, notification_user_id = $required_user_id");
 
-        if (!empty($config_smtp_host)) {
+        if ($mail_on) {
             $agent_contact = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_name, user_email FROM users WHERE user_id = $required_user_id AND user_archived_at IS NULL"));
             $name = sanitizeInput($agent_contact['user_name']);
             $email = sanitizeInput($agent_contact['user_email']);
@@ -579,7 +586,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
         }
     }
 
-    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'any') {
+    if ($mail_on && $scope == 'client' && $type == 'any') {
 
         $contact_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_id = $ticket_contact_id LIMIT 1"));
         $contact_name = sanitizeInput($contact_row['contact_name']);
@@ -601,7 +608,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     }
 
-    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'technical' && $contacts_client_id > 0) {
+    if ($mail_on && $scope == 'client' && $type == 'technical' && $contacts_client_id > 0) {
 
         $data = [];
 
@@ -620,7 +627,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     }
 
-    if (!empty($config_smtp_host) && $scope == 'client' && $type == 'billing' && $contacts_client_id > 0) {
+    if ($mail_on && $scope == 'client' && $type == 'billing' && $contacts_client_id > 0) {
 
         $data = [];
 
