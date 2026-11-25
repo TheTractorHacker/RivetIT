@@ -106,12 +106,12 @@ if ($resource === 'oauth') {
 
 // Public endpoint: auth
 if ($resource === 'auth') {
-    // Tight per-IP limit on the unauthenticated login path. FAILS CLOSED if Redis is down (logout stays available)
-    // so the throttle cannot be lifted by taking Redis away. auth.php also enforces a per-user failed-login lockout.
+    // Tight per-IP limit on the unauthenticated login path. With Redis down a local burst counter counts (IT-RT14), and auth.php's database-counted gate
+    // (per address bucket, per account, per typed name) is the limit that cannot be lifted by taking Redis away.
     // IT-RT5: keyed on the address bucket (an IPv6 /64): one address per request inside a /64 dodged this limit, and each request ran the 64 MiB Argon2id check.
     $auth_ip = rivetAddressBucket((string) getIP());
     // IT-RT2: sign-out (DELETE) is not counted at all: with Redis up it used to be refused once the sign-in bucket of a shared address was full.
-    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'DELETE' && !api_rate_limit('auth_ip:' . $auth_ip, 30, 60, true)) {
+    if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'DELETE' && !api_rate_limit('auth_ip:' . $auth_ip, 30, 60, false, true)) {   // IT-RT14: a local counter takes over with Redis down (it was FAIL CLOSED: every mobile sign-in, a recognised owner's too, got 429 for as long as Redis was down); the guesses are bounded by the database-counted gate in auth.php (rivetApiSigninGate), which runs before any password hashing
         header('Retry-After: ' . api_rate_limit_retry_after());
         api_error(429, 'Rate limit exceeded');
     }
