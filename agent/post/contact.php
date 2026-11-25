@@ -18,9 +18,13 @@ if (isset($_POST['add_contact'])) {
 
     // IT-RT13: a typed portal password lets whoever knows it sign in to the portal AS the contact and answer the client's approvals (the sign-off gate). Setting one is a level-3
     // action; at level 2 the contact gets the invite / reset-mail flow and sets their own password.
-    if (!empty($_POST['contact_password']) && lookupUserPermission('module_client') < 3) {
+    // IT-RT14: the whole portal login is a level-3 matter, not only the password: a level-2 technician could create a login with an e-mail he controls, reset it and answer the
+    // approval himself. Below level 3 the contact is created WITHOUT a login (a level-3 user adds it); what was ignored is reported in the one final flash (it used to be overwritten).
+    $portal_level3 = lookupUserPermission('module_client') >= 3;
+    $portal_held = [];
+    if (!empty($_POST['contact_password']) && !$portal_level3) {
         unset($_POST['contact_password']);
-        flash_alert('Only a level-3 user can set a portal password for a contact: the typed password was ignored. The contact can set their own with the password-reset link.', 'warning');
+        $portal_held[] = 'the typed portal password';
     }
 
     $client_id = intval($_POST['client_id']);
@@ -29,7 +33,10 @@ if (isset($_POST['add_contact'])) {
 
     // Create User Account
     $user_id = 0;
-    if ($name && $email && $auth_method) {
+    if ($name && $email && $auth_method && !$portal_level3) {
+        $portal_held[] = 'the portal login';
+    }
+    if ($name && $email && $auth_method && $portal_level3) {
 
         // Set password
         if (!empty($_POST['contact_password'])) {
@@ -42,6 +49,7 @@ if (isset($_POST['add_contact'])) {
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$name', user_email = '$email', user_password = '$password_hash', user_auth_method = '$auth_method', user_type = 2");
 
         $user_id = mysqli_insert_id($mysqli);
+        logAction("Contact", "Modify", "$session_name created the portal login (#" . intval($user_id) . ") of contact $name", $client_id, 0);   // IT-RT14
     }
 
     mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $user_id, contact_client_id = $client_id");
@@ -97,10 +105,17 @@ if (isset($_POST['add_contact'])) {
     }
 
     logAction("Contact", "Create", "$session_name created contact $name", $client_id, $contact_id);
+    if ($portal_held) {
+        logAction("Contact", "Modify", "$session_name (below level 3) tried to set " . implode(' and ', $portal_held) . " of new contact $name: ignored", $client_id, $contact_id);
+    }
 
     customAction('contact_create', $contact_id);
 
-    flash_alert("Contact <strong>$name</strong> created");
+    if ($portal_held) {
+        flash_alert("Contact <strong>$name</strong> created, but " . implode(' and ', $portal_held) . " was ignored (only a level-3 user can create or change a contact's portal login).", 'warning');
+    } else {
+        flash_alert("Contact <strong>$name</strong> created");
+    }
 
     redirect();
 
@@ -116,9 +131,14 @@ if (isset($_POST['edit_contact'])) {
 
     // IT-RT13: a typed portal password lets whoever knows it sign in to the portal AS the contact and answer the client's approvals (the sign-off gate). Setting one is a level-3
     // action; at level 2 the contact gets the invite / reset-mail flow and sets their own password.
-    if (!empty($_POST['contact_password']) && lookupUserPermission('module_client') < 3) {
+    // IT-RT14: every field that decides who can sign in to the department portal (a new login, its password, its e-mail, its sign-in method) is level 3: a level-2 technician could
+    // otherwise point the login at an address he reads, reset it and answer the client's approval himself. Below level 3 those fields are ignored (the other contact fields are saved)
+    // and the ignored ones are named in the final flash and the audit log.
+    $portal_level3 = lookupUserPermission('module_client') >= 3;
+    $portal_held = [];
+    if (!empty($_POST['contact_password']) && !$portal_level3) {
         unset($_POST['contact_password']);
-        flash_alert('Only a level-3 user can set a portal password for a contact: the typed password was ignored. The contact can set their own with the password-reset link.', 'warning');
+        $portal_held[] = 'the typed portal password';
     }
 
     $contact_id = intval($_POST['contact_id']);
@@ -137,8 +157,9 @@ if (isset($_POST['edit_contact'])) {
     }
 
     // Get Contact Info
-    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id FROM contacts WHERE contact_id = $contact_id");
+    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id, contact_email FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    $existing_contact_email = (string) ($row['contact_email'] ?? '');
     $existing_file_name = sanitizeInput($row['contact_photo']);
     $contact_user_id = intval($row['contact_user_id']);
     $client_id = intval($row['contact_client_id']);
@@ -155,9 +176,28 @@ if (isset($_POST['edit_contact'])) {
         // an administrator only, otherwise a department editor could reset the password of an agent-role account and sign in as it.
         $linked_login = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_type, user_role_id, user_auth_method FROM users WHERE user_id = $contact_user_id"));
         $login_editable = contactLoginEditable($linked_login, !empty($session_is_admin));
-        if ($login_editable) {
+        if ($login_editable && !$portal_level3) {
+            // IT-RT14: below level 3 only the display name of the login follows the contact; its sign-in method stays, and so does the e-mail of a contact that HAS a login (the contact
+            // e-mail is where the approval mail goes and the login's own e-mail is what the reset link is sent to: the two stay in step)
+            mysqli_query($mysqli, "UPDATE users SET user_name = '$name' WHERE user_id = $contact_user_id AND user_type = 2");
+            $kept_email_raw = $existing_contact_email;
+            if (strcasecmp(trim((string) ($_POST['email'] ?? '')), $kept_email_raw) !== 0) {
+                $portal_held[] = 'the e-mail change (this contact has a portal login)';
+                $email = sanitizeInput($kept_email_raw);
+            }
+            if (strcasecmp((string) $auth_method, (string) ($linked_login['user_auth_method'] ?? '')) !== 0) {
+                $portal_held[] = 'the sign-in method change';
+                $auth_method = sanitizeInput((string) ($linked_login['user_auth_method'] ?? ''));
+            }
+        } elseif ($login_editable) {
+            $login_before = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_email FROM users WHERE user_id = $contact_user_id"));
             mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id AND user_type = 2");
-            if (strtolower((string) ($linked_login['user_auth_method'] ?? '')) !== strtolower((string) $auth_method)) {
+            $login_email_changed = strcasecmp((string) ($login_before['user_email'] ?? ''), trim((string) ($_POST['email'] ?? ''))) !== 0;
+            $login_method_changed = strtolower((string) ($linked_login['user_auth_method'] ?? '')) !== strtolower((string) $auth_method);
+            if ($login_email_changed || $login_method_changed) {
+                logAction("Contact", "Modify", "$session_name changed the portal login (#" . intval($contact_user_id) . ") of contact $name: " . implode(' and ', array_filter([$login_email_changed ? 'e-mail' : '', $login_method_changed ? 'sign-in method' : ''])), $client_id, $contact_id);   // IT-RT14
+            }
+            if ($login_method_changed) {
                 portalApiRevokeTokens($mysqli, (int) $contact_user_id);   // IT-DS-109: a changed sign-in method ends employee API tokens
             }
 
@@ -175,6 +215,8 @@ if (isset($_POST['edit_contact'])) {
             $send_email = 0;
         }
     // Create New User
+    } elseif ($contact_user_id == 0 && $name && $email && $auth_method && !$portal_level3) {
+        $portal_held[] = 'the new portal login';   // IT-RT14
     } elseif ($contact_user_id == 0 && $name && $email && $auth_method) {
 
         // Set password
@@ -188,6 +230,7 @@ if (isset($_POST['edit_contact'])) {
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$name', user_email = '$email', user_password = '$password_hash', user_auth_method = '$auth_method', user_type = 2");
 
         $contact_user_id = mysqli_insert_id($mysqli);
+        logAction("Contact", "Modify", "$session_name created the portal login (#" . intval($contact_user_id) . ") of contact $name", $client_id, $contact_id);   // IT-RT14
 
     }
 
@@ -307,10 +350,17 @@ if (isset($_POST['edit_contact'])) {
     }
 
     logAction("Contact", "Edit", "$session_name edited contact $name", $client_id, $contact_id);
+    if ($portal_held) {
+        logAction("Contact", "Modify", "$session_name (below level 3) tried to change " . implode(' and ', $portal_held) . " of contact $name: ignored", $client_id, $contact_id);
+    }
 
     customAction('contact_update', $contact_id);
 
-    flash_alert("Contact <strong>$name</strong> updated");
+    if ($portal_held) {
+        flash_alert("Contact <strong>$name</strong> updated, but " . implode(' and ', $portal_held) . " was ignored (only a level-3 user can create or change a contact's portal login).", 'warning');
+    } else {
+        flash_alert("Contact <strong>$name</strong> updated");
+    }
 
     redirect();
 

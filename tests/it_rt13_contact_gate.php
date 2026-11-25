@@ -21,7 +21,7 @@ $edit = ['edit_contact' => 1, 'csrf_token' => 'x', 'contact_id' => 70, 'name' =>
 $r = $run([], $edit, 2);
 $uid = (int) $val("SELECT contact_user_id FROM contacts WHERE contact_id = 70");
 $ok = $uid > 0 && password_verify('Known-Pass-1!', (string) $val("SELECT user_password FROM users WHERE user_id = $uid"));
-dsF_ok(!$ok, '1a: level 2: the typed portal password is NOT set (login created: ' . ($uid > 0 ? 'yes, random password' : 'no') . ')');
+dsF_ok(!$ok && $uid === 0, '1a: level 2: the typed portal password is NOT set and (IT-RT14) no portal login is created at all (login: ' . ($uid > 0 ? 'yes' : 'no') . ')');
 dsF_ok(str_contains(json_encode($r['flashes'] ?? []), 'level-3'), '1b: and the agent is told (' . substr(json_encode($r['flashes'] ?? []), 0, 160) . ')');
 // level 3: set + audited
 $r = $run([], $edit, 3);
@@ -37,7 +37,7 @@ dsF_ok((string) $val("SELECT user_password FROM users WHERE user_id = $uid") ===
 // add_contact at level 2
 $r = $run([], ['add_contact' => 1, 'csrf_token' => 'x', 'client_id' => 1, 'name' => 'New One', 'email' => 'new1@r13d.test', 'auth_method' => 'local', 'contact_password' => 'Known-Pass-2!'], 2);
 $nid = (int) $val("SELECT contact_user_id FROM contacts WHERE contact_email = 'new1@r13d.test'");
-dsF_ok($nid > 0 && !password_verify('Known-Pass-2!', (string) $val("SELECT user_password FROM users WHERE user_id = $nid")), '1f: add_contact at level 2: login created with a random password, not the typed one');
+dsF_ok($nid === 0 && (int) $val("SELECT COUNT(*) FROM users WHERE user_email = 'new1@r13d.test'") === 0, '1f: add_contact at level 2 (IT-RT14): the contact is created WITHOUT a portal login');
 
 // ---- 2: anonymize does not touch unrelated rows holding short numeric / name substrings
 foreach (['tickets', 'logs'] as $t) { $db->query("DELETE FROM `$t`"); }
