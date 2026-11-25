@@ -61,7 +61,7 @@ final class RivetSqlDumpFilter
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
     private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
     /** IT-RT10: functions whose value differs between the private test server and the target (or between two runs): refused in every expression of a CREATE TABLE (DEFAULT, generated column, CHECK, PARTITION BY), quoted or not, with or without parentheses */
-    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'SYS_GUID', 'RAND', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK'];
+    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID', 'RAND', 'RANDOM_BYTES', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK'];
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -96,6 +96,7 @@ final class RivetSqlDumpFilter
     private int $stmtLine = 1;
     private int $stmtPos = -1;      // buffer offset of the statement's first token (-1 = already converted to $stmtLine)
     private int $tokOverflow = 0;
+    private int $tableOverflow = 0;   // IT-RT11: tokens of a CREATE TABLE beyond the 200000 kept
     private bool $lineClean = true; // only whitespace since the last newline
     private string $prevStr = '';   // last byte of the previous string segment (a "*" + "/" pair split across segments)
     private int $strLen = 0;
@@ -750,11 +751,27 @@ final class RivetSqlDumpFilter
                 $this->fail('":=" is not accepted outside a routine body');
             }
         }
-        if (count($this->tok) < 4096) {
+        // IT-RT11: a CREATE TABLE keeps up to 200000 tokens (not 4096): checkTableExpressions() must see EVERY token of a wide table, or a call hidden after the
+        // 4096th token skipped the environment checks. Beyond that the statement is refused (see endStatement). Everything else keeps the 4096 cap.
+        if (count($this->tok) < 4096 || (count($this->tok) < 200000 && $this->isTableCreate())) {
             $this->tok[] = [$type, $text];
         } else {
             $this->tokOverflow++;
         }
+    }
+
+    /** IT-RT11: the statement being read is CREATE [OR REPLACE] [TEMPORARY] TABLE (its first tokens are CREATE ... TABLE with only modifiers between). */
+    private function isTableCreate(): bool
+    {
+        if (($this->tok[0][1] ?? '') !== 'CREATE') {
+            return false;
+        }
+        for ($i = 1; $i < 8; $i++) {
+            if (($this->tok[$i][1] ?? '') === 'TABLE') {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** @param array{0:string,1:string} $t a Q token or a word that is not a number (1, 1.5, 1E5, 0x1F are not qualified names; "1db" is a name) */
@@ -944,6 +961,7 @@ final class RivetSqlDumpFilter
         $first = $t[0][0] === 'W' ? $t[0][1] : '';
         $routine = false;
         if ($first === 'CREATE') {
+            $this->tableOverflow = $over;
             $routine = $this->checkCreate($t, $sel, $qual);
         }
         if ($semi && !$routine) {
@@ -1183,6 +1201,9 @@ final class RivetSqlDumpFilter
             }
         }
         if ($type === 'TABLE') {
+            if ($this->tableOverflow > 0) {
+                $this->fail('a CREATE TABLE longer than 200000 tokens is not accepted (its DEFAULT / generated / CHECK expressions cannot all be checked)');
+            }
             $this->checkTableExpressions($t, $j + 1);
         }
         if ($type === 'INDEX' && $qual) {
@@ -1231,6 +1252,29 @@ final class RivetSqlDumpFilter
                     $exprAt = -1;
                 }
                 continue;
+            }
+            if ($ty === 'W' && $tx === 'DEFAULT' && $exprAt < 0) {
+                // IT-RT11: "DEFAULT uuid()" / "DEFAULT (uuid_v7())" ... as the WHOLE default is a common legitimate column; the value cannot steer anything (the dump's
+                // INSERTs name every value) and there is nothing to branch on. Any operator, IF()/CASE or another call around it stays refused.
+                $q = $k + 1;
+                $paren = ($t[$q][0] ?? '') === 'P' && ($t[$q][1] ?? '') === '(';
+                if ($paren) {
+                    $q++;
+                }
+                if (in_array(strtoupper(trim((string) ($t[$q][1] ?? ''), '`')), ['UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID'], true) && in_array($t[$q][0] ?? '', ['W', 'Q'], true)
+                    && ($t[$q + 1][1] ?? '') === '(' && ($t[$q + 2][1] ?? '') === ')') {
+                    $q += 3;
+                    if ($paren && ($t[$q][0] ?? '') === 'P' && ($t[$q][1] ?? '') === ')') {
+                        $q++;
+                    } elseif ($paren) {
+                        $q = -1;
+                    }
+                    $after = $q >= 0 ? ($t[$q] ?? ['P', ')']) : ['', ''];
+                    if ($q >= 0 && (($after[0] === 'P' && in_array($after[1], [',', ')'], true)) || ($after[0] === 'W' && in_array($after[1], ['NOT', 'NULL', 'COMMENT', 'UNIQUE', 'PRIMARY', 'KEY', 'CHECK', 'REFERENCES', 'COLLATE', 'INVISIBLE', 'WITH', 'WITHOUT'], true)))) {
+                        $k = $q - 1;
+                        continue;
+                    }
+                }
             }
             if ($ty === 'W' && in_array($tx, ['DEFAULT', 'AS', 'CHECK', 'PARTITION'], true) && $exprAt < 0) {
                 // "DEFAULT CHARSET=utf8mb4" after the column list is a table option; harmless (no call follows) and handled the same way

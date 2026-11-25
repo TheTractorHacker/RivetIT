@@ -35,7 +35,7 @@ $tab = static fn (string $col): string => "CREATE TABLE `t` (\n  `a` int(11) DEF
 
 // --- table expressions -------------------------------------------------------------------------------------------------------------------------------------
 foreach (['DEFAULT (USER())', 'DEFAULT (CURRENT_USER)', 'DEFAULT (CURRENT_USER())', 'DEFAULT (`CONNECTION_ID`())', 'DEFAULT (`UUID_SHORT`())', 'DEFAULT (`VERSION`())',
-          'DEFAULT (database())', 'DEFAULT (uuid())', 'DEFAULT (IF(USER() LIKE \'rcheck%\',1,1/0))', 'DEFAULT (UNIX_TIMESTAMP()-((`UUID_SHORT`()>>24)&4294967295))'] as $x) {
+          'DEFAULT (database())', 'DEFAULT (concat(uuid(), 1))', 'DEFAULT (IF(USER() LIKE \'rcheck%\',1,1/0))', 'DEFAULT (UNIX_TIMESTAMP()-((`UUID_SHORT`()>>24)&4294967295))'] as $x) {
     rt10_refuse("column $x", $tab("`b` int(11) $x,"));
     rt10_refuse("generated column AS $x", $tab("`b` bigint(20) GENERATED ALWAYS AS " . preg_replace('/^DEFAULT /', '', $x) . " VIRTUAL,"));
 }
