@@ -10,9 +10,9 @@ require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
 $db = dsF_db();
 $sock = (string) getenv('RIVETIT_TEST_DB_SOCK');
-if ($sock === '' || !file_exists($sock)) { echo "SKIP  (loud) needs RIVETIT_TEST_DB_SOCK (a private server socket)\n"; exit(0); }
+if ($sock === '' || !file_exists($sock)) { echo "SKIP  (loud) needs RIVETIT_TEST_DB_SOCK (a private server socket)\n"; exit(77); }
 $vendor = rivetitTestUsableVendor($root);   // this checkout's vendor/, or RIVETIT_TEST_VENDOR (a worktree can carry an incomplete one)
-if ($vendor === '') { echo "SKIP  (loud) no usable vendor/ and RIVETIT_TEST_VENDOR is unset\n"; exit(0); }
+if ($vendor === '') { echo "SKIP  (loud) no usable vendor/ and RIVETIT_TEST_VENDOR is unset\n"; exit(77); }
 // the wizard imports db.sql into an EMPTY database: clear the scratch one (it ends up with the full schema again, as other tests expect)
 $db->query('SET FOREIGN_KEY_CHECKS = 0');
 $tr = $db->query("SELECT TABLE_NAME, TABLE_TYPE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE()");
@@ -23,7 +23,7 @@ $kdir = sys_get_temp_dir() . '/rt3_wizk_' . bin2hex(random_bytes(3));
 mkdir($work); mkdir($kdir, 0700);
 file_put_contents("$kdir/keys.json", '{}');
 exec('rsync -a --exclude=.git --exclude=vendor --exclude=node_modules --exclude=pentest_reports --exclude=docs --exclude=config.php ' . escapeshellarg($root . '/') . ' ' . escapeshellarg($work . '/') . ' 2>&1', $o, $rc);
-if ($rc !== 0) { echo "SKIP  (loud) rsync failed\n"; exit(0); }
+if ($rc !== 0) { echo "SKIP  (loud) rsync failed\n"; exit(77); }
 symlink($vendor, "$work/vendor");
 $port = rivetitTestFreePort(20000, 40000);
 $env = ['PATH' => (string) getenv('PATH'), 'RIVETIT_KEYFILE' => "$kdir/keys.json"] + rivetitTestRedisEnv();

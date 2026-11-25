@@ -12,7 +12,7 @@ $tmp = sys_get_temp_dir() . '/rt2cli_' . bin2hex(random_bytes(4));
 mkdir("$tmp/scripts", 0700, true);
 copy("$root/scripts/setup_cli.php", "$tmp/scripts/setup_cli.php");
 $vendor = rivetitTestUsableVendor($root);   // this checkout's vendor/, or RIVETIT_TEST_VENDOR (a worktree can carry an incomplete one)
-if ($vendor === '') { echo "SKIP  (loud) no usable vendor/ and RIVETIT_TEST_VENDOR is unset\n"; shell_exec('rm -rf ' . escapeshellarg($tmp)); exit(0); }
+if ($vendor === '') { echo "SKIP  (loud) no usable vendor/ and RIVETIT_TEST_VENDOR is unset\n"; shell_exec('rm -rf ' . escapeshellarg($tmp)); exit(77); }
 foreach (['plugins', 'db.sql'] as $l) { symlink("$root/$l", "$tmp/$l"); }
 symlink($vendor, "$tmp/vendor");
 exec('cp -r ' . escapeshellarg("$root/src") . ' ' . escapeshellarg("$root/includes") . ' ' . escapeshellarg("$root/functions.php") . ' ' . escapeshellarg("$tmp/"));
