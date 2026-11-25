@@ -475,6 +475,13 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $ticket_status = sanitizeInput($tt_row['ticket_status_name']);
     $ticket_url_key = sanitizeInput($tt_row['ticket_url_key']);
     $ticket_contact_id = intval($tt_row['ticket_contact_id']);
+    // IT-RT11: the e-mail is built from the RAW values and escaped per sink (HTML text in the body, nothing in the subject); the sanitizeInput()'d copies above are SQL-escaped
+    // (O'Neil -> O\'Neil) and stay for the notification row below. addToMailQueue() binds its values, so nothing is escaped for SQL here.
+    $mail_task_name = (string) $tt_row['task_name'];
+    $mail_ticket_prefix = (string) ($tt_row['ticket_prefix'] ?? '');
+    $mail_ticket_subject = (string) ($tt_row['ticket_subject'] ?? '');
+    $mail_ticket_status = (string) ($tt_row['ticket_status_name'] ?? '');
+    $mail_ticket_url_key = rawurlencode((string) ($tt_row['ticket_url_key'] ?? ''));
     // IT-RT3-TASK-ACCESS: every department that governs the task (ticket, project); an orphan is refused
     $ctx = taskEnforceAccess($mysqli, $task_id);
     if (!$ctx) {
@@ -524,17 +531,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     // --Notifications--
 
-    // Sanitize Config vars from get_settings.php
-    $config_ticket_from_name = sanitizeInput($config_ticket_from_name);
-    $config_ticket_from_email = sanitizeInput($config_ticket_from_email);
-    $config_base_url = sanitizeInput($config_base_url);
+    // IT-RT11: the config values stay RAW (they used to be sanitizeInput()'d here, which put O\'Neil into the sender name and every address / link of the mail)
+    $mail_base_url = (string) $config_base_url;
+    $mail_h = static fn ($v): string => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
     $ticket_from = resolveTicketFromIdentity($ticket_id);
 
     // Get Company Info
     $crow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT company_name, company_phone, company_phone_country_code FROM companies WHERE company_id = 1"));
-    $company_name = sanitizeInput($crow['company_name']);
-    $company_phone = sanitizeInput(formatPhoneNumber($crow['company_phone'], $crow['company_phone_country_code']));
+    $company_name = (string) $crow['company_name'];
+    $company_phone = (string) formatPhoneNumber($crow['company_phone'], $crow['company_phone_country_code']);
 
     // Email contents
     // Internal-scope approvals must be actioned via the authenticated agent
@@ -546,17 +552,17 @@ if (isset($_POST['add_ticket_task_approver'])) {
     $project_only_task = $ticket_id < 1;
     $mail_on = mailConfigured($mysqli);   // IT-RT10: host OR provider, the same predicate the reachability check uses
     $approval_project_id = intval($ctx['project_id'] ?? 0);
-    $subject = $project_only_task ? "Task approval required - $task_name" : "Ticket task approval required - [$ticket_prefix$ticket_number] - $ticket_subject";
+    $subject = $project_only_task ? "Task approval required - $mail_task_name" : "Ticket task approval required - [$mail_ticket_prefix$ticket_number] - $mail_ticket_subject";   // plain text: no escaping
     if ($scope == 'internal') {
         $action_html = $project_only_task
-            ? "To approve this task, please <a href=\'https://$config_base_url/agent/project_details.php?project_id=$approval_project_id\'>log in and view the project</a>."
-            : "To approve this task, please <a href=\'https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id\'>log in and view the ticket</a>.";
+            ? "To approve this task, please <a href=\"https://$mail_base_url/agent/project_details.php?project_id=$approval_project_id\">log in and view the project</a>."
+            : "To approve this task, please <a href=\"https://$mail_base_url/agent/ticket.php?ticket_id=$ticket_id\">log in and view the ticket</a>.";
     } else {
-        $action_html = "To approve this task, please click <a href=\'https://$config_base_url/guest/guest_approve_ticket_task.php?task_approval_id=$approval_id&url_key=$approval_url_key\'>here</a>.";
+        $action_html = "To approve this task, please click <a href=\"https://$mail_base_url/guest/guest_approve_ticket_task.php?task_approval_id=$approval_id&url_key=$approval_url_key\">here</a>.";
     }
-    $ticket_block = $project_only_task ? "" : "Ticket: $ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Status: $ticket_status<br>Portal: <a href=\'https://$config_base_url/guest/guest_view_ticket.php?ticket_id=$ticket_id&url_key=$ticket_url_key\'>View ticket</a><br><br>";
-    $intro = $project_only_task ? "A project task requires your approval:- " : "A ticket regarding $ticket_subject has a task requiring your approval:- ";
-    $body = "<i style=\'color: #808080\'>##- Please type your reply above this line -##</i><br><br>Hello,<br><br>$intro<br>Task name: $task_name<br>Scope/Type: $scope - $type <br><br>$action_html<br>If you require further information, please reply to this e-mail.<br><br>$ticket_block--<br>$company_name - Support<br>$config_ticket_from_email<br>$company_phone";
+    $ticket_block = $project_only_task ? "" : "Ticket: {$mail_h($mail_ticket_prefix)}$ticket_number<br>Subject: {$mail_h($mail_ticket_subject)}<br>Status: {$mail_h($mail_ticket_status)}<br>Portal: <a href=\"https://$mail_base_url/guest/guest_view_ticket.php?ticket_id=$ticket_id&url_key=$mail_ticket_url_key\">View ticket</a><br><br>";
+    $intro = $project_only_task ? "A project task requires your approval:- " : "A ticket regarding {$mail_h($mail_ticket_subject)} has a task requiring your approval:- ";
+    $body = "<i style=\"color: #808080\">##- Please type your reply above this line -##</i><br><br>Hello,<br><br>$intro<br>Task name: {$mail_h($mail_task_name)}<br>Scope/Type: $scope - $type <br><br>$action_html<br>If you require further information, please reply to this e-mail.<br><br>$ticket_block--<br>{$mail_h($company_name)} - Support<br>{$mail_h($config_ticket_from_email)}<br>{$mail_h($company_phone)}";
 
     if ($scope == 'internal' && $type == 'specific' && $session_user_id !== $required_user_id) {
         // IT-RT8: a project-only task has no ticket: the notice names the task and links to the project (it said "ticket 0")
@@ -566,8 +572,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
         if ($mail_on) {
             $agent_contact = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_name, user_email FROM users WHERE user_id = $required_user_id AND user_archived_at IS NULL"));
-            $name = sanitizeInput($agent_contact['user_name']);
-            $email = sanitizeInput($agent_contact['user_email']);
+            $name = (string) $agent_contact['user_name'];
+            $email = (string) $agent_contact['user_email'];
 
             // Only add contact to email queue if email is valid
             if (filter_var($email, FILTER_VALIDATE_EMAIL)) {
@@ -589,8 +595,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
     if ($mail_on && $scope == 'client' && $type == 'any') {
 
         $contact_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_id = $ticket_contact_id LIMIT 1"));
-        $contact_name = sanitizeInput($contact_row['contact_name']);
-        $contact_email = sanitizeInput($contact_row['contact_email']);
+        $contact_name = (string) ($contact_row['contact_name'] ?? '');
+        $contact_email = (string) ($contact_row['contact_email'] ?? '');
 
         $data = [];
 
@@ -616,8 +622,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
             $data[] = [
                 'from' => $ticket_from['email'],
                 'from_name' => $ticket_from['name'],
-                'recipient' => sanitizeInput($technical_contact['contact_email']),
-                'recipient_name' => sanitizeInput($technical_contact['contact_name']),
+                'recipient' => (string) $technical_contact['contact_email'],
+                'recipient_name' => (string) $technical_contact['contact_name'],
                 'subject' => $subject,
                 'body' => $body
             ];
@@ -635,8 +641,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
             $data[] = [
                 'from' => $ticket_from['email'],
                 'from_name' => $ticket_from['name'],
-                'recipient' => sanitizeInput($billing_contact['contact_email']),
-                'recipient_name' => sanitizeInput($billing_contact['contact_name']),
+                'recipient' => (string) $billing_contact['contact_email'],
+                'recipient_name' => (string) $billing_contact['contact_name'],
                 'subject' => $subject,
                 'body' => $body
             ];
