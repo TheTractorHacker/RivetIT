@@ -17,6 +17,8 @@ final class Rt11Mysqli extends mysqli
 {
     public ?int $publicErr = null;
     public bool $publicThrow = true;
+    public ?string $fakeInfo = null;
+    public function rt12ServerInfo(): string { return $this->fakeInfo ?? $this->server_info; }
     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
     {
         if ($this->publicErr !== null && stripos($query, 'SHOW GRANTS FOR PUBLIC') === 0) {
@@ -37,10 +39,18 @@ $m = $mk(); $r = $run($m);
 $ok($r === 'OK', 'control: the real server answers SHOW GRANTS FOR PUBLIC and the check passes (' . $r . ')');
 $m = $mk(); $m->publicErr = 1064; $r = $run($m);
 $ok($r === 'OK', 'a server that has no PUBLIC (1064, thrown) is "no such grants": the check passes (' . $r . ')');
-foreach ([1064 => 'syntax error', 1141 => 'no such grant for PUBLIC', 1147 => 'no grant on that object', 1227 => 'access denied', 1044 => 'no privilege on mysql.*', 2006 => 'server gone away'] as $code => $why) {
-    foreach ([true, false] as $throw) {
-        $m = $mk(); $m->publicErr = $code; $m->publicThrow = $throw; $r = $run($m);
-        $ok($r === 'OK', "IT-RT12: a failed PUBLIC read ($why, error $code, " . ($throw ? 'thrown' : 'false') . ') means no PUBLIC grants and the restore is not refused (' . $r . ')');
+// IT-RT12 (narrowed): the failure means "no PUBLIC" only where the server cannot have one (MySQL, MariaDB < 10.11); on MariaDB >= 10.11 it refuses (1064 stays tolerated)
+$infos = ['MariaDB 11.8' => ['11.8.6-MariaDB-5ubuntu0.1', true], 'MariaDB 10.11 (5.5.5- prefix)' => ['5.5.5-10.11.2-MariaDB', true], 'MariaDB 10.6' => ['5.5.5-10.6.18-MariaDB', false], 'MySQL 8' => ['8.0.36', false], 'MySQL 8.4' => ['8.4.0-Ubuntu', false]];
+foreach ($infos as $label => [$info, $hasPublic]) {
+    $ok(setupServerHasPublicRole($info) === $hasPublic, "setupServerHasPublicRole($label) is " . ($hasPublic ? 'true' : 'false'));
+    foreach ([1064 => 'syntax error', 1141 => 'no such grant', 1147 => 'no grant on object', 1227 => 'access denied', 2006 => 'gone away'] as $code => $why) {
+        foreach ([true, false] as $throw) {
+            if (!$throw && $code === 1064) { continue; }   // a wrapper cannot set mysqli::errno; the thrown form covers 1064
+            $m = $mk(); $m->fakeInfo = $info; $m->publicErr = $code; $m->publicThrow = $throw; $r = $run($m);
+            $refuse = $hasPublic && $code !== 1064;
+            $good = $refuse ? (str_starts_with($r, 'REFUSED') && str_contains($r, 'PUBLIC')) : ($r === 'OK');
+            $ok($good, "$label, error $code ($why, " . ($throw ? 'thrown' : 'false') . ') -> ' . ($refuse ? 'refused' : 'continues') . ': ' . substr($r, 0, 70));
+        }
     }
 }
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";

@@ -68,6 +68,20 @@ if (!class_exists('SetupRestoreRefused')) {
     }
 }
 
+if (!function_exists('setupServerHasPublicRole')) {
+    /** IT-RT12: only MariaDB >= 10.11 has the PUBLIC role; MySQL (any version) and older MariaDB cannot. An unreadable version counts as "has it" (fail closed). */
+    function setupServerHasPublicRole(string $serverInfo): bool {
+        if (stripos($serverInfo, 'mariadb') === false) {
+            return trim($serverInfo) === '';
+        }
+        $v = preg_replace('/^5\.5\.5-/', '', trim($serverInfo));
+        if (!preg_match('/^(\d+)\.(\d+)/', (string) $v, $m)) {
+            return true;
+        }
+        return (int) $m[1] > 10 || ((int) $m[1] === 10 && (int) $m[2] >= 11);
+    }
+}
+
 if (!function_exists('setupCheckRestoreSql')) {
     /**
      * IT-RT8: the wizard restore used to feed db.sql to the server as config.php's account with no check at all. Same gates as deploy/restore_admin_zip.sh and
@@ -157,10 +171,11 @@ if (!function_exists('setupCheckRestoreSql')) {
         }
         // MariaDB >= 10.11: grants made TO PUBLIC apply to every account. Every other server has no PUBLIC and the statement is a syntax error, which mysqli
         // THROWS by default since PHP 8.1 (IT-RT9: this used to turn every legitimate restore on such a server into a refusal): it means "no such grants".
-        // IT-RT12: ANY failure of this statement means "no PUBLIC grants". MySQL 8, MariaDB < 10.11 and a server without the privilege return 1064, 1141, 1147,
-        // 1227 and others, and refusing on those refused every legitimate restore (IT-RT11 only accepted 1064). The account is still judged on its own grants,
-        // its roles and the schemas it can see below; a PUBLIC grant that this read would have shown cannot be seen on those servers anyway.
+        // IT-RT12: a failure of this statement means "no PUBLIC grants" ONLY on a server that cannot have a PUBLIC role: MySQL (any version) and MariaDB < 10.11
+        // (they answer 1064, 1141, 1147, 1227 ...; refusing there refused every legitimate restore). On MariaDB >= 10.11, where PUBLIC exists, only a plain
+        // syntax error (1064, "no such feature") is tolerated; any other failure could be hiding table- or routine-level PUBLIC grants, so it refuses.
         $pubRows = null;
+        $pubErr = 0;
         try {
             $pr = $mysqli->query('SHOW GRANTS FOR PUBLIC');
             if (is_object($pr)) {
@@ -168,9 +183,15 @@ if (!function_exists('setupCheckRestoreSql')) {
                 while (($row = $pr->fetch_row())) {
                     $pubRows[] = $row;
                 }
+            } elseif ($pr === false) {
+                $pubErr = (int) ($mysqli->errno ?? 0);
             }
         } catch (Throwable $e) {
+            $pubErr = (int) $e->getCode();
             $pubRows = null;
+        }
+        if ($pubRows === null && $pubErr !== 1064 && setupServerHasPublicRole(method_exists($mysqli, 'rt12ServerInfo') ? (string) $mysqli->rt12ServerInfo() : (string) ($mysqli->server_info ?? ''))) {
+            throw new SetupRestoreRefused('SHOW GRANTS FOR PUBLIC failed (error ' . $pubErr . ')', 'the privileges granted to every account (PUBLIC) cannot be read; restore with deploy/restore_admin_zip.sh');
         }
         foreach ($pubRows ?? [] as $r) {
             $grants[] = (string) $r[0];
