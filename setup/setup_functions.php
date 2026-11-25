@@ -999,7 +999,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
         $budget     = $options['budget'] ?? null;
         $scratchDir = (string) ($options['temp_dir'] ?? sys_get_temp_dir());
         if ($zip->numFiles > $maxEntries) {
-            return ['ok' => false, 'issues' => [['path' => '(archive)', 'reason' => 'The archive holds too many entries (' . $zip->numFiles . ')']]];
+            return ['ok' => false, 'issues' => [['path' => '(archive)', 'reason' => 'The archive holds too many entries (' . $zip->numFiles . ') for the browser restore (limit ' . $maxEntries . '); restore it with deploy/restore_admin_zip.sh']]];
         }
 
         $issues   = [];
@@ -1056,7 +1056,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
                 }
                 $dirSeen[$dirPath] = true;
                 if (count($dirSeen) > 200000) {
-                    $issues[] = ['path' => '(archive)', 'reason' => 'The archive holds too many directories'];
+                    $issues[] = ['path' => '(archive)', 'reason' => 'The archive holds too many directories for the browser restore; restore it with deploy/restore_admin_zip.sh'];
                     break 2;
                 }
                 if ($budget !== null && ($why = $budget->account(4096)) !== null) {
