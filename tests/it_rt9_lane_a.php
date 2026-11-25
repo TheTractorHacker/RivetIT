@@ -121,6 +121,7 @@ mysqli_query($m, "INSERT INTO users SET user_name='Real Nine', user_email='real@
 $uReal = (int) mysqli_insert_id($m);
 $ins = fn(string $type, string $act, string $desc, string $ip, int $uid = 0) => mysqli_query($m, "INSERT INTO logs SET log_type='$type', log_action='$act', log_description='" . mysqli_real_escape_string($m, $desc) . "', log_ip='$ip', log_user_id=$uid, log_created_at = UTC_TIMESTAMP()");
 $ins('Login', 'Success', 'real signed in', '198.19.93.5', $uReal);
+rivetRecognisedRemember($uReal, '198.19.93.5');   // IT-RT11: logAction() does this at every real sign-in (the recognition table)
 for ($i = 0; $i < 16; $i++) { $ins('Login', 'Failed', 'Failed login attempt using nobody' . $i . '@r9c.test', '198.19.93.5'); }
 $blocked = rivetLoginAddressFailures($m, '198.19.93.5', 0, 600) >= 15;
 itrtOk($blocked, 'C0: the address 198.19.93.5 is over the 15-failure lockout');
@@ -133,8 +134,15 @@ for ($i = 0; $i < 10; $i++) { $ins('Login', 'Failed', 'Failed login attempt usin
 itrtOk(rivetLoginAddressRelief($m, 'real@r9c.test', '198.19.93.5') === false, 'C3: with 10 failed passwords for the account from this address the relief ends (a database-counted ceiling, Redis down or not; it had none: unlimited guesses)');
 mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $uReal AND log_action = 'Failed'");
 $wipeRl(); $reset();
+// IT-RT11: with the recognition table the lookup is one indexed read and the only budget left is the per-(bucket, e-mail) relief budget (20 per 10 minutes); the old log scan (budgeted
+// 6 a minute per bucket) only runs for a database that has no table yet: simulate that by renaming it.
 $yes = 0; for ($i = 0; $i < 30; $i++) { $reset(); if (rivetLoginAddressRelief($m, 'real@r9c.test', '198.19.93.5')) { $yes++; } }
-itrtOk($yes === 6, "C4: with Redis down the recognition log scans are budgeted per address bucket (6 a minute): $yes of 30 relieved, the rest answered without any scan (a flood cannot make the sign-in page scan the log)");
+itrtOk($yes === 20, "C4: with the recognition table the relief budget (20 per 10 minutes per bucket and e-mail) is the only limit: $yes of 30 relieved");
+$wipeRl(); $reset();
+mysqli_query($m, "RENAME TABLE login_recognition TO login_recognition_off");
+$yes = 0; for ($i = 0; $i < 30; $i++) { $reset(); if (rivetLoginAddressRelief($m, 'real@r9c.test', '198.19.93.5')) { $yes++; } }
+mysqli_query($m, "RENAME TABLE login_recognition_off TO login_recognition");
+itrtOk($yes === 6, "C4b: without the table (not updated to 2.6.238) the recognition log scans are budgeted per address bucket (6 a minute): $yes of 30 relieved, the rest answered without any scan");
 $wipeRl(); $reset();
 $scans = 0; $t = microtime(true);
 for ($i = 0; $i < 40; $i++) { $reset(); rivetLoginRecognisedIp("fresh$i@r9c.test", '2001:db8:93:' . dechex($i) . '::1'); }

@@ -11225,6 +11225,15 @@ CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
   UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+CREATE TABLE IF NOT EXISTS `login_recognition` (
+  `user_id` int(11) NOT NULL,
+  `bucket` varchar(64) NOT NULL,
+  `last_seen` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`user_id`,`bucket`),
+  KEY `bucket` (`bucket`),
+  KEY `last_seen` (`last_seen`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
 CREATE TABLE IF NOT EXISTS `asset_sync_state` (
   `asset_id` int(11) NOT NULL,
   `state_json` text DEFAULT NULL,

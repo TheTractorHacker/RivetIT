@@ -633,6 +633,39 @@ function rivetRecognisedFloor(\mysqli $db): int
 }
 
 /**
+ * IT-RT11: the recognition table (DB 2.6.238, `login_recognition`: user, address bucket, last seen). Written at every successful sign-in (rivetRecognisedRemember),
+ * read with ONE indexed lookup, the same one for a real and an invented name. @return ?bool true / false, or null when the table does not exist yet (the database has
+ * not been updated to 2.6.238: the callers fall back to the old 30-day log scan).
+ */
+function rivetRecognisedTable(\mysqli $db, ?string $email, string $bucket): ?bool
+{
+    try {
+        if ($email === null) {   // any account
+            $stmt = $db->prepare('SELECT 1 FROM login_recognition WHERE bucket = ? AND last_seen > (NOW() - INTERVAL 30 DAY) LIMIT 1');
+        } else {
+            $stmt = $db->prepare('SELECT 1 FROM login_recognition r JOIN users u ON u.user_id = r.user_id WHERE u.user_email = ? AND r.bucket = ? AND r.last_seen > (NOW() - INTERVAL 30 DAY) LIMIT 1');
+        }
+        if (!$stmt) {
+            return null;
+        }
+        if ($email === null) {
+            $stmt->bind_param('s', $bucket);
+        } else {
+            $e = strtolower($email);
+            $stmt->bind_param('ss', $e, $bucket);
+        }
+        $stmt->execute();
+        $res = $stmt->get_result();
+        $yes = $res && $res->num_rows > 0;
+        $stmt->close();
+
+        return $yes;
+    } catch (\Throwable $e) {
+        return null;
+    }
+}
+
+/**
  * IT-RT-IT-AUTH-3: true when $ip has completed a successful sign-in for an account with this e-mail in the last 30 days (web, department portal or
  * mobile API; all of them write a Login / Department Login "Success" row with the address). A recognised address is never throttled by the
  * account-wide ceiling below, so someone guessing from elsewhere cannot lock the real user out of their usual network.
@@ -648,6 +681,19 @@ function rivetLoginRecognisedIp(string $email, string $ip): bool
     $email = (string) preg_replace('/^p?mfa:/', '', $email);
     // IT-RT4: a sign-in remembers its address in Redis for 30 days (rivetRecognisedRemember), so the exemption no longer depends on the success
     // row still being inside the newest-400000-rows window of the log. The database lookup below stays as the fallback (Redis down, older sign-ins).
+    // IT-RT11: the recognition table answers first (one indexed read, no log scan, the same work for any typed name). Only a database that has not been updated to
+    // 2.6.238 (no table) continues below with the Redis cache and the old 30-day log scan.
+    $bucketT = rivetAddressBucket($ip);
+    $memoT = &$GLOBALS['rivet_recog_memo'];
+    $memoT ??= [];
+    $mkT = hash('sha256', strtolower($email) . '|' . $bucketT);
+    if (isset($memoT[$mkT])) {
+        return $memoT[$mkT];
+    }
+    $viaTable = rivetRecognisedTable($db, $email, $bucketT);
+    if ($viaTable !== null) {
+        return $memoT[$mkT] = $viaTable;
+    }
     if (rivetRecognisedCached($db, $email, $ip)) {
         return true;
     }
@@ -776,8 +822,26 @@ function rivetRecognisedAddrKey(string $ip): string
 /** IT-RT4: remember for 30 days that user $userId signed in from $ip. Called from logAction() for every successful sign-in row. Fails quietly without Redis. */
 function rivetRecognisedRemember(int $userId, string $ip): void
 {
-    unset($GLOBALS['rivet_recog_memo']);   // IT-RT8: a sign-in just now ends any "not recognised" answer remembered for this request
-    if ($userId < 1 || $ip === '' || !rivetRedisGuardsOn()) {
+    unset($GLOBALS['rivet_recog_memo'], $GLOBALS['rivet_addr_recognised']);   // IT-RT8: a sign-in just now ends any "not recognised" answer remembered for this request
+    if ($userId < 1 || $ip === '') {
+        return;
+    }
+    // IT-RT11: the recognition table (DB 2.6.238) is the record; Redis below stays as a positive cache for a database that has not been updated yet
+    $db = $GLOBALS['mysqli'] ?? null;
+    if ($db instanceof \mysqli) {
+        try {
+            $b = rivetAddressBucket($ip);
+            if (strlen($b) <= 64) {
+                $stmt = $db->prepare('INSERT INTO login_recognition (user_id, bucket, last_seen) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE last_seen = NOW()');
+                if ($stmt) {
+                    $stmt->bind_param('is', $userId, $b);
+                    $stmt->execute();
+                    $stmt->close();
+                }
+            }
+        } catch (\Throwable $e) { /* no table yet: the Redis key and the log still apply */ }
+    }
+    if (!rivetRedisGuardsOn()) {
         return;
     }
     try {
@@ -1240,6 +1304,10 @@ function rivetAddressRecognised(\mysqli $db, string $ip): bool
         return $cache[$bucket];
     }
     $found = false;
+    $viaTable = rivetRecognisedTable($db, null, $bucket);   // IT-RT11: one indexed read of the recognition table (null: not updated to 2.6.238 yet, the old path below)
+    if ($viaTable !== null) {
+        return $cache[$bucket] = $viaTable;
+    }
     try {
         if (rivetRedisGuardsOn() && ($client = rivetRedisProvider()->client()) && $client->get(rivetRecognisedAddrKey($ip)) !== null) {
             return $cache[$bucket] = true;

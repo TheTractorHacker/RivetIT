@@ -13130,3 +13130,30 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         }
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.237'");
     }
+
+    if ($rivetit_db_version() == '2.6.237') {
+        // DB 2.6.238: login_recognition (IT-RT11). "This account has signed in from this address bucket (an IPv4 address or an IPv6 /64) in the last 30 days", written at every
+        // successful sign-in (rivetRecognisedRemember) and read with one indexed lookup, instead of scanning up to 3,000,000 log rows per anonymous request. Additive and
+        // idempotent. The table is back-filled once from the Login / Department Login Success rows of the last 30 days so nobody loses the relief on the day of the update.
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `login_recognition` (
+          `user_id` int(11) NOT NULL,
+          `bucket` varchar(64) NOT NULL,
+          `last_seen` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`user_id`,`bucket`),
+          KEY `bucket` (`bucket`),
+          KEY `last_seen` (`last_seen`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        // bucket = the IPv4 address (an IPv4-mapped IPv6 address counts as that IPv4 address) or the first 8 bytes of an IPv6 address in hex + '/64' (rivetAddressBucket())
+        mysqli_query($mysqli, "INSERT IGNORE INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
+            SELECT x.log_user_id, x.b, x.seen FROM (
+              SELECT log_user_id, MAX(log_created_at) AS seen,
+                CASE WHEN LENGTH(INET6_ATON(log_ip)) = 4 THEN INET6_NTOA(INET6_ATON(log_ip))
+                     WHEN LEFT(HEX(INET6_ATON(log_ip)), 24) = '00000000000000000000FFFF' THEN INET6_NTOA(UNHEX(RIGHT(HEX(INET6_ATON(log_ip)), 8)))
+                     ELSE CONCAT(LOWER(LEFT(HEX(INET6_ATON(log_ip)), 16)), '/64') END AS b
+              FROM `logs`
+              WHERE log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_user_id > 0
+                AND log_created_at > (NOW() - INTERVAL 30 DAY) AND INET6_ATON(log_ip) IS NOT NULL
+              GROUP BY log_user_id, b
+            ) x");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.238'");
+    }
