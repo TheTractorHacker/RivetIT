@@ -16,6 +16,13 @@ if (isset($_POST['add_contact'])) {
 
     require_once 'contact_model.php';
 
+    // IT-RT13: a typed portal password lets whoever knows it sign in to the portal AS the contact and answer the client's approvals (the sign-off gate). Setting one is a level-3
+    // action; at level 2 the contact gets the invite / reset-mail flow and sets their own password.
+    if (!empty($_POST['contact_password']) && lookupUserPermission('module_client') < 3) {
+        unset($_POST['contact_password']);
+        flash_alert('Only a level-3 user can set a portal password for a contact: the typed password was ignored. The contact can set their own with the password-reset link.', 'warning');
+    }
+
     $client_id = intval($_POST['client_id']);
 
     enforceClientAccess($client_id);
@@ -107,6 +114,13 @@ if (isset($_POST['edit_contact'])) {
 
     require_once 'contact_model.php';
 
+    // IT-RT13: a typed portal password lets whoever knows it sign in to the portal AS the contact and answer the client's approvals (the sign-off gate). Setting one is a level-3
+    // action; at level 2 the contact gets the invite / reset-mail flow and sets their own password.
+    if (!empty($_POST['contact_password']) && lookupUserPermission('module_client') < 3) {
+        unset($_POST['contact_password']);
+        flash_alert('Only a level-3 user can set a portal password for a contact: the typed password was ignored. The contact can set their own with the password-reset link.', 'warning');
+    }
+
     $contact_id = intval($_POST['contact_id']);
     $send_email = intval($_POST['send_email'] ?? 0);
     $vacation_start = trim((string) ($_POST['vacation_start'] ?? ''));
@@ -148,12 +162,13 @@ if (isset($_POST['edit_contact'])) {
             }
 
             // Set password
-            if ($_POST['contact_password']) {
+            if (!empty($_POST['contact_password'])) {
                 $password_hash = secPasswordHash(trim($_POST['contact_password']));
                 mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $contact_user_id AND user_type = 2");
                 require_once __DIR__ . '/../../includes/security_sessions.php';
                 secSessionsOnPasswordChange($mysqli, (int) $contact_user_id, null);   // an agent-set portal password ends that login's sessions (IT-DS-17)
                 userRevokeBearerCredentials($mysqli, (int) $contact_user_id);   // IT-DS-109
+                logAction("Contact", "Modify", "$session_name set the portal password of contact $name (login #" . intval($contact_user_id) . ")", $client_id, $contact_id);   // IT-RT13: explicit, so it never reads like the customer's own change
             }
         } else {
             flash_alert("The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it.", 'warning');
@@ -163,7 +178,7 @@ if (isset($_POST['edit_contact'])) {
     } elseif ($contact_user_id == 0 && $name && $email && $auth_method) {
 
         // Set password
-        if ($_POST['contact_password']) {
+        if (!empty($_POST['contact_password'])) {
             $password_hash = secPasswordHash(trim($_POST['contact_password']));
         } else {
             // Set a random password
@@ -880,6 +895,23 @@ if (isset($_GET['anonymize_contact'])) {
     $raw_name = (string) $row['contact_name'];
     $info_to_redact = array_values(array_filter(array_unique([$raw_name, explode(" ", $raw_name)[0], (string) $row['contact_email'], (string) $row['contact_phone'], $contact_name, $contact_first_name, $contact_email, $contact_phone]), fn($n) => trim((string) $n) !== ''));
     usort($info_to_redact, fn($a, $b) => strlen($b) <=> strlen($a));   // the longest needle first: the first name must not eat the front of the full name or of the e-mail address
+    // IT-RT13: a short needle (a first name, a desk extension or a phone number such as "4412" or "0") inside a department-wide log row or another person's ticket rewrote unrelated
+    // text ("IT-14412" -> "IT-1*****"). Full name and e-mail stay plain substring matches; the first name matches whole words only; a phone matches only as a whole number of
+    // at least 7 digits (not inside a longer digit run).
+    $first_raw = explode(" ", $raw_name)[0];
+    $phone_needles = array_values(array_filter([(string) $row['contact_phone'], $contact_phone], fn($n) => strlen(preg_replace('/\D+/', '', (string) $n)) >= 7));
+    $plain_needles = array_values(array_filter(array_unique([$raw_name, $contact_name, (string) $row['contact_email'], $contact_email]), fn($n) => trim((string) $n) !== ''));
+    usort($plain_needles, fn($a, $b) => strlen($b) <=> strlen($a));
+    $redactText = function (string $text) use ($plain_needles, $first_raw, $contact_first_name, $phone_needles): string {
+        $text = str_ireplace($plain_needles, "*****", $text);
+        foreach (array_unique(array_filter([$first_raw, $contact_first_name], fn($n) => trim((string) $n) !== '')) as $fn) {
+            $text = preg_replace('/(?<![\p{L}\p{N}])' . preg_quote((string) $fn, '/') . '(?![\p{L}\p{N}])/iu', '*****', $text) ?? $text;
+        }
+        foreach (array_unique($phone_needles) as $ph) {
+            $text = preg_replace('/(?<!\d)' . preg_quote((string) $ph, '/') . '(?!\d)/', '*****', $text) ?? $text;
+        }
+        return $text;
+    };
 
     $client_id = intval($row['contact_client_id']);
     $contact_user_id = intval($row['contact_user_id']);
@@ -920,7 +952,7 @@ if (isset($_GET['anonymize_contact'])) {
     while ($log = mysqli_fetch_assoc($log_sql)) {
         $log_id = intval($log['log_id']);
         $description = $log['log_description'];
-        $description = str_ireplace($info_to_redact, "*****", $description);
+        $description = $redactText($description);
         $description = sanitizeInput($description);
 
         mysqli_query($mysqli,"UPDATE logs SET log_description = '$description' WHERE log_id = $log_id AND log_client_id = $client_id");
@@ -935,14 +967,14 @@ if (isset($_GET['anonymize_contact'])) {
 
         // Redact contact name or email in the subject of all tickets they raised
         $subject = $ticket['ticket_subject'];
-        $subject = str_ireplace($info_to_redact, "*****", $subject);
+        $subject = $redactText($subject);
         $subject = sanitizeInput($subject);
         mysqli_query($mysqli,"UPDATE tickets SET ticket_subject = '$subject' WHERE ticket_id = $ticket_id");
 
         // Redact contact name or email in the description of all tickets they raised
         $details = $ticket['ticket_details'];
 
-        $details = str_ireplace($info_to_redact, "*****", $details);
+        $details = $redactText($details);
         $details = sanitizeInput($details);
         mysqli_query($mysqli,"UPDATE tickets SET ticket_details = '$details' WHERE ticket_id = $ticket_id");
 
@@ -952,7 +984,7 @@ if (isset($_GET['anonymize_contact'])) {
         while($ticket_reply = mysqli_fetch_assoc($ticket_replies_sql)) {
             $ticket_reply_id = intval($ticket_reply['ticket_reply_id']);
             $ticket_reply_details = $ticket_reply['ticket_reply'];
-            $ticket_reply_details = str_ireplace($info_to_redact, "*****", $ticket_reply_details);
+            $ticket_reply_details = $redactText($ticket_reply_details);
             $ticket_reply_details = sanitizeInput($ticket_reply_details);
 
             mysqli_query($mysqli,"UPDATE ticket_replies SET ticket_reply = '$ticket_reply_details'
