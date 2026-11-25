@@ -10,7 +10,7 @@ require __DIR__ . '/secauthz_bootstrap.php';
 require_once SECAUTHZ_ROOT . '/includes/recurring_validation.php';
 require_once SECAUTHZ_ROOT . '/includes/ticket_outtake_gate.php';
 require_once SECAUTHZ_ROOT . '/includes/task_approval_guard.php';
-sec_fn(['ticketClosingStatusIds', 'ticketStatusClosesColumnExists', 'ticketSyncClosingStatus', 'ticketReopenSql', 'ticketResolutionColumnExists', 'getContractIncludedIssuesUsage', 'resolveTicketAssignee', 'resolveTicketCategory', 'resolveTicketCreationStatus', 'ticketReferenceOutsideClient', 'ticketRotateGuestKey', 'ticketRotateClientApprovalKeys']);
+sec_fn(['ticketClosingStatusIds', 'ticketStatusClosesColumnExists', 'ticketSyncClosingStatus', 'ticketReopenSql', 'ticketResolutionColumnExists', 'getContractIncludedIssuesUsage', 'resolveTicketAssignee', 'resolveTicketCategory', 'resolveTicketCreationStatus', 'ticketReferenceOutsideClient', 'ticketRotateGuestKey', 'ticketRotateClientApprovalKeys', 'ticketSelfContactBlocked']);
 if (!defined('INCLUDED_HOURS_PER_TICKET_REMOTE')) { define('INCLUDED_HOURS_PER_TICKET_REMOTE', 1.0); define('INCLUDED_HOURS_PER_TICKET_ONSITE', 2.0); }
 if (!function_exists('lookupUserPermission')) { function lookupUserPermission($module) { return 3; } }   // IT-RT12: change_client_ticket asks whether the actor holds level 3 (to withdraw approvals on a move)
 $run = function (string $file, string $key, array $post, array $g = []) {

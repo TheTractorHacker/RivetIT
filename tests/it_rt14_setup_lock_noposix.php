@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 /*
  * IT-RT14: SetupDiskBudget without the posix extension must not use the shared "rivetit-setup-u" lock directory (no owner check possible): it falls back to the
  * free-space floor alone. Run it as: php -d disable_functions=posix_geteuid,posix_kill tests/it_rt14_setup_lock_noposix.php   (the test re-executes itself that way).

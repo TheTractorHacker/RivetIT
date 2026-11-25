@@ -22,6 +22,11 @@ final class Rt11Mysqli extends mysqli
     public function rt12ServerInfo(): string { return $this->fakeInfo ?? $this->server_info; }
     public function query(string $query, int $result_mode = MYSQLI_STORE_RESULT): mysqli_result|bool
     {
+        // IT-RT14: setupCheckRestoreSql() also reads @@version_comment (a handshake string rewritten by a proxy still says what the server is); a faked MySQL must say so too,
+        // or the real MariaDB answers "mariadb" and every faked-MySQL row is refused
+        if ($this->fakeInfo !== null && stripos($query, 'SELECT @@version_comment') === 0) {
+            return parent::query("SELECT '" . (stripos($this->fakeInfo, 'mariadb') !== false ? 'mariadb.org binary distribution' : 'MySQL Community Server - GPL') . "'", $result_mode);
+        }
         if ($this->publicErr !== null && stripos($query, 'SHOW GRANTS FOR PUBLIC') === 0) {
             if ($this->publicThrow) { throw new mysqli_sql_exception('simulated', $this->publicErr); }
             return false;

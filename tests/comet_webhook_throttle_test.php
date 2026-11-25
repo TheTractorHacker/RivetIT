@@ -15,6 +15,10 @@ $GLOBALS['redis_on'] = true;
 function rivetRedisGuardsOn() { return $GLOBALS['redis_on']; }
 function rivetRedisKeyPrefix() { return 'p:'; }
 function rivetRedisProvider() { return new class { public function client() { return new class { public function get($k) { $b = substr($k, strlen('p:rl:')); return isset($GLOBALS['buckets'][$b]) ? (string) $GLOBALS['buckets'][$b] : null; } }; } }; }
+// IT-RT14: the block also counts wrong secrets in the database (rivetRecentLogRows / rivetLogRoom) when Redis did not answer; with no database here both are "nothing counted"
+function rivetRecentLogRows($db, string $type, string $action, string $ip, int $seconds = 600): int { return 0; }
+function rivetLogRoom(...$a): bool { return false; }
+$mysqli = null;
 function rivetRateLimit(string $bucket, int $limit, int $window): array { $n = ($GLOBALS['buckets'][$bucket] = ($GLOBALS['buckets'][$bucket] ?? 0) + 1); return ['allowed' => $n <= $limit]; }
 $config_comet_webhook_secret = 'topsecretvalue';
 $run = function (string $received) use ($block, &$config_comet_webhook_secret): int {

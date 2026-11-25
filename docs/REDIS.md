@@ -34,7 +34,7 @@ Where the connection comes from, in order: the `RIVETIT_REDIS_HOST`, `_PORT`, `_
 | Feature | Where | Behaviour when Redis is down |
 | --- | --- | --- |
 | Live ticket, chat and notification push (pub/sub) | `includes/redis_functions.php`, SSE streams | Saves still succeed; the live push is skipped |
-| REST API rate limiting (default 300 requests/min per token, set on the Redis page; `429` + `Retry-After`) | `api/v1/includes/api_ratelimit.php` over `rivetRateLimit()` | Allowed. The sign-in endpoints `/api/v1/auth` and `/api/v1/portal_auth` use a small local burst counter and the database-counted failure gate in `auth.php` / `portal_auth.php` (they no longer answer `429` just because Redis is down) |
+| REST API rate limiting (default 300 requests/min per token, set on the Redis page; `429` + `Retry-After`) | `api/v1/includes/api_ratelimit.php` over `rivetRateLimit()` | Allowed. The staff sign-in `/api/v1/auth` uses a small local burst counter and the database-counted failure gate in `auth.php` (it no longer answers `429` just because Redis is down); `/api/v1/portal_auth` (the employee API) is still set to fail closed |
 | MCP OAuth discovery/JWKS cache | `mcp_server/RedisMetadataCache.php` | Cache miss |
 | MCP per-agent rate limit (60/min) | `src/Redis/RateLimit.php` | Allowed |
 | Job mutex for CLI scripts | `src/Redis/Lock.php`, `CronGuard.php` (used by `cron/integration_worker.php`) | Runs unguarded, as before |
@@ -50,7 +50,7 @@ The sign-in, token-endpoint, portal-reset and crash-intake throttles keep workin
 - When Redis is switched on but unreachable, administrators get one in-app notification per hour (per web host).
 - Install-wide audit-row dedupes (log-room "first" rows, the crash-refused note) live in a shared slice of the same file; with Redis down a spray of them can only cause extra audit rows, never a refusal.
 
-**Not covered.** `/api/v1/auth` and `/api/v1/portal_auth` are the exception to "sign-in keeps working": they refuse every request (`429`) while Redis is down, so the mobile app and the employee API cannot sign in during an outage (web sign-in does, on the ceilings above). MCP OAuth, portal SSO and the endpoint build host have their own, Redis-only or locally counted limits and are not part of this per-source file.
+**Not covered.** `/api/v1/portal_auth` is the exception to "sign-in keeps working": it is set to fail closed: it refuses every request (`429`) while Redis is down, so the employee API cannot sign in during an outage (web sign-in and the mobile staff sign-in `/api/v1/auth` do, on the ceilings above). MCP OAuth, portal SSO and the endpoint build host have their own, Redis-only or locally counted limits and are not part of this per-source file.
 
 ## Sign-in recognition history (`login_recognition`)
 

@@ -58,6 +58,6 @@ mysqli_query($m, "DELETE FROM logs WHERE log_type = 'SSO Provider' AND log_descr
 $wipe(); $wipeRl();
 for ($b = 1; $b <= 300; $b++) { \ITFlow\Oidc\OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', "2001:db8:9:" . dechex(0x1000 + $b) . "::1"); }
 $cnt = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip LIKE '2001:db8:9:%' AND oev_reason = 'client_auth_failed'");
-itrtOk($cnt <= 200 && $cnt >= 100, "D1: 300 failed client authentications from 300 /64s wrote $cnt rows (install-wide ceiling about 200 per 5 min)");
+itrtOk($cnt === 300, "D1: 300 failed client authentications from 300 /64s wrote $cnt rows (IT-RT14: the counted rows are the database lockout, their install-wide ceiling is 4000 per 5 min, no longer 200)");
 $wipe(); $wipeRl();
 itrtDone();

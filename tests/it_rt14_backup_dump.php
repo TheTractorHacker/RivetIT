@@ -29,7 +29,7 @@ $ok($left === ['itflow_20260101000001_auto.zip', 'itflow_20260101000002_auto.zip
 $ok(!is_file("$d/itflow_20260101000003_auto.zip.unrestorable") || is_file("$d/itflow_20260101000003_auto.zip"), 'no orphan marker next to a deleted zip');
 $ok(count(glob($d . '/*.unrestorable') ?: []) === count(array_filter($left, fn ($x) => is_file("$d/$x.unrestorable"))), 'markers exist only for kept zips');
 $sock = (string) getenv('DSC_SOCK'); $db = (string) getenv('DSC_DB'); $u = (string) getenv('DSC_USER'); $pw = (string) getenv('DSC_PASS');
-if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "NOTE: part 2 skipped (no private scratch server)\n"; echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1); }
+if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "SKIP: part 2 skipped (no private scratch server)\n"; echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1); }
 $a = strpos($src, 'function fwrite_ln('); $b = strpos($src, 'function zip_uploads(');
 eval(substr($src, $a, $b - $a));
 preg_match('/function backup_dump_restorable\(.*?\n}\n/s', $src, $rm) || exit("FAIL backup_dump_restorable not found\n");
