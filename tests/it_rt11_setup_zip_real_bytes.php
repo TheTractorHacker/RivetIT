@@ -50,7 +50,7 @@ $ok(setupZipBudgetReason($z, (int) filesize($p), $tmp) === null, 'the declared-s
 $d = $dir('lie'); $b = new SetupDiskBudget($tmp, 6 * 1024 * 1024 * 1024);
 $why = setupExtractOuterZip($z, $d, (int) filesize($p), $b); $b->release();
 $w = $left($d);
-$ok($why !== null && str_contains($why, 'zip bomb'), 'the streaming extractor refuses it on the real bytes: ' . (string) $why);
+$ok($why !== null && str_contains($why, 'out of proportion'), 'the streaming extractor refuses it on the real bytes: ' . (string) $why);
 $ok($w <= 64 * (int) filesize($p) + 64 * 1024 * 1024 + 65536, 'and stops writing at the ratio ceiling (' . (int) ($w / 1048576) . ' MB written of 200 MB inflated)');
 
 // --- 2. a lying size that stays under every ceiling is still refused (declared != real) -----------------------------------------------------------------
@@ -64,7 +64,7 @@ $ok($why !== null && str_contains($why, 'declares'), 'a real size that differs f
 $p = $mk('cap.zip', ['db.sql' => str_repeat("INSERT INTO t VALUES (1);\n", 400000), 'uploads.zip' => random_bytes(4096)]);
 $z = new ZipArchive(); $z->open($p); $d = $dir('cap'); $b = new SetupDiskBudget($tmp, 3 * 1024 * 1024);
 $why = setupExtractOuterZip($z, $d, 10 * 1024 * 1024, $b); $b->release();
-$ok($why !== null && str_contains($why, 'zip bomb') && $left($d) <= 3 * 1024 * 1024 + 65536, 'a 3 MB request budget stops a 10 MB entry at about 3 MB (' . $left($d) . ' bytes written)');
+$ok($why !== null && str_contains($why, 'unpack here') && $left($d) <= 3 * 1024 * 1024 + 65536, 'a 3 MB request budget stops a 10 MB entry at about 3 MB (' . $left($d) . ' bytes written)');
 
 // --- 4. only the entries the restore reads reach the temp dir; a good backup round-trips ---------------------------------------------------------------
 $sql = str_repeat("INSERT INTO t VALUES (1);\n", 1000);
@@ -78,7 +78,7 @@ $ok($names === ['backup-manifest.json.enc', 'db.sql', 'uploads.zip', 'version.tx
 $ok(@file_get_contents("$d/db.sql") === $sql, 'db.sql is byte-identical');
 
 // --- 5. concurrency: the reservation lives in a lock file shared by every request, and a free-space floor is enforced on the live disk ----------------
-$lock = "$tmp/rivetit_setup_inflight.json";
+$lock = "$tmp/rivetit-setup-" . posix_geteuid() . '/inflight.json';
 $b1 = new SetupDiskBudget($tmp, 1 << 30);
 $ok($b1->account(1024) === null, 'a first request reserves its chunk');
 $m = json_decode((string) file_get_contents($lock), true);
@@ -107,7 +107,7 @@ $ok($r['ok'] === false && str_contains($r['issues'][0]['reason'], 'too many'), '
 $p = $mk('upbomb.zip', ['big.bin' => str_repeat('0', 12 * 1024 * 1024)]);
 $z = new ZipArchive(); $z->open($p); $sc2 = $dir('scratch2');
 $r = extractUploadsZipWithValidationReport($z, "$s/b", ['blocked_exts' => $blocked, 'content_scan' => false, 'temp_dir' => $sc2, 'budget' => new SetupDiskBudget($tmp, 2 * 1024 * 1024)]);
-$ok($r['ok'] === false && str_contains(strtolower($r['issues'][0]['reason']), 'zip bomb'), 'the counted budget stops a 12 MB entry in uploads.zip: ' . ($r['issues'][0]['reason'] ?? ''));
+$ok($r['ok'] === false && str_contains(strtolower($r['issues'][0]['reason']), 'unpack here'), 'the counted budget stops a 12 MB entry in uploads.zip: ' . ($r['issues'][0]['reason'] ?? ''));
 $ok(glob("$sc2/uplscan_*") === [] && !is_file("$s/b/big.bin"), 'and nothing is left in the scratch dir or the stage');
 $p = $mk('upph.zip', ['index.php' => str_repeat('A', 5 * 1024 * 1024)]);
 $z = new ZipArchive(); $z->open($p);

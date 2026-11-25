@@ -122,9 +122,11 @@ function backup_order_views(array $viewSql): array {
     $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
     $cte = [];   // IT-RT10: view => [name defined by its own WITH clause => true]
     foreach ($skel as $vn => $text) {
-        if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)`((?:[^`]|``)+)`\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
-            foreach ($mm[1] as $nm0) {
-                $cte[(string) $vn][str_replace('``', '`', $nm0)] = true;
+        if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$]+))\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
+            // IT-RT12: MariaDB prints a CTE name UNQUOTED in SHOW CREATE VIEW (MySQL quotes it): read both spellings
+            foreach ($mm[1] as $ix => $nm0) {
+                $nm0 = $nm0 !== '' ? str_replace('``', '`', $nm0) : (string) $mm[2][$ix];
+                $cte[(string) $vn][$nm0] = true;
             }
         }
     }
@@ -194,6 +196,14 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         fwrite_ln($fh, "DROP TABLE IF EXISTS `{$table}`;");
         fwrite_ln($fh, $createSQL . ";");
         fwrite_ln($fh, "");
+        // IT-RT12: a generated column (VIRTUAL / STORED / PERSISTENT) cannot be given a value by INSERT, so a table that has one could never be restored: leave those columns out
+        $genCols = [];
+        $gr = $mysqli->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . $mysqli->real_escape_string($table)
+            . "' AND (EXTRA LIKE '%GENERATED%' OR EXTRA LIKE '%VIRTUAL%' OR EXTRA LIKE '%PERSISTENT%' OR GENERATION_EXPRESSION <> '')");
+        if ($gr) {
+            while ($g = $gr->fetch_row()) { $genCols[(string) $g[0]] = true; }
+            $gr->close();
+        }
         $dr = $mysqli->query("SELECT * FROM `{$mysqli->real_escape_string($table)}`", MYSQLI_USE_RESULT);
         if ($dr) {
             // IT-RT5: a BIT column comes back as decimal text ('21'), which does not load into a bit(5); it is written as a bit literal (b'10101')
@@ -202,6 +212,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 if ($fld->type === MYSQLI_TYPE_BIT) { $bitCols[$fld->name] = true; }
             }
             while ($row = $dr->fetch_assoc()) {
+                if ($genCols) { $row = array_diff_key($row, $genCols); }
                 $cols = array_map(fn($c) => '`' . $mysqli->real_escape_string($c) . '`', array_keys($row));
                 $vals = [];
                 foreach ($row as $cn => $v) {

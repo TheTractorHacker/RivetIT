@@ -57,7 +57,9 @@ final class RivetSqlDumpFilter
         'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS'];
     /** IT-RT8: functions that block, read a file or look at the environment; refused when written as a backtick-quoted call (`SLEEP`(5)): the server runs the native function. */
     private const QUOTED_FUNC_DENY = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
-        'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT'];
+        'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT',
+        // IT-RT12: state of the target that a private test server does not share (binlog, locks, time-zone tables, collation of the connection)
+        'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'CONVERT_TZ', 'COLLATION', 'CHARSET', 'COERCIBILITY'];
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
     private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
     /** IT-RT10: functions whose value differs between the private test server and the target (or between two runs): refused in every expression of a CREATE TABLE (DEFAULT, generated column, CHECK, PARTITION BY), quoted or not, with or without parentheses */
@@ -678,7 +680,9 @@ final class RivetSqlDumpFilter
             // IT-RT8: "`SLEEP`(5)" is the native function to the server, but the tokenizer calls it a quoted name, so DENY_WORDS never saw it
             $this->fail(trim($this->l1[1], '`') . '() is not accepted in a backup dump (a quoted function name is still the function)');
         }
-        if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W' && in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT'], true)
+        if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W'
+            && (in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'CONVERT_TZ', 'COLLATION', 'CHARSET', 'COERCIBILITY'], true)
+                || str_starts_with($this->l1[1], 'WSREP_'))   // IT-RT12: binlog / Galera / lock / time-zone-table / collation state differs between the test server and the target
             && ($this->tok[0][1] ?? '') === 'CREATE') {
             $this->fail($this->l1[1] . '() in a view/trigger/routine body is not accepted (the value differs between the test server and the target)');
         }
@@ -792,12 +796,16 @@ final class RivetSqlDumpFilter
         if (($this->tok[0][1] ?? '') !== 'CREATE') {
             return false;
         }
-        for ($i = 1; $i < 8; $i++) {
-            if (($this->tok[$i][1] ?? '') === 'TABLE') {
-                return true;
-            }
+        // IT-RT12: exactly CREATE [OR REPLACE] [TEMPORARY] TABLE; "TABLE" anywhere in the first 8 tokens (CREATE PROCEDURE p() DROP TABLE x ...) kept 200000 tokens
+        // for a routine and made the body checks quadratic
+        $i = 1;
+        if (($this->tok[$i][1] ?? '') === 'OR' && ($this->tok[$i + 1][1] ?? '') === 'REPLACE') {
+            $i += 2;
         }
-        return false;
+        if (($this->tok[$i][1] ?? '') === 'TEMPORARY') {
+            $i++;
+        }
+        return ($this->tok[$i][1] ?? '') === 'TABLE';
     }
 
     /** @param array{0:string,1:string} $t a Q token or a word that is not a number (1, 1.5, 1E5, 0x1F are not qualified names; "1db" is a name) */
@@ -1017,13 +1025,13 @@ final class RivetSqlDumpFilter
                 if (($t[$di][1] ?? '') === 'IF' && ($t[$di + 1][1] ?? '') === 'EXISTS' && ($t[$di][0] ?? '') === 'W') {
                     $di += 2;
                 }
-                if (!isset($t[$di]) || !in_array($t[$di][0], ['Q', 'W'], true)) {
+                if (!isset($t[$di]) || !$this->isIdent($t[$di])) {
                     $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name"');
                 }
                 // IT-RT11: DROP TABLE / VIEW accept a list ("DROP TABLE IF EXISTS a, b": the server takes it, and only with IF EXISTS, and a dump a person assembled may hold it)
                 $de = $di + 1;
                 if (in_array($t[1][1], ['TABLE', 'VIEW'], true) && $di === 4) {   // only with IF EXISTS: without it the second name may not exist and the server stops after the first drop
-                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && in_array($t[$de + 1][0] ?? '', ['Q', 'W'], true)) {
+                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && isset($t[$de + 1]) && $this->isIdent($t[$de + 1]) && !in_array($t[$de + 1][1], ['EXISTS', 'IF', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'TABLE', 'VIEW', 'SELECT', 'FROM', 'WHERE'], true)) {
                         $de += 2;
                     }
                 }
@@ -1294,7 +1302,7 @@ final class RivetSqlDumpFilter
                 if ($paren) {
                     $q++;
                 }
-                if (in_array(strtoupper(trim((string) ($t[$q][1] ?? ''), '`')), ['UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID'], true) && in_array($t[$q][0] ?? '', ['W', 'Q'], true)
+                if (in_array(strtoupper(trim((string) ($t[$q][1] ?? ''), '`')), ['UUID_V4', 'UUID_V7'], true) && in_array($t[$q][0] ?? '', ['W', 'Q'], true)
                     && ($t[$q + 1][1] ?? '') === '(' && ($t[$q + 2][1] ?? '') === ')') {
                     $q += 3;
                     if ($paren && ($t[$q][0] ?? '') === 'P' && ($t[$q][1] ?? '') === ')') {

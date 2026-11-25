@@ -314,6 +314,7 @@ if (isset($_POST['restore'])) {
         die("Failed to open uploads.zip in backup.");
     }
     $stageDir = "$tempDir/uploads_stage";
+    $diskBudget->startPhase(min(6 * 1024 * 1024 * 1024, 64 * $tempFilesize + 64 * 1024 * 1024));   // IT-RT12: the staged contents get their own allowance (uploads were counted twice)
     $stageResult = extractUploadsZipWithValidationReport($stageZip, $stageDir, [
         'blocked_exts' => ['php','php3','php4','php5','php7','php8','phps','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess','user.ini'],
         'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir

@@ -47,9 +47,10 @@ foreach (['RAND()', 'UUID()', 'RANDOM_BYTES(8)', 'UUID_V4()', 'UUID_V7()', '`RAN
 rt11_refuse('DEFAULT around a branch: IF(uuid() ...)', $tab("`b` varchar(36) DEFAULT (IF(USER() LIKE 'x%', uuid(), '')),"));
 rt11_refuse('DEFAULT uuid() + something', $tab("`b` varchar(40) DEFAULT (concat(uuid(), 'x')),"));
 rt11_refuse('DEFAULT (RANDOM_BYTES(8)) is refused (not a bare uuid generator)', $tab("`b` varbinary(8) DEFAULT (RANDOM_BYTES(8)),"));
-rt11_accept('a bare DEFAULT uuid() column', $tab("`b` uuid NOT NULL DEFAULT uuid(),"));
+rt11_refuse("IT-RT12: a bare DEFAULT uuid() (the host MAC is in a v1 UUID)", $tab("`b` uuid NOT NULL DEFAULT uuid(),"));
+rt11_accept("IT-RT12: a bare DEFAULT uuid_v4() column (random class)", $tab("`b` uuid NOT NULL DEFAULT uuid_v4(),"));
 rt11_accept('a bare DEFAULT (uuid_v7()) column followed by an attribute', $tab("`b` uuid DEFAULT (uuid_v7()) COMMENT 'id',"));
-rt11_accept('DEFAULT uuid() in the last column', "CREATE TABLE `t` (\n  `a` int,\n  `b` uuid DEFAULT uuid()\n) ENGINE=InnoDB;\n");
+rt11_refuse("IT-RT12: DEFAULT uuid() in the last column", "CREATE TABLE `t` (\n  `a` int,\n  `b` uuid DEFAULT uuid()\n) ENGINE=InnoDB;\n");
 
 // --- multi-table DROP --------------------------------------------------------------------------------------------------------------------------------
 rt11_accept('DROP TABLE IF EXISTS a, b', "DROP TABLE IF EXISTS `a`, `b`;\n");
