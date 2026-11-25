@@ -34,7 +34,7 @@ Where the connection comes from, in order: the `RIVETIT_REDIS_HOST`, `_PORT`, `_
 | Feature | Where | Behaviour when Redis is down |
 | --- | --- | --- |
 | Live ticket, chat and notification push (pub/sub) | `includes/redis_functions.php`, SSE streams | Saves still succeed; the live push is skipped |
-| REST API rate limiting (default 300 requests/min per token, set on the Redis page; `429` + `Retry-After`) | `api/v1/includes/api_ratelimit.php` over `rivetRateLimit()` | Allowed, except the sign-in endpoints `/api/v1/auth` and `/api/v1/portal_auth` (mobile app and employee API), which fail closed: they answer `429` while Redis is down (a Redis outage is also visible to an outsider from one request) |
+| REST API rate limiting (default 300 requests/min per token, set on the Redis page; `429` + `Retry-After`) | `api/v1/includes/api_ratelimit.php` over `rivetRateLimit()` | Allowed. The sign-in endpoints `/api/v1/auth` and `/api/v1/portal_auth` use a small local burst counter and the database-counted failure gate in `auth.php` / `portal_auth.php` (they no longer answer `429` just because Redis is down) |
 | MCP OAuth discovery/JWKS cache | `mcp_server/RedisMetadataCache.php` | Cache miss |
 | MCP per-agent rate limit (60/min) | `src/Redis/RateLimit.php` | Allowed |
 | Job mutex for CLI scripts | `src/Redis/Lock.php`, `CronGuard.php` (used by `cron/integration_worker.php`) | Runs unguarded, as before |

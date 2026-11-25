@@ -180,6 +180,6 @@ was chosen, why, and how to reverse it. The per-item outcome for the whole list 
   - *Owner lockout from unrecognised networks.* An attacker who spends a real account's 60 failed web passwords (or 10 second-factor codes) per 5 minutes from other addresses delays sign-in from addresses that account has not used before; recognised addresses keep their own limits. A break-glass unlock (an e-mailed one-time link or an administrator action) is not built.
   - *Shared address bucket.* Anyone sharing an office NAT or a /64 who types your e-mail 10 times from that address can make your sign-ins from it wait up to 5 minutes.
   - *API sign-in dummy hash.* A 429 and the verify time on the mobile endpoints use one fixed dummy hash, so the cost can differ from a real bcrypt account by a small amount of time.
-  - *Redis-down mobile sign-in.* `/api/v1/auth` and `/api/v1/portal_auth` fail closed (429) while Redis is down.
+  - *Redis-down mobile sign-in.* `/api/v1/auth` and `/api/v1/portal_auth` use a small local counter plus the database-counted failure gate while Redis is down (IT-RT14; they used to answer 429).
 - **Why.** Each is bounded (5-minute windows, per-address buckets, database-counted ceilings), none yields access, and removing it would need either account existence to be visible or a second authentication channel.
 - **Reverse.** See `docs/REDIS.md` (Redis-down posture) and `includes/redis_guards.php` (budgets).
