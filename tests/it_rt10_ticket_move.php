@@ -18,5 +18,8 @@ $b = strpos($src, "isset(\$_POST['bulk_add_ticket_project'])");
 $bulk = substr($src, $b, strpos($src, "isset(\$_POST['bulk_add_asset_ticket'])", $b) - $b);
 $chk(str_contains($bulk, '$skip_other_dept = 0;') && str_contains($bulk, '$skip_foreign_project = [];'), 'T5: the bulk project handler initialises its own counters');
 $chk(substr_count($bulk, 'flash_alert(') === 2, 'T6: one success/warning message and one error message (never two flashes on the success path)');
+$modal = (string) file_get_contents(dirname(__DIR__) . '/agent/modals/ticket/ticket_edit.php');
+$chk(str_contains($modal, "\$lp_known ? \$project_id : 'keep'") && str_contains($src, "\$_POST['project_id'] !== 'keep'"), 'T7: a project the user may not name is posted as "keep", never by its id');
+$chk(str_contains($modal, 'OR location_id = ') && str_contains($modal, 'OR vendor_id = '), 'T8: the edit form keeps the ticket\'s current shared location and vendor');
 echo $ok ? "ALL PASS\n" : "FAILED\n";
 exit($ok ? 0 : 1);

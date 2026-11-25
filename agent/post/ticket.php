@@ -334,7 +334,8 @@ if (isset($_POST['edit_ticket'])) {
     // IT-RT6: the project link is kept unless the form says otherwise (a global ticket's form has no project field, and a ticket linked into another department's
     // project used to lose the link on every save: the posted 0 was read as "none")
     $current_project_id = intval(getFieldById('tickets', $ticket_id, 'ticket_project_id'));
-    $project_id = array_key_exists('project_id', $_POST) ? intval($_POST['project_id']) : $current_project_id;
+    // IT-RT10: the edit form posts the sentinel "keep" for a linked project the user may not name (its id is not put in the page): the current link stays
+    $project_id = array_key_exists('project_id', $_POST) && $_POST['project_id'] !== 'keep' ? intval($_POST['project_id']) : $current_project_id;
     // Validate/clean due field
     $dueInput = $_POST['due'] ?? null;
     if ($dueInput === null || trim($dueInput) === '') {

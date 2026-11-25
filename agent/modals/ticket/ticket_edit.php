@@ -291,7 +291,7 @@ ob_start();
                             <option value="0">- None -</option>
                             <?php
 
-                            $sql_locations = mysqli_query($mysqli, "SELECT location_id, location_name FROM locations WHERE location_client_id = $client_id AND location_archived_at IS NULL ORDER BY location_name ASC");
+                            $sql_locations = mysqli_query($mysqli, "SELECT location_id, location_name FROM locations WHERE (location_client_id = $client_id OR location_id = " . intval($location_id) . ") AND location_archived_at IS NULL ORDER BY location_name ASC");
                             while ($row = mysqli_fetch_assoc($sql_locations)) {
                                 $location_id_select = intval($row['location_id']);
                                 $location_name_select = nullable_htmlentities($row['location_name']);
@@ -319,7 +319,7 @@ ob_start();
                                     <option value="0">- None -</option>
                                     <?php
 
-                                    $sql_vendors = mysqli_query($mysqli, "SELECT vendor_id, vendor_name FROM vendors WHERE vendor_client_id = $client_id AND vendor_archived_at IS NULL ORDER BY vendor_name ASC");
+                                    $sql_vendors = mysqli_query($mysqli, "SELECT vendor_id, vendor_name FROM vendors WHERE (vendor_client_id = $client_id OR vendor_id = " . intval($vendor_id) . ") AND vendor_archived_at IS NULL ORDER BY vendor_name ASC");
                                     while ($row = mysqli_fetch_assoc($sql_vendors)) {
                                         $vendor_id_select = intval($row['vendor_id']);
                                         $vendor_name_select = nullable_htmlentities($row['vendor_name']);
@@ -377,7 +377,7 @@ ob_start();
                                 // IT-RT9: the name shows to anybody who may reach the project's department (it said 'another department' for the ticket's own, completed or archived, project)
                                 $lp_known = $lp && userMayAccessClient($mysqli, intval($session_user_id), !empty($session_is_admin), intval($lp['project_client_id']));
                                 $lp_suffix = $lp_known ? (!empty($lp['project_archived_at']) ? ' (archived)' : (!empty($lp['project_completed_at']) ? ' (completed)' : '')) : ''; ?>
-                                <option selected value="<?= $project_id ?>"><?= $lp_known ? nullable_htmlentities($lp['project_name']) . $lp_suffix : 'Linked project (another department)' ?></option>
+                                <option selected value="<?= $lp_known ? $project_id : 'keep' ?>"><?= $lp_known ? nullable_htmlentities($lp['project_name']) . $lp_suffix : 'Linked project (another department)' ?></option>
                             <?php } ?>
                         </select>
                     </div>
