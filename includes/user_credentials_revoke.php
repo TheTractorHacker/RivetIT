@@ -22,6 +22,13 @@ if (!function_exists('userRevokeBearerCredentials')) {
             }
         }
         try {
+            // IT-RT12: the "this account signed in from this address" record (DB 2.6.238) ends with the credentials (a password reset, a removed login): the addresses of a
+            // deleted user, or of an account whose password was just reset, must not stay recognised
+            mysqli_query($mysqli, "DELETE FROM login_recognition WHERE user_id = $userId");
+        } catch (\Throwable $e) {
+            // the database is not on 2.6.238 yet
+        }
+        try {
             if (class_exists('ITFlow\\Mcp\\OAuth\\OAuthStore')) {
                 (new \ITFlow\Mcp\OAuth\OAuthStore($mysqli))->revokeGrantsOfUser($userId, 'credentials_revoked');
             }
