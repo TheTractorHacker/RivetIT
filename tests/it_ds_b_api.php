@@ -14,9 +14,11 @@ require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach t
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
 // IT-RT2: these tests drive the REAL mobile / employee sign-in over HTTP, which FAILS CLOSED when Redis is unreachable (IT-RT-IT-AUTH-5), so they need a
 // Redis of their own: a throwaway redis-server on a free port (never the live one). Without redis-server on PATH they skip, loudly, instead of failing.
-if (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1') {
-    $dsbRedis = rivetitTestStartRedis();
-    if ($dsbRedis === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
+// IT-RT12: ALWAYS a Redis of its own, also when the runner provides one (RIVETIT_REDIS_PORT=<port>): the counters of a shared Redis cannot be flushed by this test, so 429s left by
+// an earlier run or test decided the result (44 pass / 7 fail with Redis up, 51 / 0 with it down). The runner's Redis is used only when redis-server is not on PATH.
+$dsbRedis = rivetitTestStartRedis();
+if ($dsbRedis === null && (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1')) {
+    echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77);   // IT-RT9: 77 = SKIPPED, not passed
 }
 if (!preg_match('/scratch/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain 'scratch'\n"); exit(2); }
 $root = dirname(__DIR__);
@@ -48,6 +50,8 @@ $tables = ['api_tokens', 'logs', 'audit_events', 'app_logs', 'ticket_replies', '
            'contacts', 'user_client_permissions', 'user_role_permissions', 'modules', 'user_settings', 'users', 'user_roles', 'clients', 'categories',
            'portal_api_tokens', 'security_settings', 'mcp_oauth_clients', 'service_catalog_request_approvals', 'service_catalog_requests', 'service_catalog_items'];
 foreach ($tables as $t) { $q("DELETE FROM $t"); }
+$q("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");   // IT-RT12: own precondition: a settings row ...
+$q("UPDATE settings SET config_timezone='UTC' WHERE company_id=1");   // ... and the clock the 10-minute shifts below are written in (the schema default is America/New_York)
 $q("UPDATE settings SET config_ticket_prefix='T', config_ticket_next_number=1000, config_ticket_default_status_id=0, config_client_portal_enable=1 WHERE company_id=1");
 foreach ([[1, 'New'], [2, 'Open'], [3, 'Waiting on Customer']] as [$id, $n]) {
     $q("INSERT INTO ticket_statuses SET ticket_status_id=$id, ticket_status_name='$n', ticket_status_color='#000', ticket_status_active=1, ticket_status_pauses_sla=" . ($n === 'Waiting on Customer' ? 1 : 0));
