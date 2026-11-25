@@ -60,8 +60,9 @@ if (isset($_POST['edit_your_user_details'])) {
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
     $config_app_name = sanitizeInput($config_app_name);
+    $session_company_name = sanitizeInput($session_company_name);   // IT-RT13: the whole body is un-escaped below, so every value in it must be escaped
 
-    if (!empty($config_smtp_host) && ($user_old_email !== $email)) {
+    if ((!empty($config_smtp_host) || !empty($config_smtp_provider)) && ($user_old_email !== $email)) {   // IT-RT13: Google / Microsoft OAuth installs keep the host empty and still send mail
 
         $details = "Your email address was changed. New email: $email.";
 
@@ -189,8 +190,9 @@ if (isset($_POST['edit_your_user_password'])) {
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
     $config_app_name = sanitizeInput($config_app_name);
+    $session_company_name = sanitizeInput($session_company_name);   // IT-RT13: the whole body is un-escaped below, so every value in it must be escaped
 
-    if (!empty($config_smtp_host)){
+    if (!empty($config_smtp_host) || !empty($config_smtp_provider)) {   // IT-RT13: as above
 
         $details = "Your password was changed.";
 
@@ -461,9 +463,10 @@ if (isset($_POST['disable_mfa'])){
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
     $config_app_name = sanitizeInput($config_app_name);
+    $session_company_name = sanitizeInput($session_company_name);   // IT-RT13: the whole body is un-escaped below, so every value in it must be escaped
 
     // Email notification
-    if (!empty($config_smtp_host)) {
+    if (!empty($config_smtp_host) || !empty($config_smtp_provider)) {   // IT-RT13: as above
         $subject = "$config_app_name account update confirmation for $session_name";
         $body = "Hi $session_name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>2FA was disabled.</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name<br>$session_company_name";
 

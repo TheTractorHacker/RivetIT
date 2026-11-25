@@ -8,3 +8,4 @@ if (getenv('RT12_STRICT') === '1') {
     $mysqli->query("SET SESSION sql_mode = 'STRICT_ALL_TABLES'");
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
 }
+if (getenv('RT13_EMAIL') !== false && getenv('RT13_EMAIL') !== '') { $session_email = (string) getenv('RT13_EMAIL'); }

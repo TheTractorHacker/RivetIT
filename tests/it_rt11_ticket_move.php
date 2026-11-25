@@ -40,7 +40,7 @@ dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = $a1")
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = $a3") === 1 && !$guestFinds($a3, 'oldkeyDONE'), '1d: an ANSWERED approval is re-keyed too (its old link showed the ticket)');
 dsF_ok((string) $val("SELECT ticket_url_key FROM tickets WHERE ticket_id = 1") !== 'guestkey1', '1e: the guest-view key is rotated on a department move');
 dsF_ok((int) $val("SELECT COUNT(*) FROM ticket_watchers WHERE watcher_ticket_id = 1") === 0 && str_contains($flash, '1 watcher(s) were removed') && str_contains($flash, 'withdrawn'), '1f: watchers dropped and the agent is told (' . $flash . ')');
-dsF_ok(str_contains((string) $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 1 ORDER BY ticket_history_id DESC LIMIT 1"), 'changed the department'), '1g: a history row records what the move did');
+dsF_ok(str_contains((string) $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 1 ORDER BY ticket_history_id DESC LIMIT 1"), 'Department changed'), '1g: a history row records what the move did');
 
 // ---- 2: contactless 0 -> 0 move (the reviewer's case): the guest key still rotates
 $mkTicket(2, 0, 0);

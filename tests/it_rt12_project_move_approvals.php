@@ -14,12 +14,18 @@ $db->query("INSERT INTO tasks SET task_id = 51, task_name = 'on a ticket', task_
 $db->query("INSERT INTO task_approvals SET approval_id = 500, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'oldkeyP', approval_task_id = 50");
 $db->query("INSERT INTO task_approvals SET approval_id = 510, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'ticketkey', approval_task_id = 51");
 $val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
-$run = fn(int $client) => rtB_run('agent/post/project.php', [], ['edit_project' => 1, 'csrf_token' => 'x', 'project_id' => 5, 'name' => 'P', 'description' => '', 'due_date' => '', 'project_manager' => 0, 'client_id' => $client], 1, true, ['tests/support/rt9_stub_ticket.php']);
+$run = function (int $client, int $level = 2) { putenv("RT12_LEVEL=$level"); $r = rtB_run('agent/post/project.php', [], ['edit_project' => 1, 'csrf_token' => 'x', 'project_id' => 5, 'name' => 'P', 'description' => '', 'due_date' => '', 'project_manager' => 0, 'client_id' => $client], 1, true, ['tests/support/rt12_stub_move.php']); putenv('RT12_LEVEL'); return $r; };
 $r = $run(1);
 dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500") === 'oldkeyP', '1: an edit that keeps the department re-keys nothing (' . ($r['outcome'] ?? '?') . ')');
-$r = $run(2);
+$r = $run(2, 2);   // IT-RT13: a level-2 mover keeps the (re-keyed) pending approval
 $k = (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500");
 dsF_ok((int) $val("SELECT project_client_id FROM projects WHERE project_id = 5") === 2 && $k !== 'oldkeyP' && strlen($k) === 32, '2a: the project moved to department B and the project-only task\'s approval link has a new 32-character key (' . ($r['outcome'] ?? '?') . ')');
 dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 510") === 'ticketkey', '2b: a task that belongs to a TICKET is left alone (the ticket move handles those)');
 dsF_ok(str_contains(json_encode($r['flashes'] ?? []), 're-keyed') && str_contains(json_encode($r['logs'] ?? []), 're-keyed'), '2c: the agent is told and the move is audited');
+
+// IT-RT13: a level-3 mover withdraws the pending project-only approvals nobody can answer (one audit row each); asking again then works
+$db->query("UPDATE projects SET project_client_id = 1 WHERE project_id = 5");
+$r = $run(2, 3);
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 500") === 0 && (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 510") === 1, '3a: level 3: the pending project-only approval is withdrawn, the ticket task\'s is not touched (' . ($r['outcome'] ?? '?') . ')');
+dsF_ok(substr_count(json_encode($r['logs'] ?? []), 'withdrew client approval #500') === 1 && str_contains(json_encode($r['flashes'] ?? []), 'withdrawn'), '3b: audited by id and the agent is told (' . substr(json_encode($r['logs'] ?? []), 0, 160) . ')');
 dsF_done();

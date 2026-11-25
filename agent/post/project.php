@@ -257,14 +257,28 @@ if (isset($_POST['edit_project'])) {
         $rekey_res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_project_id = $project_id AND (task_ticket_id IS NULL OR task_ticket_id = 0) AND approval_scope = 'client'");
         $rekeyed = 0;
         $rekeyed_pending = 0;
+        $withdrawn_ids = [];
+        $can_withdraw = lookupUserPermission('module_support') >= 3;   // IT-RT13: deleting an approval is a level-3 action (as on a ticket move)
         while ($rekey_res && ($rk = mysqli_fetch_row($rekey_res))) {
             mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = " . intval($rk[0]));
             $rekeyed++;
             $rekeyed_pending += $rk[1] === 'pending' ? 1 : 0;
+            // IT-RT13: nothing is re-sent and a project-only task has no page where the new department could answer, so a pending approval would block its task for good (and the
+            // project page has no list to clear it). A level-3 mover withdraws it (audited per approval; asking again then works); a level-2 mover keeps it, as on a ticket move.
+            if ($rk[1] === 'pending' && $can_withdraw && $client_id > 0) {
+                mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = " . intval($rk[0]) . " AND approval_status = 'pending'");
+                $withdrawn_ids[] = intval($rk[0]);
+            }
         }
         if ($rekeyed > 0) {
-            logAction("Project", "Edit", "$session_name moved project " . logPlain($project_name) . " to another department: $rekeyed client approval link(s) of its project-only tasks were re-keyed ($rekeyed_pending still pending)", $client_id, $project_id);
-            $move_note = $rekeyed_pending > 0 ? " $rekeyed_pending pending client approval(s) of its project-only tasks were re-keyed (the old e-mailed links stopped working; nothing was re-sent): ask again if needed." : '';
+            $kept_pending = $rekeyed_pending - count($withdrawn_ids);
+            logAction("Project", "Edit", "$session_name moved project " . logPlain($project_name) . " to another department: $rekeyed client approval link(s) of its project-only tasks were re-keyed ($rekeyed_pending pending, " . count($withdrawn_ids) . " withdrawn, $kept_pending kept for a level-3 user)", $client_id, $project_id);
+            foreach ($withdrawn_ids as $wid) {
+                logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving project " . logPlain($project_name) . " to another department (nothing re-sends it and the new department cannot answer it)", $client_id, $project_id);
+            }
+            $move_note = $rekeyed_pending > 0 ? ". $rekeyed_pending pending client approval(s) of its project-only tasks were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
+                . (count($withdrawn_ids) > 0 ? ", " . count($withdrawn_ids) . " of them withdrawn: ask again if needed" : '')
+                . ($kept_pending > 0 ? ", $kept_pending kept: only a level-3 user withdraws approvals" : '') . '.' : '';
         }
     }
 

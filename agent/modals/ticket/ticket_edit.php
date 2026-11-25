@@ -293,15 +293,19 @@ ob_start();
 
                             // IT-RT12: the department's locations, the shared (client 0) and department-site ones (the same rule edit_ticket judges), and the ticket's CURRENT one even when
                             // archived; a current location of another department is never named here: it is offered as "keep" (edit_ticket maps that back to the current id)
-                            $sql_locations = mysqli_query($mysqli, "SELECT location_id, location_name FROM locations WHERE (location_client_id = $client_id OR location_client_id = 0 OR EXISTS (SELECT 1 FROM department_sites ds WHERE ds.location_id = locations.location_id AND ds.client_id = $client_id)) AND (location_archived_at IS NULL OR location_id = " . intval($location_id) . ") ORDER BY location_name ASC");
-                            if (intval($location_id) > 0 && ticketReferenceOutsideClient($client_id, 0, 0, intval($location_id))) { ?>
+                            $sql_locations = mysqli_query($mysqli, "SELECT location_id, location_name, location_archived_at FROM locations WHERE (location_client_id = $client_id OR location_client_id = 0 OR EXISTS (SELECT 1 FROM department_sites ds WHERE ds.location_id = locations.location_id AND ds.client_id = $client_id)) AND (location_archived_at IS NULL OR location_id = " . intval($location_id) . ") ORDER BY location_name ASC");
+                            // IT-RT13: a location that was DELETED (the row is gone) is not "another department": say so and let Save clear it (value 0)
+                            $location_gone = intval($location_id) > 0 && !mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM locations WHERE location_id = " . intval($location_id)));
+                            if ($location_gone) { ?>
+                                <option selected value="0">Deleted location - will be cleared</option>
+                            <?php } elseif (intval($location_id) > 0 && ticketReferenceOutsideClient($client_id, 0, 0, intval($location_id))) { ?>
                                 <option selected value="keep">Linked location (another department)</option>
                             <?php }
                             while ($row = mysqli_fetch_assoc($sql_locations)) {
                                 $location_id_select = intval($row['location_id']);
                                 $location_name_select = nullable_htmlentities($row['location_name']);
                                 ?>
-                                <option <?php if ($location_id == $location_id_select) { echo "selected"; } ?> value="<?php echo $location_id_select; ?>"><?php echo $location_name_select; ?></option>
+                                <option <?php if ($location_id == $location_id_select) { echo "selected"; } ?> value="<?php echo $location_id_select; ?>"><?php echo $location_name_select . (!empty($row['location_archived_at']) ? ' (archived)' : ''); ?></option>
 
                                 <?php
                             }
@@ -325,15 +329,18 @@ ob_start();
                                     <?php
 
                                     // IT-RT12: as for the location: department + company-wide (client 0) vendors, the current one even when archived, a foreign current one only as "keep"
-                                    $sql_vendors = mysqli_query($mysqli, "SELECT vendor_id, vendor_name FROM vendors WHERE (vendor_client_id = $client_id OR vendor_client_id = 0) AND (vendor_archived_at IS NULL OR vendor_id = " . intval($vendor_id) . ") ORDER BY vendor_name ASC");
-                                    if (intval($vendor_id) > 0 && ticketReferenceOutsideClient($client_id, 0, 0, 0, intval($vendor_id))) { ?>
+                                    $sql_vendors = mysqli_query($mysqli, "SELECT vendor_id, vendor_name, vendor_archived_at FROM vendors WHERE (vendor_client_id = $client_id OR vendor_client_id = 0) AND (vendor_archived_at IS NULL OR vendor_id = " . intval($vendor_id) . ") ORDER BY vendor_name ASC");
+                                    $vendor_gone = intval($vendor_id) > 0 && !mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM vendors WHERE vendor_id = " . intval($vendor_id)));   // IT-RT13: deleted, not foreign
+                                    if ($vendor_gone) { ?>
+                                        <option selected value="0">Deleted vendor - will be cleared</option>
+                                    <?php } elseif (intval($vendor_id) > 0 && ticketReferenceOutsideClient($client_id, 0, 0, 0, intval($vendor_id))) { ?>
                                         <option selected value="keep">Linked vendor (another department)</option>
                                     <?php }
                                     while ($row = mysqli_fetch_assoc($sql_vendors)) {
                                         $vendor_id_select = intval($row['vendor_id']);
                                         $vendor_name_select = nullable_htmlentities($row['vendor_name']);
                                         ?>
-                                        <option <?php if ($vendor_id == $vendor_id_select) { echo "selected"; } ?> value="<?php echo $vendor_id_select; ?>"><?php echo $vendor_name_select; ?></option>
+                                        <option <?php if ($vendor_id == $vendor_id_select) { echo "selected"; } ?> value="<?php echo $vendor_id_select; ?>"><?php echo $vendor_name_select . (!empty($row["vendor_archived_at"]) ? " (archived)" : ""); ?></option>
 
                                         <?php
                                     }

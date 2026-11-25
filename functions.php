@@ -4352,6 +4352,19 @@ function logPlain($escaped): string
     return strtr((string) $escaped, ['\\0' => "\0", '\\n' => "\n", '\\r' => "\r", '\\Z' => "\x1a", "\\'" => "'", '\\"' => '"', '\\\\' => '\\']);
 }
 
+/**
+ * IT-RT13: a log line is ONE line of text. Control characters (CR / LF / NUL / ESC ...) AND the Unicode line breaks (U+2028, U+2029, U+0085: viewers and exports that
+ * honour them showed a forged second line) become spaces; tab stays. logAction() stores exactly this text, so anything that compares against a stored row (the log-room
+ * de-duplication) must normalise its text with this helper first.
+ */
+function logOneLine($text): string
+{
+    $text = mb_scrub((string) $text, 'UTF-8');
+    $text = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', $text) ?? $text;
+
+    return preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', $text) ?? $text;
+}
+
 function logAction($type, $action, $description, $client_id = 0, $entity_id = 0) {
     global $mysqli, $session_user_agent, $session_ip, $session_user_id, $session_name;
 
@@ -4373,6 +4386,9 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     $raw_log_action = (string) $action;
     // IT-RT6: $session_name is sanitizeInput()'d (SQL-escaped, includes/load_user_session.php) and ~900 call sites interpolate it, so "Tech O'All" arrived here as
     // Tech O\'All and the escape below doubled the backslash into the log row. Put the plain name back for exactly that escaped text.
+    // IT-RT13: "every quote in the description is an escaped one" is judged on the text as it arrived: restoring an apostrophe name first put a bare quote in, which switched the
+    // rule off for every other escaped value in the same description.
+    $all_quotes_escaped = is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description);
     if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
         $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
     }
@@ -4381,14 +4397,14 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     // (mysqli_real_escape_string escapes all of them), and then only \' and \" are undone: never \n \r \0 \Z (typed text such as x\'\nForged became a real line feed,
     // NUL or CR) and never \\ (a raw UNC path next to an escaped name kept its backslashes). A description that also holds a bare quote is mixed raw / escaped text and is
     // stored as it is; a call site that needs exact control wraps its own sanitizeInput() values in logPlain().
-    if (is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description)) {
+    if ($all_quotes_escaped) {
         $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
     }
     // IT-RT12: a log line is ONE line of text: control characters (CR / LF / NUL / ESC ...) typed by anybody, including an unauthenticated user whose input is logged, become
     // spaces (they forged extra lines in the log page and its exports); tab stays
-    $type = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $type);
-    $action = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $action);
-    $description = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $description);
+    $type = logOneLine($type);
+    $action = logOneLine($action);
+    $description = logOneLine($description);
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
@@ -5743,6 +5759,20 @@ function flash_alert(string $message, string $type = 'success'): void {
 }
 
 // Sanitize File Names
+/**
+ * IT-RT13: a ticket whose project link changed (edit_ticket, edit_ticket_project, bulk "add to project", a department move) must not keep the OLD project's milestone and
+ * project labels on its tasks (they fed the old project's counts and showed under the new project). Clears the milestone of every task of the ticket whose milestone belongs
+ * to another project, and removes project labels of another project; global labels (no project) stay. Returns the number of tasks touched.
+ */
+function ticketDetachTasksFromProject($mysqli, int $ticket_id, int $new_project_id): int
+{
+    mysqli_query($mysqli, "UPDATE tasks LEFT JOIN project_milestones ON milestone_id = task_milestone_id SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id AND task_milestone_id IS NOT NULL AND (milestone_id IS NULL OR milestone_project_id <> $new_project_id)");
+    $n = max(0, intval(mysqli_affected_rows($mysqli)));
+    mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL AND task_labels.label_project_id <> $new_project_id");
+
+    return $n;
+}
+
 /**
  * IT-DS-twin-R14 (IT-DS-100): replace a ticket's guest-link key. Call it whenever the ticket's contact or department changes or a
  * watcher is removed: the previous contact/watcher was emailed the guest link and must not keep reading, replying to or closing the

@@ -390,6 +390,10 @@ if (isset($_POST['edit_ticket'])) {
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
+    if ($project_id !== $current_project_id) {
+        ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13: the old project's milestone and project labels do not follow the ticket's tasks
+    }
+
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);   // the notification below reads the key back, so the new contact gets the new link
         $contact_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, true);   // IT-RT11: and the previous contact's e-mailed approval links stop working too (IT-RT12: only the 'any' ones: technical/billing links went to other people)
@@ -476,9 +480,9 @@ if (isset($_POST['edit_ticket'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
-    logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+    logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed after the contact change)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? " $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one." : ''));
+    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (the new request replaces the old pending one)." : ''));
 
     redirect();
 
@@ -738,11 +742,11 @@ if (isset($_POST['edit_ticket_contact'])) {
     customAction('ticket_update', $ticket_id);
 
     // Update Ticket History
-    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status', ticket_history_description = '$session_name changed the contact from $original_contact_name to $contact_name', ticket_history_ticket_id = $ticket_id");
+    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status', ticket_history_description = '" . mysqli_real_escape_string($mysqli, mb_strcut(logPlain("$session_name changed the contact from $original_contact_name to $contact_name") . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : ''), 0, 255)) . "', ticket_history_ticket_id = $ticket_id");   // IT-RT13: the re-key count is recorded, and the text is cut to the column
 
-    logAction("Ticket", "Edit", "$session_name changed the contact from $original_contact_name to $contact_name for ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+    logAction("Ticket", "Edit", "$session_name changed the contact from $original_contact_name to $contact_name for ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? " $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one." : ''));
+    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (the new request replaces the old pending one)." : ''));
 
     redirect();
 
@@ -778,6 +782,7 @@ if (isset($_POST['edit_ticket_project'])) {
     }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+    ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13: the old project's milestone and labels do not follow
 
     logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to " . logPlain((string) getFieldById('projects', $project_id, 'project_name')), $client_id, $ticket_id);   // IT-RT9: getFieldById() is already escaped once; $project_name was escaped twice
 
@@ -2250,6 +2255,7 @@ if (isset($_POST['bulk_add_ticket_project'])) {
 
             // Update ticket & insert reply
             mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+            ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13
 
             logAction("Ticket", "Reply", "$session_name added ticket $ticket_prefix$ticket_number - " . logPlain($ticket_subject) . " to project " . logPlain($project_name), $client_id, $ticket_id);
 
@@ -2927,19 +2933,30 @@ if (isset($_POST['change_client_ticket'])) {
     while ($extra_res && ($er = mysqli_fetch_row($extra_res))) {
         $extra_ids[] = intval($er[0]);
     }
+    // IT-RT12: the whole move (replies, ticket row, key rotation, withdrawals, watchers, history) is ONE transaction: a failure part-way (an overlong history row used to throw after the
+    // approvals were already deleted and the keys rotated) rolls everything back and the agent really is told nothing was saved
+    $can_withdraw = lookupUserPermission('module_support') >= 3;   // deleting an approval is a level-3 action (delete_ticket_task_approver): a level-2 move never does it
+    // IT-RT13: a level-2 technician who is also a portal contact of the department he moves the ticket to (same e-mail address as his agent account) could name himself the ticket
+    // contact, answer the re-keyed 'any' client approval in the portal and move the ticket back. Refused while pending client approvals exist; level 3 may.
+    if (!$can_withdraw && $contact_id > 0 && $current_client_id !== $client_id) {
+        $new_contact_email = strtolower(trim((string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id"))[0] ?? '')));
+        $has_pending = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending' LIMIT 1"));
+        if ($has_pending && $new_contact_email !== '' && $new_contact_email === strtolower(trim((string) ($session_email ?? '')))) {
+            flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this move.", 'error');
+            redirect();
+        }
+    }
+    $withdrawn_ids = [];
+    $kept_unanswerable = 0;
+    mysqli_begin_transaction($mysqli);
+    try {
+
+    // IT-RT13: the additional assets of another department are let go INSIDE the transaction (a rolled-back move used to keep losing them)
     foreach ($extra_ids as $extra_id) {
         if (ticketReferenceOutsideClient($client_id, 0, $extra_id)) {
             mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $extra_id");
         }
     }
-
-    // IT-RT12: the whole move (replies, ticket row, key rotation, withdrawals, watchers, history) is ONE transaction: a failure part-way (an overlong history row used to throw after the
-    // approvals were already deleted and the keys rotated) rolls everything back and the agent really is told nothing was saved
-    $can_withdraw = lookupUserPermission('module_support') >= 3;   // deleting an approval is a level-3 action (delete_ticket_task_approver): a level-2 move never does it
-    $withdrawn_ids = [];
-    $kept_unanswerable = 0;
-    mysqli_begin_transaction($mysqli);
-    try {
 
     // Set any/all existing replies to internal
     mysqli_query($mysqli, "UPDATE ticket_replies SET ticket_reply_type = 'Internal' WHERE ticket_reply_ticket_id = $ticket_id");
@@ -2958,7 +2975,7 @@ if (isset($_POST['change_client_ticket'])) {
         ticketRotateGuestKey($mysqli, $ticket_id);
         $pending_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, !$moved_department);   // IT-RT12: a contact-only change re-keys the 'any' approvals only
         if (!$moved_department && $pending_rekeyed > 0) {
-            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one.";
+            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (the new request replaces the old pending one).";
         }
         if ($moved_department && $pending_rekeyed > 0) {
             // A pending approval nobody in the new department can answer would block its task. Nothing is re-sent on a move, so "can answer" means a portal login (IT-RT12: the
@@ -2978,7 +2995,24 @@ if (isset($_POST['change_client_ticket'])) {
             $withdrawn = count($withdrawn_ids);
             $move_note .= " $pending_rekeyed pending client approval(s) were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
                 . ($withdrawn > 0 ? ", $withdrawn of them withdrawn because nobody in the new department can answer them in its portal: ask again if needed" : '')
-                . ($kept_unanswerable > 0 ? ", $kept_unanswerable of them cannot be answered by the new department and were kept: a level-3 user has to delete them or ask again" : '') . '.';
+                . ($kept_unanswerable > 0 ? ($client_id < 1
+                    ? ", $kept_unanswerable of them were kept because the ticket has no department to answer them: ask again once it has one (the new request replaces the old pending one)"
+                    : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (the new request replaces the old pending one)") : '') . '.';
+        }
+    }
+    $internal_stuck = 0;
+    if ($moved_department) {
+        // IT-RT13: a pending internal approval of a NAMED approver who cannot open the new department can never be answered (approve_ticket_task refuses them there). It stays
+        // (an approval gate is never dropped by a move, whoever moves), is counted in the flash, the history row and the audit log, and a level-3 user clears or re-assigns it.
+        require_once __DIR__ . '/../../includes/task_approval_guard.php';
+        $ires = mysqli_query($mysqli, "SELECT approval_id, approval_required_user_id FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'internal' AND approval_type = 'specific' AND approval_status = 'pending'");
+        while ($ires && ($ia = mysqli_fetch_assoc($ires))) {
+            if (!taskApproverEligible($mysqli, intval($ia['approval_required_user_id']), $client_id)) {
+                $internal_stuck++;
+            }
+        }
+        if ($internal_stuck > 0) {
+            $move_note .= " $internal_stuck pending internal approval(s) name an agent who cannot open the new department and were kept: a level-3 user has to delete them and choose another approver.";
         }
     }
     if ($moved_department) {
@@ -2993,10 +3027,11 @@ if (isset($_POST['change_client_ticket'])) {
             mysqli_query($mysqli, "UPDATE tasks SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id");
             mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL");
         }
-        if ($move_note !== '') {
+        {   // IT-RT13: every department move leaves a history row (a plain move used to leave none)
             // a SHORT summary (the long text is the flash): ticket_history_description is varchar(255); the agent name goes in raw and is escaped once
             $hist_status = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id"))[0] ?? '');
-            $hist_text = logPlain($session_name) . " changed the department: $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $dropped_watchers watcher(s) removed.";
+            // IT-RT13: the counts come FIRST and the agent name is cut, so a long name can never push them out of the 255 bytes
+            $hist_text = "Department changed: $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed" . ($internal_stuck > 0 ? ", $internal_stuck internal approval(s) stuck" : '') . ", by " . mb_strcut(logPlain($session_name), 0, 60);
             mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, mb_strcut($hist_status, 0, 200)) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, mb_strcut($hist_text, 0, 255)) . "', ticket_history_ticket_id = $ticket_id");
         }
     }
@@ -3007,6 +3042,12 @@ if (isset($_POST['change_client_ticket'])) {
 
     } catch (Throwable $e) {
         mysqli_rollback($mysqli);
+        // IT-RT13: the known "value too long / out of range" codes still go to the shared post guard; any other database failure (deadlock, lock wait, a trigger) used to be a blank HTTP 500
+        if ($e instanceof mysqli_sql_exception && !in_array((int) $e->getCode(), [1406, 1264, 1265, 1366, 1292], true)) {
+            error_log('change_client_ticket: move rolled back: ' . $e->getMessage());
+            flash_alert('The department move failed and nothing was changed. Try again.', 'error');
+            redirect();
+        }
         throw $e;
     }
 
@@ -3015,8 +3056,11 @@ if (isset($_POST['change_client_ticket'])) {
     foreach ($withdrawn_ids as $wid) {
         logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving ticket #$ticket_id to another department (nobody there can answer it)", $client_id, $ticket_id);
     }
+    if ($internal_stuck > 0) {
+        logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $internal_stuck pending internal approval(s) name an agent who cannot open the new department and were kept", $client_id, $ticket_id);
+    }
     if ($kept_unanswerable > 0) {
-        logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $kept_unanswerable pending client approval(s) nobody there can answer were kept; deleting them needs level 3", $client_id, $ticket_id);
+        logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $kept_unanswerable pending client approval(s) nobody there can answer were kept (" . ($client_id < 1 ? "the ticket has no department to answer them" : "only a level-3 user withdraws approvals") . ")", $client_id, $ticket_id);
     }
 
     customAction('ticket_update', $ticket_id);
