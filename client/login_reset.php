@@ -69,8 +69,12 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
         // Throttle (IT-DS-121): a request mails the account and replaces its reset token, so an unthrottled caller could flood an inbox or
         // keep every pending link of an account dead. Per address and per account; the answer shown never changes, so this is no oracle.
         require_once '../includes/redis_guards.php';
-        $reset_ip_ok = rivetRateLimit('portal_reset:ip:' . getIP(), 20, 900, false, true)['allowed'];
-        $reset_acct_ok = rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email_raw)), 3, 900, false, true)['allowed'];
+        // IT-RT12: the address budget is charged first, per address BUCKET (an IPv6 client owns its /64), and the per-account counter only when the address was allowed: a flood of
+        // POSTs with invented e-mails from one address used to charge an account counter for every one of them (a hashed key, so with Redis down it filled the local table).
+        // Both local counters belong to the requesting source (rivetRateLimitSource), so one address can only ever spend its own slice.
+        $reset_src = rivetAddressBucket((string) getIP());
+        $reset_ip_ok = rivetRateLimit('portal_reset:ip:' . $reset_src, 20, 900, false, true, $reset_src)['allowed'];
+        $reset_acct_ok = $reset_ip_ok && rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email_raw)), 3, 900, false, true, $reset_src)['allowed'];
 
         $row = null;
         if ($reset_ip_ok && $reset_acct_ok) {

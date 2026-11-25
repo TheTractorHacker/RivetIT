@@ -15,7 +15,7 @@ $seq = '';
 for ($i = 0; $i < 6; $i++) { $seq .= @\ITFlow\Mcp\OAuth\OAuthHttp::allow('oauth:test10:ip:1', 3, 60) ? '1' : '0'; }
 $ok($seq === '111000', "F1: OAuthHttp::allow counts locally with Redis down ($seq; before: all allowed)");
 $ok(rivetRateLimitSpent('oauth:test10:ip:1', 3, 60) === true, 'F2: the peek and the spend read the same counter');
-foreach (['client/login_reset.php' => ["'portal_reset:ip:' . getIP(), 20, 900, false, true)", "3, 900, false, true)"], 'client/login_oidc.php' => ["20, 60, false, true)"]] as $f => $needles) {
+foreach (['client/login_reset.php' => ["'portal_reset:ip:' . \$reset_src, 20, 900, false, true, \$reset_src)", "3, 900, false, true, \$reset_src)"], 'client/login_oidc.php' => ["20, 60, false, true)"]] as $f => $needles) {
     $src = (string) file_get_contents("$root/$f");
     foreach ($needles as $n) { $ok(str_contains($src, $n), "F3: $f counts locally (" . substr($n, -22) . ')'); }
 }
