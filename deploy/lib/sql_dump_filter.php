@@ -693,7 +693,7 @@ final class RivetSqlDumpFilter
             return;
         }
         $c = &$this->ctz;
-        if ($type === 'V' || ($type === 'W' && in_array($text, ['SELECT', 'FROM', 'WITH'], true))) {
+        if ($type === 'V' || ($type === 'W' && in_array($text, ['SELECT', 'FROM', 'WITH', 'VALUES', 'TABLE'], true))) {
             $this->fail('CONVERT_TZ() arguments may not hold a sub-select or a variable');
         }
         if ($type === 'P' && $text === '(') {

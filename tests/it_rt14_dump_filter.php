@@ -96,6 +96,8 @@ rt14_accept('case-variant on a server that folds names (lower_case_table_names=1
 rt14_refuse('another schema in a view', "CREATE VIEW `v` AS SELECT `a` FROM `victimdb`.`t`;\n", 'rivetit');
 rt14_refuse('own schema in a table expression / other statement', "INSERT INTO `rivetit`.`t` VALUES (1);\n", 'rivetit');
 
+rt14_refuse('CONVERT_TZ first argument is a VALUES constructor', "CREATE VIEW `v` AS SELECT CONVERT_TZ((VALUES ROW('2020-01-01 00:00:00')),'UTC','Europe/Paris') FROM `t`;\n");
+
 // ---- SO40/42: DROP / LOCK TABLES names and shapes the server refuses after the drops
 rt14_refuse('DROP TABLE IF EXISTS 123', "DROP TABLE IF EXISTS 123;\n");
 rt14_refuse('DROP TABLE IF EXISTS a keyword', "DROP TABLE IF EXISTS READ;\n");

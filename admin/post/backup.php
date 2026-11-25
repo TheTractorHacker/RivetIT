@@ -746,7 +746,12 @@ function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
         if ($own !== '' && method_exists($f, 'setOwnSchema')) {
             $f->setOwnSchema($own, $ci);
         }
+        $t0 = microtime(true);
         $f->run($fh);
+        $ms = (int) round((microtime(true) - $t0) * 1000);
+        if ($ms > 5000) {
+            error_log('Backup: restore check of db.sql took ' . $ms . ' ms (' . (int) @filesize($sqlFile) . ' bytes)');   // IT-RT14: the check re-reads the whole dump (about 9 MB/s)
+        }
 
         return null;
     } catch (RuntimeException $e) {
