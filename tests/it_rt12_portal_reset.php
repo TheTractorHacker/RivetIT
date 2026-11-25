@@ -17,7 +17,7 @@ foreach ((array) glob($base . '/rivetit-rl-*/*') as $f) { if (is_file($f)) { @un
 $post = fn(string $ip, string $email) => itrtHttp("http://127.0.0.1:$web/client/login_reset.php", 'POST', http_build_query(['password_reset_email_request' => 1, 'email' => $email]), ["X-Forwarded-For: $ip"]);
 for ($i = 0; $i < 60; $i++) { $post('203.0.113.77', "nobody$i@r12.test"); }
 $used = function () use ($base): int {
-    $fs = array_values(array_filter((array) glob($base . '/rivetit-rl-*/slots4.rl'), 'is_file'));
+    $fs = array_values(array_filter((array) glob($base . '/rivetit-rl-*/slots5.rl'), 'is_file'));
     if (!$fs) { return -1; }
     $buf = (string) file_get_contents($fs[0]); $n = 0;
     for ($s = 0; $s < RIVET_RL_LOCAL_SLICES + 2; $s++) {

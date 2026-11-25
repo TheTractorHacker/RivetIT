@@ -78,8 +78,13 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
 
         $row = null;
         if ($reset_ip_ok && $reset_acct_ok) {
-            $sql = mysqli_query($mysqli, "SELECT contact_id, contact_name, user_email, contact_client_id, user_id FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
+            $sql = mysqli_query($mysqli, "SELECT contact_id, contact_name, user_email, contact_client_id, user_id, (user_password_reset_token_expire > NOW() + INTERVAL 58 MINUTE) AS reset_just_sent FROM users LEFT JOIN contacts ON user_id = contact_user_id WHERE user_email = '$email' AND user_auth_method = 'local' AND user_type = 2 AND user_status = 1 AND user_archived_at IS NULL LIMIT 1");
             $row = mysqli_fetch_assoc($sql);
+            // IT-RT13: the database-counted per-account ceiling (the local counter above fails open when it cannot count): a reset mail is sent at most once per 2 minutes per account, read from the
+            // token expiry the last mail stamped (1 hour ahead). The answer shown never changes, so this is no oracle (the same decoy work runs below).
+            if ($row && !empty($row['reset_just_sent'])) {
+                $row = null;
+            }
         }
 
         // IT-RT-IT-AUTH-7: the token write, the log row, the template render and the mail-queue insert only happen for a real account, so they would

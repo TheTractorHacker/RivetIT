@@ -50,19 +50,21 @@ itrtOk(in_array(429, $codes, true) && $codes[0] === 401, 'A3: junk from one addr
 $wipeRl();
 $st = "java.lang.RuntimeException: boom at Foo.bar(Foo.java:77)";
 $spent = 0;
-for ($i = 0; $i < 300; $i++) { if (api_crash_report_allowed('203.0.113.' . ($i % 200 + 1)) && api_crash_report_is_new($st, '203.0.113.' . ($i % 200 + 1)) === false) { $spent++; } }
+for ($i = 0; $i < 300; $i++) { $GLOBALS['session_ip'] = '203.0.113.' . ($i % 200 + 1); if (api_crash_report_allowed('203.0.113.' . ($i % 200 + 1)) && api_crash_report_is_new($st, '203.0.113.' . ($i % 200 + 1)) === false) { $spent++; } }
 $g = 0; for ($i = 0; $i < 210; $i++) { if (api_rate_limit('crash_all', 200, 600, false, true)) { $g++; } }
 itrtOk($g === 200, 'B0: sanity: the install-wide counter works (' . $g . ')');
 $wipeRl();
 $dupes = 0; $stored = 0;
 for ($i = 0; $i < 200; $i++) {
     $ip = '203.0.113.' . ($i % 20 + 1);
+    $GLOBALS['session_ip'] = $ip;   // IT-RT13: the local counters belong to the requesting source: one request, one source
     if (!api_crash_report_allowed($ip)) { continue; }
     if (!api_crash_report_is_new($st, $ip)) { $dupes++; continue; }
     if (api_crash_report_global_ok(0)) { $stored++; }
 }
 $left = 0; for ($i = 0; $i < 3000; $i++) { if (!api_rate_limit('crash_all_day', 2000, 86400, false, true)) { break; } $left++; }
 itrtOk($dupes > 50 && $stored <= 5 * 20 && $left >= 1800, "B1: 200 duplicate anonymous reports store at most $stored and spend almost none of the 2000-a-day budget (about $left left; duplicates used to spend it all)");
+unset($GLOBALS['session_ip']);
 $wipeRl();
 $a = api_crash_report_is_new($st, '203.0.113.50'); for ($i = 0; $i < 6; $i++) { api_crash_report_is_new($st, '203.0.113.50'); }
 itrtOk($a === true && api_crash_report_is_new($st, '198.51.100.7') === true && api_crash_report_is_new($st, '198.51.100.7', 42) === true, 'B2: one anonymous caller using up a signature does not silence it for other addresses or for a signed-in user');

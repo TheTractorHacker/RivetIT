@@ -80,7 +80,7 @@ function api_crash_report_global_ok(int $userId = 0): bool {
     if ($userId > 0) {
         return true;
     }
-    if (api_rate_limit('crash_all', 200, 600, false, true) && api_rate_limit('crash_all_day', 2000, 86400, false, true)) {
+    if (api_rate_limit('crash_all', 200, 600, false, true) && api_rate_limit('crash_all_day', 2000, 86400, false, true) && api_crash_report_db_ok()) {
         return true;
     }
     if (function_exists('logApp') && rivetRateLimit('crash-refused-note', 1, 600, false, true)['allowed']) {
@@ -88,6 +88,27 @@ function api_crash_report_global_ok(int $userId = 0): bool {
     }
 
     return false;
+}
+
+/**
+ * IT-RT13: the database-counted backstop of the anonymous crash intake (the real limit with Redis down: the local counter fails open when it cannot count). Anonymous reports are
+ * stored as 'mobile_crash' app_logs rows naming 'unauthenticated'; 200 of them in the last 10 minutes (read from the newest 3000 rows, a bounded primary-key range) refuses more.
+ * Fails open when the table cannot be read.
+ */
+function api_crash_report_db_ok(): bool {
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof \mysqli)) {
+        return true;
+    }
+    try {
+        $res = $db->query("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 3000 FROM app_logs) AND app_log_category = 'mobile_crash'"
+            . " AND app_log_created_at > NOW() - INTERVAL 10 MINUTE AND app_log_details LIKE '%Caller: unauthenticated%'");
+        $n = $res ? (int) ($res->fetch_row()[0] ?? 0) : 0;
+    } catch (\Throwable $e) {
+        return true;
+    }
+
+    return $n < 200;
 }
 
 /**
