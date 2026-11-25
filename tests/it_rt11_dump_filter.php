@@ -50,5 +50,15 @@ rt11_refuse('DEFAULT (RANDOM_BYTES(8)) is refused (not a bare uuid generator)', 
 rt11_accept('a bare DEFAULT uuid() column', $tab("`b` uuid NOT NULL DEFAULT uuid(),"));
 rt11_accept('a bare DEFAULT (uuid_v7()) column followed by an attribute', $tab("`b` uuid DEFAULT (uuid_v7()) COMMENT 'id',"));
 rt11_accept('DEFAULT uuid() in the last column', "CREATE TABLE `t` (\n  `a` int,\n  `b` uuid DEFAULT uuid()\n) ENGINE=InnoDB;\n");
+
+// --- multi-table DROP --------------------------------------------------------------------------------------------------------------------------------
+rt11_accept('DROP TABLE IF EXISTS a, b', "DROP TABLE IF EXISTS `a`, `b`;\n");
+rt11_accept('DROP VIEW IF EXISTS a, b, c', "DROP VIEW IF EXISTS `a`, `b`, c;\n");
+rt11_refuse('DROP TABLE a, b without IF EXISTS (the second name may not exist)', "DROP TABLE `a`, `b`;\n");
+rt11_refuse('DROP TABLE a, b.c (qualified)', "DROP TABLE IF EXISTS `a`, `other`.`c`;\n");
+rt11_refuse('DROP TABLE a, (trailing comma)', "DROP TABLE IF EXISTS `a`,;\n");
+rt11_refuse('DROP TABLE a b', "DROP TABLE IF EXISTS `a` `b`;\n");
+rt11_refuse('DROP TRIGGER a, b (lists are for tables and views only)', "DROP TRIGGER IF EXISTS `a`, `b`;\n");
+rt11_refuse('DROP TABLE a, b CASCADE-ish tail', "DROP TABLE IF EXISTS `a`, `b` WAIT 5;\n");
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

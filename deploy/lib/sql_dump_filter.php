@@ -994,7 +994,14 @@ final class RivetSqlDumpFilter
                 if (!isset($t[$di]) || !in_array($t[$di][0], ['Q', 'W'], true)) {
                     $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name"');
                 }
-                $this->exactly($t, $di + 1, 'DROP <kind> [IF EXISTS] name');
+                // IT-RT11: DROP TABLE / VIEW accept a list ("DROP TABLE IF EXISTS a, b": the server takes it, and only with IF EXISTS, and a dump a person assembled may hold it)
+                $de = $di + 1;
+                if (in_array($t[1][1], ['TABLE', 'VIEW'], true) && $di === 4) {   // only with IF EXISTS: without it the second name may not exist and the server stops after the first drop
+                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && in_array($t[$de + 1][0] ?? '', ['Q', 'W'], true)) {
+                        $de += 2;
+                    }
+                }
+                $this->exactly($t, $de, 'DROP <kind> [IF EXISTS] name');
                 foreach ($t as $x) {
                     if ($x[0] === 'P' && $x[1] === '.') {
                         $this->fail('a schema-qualified name in DROP');
