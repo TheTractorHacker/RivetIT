@@ -421,7 +421,7 @@ _restore_import_cleanup() {
     if [[ -n "${_RESTORE_IMPORT_PID}" ]]; then
         # IT-RT10: the import was still running when this script was told to stop (Ctrl-C, a dropped SSH session, TERM): the restore scripts' own "may be partially
         # restored" text never runs on this path, so say it here, once, whatever stopped the script
-        warn "The restore was INTERRUPTED while the database import was running: the database may now be partially restored. Do not use it as it is: restore the pre-restore safety backup taken at the start of this run (or run the restore again)."
+        warn "The restore was INTERRUPTED while the database import was running: the database may now be partially restored. Do not use it as it is: run the restore again, or restore the pre-restore safety backup if this run took one (it did not when --no-pre-restore-backup-confirmed was passed, and the restore.sh / restore_admin_zip.sh output above says where it was written)."
         kill -TERM "${_RESTORE_IMPORT_PID}" 2>/dev/null || true   # timeout relays it to the client
         for i in $(seq 1 20); do kill -0 "${_RESTORE_IMPORT_PID}" 2>/dev/null || break; sleep 0.25; done
         kill -KILL "${_RESTORE_IMPORT_PID}" 2>/dev/null || true

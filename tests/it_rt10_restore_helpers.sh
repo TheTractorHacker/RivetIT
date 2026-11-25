@@ -67,6 +67,7 @@ echo 30 > "$W/sleep"; echo free > "$W/mode"
 ( . "$CODE/deploy/lib/common.sh"; set +e; MYSQL_SANDBOX_ARGS=(); register_exit_hook _restore_import_cleanup 2>/dev/null; rivetit_restore_import "$W/app.cnf" db "$W/d1.sql" ) > "$W/int.out" 2>&1 &
 P=$!
 sleep 2; kill -TERM "$P" 2>/dev/null; wait "$P" 2>/dev/null; rm -f "$W/sleep"
+grep -q "if this run took one" "$W/int.out" && ok "IT-RT11: the warning does not promise a safety backup that may not exist" || bad "warning still names a backup unconditionally"
 grep -q "INTERRUPTED" "$W/int.out" && ok "TERM during the import prints the partial-restore warning" || bad "no warning after TERM: $(tail -3 "$W/int.out")"
 pgrep -f "$W/bin/mysql" >/dev/null && { bad "stub client left running"; kill $(pgrep -f "$W/bin/mysql") 2>/dev/null; } || ok "no client left behind"
 # ---- scratch schema naming (static: the full preflight needs a server) ---------------------------------------------------------------------------------
