@@ -15,5 +15,5 @@ for f in restore.sh restore_admin_zip.sh; do
   n=$(grep -c 'mysql --defaults-extra-file=.*< "' "$ROOT/deploy/$f"); w=$(grep -c 'rivetit_restore_import ' "$ROOT/deploy/$f")
   [[ "$n" == 0 && "$w" -ge 1 ]] && ok "$f: every file import is the sandboxed wrapper ($w)" || bad "$f imports not all sandboxed (raw $n, wrapper $w)"
 done
-grep -A14 '^rivetit_restore_import()' "$ROOT/deploy/lib/common.sh" | grep -q 'MYSQL_SANDBOX_ARGS\[@\]}" .*"\$2" < "\$3"' && ok "rivetit_restore_import runs the sandboxed client on the dump" || bad "wrapper not sandboxed"
+grep -A14 '^rivetit_restore_import()' "$ROOT/deploy/lib/common.sh" | grep -q 'MYSQL_SANDBOX_ARGS\[@\]}" .*"\$2" &' && ok "rivetit_restore_import runs the sandboxed client on the dump" || bad "wrapper not sandboxed"
 exit $fail

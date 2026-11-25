@@ -86,7 +86,7 @@ $_SERVER['REMOTE_ADDR'] = '198.19.91.1';
 for ($i = 0; $i < 700; $i++) { rivetRateLimit('oidc-rows-all', 600, 300, false, true); }   // the all-addresses row budget is already spent (a botnet spent it)
 for ($i = 0; $i < 25; $i++) { @OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', '198.19.91.1'); }
 $rows = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.1'");
-itrtOk($rows === 0, "A4: with the row budget spent no row is written ($rows), so the database count sees none");
+itrtOk($rows === 25, "A4: failed client authentications are exempt from the row budget, so all 25 are written ($rows) and the database count sees them");
 itrtOk($allowQ('198.19.91.1') === false, 'A5: the 25 failed client authentications still stop the 26th request (a counter of its own; the row budget used to switch the guess throttle off)');
 itrtOk($allowQ('198.19.91.2') === true, 'A6: another address is unaffected');
 // the legitimate QMS: 300 exchanges a minute are allowed again

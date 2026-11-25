@@ -147,16 +147,17 @@ $clean();
 if ($redis === null) {
     echo "SKIP  redis-server is not available here; the crash-report limiter checks did not run\n";
 } else {
+    $crashOk = fn(string $ip): bool => api_crash_report_allowed($ip) && api_crash_report_global_ok();   // IT-RT9: the install-wide ceiling is its own check now
     $ok = 0;
-    for ($i = 1; $i <= 60; $i++) { if (api_crash_report_allowed('2001:db8:60:4::' . dechex($i))) { $ok++; } }
+    for ($i = 1; $i <= 60; $i++) { if ($crashOk('2001:db8:60:4::' . dechex($i))) { $ok++; } }
     itrtOk($ok === 20, "D1: 60 crash reports, each from a new address of one /64: $ok accepted (per-/64 cap 20; was 60)");
     rivetRedisProvider()->client()->flushdb();
     $ok = 0;
-    for ($i = 1; $i <= 300; $i++) { if (api_crash_report_allowed('198.18.91.' . ($i % 250) . '')) { $ok++; } }
+    for ($i = 1; $i <= 300; $i++) { if ($crashOk('198.18.91.' . ($i % 250) . '')) { $ok++; } }
     $ok2 = 0;
-    for ($i = 0; $i < 400; $i++) { if (api_crash_report_allowed('2001:db8:60:' . dechex(0x100 + $i) . '::1')) { $ok2++; } }
+    for ($i = 0; $i < 400; $i++) { if ($crashOk('2001:db8:60:' . dechex(0x100 + $i) . '::1')) { $ok2++; } }
     itrtOk($ok + $ok2 <= 200, 'D2: the global ceiling holds: ' . ($ok + $ok2) . ' accepted in total from many addresses (cap 200 per 10 minutes)');
-    itrtOk(!api_crash_report_allowed('198.18.92.1'), 'D3: after the ceiling a brand-new address is refused too');
+    itrtOk(!$crashOk('198.18.92.1'), 'D3: after the ceiling a brand-new address is refused too');
 }
 // ---- E: the install namespace on the limiters that used the bare 'rivetit:' prefix
 if ($redis !== null) {

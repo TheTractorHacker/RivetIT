@@ -36,7 +36,7 @@ $session = function (string $ip) use ($web): array {
 };
 $victim = $session('198.51.100.5');
 $att = [];
-for ($i = 0; $i < 40; $i++) { $att[] = $session('198.51.100.200'); }
+for ($i = 0; $i < 40; $i++) { $att[] = $session('198.51.100.' . (100 + $i)); }
 // the attacker has already spent the 10-code budget (from another address)
 for ($i = 0; $i < 10; $i++) { mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='MFA Failed', log_description='x', log_ip='198.51.100.201', log_user_id=$uid"); }
 $mk = fn(array $s, string $code) => ['url' => "http://127.0.0.1:$web/login.php", 'method' => 'POST', 'body' => http_build_query(['mfa_login' => 1, 'pending_mfa_token' => $s[2], 'current_code' => $code]), 'headers' => ["X-Forwarded-For: {$s[0]}", "Cookie: {$s[1]}"]];

@@ -82,7 +82,7 @@ $patch = function (array $body) use ($callApi, $db) {
         . 'define("FROM_API", true); $mysqli = rtB_open_db(); $GLOBALS["mysqli"] = $mysqli; $GLOBALS["api_user_id"] = 7; $GLOBALS["api_key_client_ids"] = null; $uid = 7; $api_user_id = 7; $method = "PATCH"; $id = 45; $sub = null; $segments = ["tasks", "45"];'
         . 'function api_response(int $c, $d) { echo json_encode([$c, $d]); exit; } function api_error(int $c, string $m) { api_response($c, ["error" => $m]); }'
         . 'function getFieldById($t, $i, $f) { global $mysqli; return $mysqli->query("SELECT `$f` FROM `$t` WHERE `" . rtrim($t, "s") . "_id` = " . (int) $i)->fetch_row()[0] ?? 0; }'
-        . 'function sanitizeInput($v) { global $mysqli; return mysqli_real_escape_string($mysqli, (string) $v); } function logAction(...$a) {}'
+        . 'function sanitizeInput($v) { global $mysqli; return mysqli_real_escape_string($mysqli, (string) $v); } function logAction(...$a) {} function logPlain($s) { return (string) $s; }'
         . 'require ' . var_export(dirname(__DIR__) . '/api/v1/tasks.php', true) . ';';
     $f0 = tempnam(sys_get_temp_dir(), 'rt6run'); $f = $f0 . '.php'; file_put_contents($f, $code);
     $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . rtB_db_socket(), $f], [0 => ['file', $tmp, 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -155,6 +155,7 @@ foreach ($cases as [$tk, $sc, $ty, $label]) {
     dsF_ok($n() === $b && ($r['flashes'][0][0] ?? '') === 'error', "ND-13/14: $label: refused, no approval row is written (" . ($r['flashes'][0][1] ?? '') . ')');
 }
 $b = $n(); $r = $appr(46, 'client', 'technical'); dsF_ok($n() === $b + 1, 'control: a department ticket\'s technical approval is accepted');
+mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT9: with no mail configured a contact needs a portal login
 $b = $n(); $r = $appr(46, 'client', 'any'); dsF_ok($n() === $b + 1, 'control: the ticket contact approval is accepted when the ticket has a contact');
 $b = $n(); $r = $appr(47, 'client', 'technical'); dsF_ok($n() === $b + 1, 'control: a project-only task of a department may ask that department\'s technical contacts');
 $b = $n(); $r = $appr(45, 'internal', 'any'); dsF_ok($n() === $b + 1, 'control: an internal approval on a global ticket is accepted');

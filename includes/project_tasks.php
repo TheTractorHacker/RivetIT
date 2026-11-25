@@ -666,7 +666,7 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
  * none of them can be reached, its primary contacts as the fallback. (IT-RT8 sent to flagged AND primary contacts, which widened who could act on the link.)
  * @return list<array{contact_name:string,contact_email:string}> raw database values (escape on output)
  */
-function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId): array
+function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId, bool $portalOnly = false): array
 {
     if (($type !== 'technical' && $type !== 'billing') || $contactsClientId < 1) {
         return [];
@@ -674,9 +674,10 @@ function taskClientApprovalRecipients($mysqli, string $type, int $contactsClient
     $flag = $type === 'technical' ? 'contact_technical' : 'contact_billing';
     foreach (["$flag = 1", 'contact_primary = 1'] as $cond) {
         $out = [];
-        $res = mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL AND contact_email IS NOT NULL AND contact_email != '' LIMIT 200");
+        // $portalOnly (no outgoing mail configured): only a contact with a portal login can ever see the approval, and no e-mail address is needed
+        $res = mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL" . ($portalOnly ? ' AND contact_user_id > 0' : " AND contact_email IS NOT NULL AND contact_email != ''") . ' LIMIT 200');
         while ($res && ($r = mysqli_fetch_assoc($res))) {
-            if (filter_var((string) $r['contact_email'], FILTER_VALIDATE_EMAIL) !== false) {
+            if ($portalOnly || filter_var((string) $r['contact_email'], FILTER_VALIDATE_EMAIL) !== false) {
                 $out[] = ['contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email']];
             }
         }
@@ -695,18 +696,20 @@ function taskClientApprovalRecipients($mysqli, string $type, int $contactsClient
  */
 function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket = true): bool
 {
-    if ($type === 'technical' || $type === 'billing') {
-        return taskClientApprovalRecipients($mysqli, $type, $contactsClientId) !== [];
-    }
-    if ($type === 'any') {
-        $where = 'contact_id = ' . $ticketContactId;
-    } else {
+    if ($type !== 'technical' && $type !== 'billing' && $type !== 'any') {
         return false;
     }
     // IT-RT9: with no outgoing mail configured nothing is e-mailed: the approval is reachable only through the department portal, which lists approvals per TICKET
     // (never for a project-only task) and only for a contact that has a portal login
     $set = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_smtp_host, config_smtp_provider FROM settings WHERE company_id = 1')) ?: [];
     $mailOn = !empty($set['config_smtp_host']) || !empty($set['config_smtp_provider']);
+    if ($type !== 'any') {
+        if (!$mailOn && !$taskHasTicket) {
+            return false;
+        }
+        return taskClientApprovalRecipients($mysqli, $type, $contactsClientId, !$mailOn) !== [];
+    }
+    $where = 'contact_id = ' . $ticketContactId;
     if (!$mailOn) {
         if (!$taskHasTicket) {
             return false;

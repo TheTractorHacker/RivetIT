@@ -10,7 +10,7 @@ $root = dirname(__DIR__);
 if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$root/config.php"), 'scratch')) { fwrite(STDERR, "Refusing: config.php must point at a scratch DB\n"); exit(2); }
 $m = itrtDb();
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
-mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_timezone = 'UTC', config_smtp_host = NULL, config_smtp_provider = NULL WHERE company_id = 1");
+mysqli_query($m, "UPDATE settings SET config_login_key_required = 0, config_proxy_hops = 1, config_timezone = 'UTC', config_smtp_host = NULL, config_smtp_provider = NULL WHERE company_id = 1");
 mysqli_query($m, "DELETE FROM users WHERE user_email = 'mb@example.test'");
 mysqli_query($m, "INSERT INTO users SET user_name='mb', user_email='mb@example.test', user_type=1, user_status=1, user_role_id=3, user_token='JBSWY3DPEHPK3PXP', user_password='" . password_hash('Correct-Horse-1!', PASSWORD_DEFAULT) . "'");
 $uid = (int) mysqli_insert_id($m);

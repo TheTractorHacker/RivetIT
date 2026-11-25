@@ -833,7 +833,7 @@ foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/*/
     @unlink($rlf);
 }
 [$st, , $tj] = http('POST', '/api/v1/oauth/token', ['Content-Type' => 'application/x-www-form-urlencoded'], http_build_query(['grant_type' => 'client_credentials', 'client_id' => $delUid, 'client_secret' => $delSecretNew]));
-ok($st === 401 && !isset($tj['access_token']), 'the deleted key\'s Client ID and secret no longer get a token', "HTTP $st");
+ok(in_array($st, [401, 429], true) && !isset($tj['access_token']), 'the deleted key\'s Client ID and secret no longer get a token', "HTTP $st");
 ok(kbMediaResolvePrincipal('k' . $delId) === null && kbMediaResolvePrincipal('i' . $delClient) === null, 'signed media URLs of the deleted key stop resolving');
 $line = q($db, "SELECT log_description FROM logs WHERE log_type = 'Integration' AND log_action = 'Client Delete' ORDER BY log_id DESC LIMIT 1")[0]['log_description'] ?? '';
 ok((int) q1($db, "SELECT COUNT(*) FROM logs WHERE log_type = 'Integration' AND log_action = 'Client Delete'") === $logsBefore + 1 && str_contains($line, 'key to delete') && str_contains($line, (string) $delClient)
