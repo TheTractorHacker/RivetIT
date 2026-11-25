@@ -30,7 +30,7 @@ $u = (int) mysqli_insert_id($m);
 $src = (string) file_get_contents($root . '/admin/database_updates.php');
 preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.237'\\) \\{.*?\n    \\}\n/s", $src, $mm);
 $block = $mm[0] ?? '';
-itrtOk($block !== '' && str_contains($block, 'log_id > $__rr_lo AND log_id <= $__rr_hi') && str_contains($block, 'rivetLogsFloorIdSince') && !str_contains($block, 'INSERT IGNORE INTO `login_recognition`'),
+itrtOk($block !== '' && str_contains($block, 'log_id > $__rr_lo AND log_id <= $__rr_hi') && str_contains($block, 'rivetLogsFloorIdSince') && str_contains($block, 'INSERT IGNORE INTO `login_recognition`') && str_contains($block, 'IS_IPV4(log_ip)'),
     'C1: the back-fill is bounded by the 30-day primary-key floor and read in log_id chunks');
 
 // C2: correctness across chunk boundaries: rows 25,000 ids apart (three chunks), one 40 days old, one Failed

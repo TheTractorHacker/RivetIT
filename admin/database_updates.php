@@ -13145,17 +13145,31 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         // bucket = the IPv4 address (an IPv4-mapped IPv6 address counts as that IPv4 address) or the first 8 bytes of an IPv6 address in hex + '/64' (rivetAddressBucket())
         // IT-RT12: the back-fill used to be ONE INSERT ... SELECT over `logs` filtered on log_created_at (no index: a full scan with shared next-key locks, so every log write on
-        // the site waited for it). Now: start at the 30-day primary-key floor and read 20,000 log_id values at a time with a plain SELECT (consistent, non-locking read), then write
-        // the small grouped result; no statement holds locks on `logs` for longer than one short chunk.
+        // the site waited for it). Now: start at the 30-day primary-key floor and take 20,000 log_id values at a time. Each chunk is still an INSERT ... SELECT (InnoDB takes shared
+        // next-key locks on the scanned range of `logs` for that one statement; measured writer waits are a few milliseconds), but no statement holds them for longer than one short chunk.
+        // IT-RT13: the chunk jumps over id gaps (one indexed MIN(log_id) per chunk instead of one statement per empty 20,000-id window), the floor helper is loaded here too (the CLI
+        // updater only loads functions.php), and the statement is INSERT IGNORE again with an explicit IS_IPV4/IS_IPV6 filter: on MySQL (strict sql_mode) INET6_ATON() raises error 1411
+        // for '', 'junk' or '1.2.3.4, 5.6.7.8' (MariaDB returns NULL), and one such recent Login Success row would otherwise abort the update at 2.6.237 on every retry.
+        if (!function_exists('rivetLogsFloorIdSince') && is_file(dirname(__DIR__) . '/includes/redis_guards.php')) {
+            require_once dirname(__DIR__) . '/includes/redis_guards.php';
+        }
         $__rr_floor = function_exists('rivetLogsFloorIdSince') ? (int) rivetLogsFloorIdSince($mysqli, 30 * 86400) : 0;
         $__rr_max = 0;
         $__rr_res = mysqli_query($mysqli, "SELECT MAX(log_id) FROM `logs`");
         if ($__rr_res && ($__rr_row = mysqli_fetch_row($__rr_res))) {
             $__rr_max = (int) $__rr_row[0];
         }
-        for ($__rr_lo = max(0, $__rr_floor); $__rr_lo <= $__rr_max; $__rr_lo += 20000) {
+        $__rr_lo = max(0, $__rr_floor);
+        while ($__rr_lo < $__rr_max) {
+            // next log_id above the cursor: one indexed read, skips an id range with no rows at all
+            $__rr_nx = mysqli_query($mysqli, "SELECT MIN(log_id) FROM `logs` WHERE log_id > $__rr_lo");
+            $__rr_next = ($__rr_nx && ($__rr_nr = mysqli_fetch_row($__rr_nx))) ? (int) $__rr_nr[0] : 0;
+            if ($__rr_next <= 0) {
+                break;
+            }
+            $__rr_lo = max($__rr_lo, $__rr_next - 1);
             $__rr_hi = $__rr_lo + 20000;
-            mysqli_query($mysqli, "INSERT INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
+            mysqli_query($mysqli, "INSERT IGNORE INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
                 SELECT x.log_user_id, x.b, x.seen FROM (
                   SELECT log_user_id, MAX(log_created_at) AS seen,
                     CASE WHEN LENGTH(INET6_ATON(log_ip)) = 4 THEN INET6_NTOA(INET6_ATON(log_ip))
@@ -13164,9 +13178,10 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
                   FROM `logs`
                   WHERE log_id > $__rr_lo AND log_id <= $__rr_hi
                     AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_user_id > 0
-                    AND log_created_at > (NOW() - INTERVAL 30 DAY) AND INET6_ATON(log_ip) IS NOT NULL
+                    AND log_created_at > (NOW() - INTERVAL 30 DAY) AND (IS_IPV4(log_ip) OR IS_IPV6(log_ip)) AND INET6_ATON(log_ip) IS NOT NULL
                   GROUP BY log_user_id, b
                 ) x ON DUPLICATE KEY UPDATE `last_seen` = GREATEST(`login_recognition`.`last_seen`, x.seen)");
+            $__rr_lo = $__rr_hi;
         }
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.238'");
     }
