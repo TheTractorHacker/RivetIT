@@ -4315,10 +4315,13 @@ function approvalRouteFromAction($action): ?array {
  */
 function rivetLogClockSql($db): string
 {
-    static $sql = null;
-    if ($sql !== null) {
+    // IT-RT11: the zone offset is re-read once a minute, not once per process: a cron job or worker that stays up across a daylight-saving change kept the old offset
+    // (and stamped / compared every guard window an hour off) until it exited.
+    static $sql = null, $at = 0;
+    if ($sql !== null && time() - $at < 60) {
         return $sql;
     }
+    $at = time();
     $sql = '';
     try {
         $res = $db->query('SELECT config_timezone FROM settings WHERE company_id = 1');
@@ -4372,11 +4375,13 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
         $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
     }
-    // IT-RT10: the same for every OTHER sanitizeInput()'d value interpolated into a description (ticket / task / project / contact / asset names): O'Neil arrived as
-    // O\'Neil and was escaped a second time below. A description that carries an escaped quote is escaped text, so it is put back to plain once; a description with no
-    // escaped quote is left alone (a raw value may legitimately hold a backslash, e.g. a UNC path).
-    if (is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"'))) {
-        $description = logPlain($description);
+    // IT-RT10/11: the same for every OTHER sanitizeInput()'d value interpolated into a description (ticket / task / project / contact / asset names): O'Neil arrived as
+    // O\'Neil and was escaped a second time below. IT-RT11: no guessing per description. The text is put back only when EVERY quote in it is an escaped one
+    // (mysqli_real_escape_string escapes all of them), and then only \' and \" are undone: never \n \r \0 \Z (typed text such as x\'\nForged became a real line feed,
+    // NUL or CR) and never \\ (a raw UNC path next to an escaped name kept its backslashes). A description that also holds a bare quote is mixed raw / escaped text and is
+    // stored as it is; a call site that needs exact control wraps its own sanitizeInput() values in logPlain().
+    if (is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description)) {
+        $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
     }
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
