@@ -160,6 +160,19 @@ function backup_order_views(array $viewSql): array {
  * version.txt, which anchors the hash chain outside the database (plan A8): a restored or
  * tampered database whose chain no longer reaches that head is detectable.
  */
+/**
+ * IT-RT13: true for a column whose value the server computes (cannot be written by INSERT). information_schema.COLUMNS.EXTRA: MariaDB 'VIRTUAL GENERATED' /
+ * 'STORED GENERATED' / (old) 'PERSISTENT' / 'VIRTUAL' / 'STORED'; MySQL 8 'VIRTUAL GENERATED' / 'STORED GENERATED'. MySQL 8 also writes 'DEFAULT_GENERATED' (and
+ * 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP') for an ordinary DEFAULT expression: that column IS written. GENERATION_EXPRESSION is non-empty only for real ones.
+ */
+function backup_column_is_generated(string $extra, ?string $generationExpression = null): bool {
+    if (trim((string) $generationExpression) !== '') {
+        return true;
+    }
+
+    return preg_match('/(?<![A-Za-z0-9_])(VIRTUAL|STORED|PERSISTENT)(?![A-Za-z0-9_])/i', $extra) === 1;
+}
+
 function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledgerHead = null): void {
     $fh = fopen($sqlFile, 'wb');
     if (!$fh) { http_response_code(500); exit("Cannot open dump file"); }
@@ -196,15 +209,20 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         fwrite_ln($fh, "DROP TABLE IF EXISTS `{$table}`;");
         fwrite_ln($fh, $createSQL . ";");
         fwrite_ln($fh, "");
-        // IT-RT12: a generated column (VIRTUAL / STORED / PERSISTENT) cannot be given a value by INSERT, so a table that has one could never be restored: leave those columns out
-        $genCols = [];
-        $gr = $mysqli->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . $mysqli->real_escape_string($table)
-            . "' AND (EXTRA LIKE '%GENERATED%' OR EXTRA LIKE '%VIRTUAL%' OR EXTRA LIKE '%PERSISTENT%' OR GENERATION_EXPRESSION <> '')");
+        // IT-RT12: a generated column (VIRTUAL / STORED / PERSISTENT) cannot be given a value by INSERT, so a table that has one could never be restored: leave those columns out.
+        // IT-RT13: judged by backup_column_is_generated() (the exact EXTRA words, never a LIKE '%GENERATED%': MySQL 8 says DEFAULT_GENERATED for DEFAULT CURRENT_TIMESTAMP),
+        // and the SELECT / INSERT use an explicit column list so INVISIBLE columns are dumped too ("SELECT *" leaves them out)
+        $dumpCols = [];
+        $gr = $mysqli->query("SELECT COLUMN_NAME, EXTRA, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . $mysqli->real_escape_string($table)
+            . "' ORDER BY ORDINAL_POSITION");
         if ($gr) {
-            while ($g = $gr->fetch_row()) { $genCols[(string) $g[0]] = true; }
+            while ($g = $gr->fetch_row()) {
+                if (!backup_column_is_generated((string) $g[1], $g[2] === null ? null : (string) $g[2])) { $dumpCols[] = '`' . str_replace('`', '``', (string) $g[0]) . '`'; }
+            }
             $gr->close();
         }
-        $dr = $mysqli->query("SELECT * FROM `{$mysqli->real_escape_string($table)}`", MYSQLI_USE_RESULT);
+        $selList = $dumpCols ? implode(', ', $dumpCols) : '*';
+        $dr = $mysqli->query("SELECT {$selList} FROM `{$mysqli->real_escape_string($table)}`", MYSQLI_USE_RESULT);
         if ($dr) {
             // IT-RT5: a BIT column comes back as decimal text ('21'), which does not load into a bit(5); it is written as a bit literal (b'10101')
             $bitCols = [];
@@ -212,7 +230,6 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 if ($fld->type === MYSQLI_TYPE_BIT) { $bitCols[$fld->name] = true; }
             }
             while ($row = $dr->fetch_assoc()) {
-                if ($genCols) { $row = array_diff_key($row, $genCols); }
                 $cols = array_map(fn($c) => '`' . $mysqli->real_escape_string($c) . '`', array_keys($row));
                 $vals = [];
                 foreach ($row as $cn => $v) {
