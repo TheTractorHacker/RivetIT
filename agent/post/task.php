@@ -529,6 +529,18 @@ if (isset($_POST['add_ticket_task_approver'])) {
 
     $approval_id = mysqli_insert_id($mysqli);
 
+    // IT-RT13: asking again supersedes the older PENDING client approval of the same type on this task (a department move or a contact change re-keyed it: nobody holds its key,
+    // and it kept blocking the task even after the new request was answered). The gate is not weakened: the new request is pending too and blocks until it is answered.
+    if ($scope === 'client') {
+        $old_pending = [];
+        $op = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_type = '$type' AND approval_status = 'pending' AND approval_id <> $approval_id");
+        while ($op && ($opr = mysqli_fetch_row($op))) { $old_pending[] = intval($opr[0]); }
+        if ($old_pending) {
+            mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id IN (" . implode(',', $old_pending) . ") AND approval_task_id = $task_id AND approval_status = 'pending'");
+            logAction("Task", "Modify", "$session_name superseded pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($mail_task_name) . " with new approval #$approval_id", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+        }
+    }
+
     // --Notifications--
 
     // IT-RT11: the config values stay RAW (they used to be sanitizeInput()'d here, which put O\'Neil into the sender name and every address / link of the mail)

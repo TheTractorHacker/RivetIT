@@ -45,8 +45,8 @@ $r2 = $run($move(1, 1, 101), 2);
 dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 1") === 1 && (int) $val("SELECT ticket_contact_id FROM tickets WHERE ticket_id = 1") === 101, '1a: the ticket went out and came back (' . ($r1['outcome'] ?? '?') . '/' . ($r2['outcome'] ?? '?') . ')');
 dsF_ok($exists($a1) && $exists($a1b), '1b: a LEVEL-2 technician cannot delete pending client approvals by bouncing the ticket through "no department" (both approvals still there, status pending)');
 dsF_ok((string) $val("SELECT approval_status FROM task_approvals WHERE approval_id = $a1") === 'pending', '1c: and they are still pending (the task stays gated)');
-dsF_ok(str_contains($logText($r1), 'approval') && str_contains($logText($r1), 'level'), '1d: the move writes an audit row that names the approvals it could not withdraw (' . substr($logText($r1), 0, 200) . ')');
-dsF_ok(str_contains(json_encode($r1['flashes'] ?? []), 'level-3') || str_contains(json_encode($r1['flashes'] ?? []), 'level 3'), '1e: the agent is told a level-3 user has to clear them');
+dsF_ok(str_contains($logText($r1), 'approval') && str_contains($logText($r1), 'no department to answer'), '1d: the move writes an audit row that names the approvals it could not withdraw (' . substr($logText($r1), 0, 200) . ')');
+dsF_ok(str_contains(json_encode($r1['flashes'] ?? []), 'no department to answer'), '1e: the agent is told why they were kept (IT-RT13: no department, not a level-3 problem)');
 
 // ---- 2: a level-3 user withdraws the approval nobody can answer, with one audit row per approval
 $mkTicket(2, 1, 101);
@@ -64,7 +64,7 @@ $db->query("INSERT INTO ticket_watchers SET watcher_name = 'w', watcher_email = 
 $r = $run($move(3, 2, 0), 3, ['RT12_STRICT' => '1', 'RT12_NAME' => str_repeat('Longname ', 12)]);
 $hist = (string) $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 3 ORDER BY ticket_history_id DESC LIMIT 1");
 dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 3") === 2 && ($r['outcome'] ?? '') === 'redirect', '3a: strict mode + exceptions + 12 withdrawals + a long agent name: the move completes (' . ($r['outcome'] ?? '?') . ')');
-dsF_ok($hist !== '' && strlen($hist) <= 255 && str_contains($hist, 'changed the department'), '3b: the history row exists and fits varchar(255) (' . strlen($hist) . ' bytes)');
+dsF_ok($hist !== '' && strlen($hist) <= 255 && str_contains($hist, 'Department changed'), '3b: the history row exists and fits varchar(255) (' . strlen($hist) . ' bytes)');
 dsF_ok(str_contains($logText($r), 'ticket client') && (int) $val("SELECT COUNT(*) FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = 3") === 0, '3c: the audit row for the move is written and all 12 withdrawals happened');
 
 // ---- 4: ONE transaction: a failure after the destructive steps rolls the whole move back
