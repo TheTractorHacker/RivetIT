@@ -46,10 +46,14 @@ final class OidcAudit
         // are bounded by the lockout itself (allow() answers 429 before another guess is checked). When the budget does suppress a row, ONE summary row per
         // window says so, so the admin page is never blind.
         $counted = $type === 'token' && ($reason === 'client_auth_failed' || $reason === 'client_not_sso');
-        if ($result !== 'ok' && !$counted && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
+        // IT-RT10: the counted rows are NOT exempt any more (the exemption let any number of /64s write two rows per request without limit): they have a budget of their own
+        // (family 'oidc-rows-cnt': 60 per address bucket, 200 for the install, per 5 minutes) that the cheap refusals above cannot spend. The throttle does not depend on
+        // the row: the guess counters above are charged first, and allow() reads them.
+        if ($result !== 'ok' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
             $b = rivetAddressBucket($ip);
-            $fam = $result === 'refused' ? 'oidc-rows' : 'oidc-rows-info';
-            if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true)['allowed'] || !rivetRateLimit($fam . '-all', 600, 300, false, true)['allowed']) {
+            $fam = $counted ? 'oidc-rows-cnt' : ($result === 'refused' ? 'oidc-rows' : 'oidc-rows-info');
+            $famAll = $counted ? 200 : 600;
+            if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true)['allowed'] || !rivetRateLimit($fam . '-all', $famAll, 300, false, true)['allowed']) {
                 if ($result === 'refused' && rivetRateLimit('oidc-rows-summary', 1, 300, false, true)['allowed']) {
                     self::record($db, 'budget', 'info', 'refused_rows_suppressed', 0, 0, 'refused-event rows are being dropped (flood); the lockout still counts failed client authentication');
                 }

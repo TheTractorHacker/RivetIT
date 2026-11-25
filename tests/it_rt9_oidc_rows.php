@@ -54,5 +54,10 @@ $sumLog = (int) $val("SELECT COUNT(*) FROM logs WHERE log_type = 'SSO Provider' 
 itrtOk($sumLog >= 1, "B2: and one audit-log line ($sumLog)");
 mysqli_query($m, "DELETE FROM oidc_events WHERE oev_reason = 'refused_rows_suppressed'");
 mysqli_query($m, "DELETE FROM logs WHERE log_type = 'SSO Provider' AND log_description LIKE '%refused_rows_suppressed%'");
+// IT-RT10: the counted rows (failed client authentication) are no longer exempt: they have their own install-wide ceiling (200 per 5 minutes)
+$wipe(); $wipeRl();
+for ($b = 1; $b <= 300; $b++) { \ITFlow\Oidc\OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', "2001:db8:9:" . dechex(0x1000 + $b) . "::1"); }
+$cnt = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip LIKE '2001:db8:9:%' AND oev_reason = 'client_auth_failed'");
+itrtOk($cnt <= 200 && $cnt >= 100, "D1: 300 failed client authentications from 300 /64s wrote $cnt rows (install-wide ceiling about 200 per 5 min)");
 $wipe(); $wipeRl();
 itrtDone();
