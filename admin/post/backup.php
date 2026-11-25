@@ -110,6 +110,54 @@ function backup_view_sql_skeleton(string $sql): string {
 }
 
 /**
+ * IT-RT14: renames the keyword FROM of EXTRACT(unit FROM x) / TRIM([BOTH|LEADING|TRAILING] [x] FROM y) to kw_from, so it is not read as a table list. A linear scan
+ * with a depth counter (`names` skipped), no regular-expression recursion: a TRIM / EXTRACT argument of any size is handled and nothing can fail into an empty text.
+ */
+function backup_rename_extract_trim_from(string $t): string {
+    if (!preg_match_all('/\b(?:extract|trim)\s*\(/i', $t, $m, PREG_OFFSET_CAPTURE)) {
+        return $t;
+    }
+    $n = strlen($t);
+    $at = [];   // offsets of the FROM words to rename
+    foreach ($m[0] as [$txt, $off]) {
+        $i = $off + strlen($txt);
+        $depth = 1;
+        while ($i < $n) {
+            $c = $t[$i];
+            if ($c === '`') {
+                $e = strpos($t, '`', $i + 1);
+                $i = $e === false ? $n : $e + 1;
+                continue;
+            }
+            if ($c === '(') {
+                $depth++;
+            } elseif ($c === ')') {
+                if (--$depth === 0) {
+                    break;
+                }
+            } elseif ($depth === 1 && ($c === 'f' || $c === 'F') && strncasecmp(substr($t, $i, 4), 'from', 4) === 0
+                && ($i === 0 || !preg_match('/[A-Za-z0-9_$]/', $t[$i - 1])) && !preg_match('/[A-Za-z0-9_$]/', $t[$i + 4] ?? ' ')) {
+                $at[$i] = true;
+                break;
+            }
+            $i++;
+        }
+    }
+    if ($at === []) {
+        return $t;
+    }
+    ksort($at);
+    $out = '';
+    $prev = 0;
+    foreach (array_keys($at) as $o) {
+        $out .= substr($t, $prev, $o - $prev) . 'kw_from';
+        $prev = $o + 4;
+    }
+
+    return $out . substr($t, $prev);
+}
+
+/**
  * IT-RT7: view names in the order they can be created: a view comes after every other view that its definition reads FROM / JOINs.
  * Depth-first; a cycle (only possible through a false text match) is cut at the point it closes. Stable for views that do not depend on each other.
  *
@@ -122,7 +170,7 @@ function backup_order_views(array $viewSql): array {
     $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
     // IT-RT13: EXTRACT(unit FROM col) and TRIM([BOTH|LEADING|TRAILING] x FROM col) use the word FROM for something that is not a table list: with a column that has the name
     // of another view it made a false edge, which cut the real dependency as a "cycle". Their FROM is renamed (balanced parentheses allowed before it).
-    $skel = array_map(static fn (string $t): string => (string) preg_replace('/\b(extract|trim)(\s*\((?:[^()]|(\((?:[^()]|(?3))*\)))*?)\bfrom\b/i', '$1$2 kw_from', $t), $skel);
+    $skel = array_map('backup_rename_extract_trim_from', $skel);   // IT-RT14: a linear scan (the recursive regex ran out of PCRE JIT stack at about 8 KB of argument and its NULL became an empty skeleton)
     $cte = [];   // IT-RT10: view => [name defined by its own WITH clause => true]
     foreach ($skel as $vn => $text) {
         if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$]+))\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
@@ -205,11 +253,12 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     $res->close();
 
     foreach ($tables as $table) {
-        $cr = $mysqli->query("SHOW CREATE TABLE `{$mysqli->real_escape_string($table)}`");
+        $qt = '`' . str_replace('`', '``', (string) $table) . '`';   // IT-RT14: a backtick in a table name is doubled everywhere it is quoted
+        $cr = $mysqli->query("SHOW CREATE TABLE {$qt}");
         if (!$cr) continue;
         $createSQL = array_values($cr->fetch_assoc())[1] ?? '';
         $cr->close();
-        fwrite_ln($fh, "DROP TABLE IF EXISTS `{$table}`;");
+        fwrite_ln($fh, "DROP TABLE IF EXISTS {$qt};");
         fwrite_ln($fh, $createSQL . ";");
         fwrite_ln($fh, "");
         // IT-RT12: a generated column (VIRTUAL / STORED / PERSISTENT) cannot be given a value by INSERT, so a table that has one could never be restored: leave those columns out.
@@ -225,7 +274,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
             $gr->close();
         }
         $selList = $dumpCols ? implode(', ', $dumpCols) : '*';
-        $dr = $mysqli->query("SELECT {$selList} FROM `{$mysqli->real_escape_string($table)}`", MYSQLI_USE_RESULT);
+        $dr = $mysqli->query("SELECT {$selList} FROM {$qt}", MYSQLI_USE_RESULT);
         if ($dr) {
             // IT-RT5: a BIT column comes back as decimal text ('21'), which does not load into a bit(5); it is written as a bit literal (b'10101')
             $bitCols = [];
@@ -233,12 +282,12 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 if ($fld->type === MYSQLI_TYPE_BIT) { $bitCols[$fld->name] = true; }
             }
             while ($row = $dr->fetch_assoc()) {
-                $cols = array_map(fn($c) => '`' . $mysqli->real_escape_string($c) . '`', array_keys($row));
+                $cols = array_map(fn($c) => '`' . str_replace('`', '``', (string) $c) . '`', array_keys($row));   // IT-RT14: a backtick is doubled (real_escape_string does not)
                 $vals = [];
                 foreach ($row as $cn => $v) {
                     $vals[] = is_null($v) ? 'NULL' : (isset($bitCols[$cn]) && ctype_digit((string) $v) ? backup_bit_literal((string) $v) : "'" . $mysqli->real_escape_string($v) . "'");
                 }
-                fwrite_ln($fh, "INSERT INTO `{$table}` (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ");");
+                fwrite_ln($fh, "INSERT INTO {$qt} (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ");");
             }
             $dr->close();
             fwrite_ln($fh, "");
@@ -647,6 +696,10 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     if ($snapshotFile !== null) { @unlink($snapshotFile); }
 
     $zipOk = $zipClosed && is_file($finalZip) && filesize($finalZip) > 0;
+    if ($zipOk && $restorable !== null) {
+        @touch($finalZip . '.unrestorable');   // IT-RT14: prune_backups() and the pre-update "recent backup" reuse must not count this zip as a safety net
+        @chmod($finalZip . '.unrestorable', 0640);
+    }
     \ITFlow\Recovery\BackupStatus::finish($mysqli, $statusId, [
         'ok'     => $zipOk && $restorable === null,   // IT-RT9: a dump the restore tools would refuse is a failed backup, found today and not on the day of the restore
         'file'   => $finalZip,
@@ -675,7 +728,30 @@ function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
         return null;
     }
     try {
-        (new RivetSqlDumpFilter([], (string) $mysqli->server_info))->run($fh);
+        // IT-RT14: the schemas on the server (other than this one) and this schema's own name go to the checker, as the restore tools give them. The DEFINER / privilege checks
+        // (which need the account the restore will use, unknown here) are NOT part of this check: it passes what the statement allowlist accepts, and those two run at restore time.
+        $deny = [];
+        $own = '';
+        $ci = false;
+        try {
+            $own = (string) ($mysqli->query('SELECT DATABASE()')->fetch_row()[0] ?? '');
+            foreach ($mysqli->query('SHOW DATABASES') as $r) {
+                $deny[] = (string) reset($r);
+            }
+            $ci = in_array((string) ($mysqli->query('SELECT @@lower_case_table_names')->fetch_row()[0] ?? '0'), ['1', '2'], true);
+        } catch (\Throwable $e) {
+            $deny = [];
+        }
+        $f = new RivetSqlDumpFilter($deny, (string) $mysqli->server_info);
+        if ($own !== '' && method_exists($f, 'setOwnSchema')) {
+            $f->setOwnSchema($own, $ci);
+        }
+        $t0 = microtime(true);
+        $f->run($fh);
+        $ms = (int) round((microtime(true) - $t0) * 1000);
+        if ($ms > 5000) {
+            error_log('Backup: restore check of db.sql took ' . $ms . ' ms (' . (int) @filesize($sqlFile) . ' bytes)');   // IT-RT14: the check re-reads the whole dump (about 9 MB/s)
+        }
 
         return null;
     } catch (RuntimeException $e) {
@@ -691,8 +767,21 @@ function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
 function prune_backups(string $backupDir, int $retainCount): void {
     $files = glob($backupDir . '/itflow_*.zip') ?: [];
     usort($files, fn($a, $b) => filemtime($b) - filemtime($a)); // newest first
-    foreach (array_slice($files, $retainCount) as $old) {
-        @unlink($old);
+    // IT-RT14: a zip the restore tools would refuse (marker "<zip>.unrestorable", written by build_backup) does not take a retention slot: a run of refused nightly dumps used to
+    // push every restorable backup out. Restorable zips are counted among themselves; a refused one is kept only while it is among the newest $retainCount files overall.
+    $restorableSeen = 0;
+    foreach ($files as $i => $f) {
+        $marked = is_file($f . '.unrestorable');
+        if ($marked ? $i < $retainCount : ++$restorableSeen <= $retainCount) {
+            continue;
+        }
+        @unlink($f);
+        @unlink($f . '.unrestorable');
+    }
+    foreach (glob($backupDir . '/itflow_*.zip.unrestorable') ?: [] as $m) {
+        if (!is_file(substr($m, 0, -strlen('.unrestorable')))) {
+            @unlink($m);   // the zip is gone (deleted by hand or by an older prune)
+        }
     }
 }
 
@@ -1086,10 +1175,13 @@ if (isset($_GET['cron_backup']) && php_sapi_name() === 'cli') {
         exit(1);
     }
     prune_backups($BACKUP_DIR, $config_backup_retain_count);
-    logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
     if (empty($result['restorable'])) {
-        logApp('Backup', 'error', 'Auto-backup ' . $result['name'] . ' would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
+        // IT-RT14: never log "completed" and print "saved" for a dump the restore tools would refuse (BackupStatus recorded the run as failed)
+        logApp('Backup', 'error', 'Auto-backup ' . $result['name'] . ' was written but would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
+        fwrite(STDERR, "Auto-backup written but NOT restorable: {$result['name']}\n");
+        exit(1);
     }
+    logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
     echo "Auto-backup saved: {$result['name']}\n";
     exit;
 }

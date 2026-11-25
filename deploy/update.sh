@@ -231,8 +231,13 @@ run_pre_update_backup() {
         local backup_script="${SCRIPT_DIR}/backup.sh"
         # Prefer the root-owned copy: the tree copy refuses to run as root while the web user can write it.
         [[ -x "${RIVETIT_TRUSTED_DIR}/deploy/backup.sh" ]] && backup_script="${RIVETIT_TRUSTED_DIR}/deploy/backup.sh"
-        if ! "${backup_script}" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}"; then
-            die "Pre-update backup failed (deploy/backup.sh exited non-zero — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
+        local brc=0
+        "${backup_script}" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}" || brc=$?
+        if [[ "${brc}" -eq 5 ]]; then
+            # IT-RT14: backup.sh wrote the archive, but the restore tools would refuse its database dump: it is not a way back
+            die "The pre-update backup was written, but its database dump would be REFUSED by the restore tools (deploy/backup.sh exit 5 — the reason is printed above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that object and re-run, or pass --no-backup-confirmed to update without a restorable backup."
+        elif [[ "${brc}" -ne 0 ]]; then
+            die "Pre-update backup failed (deploy/backup.sh exited ${brc} — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
         fi
         success "Pre-update backup completed successfully."
     else

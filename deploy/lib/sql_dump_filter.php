@@ -34,7 +34,7 @@ declare(strict_types=1);
  *   - raw NUL bytes anywhere and control bytes outside strings are refused; CREATE EVENT is refused.
  * The real isolation is still the client flags and, in the restore scripts, the least-privilege account; this is the checked-in allowlist.
  *
- * Usage:   php sql_dump_filter.php [--deny-schemas-file=<file>] [--server-version=<VERSION()>] [--current-user=<CURRENT_USER()> --account-privs=<A,B>] [--definers-file=<out>] <file>   (or "-" for stdin)
+ * Usage:   php sql_dump_filter.php [--deny-schemas-file=<file>] [--own-schema=<db> [--own-schema-ci]] [--server-version=<VERSION()>] [--current-user=<CURRENT_USER()> --account-privs=<A,B>] [--definers-file=<out>] <file>   (or "-" for stdin)
  *          php sql_dump_filter.php --check-account --target-db=<db> [--deny-schemas-file=<file>] <SHOW GRANTS output>    (IT-RT6: prints PRIVS=<list>, or the reason on stderr and exit 3)
  * Exit:    0 the dump passed; 3 refused (reason with a line number on stderr); 1 usage / read error.
  * Needs nothing from the application tree (it runs as root from the root-owned tooling copy).
@@ -63,7 +63,7 @@ final class RivetSqlDumpFilter
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
     private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
     /** IT-RT10: functions whose value differs between the private test server and the target (or between two runs): refused in every expression of a CREATE TABLE (DEFAULT, generated column, CHECK, PARTITION BY), quoted or not, with or without parentheses */
-    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID', 'RAND', 'RANDOM_BYTES', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'RELEASE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY', 'CONVERT_TZ'];   // IT-RT13: + the R12 body-only names (a call only: "DEFAULT CHARSET=x" has no "("), WSREP_* by prefix below
+    private const TABLE_EXPR_DENY = ['CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'USER', 'DATABASE', 'SCHEMA', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'UUID', 'UUID_V4', 'UUID_V7', 'SYS_GUID', 'RAND', 'RANDOM_BYTES', 'SYSDATE', 'LAST_INSERT_ID', 'ROW_COUNT', 'FOUND_ROWS', 'LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'RELEASE_ALL_LOCKS', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT', 'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'RELEASE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY', 'CONVERT_TZ', 'UNIX_TIMESTAMP', 'FROM_UNIXTIME'];   // IT-RT14: + the session-time-zone dependent number/time conversions. IT-RT13: + the R12 body-only names (a call only: "DEFAULT CHARSET=x" has no "("), WSREP_* by prefix below
     /** The only "function" a row of the app's own schema file (db.sql) uses as a value: the clock, no side effects (CURRENT_TIMESTAMP, NOW(), CURRENT_TIMESTAMP(6) ...). */
     private const CLOCK_WORDS = 'CURRENT_TIMESTAMP|NOW|CURRENT_DATE|CURRENT_TIME|UTC_TIMESTAMP|CURDATE|CURTIME';
     private const ENGINES = ['INNODB', 'MYISAM', 'ARIA', 'MEMORY', 'HEAP'];
@@ -100,6 +100,20 @@ final class RivetSqlDumpFilter
     private int $tokOverflow = 0;
     /** IT-RT13: state of the CONVERT_TZ( call being read in a view: depth, argument index, tokens seen in the current zone argument (null = none) */
     private ?array $ctz = null;
+    /** IT-RT14: the current statement called CONVERT_TZ( (set in token(), read and cleared by endStatement()) */
+    private bool $stmtCtz = false;
+    /** @var array<string,true> IT-RT14: lower-cased views whose body calls CONVERT_TZ */
+    private array $ctzViews = [];
+    /** @var array<string,array<string,true>> IT-RT14: view => names its body mentions (a view over a CONVERT_TZ view is one too) */
+    private array $viewRefs = [];
+    /** @var array<string,true> IT-RT14: names mentioned by any trigger / routine / event body */
+    private array $bodyNames = [];
+    /** @var array<string,true> IT-RT14: names in the head of an INSERT / REPLACE (rows written through a view evaluate its CONVERT_TZ at import) */
+    private array $dmlNames = [];
+    /** @var array<string,true> IT-RT14: user variables that hold @@TIME_ZONE as saved by the dump (SET @OLD_TIME_ZONE=@@TIME_ZONE) */
+    private array $tzSaved = [];
+    private string $ownSchema = '';
+    private bool $ownSchemaCi = false;
     private int $tableOverflow = 0;   // IT-RT11: tokens of a CREATE TABLE beyond the 200000 kept
     private bool $lineClean = true; // only whitespace since the last newline
     private string $prevStr = '';   // last byte of the previous string segment (a "*" + "/" pair split across segments)
@@ -331,6 +345,7 @@ final class RivetSqlDumpFilter
         }
         $last = $this->sink !== null ? $this->takeStatement(0) : null;   // a last statement without a delimiter: the client sends it at EOF
         $this->endStatement();
+        $this->finish();
         if ($last !== null) {
             ($this->sink)($last);
         }
@@ -466,6 +481,26 @@ final class RivetSqlDumpFilter
                     if ($this->exec) {
                         $this->fail('a "--" comment inside an executable comment');
                     }
+                    if (($this->tok[0][1] ?? '') === 'CREATE' && count($this->tok) > 3) {
+                        // IT-RT14: a routine / trigger WITHOUT a BEGIN takes ONE statement as its body, and the client does not end a statement at a delimiter inside a
+                        // "-- " comment: "CREATE PROCEDURE p() INSERT ...\n-- c;\nCALL p();" is one statement to this scan and a syntax error (1064, after the
+                        // wizard's drop-all) to the server. The same text with a BEGIN block is fine, and so is a comment without the delimiter.
+                        $kind = self::createHead($this->tok)[0];
+                        if (in_array($kind, ['PROCEDURE', 'FUNCTION', 'TRIGGER'], true)) {
+                            $hasBegin = false;
+                            foreach ($this->tok as $tk) {
+                                if ($tk[0] === 'W' && $tk[1] === 'BEGIN') {
+                                    $hasBegin = true;
+                                    break;
+                                }
+                            }
+                            $nl = strpos($b, "\n", $p);
+                            $line = substr($b, $p, ($nl === false ? $len : $nl) - $p);
+                            if (!$hasBegin && str_contains($line, $this->delim)) {
+                                $this->fail('the statement delimiter (' . $this->delim . ') inside a "-- " comment of a routine / trigger body without BEGIN: the server reads the rest as a second statement and refuses it');
+                            }
+                        }
+                    }
                     $this->state = 2;
                     $p += 2;
                     continue;
@@ -485,6 +520,12 @@ final class RivetSqlDumpFilter
                 }
                 if (substr($b, $p, strlen(self::SANDBOX_COMMENT_OLD)) === self::SANDBOX_COMMENT_OLD) {
                     $p += strlen(self::SANDBOX_COMMENT_OLD);   // the same line as mid-2024 mariadb-dump releases (10.11.8 / 11.4.2) wrote it, without the "M"
+                    $this->clientDirty = true;
+                    continue;
+                }
+                if (substr($b, $p, 21) === '/*!80023 INVISIBLE */' && ($this->tok[0][1] ?? '') === 'CREATE' && ($this->tok[1][1] ?? '') === 'TABLE' && !$this->exec) {
+                    // IT-RT14: MySQL 8.0.23+ writes an invisible column (and a generated primary key) this way; MariaDB reads a comment, MySQL the one keyword INVISIBLE
+                    $p += 21;
                     $this->clientDirty = true;
                     continue;
                 }
@@ -652,7 +693,7 @@ final class RivetSqlDumpFilter
             return;
         }
         $c = &$this->ctz;
-        if ($type === 'V' || ($type === 'W' && in_array($text, ['SELECT', 'FROM', 'WITH'], true))) {
+        if ($type === 'V' || ($type === 'W' && in_array($text, ['SELECT', 'FROM', 'WITH', 'VALUES', 'TABLE'], true))) {
             $this->fail('CONVERT_TZ() arguments may not hold a sub-select or a variable');
         }
         if ($type === 'P' && $text === '(') {
@@ -688,23 +729,105 @@ final class RivetSqlDumpFilter
             if ($type !== 'S' || $c['n'] > 0 || !preg_match('/^([\'"])[A-Za-z0-9_\/+:\-]{1,64}\1$/D', $text)) {
                 $this->fail('CONVERT_TZ() zone arguments must be one plain string literal each (a zone name or an offset)');
             }
+            if (strtolower(trim($text, '\'"')) === 'system') {
+                $this->fail("CONVERT_TZ() zone 'SYSTEM' follows the operating system's time zone of the server (it differs between the test server and the target)");
+            }
             $c['n']++;
         }
     }
 
-    /** IT-RT9: the current CREATE statement is a view (the word VIEW comes before the first "(") */
-    private function isViewStatement(): bool
+    /**
+     * IT-RT14: the kind word of a CREATE statement, read from its HEAD only: CREATE [OR REPLACE] [ALGORITHM=x] [DEFINER=x] [SQL SECURITY x] [AGGREGATE | TEMPORARY ...] KIND.
+     * (isViewStatement() used to look for the word VIEW anywhere before the first "(", so "BEGIN DECLARE view INT; ..." made a trigger a view and a
+     * "DEFINER=CURRENT_USER()" view not one.) Returns [KIND, index of the token after it] or ['', 0] when the head does not parse.
+     * @param list<array{0:string,1:string}> $t
+     * @return array{0:string,1:int}
+     */
+    private static function createHead(array $t): array
     {
-        foreach ($this->tok as [$ty, $tx]) {
-            if ($ty === 'P' && $tx === '(') {
-                return false;
+        $n = count($t);
+        $i = 1;
+        while ($i < $n) {
+            [$ty, $tx] = $t[$i];
+            if ($ty !== 'W') {
+                return ['', 0];
             }
-            if ($ty === 'W' && $tx === 'VIEW') {
-                return true;
+            if (in_array($tx, ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT', 'TABLE', 'INDEX', 'DATABASE', 'SCHEMA', 'USER', 'ROLE', 'SEQUENCE', 'SERVER'], true)) {
+                return [$tx, $i + 1];
+            }
+            $i++;
+            if ($tx === 'DEFINER' && ($t[$i - 2][1] ?? '') === 'SECURITY') {
+                continue;   // SQL SECURITY DEFINER
+            }
+            if ($tx === 'DEFINER') {
+                if (($t[$i][1] ?? '') !== '=') {
+                    return ['', 0];
+                }
+                $i++;   // the account: `u`@`h` / 'u'@'h' / u@h / CURRENT_USER / CURRENT_USER()
+                if (!isset($t[$i]) || !in_array($t[$i][0], ['W', 'Q', 'S'], true)) {
+                    return ['', 0];
+                }
+                $i++;
+                if (($t[$i][0] ?? '') === 'V' && ($t[$i][1] ?? '') === '@') {
+                    $i += 2;
+                } elseif (($t[$i][0] ?? '') === 'V' && str_starts_with($t[$i][1], '@')) {
+                    $i++;   // user@host: the host lexes as a variable
+                } elseif (($t[$i][1] ?? '') === '(' && ($t[$i + 1][1] ?? '') === ')') {
+                    $i += 2;
+                }
+            } elseif ($tx === 'ALGORITHM') {
+                if (($t[$i][1] ?? '') !== '=') {
+                    return ['', 0];
+                }
+                $i += 2;
+            } elseif (!in_array($tx, self::CREATE_SKIP, true)) {
+                return ['', 0];
             }
         }
 
-        return false;
+        return ['', 0];
+    }
+
+    /** IT-RT9/IT-RT14: the current CREATE statement is a view (decided from the statement head, see createHead()) */
+    private function isViewStatement(): bool
+    {
+        return self::createHead($this->tok)[0] === 'VIEW';
+    }
+
+    /** IT-RT14: the lower-cased name a token stands for (backtick name or bare word), or null */
+    private static function identKey(array $tk): ?string
+    {
+        if ($tk[0] === 'Q') {
+            return strtolower(str_replace('``', '`', substr($tk[1], 1, max(0, strlen($tk[1]) - 2))));
+        }
+        if ($tk[0] === 'W') {
+            return strtolower($tk[1]);
+        }
+
+        return null;
+    }
+
+    /**
+     * IT-RT14: the application's OWN schema may be named only inside a CREATE VIEW (a body of a trigger / routine / event is run, so a reference to the target's own
+     * schema would resolve on the real import and not under the rcheck_ name of an operator scratch server), and only with the exact spelling (schema names are
+     * case-sensitive on a server with lower_case_table_names=0; the caller says when they are not).
+     */
+    public function setOwnSchema(string $name, bool $caseInsensitive = false): void
+    {
+        $this->ownSchema = $name;
+        $this->ownSchemaCi = $caseInsensitive;
+        if ($name !== '') {
+            $this->deny[strtolower($name)] = true;
+        }
+    }
+
+    private function isOwnSchemaInView(string $name): bool
+    {
+        if ($this->ownSchema === '' || !$this->isViewStatement()) {
+            return false;
+        }
+
+        return $this->ownSchemaCi ? strcasecmp($name, $this->ownSchema) === 0 : $name === $this->ownSchema;
     }
 
     private function token(string $type, string $text): void
@@ -751,6 +874,7 @@ final class RivetSqlDumpFilter
                 $this->fail('CONVERT_TZ() is only accepted in a view, with the zone names as string literals (the value differs between the test server and the target)');
             }
             $this->ctz = ['d' => 1, 'a' => 0, 'n' => 0];
+            $this->stmtCtz = true;
         }
         if ($type === 'P' && $text === '(' && $this->l1 !== null && in_array($this->l1[0], ['W', 'Q'], true)
             && in_array(strtoupper(trim($this->l1[1], '`')), self::BODY_ENV_FUNCS, true) && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
@@ -804,7 +928,7 @@ final class RivetSqlDumpFilter
             } elseif ($uv === '@') {
                 $this->fail('a quoted user-variable name (@`x` / @\'x\') is not accepted in a view/trigger/routine body');
             }
-            if ($uv !== '@' && isset($this->prov[$uv])) {
+            if ($uv !== '@' && (isset($this->prov[$uv]) || isset($this->tzSaved[$uv]))) {
                 $this->fail('a view/trigger/routine body uses ' . substr($text, 0, 40) . ', which holds a saved system variable (it could rewrite it before the dump restores it)');
             }
             if ($uv !== '@') {
@@ -823,7 +947,7 @@ final class RivetSqlDumpFilter
         if ($l1 !== null && $l1[0] === 'P' && $l1[1] === '.' && $l2 !== null) {
             // name . name : a qualified reference. First part = schema (or a table/alias/NEW/OLD, which is fine unless it is an existing schema).
             // IT-RT4: the deny list is checked for ANY word before a ".", digit-led names ("1db.users") included; a real number never equals a schema.
-            if (($l2[0] === 'Q' || $l2[0] === 'W') && isset($this->deny[strtolower(trim($l2[1], '`'))])) {
+            if (($l2[0] === 'Q' || $l2[0] === 'W') && isset($this->deny[strtolower(trim($l2[1], '`'))]) && !$this->isOwnSchemaInView(trim($l2[1], '`'))) {
                 $this->fail('a reference to the schema "' . substr(trim($l2[1], '`'), 0, 40) . '" (another database on this server)');
             }
             if ($this->isIdent($l2) && ($this->isIdent([$type, $text]) || ($type === 'P' && $text === '*'))) {
@@ -875,6 +999,17 @@ final class RivetSqlDumpFilter
     }
 
     /** @param array{0:string,1:string} $t a Q token or a word that is not a number (1, 1.5, 1E5, 0x1F are not qualified names; "1db" is a name) */
+    /** IT-RT14: a name the server accepts as a table name in DROP / LOCK TABLES: a backtick name, or a bare word that is a plain identifier and not a keyword of those statements */
+    private static function plainTableName(array $t): bool
+    {
+        if ($t[0] === 'Q') {
+            return true;
+        }
+
+        return $t[0] === 'W' && preg_match('/^[A-Z_$][A-Z0-9_$]*$/', $t[1]) === 1
+            && !in_array($t[1], ['IF', 'EXISTS', 'READ', 'WRITE', 'LOCAL', 'LOW_PRIORITY', 'KEY', 'INDEX', 'SELECT', 'FROM', 'WHERE', 'TABLE', 'TABLES', 'VIEW', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'AND', 'OR', 'NOT', 'NULL', 'ON', 'AS', 'BY', 'IN', 'IS', 'TO', 'FOR', 'ALL'], true);
+    }
+
     private function isIdent(array $t): bool
     {
         return $t[0] === 'Q' || ($t[0] === 'W' && !preg_match('/^(\d+(E\d*)?|0X[0-9A-F]+)$/', $t[1]));
@@ -1036,6 +1171,70 @@ final class RivetSqlDumpFilter
         $this->fail('"' . substr($text, 0, 30) . '" after VALUES is not a literal (a backup dump only inserts literal rows)');
     }
 
+    /**
+     * IT-RT14: remember which views call CONVERT_TZ (and which views read such a view) and which names trigger / routine / event bodies mention. A view's SELECT is not run
+     * at import, but a trigger that reads the view, a routine, or an INSERT through a WITH CHECK OPTION view evaluates it THEN, where the private test server (no
+     * time-zone tables) and the target (with them) differ: finish() refuses that combination whatever the statement order.
+     * @param list<array{0:string,1:string}> $t
+     */
+    private function noteNames(array $t, bool $hadCtz): void
+    {
+        [$kind, $at] = self::createHead($t);
+        if (!in_array($kind, ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true)) {
+            return;
+        }
+        $names = [];
+        $own = '';
+        $n = count($t);
+        for ($i = $at; $i < $n; $i++) {
+            $k = self::identKey($t[$i]);
+            if ($k === null) {
+                continue;
+            }
+            if ($i === $at) {
+                $own = $k;
+                if (($t[$i + 1][1] ?? '') === '.' && isset($t[$i + 2])) {
+                    $own = self::identKey($t[$i + 2]) ?? $k;
+                }
+            }
+            $names[$k] = true;
+        }
+        if ($kind === 'VIEW') {
+            $this->viewRefs[$own] = $names;
+            if ($hadCtz) {
+                $this->ctzViews[$own] = true;
+            }
+        } else {
+            $this->bodyNames += $names;
+        }
+    }
+
+    /** IT-RT14: checks that need the whole file */
+    private function finish(): void
+    {
+        if ($this->ctzViews === []) {
+            return;
+        }
+        $set = $this->ctzViews;
+        do {
+            $grew = false;
+            foreach ($this->viewRefs as $v => $refs) {
+                if (!isset($set[$v]) && array_intersect_key($refs, $set) !== []) {
+                    $set[$v] = true;
+                    $grew = true;
+                }
+            }
+        } while ($grew);
+        $hit = array_keys(array_intersect_key($set, $this->bodyNames));
+        if ($hit !== []) {
+            $this->fail('a trigger / routine / event body mentions the view `' . substr((string) $hit[0], 0, 40) . '`, which calls CONVERT_TZ (its value is read when the object runs, and depends on the time-zone tables of the server: the private test server and the target differ)');
+        }
+        $hit = array_keys(array_intersect_key($set, $this->dmlNames));
+        if ($hit !== []) {
+            $this->fail('rows are written through the view `' . substr((string) $hit[0], 0, 40) . '`, which calls CONVERT_TZ (a WITH CHECK OPTION view evaluates it at import; the private test server and the target differ)');
+        }
+    }
+
     private function endStatement(): void
     {
         $this->clientDirty = false;
@@ -1051,6 +1250,8 @@ final class RivetSqlDumpFilter
         $this->insClock = false;
         $this->tok = [];
         $this->tokOverflow = 0;
+        $hadCtz = $this->stmtCtz;
+        $this->stmtCtz = false;
         if ($this->ctz !== null) {
             $this->ctz = null;
             $this->fail('CONVERT_TZ( is not closed before the end of the statement');
@@ -1067,6 +1268,14 @@ final class RivetSqlDumpFilter
         if ($first === 'CREATE') {
             $this->tableOverflow = $over;
             $routine = $this->checkCreate($t, $sel, $qual);
+            $this->noteNames($t, $hadCtz);
+        } elseif ($first === 'INSERT' || $first === 'REPLACE') {
+            foreach (array_slice($t, 1, 6) as $tk) {
+                $k = self::identKey($tk);
+                if ($k !== null) {
+                    $this->dmlNames[$k] = true;
+                }
+            }
         }
         if ($semi && !$routine) {
             // only possible after a DELIMITER change: a bare ";" glued into one statement hides the statements after it from this check
@@ -1095,13 +1304,13 @@ final class RivetSqlDumpFilter
                 if (($t[$di][1] ?? '') === 'IF' && ($t[$di + 1][1] ?? '') === 'EXISTS' && ($t[$di][0] ?? '') === 'W') {
                     $di += 2;
                 }
-                if (!isset($t[$di]) || !$this->isIdent($t[$di])) {
-                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name"');
+                if (!isset($t[$di]) || !$this->isIdent($t[$di]) || !self::plainTableName($t[$di])) {
+                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name" (a backtick name, or a plain bare identifier that is not a keyword)');
                 }
                 // IT-RT11: DROP TABLE / VIEW accept a list ("DROP TABLE IF EXISTS a, b": the server takes it, and only with IF EXISTS, and a dump a person assembled may hold it)
                 $de = $di + 1;
                 if (in_array($t[1][1], ['TABLE', 'VIEW'], true) && $di === 4) {   // only with IF EXISTS: without it the second name may not exist and the server stops after the first drop
-                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && isset($t[$de + 1]) && $this->isIdent($t[$de + 1]) && !in_array($t[$de + 1][1], ['EXISTS', 'IF', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'TABLE', 'VIEW', 'SELECT', 'FROM', 'WHERE'], true)) {
+                    while (($t[$de][0] ?? '') === 'P' && ($t[$de][1] ?? '') === ',' && isset($t[$de + 1]) && $this->isIdent($t[$de + 1]) && self::plainTableName($t[$de + 1]) && !in_array($t[$de + 1][1], ['EXISTS', 'IF', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'TABLE', 'VIEW', 'SELECT', 'FROM', 'WHERE'], true)) {
                         $de += 2;
                     }
                 }
@@ -1155,11 +1364,22 @@ final class RivetSqlDumpFilter
                 // IT-RT10: "LOCK TABLES `a` WRITE, `b` READ LOCAL ..." and nothing else (the server refuses the rest after the drops)
                 $li = 2;
                 $nt = count($t);
+                $lockNames = [];
                 while (true) {
-                    if (!isset($t[$li]) || !in_array($t[$li][0], ['Q', 'W'], true)) {
+                    if (!isset($t[$li]) || !self::plainTableName($t[$li])) {
                         $this->fail('LOCK TABLES is only accepted as "LOCK TABLES `name` [READ [LOCAL] | [LOW_PRIORITY] WRITE], ..."');
                     }
+                    // IT-RT14: a name twice in one statement is error 1066 on the server
+                    $lk = strtolower(trim($t[$li][1], '`'));
+                    if (isset($lockNames[$lk])) {
+                        $this->fail('LOCK TABLES names `' . substr($lk, 0, 40) . '` twice (the server refuses it)');
+                    }
+                    $lockNames[$lk] = true;
                     $li++;
+                    $hasType = in_array($t[$li][1] ?? '', ['READ', 'WRITE', 'LOW_PRIORITY'], true);
+                    if (!$hasType) {
+                        $this->fail('LOCK TABLES needs READ or WRITE after every table name (the server refuses it)');
+                    }
                     if (($t[$li][1] ?? '') === 'READ') {
                         $li++;
                         if (($t[$li][1] ?? '') === 'LOCAL') {
@@ -1935,8 +2155,16 @@ final class RivetSqlDumpFilter
             if ($vt === 'V') {
                 if (str_starts_with($vx, '@@')) {
                     $src = preg_replace('/^(SESSION|LOCAL)\./', '', strtoupper(substr($vx, 2))) ?? '';
-                    if (str_contains($src, '.') || !in_array($src, self::SAFE_VARS, true) || ($restore && $src !== $name)) {
+                    if (str_contains($src, '.') || !in_array($src, self::SAFE_VARS, true) || (($restore || $name === 'TIME_ZONE') && $src !== $name)) {
                         $this->fail('SET from the variable ' . substr($vx, 0, 40) . ' is not accepted');
+                    }
+                    if ($userVar !== '' && $src === 'TIME_ZONE') {
+                        // IT-RT14: SET @OLD_TIME_ZONE=@@TIME_ZONE; only such a variable may be handed back to TIME_ZONE
+                        if (isset($this->bodyVars[$userVar])) {
+                            $this->fail('the user variable ' . substr($userVar, 0, 40) . ' is also used inside a trigger/routine body, so it cannot hold the saved time zone');
+                        }
+                        $this->tzSaved[$userVar] = true;
+                        $userVar = '';
                     }
                     if ($userVar !== '' && in_array($src, self::SYSVAR_RESTORE, true)) {
                         if (isset($this->bodyVars[$userVar])) {
@@ -1950,6 +2178,9 @@ final class RivetSqlDumpFilter
                     if ($restore && ($this->prov[strtolower($vx)] ?? '') !== $name) {
                         $this->fail($name . ' may only be set to a literal or to a user variable saved from @@' . strtolower($name) . ' earlier in the dump');
                     }
+                    if ($name === 'TIME_ZONE' && !isset($this->tzSaved[strtolower($vx)])) {
+                        $this->fail('TIME_ZONE may only be set to \'+00:00\' or to a user variable saved from @@time_zone earlier in the dump');
+                    }
                     // user variable = user variable: no provenance is carried over, and the target loses the one it had (IT-RT5: it used to keep it)
                 }
             } elseif ($vt === 'S') {
@@ -1958,6 +2189,10 @@ final class RivetSqlDumpFilter
                 }
                 if (preg_match('/ANSI|ORACLE|DB2|MSSQL|POSTGRES|MAXDB|NO_BACKSLASH/i', $vx)) {
                     $this->fail('a value that could change quoting or escaping is not accepted in SET');
+                }
+                if ($name === 'TIME_ZONE' && $vx !== "'+00:00'" && $vx !== '"+00:00"') {
+                    // IT-RT14: 'SYSTEM' follows the server's OS zone, a named zone needs the zone tables: the test server and the target differ. mysqldump writes '+00:00' (its --tz-utc)
+                    $this->fail('TIME_ZONE may only be set to \'+00:00\' (or restored from the variable that saved it), not ' . substr($vx, 0, 40));
                 }
                 if ($name === 'SQL_MODE') {
                     // IT-RT5: an allowlist of mode names (an unknown or future mode could change how the server reads quotes or backslashes)
@@ -1974,6 +2209,9 @@ final class RivetSqlDumpFilter
                     $this->collationValue($t[$i][1], true);
                 }
             } elseif ($vt === 'W') {
+                if ($name === 'TIME_ZONE') {
+                    $this->fail('TIME_ZONE may only be set to \'+00:00\' (or restored from the variable that saved it)');
+                }
                 if ($name === 'COLLATION_CONNECTION') {
                     $this->collationValue($vx, true);
                 } elseif (str_starts_with($name, 'CHARACTER_SET')) {
@@ -1994,7 +2232,7 @@ final class RivetSqlDumpFilter
                 $this->fail('an unusual value in SET is not accepted');
             }
             if ($userVar !== '') {
-                unset($this->prov[$userVar]);   // overwritten with something that is not a saved system variable
+                unset($this->prov[$userVar], $this->tzSaved[$userVar]);   // overwritten with something that is not a saved system variable
             }
             $i++;
             if ($i < $n) {
@@ -2143,8 +2381,14 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
     $targetDb = '';
     $definersFile = '';
     $binlogNoTrust = false;
+    $ownSchema = '';
+    $ownCi = false;
     foreach (array_slice($argv, 1) as $arg) {
-        if ($arg === '--check-account') {
+        if (str_starts_with($arg, '--own-schema=')) {
+            $ownSchema = substr($arg, 13);   // IT-RT14: the target's own schema: nameable in a CREATE VIEW only, exact spelling
+        } elseif ($arg === '--own-schema-ci') {
+            $ownCi = true;
+        } elseif ($arg === '--check-account') {
             $checkAccount = true;
         } elseif (str_starts_with($arg, '--target-db=')) {
             $targetDb = substr($arg, 12);
@@ -2192,6 +2436,9 @@ if (PHP_SAPI === 'cli' && isset($argv[0]) && realpath($argv[0]) === __FILE__) {
         }
         $filter = new RivetSqlDumpFilter($deny, $serverVersion, $currentUser, $privs);
         $filter->setBinlogNoTrust($binlogNoTrust);
+        if ($ownSchema !== '') {
+            $filter->setOwnSchema($ownSchema, $ownCi);
+        }
         $filter->run($fh);
         if ($definersFile !== '' && @file_put_contents($definersFile, implode("\n", $filter->definers()) . "\n") === false) {
             fwrite(STDERR, "cannot write {$definersFile}\n");

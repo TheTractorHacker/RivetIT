@@ -377,10 +377,11 @@ _restore_account_reason() {
 # _restore_server_has_public_role VERSION: IT-RT13 (same rule as setupServerHasPublicRole in setup/setup_functions.php): only MariaDB >= 10.11 has the PUBLIC role;
 # MySQL (any version) and older MariaDB cannot. An unreadable version counts as "has it" (fail closed).
 _restore_server_has_public_role() {
-    local v="${1:-}"
+    local v="${1:-}" vc="${2:-}"
     v="${v#"${v%%[![:space:]]*}"}"
     [[ -n "${v}" ]] || return 0
-    [[ "${v,,}" == *mariadb* ]] || return 1
+    # IT-RT14: VERSION() is rewritten by "mariadbd --version=8.0.x" and by SQL proxies; @@version_comment still says MariaDB (version unknown: fail closed)
+    if [[ "${v,,}" != *mariadb* ]]; then [[ "${vc,,}" == *mariadb* ]]; return; fi
     v="${v#5.5.5-}"
     [[ "${v}" =~ ^([0-9]+)\.([0-9]+) ]] || return 0
     (( BASH_REMATCH[1] > 10 || (BASH_REMATCH[1] == 10 && BASH_REMATCH[2] >= 11) ))
@@ -395,11 +396,12 @@ _restore_account_reason_in() {
     # IT-RT13: parity with the setup wizard (setupCheckRestoreSql): a failure of the PUBLIC statement means "no PUBLIC grants" only where the server cannot have a PUBLIC
     # role (MySQL, MariaDB < 10.11) or on a plain syntax error (1064); on MariaDB >= 10.11 any other failure (a dropped connection, a privilege error) could be hiding
     # table- or routine-level PUBLIC grants, so the restore is refused instead of reading "|| true" as "none"
-    local pub_err pub_rc=0 pub_ver
+    local pub_err pub_rc=0 pub_ver pub_vc
     pub_err="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' 2>&1 >> "${grants_file}")" || pub_rc=$?
     if [[ ${pub_rc} -ne 0 && "${pub_err}" != *"ERROR 1064"* ]]; then
         pub_ver="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
-        if _restore_server_has_public_role "${pub_ver}"; then
+        pub_vc="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@version_comment' 2>/dev/null | head -n1 || true)"
+        if _restore_server_has_public_role "${pub_ver}" "${pub_vc}"; then
             echo "SHOW GRANTS FOR PUBLIC failed (${pub_err:0:120}), so the privileges granted to every account cannot be checked"; return 1
         fi
     fi
@@ -585,23 +587,32 @@ rivetit_backup_dump_check() {
         local defaults_file="$1" dump="$2" db="$3" php_bin="${4:-php}" deny_file privs_file cur_user server_version binlog_v rc=0 args=()
         deny_file="$(mktemp)" || exit 70
         privs_file="$(mktemp)" || { rm -f -- "${deny_file}"; exit 70; }
-        trap 'rm -f -- "${deny_file}" "${deny_file}.f" "${privs_file}"' EXIT
+        trap 'rm -f -- "${deny_file}" "${privs_file}"' EXIT
         MYSQL_SANDBOX_ARGS=()
         # die() exits the shell it runs in: probe in a nested subshell first, so an unsuitable client is exit 71 and not a stray exit 1
         ( mysql_require_sandbox ) >/dev/null 2>&1 || exit 71
         mysql_require_sandbox >/dev/null 2>&1
         mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null || exit 72
         server_version="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
-        if _restore_account_reason "${defaults_file}" "${db}" "${deny_file}" "${privs_file}" >/dev/null 2>&1; then
+        local acct_why=""
+        if acct_why="$(_restore_account_reason "${defaults_file}" "${db}" "${deny_file}" "${privs_file}" 2>/dev/null)"; then
             cur_user="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null | head -n1 || true)"
             binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
             [[ "${binlog_v}" != $'1\t0' ]] || args+=(--binlog-no-trust)
             args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
             [[ -z "${cur_user}" ]] || args+=(--current-user="${cur_user}")
+        else
+            # IT-RT14: the backup account is not confined to the application schema, so the privilege checks cannot run (the restore does not run them either for a
+            # privileged restore: it only warns about a DEFINER); the operator is told on stderr (the caller captures stdout only) that the restore tools refuse this
+            # account unless RIVETIT_RESTORE_ALLOW_PRIVILEGED=1, instead of the backup looking fine
+            echo "NOTE: the database account of this backup is not confined to '${db}' (${acct_why:-no reason given}); the privilege checks were skipped, and a restore as this account is refused unless RIVETIT_RESTORE_ALLOW_PRIVILEGED=1" >&2
         fi
-        # the target's own schema is not "another database": SHOW CREATE VIEW writes view bodies as `<schema>`.`<table>`.`<column>`
-        grep -vixF -- "${db}" "${deny_file}" > "${deny_file}.f" 2>/dev/null || true
-        "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}.f" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
+        # IT-RT14: the target's own schema stays on the deny list; the checker is told its name and lets a CREATE VIEW (only) qualify with it, exact spelling
+        # (no second, predictable temp file: the filtered list used to be "${deny_file}.f" in /tmp, which a local account could plant)
+        args+=(--own-schema="${db}")
+        [[ "$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && args+=(--own-schema-ci)
+        # IT-RT14: bounded (the checker reads about 9 MB/s): a stuck or very slow run ends as exit 124, which deploy/backup.sh reports as "the restore check did not complete"
+        timeout "${RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT:-1800}" "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
         exit "${rc}"
     )
 }
@@ -666,9 +677,11 @@ sql_dump_preflight() {
     # IT-RT6: "/*M!100616" comments are executed only by MariaDB >= 10.6.16; the checker needs to know which server will read the dump.
     local server_version
     server_version="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null || true)"
-    # the target's own schema is not "another database": SHOW CREATE VIEW writes view bodies as `<schema>`.`<table>`.`<column>` (mysqldump / mariadb-dump keep that)
-    grep -vixF -- "${db}" "${deny_file}" > "${deny_file}.f" 2>/dev/null || true; register_tmpfile "${deny_file}.f"
-    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}.f" --server-version="${server_version}" --definers-file="${definers_file}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
+    # IT-RT14: the target's own schema stays on the deny list; the checker is told its name and lets a CREATE VIEW (only) qualify with it, with the exact spelling
+    # (no predictable "${deny_file}.f" in /tmp any more); a case-insensitive match only where the server folds schema names (lower_case_table_names 1/2)
+    filter_args+=(--own-schema="${db}")
+    [[ "$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && filter_args+=(--own-schema-ci)
+    out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" --definers-file="${definers_file}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
     fi

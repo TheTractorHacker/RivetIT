@@ -303,7 +303,7 @@ EOF
         filter_out="$(rivetit_backup_dump_check "${defaults_file}" "${sql_file}" "${DB_NAME}" "${PHP_BIN:-php}")" || filter_rc=$?
         if [[ ${filter_rc} -ge 70 && ${filter_rc} -le 72 ]]; then
             filter_rc=0
-            filter_out="$("${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
+            filter_out="$(timeout "${RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT:-1800}" "${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
         fi
         if [[ ${filter_rc} -eq 3 ]]; then
             warn "This backup was written, but the restore tools would REFUSE its database dump: ${filter_out:0:400}. Open the dump at the line it names, fix that object (or restore with the in-app tools) and back up again."

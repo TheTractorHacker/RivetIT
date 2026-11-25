@@ -70,9 +70,10 @@ if (!class_exists('SetupRestoreRefused')) {
 
 if (!function_exists('setupServerHasPublicRole')) {
     /** IT-RT12: only MariaDB >= 10.11 has the PUBLIC role; MySQL (any version) and older MariaDB cannot. An unreadable version counts as "has it" (fail closed). */
-    function setupServerHasPublicRole(string $serverInfo): bool {
+    function setupServerHasPublicRole(string $serverInfo, string $versionComment = ''): bool {
         if (stripos($serverInfo, 'mariadb') === false) {
-            return trim($serverInfo) === '';
+            // IT-RT14: the handshake string is rewritten by "mariadbd --version=8.0.x" and by SQL proxies; @@version_comment still says what the server is (MariaDB: unknown version, fail closed)
+            return trim($serverInfo) === '' || stripos($versionComment, 'mariadb') !== false;
         }
         $v = preg_replace('/^5\.5\.5-/', '', trim($serverInfo));
         if (!preg_match('/^(\d+)\.(\d+)/', (string) $v, $m)) {
@@ -190,7 +191,7 @@ if (!function_exists('setupCheckRestoreSql')) {
             $pubErr = (int) $e->getCode();
             $pubRows = null;
         }
-        if ($pubRows === null && $pubErr !== 1064 && setupServerHasPublicRole(method_exists($mysqli, 'rt12ServerInfo') ? (string) $mysqli->rt12ServerInfo() : (string) ($mysqli->server_info ?? ''))) {
+        if ($pubRows === null && $pubErr !== 1064 && setupServerHasPublicRole(method_exists($mysqli, 'rt12ServerInfo') ? (string) $mysqli->rt12ServerInfo() : (string) ($mysqli->server_info ?? ''), (string) ($one('SELECT @@version_comment') ?? ''))) {
             throw new SetupRestoreRefused('SHOW GRANTS FOR PUBLIC failed (error ' . $pubErr . ')', 'the privileges granted to every account (PUBLIC) cannot be read; restore with deploy/restore_admin_zip.sh');
         }
         foreach ($pubRows ?? [] as $r) {
@@ -225,10 +226,10 @@ if (!function_exists('setupCheckRestoreSql')) {
         $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
         $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
         $packet = (int) $one('SELECT @@max_allowed_packet');
-        // the application's OWN schema is not "another database": SHOW CREATE VIEW (MariaDB and MySQL) writes view bodies with `<schema>`.`<table>`.`<column>`, so every real
-        // dump of an install with views names it; the filter's deny list is the OTHER schemas the account can see
-        $deny = array_values(array_filter($schemas, static fn (string $n): bool => strtolower($n) !== strtolower($db)));
-        $ctx = ['schemas' => $schemas, 'deny' => $deny, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
+        // IT-RT14: the application's OWN schema stays on the deny list; the filter is told its name and lets a CREATE VIEW (only) qualify with it, with the exact spelling
+        // (schema names are case-sensitive unless lower_case_table_names is 1 or 2). The old exclusion let trigger / routine bodies name it as well.
+        $lctn = $all('SELECT @@lower_case_table_names');
+        $ctx = ['schemas' => $schemas, 'deny' => $schemas, 'own' => $db, 'ownCi' => $lctn !== null && isset($lctn[0]) && in_array((string) $lctn[0][0], ['1', '2'], true), 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
         $fh = @fopen($sqlPath, 'rb');
         if (!$fh) {
             throw new SetupRestoreRefused('cannot read db.sql', 'cannot read db.sql');
@@ -245,6 +246,11 @@ if (!function_exists('setupCheckRestoreSql')) {
             });
             $f->run($fh);
         } catch (RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'max_allowed_packet') && $stmtCap >= 256 * 1024 * 1024 && $packet - 16 >= 256 * 1024 * 1024) {
+                // IT-RT14: the binding cap is the wizard's own 256 MB, not the server's packet: telling the admin to raise max_allowed_packet would not help
+                throw new SetupRestoreRefused('a statement exceeds the wizard\'s statement limit (' . $stmtCap . '): ' . substr($e->getMessage(), 0, 200),
+                    'db.sql holds a statement larger than the browser restore accepts (256 MB); restore with deploy/restore_admin_zip.sh');
+            }
             if (str_contains($e->getMessage(), 'max_allowed_packet')) {
                 throw new SetupRestoreRefused('a statement exceeds the target\'s max_allowed_packet (' . $packet . '): ' . substr($e->getMessage(), 0, 200),
                     'db.sql holds a statement larger than the database server accepts (max_allowed_packet); raise it or restore with deploy/restore_admin_zip.sh');
@@ -281,6 +287,9 @@ if (!function_exists('setupRestoreFilter')) {
     function setupRestoreFilter(array $ctx): RivetSqlDumpFilter {
         $f = new RivetSqlDumpFilter($ctx['deny'] ?? $ctx['schemas'], $ctx['version'], $ctx['cur'], $ctx['privs']);
         $f->setBinlogNoTrust($ctx['binlog']);
+        if (($ctx['own'] ?? '') !== '') {
+            $f->setOwnSchema((string) $ctx['own'], !empty($ctx['ownCi']));   // IT-RT14
+        }
 
         return $f;
     }
@@ -468,20 +477,22 @@ if (!class_exists('SetupDiskBudget', false)) {
             // IT-RT13: the shared reservation file only coordinates CONCURRENT requests. When it cannot be trusted (another local account pre-created the directory,
             // a link, a file it owns) the request used to be refused, so one local account could block every setup restore. It now falls back to the live free-space
             // floor alone (this request's own chunk against the real free space; the byte caps are unchanged): other requests are no longer counted, but nobody is locked out.
-            if (!$this->lockDirOk(true) || is_link($this->lockFile)) {
+            // IT-RT14: without the posix extension the owner of the directory / file cannot be checked and the directory name would be one shared name ("rivetit-setup-u"): no shared file then
+            if (!function_exists('posix_geteuid') || !$this->lockDirOk(true) || is_link($this->lockFile)) {
                 return $this->reserveUnshared();
             }
             $fh = @fopen($this->lockFile, 'c+');
             if ($fh === false) {
                 return $this->reserveUnshared();
             }
-            @chmod($this->lockFile, 0600);
+            // IT-RT14: the inode / owner / link checks come BEFORE any chmod (a chmod follows a link that was swapped in after the open)
             $fst = @fstat($fh);
             $lst = @lstat($this->lockFile);
-            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile) || (function_exists('posix_geteuid') && (int) $fst['uid'] !== posix_geteuid())) {
+            if ($fst === false || $lst === false || (int) $fst['ino'] !== (int) $lst['ino'] || is_link($this->lockFile) || (int) $fst['uid'] !== posix_geteuid()) {
                 fclose($fh);
                 return $this->reserveUnshared();
             }
+            @chmod($this->lockFile, 0600);
             try {
                 if (!flock($fh, LOCK_EX)) {
                     return $this->reserveUnshared();
@@ -493,7 +504,7 @@ if (!class_exists('SetupDiskBudget', false)) {
                 $now = time();
                 foreach ($map as $k => $e) {
                     $alive = is_array($e) && ($now - (int) ($e['t'] ?? 0)) < 21600
-                        && (!function_exists('posix_kill') || !isset($e['pid']) || @posix_kill((int) $e['pid'], 0));
+                        && (!function_exists('posix_kill') || !isset($e['pid']) || @posix_kill((int) $e['pid'], 0));   // (the file is only used with posix present)
                     if (!$alive || $k === $this->token) {
                         unset($map[$k]);
                         continue;
