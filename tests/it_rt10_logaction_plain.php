@@ -37,5 +37,13 @@ itrtOk(!preg_match('/[\x00-\x09\x0b-\x1f]/', $row('R10LOG ctl%')), 'B3: no contr
 itrtOk($row('R10LOG json%') === 'R10LOG json API says {"err":1} on C:\\new\\temp', 'B4: escaped double quotes undone, \\n and \\t of a Windows path untouched: ' . $row('R10LOG json%'));
 itrtOk($row('R10LOG uncB%') === 'R10LOG uncB \\\\fs01\\new-share for O\'Neil', 'B5: a raw UNC path beside an escaped name keeps its backslashes: ' . $row('R10LOG uncB%'));
 itrtOk($row('R10LOG bs%') === 'R10LOG bs C:\\\\Temp share', 'B6: a backslash-only escaped value is left as the escaped text (cosmetic, as before IT-RT10): ' . $row('R10LOG bs%'));
+// IT-RT11: the two approval handlers logged the task name through nullable_htmlentities (an apostrophe was stored as &#039;): they log the raw name now
+foreach (['client/post.php', 'guest/guest_post.php'] as $f) {
+    $src = (string) file_get_contents("$root/$f");
+    preg_match_all('/logAction\("Task", "Edit", [^\n]*approved task[^\n]*\n/', $src, $mm);
+    itrtOk($mm[0] !== [] && !preg_grep('/\$task_name\b/', $mm[0]), "C1: $f logs the raw task name, not the htmlentities'd \$task_name");
+}
+logAction('Task', 'Edit', 'R10LOG appr Contact ' . logPlain(sanitizeInput("o'neil@example.test")) . " approved task Bob's \\ task (approval 1)");
+itrtOk($row('R10LOG appr%') === "R10LOG appr Contact o'neil@example.test approved task Bob's \\ task (approval 1)", 'C2: an approval log line with an apostrophe e-mail and a raw task name is stored as typed: ' . $row('R10LOG appr%'));
 mysqli_query($m, "DELETE FROM logs WHERE log_description LIKE 'R10LOG%'");
 itrtDone();
