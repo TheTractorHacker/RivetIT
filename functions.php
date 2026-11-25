@@ -3340,7 +3340,8 @@ function addToMailQueue($data) {
         $from_name = strval($email['from_name']);
         $recipient = strval($email['recipient']);
         // IT-DS-10/54: callers hand over display names that went through sanitizeInput() (O\'Brien); undo it once here, as the template engine does for its values.
-        $recipient_name = mailTemplateUndoSqlEscape(strval($email['recipient_name']));
+        // IT-RT12: a caller that builds its mail from RAW values says so with 'recipient_name_raw' => true: a raw name such as DOMAIN\user is stored as typed
+        $recipient_name = !empty($email['recipient_name_raw']) ? strval($email['recipient_name']) : mailTemplateUndoSqlEscape(strval($email['recipient_name']));
         $subject = strval($email['subject']);
         $body = strval($email['body']);
         $cal_str = isset($email['cal_str']) ? strval($email['cal_str']) : '';

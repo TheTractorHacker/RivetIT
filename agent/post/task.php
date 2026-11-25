@@ -582,6 +582,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
                     'from_name' => $ticket_from['name'],
                     'recipient' => $email,
                     'recipient_name' => $name,
+                    'recipient_name_raw' => true,
                     'subject' => $subject,
                     'body' => $body
                 ];
@@ -606,6 +607,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
                 'from_name' => $ticket_from['name'],
                 'recipient' => $contact_email,
                 'recipient_name' => $contact_name,
+                'recipient_name_raw' => true,
                 'subject' => $subject,
                 'body' => $body
             ];
@@ -624,6 +626,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
                 'from_name' => $ticket_from['name'],
                 'recipient' => (string) $technical_contact['contact_email'],
                 'recipient_name' => (string) $technical_contact['contact_name'],
+                'recipient_name_raw' => true,
                 'subject' => $subject,
                 'body' => $body
             ];
@@ -643,6 +646,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
                 'from_name' => $ticket_from['name'],
                 'recipient' => (string) $billing_contact['contact_email'],
                 'recipient_name' => (string) $billing_contact['contact_name'],
+                'recipient_name_raw' => true,
                 'subject' => $subject,
                 'body' => $body
             ];
