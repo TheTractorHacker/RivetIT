@@ -60,7 +60,7 @@ itrtOk(($exr['type'] ?? '') === 'range' || ($exr['key'] ?? '') === 'PRIMARY', 'C
 
 // C3: cron prune statements (taken from cron/cron.php itself)
 $cron = (string) file_get_contents($root . '/cron/cron.php');
-preg_match_all('/@mysqli_query\(\$mysqli, "(DELETE (?:FROM|r FROM) login_recognition[^"]*)"\);/', $cron, $cm);
+preg_match_all('/mysqli_query\(\$mysqli, "(DELETE (?:FROM|r FROM) login_recognition[^"]*)"\);/', $cron, $cm);
 itrtOk(count($cm[1]) === 2, 'C3a: cron.php has the two recognition prune statements');
 $mysqli = $m;
 mysqli_query($m, "INSERT INTO login_recognition (user_id, bucket, last_seen) VALUES ($u, '198.19.112.20', UTC_TIMESTAMP() - INTERVAL 29 DAY), ($u, '198.19.112.21', NOW() - INTERVAL 40 DAY), (999001, '198.19.112.22', NOW())");
