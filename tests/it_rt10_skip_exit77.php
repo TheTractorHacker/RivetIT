@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT10: a test that prints SKIP for a whole-test prerequisite must exit 77 (SKIPPED in tests/support/run_tests.sh), never 0 (counted as PASS). Static scan of tests/*.php:
  * a line that echoes/prints "SKIP" and exits 0 on the same or the next statement line is reported, except the files listed in $known (other lanes' files, tracked in the round-10 report). */
-$known = ['it_rt9_local_limiter.php', 'it_rt2_setup_wizard_gates.php', 'it_rt3_setup_wizard_keyfile.php', 'it_rt2_setup_cli_scratch_keyfile.php'];   // IT-RT11: backup_rmm_postgres.php now exits 77 too (it was listed here)
+$known = [];   // IT-RT12: the four files that used to be listed here exit 77 now; a new whole-test SKIP that exits 0 is reported
 $bad = [];
 foreach (glob(__DIR__ . '/*.php') as $f) {
     if (in_array(basename($f), $known, true) || basename($f) === basename(__FILE__)) { continue; }

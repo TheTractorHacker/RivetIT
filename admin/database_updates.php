@@ -13144,16 +13144,29 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
           KEY `last_seen` (`last_seen`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
         // bucket = the IPv4 address (an IPv4-mapped IPv6 address counts as that IPv4 address) or the first 8 bytes of an IPv6 address in hex + '/64' (rivetAddressBucket())
-        mysqli_query($mysqli, "INSERT IGNORE INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
-            SELECT x.log_user_id, x.b, x.seen FROM (
-              SELECT log_user_id, MAX(log_created_at) AS seen,
-                CASE WHEN LENGTH(INET6_ATON(log_ip)) = 4 THEN INET6_NTOA(INET6_ATON(log_ip))
-                     WHEN LEFT(HEX(INET6_ATON(log_ip)), 24) = '00000000000000000000FFFF' THEN INET6_NTOA(UNHEX(RIGHT(HEX(INET6_ATON(log_ip)), 8)))
-                     ELSE CONCAT(LOWER(LEFT(HEX(INET6_ATON(log_ip)), 16)), '/64') END AS b
-              FROM `logs`
-              WHERE log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_user_id > 0
-                AND log_created_at > (NOW() - INTERVAL 30 DAY) AND INET6_ATON(log_ip) IS NOT NULL
-              GROUP BY log_user_id, b
-            ) x");
+        // IT-RT12: the back-fill used to be ONE INSERT ... SELECT over `logs` filtered on log_created_at (no index: a full scan with shared next-key locks, so every log write on
+        // the site waited for it). Now: start at the 30-day primary-key floor and read 20,000 log_id values at a time with a plain SELECT (consistent, non-locking read), then write
+        // the small grouped result; no statement holds locks on `logs` for longer than one short chunk.
+        $__rr_floor = function_exists('rivetLogsFloorIdSince') ? (int) rivetLogsFloorIdSince($mysqli, 30 * 86400) : 0;
+        $__rr_max = 0;
+        $__rr_res = mysqli_query($mysqli, "SELECT MAX(log_id) FROM `logs`");
+        if ($__rr_res && ($__rr_row = mysqli_fetch_row($__rr_res))) {
+            $__rr_max = (int) $__rr_row[0];
+        }
+        for ($__rr_lo = max(0, $__rr_floor); $__rr_lo <= $__rr_max; $__rr_lo += 20000) {
+            $__rr_hi = $__rr_lo + 20000;
+            mysqli_query($mysqli, "INSERT INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
+                SELECT x.log_user_id, x.b, x.seen FROM (
+                  SELECT log_user_id, MAX(log_created_at) AS seen,
+                    CASE WHEN LENGTH(INET6_ATON(log_ip)) = 4 THEN INET6_NTOA(INET6_ATON(log_ip))
+                         WHEN LEFT(HEX(INET6_ATON(log_ip)), 24) = '00000000000000000000FFFF' THEN INET6_NTOA(UNHEX(RIGHT(HEX(INET6_ATON(log_ip)), 8)))
+                         ELSE CONCAT(LOWER(LEFT(HEX(INET6_ATON(log_ip)), 16)), '/64') END AS b
+                  FROM `logs`
+                  WHERE log_id > $__rr_lo AND log_id <= $__rr_hi
+                    AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_user_id > 0
+                    AND log_created_at > (NOW() - INTERVAL 30 DAY) AND INET6_ATON(log_ip) IS NOT NULL
+                  GROUP BY log_user_id, b
+                ) x ON DUPLICATE KEY UPDATE `last_seen` = GREATEST(`login_recognition`.`last_seen`, x.seen)");
+        }
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.238'");
     }

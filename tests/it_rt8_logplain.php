@@ -23,6 +23,16 @@ $db->query("DELETE FROM logs");
 logAction('Task', 'Edit', "Tech edited task " . mysqli_real_escape_string($db, "Bob's task"));
 dsF_ok((string) $val("SELECT log_description FROM logs ORDER BY log_id DESC LIMIT 1") === "Tech edited task Bob's task", 'IT-RT10: logAction puts a description with an escaped quote back to plain once');
 
+// IT-RT12: round trips of RAW typed text through logAction(). A bare quote means the text is raw (or mixed): stored exactly as typed, backslashes included. The one ambiguous shape,
+// a raw backslash-quote with NO bare quote (it\'s), is indistinguishable from an escaped it's: it is stored as it's (the backslash is lost). Documented here so a change in either
+// direction is noticed; call sites that need exact control wrap their escaped values in logPlain().
+$logOf = function (string $d) use ($db, $val): string { $db->query("DELETE FROM logs"); logAction('Task', 'Edit', $d); return (string) $val("SELECT log_description FROM logs ORDER BY log_id DESC LIMIT 1"); };
+dsF_ok($logOf("raw it's fine") === "raw it's fine", 'RT12: a raw bare quote is stored as typed');
+dsF_ok($logOf("raw it\\'s and a 'bare' one") === "raw it\\'s and a 'bare' one", 'RT12: text with a bare quote AND a backslash-quote is stored exactly as typed');
+dsF_ok($logOf('raw C:\\temp\\new') === 'raw C:\\temp\\new', 'RT12: a raw path with backslashes and no quotes is stored as typed');
+dsF_ok($logOf("raw it\\'s") === "raw it's", 'RT12 (documented limitation): a raw backslash-quote with no bare quote reads as an escaped quote and loses its backslash');
+dsF_ok($logOf("x\\'\\nForged") === "x'\\nForged", 'RT12: an escaped quote is undone but a typed \\n is never turned into a line feed');
+
 // the handlers wrap their sanitizeInput() values
 foreach (['agent/post/task.php', 'agent/post/project.php'] as $f) {
     $src = (string) file_get_contents("$root/$f");

@@ -63,9 +63,38 @@ $tzObj = new DateTimeZone((string) ($tzRow['config_timezone'] ?? 'UTC'));
 date_default_timezone_set($tzObj->getName());
 $mysqli->query("SET time_zone = '" . (new DateTime('now', $tzObj))->format('P') . "'");
 $sessDir = (string) getenv('OIDC_TEST_SESSIONS');
+if ($sessDir === '') {
+    // IT-RT12: self-contained: start the router server ourselves on 127.0.0.1:8765 with a private session folder and a private Redis-down limiter folder, so limiter counters left by an earlier
+    // run (or another test) never turn the token path into 429s, and stop it (by pid) and remove the folders at exit. OIDC_TEST_SESSIONS keeps the old "bring your own server" mode.
+    if (($c0 = @fsockopen('127.0.0.1', 8765, $en0, $es0, 0.3)) !== false) { fclose($c0); echo "SKIP  oidc_provider: 127.0.0.1:8765 is already in use and OIDC_TEST_SESSIONS is not set\n"; exit(77); }
+    $own = sys_get_temp_dir() . '/oidc-test-' . bin2hex(random_bytes(5));
+    @mkdir($own . '/sess', 0700, true);
+    @mkdir($own . '/rl', 0700, true);
+    $env = ['RIVETIT_RL_LOCAL_DIR' => $own . '/rl', 'PATH' => (string) getenv('PATH'), 'PHP_INI_SCAN_DIR' => (string) getenv('PHP_INI_SCAN_DIR'), 'RIVETIT_REDIS_PORT' => (string) (getenv('RIVETIT_REDIS_PORT') ?: '1')];
+    foreach (['RIVETIT_REDIS_HOST', 'RIVETIT_TEST_DB', 'RIVETIT_TEST_DB_SOCK', 'RIVETIT_TEST_DB_HOST', 'RIVETIT_TEST_DB_PORT'] as $ek) { if (getenv($ek) !== false) { $env[$ek] = (string) getenv($ek); } }
+    $srv = proc_open([PHP_BINARY, '-d', 'session.save_path=' . $own . '/sess', '-S', '127.0.0.1:8765', '-t', $root, $root . '/tests/support/oidc_router.php'],
+        [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $sp, $root, $env);
+    register_shutdown_function(static function () use ($srv, $own): void {
+        if (is_resource($srv)) { proc_terminate($srv); proc_close($srv); }
+        if (is_dir($own)) {
+            foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($own, FilesystemIterator::SKIP_DOTS), RecursiveIteratorIterator::CHILD_FIRST) as $f) { $f->isDir() ? @rmdir($f->getPathname()) : @unlink($f->getPathname()); }
+            @rmdir($own);
+        }
+    });
+    for ($i = 0; $i < 50; $i++) { if (($c0 = @fsockopen('127.0.0.1', 8765, $en0, $es0, 0.2)) !== false) { fclose($c0); break; } usleep(100000); }
+    $sessDir = $own . '/sess';
+    $rlOwnDir = $own . '/rl';
+}
 if ($sessDir === '' || !is_dir($sessDir)) {
     fwrite(STDERR, "Set OIDC_TEST_SESSIONS to the session.save_path the test server uses.\n");
     exit(2);
+}
+/** IT-RT12: forget the limiter counters of the server this run started (Redis-down fallback files), so each section has the whole per-minute budget. No-op with a bring-your-own server. */
+function rlReset(): void
+{
+    global $rlOwnDir;
+    if (!isset($rlOwnDir)) { return; }
+    foreach ((array) glob($rlOwnDir . '/*/*') as $f) { @unlink($f); }
 }
 $BASE = 'http://127.0.0.1:8765';
 $ISS = 'https://127.0.0.1:8765';   // what the configured base URL yields: https:// + host (IntegrationAuth::issuer)
@@ -197,6 +226,16 @@ $CLIENT_DEPT = 18;
 // later section would fail for that reason alone: say so and exit 77 (SKIPPED), not a wall of failures.
 $haveDemo = (int) ($mysqli->query("SELECT (SELECT COUNT(*) FROM contacts WHERE contact_id = $CONTACT_ID AND contact_client_id = $CLIENT_DEPT AND contact_user_id = $USER_ID) + (SELECT COUNT(*) FROM users WHERE user_id = $USER_ID) + (SELECT COUNT(*) FROM clients WHERE client_id = $CLIENT_DEPT)")->fetch_row()[0] ?? 0);
 if ($haveDemo < 3) {
+    // IT-RT12: seed the three rows (scratch database only: the name was checked above) instead of skipping, so the token / userinfo / replay sections run on a db.sql-only database.
+    $mysqli->query("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
+    $mysqli->query("INSERT IGNORE INTO clients SET client_id = $CLIENT_DEPT, client_name = 'OIDC Test Department', client_status = 'Active'");
+    $mysqli->query("INSERT IGNORE INTO users SET user_id = $USER_ID, user_name = 'Sophie Tran', user_email = 'sophie.tran@summitridge.example', user_type = 2, user_status = 1, user_role_id = 0, user_password = 'x'");
+    $mysqli->query("INSERT IGNORE INTO contacts SET contact_id = $CONTACT_ID, contact_name = 'Sophie Tran', contact_email = 'sophie.tran@summitridge.example', contact_client_id = $CLIENT_DEPT, contact_user_id = $USER_ID");
+    $mysqli->query("INSERT IGNORE INTO user_roles SET role_id = 1, role_name = 'Seeded admin role (oidc test)', role_is_admin = 1");
+    $mysqli->query("INSERT IGNORE INTO users SET user_id = 9, user_name = 'Seed Admin', user_email = 'seed.admin@scratch.invalid', user_type = 1, user_status = 1, user_role_id = (SELECT role_id FROM user_roles WHERE role_is_admin = 1 ORDER BY role_id LIMIT 1), user_password = 'x'");
+    $haveDemo = (int) ($mysqli->query("SELECT (SELECT COUNT(*) FROM contacts WHERE contact_id = $CONTACT_ID AND contact_client_id = $CLIENT_DEPT AND contact_user_id = $USER_ID) + (SELECT COUNT(*) FROM users WHERE user_id = $USER_ID) + (SELECT COUNT(*) FROM clients WHERE client_id = $CLIENT_DEPT)")->fetch_row()[0] ?? 0);
+}
+if ($haveDemo < 3) {
     echo "SKIP  oidc_provider: the demo fixtures (contact $CONTACT_ID, portal login $USER_ID, department $CLIENT_DEPT) are not in this database; load the demo data set or seed them (see the header)\n";
     exit(77);
 }
@@ -205,7 +244,7 @@ $hash = password_hash($PORTAL_PW, PASSWORD_DEFAULT);
 $st = $mysqli->prepare("UPDATE users SET user_password = ?, user_status = 1, user_archived_at = NULL, user_token = NULL WHERE user_id = ?");
 $st->bind_param('si', $hash, $USER_ID);
 $st->execute();
-$mysqli->query("UPDATE settings SET config_client_portal_enable = 1");
+$mysqli->query("UPDATE settings SET config_client_portal_enable = 1, config_module_enable_training = 1");   // IT-RT12: the LMS control call needs the Training module on
 $mysqli->query("DELETE FROM user_settings WHERE user_id = $USER_ID AND 0");
 $mysqli->query("UPDATE clients SET client_archived_at = NULL, client_status = 'Active' WHERE client_id = $CLIENT_DEPT");
 $mysqli->query("DELETE FROM contact_odoo_links WHERE contact_id = $CONTACT_ID");
@@ -247,6 +286,7 @@ $ssoNoReg = IntegrationAuth::createClient($mysqli, 'OIDC TEST sso but unregister
 
 // ================================================================================================================ discovery + JWKS
 echo "== discovery and JWKS\n";
+rlReset();
 $d = http('GET', '/.well-known/openid-configuration');
 t('discovery 200 json', $d['status'] === 200 && str_contains($d['h']['content-type'][0] ?? '', 'application/json'));
 $doc = $d['json'] ?? [];
@@ -272,6 +312,7 @@ t('discovery/JWKS cacheable for 5 minutes, POST refused', str_contains($jw['h'][
 
 // ================================================================================================================ happy path (real portal login)
 echo "== happy path: code + PKCE with a real portal login\n";
+rlReset();
 $jar = newJar();
 $state = 'state_' . bin2hex(random_bytes(8));
 $nonce = 'nonce_' . bin2hex(random_bytes(8));
@@ -334,6 +375,7 @@ t('userinfo does not read the token from the query string or body', http('GET', 
 
 // ================================================================================================================ replay revokes
 echo "== code replay\n";
+rlReset();
 $replay = exchange($code);
 t('replay of a used code: invalid_grant', $replay['status'] === 400 && ($replay['json']['error'] ?? '') === 'invalid_grant');
 t('replay revoked the tokens issued from the code', http('GET', '/oidc/userinfo', ['headers' => ['Authorization: Bearer ' . $access]])['status'] === 401);
@@ -341,6 +383,7 @@ t('replay is audited as code_replay', events('code_replay') >= 1 && (int) q("SEL
 
 // ================================================================================================================ authorize refusals
 echo "== authorize: request validation\n";
+rlReset();
 $ck = portalSession();
 foreach ([
     'wrong host' => 'https://evil.example/auth/callback',
@@ -404,6 +447,7 @@ $r = http('GET', '/oidc/authorize?' . authq(['prompt' => 'none']), ['cookie' => 
 t('prompt=none without a session: login_required to the client, no page', ($r['loc'] ? (qs($r['loc'])['error'] ?? '') : '') === 'login_required' && str_starts_with((string) $r['loc'], $REDIRECT));
 
 echo "== authorize: who is signing in\n";
+rlReset();
 $r = http('GET', '/oidc/authorize?' . authq(['next' => 'https://evil.example/', 'redirect' => '//evil.example', 'last_visited' => b64u('https://evil.example')]));
 t('no session: login redirect target is fixed; extra redirect-looking params are ignored', $r['status'] === 302 && $r['loc'] === '/login.php');
 $r = http('GET', '/oidc/authorize');
@@ -460,7 +504,7 @@ $mysqli->query("UPDATE clients SET client_status = 'Active' WHERE client_id = $C
 $mysqli->query("UPDATE settings SET config_client_portal_enable = 0");
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $ck]);
 t('department portal switched off: refused', $r['status'] === 403 && events('policy:portal_disabled') >= 1);
-$mysqli->query("UPDATE settings SET config_client_portal_enable = 1");
+$mysqli->query("UPDATE settings SET config_client_portal_enable = 1, config_module_enable_training = 1");   // IT-RT12: the LMS control call needs the Training module on
 $mysqli->query("INSERT INTO user_settings (user_id, user_config_force_mfa) VALUES ($USER_ID, 1) ON DUPLICATE KEY UPDATE user_config_force_mfa = 1");
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $ck]);
 t('administrator-required 2FA not enrolled yet: refused', $r['status'] === 403 && events('policy:mfa_enrollment_required') >= 1);
@@ -476,6 +520,7 @@ t('policy: eligible contact is allowed again', QualityAccessPolicy::allows($CONT
 t('policy: unknown contact refused', QualityAccessPolicy::allows(999999, $mysqli)['ok'] === false);
 
 echo "== authorize: provider switched off\n";
+rlReset();
 OidcConfig::saveSettings($mysqli, false, 480, 300, 300, 1);
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $ck]);
 t('provider off: authorize shows a plain unavailable page', $r['status'] === 503 && $r['loc'] === null && events('provider_disabled') >= 1);
@@ -484,6 +529,7 @@ t('provider off: policy refuses', QualityAccessPolicy::allows($CONTACT_ID, $mysq
 OidcConfig::saveSettings($mysqli, true, 480, 300, 300, 1);
 
 echo "== authorize: sign-in age\n";
+rlReset();
 $stale = portalSession(['portal_auth_time' => time() - 9 * 3600]);
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $stale]);
 t('session older than 8 h: re-authentication prompt, no code', $r['status'] === 200 && $r['loc'] === null && str_contains($r['body'], 'Sign in again') && !str_contains($r['body'], 'code='));
@@ -521,6 +567,7 @@ t('stale -> re-auth -> real login -> resume issues a code', $ld['loc'] === '/oid
 // ================================================================================================================ administrator sign-in
 // An administrator opens Quality as themselves: no department contact. The principal stored in the "contact id" columns is the NEGATIVE user id.
 echo "== administrator sign-in\n";
+rlReset();
 // The abuse limiter counts refusals per address over 10 minutes (60 on authorize) and the sections above already produced many on purpose.
 // Keep those audit rows (later sections read them) but file them under another address so this section starts with a clean budget.
 $mysqli->query("UPDATE oidc_events SET oev_ip = '10.9.9.9'");
@@ -541,6 +588,7 @@ $resetAdmin = function () use ($mysqli, $ADMIN_UID, $ADM_ROLE): void {
 };
 
 echo "-- (a) happy path\n";
+rlReset();
 $authStart = time() - 60;
 $adm = agentSession($ADMIN_UID, ['agent_auth_time' => $authStart]);
 [$ac, $ast, $anonce, $ar] = authorizeCode($adm);
@@ -581,6 +629,7 @@ t('policy: live administrator allowed; user id 0 / unknown refused', QualityAcce
     && QualityAccessPolicy::allows(-999999, $mysqli)['reason'] === 'admin_not_found');
 
 echo "-- (b) non-administrators\n";
+rlReset();
 $techS = agentSession($TECH_UID);
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $techS]);
 t('technician (non-admin role) agent session: refused, no redirect, audited policy:not_administrator', $r['status'] === 403 && $r['loc'] === null && !str_contains($r['body'], 'code=') && events('policy:not_administrator') >= 1, 'status ' . $r['status'] . ' loc ' . ($r['loc'] ?? '-') . ' events ' . json_encode(q('SELECT oev_reason r, COUNT(*) n FROM oidc_events GROUP BY oev_reason')));
@@ -599,6 +648,7 @@ $pcrow = q('SELECT ocode_contact_id FROM oidc_codes WHERE ocode_hash = ?', 's', 
 t('department code row keeps the positive contact id', ($pcrow[0]['ocode_contact_id'] ?? null) == $CONTACT_ID);
 
 echo "-- (c) account state changes\n";
+rlReset();
 // authorize refuses a disabled/archived/demoted administrator outright
 foreach ([
     'disabled' => ["user_status = 0", 'policy:login_disabled'],
@@ -659,6 +709,7 @@ t('provider off: policy refuses an administrator', QualityAccessPolicy::allows($
 OidcConfig::saveSettings($mysqli, true, 480, 300, 300, 1);
 
 echo "-- (d) sign-in age\n";
+rlReset();
 $noTime = craftSession(['logged' => true, 'user_id' => $ADMIN_UID, 'user_type' => 1, 'csrf_token' => 'csrfA']);
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $noTime]);
 t('agent session with no agent_auth_time: re-sign-in page, no code', $r['status'] === 200 && $r['loc'] === null && str_contains($r['body'], 'Sign in again') && !str_contains($r['body'], 'code='));
@@ -683,6 +734,7 @@ t('admin re-sign-in POST ends the agent session and goes to /login.php', $okp['s
 t('the ended agent session no longer yields a code', !str_contains((string) http('GET', '/oidc/authorize?' . authq(), ['cookie' => $oldAdm])['loc'], 'code='));
 
 echo "-- (e) department portal sessions are never administrators\n";
+rlReset();
 // A department person whose portal login shares nothing with an administrator: positive contact id, Odoo-number sub, no role.
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => portalSession()]);
 t('portal session: still a department person (code issued)', str_starts_with((string) $r['loc'], $REDIRECT . '?code='));
@@ -700,6 +752,7 @@ t('agent-shaped session naming a department login (user_type 2 in the database):
 t('policy: a department login id as a principal is refused', QualityAccessPolicy::allows(-$USER_ID, $mysqli)['reason'] === 'not_administrator');
 
 echo "-- (f) kiosk\n";
+rlReset();
 foreach (['kiosk_session', 'kiosk_device', 'is_kiosk'] as $kflag) {
     $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => agentSession($ADMIN_UID, [$kflag => true])]);
     t("administrator session flagged $kflag: refused (403, no redirect)", $r['status'] === 403 && $r['loc'] === null && !str_contains($r['body'], 'code='));
@@ -707,6 +760,7 @@ foreach (['kiosk_session', 'kiosk_device', 'is_kiosk'] as $kflag) {
 t('kiosk refusals are audited', events('kiosk_session') >= 2);
 
 echo "-- (g) audit and discovery\n";
+rlReset();
 t('discovery claims_supported includes rivetit_role (and still no personal claims)', in_array('rivetit_role', $doc['claims_supported'] ?? [], true) && in_array('rivetit_id', $doc['claims_supported'] ?? [], true)
     && !array_intersect(['email', 'phone_number', 'pin'], $doc['claims_supported'] ?? []));
 $live = http('GET', '/.well-known/openid-configuration');
@@ -727,10 +781,12 @@ $mysqli->query("UPDATE oidc_events SET oev_ip = '10.9.9.9'");   // same reason a
 
 // ================================================================================================================ DB 2.6.206: "administrators may open Quality" switch, resume after agent sign-in, re-sign-in page, account menu
 echo "== administrators allowed switch (ops_allow_admins), agent resume, re-sign-in page, account menu\n";
+rlReset();
 $setAllow = static function (bool $on) use ($mysqli): void { OidcConfig::saveSettings($mysqli, true, 480, 300, 300, 1, $on); };
 $setAllow(true);
 
 echo "-- (a) saveSettings / load round trip\n";
+rlReset();
 t('load(): allow_admins is on by default (column default 1)', OidcConfig::load($mysqli)['allow_admins'] === true && (int) q('SELECT ops_allow_admins v FROM oidc_provider_settings WHERE ops_id = 1')[0]['v'] === 1);
 OidcConfig::saveSettings($mysqli, true, 123, 222, 333, 1, false);
 $c = OidcConfig::load($mysqli);
@@ -743,6 +799,7 @@ t('allow_admins is independent of the main switch (provider off, admins off)', O
 $setAllow(true);
 
 echo "-- (b) policy and authorize with administrators switched off\n";
+rlReset();
 $adm = agentSession($ADMIN_UID);
 $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => $adm]);
 t('(control) allowed: authorize issues an administrator a code', str_starts_with((string) $r['loc'], $REDIRECT . '?code='), (string) ($r['loc'] ?? $r['status']));
@@ -778,6 +835,7 @@ t('switched back on: administrator gets a code again', str_starts_with((string) 
 t('switched back on: the earlier access token works again (state read live)', http('GET', '/oidc/userinfo', ['headers' => ['Authorization: Bearer ' . $accAllowed]])['status'] === 200);
 
 echo "-- (c) PortalResume::agentResumeUrl\n";
+rlReset();
 $pv2 = new OidcProvider($mysqli, OidcConfig::load($mysqli));
 $mkPending = static fn(): string => $pv2->createPending(OidcConfig::ssoClient($mysqli, $CLIENT_UID), ['redirect_uri' => $REDIRECT, 'scope' => 'openid', 'state' => 'abcdefgh', 'nonce' => 'nonce1234', 'challenge' => b64u(random_bytes(32)), 'force_login' => 0, 'max_age' => null]);
 $pidA = $mkPending();
@@ -808,6 +866,7 @@ $mysqli->query("UPDATE oidc_pending SET opend_expires_at = NOW() - INTERVAL 1 SE
 t('expired pending id: null', PortalResume::agentResumeUrl($mysqli, [PortalResume::COOKIE => $pidE], $ADMIN_UID) === null);
 
 echo "-- (d) real login.php agent sign-in resumes the request\n";
+rlReset();
 $ADM_PW = 'T3st-Admin-Pw#2026';
 $aph = password_hash($ADM_PW, PASSWORD_DEFAULT);
 $st = $mysqli->prepare('UPDATE users SET user_password = ? WHERE user_id = ?');
@@ -848,6 +907,7 @@ $lgT = http('POST', '/login.php', ['jar' => $jarT, 'body' => ['login' => '1', 'e
 t('non-administrator agent with a pending request: normal landing, not /oidc/authorize', in_array($lgT['status'], [302, 303], true) && $lgT['loc'] !== null && !str_contains((string) $lgT['loc'], 'oidc'), 'status ' . $lgT['status'] . ' loc ' . ($lgT['loc'] ?? '-'));
 
 echo "-- (e) re-sign-in page: display name, Cancel, escaping\n";
+rlReset();
 $evilName = 'Ada <b>"Bold"</b> O\'Neil & <script>alert(1)</script>';
 $st = $mysqli->prepare('UPDATE users SET user_name = ? WHERE user_id = ?');
 $st->bind_param('si', $evilName, $ADMIN_UID);
@@ -873,6 +933,7 @@ $r = http('GET', '/oidc/authorize?' . authq(), ['cookie' => portalSession(['port
 t('department re-sign-in page also names the signed-in login (from the database, not the session)', $r['status'] === 200 && str_contains($r['body'], 'Signed in as <strong>'));
 
 echo "-- (f) admin page switch and account menu\n";
+rlReset();
 $navCs = 'csrf' . bin2hex(random_bytes(8));
 $navAdm = agentSession($ADMIN_UID, ['csrf_token' => $navCs, 'login_time' => time()]);
 $refN = ['Referer: ' . $BASE . '/admin/sso_provider.php'];
@@ -915,8 +976,9 @@ $mysqli->query("UPDATE oidc_events SET oev_ip = '10.9.9.9'");   // keep the abus
 
 // ================================================================================================================ token endpoint
 echo "== token endpoint\n";
+rlReset();
 [$c1, , $n1] = authorizeCode($ck);
-t('(setup) code issued for a crafted fresh portal session', $c1 !== null);
+t('(setup) code issued for a crafted fresh portal session', $c1 !== null, $c1 === null ? 'authorize said ' . (string) (authorizeCode($ck)[3]['status'] ?? '?') . ' ' . substr((string) (authorizeCode($ck)[3]['body'] ?? ''), 0, 120) : '');
 $wrongPw = tokenReq(['grant_type' => 'authorization_code', 'code' => $c1, 'redirect_uri' => $REDIRECT, 'code_verifier' => $VERIFIER], [$CLIENT_UID, 'rvs_wrong']);
 t('wrong client secret: 401 invalid_client, uniform', $wrongPw['status'] === 401 && ($wrongPw['json']['error'] ?? '') === 'invalid_client' && str_contains($wrongPw['h']['www-authenticate'][0] ?? '', 'Basic'));
 $unk = tokenReq(['grant_type' => 'authorization_code', 'code' => $c1, 'redirect_uri' => $REDIRECT, 'code_verifier' => $VERIFIER], ['ic_00000000000000000000', 'rvs_x']);
@@ -1015,6 +1077,7 @@ t('...and if the loser was treated as a replay the winner is revoked, otherwise 
 
 // ================================================================================================================ key rotation
 echo "== signing key rotation\n";
+rlReset();
 [$ca] = authorizeCode($ck);
 $exA = exchange($ca);
 $kidA = (json_decode((string) base64_decode(strtr(explode('.', $exA['json']['id_token'])[0], '-_', '+/')), true) ?: [])['kid'] ?? '';
@@ -1051,6 +1114,7 @@ t('rotation registered with the settings-key rewrap registry', (function () {
 
 // ================================================================================================================ isolation
 echo "== token isolation\n";
+rlReset();
 $ssoOnlyApi = http('POST', '/api/v1/oauth/token', ['body' => ['grant_type' => 'client_credentials', 'client_id' => $CLIENT_UID, 'client_secret' => $CLIENT_SECRET]]);
 t('sso-only client cannot mint an API token', $ssoOnlyApi['status'] === 400 && !isset($ssoOnlyApi['json']['access_token']));
 $ssoAsk = http('POST', '/api/v1/oauth/token', ['body' => ['grant_type' => 'client_credentials', 'client_id' => $CLIENT_UID, 'client_secret' => $CLIENT_SECRET, 'scope' => 'sso']]);
@@ -1066,13 +1130,15 @@ foreach (['SSO access token' => $access . 'x', 'live SSO access token' => (strin
 $lmsTok = http('POST', '/api/v1/oauth/token', ['body' => ['grant_type' => 'client_credentials', 'client_id' => $lms['client_uid'], 'client_secret' => $lms['secret']]]);
 $lmsBearer = (string) ($lmsTok['json']['access_token'] ?? '');
 t('(setup) LMS token minted', $lmsTok['status'] === 200 && $lmsBearer !== '');
-t('LMS token works on /api/v1/lms (control)', http('GET', '/api/v1/lms/courses', ['headers' => ['Authorization: Bearer ' . $lmsBearer]])['status'] === 200);
+$lmsCtl = http('GET', '/api/v1/lms/courses', ['headers' => ['Authorization: Bearer ' . $lmsBearer]]);
+t('LMS token works on /api/v1/lms (control)', $lmsCtl['status'] === 200, 'status ' . $lmsCtl['status'] . ' ' . substr((string) $lmsCtl['body'], 0, 150));
 t('LMS token rejected at /oidc/userinfo', http('GET', '/oidc/userinfo', ['headers' => ['Authorization: Bearer ' . $lmsBearer]])['status'] === 401);
 t('LMS client credentials rejected at /oidc/token', tokenReq(['grant_type' => 'client_credentials'], [$lms['client_uid'], $lms['secret']])['status'] === 401);
 t('a legacy-looking hex API key is rejected at /oidc/userinfo', http('GET', '/oidc/userinfo', ['headers' => ['Authorization: Bearer ' . bin2hex(random_bytes(32))]])['status'] === 401);
 
 // ================================================================================================================ portal resume + button
 echo "== portal: resume safety and the Open Quality button\n";
+rlReset();
 foreach (['//evil.example/x', 'https://evil.example/', '/\\evil.example', '../../etc/passwd', 'javascript:alert(1)', str_repeat('A', 43) . '/../x', ''] as $junk) {
     t('PortalResume ignores a junk cookie value (' . substr($junk, 0, 20) . ')', PortalResume::resumeUrl($mysqli, [PortalResume::COOKIE => $junk]) === null);
 }
@@ -1111,6 +1177,7 @@ OidcConfig::saveClient($mysqli, $CLIENT_ID, $REDIRECT . "\nhttps://datum.example
 
 // ================================================================================================================ config validation
 echo "== registration validation (redirect URIs, login URL)\n";
+rlReset();
 foreach (['http://datum.example/cb', 'https://*.example/cb', 'https://datum.example/cb#x', 'ftp://datum.example/cb', 'https://u:p@datum.example/cb', '/relative', 'https://datum.example/' . str_repeat('a', 400), "https://datum.example/a b", 'https://datum.example\\evil'] as $bad) {
     t('redirect URI rejected: ' . substr($bad, 0, 36), OidcConfig::validateRedirectUri($bad) !== null);
 }
@@ -1126,6 +1193,7 @@ t('structural check alone (page render) accepts a plain https URL', OidcConfig::
 
 // ================================================================================================================ admin page
 echo "== admin page\n";
+rlReset();
 $adminCsrf = 'csrf' . bin2hex(random_bytes(8));
 $admin = craftSession(['logged' => true, 'user_id' => 9, 'user_type' => 1, 'csrf_token' => $adminCsrf, 'login_time' => time()]);
 $pg = http('GET', '/admin/sso_provider.php', ['cookie' => $admin]);
@@ -1176,6 +1244,7 @@ $mysqli->query("DELETE FROM user_roles WHERE role_name LIKE 'OIDC TEST%'");
 
 // ================================================================================================================ rate limits (last: they lock this address out for a while)
 echo "== rate limits\n";
+rlReset();
 $mysqli->query('DELETE FROM oidc_events');
 $codes429 = [];
 for ($i = 0; $i < 30; $i++) {

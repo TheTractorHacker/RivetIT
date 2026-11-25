@@ -179,6 +179,11 @@ $has_retention_policy = class_exists(\RivetCore\Compliance\RetentionPolicy::clas
 $log_retention_days = $has_retention_policy ? \RivetCore\Compliance\RetentionPolicy::effectiveDays($compliance_profile, $config_log_retention) : max(0, $config_log_retention);
 $audit_retention_days = $has_retention_policy ? \RivetCore\Compliance\RetentionPolicy::effectiveDays($compliance_profile, $audit_retention_stored) : max(0, $audit_retention_stored);
 
+// IT-RT12: login_recognition (DB 2.6.238) only answers "signed in from this address in the last 30 days" (rivetRecognisedTable), so older rows are dead weight and personal
+// data (a user's address history); they also go with a deleted account. Independent of the log-retention setting. Never fatal: the table may not exist before the update.
+@mysqli_query($mysqli, "DELETE FROM login_recognition WHERE last_seen < (NOW() - INTERVAL 31 DAY)");
+@mysqli_query($mysqli, "DELETE r FROM login_recognition r LEFT JOIN users u ON u.user_id = r.user_id WHERE u.user_id IS NULL");
+
 // Cleanup old audit, app/debug and auth logs.
 if ($log_retention_days >= 1) {
     mysqli_query($mysqli, "DELETE FROM logs WHERE log_created_at < CURDATE() - INTERVAL $log_retention_days DAY");

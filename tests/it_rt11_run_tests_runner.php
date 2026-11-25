@@ -19,5 +19,16 @@ $ok($rc === 1 && str_contains($o, 'strict mode'), 'R2: --fail-on-skip fails when
 $ok($rc === 0, 'R3: --fail-on-skip passes when nothing was skipped');
 [$rc, $o] = $run('ok.sh fail.sh');
 $ok($rc === 1 && str_contains($o, 'FAIL    fail.sh (exit 3)') && str_contains($o, 'boom line'), 'R4: a FAIL prints the end of the test output');
+// IT-RT12: partial skip marker, arg position, timeout, exec bit
+file_put_contents("$dir/part.sh", "echo 'SKIP  redis section'; exit 0\n");
+file_put_contents("$dir/hang.sh", "sleep 30\n");
+[$rc, $o] = $run('ok.sh part.sh');
+$ok($rc === 0 && str_contains($o, 'PARTIAL part.sh') && str_contains($o, 'reason: SKIP  redis section') && str_contains($o, 'skipped 1'), 'R5: exit 0 with a SKIP line is PARTIAL (counted as skipped, default run still passes)');
+[$rc, $o] = $run('ok.sh part.sh --fail-on-skip');
+$ok($rc === 1 && str_contains($o, 'strict mode'), 'R6: --fail-on-skip after the test names still works and fails a PARTIAL');
+exec('cd ' . escapeshellarg($dir) . ' && RT_TIMEOUT=2 bash ' . escapeshellarg(__DIR__ . '/support/run_tests.sh') . ' ok.sh hang.sh 2>&1', $o2, $rc2);
+$ok($rc2 === 1 && str_contains(implode("\n", $o2), 'FAIL    hang.sh (exit 124, timed out after 2s)'), 'R7: a hanging test is killed by RT_TIMEOUT and fails');
+$mode = trim((string) shell_exec('git -C ' . escapeshellarg(dirname(__DIR__)) . ' ls-files -s tests/support/run_tests.sh'));
+$ok($mode === '' || str_starts_with($mode, '100755'), 'R8: run_tests.sh is committed executable (' . substr($mode, 0, 6) . ')');
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

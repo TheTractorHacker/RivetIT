@@ -472,6 +472,15 @@ function deliverQueueRow(array $row): bool {
 /** =======================================================================
  *  SEND: status = 0 (Queued)
  * ======================================================================= */
+// IT-RT12: a host-only install (host set, provider empty) used to quit above without sending, while every caller kept queueing; since IT-RT11 it sends. Whatever has waited
+// there unsent for more than 48 hours (ticket notices, approval links, login alerts for contacts or departments that may have changed since) is cancelled, not delivered
+// months late. Only for host-only installs: with a provider set the queue was being worked and an old row is a real retry.
+if (empty($config_smtp_provider) && !empty($config_smtp_host)) {
+    mysqli_query($mysqli, "UPDATE email_queue SET email_status = 2, email_attempts = " . MailQueuePolicy::PERMANENT . ", email_failed_at = NOW() WHERE email_status = 0 AND email_queued_at < (NOW() - INTERVAL 48 HOUR)");
+    if (mysqli_affected_rows($mysqli) > 0) {
+        logApp("Cron-Mail-Queue", "warning", "Host-only mail settings: cancelled " . mysqli_affected_rows($mysqli) . " queued message(s) older than 48 hours that were never sent (the cron did not send without a provider before this update).");
+    }
+}
 $sql_queue = mysqli_query($mysqli, "SELECT * FROM email_queue WHERE email_status = 0 AND email_queued_at <= NOW() ORDER BY email_id");
 
 if (mysqli_num_rows($sql_queue) > 0) {

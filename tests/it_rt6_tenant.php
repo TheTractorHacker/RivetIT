@@ -17,6 +17,8 @@ $root = dirname(__DIR__);
 $val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
 $tables = ['tasks', 'tickets', 'projects', 'project_milestones', 'task_approvals', 'task_labels', 'task_label_links', 'contacts', 'user_client_permissions', 'users', 'user_roles', 'ticket_statuses', 'ticket_replies', 'email_queue', 'logs'];
 foreach ($tables as $t) { $db->query("DELETE FROM $t"); }
+// IT-RT12: own precondition: the UPDATE settings statements below need the row (a db.sql-only scratch database has none: 7 'accepted' controls failed for that reason alone)
+$db->query("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 
 // ---------------------------------------------------------------- A: API projects
 $db->query("INSERT INTO user_roles SET role_id = 1, role_name = 'rt6 admin', role_is_admin = 1");
