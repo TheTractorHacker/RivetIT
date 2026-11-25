@@ -5,7 +5,7 @@
 # IT-RT11: --fail-on-skip (or RT_STRICT=1) also fails when anything was skipped: use it for launch gates and CI, where a skipped test is a test that did not run.
 # The output of every test is kept in a private temp folder (RT_LOG_DIR to choose it) instead of /dev/null: the last 20 lines are printed for a FAIL and the SKIP reason
 # for a SKIPPED, and the folder is removed at exit unless RT_KEEP_LOGS=1.
-# IT-RT12: --fail-on-skip is recognised anywhere on the command line; RT_TIMEOUT (seconds, default 600, 0 = none) kills a test that hangs (exit 124 = FAIL).
+# IT-RT12: a test that exits 0 but prints a line starting with SKIP is reported as PARTIAL and counts as skipped. --fail-on-skip is recognised anywhere on the command line; RT_TIMEOUT (seconds, default 600, 0 = none) kills a test that hangs (exit 124 = FAIL).
 strict="${RT_STRICT:-0}"
 tests=()
 for a in "$@"; do
@@ -23,7 +23,9 @@ for t in "${tests[@]}"; do
   if [[ "$tmo" != "0" ]] && command -v timeout >/dev/null 2>&1; then cmd=(timeout --foreground -k 10 "$tmo" "${cmd[@]}"); fi
   "${cmd[@]}" >"$out" 2>&1; rc=$?
   case "$rc" in
-    0)  pass=$((pass + 1)); echo "PASS    $t";;
+    0)  # IT-RT12: a test that ran but printed a line starting with SKIP skipped a SECTION (a missing Redis, a second DB, ...): reported as PARTIAL, counted as skipped (strict mode fails it)
+        if grep -q -E '^SKIP' "$out"; then skip=$((skip + 1)); skipped+=("$t"); echo "PARTIAL $t (passed, but sections were skipped)"; grep -m3 -E '^SKIP' "$out" | cut -c1-200 | sed 's/^/        reason: /'
+        else pass=$((pass + 1)); echo "PASS    $t"; fi;;
     77) skip=$((skip + 1)); skipped+=("$t"); echo "SKIPPED $t"; grep -i -m1 'skip' "$out" | sed 's/^/        reason: /';;
     *)  fail=$((fail + 1)); failed+=("$t"); echo "FAIL    $t (exit $rc$([[ $rc -eq 124 ]] && echo ", timed out after ${tmo}s"))"; tail -n 20 "$out" | sed 's/^/        | /';;
   esac
