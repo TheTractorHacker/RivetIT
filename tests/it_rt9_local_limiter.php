@@ -15,13 +15,17 @@ foreach ($files() as $f) { @unlink($f); }
 $seq = [];
 for ($i = 0; $i < 8; $i++) { $seq[] = rivetRateLimitLocal('r9:one', 5, 60)['allowed'] ? 1 : 0; }
 $ok(implode('', $seq) === '11111000', 'A1: the counter allows 5 then refuses (' . implode('', $seq) . ')');
+// IT-RT14: a key counted to its limit BEFORE the flood must still be refused after it (live counters are never evicted by other keys)
+$pre = [rivetRateLimitLocal('r9:two', 2, 60)['allowed'], rivetRateLimitLocal('r9:two', 2, 60)['allowed'], rivetRateLimitLocal('r9:two', 2, 60)['allowed']];
+$ok($pre === [true, true, false], 'A1b: r9:two counts to its limit of 2 before the flood');
 for ($i = 0; $i < 30000; $i++) { rivetRateLimitLocal('r9:flood:' . $i, 5, 3600); }
 $fs = $files();
 $ok(count($fs) === 1 && filesize($fs[0]) === RIVET_RL_LOCAL_SIZE, 'A2: 30000 distinct keys leave ONE file of ' . RIVET_RL_LOCAL_SIZE . ' bytes (was one file per key)');
 $ok(count(glob($base . '/rivetit-rl-*/*')) === 1, 'A3: no other file in the folder');
 // IT-RT13: live counters are never evicted; a key that finds the slice full is simply not counted locally (allowed)
-$a = rivetRateLimitLocal('r9:two', 2, 60);
-$ok($a['allowed'] === true, 'A4: a fresh key is allowed after the flood (IT-RT13: a full slice fails open)');
+$ok(rivetRateLimitLocal('r9:two', 2, 60)['allowed'] === false, 'A4: IT-RT14: the counter spent before the flood is STILL spent after 30000 other keys (no eviction)');
+$fresh = rivetRateLimitLocal('r9:never-seen-' . bin2hex(random_bytes(4)), 2, 60);
+$ok($fresh['allowed'] === true && $fresh['retry_after'] === 0, 'A4b: a key that finds the slice full is allowed and not counted (IT-RT13: a full slice fails open)');
 $dir = dirname($fs[0]);
 $mode = fileperms($dir) & 0777;
 $ok($mode === 0700, sprintf('A5: the folder is 0%o (owner only)', $mode));
