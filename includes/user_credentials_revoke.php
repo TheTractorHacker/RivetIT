@@ -10,7 +10,12 @@ declare(strict_types=1);
  */
 
 if (!function_exists('userRevokeBearerCredentials')) {
-    function userRevokeBearerCredentials(mysqli $mysqli, int $userId, ?string $keepApiTokenHash = null): void
+    /**
+     * IT-RT13: $ownChangeFromIp = the address of the request when the OWNER changes their own password. If that address is already recognised for the account the recognised addresses
+     * are kept (the owner's own change is not a reason to forget them: they would be locked out of mobile sign-in from every network until each is re-learned). They are cleared
+     * for an administrator's reset (null), a disable, a removed login, or when the owner changes the password from an address that is not recognised.
+     */
+    function userRevokeBearerCredentials(mysqli $mysqli, int $userId, ?string $keepApiTokenHash = null, ?string $ownChangeFromIp = null): void
     {
         foreach (['api_tokens', 'portal_api_tokens'] as $table) {
             try {
@@ -23,8 +28,16 @@ if (!function_exists('userRevokeBearerCredentials')) {
         }
         try {
             // IT-RT12: the "this account signed in from this address" record (DB 2.6.238) ends with the credentials (a password reset, a removed login): the addresses of a
-            // deleted user, or of an account whose password was just reset, must not stay recognised
-            mysqli_query($mysqli, "DELETE FROM login_recognition WHERE user_id = $userId");
+            // deleted user, or of an account whose password was just reset, must not stay recognised. IT-RT13: not for the owner's own change from a recognised address.
+            $keepRecognised = false;
+            if ($ownChangeFromIp !== null && $ownChangeFromIp !== '' && function_exists('rivetAddressBucket')) {
+                $bk = mysqli_real_escape_string($mysqli, rivetAddressBucket($ownChangeFromIp));
+                $res = mysqli_query($mysqli, "SELECT 1 FROM login_recognition WHERE user_id = $userId AND bucket = '$bk' LIMIT 1");
+                $keepRecognised = $res && mysqli_num_rows($res) > 0;
+            }
+            if (!$keepRecognised) {
+                mysqli_query($mysqli, "DELETE FROM login_recognition WHERE user_id = $userId");
+            }
         } catch (\Throwable $e) {
             // the database is not on 2.6.238 yet
         }

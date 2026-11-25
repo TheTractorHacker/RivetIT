@@ -711,7 +711,7 @@ if (isset($_POST['edit_profile'])) {
     // Every other portal session of this login (and its remember-me tokens) ends; this browser stays signed in (IT-DS-118).
     require_once __DIR__ . '/../includes/security_sessions.php';
     secSessionsOnPasswordChange($mysqli, $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null);
-    userRevokeBearerCredentials($mysqli, (int) $session_user_id, null);   // employee API tokens end with the old password (IT-DS-109, IT-DS-17)
+    userRevokeBearerCredentials($mysqli, (int) $session_user_id, null, (string) ($session_ip ?? getIP()));   // IT-RT13: the owner's own change from a recognised address keeps them; employee API tokens end with the old password (IT-DS-109, IT-DS-17)
 
     // Logging
     logAction("Contact", "Edit", "Department contact $session_contact_name edited their profile/password in the department portal", $session_client_id, $session_contact_id);
