@@ -314,7 +314,7 @@ function rivetRedisDownNote(): void
         // while one was posted in the last hour, or while one that an administrator DISMISSED is less than a day old (an install that deliberately runs without Redis can silence it).
         $db = $GLOBALS['mysqli'];
         $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 2000 FROM notifications) AND notification_type = 'Redis'"
-            . " AND (notification_timestamp > NOW() - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > NOW() - INTERVAL 1 DAY)) LIMIT 1");
+            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 DAY)) LIMIT 1");
         if ($res && $res->num_rows > 0) {
             return;
         }
@@ -677,6 +677,28 @@ function rivetBucketSql(string $bucket, string $col = 'log_ip'): string
     return '0';   // not an address: matches nothing
 }
 
+/** IT-RT14: is there a log row of this type + action with exactly this description in the last $seconds? (a bounded, database-side second opinion for the one-per-window dedupes). */
+function rivetLogRowRecent(\mysqli $db, string $type, string $action, string $description, int $seconds): bool
+{
+    try {
+        $floor = rivetLogsFloorIdSince($db, $seconds);
+        $now = rivetGuardNow($db);
+        $stmt = $db->prepare("SELECT 1 FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description = ? AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . ' SECOND) LIMIT 1');
+        if (!$stmt) {
+            return false;
+        }
+        $stmt->bind_param('isss', $floor, $type, $action, $description);
+        $stmt->execute();
+        $stmt->store_result();
+        $found = $stmt->num_rows > 0;
+        $stmt->close();
+
+        return $found;
+    } catch (\Throwable $e) {
+        return false;
+    }
+}
+
 /**
  * IT-RT14: how many log rows of one type + action the address BUCKET of $ip wrote in the last $seconds (a database count, so it holds with Redis down and a full local slice).
  * Used as the "this address has failed enough" brake of the endpoints that guess a shared secret (Comet webhook). The log_id floor keeps it a bounded primary-key range.
@@ -979,10 +1001,15 @@ function rivetRecognisedCached(\mysqli $db, string $email, string $ip): bool
  */
 function rivetLogRoomWide(string $type, string $action, string $description, string $summaryText, int $window = 300): bool
 {
-    if (rivetRateLimit('logroomw-first:' . sha1($type . '|' . $action . '|' . $description), 1, $window, false, true)['allowed']) {
+    // IT-RT14: the counters answer "allowed" when the local store cannot count (Redis down and its slice full, a failed write): then EVERY refused attempt was a first row. The log itself is the
+    // second opinion: a row with this description (or this summary) already written inside the window means this is not the first.
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (rivetRateLimit('logroomw-first:' . sha1($type . '|' . $action . '|' . $description), 1, $window, false, true)['allowed']
+        && !($db instanceof \mysqli && rivetLogRowRecent($db, $type, $action, $description, $window))) {
         return true;
     }
-    if (rivetRateLimit('logroomw-summary:' . sha1($type . '|' . $action), 1, $window, false, true)['allowed'] && function_exists('logAction')) {
+    if (rivetRateLimit('logroomw-summary:' . sha1($type . '|' . $action), 1, $window, false, true)['allowed'] && function_exists('logAction')
+        && !($db instanceof \mysqli && rivetLogRowRecent($db, $type, $action, $summaryText, $window))) {
         logAction($type, $action, $summaryText);
     }
 
