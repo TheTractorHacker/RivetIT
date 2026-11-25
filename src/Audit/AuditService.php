@@ -53,6 +53,11 @@ class AuditService
         ?string $summary = null,
         array $metadata = []
     ): void {
+        // IT-RT14: the summary is ONE line: a CR / LF / control character or a Unicode line separator in a caller-supplied name (a client id, a typed e-mail) could start a forged line in an
+        // exported or tailed audit trail. logOneLine() (functions.php) when loaded, the same rule inline otherwise (the CLI / update paths do not load functions.php).
+        if ($summary !== null) {
+            $summary = function_exists('logOneLine') ? logOneLine($summary) : (string) preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', (string) preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', mb_scrub($summary, 'UTF-8')));
+        }
         // Hash chain (src/Audit/AuditChain.php): the insert and the sealing of the new row happen under one lock so rows are sealed in id order.
         $chain = self::chainFor($this->mysqli);
         $locked = false;
