@@ -45,7 +45,7 @@ $db->query("INSERT INTO contacts SET contact_id = 8, contact_name = 'Dana Roe', 
 $db->query("INSERT INTO contacts SET contact_id = 9, contact_name = 'Eve Wide', contact_email = 'eve@r13d.test', contact_phone = '5550142', contact_client_id = 1");
 $db->query("INSERT INTO logs SET log_type = 'Ticket', log_action = 'Edit', log_description = 'edited ticket IT-14412 for Danae', log_client_id = 1, log_user_id = 1");
 $db->query("INSERT INTO logs SET log_type = 'Asset', log_action = 'Create', log_description = 'created asset FAC-44120', log_client_id = 1, log_user_id = 1");
-$db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'edited contact Dana Roe (dana@r13d.test) call 4412 or Dana', log_client_id = 1, log_user_id = 1");
+$db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'edited contact Dana Roe (dana@r13d.test) call 4412 or Dana', log_client_id = 1, log_user_id = 1, log_entity_id = 8");
 $r = rtB_run('agent/post/contact.php', ['anonymize_contact' => 8, 'csrf_token' => 'x'], [], 1, true, ['tests/support/rt13_stub_contact.php']);
 $l = $db->query("SELECT log_description FROM logs ORDER BY log_id")->fetch_all();
 dsF_ok($l[0][0] === 'edited ticket IT-14412 for Danae' && $l[1][0] === 'created asset FAC-44120', '2a: unrelated rows are untouched (IT-14412, FAC-44120, Danae)  -> ' . $l[0][0] . ' | ' . $l[1][0]);
