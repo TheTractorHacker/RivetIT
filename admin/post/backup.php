@@ -120,7 +120,15 @@ function backup_order_views(array $viewSql): array {
     $out = [];
     $state = [];   // 1 visiting, 2 done
     $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
-    $visit = function (string $v) use (&$visit, &$out, &$state, $viewSql, $skel): void {
+    $cte = [];   // IT-RT10: view => [name defined by its own WITH clause => true]
+    foreach ($skel as $vn => $text) {
+        if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)`((?:[^`]|``)+)`\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
+            foreach ($mm[1] as $nm0) {
+                $cte[(string) $vn][str_replace('``', '`', $nm0)] = true;
+            }
+        }
+    }
+    $visit = function (string $v) use (&$visit, &$out, &$state, $viewSql, $skel, $cte): void {
         if (isset($state[$v])) { return; }
         $state[$v] = 1;
         foreach ($viewSql as $other => $_) {
@@ -128,10 +136,11 @@ function backup_order_views(array $viewSql): array {
             // `db`.-qualified, inside parentheses), never as a column alias (AS `x`) or a qualifier (`x`.`col`); a plain text match let a column
             // alias equal to another view's name reverse a real dependency
             $nm = preg_quote('`' . str_replace('`', '``', (string) $other) . '`', '/');
-            if ((string) $other !== $v && !isset($state[$other])
-                // IT-RT9: STRAIGHT_JOIN is a join too (\bjoin has no word boundary inside it), and a name followed by ")" after a comma is a column list (USING (`a`,`b`)), not a table
-                && (preg_match('/\b(?:from|straight_join|join)[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?![.(])/i', $skel[$v]) === 1
-                    || preg_match('/,[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?![.(])(?!\s*\))/i', $skel[$v]) === 1)) {
+            // IT-RT10: SHOW CREATE VIEW prints a comma join as "join", so a "," never introduces a table: the old comma alternative read an ORDER BY / GROUP BY
+            // alias (",`u_beta`") as a table and cut the real dependency in the wrong place. A name a view defines itself in a WITH clause is not another view.
+            if ((string) $other !== $v && !isset($state[$other]) && !isset($cte[$v][(string) $other])
+                // IT-RT9: STRAIGHT_JOIN is a join too (\bjoin has no word boundary inside it)
+                && preg_match('/\b(?:from|straight_join|join)[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?![.(])/i', $skel[$v]) === 1) {
                 $visit((string) $other);
             }
         }
@@ -616,7 +625,7 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
         'error'  => !$zipOk ? 'the backup zip could not be finalized (disk full or permissions on the backups folder)' : $restorable,
     ]);
 
-    return ['path' => $finalZip, 'name' => basename($finalZip)];
+    return ['path' => $finalZip, 'name' => basename($finalZip), 'restorable' => $restorable === null, 'restorable_reason' => $restorable];   // IT-RT10: callers can tell the admin
 }
 
 /**
@@ -639,7 +648,7 @@ function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
 
         return null;
     } catch (RuntimeException $e) {
-        $why = 'the backup was written, but its db.sql would be refused by the restore tools: ' . substr($e->getMessage(), 0, 300) . ' (fix the object it names and back up again)';
+        $why = 'the backup was written, but its db.sql would be refused by the restore tools: ' . substr($e->getMessage(), 0, 300) . ' (open db.sql at that line, fix the object it names and back up again)';
         error_log('Backup: ' . $why);
 
         return $why;
@@ -802,6 +811,10 @@ if (isset($_GET['backup_save'])) {
     $s3_ok = backup_upload_to_s3($result['path'], $result['name']);
     $s3_note = $config_backup_s3_enabled ? ($s3_ok ? ' and uploaded to remote storage' : ' (remote storage upload failed - check Admin > Backup)') : '';
     flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    if (empty($result['restorable'])) {
+        // IT-RT10: written, but the restore tools would refuse its db.sql: say so instead of a bare success
+        flash_alert('This backup was written, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
+    }
     redirect();
 }
 
@@ -1034,6 +1047,9 @@ if (isset($_GET['cron_backup']) && php_sapi_name() === 'cli') {
     }
     prune_backups($BACKUP_DIR, $config_backup_retain_count);
     logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
+    if (empty($result['restorable'])) {
+        logApp('Backup', 'error', 'Auto-backup ' . $result['name'] . ' would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
+    }
     echo "Auto-backup saved: {$result['name']}\n";
     exit;
 }

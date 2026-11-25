@@ -36,8 +36,8 @@ $ok($pos($o, 'sj_base') < $pos($o, 'sj_top'), 'STRAIGHT_JOIN: the view it reads 
 $o = backup_order_views(['sj_top' => 'CREATE VIEW `sj_top` AS select 1 AS `x` from `t` straight_join `sj_base`', 'sj_base' => 'CREATE VIEW `sj_base` AS select 1 AS `x`']);
 $ok($pos($o, 'sj_base') < $pos($o, 'sj_top'), 'STRAIGHT_JOIN on the right-hand side');
 // still right
-$o = backup_order_views(['z' => 'CREATE VIEW `z` AS select 1 AS `id` from `q`, `a`', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'q' => 'CREATE VIEW `q` AS select 1 AS `id`']);
-$ok($pos($o, 'a') < $pos($o, 'z') && $pos($o, 'q') < $pos($o, 'z'), 'a comma-joined FROM list still orders both views first');
+$o = backup_order_views(['z' => 'CREATE VIEW `z` AS select 1 AS `id` from (`q` join `a`)', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'q' => 'CREATE VIEW `q` AS select 1 AS `id`']);
+$ok($pos($o, 'a') < $pos($o, 'z') && $pos($o, 'q') < $pos($o, 'z'), 'a joined FROM list (the form SHOW CREATE VIEW prints for a comma join) still orders both views first');
 $o = backup_order_views(['z' => 'CREATE VIEW `z` AS select `a`.`id` AS `id` from (`db`.`a` join `b` on(`a`.`id` = `b`.`id`))', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'b' => 'CREATE VIEW `b` AS select 1 AS `id`']);
 $ok($pos($o, 'a') < $pos($o, 'z') && $pos($o, 'b') < $pos($o, 'z'), 'db-qualified and parenthesised joins still count');
 $o = backup_order_views(['v1' => 'CREATE VIEW `v1` AS select `t`.`id` AS `v2` from `t`', 'v2' => 'CREATE VIEW `v2` AS select `v1`.`v2` AS `x` from `v1`']);
