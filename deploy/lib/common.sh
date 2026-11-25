@@ -374,6 +374,17 @@ _restore_account_reason() {
     shred -u -- "${gf}" 2>/dev/null || rm -f -- "${gf}"
     return "${rc}"
 }
+# _restore_server_has_public_role VERSION: IT-RT13 (same rule as setupServerHasPublicRole in setup/setup_functions.php): only MariaDB >= 10.11 has the PUBLIC role;
+# MySQL (any version) and older MariaDB cannot. An unreadable version counts as "has it" (fail closed).
+_restore_server_has_public_role() {
+    local v="${1:-}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    [[ -n "${v}" ]] || return 0
+    [[ "${v,,}" == *mariadb* ]] || return 1
+    v="${v#5.5.5-}"
+    [[ "${v}" =~ ^([0-9]+)\.([0-9]+) ]] || return 0
+    (( BASH_REMATCH[1] > 10 || (BASH_REMATCH[1] == 10 && BASH_REMATCH[2] >= 11) ))
+}
 _restore_account_reason_in() {
     local defaults_file="$1" db="$2" schemas_file="$3" privs_out="$4" grants_file="$5" out role roles extra
     command_exists php || { echo "php is needed to read the account's grants"; return 1; }
@@ -381,7 +392,17 @@ _restore_account_reason_in() {
     # servers, which have no PUBLIC): FOR CURRENT_USER() left them out, so an account holding only a schema grant looked confined while PUBLIC gave it
     # FILE / CREATE USER / SELECT on mysql.global_priv
     mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
-    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' >> "${grants_file}" 2>/dev/null || true
+    # IT-RT13: parity with the setup wizard (setupCheckRestoreSql): a failure of the PUBLIC statement means "no PUBLIC grants" only where the server cannot have a PUBLIC
+    # role (MySQL, MariaDB < 10.11) or on a plain syntax error (1064); on MariaDB >= 10.11 any other failure (a dropped connection, a privilege error) could be hiding
+    # table- or routine-level PUBLIC grants, so the restore is refused instead of reading "|| true" as "none"
+    local pub_err pub_rc=0 pub_ver
+    pub_err="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' 2>&1 >> "${grants_file}")" || pub_rc=$?
+    if [[ ${pub_rc} -ne 0 && "${pub_err}" != *"ERROR 1064"* ]]; then
+        pub_ver="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        if _restore_server_has_public_role "${pub_ver}"; then
+            echo "SHOW GRANTS FOR PUBLIC failed (${pub_err:0:120}), so the privileges granted to every account cannot be checked"; return 1
+        fi
+    fi
     out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" --check-account --target-db="${db}" --deny-schemas-file="${schemas_file}" "${grants_file}" 2>&1)" || { echo "${out}"; return 1; }
     role="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(CURRENT_ROLE(), '')" 2>/dev/null || true)"
     if [[ -n "${role}" && "${role}" != "NONE" ]]; then echo "the restore session has an active role (${role}), which carries privileges SHOW GRANTS does not list"; return 1; fi
