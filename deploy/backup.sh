@@ -298,7 +298,13 @@ EOF
     if command_exists "${PHP_BIN:-php}" && [[ -f "${SCRIPT_DIR}/lib/sql_dump_filter.php" ]]; then
         local filter_ver filter_out filter_rc=0
         filter_ver="$(mysql --defaults-extra-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
-        filter_out="$("${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
+        # IT-RT13: with the restore's own context (schemas, DEFINER / privileges of the account, binary-log gate), not a bare run of the filter; when that helper cannot
+        # get its context (the server is unreachable for it) it exits 71 / 72 and the bare run below is the fallback, so the check never gets weaker than before
+        filter_out="$(rivetit_backup_dump_check "${defaults_file}" "${sql_file}" "${DB_NAME}" "${PHP_BIN:-php}")" || filter_rc=$?
+        if [[ ${filter_rc} -ge 70 && ${filter_rc} -le 72 ]]; then
+            filter_rc=0
+            filter_out="$("${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
+        fi
         if [[ ${filter_rc} -eq 3 ]]; then
             warn "This backup was written, but the restore tools would REFUSE its database dump: ${filter_out:0:400}. Open the dump at the line it names, fix that object (or restore with the in-app tools) and back up again."
             # IT-RT12: record it where the application shows backup status (like the in-app backup does) instead of only a log line; the backup itself is still written.
