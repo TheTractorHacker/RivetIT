@@ -80,8 +80,11 @@ if ($login_addr_blocked) {
     // IT-RT3: one 'Blocked' row per address per ten minutes. Every GET of this page from a blocked address used to write a log row and an audit event
     // (1000 rows in 7 s), which let anyone fill the log table with noise and push real failures out of every row-bounded counter.
     // IT-RT5: through rivetLogRoom, so the one row is per /64 (not per exact address) and the rows of all addresses together have a ceiling.
-    if (rivetLogRoom($mysqli, 'Login', 'Blocked', (string) $session_ip, 1, 600)) {
-        logAction("Login", "Blocked", "$session_ip was blocked access to login due to IP lockout");
+    // IT-RT12: the row text is passed as the dedupe description, so the refused repeats are counted into this row ("at least N refused in this window"); the per-bucket cap of
+    // rivetLogRoom (one row per /64 per window) still decides whether a row is written at all
+    $login_blk_desc = "$session_ip was blocked access to login due to IP lockout";
+    if (rivetLogRoom($mysqli, 'Login', 'Blocked', (string) $session_ip, 1, 600, $login_blk_desc)) {
+        logAction("Login", "Blocked", $login_blk_desc);
         \ITFlow\Audit\AuditService::record('auth.login_blocked', null, 'user', null, 'blocked', "$session_ip blocked after repeated failed logins");
     }
     header("HTTP/1.1 429 Too Many Requests");
