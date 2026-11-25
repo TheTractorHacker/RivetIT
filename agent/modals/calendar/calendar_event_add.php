@@ -147,7 +147,7 @@
 
                             <?php } ?>
 
-                            <?php if (!empty($config_smtp_host)) { ?>
+                            <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
                                 <div class="form-group">
                                     <div class="form-check form-check">
                                         <input type="checkbox" class="form-check-input" id="emailEventCheckbox" name="email_event" value="1" >
