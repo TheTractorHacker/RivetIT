@@ -7,7 +7,7 @@ require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 $root = dirname(__DIR__);
 $val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
-foreach (['rivetLogClockSql', 'logAction', 'logPlain'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
+foreach (['rivetLogClockSql', 'logOneLine', 'logAction', 'logPlain'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
 if (!function_exists('mb_scrub')) { function mb_scrub($s, $e = null) { return $s; } }
 $mysqli = $db; $session_name = 'Tech'; $session_ip = '127.0.0.1'; $session_user_agent = 'x'; $session_user_id = 0;
 $db->query("DELETE FROM logs");
