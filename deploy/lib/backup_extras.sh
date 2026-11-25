@@ -11,6 +11,9 @@ source "${SCRIPT_DIR}/lib/offsite.sh"
 BACKUP_STARTED_TS="$(date +%s)"
 BACKUP_RESULT_FILE=""
 BACKUP_STATUS_SENT=0
+# IT-RT13: set by backup.sh when the restore check of the dump refused it / could not run; reported ONCE by the final backup_report_status (with the file, size, sha256
+# and off-site result of the run), instead of an early report that latched BACKUP_STATUS_SENT and hid the real outcome of the run
+BACKUP_DUMP_CHECK_ERROR=""
 BACKUP_OFFSITE_RESULT=""
 BACKUP_PG_INCLUDED=0
 
@@ -103,8 +106,12 @@ backup_report_status() {
     [[ "${BACKUP_STATUS_SENT}" -eq 1 ]] && return 0
     BACKUP_STATUS_SENT=1
     [[ -f "${APP_DIR}/config.php" && -f "${SCRIPT_DIR}/lib/backup_status.php" ]] || return 0
+    # IT-RT13: a run whose dump the restore tools would refuse is a FAILED run, but it still has a file: record the file / size / sha256 / off-site result with it
+    local withfile=0
+    [[ "${ok}" == "1" ]] && withfile=1
+    if [[ "${ok}" == "1" && -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then ok=0; err="${BACKUP_DUMP_CHECK_ERROR}"; fi
     local -a args=(--app-dir="${APP_DIR}" --ok="${ok}" --started="${BACKUP_STARTED_TS}")
-    if [[ "${ok}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
+    if [[ "${withfile}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
         size="$(stat -c '%s' "${BACKUP_RESULT_FILE}")"
         sha="$(awk '{print $1}' "${BACKUP_RESULT_FILE}.sha256" 2>/dev/null || true)"
         args+=(--file="$(basename "${BACKUP_RESULT_FILE}")" --size="${size}" --sha256="${sha}")
