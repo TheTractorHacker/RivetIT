@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # IT-RT10: the setup wizard's account check against a REAL mysqli connection to a PRIVATE MariaDB started with --skip-show-database (SHOW DATABASES fails with
-# ERROR 1227). Private datadir under /dev/shm, killed by pid file on exit, dir removed. Exit 77 = skipped (tools missing / run as root).
+# ERROR 1227). Private datadir under /tmp, killed by pid file on exit, dir removed. Exit 77 = skipped (tools missing / run as root).
 #   - the check no longer reads a failed SHOW DATABASES as "no schemas" (information_schema.SCHEMATA is the second source; neither = refusal)
 #   - a probe that fails for a reason other than "this server has no such feature" is a refusal, not "no role"
 #   - the post-restore connection is autocommit again (the dump's SET AUTOCOMMIT=0 used to roll back the 'Backup Restore' log row)
@@ -11,7 +11,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; CODE="${RIVETIT_RT10_BASE_ROOT:-$ROOT}"
 command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb on PATH"; exit 77; }
 [[ "$(id -u)" != 0 ]] || { echo "SKIP: run as an unprivileged user"; exit 77; }
-W="$(mktemp -d /dev/shm/rt10srv.XXXXXX)"; fail=0
+W="$(mktemp -d /tmp/rt10srv.XXXXXX)"; fail=0
 ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 cleanup(){
   local p; p="$(cat "$W/run/s.pid" 2>/dev/null)"
