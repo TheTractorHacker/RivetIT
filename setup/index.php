@@ -260,7 +260,7 @@ if (isset($_POST['restore'])) {
     }
 
     // IT-RT10: whatever ends this request (a fatal, an out-of-memory) must not leave the extracted files in the shared temp dir
-    register_shutdown_function(static function () use ($tempDir): void { deleteDir($tempDir); });
+    register_shutdown_function(static function () use ($tempDir, $tempZip): void { deleteDir($tempDir); @unlink($tempZip); });   // IT-RT11: the uploaded copy too
     $budget = setupZipBudgetReason($zip, (int) @filesize($tempZip), sys_get_temp_dir());
     if ($budget !== null) {
         $zip->close();
@@ -281,11 +281,20 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    if (!$zip->extractTo($tempDir)) {
+    // IT-RT11: stream ONLY the entries the restore reads (db.sql, uploads.zip, version.txt, the manifest) and count the bytes really written: the sizes the
+    // zip declares (checked above, as an early refusal) are attacker-controlled, so extractTo() could still write a 1000:1 expansion. The budget is shared
+    // with the uploads.zip staging below and reserved across concurrent requests.
+    $tempFilesize = (int) @filesize($tempZip);
+    $diskBudget = new SetupDiskBudget(sys_get_temp_dir(), min(6 * 1024 * 1024 * 1024, 64 * $tempFilesize + 64 * 1024 * 1024));
+    register_shutdown_function(static function () use ($diskBudget): void { $diskBudget->release(); });
+    $extractWhy = setupExtractOuterZip($zip, $tempDir, $tempFilesize, $diskBudget);
+    if ($extractWhy !== null) {
         $zip->close();
         @unlink($tempZip);
         deleteDir($tempDir);
-        die("Failed to extract backup contents.");
+        $diskBudget->release();
+        error_log('RivetIT setup restore refused while unpacking: ' . $extractWhy);
+        die('The backup was refused: ' . htmlspecialchars($extractWhy, ENT_QUOTES, 'UTF-8') . '.');
     }
 
     $zip->close();
@@ -307,6 +316,7 @@ if (isset($_POST['restore'])) {
     $stageDir = "$tempDir/uploads_stage";
     $stageResult = extractUploadsZipWithValidationReport($stageZip, $stageDir, [
         'blocked_exts' => ['php','php3','php4','php5','php7','php8','phps','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess','user.ini'],
+        'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir
         'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore; server-executable types are refused by extension
     ]);
     $stageZip->close();

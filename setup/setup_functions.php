@@ -299,9 +299,9 @@ if (!function_exists('importSqlFile')) {
 // ------------------------------
 if (!function_exists('setupZipBudgetReason')) {
     /**
-     * IT-RT10: the decompressed size of an uploaded archive, added up from the central directory BEFORE anything is extracted (a 614 KB upload expanded to
+     * IT-RT10: the decompressed size an uploaded archive DECLARES (an early, cheap refusal only: IT-RT11 enforces the real bytes in setupExtractOuterZip), added up from the central directory BEFORE anything is extracted (a 614 KB upload expanded to
      * 601 MB in the temp dir of an unauthenticated visitor; deflate reaches about 1000:1). Returns a refusal text, or null when the archive is fine: at most
-     * 4 GB and 20000 entries, no more than 64 times the archive's own size (plus 64 MB), and room on the temp disk (twice the size) when that can be read.
+     * 6 GB (IT-RT11: db.sql + uploads.zip) and 20000 entries, no more than 64 times the archive's own size (plus 64 MB), and room on the temp disk (twice the size) when that can be read.
      */
     function setupZipBudgetReason(ZipArchive $zip, int $archiveBytes, string $tmpDir): ?string {
         $n = (int) $zip->numFiles;
@@ -312,8 +312,8 @@ if (!function_exists('setupZipBudgetReason')) {
         for ($i = 0; $i < $n; $i++) {
             $st = $zip->statIndex($i);
             $total += is_array($st) ? max(0, (int) ($st['size'] ?? 0)) : 0;
-            if ($total > 4 * 1024 * 1024 * 1024) {
-                return 'the backup would expand to more than 4 GB';
+            if ($total > 6 * 1024 * 1024 * 1024) {   // IT-RT11: db.sql plus uploads.zip together (each up to 4 GB on its own, streamed against the real-bytes budget)
+                return 'the backup would expand to more than 6 GB';
             }
         }
         if ($total > 64 * max(0, $archiveBytes) + 64 * 1024 * 1024) {
@@ -324,6 +324,203 @@ if (!function_exists('setupZipBudgetReason')) {
             return 'there is not enough free space in the temporary directory to unpack the backup';
         }
 
+        return null;
+    }
+}
+
+if (!class_exists('SetupDiskBudget', false)) {
+    /**
+     * IT-RT11: the REAL bytes an install-window restore writes. setupZipBudgetReason() above only reads the sizes a zip DECLARES (an attacker patches them;
+     * extractTo() then writes the true inflated size), so the streaming extractors below count what they actually write against one budget:
+     *  - a hard byte ceiling for this request;
+     *  - a free-space floor on the temp disk, re-read every chunk (disk_free_space), so the disk is never driven under the floor;
+     *  - a small lock file shared by every concurrent request holding the bytes each one has reserved AHEAD of its writes, so N parallel uploads cannot
+     *    each pass the free-space test against the same free bytes.
+     */
+    final class SetupDiskBudget
+    {
+        public const CHUNK = 16 * 1024 * 1024;
+
+        private string $lockFile;
+        private string $token;
+        private int $ahead = 0;
+        private int $used = 0;
+        private bool $released = false;
+
+        public function __construct(private string $tmpDir, private int $cap, private int $floor = 256 * 1024 * 1024)
+        {
+            $this->lockFile = rtrim($tmpDir, '/\\') . '/rivetit_setup_inflight.json';
+            $this->token = bin2hex(random_bytes(8));
+        }
+
+        public function used(): int
+        {
+            return $this->used;
+        }
+
+        /** Count $bytes just about to be written. Returns a refusal text, or null while the request is inside its budget. */
+        public function account(int $bytes): ?string
+        {
+            $this->used += $bytes;
+            if ($this->used > $this->cap) {
+                return 'the backup expanded to more than ' . (int) ($this->cap / 1048576) . ' MB while it was being unpacked (a zip bomb)';
+            }
+            $this->ahead -= $bytes;
+            if ($this->ahead < self::CHUNK / 2) {
+                return $this->reserve();
+            }
+            return null;
+        }
+
+        /** Reserve the next chunk against the live free space minus what every other running request has reserved. */
+        private function reserve(): ?string
+        {
+            if (is_link($this->lockFile)) {
+                return 'the temporary directory is not safe to use';
+            }
+            $fh = @fopen($this->lockFile, 'c+');
+            if ($fh === false) {
+                return 'the unpack budget cannot be tracked in the temporary directory';
+            }
+            try {
+                if (!flock($fh, LOCK_EX)) {
+                    return 'the unpack budget cannot be tracked in the temporary directory';
+                }
+                $raw = stream_get_contents($fh);
+                $map = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+                $map = is_array($map) ? $map : [];
+                $others = 0;
+                $now = time();
+                foreach ($map as $k => $e) {
+                    $alive = is_array($e) && ($now - (int) ($e['t'] ?? 0)) < 21600
+                        && (!function_exists('posix_kill') || !isset($e['pid']) || @posix_kill((int) $e['pid'], 0));
+                    if (!$alive || $k === $this->token) {
+                        unset($map[$k]);
+                        continue;
+                    }
+                    $others += max(0, (int) ($e['ahead'] ?? 0));
+                }
+                $free = @disk_free_space($this->tmpDir);
+                $want = self::CHUNK - max(0, $this->ahead);
+                if ($free !== false && ($free - $others - $this->floor) < $want) {
+                    return 'there is not enough free space in the temporary directory to unpack the backup';
+                }
+                $this->ahead = self::CHUNK;
+                $map[$this->token] = ['ahead' => $this->ahead, 'pid' => getmypid(), 't' => $now];
+                ftruncate($fh, 0);
+                rewind($fh);
+                fwrite($fh, (string) json_encode($map));
+                fflush($fh);
+            } finally {
+                @flock($fh, LOCK_UN);
+                fclose($fh);
+            }
+            return null;
+        }
+
+        /** Give the reservation back (idempotent; also run from a shutdown function, so a fatal does not strand it). */
+        public function release(): void
+        {
+            if ($this->released) {
+                return;
+            }
+            $this->released = true;
+            $fh = @fopen($this->lockFile, 'c+');
+            if ($fh === false) {
+                return;
+            }
+            if (flock($fh, LOCK_EX)) {
+                $raw = stream_get_contents($fh);
+                $map = is_string($raw) && $raw !== '' ? json_decode($raw, true) : [];
+                if (is_array($map) && isset($map[$this->token])) {
+                    unset($map[$this->token]);
+                    ftruncate($fh, 0);
+                    rewind($fh);
+                    fwrite($fh, (string) json_encode($map));
+                    fflush($fh);
+                }
+                flock($fh, LOCK_UN);
+            }
+            fclose($fh);
+        }
+    }
+}
+
+if (!function_exists('setupExtractOuterZip')) {
+    /**
+     * IT-RT11: unpack ONLY the outer entries the restore reads (db.sql, uploads.zip, version.txt, the manifest) by streaming each through getStream() and
+     * counting the bytes really written. Everything else in the archive is ignored: nothing the visitor names (uploads_stage/..., a stray index.php) reaches
+     * the temp dir. A real size that differs from the declared one is a refusal (the declared size is attacker-controlled).
+     *
+     * @return string|null a refusal text, or null when every allowed entry was written inside the budget
+     */
+    function setupExtractOuterZip(ZipArchive $zip, string $destDir, int $archiveBytes, SetupDiskBudget $budget): ?string {
+        $allowed = [
+            'db.sql' => 4 * 1024 * 1024 * 1024,
+            'uploads.zip' => 4 * 1024 * 1024 * 1024,
+            'version.txt' => 1024 * 1024,
+            'backup-manifest.json' => 1024 * 1024,
+            'backup-manifest.json.enc' => 1024 * 1024,
+        ];
+        $ratioCap = 64 * max(0, $archiveBytes) + 64 * 1024 * 1024;
+        $seen = [];
+        $real = 0;
+        for ($i = 0; $i < (int) $zip->numFiles; $i++) {
+            $st = $zip->statIndex($i);
+            $name = is_array($st) ? (string) $st['name'] : '';
+            if (!isset($allowed[$name]) || isset($seen[$name])) {
+                continue;   // not an entry the restore reads (or a duplicate of one): never written
+            }
+            $seen[$name] = true;
+            $in = $zip->getStream($name);
+            if ($in === false) {
+                return 'the entry ' . $name . ' cannot be read';
+            }
+            $out = @fopen($destDir . '/' . $name, 'wb');
+            if ($out === false) {
+                fclose($in);
+                return 'the temporary directory cannot be written';
+            }
+            $n = 0;
+            $why = null;
+            while (!feof($in)) {
+                $chunk = fread($in, 1 << 16);
+                if ($chunk === false) {
+                    $why = 'the entry ' . $name . ' could not be read to the end';
+                    break;
+                }
+                $len = strlen($chunk);
+                if ($len === 0) {
+                    continue;
+                }
+                $n += $len;
+                $real += $len;
+                if ($n > $allowed[$name]) {
+                    $why = 'the entry ' . $name . ' is larger than a backup file can be';
+                    break;
+                }
+                if ($real > $ratioCap) {
+                    $why = 'the backup expanded to more than ' . (int) ($ratioCap / 1048576) . ' MB, which is out of proportion to its size (a zip bomb)';
+                    break;
+                }
+                $why = $budget->account($len);
+                if ($why !== null) {
+                    break;
+                }
+                if (fwrite($out, $chunk) !== $len) {
+                    $why = 'the temporary directory is full';
+                    break;
+                }
+            }
+            fclose($in);
+            fclose($out);
+            if ($why !== null) {
+                return $why;
+            }
+            if ($n !== (int) ($st['size'] ?? -1)) {
+                return 'the entry ' . $name . ' does not match the size the archive declares for it (' . $n . ' bytes, declared ' . (int) ($st['size'] ?? 0) . ')';
+            }
+        }
         return null;
     }
 }
@@ -692,6 +889,15 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
         // placeholder rules are the control; the CLI path (deploy/lib/safe_zip_extract.php) works the same way.
         $contentScan = $options['content_scan'] ?? true;
 
+        // IT-RT11: the staging is a second unbounded write: an entry cap, the shared counted budget (SetupDiskBudget: real bytes, free-space floor, reserved
+        // across concurrent requests) and the scratch files under the caller's own temp dir (so its shutdown cleanup covers them after a fatal or a kill)
+        $maxEntries = (int) ($options['max_entries'] ?? 200000);
+        $budget     = $options['budget'] ?? null;
+        $scratchDir = (string) ($options['temp_dir'] ?? sys_get_temp_dir());
+        if ($zip->numFiles > $maxEntries) {
+            return ['ok' => false, 'issues' => [['path' => '(archive)', 'reason' => 'The archive holds too many entries (' . $zip->numFiles . ')']]];
+        }
+
         $issues   = [];
         if (!is_dir($destDir) && !mkdir($destDir, 0700, true)) {
             return ['ok' => false, 'issues' => [['path' => '(staging)', 'reason' => 'Failed to create staging directory']]];
@@ -739,9 +945,18 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             // under a familiar filename (see isKnownSafeUploadsPlaceholder).
             $base_name = basename($name);
             if ($base_name === 'index.php' || $base_name === '.htaccess') {
-                $placeholder_content = $zip->getFromName($name);
+                // IT-RT11: a placeholder is a few lines; read at most 64 KB through a stream instead of a whole (possibly huge) entry into memory
+                $placeholder_content = false;
+                $ps = $zip->getStream($name);
+                if ($ps !== false) {
+                    $placeholder_content = stream_get_contents($ps, 65537);
+                    fclose($ps);
+                    if ($placeholder_content !== false && strlen($placeholder_content) > 65536) {
+                        $placeholder_content = false;
+                    }
+                }
                 if ($placeholder_content !== false && isKnownSafeUploadsPlaceholder($name, $placeholder_content)) {
-                    $tmp = tempnam(sys_get_temp_dir(), 'uplscan_');
+                    $tmp = tempnam($scratchDir, 'uplscan_');
                     if ($tmp === false) { $issues[] = ['path' => $name, 'reason' => 'Failed to create temp file']; continue; }
                     if (file_put_contents($tmp, $placeholder_content) === false) {
                         @unlink($tmp);
@@ -773,7 +988,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
 
             // Buffer to temp with per-file & total size caps
-            $tmp = tempnam(sys_get_temp_dir(), 'uplscan_');
+            $tmp = tempnam($scratchDir, 'uplscan_');
             if ($tmp === false) { fclose($stream); $issues[] = ['path' => $name, 'reason' => 'Failed to create temp file']; continue; }
 
             $out = fopen($tmp, 'wb');
@@ -789,6 +1004,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
 
                 if ($bytes > $maxFileBytes)  { $err = 'File exceeds per-file size limit'; break; }
                 if ($totalBytes > $maxTotalBytes) { $err = 'Archive exceeds total size limit'; break; }
+                if ($budget !== null && ($why = $budget->account($len)) !== null) { $err = ucfirst($why); break; }
                 if (fwrite($out, $chunk) === false) { $err = 'Write error while buffering'; break; }
             }
             fclose($stream);
