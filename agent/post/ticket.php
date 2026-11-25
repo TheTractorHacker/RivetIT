@@ -770,7 +770,7 @@ if (isset($_POST['edit_ticket_project'])) {
 
     logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to " . logPlain((string) getFieldById('projects', $project_id, 'project_name')), $client_id, $ticket_id);   // IT-RT9: getFieldById() is already escaped once; $project_name was escaped twice
 
-    flash_alert("Project changed to <strong>$project_name</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
+    flash_alert("Project changed to <strong>" . getFieldById('projects', $project_id, 'project_name') . "</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
 
     redirect();
 
@@ -2199,6 +2199,8 @@ if (isset($_POST['bulk_add_ticket_project'])) {
 
         // Get a Ticket Count
         $ticket_count = count($_POST['ticket_ids']);
+        $skip_other_dept = 0;           // IT-RT10: initialised here (they were set up in the bulk_ticket_reply handler: undefined-variable warnings on every bulk project assignment)
+        $skip_foreign_project = [];
 
         foreach ($_POST['ticket_ids'] as $ticket_id) {
             $ticket_id = intval($ticket_id);
@@ -2241,13 +2243,12 @@ if (isset($_POST['bulk_add_ticket_project'])) {
 
         } // End For Each Ticket ID Loop
 
+        // IT-RT10: ONE message (flash_alert keeps one): the result, and which tickets were left out and why
+        $skip_note = $skip_foreign_project ? ' ' . count($skip_foreign_project) . ' ticket(s) skipped because they are in a project of a department you cannot access: ' . htmlspecialchars(implode(', ', array_slice($skip_foreign_project, 0, 10)), ENT_QUOTES) . '.' : '';
         if ($ticket_count > 0) {
-            flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>");
+            flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>." . $skip_note, $skip_note !== '' || $skip_other_dept > 0 ? 'warning' : 'success');
         } else {
             flash_alert("No tickets were added: " . ($skip_foreign_project ? 'the tickets are in a project of a department you cannot access' : 'the project does not belong to their department'), 'error');
-        }
-        if ($skip_foreign_project) {   // IT-RT9: say which tickets were left out, and why (they are in a project of a department this user cannot reach)
-            flash_alert(count($skip_foreign_project) . ' ticket(s) skipped because they are in a project of a department you cannot access: ' . htmlspecialchars(implode(', ', array_slice($skip_foreign_project, 0, 10)), ENT_QUOTES), 'warning');
         }
 
     }
@@ -2906,7 +2907,7 @@ if (isset($_POST['change_client_ticket'])) {
     $keep_asset = intval($cur_ref['ticket_asset_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, intval($cur_ref['ticket_asset_id']));
     $keep_location = intval($cur_ref['ticket_location_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, 0, intval($cur_ref['ticket_location_id']));
     $keep_vendor = intval($cur_ref['ticket_vendor_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, 0, 0, intval($cur_ref['ticket_vendor_id']));
-    $ref_sql = ($drop_project ? ', ticket_project_id = 0' : '') . ($keep_asset ? '' : ', ticket_asset_id = 0') . ($keep_location ? '' : ', ticket_location_id = 0') . ($keep_vendor ? '' : ', ticket_vendor_id = 0, ticket_vendor_ticket_number = NULL');
+    $ref_sql = ($drop_project ? ', ticket_project_id = 0' : '') . ($keep_asset ? '' : ', ticket_asset_id = 0') . ($keep_location ? '' : ', ticket_location_id = 0') . ($keep_vendor ? '' : ', ticket_vendor_id = 0') . (intval($cur_ref['ticket_vendor_id'] ?? 0) > 0 && !$keep_vendor ? ', ticket_vendor_ticket_number = NULL' : '');   // IT-RT10: the vendor ticket number goes only with a vendor that is let go
     $extra_ids = [];
     $extra_res = mysqli_query($mysqli, "SELECT asset_id FROM ticket_assets WHERE ticket_id = $ticket_id");
     while ($extra_res && ($er = mysqli_fetch_row($extra_res))) {
@@ -2927,6 +2928,16 @@ if (isset($_POST['change_client_ticket'])) {
     mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL)$ref_sql WHERE ticket_id = $ticket_id LIMIT 1");
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);
+    }
+    if ($current_client_id !== $client_id) {
+        // IT-RT10: the ticket has left its department: the old department's pending client-approval links (e-mailed, unauthenticated) stop working, its external watchers
+        // no longer follow the ticket, and a dropped project takes its milestone and project labels off the ticket's tasks (they were still shown to the new department)
+        mysqli_query($mysqli, "UPDATE task_approvals JOIN tasks ON task_id = approval_task_id SET approval_url_key = SUBSTRING(SHA2(CONCAT(UUID(), RAND()), 256), 1, 40) WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending'");
+        mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_ticket_id = $ticket_id");
+        if ($drop_project) {
+            mysqli_query($mysqli, "UPDATE tasks SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id");
+            mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL");
+        }
     }
 
     logAction("Ticket", "Change", "$session_name changed ticket client", $client_id, $ticket_id);
