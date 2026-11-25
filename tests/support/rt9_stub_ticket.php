@@ -2,6 +2,7 @@
 // IT-RT9 test stub: what agent/post/ticket.php's edit_ticket / change_client_ticket need beyond rtB_stub_ticket.php (the real helpers from functions.php where they
 // are pure DB code, no-ops for the side effects).
 require_once __DIR__ . '/rtB_stub_ticket.php';
+if (!function_exists('lookupUserPermission')) { function lookupUserPermission($module) { return 3; } }   // IT-RT12: the department move asks whether the actor may withdraw approvals (level 3)
 function recalculateTicketSla($m, $id) {}
 function queueWebhookEvent($e, $d) {}
 function getWebhookTicketPayload($id) { return []; }

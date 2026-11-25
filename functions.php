@@ -5755,9 +5755,11 @@ function ticketRotateGuestKey($mysqli, int $ticket_id): string
  * ticket's subject and details to anybody holding id + key, also after the approval was answered, so every approval key is replaced (not only the pending ones) when the
  * department or the contact of the ticket changes. @return int how many of the re-keyed approvals are still pending
  */
-function ticketRotateClientApprovalKeys($mysqli, int $ticket_id): int
+function ticketRotateClientApprovalKeys($mysqli, int $ticket_id, bool $onlyAny = false): int
 {
-    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client'");
+    // IT-RT12: $onlyAny = a contact-only change inside the department: only the approvals addressed to the ticket's own contact ('any') lose their link; the technical and
+    // billing links went to the department's flagged contacts, who did not change. A department move re-keys them all.
+    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client'" . ($onlyAny ? " AND approval_type = 'any'" : ''));
     $ids = [];
     $pending = 0;
     while ($res && ($r = mysqli_fetch_row($res))) {
