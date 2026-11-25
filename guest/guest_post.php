@@ -155,8 +155,17 @@ if (isset($_GET['approve_ticket_task'])) {
 
     // Notify tech
     // htmlspecialchars() is not SQL escaping: a task name ending in a backslash broke this statement and 500'd the approver (IT-DS-175).
-    $task_name_sql = mysqli_real_escape_string($mysqli, (string) $task_name);
-    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = 'Guest approved ticket task $task_name_sql', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_user_id = $created_by");
+    // IT-RT12: the notification is stored from the RAW name (it is escaped where it is shown; the HTML-entity copy showed &#039; in the agent UI and the API), and a
+    // project-only task (no ticket) says so and links to its project, not to "ticket 0".
+    $task_name_sql = mysqli_real_escape_string($mysqli, (string) $approval_row['task_name']);
+    if ($ticket_id > 0) {
+        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved ticket task ' . (string) $approval_row['task_name']);
+        $note_action = "ticket.php?ticket_id=$ticket_id";
+    } else {
+        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved task ' . (string) $approval_row['task_name']);
+        $note_action = 'project_details.php?project_id=' . intval($approval_row['task_project_id'] ?? 0);
+    }
+    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = '$note_action', notification_user_id = $created_by");
 
     // Logging
     logAction("Task", "Edit", "Guest user approved task " . (string) $approval_row['task_name'] . " via link (approval $approval_id)", 0, $task_id);
