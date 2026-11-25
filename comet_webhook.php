@@ -27,7 +27,7 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 $received = $_SERVER['HTTP_X_COMET_SECRET'] ?? '';
 // IT-RMM-6 / IT-RT2: the secret is compared FIRST. Only wrong-secret attempts count against the per-IP guess limit (30/min, answered 429 with
 // Retry-After once exceeded), so a legitimate burst of job events from the Comet server is never throttled by it and no job result is lost;
-// authenticated requests only meet a separate, generous flood ceiling (600/min). Both fail open when Redis is down. Wrong attempts are logged
+// authenticated requests only meet a separate, generous flood ceiling (600/min). The counters fail open when Redis is down (IT-RT14: the database count below then decides). Wrong attempts are logged
 // (at most one row per IP per minute).
 require_once __DIR__ . '/includes/redis_guards.php';
 $comet_ip = getIP();
@@ -35,10 +35,12 @@ $comet_ip = getIP();
 // the first non-429 answer after the budget is spent would reveal the right guess. The failure counter is read (not hit) so a legitimate
 // burst of events, which never touches it, is unaffected. Fails open when Redis is down, like the limiter.
 $comet_blocked = false;
+$comet_redis_answered = false;
 if (rivetRedisGuardsOn()) {
     try {
         $comet_redis = rivetRedisProvider()->client();
         if ($comet_redis) {
+            $comet_redis_answered = true;
             $comet_fails = $comet_redis->get(rivetRedisKeyPrefix() . 'rl:comet_ip:' . $comet_ip);
             $comet_blocked = $comet_fails !== null && (int) $comet_fails >= 30;
         }
@@ -46,15 +48,27 @@ if (rivetRedisGuardsOn()) {
         $comet_blocked = false;
     }
 }
+// IT-RT14: with Redis off or down the brake is the DATABASE: every wrong-secret attempt (up to 30 per address bucket per 10 minutes) is a 'Comet Webhook'/'Failed' log row, and an
+// address that has written 30 of them is refused (a correct secret too, as above) until they age out. The local counter below fails open when it cannot count (its slice is full),
+// so it was the only limit left on guessing X-Comet-Secret.
+if (!$comet_redis_answered && function_exists('rivetRecentLogRows')) {
+    $comet_blocked = rivetRecentLogRows($mysqli, 'Comet Webhook', 'Failed', (string) $comet_ip, 600) >= 30;
+}
 $comet_secret_ok = !$comet_blocked && !empty($config_comet_webhook_secret) && hash_equals((string) $config_comet_webhook_secret, (string) $received);
 if (!$comet_secret_ok) {
-    if (!rivetRateLimit('comet_ip:' . $comet_ip, 30, 60)['allowed']) {
+    if ($comet_blocked || !rivetRateLimit('comet_ip:' . $comet_ip, 30, 60, false, true)['allowed']) {
         http_response_code(429);
-        header('Retry-After: 60');
+        header('Retry-After: ' . ($comet_blocked ? '600' : '60'));
         echo json_encode(['error' => 'Too many requests']);
         exit;
     }
-    if (rivetRateLimit('comet_fail_log:' . $comet_ip, 1, 60)['allowed']) {
+    // IT-RT14: the failure row is the database count above; room-limited per address bucket (30 per 10 minutes) and across all addresses (3000), and the application-log warning
+    // is written for the FIRST failure of the window only (it was one row per request whenever the local counter could not count)
+    $comet_first = rivetRecentLogRows($mysqli, 'Comet Webhook', 'Failed', (string) $comet_ip, 600) === 0;
+    if (rivetLogRoom($mysqli, 'Comet Webhook', 'Failed', (string) $comet_ip, 30, 600, null, 3000)) {
+        \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Comet Webhook', 'Failed', 'Wrong or missing X-Comet-Secret', 0, (string) $comet_ip);
+    }
+    if ($comet_first && rivetRateLimit('comet_fail_log:' . $comet_ip, 1, 60, false, true)['allowed']) {
         logApp('Webhook', 'warning', 'Comet webhook: wrong or missing X-Comet-Secret from ' . $comet_ip);
     }
     http_response_code(401);
