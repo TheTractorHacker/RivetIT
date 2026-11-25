@@ -17,7 +17,7 @@ foreach (["Bob's task", 'say "hi"', 'C:\\temp\\new', "line\nbreak", ''] as $raw)
     $db->query("DELETE FROM logs");
     logAction('Task', 'Edit', "$session_name edited task " . logPlain($esc));
     $d = (string) $val("SELECT log_description FROM logs ORDER BY log_id DESC LIMIT 1");
-    dsF_ok($d === "Tech edited task $raw", 'stored once, matching the typed name for ' . json_encode($raw) . ' (got ' . json_encode($d) . ')');
+    dsF_ok($d === "Tech edited task " . preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', $raw), 'stored once (IT-RT12: a control character becomes a space), matching the typed name for ' . json_encode($raw) . ' (got ' . json_encode($d) . ')');
 }
 $db->query("DELETE FROM logs");
 logAction('Task', 'Edit', "Tech edited task " . mysqli_real_escape_string($db, "Bob's task"));

@@ -4384,6 +4384,11 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     if (is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description)) {
         $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
     }
+    // IT-RT12: a log line is ONE line of text: control characters (CR / LF / NUL / ESC ...) typed by anybody, including an unauthenticated user whose input is logged, become
+    // spaces (they forged extra lines in the log page and its exports); tab stays
+    $type = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $type);
+    $action = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $action);
+    $description = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $description);
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
