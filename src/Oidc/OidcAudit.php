@@ -31,9 +31,9 @@ final class OidcAudit
         // file): when the budget suppressed the row the database count never saw the guess, which switched the guess throttle off for that address and client.
         if ($type === 'token' && $result === 'refused' && in_array($reason, ['client_auth_failed', 'client_not_sso'], true) && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
             $gb = self::$exactAddress ? $ip : rivetAddressBucket($ip);
-            rivetRateLimit('oidc-guess:' . $gb, 1000, 600, false, true);
+            rivetRateLimit('oidc-guess:' . $gb, 1000, 600, false, true, $gb);   // IT-RT12: the address this row is about is the source of the Redis-down counters
             if ($clientId > 0) {
-                rivetRateLimit('oidc-guess-cl:' . substr(hash('sha256', $clientId . '|' . $gb), 0, 24), 1000, 600, false, true);
+                rivetRateLimit('oidc-guess-cl:' . substr(hash('sha256', $clientId . '|' . $gb), 0, 24), 1000, 600, false, true, $gb);
             }
         }
         // IT-RT8: a REFUSED event (the endpoints are reachable with the provider off, by anyone) writes its two rows only within a per-address-bucket budget (60 per 5
@@ -53,7 +53,7 @@ final class OidcAudit
             $b = rivetAddressBucket($ip);
             $fam = $counted ? 'oidc-rows-cnt' : ($result === 'refused' ? 'oidc-rows' : 'oidc-rows-info');
             $famAll = $counted ? 200 : 600;
-            if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true)['allowed'] || !rivetRateLimit($fam . '-all', $famAll, 300, false, true)['allowed']) {
+            if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true, $b)['allowed'] || !rivetRateLimit($fam . '-all', $famAll, 300, false, true)['allowed']) {
                 if ($result === 'refused' && rivetRateLimit('oidc-rows-summary', 1, 300, false, true)['allowed']) {
                     self::record($db, 'budget', 'info', 'refused_rows_suppressed', 0, 0, 'refused-event rows are being dropped (flood); the lockout still counts failed client authentication');
                 }

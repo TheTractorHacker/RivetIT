@@ -65,84 +65,130 @@ function rivetWithLock(string $name, int $ttlSeconds, callable $fn): array
     return $locks->run($name, $ttlSeconds, $fn);
 }
 
-const RIVET_RL_LOCAL_GROUPS = 256;       // groups of 16 slots (the whole group holds counters)
-const RIVET_RL_LOCAL_WAYS = 16;
-const RIVET_RL_LOCAL_RESERVED = 32;      // slots kept for install-wide / daily ceilings (never shared with the hashed groups)
+const RIVET_RL_LOCAL_SLICES = 256;       // IT-RT12: private slices, one per source bucket (HMAC % 256); slice 0 of the file is the reserved one, slice 1 the shared audit-dedupe one
+const RIVET_RL_LOCAL_SLOTS = 64;         // counters per slice, 32 bytes each: {key16, start, end, count, pad}
+const RIVET_RL_LOCAL_CELLS = 16;         // overflow cells per slice, 16 bytes each: {tag, end, count, pad}; fully associative
 const RIVET_RL_LOCAL_HEADER = 32;        // 16 bytes of per-install secret, 16 spare
-const RIVET_RL_LOCAL_SLOTS = RIVET_RL_LOCAL_GROUPS * RIVET_RL_LOCAL_WAYS + RIVET_RL_LOCAL_RESERVED;
-const RIVET_RL_LOCAL_CELLS = 16384;      // IT-RT11: overflow cells, 16 bytes each, picked by the HMAC of the key (colliding keys share a cell: that only ever refuses MORE)
-const RIVET_RL_LOCAL_SRC_CELLS = 512;    // IT-RT11: per-source counters of NEW slots handed out
-const RIVET_RL_LOCAL_SRC_NEW = 40;       // new slots one source (address bucket) may take per 10 minutes; beyond that its new keys run on overflow cells
-const RIVET_RL_LOCAL_CELLS_BASE = RIVET_RL_LOCAL_HEADER + RIVET_RL_LOCAL_SLOTS * 32;
-const RIVET_RL_LOCAL_SRC_BASE = RIVET_RL_LOCAL_CELLS_BASE + RIVET_RL_LOCAL_CELLS * 16;
-const RIVET_RL_LOCAL_SIZE = RIVET_RL_LOCAL_SRC_BASE + RIVET_RL_LOCAL_SRC_CELLS * 16;
+const RIVET_RL_LOCAL_SLICE_BYTES = RIVET_RL_LOCAL_SLOTS * 32 + RIVET_RL_LOCAL_CELLS * 16;
+const RIVET_RL_LOCAL_SIZE = RIVET_RL_LOCAL_HEADER + (RIVET_RL_LOCAL_SLICES + 2) * RIVET_RL_LOCAL_SLICE_BYTES;
 
 /**
- * IT-RT11: count one hit in a 16-byte cell {start, end, count, pad} at $off of the open, locked slot file. A cell whose window has ended restarts. Used for the overflow
- * path (the caller's OWN limit and window) and for the per-source slot allowance.
- * @return array{0:int,1:int,2:int} count after this hit (or the current count when peeking), window start, window end
+ * IT-RT12: the source token of the current request for the Redis-down counters: the caller's own (already resolved) token if given, else the resolved client address
+ * ($session_ip, set by getIP()), else the peer address, bucketed (an IPv6 client owns its /64); 'none' when there is no address (cron, CLI). It is part of the HMAC of EVERY
+ * local key, so a hashed or address-less key (portal_reset:acct, a per-e-mail relief key) still lands in its caller's own slice.
  */
-function rivetRateLimitCell($h, int $off, int $win, int $now, bool $peek): array
+function rivetRateLimitSource(?string $source = null): string
 {
-    fseek($h, $off);
-    $rec = str_pad((string) fread($h, 16), 16, "\0");
-    $c = unpack('Nstart/Nend/Ncount', substr($rec, 0, 12));
-    $start = (int) $c['start'];
-    $end = (int) $c['end'];
-    $count = (int) $c['count'];
-    if ($start <= 0 || $end <= $now) {
-        $start = $now;
-        $end = $now + $win;
-        $count = 0;
+    $resolved = $GLOBALS['session_ip'] ?? null;
+    if ($resolved === null && isset($GLOBALS['mysqli'], $_SERVER['REMOTE_ADDR']) && function_exists('getIP')) {
+        try {
+            $resolved = getIP();   // behind a trusted proxy REMOTE_ADDR is the proxy: use the address the application resolves, as every sign-in does
+        } catch (\Throwable $e) {
+            $resolved = null;
+        }
     }
-    if (!$peek) {
-        $count = min($count + 1, 0xFFFFFFFF);
-        fseek($h, $off);
-        fwrite($h, pack('NNN', $start, $end, $count) . "\0\0\0\0");
+    foreach ([$source, $resolved, $_SERVER['REMOTE_ADDR'] ?? null] as $cand) {
+        $cand = trim((string) $cand);
+        if ($cand === '') {
+            continue;
+        }
+        if (filter_var($cand, FILTER_VALIDATE_IP)) {
+            return rivetAddressBucket($cand);
+        }
+        if ($cand === $source) {
+            return substr($cand, 0, 64);   // an already bucketed token ('2001:db8:..:..::/64', hex/64, a name)
+        }
     }
 
-    return [$count, $start, $end];
+    return 'none';
 }
 
 /**
- * IT-RT8/IT-RT9/IT-RT10/IT-RT11: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake,
- * the token endpoints, the agent build host). ONE file of fixed size (RIVET_RL_LOCAL_SIZE, about 400 KB) in a private folder of the system temp directory, flock-ed.
- * Design, against a caller who crafts keys to push another counter out or to fill the table:
- *  - the slot of a bucket is chosen by an HMAC of the bucket name under a random per-install secret kept in the file header (the folder is 0700), so nobody can compute
- *    which keys share a group with a target counter. A header that is short, all zero or unreadable is regenerated (a full disk at creation used to leave a zero header
- *    that turned the limiter off for good); if it cannot be written the file is cut back to nothing so the next request tries again;
- *  - a slot records the END of its window, and is reused only once that window has ended. A live counter is NEVER evicted;
- *  - one source (the address bucket named in the key) may take RIVET_RL_LOCAL_SRC_NEW new slots per 10 minutes, so one source cannot fill the table;
- *  - a key that finds no slot (its group is full, or its source used its allowance) is counted in an overflow CELL chosen by the same HMAC, with the CALLER'S OWN limit
- *    and window, and refused beyond it: new keys are neither lenient nor locked out by one shared pool, and 'remaining' is in the caller's units;
- *  - install-wide and daily ceilings ('...-all', '...:all', summaries, alerts) have 32 reserved slots no hashed key can touch (and fall back to a cell too);
- *  - a group is 16 slots read with one fread.
- * The folder is per effective user and per install and must be a real directory we own with no group / other access, otherwise this fails open (a squatted name must not
- * be trusted). Per web server host (it is not shared between hosts). A lock that cannot be taken in about 250 ms also fails open (a stuck request must not stop the site).
+ * IT-RT12: the last resort when the shared file cannot be used (full disk, a lock that stays taken, an untrusted folder): a counter kept in this PHP process, bounded
+ * in size. It stops a burst inside one worker (a long-lived or CLI process) and keeps the answer honest instead of 'allowed'; it does not span requests.
  * @return array{allowed:bool, remaining:int, retry_after:int}
  */
-function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, bool $peek = false): array
+function rivetRateLimitProcess(string $key, int $limit, int $win, bool $peek): array
 {
-    $open = ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];
-    try {
-        $win = max(1, $windowSeconds);
-        $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
-        $base = rtrim((string) (getenv('RIVETIT_RL_LOCAL_DIR') ?: sys_get_temp_dir()), '/');   // the env override is for the test harness (a fresh folder per test run)
+    static $m = [];
+    $now = time();
+    if (count($m) > 256) {
+        $m = array_filter($m, static fn (array $e): bool => $e[0] > $now);
+        if (count($m) > 256) {
+            $m = array_slice($m, -128, null, true);
+        }
+    }
+    $e = $m[$key] ?? [0, 0];
+    if ($e[0] <= $now) {
+        $e = [$now + $win, 0];
+    }
+    if (!$peek) {
+        $e[1]++;
+        $m[$key] = $e;
+    }
+    $c = $peek ? $e[1] + 1 : $e[1];
+
+    return $c <= $limit ? ['allowed' => true, 'remaining' => max(0, $limit - $c), 'retry_after' => 0] : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, min($win, $e[0] - $now))];
+}
+
+/** IT-RT12: the private folder of the slot file: per user and per install, a real directory we own with no group / other access; the first usable one of a few bases. */
+function rivetRateLimitDir(int $uid): ?string
+{
+    $env = getenv('RIVETIT_RL_LOCAL_DIR');   // the env override is for the test harness (a fresh folder per test run)
+    $bases = ($env !== false && $env !== '') ? [rtrim($env, '/')] : array_values(array_unique([rtrim(sys_get_temp_dir(), '/'), '/var/tmp', '/dev/shm']));
+    foreach ($bases as $base) {
         $dir = $base . '/rivetit-rl-' . $uid . '-' . substr(sha1(__DIR__), 0, 12);
         if (!is_dir($dir)) {
             @mkdir($dir, 0700);
         }
         $st = @lstat($dir);
-        if ($st === false || ($st['mode'] & 0170000) !== 0040000 || ($st['mode'] & 0077) !== 0 || (function_exists('posix_geteuid') && $st['uid'] !== $uid)) {
-            return $open;   // a symlink, somebody else's folder or one others can write to: not trusted
+        if ($st !== false && ($st['mode'] & 0170000) === 0040000 && ($st['mode'] & 0077) === 0 && (!function_exists('posix_geteuid') || $st['uid'] === $uid)) {
+            return $dir;
         }
-        // IT-RT10: the round-8 per-key folder (rivetit-rl-<hash>) and the round-9 slots.rl are never read any more: remove what we own
-        foreach (['/slots.rl'] as $old) {
+        // a symlink, somebody else's folder or one others can write to (a squatted name): not trusted; try the next base
+    }
+
+    return null;
+}
+
+/**
+ * IT-RT8..IT-RT12: a fixed-window counter for the unauthenticated surfaces that must still be bounded when Redis is down or switched off (the crash-report intake, the
+ * token endpoints, the agent build host, the portal reset, the log-room dedupes). ONE file of fixed size (RIVET_RL_LOCAL_SIZE, about 600 KB, allocated with real blocks
+ * when it is created) in a private folder of the system temp directory, flock-ed. Design (IT-RT12 simplified it: no eviction, no shared overflow pool):
+ *  - the file is 256 PRIVATE slices of 64 counters plus 16 overflow cells, and one reserved and one shared audit-dedupe slice. The slice is chosen by an HMAC of the SOURCE token (the resolved client
+ *    address bucket, or 'none' - rivetRateLimitSource()) under a random per-install secret kept in the file header (the folder is 0700). The source token is also inside the
+ *    HMAC of EVERY key, hashed and address-less ones included, so a source can only ever touch its own slice: one source with 100k distinct keys fills its own 64 slots and
+ *    16 cells and nothing else. Different sources share a slice only by an HMAC collision (1 in 256), the same as any hash table;
+ *  - a slot records the END of its window (taken from the CALLER) and is reused only once that window has ended. A live counter is NEVER evicted;
+ *  - a key whose slice is full is counted in a fully associative overflow cell (tag = HMAC prefix) with the caller's OWN limit and window; when the cells are full too the
+ *    hit is refused for at most the caller's own window (retry_after never exceeds it), and a read-only peek of a key that was never charged answers 'not spent';
+ *  - peek and charge look in the same places in the same order (slot, cell), so a count never splits between them;
+ *  - install-wide and daily ceilings ('...-all', '...:all', summaries, alerts) live in the reserved slice, not tied to any source; the install-wide audit-row dedupes
+ *    (log-room 'first' keys, the crash-refused note, the sign-in ceiling note) share a slice of their own, so a spray of them can only ever suppress later audit rows;
+ *  - the secret is regenerated when the header is short or all zero; the whole file is zero-filled with checked writes at creation (a full disk leaves nothing behind that
+ *    looks initialised), every slice write is checked, and a failed write cuts the file back so it is rebuilt. When the file cannot be used at all (no trusted folder, a full
+ *    disk, a lock held for ~1 s) the answer comes from a per-process counter, not 'allowed'.
+ * Per web server host (not shared between hosts).
+ * @return array{allowed:bool, remaining:int, retry_after:int}
+ */
+function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, bool $peek = false, ?string $source = null): array
+{
+    $win = max(1, $windowSeconds);
+    $src = 'none';
+    try {
+        $src = rivetRateLimitSource($source);
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+        $dir = rivetRateLimitDir($uid);
+        if ($dir === null) {
+            return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
+        }
+        // IT-RT10: the round-8 per-key folder (rivetit-rl-<hash>) and the older slot files are never read any more: remove what we own
+        foreach (['/slots.rl', '/slots3.rl'] as $old) {
             if (is_file($dir . $old)) {
                 @unlink($dir . $old);
             }
         }
-        $legacy = $base . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);
+        $legacy = rtrim(dirname($dir), '/') . '/rivetit-rl-' . substr(sha1(__DIR__), 0, 12);
         if (is_dir($legacy) && !is_link($legacy) && (function_exists('posix_geteuid') ? (@fileowner($legacy) === $uid) : true)) {
             $n = 0;
             foreach ((array) @scandir($legacy) as $f) {
@@ -152,132 +198,159 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
             }
             @rmdir($legacy);
         }
-        $file = $dir . '/slots3.rl';
+        $file = $dir . '/slots4.rl';
         if (is_link($file)) {
-            return $open;
+            return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
         }
         $h = @fopen($file, 'c+');
         if (!$h) {
-            return $open;
+            return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
         }
         try {
             $locked = false;
-            for ($try = 0; $try < 50 && !$locked; $try++) {   // IT-RT10: a bounded wait (about 250 ms), not an unbounded blocking lock
+            for ($try = 0; $try < 200 && !$locked; $try++) {   // a bounded wait (about 1 s), not an unbounded blocking lock
                 $locked = flock($h, LOCK_EX | LOCK_NB);
                 if (!$locked) {
                     usleep(5000);
                 }
             }
             if (!$locked) {
-                return $open;
+                return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
             }
             $fst = fstat($h);
-            if ($fst !== false && ($fst['uid'] !== $uid && function_exists('posix_geteuid'))) {
-                return $open;
+            if ($fst === false || ($fst['uid'] !== $uid && function_exists('posix_geteuid'))) {
+                return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
             }
             fseek($h, 0);
             $secret = (string) fread($h, 16);
             if (($fst['size'] ?? 0) !== RIVET_RL_LOCAL_SIZE || strlen($secret) !== 16 || $secret === str_repeat("\0", 16)) {
-                // IT-RT11: (re)initialise: wrong size, or a header that is short / all zero (a failed or interrupted creation, corruption). Counters start empty.
+                // (re)initialise: wrong size, or a header that is short / all zero (a failed or interrupted creation, corruption). Counters start empty. The body is written
+                // out with real blocks and every write is checked, so a later slice write cannot hit a full disk and a failed creation leaves nothing that looks initialised.
                 $secret = random_bytes(16);
-                ftruncate($h, 0);
-                $okInit = ftruncate($h, RIVET_RL_LOCAL_SIZE);   // zero-filled: every slot free
-                fseek($h, 0);
-                $okInit = $okInit && fwrite($h, $secret) === 16 && fflush($h);
+                $okInit = ftruncate($h, 0);
+                $okInit = $okInit && fseek($h, 0) === 0 && fwrite($h, $secret . str_repeat("\0", RIVET_RL_LOCAL_HEADER - 16)) === RIVET_RL_LOCAL_HEADER;
+                $left = RIVET_RL_LOCAL_SIZE - RIVET_RL_LOCAL_HEADER;
+                $chunk = str_repeat("\0", 65536);
+                while ($okInit && $left > 0) {
+                    $n = min($left, 65536);
+                    $okInit = fwrite($h, $n === 65536 ? $chunk : substr($chunk, 0, $n)) === $n;
+                    $left -= $n;
+                }
+                $okInit = $okInit && fflush($h);
                 if (!$okInit) {
-                    ftruncate($h, 0);   // a full disk: leave nothing behind that looks initialised; the next request tries again
-                    return $open;
+                    @ftruncate($h, 0);
+                    return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
                 }
             }
-            $key = substr(hash_hmac('sha256', $bucket, $secret, true), 0, 16);
             $now = time();
             $reserved = (bool) preg_match('/(^|[:_-])all(_day)?(:|$)|summary|^apisignin-alert$/', $bucket);
-            $slotsBase = RIVET_RL_LOCAL_HEADER;
-            $groupFirst = RIVET_RL_LOCAL_RESERVED + (int) (hexdec(bin2hex(substr($key, 0, 4))) % RIVET_RL_LOCAL_GROUPS) * RIVET_RL_LOCAL_WAYS;
-            // the region this bucket may live in: the reserved slots (install-wide ceilings) or its hashed group
-            $first = $reserved ? 0 : $groupFirst;
-            $n = $reserved ? RIVET_RL_LOCAL_RESERVED : RIVET_RL_LOCAL_WAYS;
-            fseek($h, $slotsBase + $first * 32);
-            $buf = (string) fread($h, $n * 32);
-            $buf = str_pad($buf, $n * 32, "\0");
-            $pick = -1;
-            $free = -1;
-            $start = 0;
-            $count = 0;
-            $end = 0;
-            for ($i = 0; $i < $n; $i++) {
+            // the audit-row dedupes ("one row per account per window" across ALL sources) cannot be per source: they share ONE slice of their own, so a spray of them can at
+            // worst suppress later audit rows (never a limit that guards a credential), and it can not touch the install-wide ceilings of the reserved slice
+            $shared = !$reserved && (bool) preg_match('/^(logroomw?-first|logroom-supp|logroom-supp-upd|logroom-upd|crash-refused-note|apisignin-ceil):/', $bucket);
+            if ($reserved || $shared) {
+                $slice = $reserved ? 0 : 1;
+                $hkey = substr(hash_hmac('sha256', ($reserved ? 'R|' : 'D|') . $bucket, $secret, true), 0, 16);
+            } else {
+                $slice = 2 + (int) (hexdec(bin2hex(substr(hash_hmac('sha256', 'S|' . $src, $secret, true), 0, 4))) % RIVET_RL_LOCAL_SLICES);
+                $hkey = substr(hash_hmac('sha256', 'K|' . $src . '|' . $bucket, $secret, true), 0, 16);
+            }
+            $sliceOff = RIVET_RL_LOCAL_HEADER + $slice * RIVET_RL_LOCAL_SLICE_BYTES;
+            fseek($h, $sliceOff);
+            $buf = str_pad((string) fread($h, RIVET_RL_LOCAL_SLICE_BYTES), RIVET_RL_LOCAL_SLICE_BYTES, "\0");
+            $slotHit = -1;
+            $slotFree = -1;
+            for ($i = 0; $i < RIVET_RL_LOCAL_SLOTS; $i++) {
                 $rec = substr($buf, $i * 32, 32);
                 $rs = unpack('Nstart/Nend/Ncount', substr($rec, 16, 12));
-                if (substr($rec, 0, 16) === $key && (int) $rs['start'] > 0) {
-                    $pick = $first + $i;
-                    $start = (int) $rs['start'];
-                    $count = (int) $rs['count'];
-                    $end = (int) $rs['end'];
+                if ((int) $rs['start'] > 0 && substr($rec, 0, 16) === $hkey) {
+                    $slotHit = $i;
                     break;
                 }
-                if ($free < 0 && ((int) $rs['start'] === 0 || (int) $rs['end'] <= $now)) {
-                    $free = $first + $i;   // a slot whose window has ended (or never used): only these are reused
+                if ($slotFree < 0 && ((int) $rs['start'] === 0 || (int) $rs['end'] <= $now)) {
+                    $slotFree = $i;   // never used, or its window has ended: only these are reused
                 }
             }
-            if ($pick >= 0) {
-                if ($end <= $now) {   // our own window ended: restart it
-                    $start = $now;
-                    $count = 0;
+            $tag = substr($hkey, 0, 4);
+            $cellHit = -1;
+            $cellFree = -1;
+            if ($slotHit < 0) {
+                for ($j = 0; $j < RIVET_RL_LOCAL_CELLS; $j++) {
+                    $rec = substr($buf, RIVET_RL_LOCAL_SLOTS * 32 + $j * 16, 16);
+                    $cs = unpack('Nend/Ncount', substr($rec, 4, 8));
+                    if ((int) $cs['end'] > $now && substr($rec, 0, 4) === $tag) {
+                        $cellHit = $j;
+                        break;
+                    }
+                    if ($cellFree < 0 && (int) $cs['end'] <= $now) {
+                        $cellFree = $j;
+                    }
                 }
+            }
+            if ($slotHit >= 0) {
+                $rec = substr($buf, $slotHit * 32, 32);
+                $rs = unpack('Nstart/Nend/Ncount', substr($rec, 16, 12));
+                $live = (int) $rs['end'] > $now;
+                $start = $live ? (int) $rs['start'] : $now;
+                $end = $live ? (int) $rs['end'] : $now + $win;
+                $count = $live ? (int) $rs['count'] : 0;
+                $write = fn (int $c): string => $hkey . pack('NNN', $start, $end, min($c, 0xFFFFFFFF)) . "\0\0\0\0";
+                $off = $sliceOff + $slotHit * 32;
+            } elseif ($cellHit >= 0) {
+                $rec = substr($buf, RIVET_RL_LOCAL_SLOTS * 32 + $cellHit * 16, 16);
+                $cs = unpack('Nend/Ncount', substr($rec, 4, 8));
+                $end = (int) $cs['end'];
+                $count = (int) $cs['count'];
+                $write = fn (int $c): string => $tag . pack('NN', $end, min($c, 0xFFFFFFFF)) . "\0\0\0\0";
+                $off = $sliceOff + RIVET_RL_LOCAL_SLOTS * 32 + $cellHit * 16;
+            } elseif ($peek) {
+                return ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];   // never charged: not spent
+            } elseif ($slotFree >= 0) {
+                $end = $now + $win;
+                $count = 0;
+                $write = fn (int $c): string => $hkey . pack('NNN', $now, $end, min($c, 0xFFFFFFFF)) . "\0\0\0\0";
+                $off = $sliceOff + $slotFree * 32;
+            } elseif ($cellFree >= 0) {
+                $end = $now + $win;
+                $count = 0;
+                $write = fn (int $c): string => $tag . pack('NN', $end, min($c, 0xFFFFFFFF)) . "\0\0\0\0";
+                $off = $sliceOff + RIVET_RL_LOCAL_SLOTS * 32 + $cellFree * 16;
             } else {
-                if ($free >= 0 && !$peek && !$reserved && preg_match('/(\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f]{16}\/64)/', $bucket, $sm)) {
-                    // one source may take only so many NEW slots per 10 minutes; past that it runs on overflow cells
-                    $sk = substr(hash_hmac('sha256', 'src|' . $sm[1], $secret, true), 0, 4);
-                    $srcOff = RIVET_RL_LOCAL_SRC_BASE + ((int) hexdec(bin2hex($sk)) % RIVET_RL_LOCAL_SRC_CELLS) * 16;
-                    if (rivetRateLimitCell($h, $srcOff, 600, $now, true)[0] >= RIVET_RL_LOCAL_SRC_NEW) {
-                        $free = -1;
-                    } else {
-                        rivetRateLimitCell($h, $srcOff, 600, $now, false);
-                    }
-                }
-                if ($free >= 0) {
-                    $pick = $free;
-                    $start = $now;
-                    $count = 0;
-                } else {
-                    // no slot for this key: its own limit and window, counted in an overflow cell of the same HMAC
-                    $cellOff = RIVET_RL_LOCAL_CELLS_BASE + ((int) hexdec(bin2hex(substr($key, 4, 4))) % RIVET_RL_LOCAL_CELLS) * 16;
-                    [$cc, $cs, $ce] = rivetRateLimitCell($h, $cellOff, $win, $now, $peek);
-                    if ($peek) {
-                        return $cc < $limit ? $open : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $ce - $now)];
-                    }
-
-                    return ['allowed' => $cc <= $limit, 'remaining' => max(0, $limit - $cc), 'retry_after' => $cc <= $limit ? 0 : max(1, $ce - $now)];
-                }
+                // this source's slice and cells are all live: its OWN new key is refused, for at most the caller's own window; no other source is touched
+                return ['allowed' => false, 'remaining' => 0, 'retry_after' => $win];
             }
+            $retry = max(1, min($win, $end - $now));
             if ($peek) {   // read only; would the NEXT hit be refused?
-                return $count < $limit ? $open : ['allowed' => false, 'remaining' => 0, 'retry_after' => max(1, $start + $win - $now)];
+                return $count < $limit ? ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0] : ['allowed' => false, 'remaining' => 0, 'retry_after' => $retry];
             }
             $count++;
-            fseek($h, $slotsBase + $pick * 32);
-            fwrite($h, $key . pack('NNN', $start, $start + $win, min($count, 0xFFFFFFFF)) . str_repeat("\0", 4));
-            $retry = max(1, $start + $win - $now);
+            $payload = $write($count);
+            fseek($h, $off);
+            if (fwrite($h, $payload) !== strlen($payload) || !fflush($h)) {
+                @ftruncate($h, 0);   // a failed write: cut the file back so the next request rebuilds it, and answer from the process counter
+                return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
+            }
         } finally {
             fclose($h);   // releases the lock
         }
 
         return ['allowed' => $count <= $limit, 'remaining' => max(0, $limit - $count), 'retry_after' => $count <= $limit ? 0 : $retry];
     } catch (\Throwable $e) {
-        return $open;
+        return rivetRateLimitProcess($src . '|' . $bucket, $limit, $win, $peek);
     }
 }
 
 /**
  * @param bool $failClosed refuse (instead of allowing) when Redis is unavailable, switched off or errors; for credential-guessing surfaces
+ * @param ?string $source IT-RT12: the already-resolved source token for the Redis-down counters (default: the request's client address bucket, see rivetRateLimitSource())
  * @param bool $localFallback IT-RT8: when Redis is unavailable, count in rivetRateLimitLocal() instead of allowing everything (the unauthenticated intake surfaces)
  * @return array{allowed:bool, remaining:int, retry_after:int} allowed when Redis is unavailable unless $failClosed or $localFallback
  */
-function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $failClosed = false, bool $localFallback = false): array
+function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $failClosed = false, bool $localFallback = false, ?string $source = null): array
 {
     static $limiter = false;
     $unavailable = ['allowed' => !$failClosed, 'remaining' => $failClosed ? 0 : $limit, 'retry_after' => $failClosed ? $windowSeconds : 0];
     if ($localFallback && !$failClosed) {
-        $local = static fn (): array => rivetRateLimitLocal($bucket, $limit, $windowSeconds);
+        $local = static fn (): array => rivetRateLimitLocal($bucket, $limit, $windowSeconds, false, $source);
     } else {
         $local = static fn (): array => $unavailable;
     }
@@ -321,7 +394,7 @@ function rivetRateLimit(string $bucket, int $limit, int $windowSeconds, bool $fa
  * IT-RT9: has $bucket already used up its $limit hits in the current window? Reads the same counter rivetRateLimit() writes (Redis, else the local slot file) and
  * does NOT count. For a guard that is charged where a failure is RECORDED and checked where a request ARRIVES (the SSO token guess counter).
  */
-function rivetRateLimitSpent(string $bucket, int $limit, int $windowSeconds): bool
+function rivetRateLimitSpent(string $bucket, int $limit, int $windowSeconds, ?string $source = null): bool
 {
     try {
         if (rivetRedisGuardsOn() && ($client = rivetRedisProvider()->client())) {
@@ -329,7 +402,7 @@ function rivetRateLimitSpent(string $bucket, int $limit, int $windowSeconds): bo
         }
     } catch (\Throwable $e) { /* the local counter below */ }
 
-    return !rivetRateLimitLocal($bucket, $limit, $windowSeconds, true)['allowed'];
+    return !rivetRateLimitLocal($bucket, $limit, $windowSeconds, true, $source)['allowed'];
 }
 
 /**
