@@ -81,7 +81,7 @@ if (!function_exists('setupCheckRestoreSql')) {
      * CLI (a trigger or function cannot be created by an account without SUPER when log_bin_trust_function_creators=0) and the target's max_allowed_packet
      * are checked here too, before anything is dropped. There is no test import in the wizard (it has no private server to run one on).
      *
-     * @return array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool}
+     * @return array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool,packet:int}
      */
     function setupCheckRestoreSql(object $mysqli, string $sqlPath, ?string $filterPath = null): array {
         $filterPath = $filterPath ?? (__DIR__ . '/../deploy/lib/sql_dump_filter.php');
@@ -189,7 +189,7 @@ if (!function_exists('setupCheckRestoreSql')) {
         $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
         $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
         $packet = (int) $one('SELECT @@max_allowed_packet');
-        $ctx = ['schemas' => $schemas, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog];
+        $ctx = ['schemas' => $schemas, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
         $fh = @fopen($sqlPath, 'rb');
         if (!$fh) {
             throw new SetupRestoreRefused('cannot read db.sql', 'cannot read db.sql');
@@ -197,11 +197,18 @@ if (!function_exists('setupCheckRestoreSql')) {
         $maxLen = 0;
         try {
             $f = setupRestoreFilter($ctx);
+            if ($packet > 0) {
+                $f->setSinkMaxBytes($packet - 16);   // IT-RT10: a statement the server would refuse stops the scan before it is held in memory
+            }
             $f->setStatementSink(static function (string $stmt) use (&$maxLen): void {
                 $maxLen = max($maxLen, strlen($stmt));
             });
             $f->run($fh);
         } catch (RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'max_allowed_packet')) {
+                throw new SetupRestoreRefused('a statement exceeds the target\'s max_allowed_packet (' . $packet . '): ' . substr($e->getMessage(), 0, 200),
+                    'db.sql holds a statement larger than the database server accepts (max_allowed_packet); raise it or restore with deploy/restore_admin_zip.sh');
+            }
             $line = preg_match('/^line (\d+):/', $e->getMessage(), $m) ? ' (line ' . $m[1] . ')' : '';
             throw new SetupRestoreRefused('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300),
                 'db.sql was refused by the dump checker' . $line . '; nothing was changed. The reason is in the server\'s error log.');
@@ -259,6 +266,9 @@ if (!function_exists('importSqlFile')) {
         $filter = setupRestoreFilter($ctx ?? ['schemas' => [], 'version' => (string) ($mysqli->server_info ?? ''), 'cur' => '', 'privs' => null, 'binlog' => false]);
         // IT-RT10: ONE statement per query() (never multi_query): the checker lets a ";" through only inside one trigger / routine BEGIN ... END body, and the
         // server itself then refuses any text after that compound statement, whatever a future misjudgment of a body's end would have let through
+        if (($ctx['packet'] ?? 0) > 16) {
+            $filter->setSinkMaxBytes((int) $ctx['packet'] - 16);
+        }
         $filter->setStatementSink(static function (string $sql) use ($mysqli): void {
             if ($sql === '') {
                 return;
@@ -287,6 +297,37 @@ if (!function_exists('importSqlFile')) {
 // ------------------------------
 // safeExtractZip
 // ------------------------------
+if (!function_exists('setupZipBudgetReason')) {
+    /**
+     * IT-RT10: the decompressed size of an uploaded archive, added up from the central directory BEFORE anything is extracted (a 614 KB upload expanded to
+     * 601 MB in the temp dir of an unauthenticated visitor; deflate reaches about 1000:1). Returns a refusal text, or null when the archive is fine: at most
+     * 4 GB and 20000 entries, no more than 64 times the archive's own size (plus 64 MB), and room on the temp disk (twice the size) when that can be read.
+     */
+    function setupZipBudgetReason(ZipArchive $zip, int $archiveBytes, string $tmpDir): ?string {
+        $n = (int) $zip->numFiles;
+        if ($n > 20000) {
+            return 'the backup holds too many files (' . $n . ')';
+        }
+        $total = 0;
+        for ($i = 0; $i < $n; $i++) {
+            $st = $zip->statIndex($i);
+            $total += is_array($st) ? max(0, (int) ($st['size'] ?? 0)) : 0;
+            if ($total > 4 * 1024 * 1024 * 1024) {
+                return 'the backup would expand to more than 4 GB';
+            }
+        }
+        if ($total > 64 * max(0, $archiveBytes) + 64 * 1024 * 1024) {
+            return 'the backup would expand to ' . (int) ($total / 1048576) . ' MB, which is out of proportion to its size (a zip bomb)';
+        }
+        $free = @disk_free_space($tmpDir);
+        if ($free !== false && $total * 2 > $free) {
+            return 'there is not enough free space in the temporary directory to unpack the backup';
+        }
+
+        return null;
+    }
+}
+
 if (!function_exists('safeExtractZip')) {
     /**
      * Extract a zip safely to $destDir.

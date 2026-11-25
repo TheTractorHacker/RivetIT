@@ -138,6 +138,7 @@ final class RivetSqlDumpFilter
     private ?\Closure $sink = null;
     private string $capBuf = '';   // raw text of the current statement from earlier chunks
     private int $capFrom = 0;      // offset in $buf where the current statement's raw text starts
+    private int $sinkMax = 0;      // IT-RT10: refuse as soon as the statement being captured is longer than this (0 = no limit)
 
     /**
      * IT-RT9: the wizard's importer used to split db.sql with its own line rules, so a line such as "DROP TABLE x -- y;" ended a statement for the importer
@@ -151,9 +152,26 @@ final class RivetSqlDumpFilter
         $this->capFrom = 0;
     }
 
+    /**
+     * IT-RT10: stop at once when the statement being captured for the sink passes $bytes (the target's max_allowed_packet): the capture used to be measured only
+     * after the whole statement had been read into memory, so one 600 MB INSERT exhausted the memory of the (unauthenticated) wizard request.
+     */
+    public function setSinkMaxBytes(int $bytes): void
+    {
+        $this->sinkMax = max(0, $bytes);
+    }
+
+    private function capGuard(int $extra): void
+    {
+        if ($this->sinkMax > 0 && strlen($this->capBuf) + $extra > $this->sinkMax) {
+            $this->fail('a statement is longer than ' . $this->sinkMax . ' bytes (the target\'s max_allowed_packet)');
+        }
+    }
+
     /** the raw text of the statement that ends at buffer offset $to (null when it holds no token: comments only); call BEFORE endStatement() resets the tokens */
     private function takeStatement(int $to): ?string
     {
+        $this->capGuard(max(0, $to - $this->capFrom));
         $raw = $this->capBuf . substr($this->buf, $this->capFrom, max(0, $to - $this->capFrom));
         $this->capBuf = '';
 
@@ -261,6 +279,7 @@ final class RivetSqlDumpFilter
                 }
                 $this->lineBase += substr_count($this->buf, "\n", 0, $this->pos);
                 if ($this->sink !== null) {
+                    $this->capGuard(max(0, $this->pos - $this->capFrom));
                     $this->capBuf .= substr($this->buf, $this->capFrom, max(0, $this->pos - $this->capFrom));
                     $this->capFrom = 0;
                 }

@@ -259,6 +259,16 @@ if (isset($_POST['restore'])) {
         die("Failed to create temp directory.");
     }
 
+    // IT-RT10: whatever ends this request (a fatal, an out-of-memory) must not leave the extracted files in the shared temp dir
+    register_shutdown_function(static function () use ($tempDir): void { deleteDir($tempDir); });
+    $budget = setupZipBudgetReason($zip, (int) @filesize($tempZip), sys_get_temp_dir());
+    if ($budget !== null) {
+        $zip->close();
+        @unlink($tempZip);
+        deleteDir($tempDir);
+        die('The backup was refused: ' . $budget . '.');
+    }
+
     // Zip-slip guard (outer)
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $name = $zip->getNameIndex($i);
