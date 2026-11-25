@@ -868,14 +868,18 @@ if (isset($_GET['anonymize_contact'])) {
     $contact_id = intval($_GET['anonymize_contact']);
 
     // Get contact & client info
-    $sql = mysqli_query($mysqli,"SELECT contact_name, contact_email, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
+    $sql = mysqli_query($mysqli,"SELECT contact_name, contact_email, contact_phone, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
 
     $contact_name = sanitizeInput($row['contact_name']);
     $contact_first_name = explode(" ", $contact_name)[0];
     $contact_email = sanitizeInput($row['contact_email']);
     $contact_phone = sanitizeInput($row['contact_phone']);
-    $info_to_redact = array($contact_name, $contact_first_name, $contact_email, $contact_phone);
+    // IT-RT12: log rows (logAction stores an apostrophe name as typed), tickets and replies hold the RAW text, and older log rows the escaped one: redact BOTH forms (the
+    // escaped needle alone left "O'Brien" and o'brien@x.test in every row written since logAction stopped double-escaping). Empty needles would blank every character.
+    $raw_name = (string) $row['contact_name'];
+    $info_to_redact = array_values(array_filter(array_unique([$raw_name, explode(" ", $raw_name)[0], (string) $row['contact_email'], (string) $row['contact_phone'], $contact_name, $contact_first_name, $contact_email, $contact_phone]), fn($n) => trim((string) $n) !== ''));
+    usort($info_to_redact, fn($a, $b) => strlen($b) <=> strlen($a));   // the longest needle first: the first name must not eat the front of the full name or of the e-mail address
 
     $client_id = intval($row['contact_client_id']);
     $contact_user_id = intval($row['contact_user_id']);

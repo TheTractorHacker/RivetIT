@@ -1,0 +1,25 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
+/* IT-RT12 lane D: moving a project to another department re-keys the client approval links of its project-only tasks (the old department's contact could still approve with
+ * the e-mailed link), tells the agent and audits it; an edit that keeps the department touches nothing. Scratch DB, handler in a child process. */
+require __DIR__ . '/rtB_lib.php';
+$db = dsF_db();
+foreach (['tasks', 'tickets', 'projects', 'task_approvals', 'user_client_permissions', 'users', 'clients', 'logs'] as $t) { $db->query("DELETE FROM `$t`"); }
+$db->query("INSERT INTO users SET user_id = 1, user_name = 'adm', user_email = 'adm@r12p.test', user_type = 1, user_status = 1");
+$db->query("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'"); $db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'");
+$db->query("INSERT INTO projects SET project_id = 5, project_name = 'P', project_client_id = 1");
+$db->query("INSERT INTO tasks SET task_id = 50, task_name = 'proj-only', task_project_id = 5, task_ticket_id = 0");
+$db->query("INSERT INTO tasks SET task_id = 51, task_name = 'on a ticket', task_project_id = 5, task_ticket_id = 9");
+$db->query("INSERT INTO task_approvals SET approval_id = 500, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'oldkeyP', approval_task_id = 50");
+$db->query("INSERT INTO task_approvals SET approval_id = 510, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'ticketkey', approval_task_id = 51");
+$val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
+$run = fn(int $client) => rtB_run('agent/post/project.php', [], ['edit_project' => 1, 'csrf_token' => 'x', 'project_id' => 5, 'name' => 'P', 'description' => '', 'due_date' => '', 'project_manager' => 0, 'client_id' => $client], 1, true, ['tests/support/rt9_stub_ticket.php']);
+$r = $run(1);
+dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500") === 'oldkeyP', '1: an edit that keeps the department re-keys nothing (' . ($r['outcome'] ?? '?') . ')');
+$r = $run(2);
+$k = (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500");
+dsF_ok((int) $val("SELECT project_client_id FROM projects WHERE project_id = 5") === 2 && $k !== 'oldkeyP' && strlen($k) === 32, '2a: the project moved to department B and the project-only task\'s approval link has a new 32-character key (' . ($r['outcome'] ?? '?') . ')');
+dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 510") === 'ticketkey', '2b: a task that belongs to a TICKET is left alone (the ticket move handles those)');
+dsF_ok(str_contains(json_encode($r['flashes'] ?? []), 're-keyed') && str_contains(json_encode($r['logs'] ?? []), 're-keyed'), '2c: the agent is told and the move is audited');
+dsF_done();

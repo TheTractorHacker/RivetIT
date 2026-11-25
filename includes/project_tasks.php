@@ -718,14 +718,15 @@ function mailConfigured($mysqli): bool
  * e-mail); technical / billing go to the department's flagged contacts, or its primary contacts when none is flagged (taskClientApprovalRecipients). Used by the save handler and
  * the modal, so the form offers only what can be answered.
  */
-function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket = true): bool
+function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket = true, bool $portalOnly = false): bool
 {
     if ($type !== 'technical' && $type !== 'billing' && $type !== 'any') {
         return false;
     }
     // IT-RT9: with no outgoing mail configured nothing is e-mailed: the approval is reachable only through the department portal, which lists approvals per TICKET
     // (never for a project-only task) and only for a contact that has a portal login
-    $mailOn = mailConfigured($mysqli);
+    // IT-RT12: $portalOnly = nothing will be e-mailed (a department move re-keys the links and re-sends nothing): judge by the portal login whatever the mail setting
+    $mailOn = !$portalOnly && mailConfigured($mysqli);
     if ($type !== 'any') {
         if (!$mailOn && !$taskHasTicket) {
             return false;

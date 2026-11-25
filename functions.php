@@ -3340,7 +3340,8 @@ function addToMailQueue($data) {
         $from_name = strval($email['from_name']);
         $recipient = strval($email['recipient']);
         // IT-DS-10/54: callers hand over display names that went through sanitizeInput() (O\'Brien); undo it once here, as the template engine does for its values.
-        $recipient_name = mailTemplateUndoSqlEscape(strval($email['recipient_name']));
+        // IT-RT12: a caller that builds its mail from RAW values says so with 'recipient_name_raw' => true: a raw name such as DOMAIN\user is stored as typed
+        $recipient_name = !empty($email['recipient_name_raw']) ? strval($email['recipient_name']) : mailTemplateUndoSqlEscape(strval($email['recipient_name']));
         $subject = strval($email['subject']);
         $body = strval($email['body']);
         $cal_str = isset($email['cal_str']) ? strval($email['cal_str']) : '';
@@ -4383,6 +4384,11 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     if (is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description)) {
         $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
     }
+    // IT-RT12: a log line is ONE line of text: control characters (CR / LF / NUL / ESC ...) typed by anybody, including an unauthenticated user whose input is logged, become
+    // spaces (they forged extra lines in the log page and its exports); tab stays
+    $type = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $type);
+    $action = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $action);
+    $description = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', (string) $description);
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
@@ -5755,9 +5761,11 @@ function ticketRotateGuestKey($mysqli, int $ticket_id): string
  * ticket's subject and details to anybody holding id + key, also after the approval was answered, so every approval key is replaced (not only the pending ones) when the
  * department or the contact of the ticket changes. @return int how many of the re-keyed approvals are still pending
  */
-function ticketRotateClientApprovalKeys($mysqli, int $ticket_id): int
+function ticketRotateClientApprovalKeys($mysqli, int $ticket_id, bool $onlyAny = false): int
 {
-    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client'");
+    // IT-RT12: $onlyAny = a contact-only change inside the department: only the approvals addressed to the ticket's own contact ('any') lose their link; the technical and
+    // billing links went to the department's flagged contacts, who did not change. A department move re-keys them all.
+    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client'" . ($onlyAny ? " AND approval_type = 'any'" : ''));
     $ids = [];
     $pending = 0;
     while ($res && ($r = mysqli_fetch_row($res))) {

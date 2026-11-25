@@ -89,6 +89,7 @@ if ($approval_status !== 'pending') {
         </div>
 
         <div class="card-body prettyContent">
+            <?php if ($ticket_number > 0) { /* IT-RT12: a project-only task has no ticket: no empty Subject / State / Priority block */ ?>
             <h5><strong>Subject:</strong> <?php echo $ticket_subject ?></h5>
             <p>
                 <strong>State:</strong> <?php echo $ticket_status ?>
@@ -98,6 +99,7 @@ if ($approval_status !== 'pending') {
             </p>
             <?php echo $ticket_details ?>
             <hr>
+            <?php } ?>
             <h5>Task Approval</h5>
             <p>
                 <strong>Task Name: </strong><?= ucfirst($task_name); ?>

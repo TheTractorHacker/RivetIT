@@ -249,9 +249,28 @@ if (isset($_POST['edit_project'])) {
 
     mysqli_query($mysqli, "UPDATE projects SET project_name = '$project_name', project_description = '$project_description', project_due = '$due_date', project_manager = $project_manager, project_client_id = $client_id, project_start = $project_start_sql, project_estimated_hours = $project_estimated_hours_sql, project_budget_amount = $project_budget_amount_sql, project_hourly_rate = $project_hourly_rate_sql WHERE project_id = $project_id");
 
+    // IT-RT12: a project moved to another department takes its project-only tasks along: the client approval links already e-mailed for them (unauthenticated, key only) must
+    // stop working, or the OLD department's contact could still approve the new department's task. Every approval of those tasks gets a new random key (answered ones too);
+    // nothing is re-sent, a pending one stays pending for a level-3 user to clear or ask again, and the agent is told.
+    $move_note = '';
+    if ($client_id !== $project_current_client_id) {
+        $rekey_res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_project_id = $project_id AND (task_ticket_id IS NULL OR task_ticket_id = 0) AND approval_scope = 'client'");
+        $rekeyed = 0;
+        $rekeyed_pending = 0;
+        while ($rekey_res && ($rk = mysqli_fetch_row($rekey_res))) {
+            mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = " . intval($rk[0]));
+            $rekeyed++;
+            $rekeyed_pending += $rk[1] === 'pending' ? 1 : 0;
+        }
+        if ($rekeyed > 0) {
+            logAction("Project", "Edit", "$session_name moved project " . logPlain($project_name) . " to another department: $rekeyed client approval link(s) of its project-only tasks were re-keyed ($rekeyed_pending still pending)", $client_id, $project_id);
+            $move_note = $rekeyed_pending > 0 ? " $rekeyed_pending pending client approval(s) of its project-only tasks were re-keyed (the old e-mailed links stopped working; nothing was re-sent): ask again if needed." : '';
+        }
+    }
+
     logAction("Project", "Edit", "$session_name edited project " . logPlain($project_name), $client_id, $project_id);
 
-    flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> edited");
+    flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> edited" . $move_note);
 
     redirect();
 
