@@ -157,7 +157,27 @@ if (!function_exists('setupCheckRestoreSql')) {
         }
         // MariaDB >= 10.11: grants made TO PUBLIC apply to every account. Every other server has no PUBLIC and the statement is a syntax error, which mysqli
         // THROWS by default since PHP 8.1 (IT-RT9: this used to turn every legitimate restore on such a server into a refusal): it means "no such grants".
-        foreach ($all('SHOW GRANTS FOR PUBLIC') ?? [] as $r) {
+        // IT-RT11: only "this server has no PUBLIC" (a syntax error, 1064) means "no such grants"; any other failure (a denied or broken read) could be hiding a
+        // table- or routine-level PUBLIC grant that SHOW DATABASES does not reveal, so it is a refusal (it used to be swallowed with every other error)
+        $pubErr = 0;
+        $pubRows = null;
+        try {
+            $pr = $mysqli->query('SHOW GRANTS FOR PUBLIC');
+            if ($pr === false) {
+                $pubErr = (int) ($mysqli->errno ?? 0);
+            } elseif (is_object($pr)) {
+                $pubRows = [];
+                while (($row = $pr->fetch_row())) {
+                    $pubRows[] = $row;
+                }
+            }
+        } catch (Throwable $e) {
+            $pubErr = (int) $e->getCode();
+        }
+        if ($pubRows === null && $pubErr !== 1064) {
+            throw new SetupRestoreRefused('SHOW GRANTS FOR PUBLIC failed (error ' . $pubErr . ')', 'the privileges granted to every account (PUBLIC) cannot be read; restore with deploy/restore_admin_zip.sh');
+        }
+        foreach ($pubRows ?? [] as $r) {
             $grants[] = (string) $r[0];
         }
         [$why, $privs] = RivetRestoreAccount::judge($grants, $db, $schemas);
