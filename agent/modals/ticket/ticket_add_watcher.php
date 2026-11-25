@@ -49,7 +49,7 @@ ob_start();
             </div>
         </div>
 
-        <?php if (!empty($config_smtp_host)) { ?>
+        <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
             <div class="form-group">
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" name="watcher_notify" value="1" id="checkNotifyWatcher">

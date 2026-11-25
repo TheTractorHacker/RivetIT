@@ -18,9 +18,13 @@ if (isset($_POST['add_contact'])) {
 
     // IT-RT13: a typed portal password lets whoever knows it sign in to the portal AS the contact and answer the client's approvals (the sign-off gate). Setting one is a level-3
     // action; at level 2 the contact gets the invite / reset-mail flow and sets their own password.
-    if (!empty($_POST['contact_password']) && lookupUserPermission('module_client') < 3) {
+    // IT-RT14: the whole portal login is a level-3 matter, not only the password: a level-2 technician could create a login with an e-mail he controls, reset it and answer the
+    // approval himself. Below level 3 the contact is created WITHOUT a login (a level-3 user adds it); what was ignored is reported in the one final flash (it used to be overwritten).
+    $portal_level3 = lookupUserPermission('module_client') >= 3;
+    $portal_held = [];
+    if (!empty($_POST['contact_password']) && !$portal_level3) {
         unset($_POST['contact_password']);
-        flash_alert('Only a level-3 user can set a portal password for a contact: the typed password was ignored. The contact can set their own with the password-reset link.', 'warning');
+        $portal_held[] = 'the typed portal password';
     }
 
     $client_id = intval($_POST['client_id']);
@@ -29,7 +33,10 @@ if (isset($_POST['add_contact'])) {
 
     // Create User Account
     $user_id = 0;
-    if ($name && $email && $auth_method) {
+    if ($name && $email && $auth_method && !$portal_level3) {
+        $portal_held[] = 'the portal login';
+    }
+    if ($name && $email && $auth_method && $portal_level3) {
 
         // Set password
         if (!empty($_POST['contact_password'])) {
@@ -42,6 +49,7 @@ if (isset($_POST['add_contact'])) {
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$name', user_email = '$email', user_password = '$password_hash', user_auth_method = '$auth_method', user_type = 2");
 
         $user_id = mysqli_insert_id($mysqli);
+        logAction("Contact", "Modify", "$session_name created the portal login (#" . intval($user_id) . ") of contact $name", $client_id, 0);   // IT-RT14
     }
 
     mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $user_id, contact_client_id = $client_id");
@@ -97,10 +105,17 @@ if (isset($_POST['add_contact'])) {
     }
 
     logAction("Contact", "Create", "$session_name created contact $name", $client_id, $contact_id);
+    if ($portal_held) {
+        logAction("Contact", "Modify", "$session_name (below level 3) tried to set " . implode(' and ', $portal_held) . " of new contact $name: ignored", $client_id, $contact_id);
+    }
 
     customAction('contact_create', $contact_id);
 
-    flash_alert("Contact <strong>$name</strong> created");
+    if ($portal_held) {
+        flash_alert("Contact <strong>$name</strong> created, but " . implode(' and ', $portal_held) . " was ignored (only a level-3 user can create or change a contact's portal login).", 'warning');
+    } else {
+        flash_alert("Contact <strong>$name</strong> created");
+    }
 
     redirect();
 
@@ -116,9 +131,14 @@ if (isset($_POST['edit_contact'])) {
 
     // IT-RT13: a typed portal password lets whoever knows it sign in to the portal AS the contact and answer the client's approvals (the sign-off gate). Setting one is a level-3
     // action; at level 2 the contact gets the invite / reset-mail flow and sets their own password.
-    if (!empty($_POST['contact_password']) && lookupUserPermission('module_client') < 3) {
+    // IT-RT14: every field that decides who can sign in to the department portal (a new login, its password, its e-mail, its sign-in method) is level 3: a level-2 technician could
+    // otherwise point the login at an address he reads, reset it and answer the client's approval himself. Below level 3 those fields are ignored (the other contact fields are saved)
+    // and the ignored ones are named in the final flash and the audit log.
+    $portal_level3 = lookupUserPermission('module_client') >= 3;
+    $portal_held = [];
+    if (!empty($_POST['contact_password']) && !$portal_level3) {
         unset($_POST['contact_password']);
-        flash_alert('Only a level-3 user can set a portal password for a contact: the typed password was ignored. The contact can set their own with the password-reset link.', 'warning');
+        $portal_held[] = 'the typed portal password';
     }
 
     $contact_id = intval($_POST['contact_id']);
@@ -137,8 +157,9 @@ if (isset($_POST['edit_contact'])) {
     }
 
     // Get Contact Info
-    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id FROM contacts WHERE contact_id = $contact_id");
+    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id, contact_email FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
+    $existing_contact_email = (string) ($row['contact_email'] ?? '');
     $existing_file_name = sanitizeInput($row['contact_photo']);
     $contact_user_id = intval($row['contact_user_id']);
     $client_id = intval($row['contact_client_id']);
@@ -155,9 +176,28 @@ if (isset($_POST['edit_contact'])) {
         // an administrator only, otherwise a department editor could reset the password of an agent-role account and sign in as it.
         $linked_login = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_type, user_role_id, user_auth_method FROM users WHERE user_id = $contact_user_id"));
         $login_editable = contactLoginEditable($linked_login, !empty($session_is_admin));
-        if ($login_editable) {
+        if ($login_editable && !$portal_level3) {
+            // IT-RT14: below level 3 only the display name of the login follows the contact; its sign-in method stays, and so does the e-mail of a contact that HAS a login (the contact
+            // e-mail is where the approval mail goes and the login's own e-mail is what the reset link is sent to: the two stay in step)
+            mysqli_query($mysqli, "UPDATE users SET user_name = '$name' WHERE user_id = $contact_user_id AND user_type = 2");
+            $kept_email_raw = $existing_contact_email;
+            if (strcasecmp(trim((string) ($_POST['email'] ?? '')), $kept_email_raw) !== 0) {
+                $portal_held[] = 'the e-mail change (this contact has a portal login)';
+                $email = sanitizeInput($kept_email_raw);
+            }
+            if (strcasecmp((string) $auth_method, (string) ($linked_login['user_auth_method'] ?? '')) !== 0) {
+                $portal_held[] = 'the sign-in method change';
+                $auth_method = sanitizeInput((string) ($linked_login['user_auth_method'] ?? ''));
+            }
+        } elseif ($login_editable) {
+            $login_before = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_email FROM users WHERE user_id = $contact_user_id"));
             mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id AND user_type = 2");
-            if (strtolower((string) ($linked_login['user_auth_method'] ?? '')) !== strtolower((string) $auth_method)) {
+            $login_email_changed = strcasecmp((string) ($login_before['user_email'] ?? ''), trim((string) ($_POST['email'] ?? ''))) !== 0;
+            $login_method_changed = strtolower((string) ($linked_login['user_auth_method'] ?? '')) !== strtolower((string) $auth_method);
+            if ($login_email_changed || $login_method_changed) {
+                logAction("Contact", "Modify", "$session_name changed the portal login (#" . intval($contact_user_id) . ") of contact $name: " . implode(' and ', array_filter([$login_email_changed ? 'e-mail' : '', $login_method_changed ? 'sign-in method' : ''])), $client_id, $contact_id);   // IT-RT14
+            }
+            if ($login_method_changed) {
                 portalApiRevokeTokens($mysqli, (int) $contact_user_id);   // IT-DS-109: a changed sign-in method ends employee API tokens
             }
 
@@ -175,6 +215,8 @@ if (isset($_POST['edit_contact'])) {
             $send_email = 0;
         }
     // Create New User
+    } elseif ($contact_user_id == 0 && $name && $email && $auth_method && !$portal_level3) {
+        $portal_held[] = 'the new portal login';   // IT-RT14
     } elseif ($contact_user_id == 0 && $name && $email && $auth_method) {
 
         // Set password
@@ -188,6 +230,7 @@ if (isset($_POST['edit_contact'])) {
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$name', user_email = '$email', user_password = '$password_hash', user_auth_method = '$auth_method', user_type = 2");
 
         $contact_user_id = mysqli_insert_id($mysqli);
+        logAction("Contact", "Modify", "$session_name created the portal login (#" . intval($contact_user_id) . ") of contact $name", $client_id, $contact_id);   // IT-RT14
 
     }
 
@@ -307,10 +350,17 @@ if (isset($_POST['edit_contact'])) {
     }
 
     logAction("Contact", "Edit", "$session_name edited contact $name", $client_id, $contact_id);
+    if ($portal_held) {
+        logAction("Contact", "Modify", "$session_name (below level 3) tried to change " . implode(' and ', $portal_held) . " of contact $name: ignored", $client_id, $contact_id);
+    }
 
     customAction('contact_update', $contact_id);
 
-    flash_alert("Contact <strong>$name</strong> updated");
+    if ($portal_held) {
+        flash_alert("Contact <strong>$name</strong> updated, but " . implode(' and ', $portal_held) . " was ignored (only a level-3 user can create or change a contact's portal login).", 'warning');
+    } else {
+        flash_alert("Contact <strong>$name</strong> updated");
+    }
 
     redirect();
 
@@ -902,13 +952,30 @@ if (isset($_GET['anonymize_contact'])) {
     $phone_needles = array_values(array_filter([(string) $row['contact_phone'], $contact_phone], fn($n) => strlen(preg_replace('/\D+/', '', (string) $n)) >= 7));
     $plain_needles = array_values(array_filter(array_unique([$raw_name, $contact_name, (string) $row['contact_email'], $contact_email]), fn($n) => trim((string) $n) !== ''));
     usort($plain_needles, fn($a, $b) => strlen($b) <=> strlen($a));
-    $redactText = function (string $text) use ($plain_needles, $first_raw, $contact_first_name, $phone_needles): string {
-        $text = str_ireplace($plain_needles, "*****", $text);
-        foreach (array_unique(array_filter([$first_raw, $contact_first_name], fn($n) => trim((string) $n) !== '')) as $fn) {
-            $text = preg_replace('/(?<![\p{L}\p{N}])' . preg_quote((string) $fn, '/') . '(?![\p{L}\p{N}])/iu', '*****', $text) ?? $text;
+    // IT-RT14: (1) a ONE-word full name matches whole words only, like the first name (the plain substring turned the name "Ed" into "*****it***** creat*****"); a multi-word name and the
+    // e-mail address stay plain substring matches. (2) the first name / one-word name is applied only to text ABOUT this contact ($about_contact: his tickets and replies, and the
+    // log rows of his own Contact entity), never to the department-wide log rows of other people ("Al Agent edited ..." was rewritten when "Al Smith" was anonymised).
+    // (3) a phone number matches however it was formatted (555-123-4567 as well as 5551234567). (4) preg_replace() returns null on invalid UTF-8 and the text used to stay
+    // UNREDACTED: the text is scrubbed to valid UTF-8 first.
+    $plain_multi = array_values(array_filter($plain_needles, fn($n) => str_contains(trim((string) $n), ' ') || str_contains((string) $n, '@')));
+    $plain_oneword = array_values(array_filter($plain_needles, fn($n) => !in_array($n, $plain_multi, true)));
+    $word_re = fn(string $w): string => '/(?<![\p{L}\p{N}])' . preg_quote($w, '/') . '(?![\p{L}\p{N}])/iu';
+    $phone_res = [];
+    foreach (array_unique($phone_needles) as $ph) {
+        $digits = preg_replace('/\D+/', '', (string) $ph);
+        if (strlen($digits) >= 7) {
+            $phone_res[] = '/(?<!\d)' . implode('[\s().\-]{0,3}', str_split($digits)) . '(?!\d)/';
         }
-        foreach (array_unique($phone_needles) as $ph) {
-            $text = preg_replace('/(?<!\d)' . preg_quote((string) $ph, '/') . '(?!\d)/', '*****', $text) ?? $text;
+    }
+    $redactText = function (string $text, bool $about_contact = true) use ($plain_multi, $plain_oneword, $first_raw, $contact_first_name, $phone_res, $word_re): string {
+        $text = mb_scrub($text, 'UTF-8');
+        $text = str_ireplace($plain_multi, "*****", $text);
+        $words = $about_contact ? array_merge($plain_oneword, [$first_raw, $contact_first_name]) : [];
+        foreach (array_unique(array_filter($words, fn($n) => trim((string) $n) !== '')) as $w) {
+            $text = preg_replace($word_re((string) $w), '*****', $text) ?? $text;
+        }
+        foreach ($phone_res as $re) {
+            $text = preg_replace($re, '*****', $text) ?? $text;
         }
         return $text;
     };
@@ -952,7 +1019,7 @@ if (isset($_GET['anonymize_contact'])) {
     while ($log = mysqli_fetch_assoc($log_sql)) {
         $log_id = intval($log['log_id']);
         $description = $log['log_description'];
-        $description = $redactText($description);
+        $description = $redactText($description, $log['log_type'] === 'Contact' && intval($log['log_entity_id'] ?? 0) === $contact_id);   // IT-RT14: other people's rows get the full name / e-mail / phone only
         $description = sanitizeInput($description);
 
         mysqli_query($mysqli,"UPDATE logs SET log_description = '$description' WHERE log_id = $log_id AND log_client_id = $client_id");
@@ -1016,12 +1083,16 @@ if (isset($_POST['move_contact_department'])) {
     $contact_id = intval($_POST['contact_id'] ?? 0);
     $new_client_id = intval($_POST['new_client_id'] ?? 0);
 
-    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_client_id, contact_primary, contact_location_id FROM contacts WHERE contact_id = $contact_id"));
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email, contact_client_id, contact_primary, contact_technical, contact_billing, contact_location_id FROM contacts WHERE contact_id = $contact_id"));
     if (!$row) {
         flash_alert("That person no longer exists.", 'error');
         redirect();
     }
     $contact_name = sanitizeInput($row['contact_name']);
+    $moved_email = strtolower(trim((string) $row['contact_email']));
+    $was_technical = intval($row['contact_technical']) === 1;
+    $was_billing = intval($row['contact_billing']) === 1;
+    $was_primary = intval($row['contact_primary']) === 1;
     $old_client_id = intval($row['contact_client_id']);
     $location_id = intval($row['contact_location_id']);
 
@@ -1047,18 +1118,56 @@ if (isset($_POST['move_contact_department'])) {
 
     $lifecycle_before = \ITFlow\Workflow\LifecycleEvents::snapshot($mysqli, $contact_id);
 
-    mysqli_query($mysqli, "UPDATE contacts SET contact_client_id = $new_client_id, contact_primary = 0, contact_location_id = $location_id WHERE contact_id = $contact_id");
+    // IT-RT14: the technical / billing flags do not follow the person: they decided who gets the OLD department's technical / billing approval mails, and carried over they would
+    // have made the person an approver of the NEW department's technical / billing approvals without anybody choosing it (as contact_primary has always been cleared)
+    mysqli_query($mysqli, "UPDATE contacts SET contact_client_id = $new_client_id, contact_primary = 0, contact_technical = 0, contact_billing = 0, contact_location_id = $location_id WHERE contact_id = $contact_id");
 
     // IT-RT13: the person has left the department, so the tickets they raised there no longer belong to a contact of that department (IR18): their guest link and 'any' approval
     // link (both e-mailed to them) stop working, and an open ticket loses the reference to the moved contact. Closed tickets keep the contact for the record.
     $rekeyed_total = 0;
     $old_tickets = mysqli_query($mysqli, "SELECT ticket_id, ticket_closed_at FROM tickets WHERE ticket_client_id = $old_client_id AND ticket_contact_id = $contact_id");
+    $old_ticket_ids = [];
     while ($old_tickets && ($ot = mysqli_fetch_assoc($old_tickets))) {
         $ot_id = intval($ot['ticket_id']);
+        $old_ticket_ids[] = $ot_id;
         ticketRotateGuestKey($mysqli, $ot_id);
         $rekeyed_total += intval(ticketRotateClientApprovalKeys($mysqli, $ot_id, true));
         if (empty($ot['ticket_closed_at'])) {
             mysqli_query($mysqli, "UPDATE tickets SET ticket_contact_id = 0 WHERE ticket_id = $ot_id AND ticket_contact_id = $contact_id");
+        }
+    }
+
+    // IT-RT14: unlinked open tickets are counted (and named in the audit row): an 'any' approval on a ticket with no contact cannot be asked again until a contact is set
+    $unlinked_tickets = [];
+    $unl = mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_client_id = $old_client_id AND ticket_contact_id = 0 AND ticket_closed_at IS NULL AND ticket_id IN (" . ($old_ticket_ids ? implode(',', $old_ticket_ids) : '0') . ")");
+    while ($unl && ($u = mysqli_fetch_row($unl))) { $unlinked_tickets[] = intval($u[0]); }
+
+    // IT-RT14: a person who was a technical / billing / primary contact of the old department holds the e-mailed technical / billing approval links of EVERY ticket and project task
+    // of that department: they get new keys (nothing is re-sent; the remaining flagged contacts are asked again by an agent), and the person stops following the department's
+    // tickets as a watcher
+    $role_types = array_merge($was_technical || $was_primary ? ['technical'] : [], $was_billing || $was_primary ? ['billing'] : []);
+    $role_rekeyed = 0;
+    if ($role_types) {
+        $types_sql = "'" . implode("','", $role_types) . "'";
+        $rr = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals JOIN tasks ON task_id = approval_task_id
+            LEFT JOIN tickets ON ticket_id = task_ticket_id LEFT JOIN projects ON project_id = task_project_id AND (task_ticket_id IS NULL OR task_ticket_id = 0)
+            WHERE approval_scope = 'client' AND approval_type IN ($types_sql) AND (ticket_client_id = $old_client_id OR project_client_id = $old_client_id)");
+        $rr_ids = [];
+        while ($rr && ($x = mysqli_fetch_row($rr))) { $rr_ids[] = intval($x[0]); }
+        foreach ($rr_ids as $rid) {
+            mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $rid");
+        }
+        $role_rekeyed = count($rr_ids);
+    }
+    $watch_dropped = 0;
+    if ($moved_email !== '') {
+        $wq = mysqli_query($mysqli, "SELECT watcher_id, watcher_ticket_id FROM ticket_watchers JOIN tickets ON ticket_id = watcher_ticket_id WHERE ticket_client_id = $old_client_id AND LOWER(watcher_email) = '" . mysqli_real_escape_string($mysqli, $moved_email) . "'");
+        $w_rows = [];
+        while ($wq && ($w = mysqli_fetch_row($wq))) { $w_rows[] = [intval($w[0]), intval($w[1])]; }
+        foreach ($w_rows as [$wid, $wtid]) {
+            mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_id = $wid");
+            ticketRotateGuestKey($mysqli, $wtid);   // the watcher's e-mailed guest link stops working
+            $watch_dropped++;
         }
     }
 
@@ -1073,9 +1182,13 @@ if (isset($_POST['move_contact_department'])) {
 
     \ITFlow\Workflow\LifecycleEvents::afterChange($mysqli, $contact_id, $lifecycle_before);
 
-    logAction("Contact", "Move", "$session_name moved contact $contact_name from department $old_client_name to $new_client_name$unassigned" . ($rekeyed_total > 0 ? "; $rekeyed_total pending client approval(s) of their old tickets were re-keyed" : ''), $new_client_id, $contact_id);
+    $move_extra = ($rekeyed_total > 0 ? "$rekeyed_total pending client approval(s) of their tickets were re-keyed" : '')
+        . ($role_rekeyed > 0 ? ($rekeyed_total > 0 ? '; ' : '') . "$role_rekeyed technical/billing approval link(s) of the old department were re-keyed" : '')
+        . ($unlinked_tickets ? ((($rekeyed_total + $role_rekeyed) > 0) ? '; ' : '') . count($unlinked_tickets) . " open ticket(s) lost this contact (#" . implode(', #', array_slice($unlinked_tickets, 0, 20)) . (count($unlinked_tickets) > 20 ? ', ...' : '') . ")" : '')
+        . ($watch_dropped > 0 ? ((($rekeyed_total + $role_rekeyed) > 0 || $unlinked_tickets) ? '; ' : '') . "removed as watcher of $watch_dropped ticket(s)" : '');
+    logAction("Contact", "Move", "$session_name moved contact $contact_name from department $old_client_name to $new_client_name$unassigned" . ($move_extra !== '' ? "; $move_extra" : ''), $new_client_id, $contact_id);
 
-    flash_alert("<strong>$contact_name</strong> moved to <strong>$new_client_name</strong>" . ($rekeyed_total > 0 ? ". $rekeyed_total pending client approval(s) of their open tickets in the old department were re-keyed (the e-mailed links stopped working): ask again if needed." : ''));
+    flash_alert("<strong>$contact_name</strong> moved to <strong>$new_client_name</strong>" . ($move_extra !== '' ? ". " . htmlspecialchars($move_extra, ENT_QUOTES, 'UTF-8') . " (nothing was re-sent; the e-mailed links stopped working). Set a new contact on those open tickets before a level-3 user asks for an approval again." : ''));
 
     redirect();
 

@@ -387,6 +387,11 @@ if (isset($_POST['edit_ticket'])) {
 
     // IT-DS-twin-R14: a different contact must not keep the previous contact's emailed guest link
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT14: the same self-contact rule as on a department move (a level-2 technician naming his own portal contact on a ticket with pending client approvals)
+    if ($previous_contact_id !== $contact_id && ticketSelfContactBlocked($mysqli, $ticket_id, intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $contact_id, false)) {
+        flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this change.", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
@@ -480,9 +485,14 @@ if (isset($_POST['edit_ticket'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
+    if ($previous_contact_id !== $contact_id) {
+        // IT-RT14: a contact change through the edit form leaves a history row too (only edit_ticket_contact did)
+        ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("contact #$previous_contact_id to #$contact_id by $session_name"));
+    }
+
     logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed after the contact change)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (the new request replaces the old pending one)." : ''));
+    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)." : ''));
 
     redirect();
 
@@ -685,6 +695,11 @@ if (isset($_POST['edit_ticket_contact'])) {
 
     // IT-DS-100: the previous contact's emailed guest link must stop working when the contact changes
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT14: the same self-contact rule as on a department move
+    if ($previous_contact_id !== $contact_id && ticketSelfContactBlocked($mysqli, $ticket_id, $client_id, $contact_id, false)) {
+        flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this change.", 'error');
+        redirect();
+    }
     if ($previous_contact_id !== $contact_id) {
         $url_key = ticketRotateGuestKey($mysqli, $ticket_id);
         $contact_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, true);   // IT-RT11: the previous contact's e-mailed approval links stop working too (IT-RT12: only the 'any' ones)
@@ -741,12 +756,12 @@ if (isset($_POST['edit_ticket_contact'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
-    // Update Ticket History
-    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status', ticket_history_description = '" . mysqli_real_escape_string($mysqli, mb_strcut(logPlain("$session_name changed the contact from $original_contact_name to $contact_name") . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : ''), 0, 255)) . "', ticket_history_ticket_id = $ticket_id");   // IT-RT13: the re-key count is recorded, and the text is cut to the column
+    // Update Ticket History (IT-RT14: the count comes first and the names are cut to fit, so a long name cannot push it out of the 255 bytes)
+    ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("$original_contact_name to $contact_name by $session_name"));
 
     logAction("Ticket", "Edit", "$session_name changed the contact from $original_contact_name to $contact_name for ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (the new request replaces the old pending one)." : ''));
+    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)." : ''));
 
     redirect();
 
@@ -2936,15 +2951,12 @@ if (isset($_POST['change_client_ticket'])) {
     // IT-RT12: the whole move (replies, ticket row, key rotation, withdrawals, watchers, history) is ONE transaction: a failure part-way (an overlong history row used to throw after the
     // approvals were already deleted and the keys rotated) rolls everything back and the agent really is told nothing was saved
     $can_withdraw = lookupUserPermission('module_support') >= 3;   // deleting an approval is a level-3 action (delete_ticket_task_approver): a level-2 move never does it
-    // IT-RT13: a level-2 technician who is also a portal contact of the department he moves the ticket to (same e-mail address as his agent account) could name himself the ticket
-    // contact, answer the re-keyed 'any' client approval in the portal and move the ticket back. Refused while pending client approvals exist; level 3 may.
-    if (!$can_withdraw && $contact_id > 0 && $current_client_id !== $client_id) {
-        $new_contact_email = strtolower(trim((string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id"))[0] ?? '')));
-        $has_pending = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending' LIMIT 1"));
-        if ($has_pending && $new_contact_email !== '' && $new_contact_email === strtolower(trim((string) ($session_email ?? '')))) {
-            flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this move.", 'error');
-            redirect();
-        }
+    $previous_contact_id_for_guard = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT13/14: a level-2 technician who is also a portal contact (or holds a portal login) of the department he moves the ticket to could name himself the ticket contact, or simply
+    // be a primary / technical contact there, answer the re-keyed client approval in the portal and move the ticket back. Refused while pending client approvals exist; level 3 may.
+    if (($current_client_id !== $client_id || $previous_contact_id_for_guard !== $contact_id) && ticketSelfContactBlocked($mysqli, $ticket_id, $client_id, $contact_id, $current_client_id !== $client_id)) {
+        flash_alert("You cannot name your own portal contact, or move the ticket into a department where you are a portal contact, while it has pending client approvals; ask a level-3 user to make this change.", 'error');
+        redirect();
     }
     $withdrawn_ids = [];
     $kept_unanswerable = 0;
@@ -2975,7 +2987,7 @@ if (isset($_POST['change_client_ticket'])) {
         ticketRotateGuestKey($mysqli, $ticket_id);
         $pending_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, !$moved_department);   // IT-RT12: a contact-only change re-keys the 'any' approvals only
         if (!$moved_department && $pending_rekeyed > 0) {
-            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (the new request replaces the old pending one).";
+            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending).";
         }
         if ($moved_department && $pending_rekeyed > 0) {
             // A pending approval nobody in the new department can answer would block its task. Nothing is re-sent on a move, so "can answer" means a portal login (IT-RT12: the
@@ -2996,8 +3008,8 @@ if (isset($_POST['change_client_ticket'])) {
             $move_note .= " $pending_rekeyed pending client approval(s) were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
                 . ($withdrawn > 0 ? ", $withdrawn of them withdrawn because nobody in the new department can answer them in its portal: ask again if needed" : '')
                 . ($kept_unanswerable > 0 ? ($client_id < 1
-                    ? ", $kept_unanswerable of them were kept because the ticket has no department to answer them: ask again once it has one (the new request replaces the old pending one)"
-                    : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (the new request replaces the old pending one)") : '') . '.';
+                    ? ", $kept_unanswerable of them were kept because the ticket has no department to answer them: ask again once it has one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)"
+                    : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)") : '') . '.';
         }
     }
     $internal_stuck = 0;
@@ -3051,7 +3063,12 @@ if (isset($_POST['change_client_ticket'])) {
         throw $e;
     }
 
-    logAction("Ticket", "Change", "$session_name changed ticket client", $client_id, $ticket_id);
+    if (!$moved_department && $previous_contact_id !== $contact_id) {
+        // IT-RT14: a contact-only change leaves a history row (the move branch above writes its own)
+        ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . ($pending_rekeyed > 0 ? " ($pending_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("contact #$previous_contact_id to #$contact_id by $session_name"));
+    }
+    // IT-RT14: the audit row names the old and the new department and the counts (it said only "changed ticket client", logged under the NEW department)
+    logAction("Ticket", "Change", "$session_name changed ticket client" . ($moved_department ? " from department #$current_client_id to #$client_id" : " contact (department #$client_id)") . ": $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed", $client_id, $ticket_id);
     // IT-RT12: every withdrawal is audited by itself (as delete_ticket_task_approver does), and so is a pending approval a level-2 move could not withdraw
     foreach ($withdrawn_ids as $wid) {
         logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving ticket #$ticket_id to another department (nobody there can answer it)", $client_id, $ticket_id);

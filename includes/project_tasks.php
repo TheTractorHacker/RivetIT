@@ -499,11 +499,49 @@ function projectTaskDuplicate($mysqli, array $ctx): int
 }
 
 /**
+ * IT-RT14: the client approval links of project-only tasks stop working when the tasks change department (edit_project) or project (move_project_task): the links are
+ * unauthenticated and key-only, so the OLD department's contact could still approve the new department's task. Every client-scope approval of $task_ids gets a new random
+ * key (answered ones too); nothing is re-sent. A PENDING one is then withdrawn by a level-3 user (deleting an approval is a level-3 action; nobody can answer it any more and
+ * the project page has no list to clear it), and kept (re-keyed) for a level-3 user otherwise. Used by both paths so they never drift apart.
+ * @param list<int> $task_ids
+ * @return array{rekeyed:int, pending:int, withdrawn_ids:list<int>, kept:int}
+ */
+function projectTaskRekeyApprovals($mysqli, array $task_ids, bool $can_withdraw): array
+{
+    $out = ['rekeyed' => 0, 'pending' => 0, 'withdrawn_ids' => [], 'kept' => 0];
+    $task_ids = array_values(array_filter(array_map('intval', $task_ids)));
+    if (!$task_ids) {
+        return $out;
+    }
+    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals WHERE approval_scope = 'client' AND approval_task_id IN (" . implode(',', $task_ids) . ")");
+    $rows = [];
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        $rows[] = [intval($r[0]), (string) $r[1]];
+    }
+    foreach ($rows as [$id, $status]) {
+        mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $id");
+        $out['rekeyed']++;
+        if ($status !== 'pending') {
+            continue;
+        }
+        $out['pending']++;
+        if ($can_withdraw) {
+            mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $id AND approval_status = 'pending'");
+            $out['withdrawn_ids'][] = $id;
+        } else {
+            $out['kept']++;
+        }
+    }
+
+    return $out;
+}
+
+/**
  * Move a project task to another project (and optionally a milestone of that project). A ticket-linked checklist item is not movable
  * (it belongs to its ticket). Labels that are scoped to the old project are dropped (global ones stay); schedule dependencies are
  * dropped because their other end stays behind. Returns '' on success or an error message.
  */
-function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $target_milestone_id): string
+function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $target_milestone_id, ?array &$rekey = null): string
 {
     $task_id = intval($ctx['row']['task_id']);
     if (intval($ctx['row']['task_ticket_id'])) {
@@ -545,6 +583,12 @@ function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $targe
     mysqli_query($mysqli, "UPDATE tasks SET task_project_id = $target_project_id, task_milestone_id = $milestone_sql, task_order = $order WHERE task_id = $task_id");
     if (count($moving) > 1) {
         mysqli_query($mysqli, "UPDATE tasks SET task_project_id = $target_project_id, task_milestone_id = $milestone_sql WHERE task_parent_id = $task_id");
+    }
+    // IT-RT14: a task that moves to a project of ANOTHER department changes department with it: the client approval links e-mailed for it must stop working (see
+    // projectTaskRekeyApprovals). A move inside one department keeps its links: the same contacts still answer them.
+    if ($target_project_id !== intval($ctx['project_id'])
+        && intval(getFieldById('projects', intval($ctx['project_id']), 'project_client_id')) !== intval(getFieldById('projects', $target_project_id, 'project_client_id'))) {
+        $rekey = projectTaskRekeyApprovals($mysqli, $moving, function_exists('lookupUserPermission') && lookupUserPermission('module_support') >= 3);
     }
 
     return '';

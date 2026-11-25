@@ -118,6 +118,65 @@ final class OAuthHttp
     }
 
     /**
+     * IT-RT14: a DB-counted ceiling behind the per-minute guess counters of the token endpoint. Those counters live in Redis or the local slot file, which fails open when
+     * Redis is down and the slice is full, so an address that keeps sending wrong authorization codes / refresh tokens would not be slowed at all. A failed grant (invalid_grant /
+     * invalid_client) therefore also writes a row to the logs table (type "MCP OAuth", action "Failed"), and an address bucket (IPv4 address or IPv6 /64) that already has
+     * GUESS_BUCKET_MAX of them inside GUESS_WINDOW seconds is refused before any lookup. The rows are written by this class directly, with a per-bucket cap and its OWN install-wide
+     * row cap (no shared room helper: when other buckets had used up a shared room, this bucket's failures stopped being counted).
+     */
+    public const GUESS_BUCKET_MAX = 20;
+    public const GUESS_BUCKET_ROWS = 25;
+    public const GUESS_ALL_ROWS = 1000;
+    public const GUESS_WINDOW = 600;
+
+    /** true when this address bucket already failed too often in the window (counted in the database, so it holds without Redis). Fails open on a database error. */
+    public static function guessCeilingSpent(\mysqli $db): bool
+    {
+        try {
+            return self::guessCounts($db)[0] >= self::GUESS_BUCKET_MAX;
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    /** @return array{0:int,1:int} rows of this bucket, rows of all addresses, inside the window */
+    private static function guessCounts(\mysqli $db): array
+    {
+        require_once __DIR__ . '/../../../includes/redis_guards.php';
+        $bucket = rivetAddressBucket(self::clientIp());
+        $floor = rivetLogsFloorIdSince($db, self::GUESS_WINDOW);
+        $cond = rivetBucketSql($bucket);
+        $now = rivetGuardNow($db);
+        $st = $db->prepare("SELECT COUNT(*), COALESCE(SUM($cond), 0) FROM logs WHERE log_id > ? AND log_type = 'MCP OAuth' AND log_action = 'Failed' AND log_created_at > ($now - INTERVAL " . self::GUESS_WINDOW . ' SECOND)');
+        if (!$st) {
+            return [0, 0];
+        }
+        $st->bind_param('i', $floor);
+        $st->execute();
+        $all = 0;
+        $n = 0;
+        $st->bind_result($all, $n);
+        $st->fetch();
+        $st->close();
+
+        return [(int) $n, (int) $all];
+    }
+
+    /** Record one failed grant from this address (a counted log row; capped per bucket and install-wide so a flood cannot write a row per request). */
+    public static function recordGuessFailure(\mysqli $db, string $error): void
+    {
+        try {
+            [$n, $all] = self::guessCounts($db);
+            if ($n >= self::GUESS_BUCKET_ROWS || $all >= self::GUESS_ALL_ROWS) {
+                return;
+            }
+            \ITFlow\Integration\IntegrationAuth::audit($db, 'MCP OAuth', 'Failed', 'Token request refused (' . preg_replace('/[^a-z_]/', '', $error) . ')', 0, self::clientIp());
+        } catch (\Throwable) {
+            // the per-minute counters still apply
+        }
+    }
+
+    /**
      * The fetcher the endpoints hand to OAuthService: it counts only fetches that really go out (a cached document costs
      * nothing), per address and in all, so unauthenticated requests cannot turn this server into a request cannon.
      * With Redis down the counters cannot be kept: in "any host" mode (the target is arbitrary) a fetch is then refused,

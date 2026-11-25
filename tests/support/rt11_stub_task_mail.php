@@ -12,4 +12,4 @@ $config_ticket_from_name = "O'Neil Support";
 function enforceAdminPermission() { global $session_is_admin; if (empty($session_is_admin)) { rt_emit('denied'); } return true; }
 require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';
 require_once dirname(__DIR__, 2) . '/includes/access_guard.php';
-function lookupUserPermission($m) { return 3; }
+if (!function_exists("lookupUserPermission")) { function lookupUserPermission($m) { return 3; } }

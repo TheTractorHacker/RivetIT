@@ -1750,6 +1750,31 @@ if (isset($_GET['ticket_id'])) {
                 </div>
                 <!-- End details card -->
 
+                <?php /* IT-RT14: ticket_history (priority / status / contact / department-move rows) was selected and never shown */ ?>
+                <?php if (!empty($sql_ticket_events) && mysqli_num_rows($sql_ticket_events) > 0) { ?>
+                <div class="card ticket-sidebar-compact" style="order:13;">
+                    <div class="card-header px-3 py-2">
+                        <h5 class="card-title mt-1" data-bs-toggle="collapse" data-bs-target="#sidebarBody-ticketHistory" aria-expanded="false" style="cursor:pointer;"><i class="fas fa-fw fa-clock-rotate-left me-2"></i>Ticket History</h5>
+                        <div class="card-tools">
+                            <button type="button" class="btn btn-tool" data-bs-toggle="collapse" data-bs-target="#sidebarBody-ticketHistory" aria-expanded="false">
+                                <i class="fas fa-chevron-down"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="collapse" id="sidebarBody-ticketHistory">
+                        <div class="card-body p-3">
+                            <?php while ($hist_row = mysqli_fetch_assoc($sql_ticket_events)) { ?>
+                                <div class="small mb-2">
+                                    <span class="text-muted"><?= nullable_htmlentities($hist_row['ticket_history_created_at']) ?></span>
+                                    <?php if ($hist_row['ticket_history_status'] !== '') { ?><span class="badge text-bg-secondary ms-1"><?= nullable_htmlentities($hist_row['ticket_history_status']) ?></span><?php } ?>
+                                    <div><?= nullable_htmlentities($hist_row['ticket_history_description']) ?></div>
+                                </div>
+                            <?php } ?>
+                        </div>
+                    </div>
+                </div>
+                <?php } ?>
+
                 <!-- Tasks Card -->
                 <?php if (empty($ticket_resolved_at) || (!empty($ticket_resolved_at) && $task_count > 0)) { ?>
                 <div class="card" style="order:2;">

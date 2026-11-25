@@ -289,7 +289,13 @@ ob_start();
                     </div>
                 </div>
 
-                <?php if ($config_client_portal_enable == 1) { ?>
+                <?php if ($config_client_portal_enable == 1 && lookupUserPermission('module_client') < 3) { ?>
+                    <?php /* IT-RT14: the portal login (sign-in method, password, e-mail) decides who can answer the client's approvals: a level-3 action; the server ignores these fields below level 3 */ ?>
+                    <input type="hidden" name="auth_method" value="<?php echo $auth_method; ?>">
+                    <p class="text-muted small"><i class="fa fa-fw fa-lock"></i> The department portal login of a contact (create, sign-in method, password, e-mail) can only be changed by a level-3 user.</p>
+                <?php } ?>
+
+                <?php if ($config_client_portal_enable == 1 && lookupUserPermission('module_client') >= 3) { ?>
                     <div class="authForm">
                         <div class="form-group">
                             <label>Department Portal</label>

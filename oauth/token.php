@@ -20,6 +20,10 @@ try {
     if (!OAuthHttp::allow('oauth:token:ip:' . OAuthHttp::clientNet(), 120, 60)) {
         OAuthHttp::tooMany();
     }
+    // IT-RT14: the database-counted ceiling behind the guess counters (they fail open with Redis down): an address bucket that keeps failing is refused before any lookup
+    if (OAuthHttp::guessCeilingSpent($mysqli)) {
+        OAuthHttp::tooMany();
+    }
     if (OAuthHttp::mediaType() !== 'application/x-www-form-urlencoded') {
         OAuthHttp::json(400, ['error' => 'invalid_request', 'error_description' => 'Send the request as application/x-www-form-urlencoded.']);
     }
@@ -45,6 +49,9 @@ try {
     $service = new OAuthService($mysqli, OAuthConfig::issuer($config_base_url), OAuthConfig::resource($config_base_url), null,
         OAuthHttp::limitedFetcher(OAuthConfig::cimd($mysqli)['mode'] === 'any'));
     [$status, $body] = $service->token($params['values']);
+    if ($status >= 400 && in_array($body['error'] ?? '', ['invalid_grant', 'invalid_client'], true)) {
+        OAuthHttp::recordGuessFailure($mysqli, (string) $body['error']);   // IT-RT14
+    }
     OAuthHttp::json($status, $body, $status === 401 ? ['WWW-Authenticate' => ('Basic realm="' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' MCP"')] : []);
 } catch (\Throwable $e) {
     OAuthHttp::serverError($e);

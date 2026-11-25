@@ -5760,6 +5760,59 @@ function flash_alert(string $message, string $type = 'success'): void {
 
 // Sanitize File Names
 /**
+ * IT-RT14: may the acting agent make himself (or a department he holds a portal identity in) the answerer of the ticket's pending client approvals? Below module_support level 3,
+ * while the ticket has a pending client-scope approval, an agent must not name a contact that IS him (the contact's e-mail, or the e-mail of its portal login, equals his agent
+ * e-mail, or the contact is linked to his own user row) - and must not move the ticket (contact left empty) into a department where such a contact exists: the move re-keys
+ * the approval, the portal contact answers it by key alone, and he could then approve his own sign-off gate. Level 3 may. $contact_id 0 = "no contact named" (only a move into
+ * $target_client_id is checked). Returns true when the change must be refused.
+ */
+function ticketSelfContactBlocked($mysqli, int $ticket_id, int $target_client_id, int $contact_id, bool $moving): bool
+{
+    global $session_email, $session_user_id;
+    if (lookupUserPermission('module_support') >= 3 || ($contact_id < 1 && (!$moving || $target_client_id < 1))) {
+        return false;
+    }
+    $pending = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending' LIMIT 1"));
+    if (!$pending) {
+        return false;
+    }
+    $email = mysqli_real_escape_string($mysqli, strtolower(trim((string) ($session_email ?? ''))));
+    $uid = intval($session_user_id ?? 0);
+    $mine = [];
+    if ($uid > 0) {
+        $mine[] = "contact_user_id = $uid";
+    }
+    if ($email !== '') {
+        $mine[] = "LOWER(contact_email) = '$email'";
+        $mine[] = "LOWER(user_email) = '$email'";
+    }
+    if (!$mine) {
+        return false;
+    }
+    $where = $contact_id > 0 ? "contact_id = $contact_id" : "contact_client_id = $target_client_id";
+
+    return (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts LEFT JOIN users ON user_id = contact_user_id WHERE $where AND contact_archived_at IS NULL AND (" . implode(' OR ', $mine) . ") LIMIT 1"));
+}
+
+/**
+ * IT-RT14: write ONE ticket_history row. $head is the part that must survive (the counts, the verb); $tail (names, free text) is cut to what is left of the 255 bytes the
+ * column holds, on a character boundary, so a long agent or contact name can never push the counts out or make the INSERT overflow. Both are RAW text (not SQL-escaped).
+ * The status column takes the ticket's current status name. Returns false when the row could not be written.
+ */
+function ticketHistoryNote($mysqli, int $ticket_id, string $head, string $tail = ''): bool
+{
+    $head = mb_strcut($head, 0, 200, 'UTF-8');
+    $text = $head . mb_strcut($tail, 0, 255 - strlen($head), 'UTF-8');
+    $status = '';
+    $res = mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id");
+    if ($res && ($r = mysqli_fetch_row($res))) {
+        $status = mb_strcut((string) $r[0], 0, 200, 'UTF-8');
+    }
+
+    return (bool) mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, $status) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, $text) . "', ticket_history_ticket_id = $ticket_id");
+}
+
+/**
  * IT-RT13: a ticket whose project link changed (edit_ticket, edit_ticket_project, bulk "add to project", a department move) must not keep the OLD project's milestone and
  * project labels on its tasks (they fed the old project's counts and showed under the new project). Clears the milestone of every task of the ticket whose milestone belongs
  * to another project, and removes project labels of another project; global labels (no project) stay. Returns the number of tasks touched.

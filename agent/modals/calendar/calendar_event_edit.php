@@ -161,7 +161,7 @@ ob_start();
 
                 <?php } ?>
 
-                <?php if (!empty($config_smtp_host)) { ?>
+                <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
                     <div class="form-check form-check">
                         <input type="checkbox" class="form-check-input" id="customControlAutosizing<?php echo $event_id; ?>" name="email_event" value="1" >
                         <label class="form-check-label" for="customControlAutosizing<?php echo $event_id; ?>">Email Event</label>

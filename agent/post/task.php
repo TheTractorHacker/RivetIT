@@ -233,15 +233,27 @@ if (isset($_POST['move_project_task'])) {
     }
     $task_name = sanitizeInput($ctx['row']['task_name']);
 
-    $error = projectTaskMove($mysqli, $ctx, $target_project_id, $target_milestone_id);
+    $rekey = null;
+    $error = projectTaskMove($mysqli, $ctx, $target_project_id, $target_milestone_id, $rekey);
     if ($error !== '') {
         flash_alert($error, 'error');
         redirect();
     }
 
     logAction("Task", "Edit", "$session_name moved task " . logPlain($task_name) . " to project #$target_project_id", $ctx['client_id'], $task_id);
+    $move_note = '';
+    if (!empty($rekey['rekeyed'])) {
+        // IT-RT14: the approval links e-mailed for the moved task stopped working (they were key-only: the old department's contact could still answer); said in the audit log and to the agent
+        logAction("Task", "Modify", "$session_name moved task " . logPlain($task_name) . " to project #$target_project_id: {$rekey['rekeyed']} client approval link(s) re-keyed ({$rekey['pending']} pending, " . count($rekey['withdrawn_ids']) . " withdrawn, {$rekey['kept']} kept for a level-3 user)", $ctx['client_id'], $task_id);
+        foreach ($rekey['withdrawn_ids'] as $wid) {
+            logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving task " . logPlain($task_name) . " to another project (nothing re-sends it)", $ctx['client_id'], $task_id);
+        }
+        $move_note = ". {$rekey['rekeyed']} client approval link(s) of the task were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
+            . (count($rekey['withdrawn_ids']) > 0 ? ", " . count($rekey['withdrawn_ids']) . " pending one(s) withdrawn: ask again if needed" : '')
+            . ($rekey['kept'] > 0 ? ", {$rekey['kept']} pending one(s) kept: only a level-3 user withdraws approvals" : '') . '.';
+    }
 
-    flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> moved");
+    flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> moved" . $move_note);
 
     redirect();
 
@@ -525,20 +537,42 @@ if (isset($_POST['add_ticket_task_approver'])) {
         }
     }
 
-    mysqli_query($mysqli, "INSERT INTO task_approvals SET approval_scope = '$scope', approval_type = '$type', approval_required_user_id = $required_user_id, approval_status = 'pending', approval_created_by = $session_user_id, approval_url_key = '$approval_url_key', approval_task_id = $task_id");
-
-    $approval_id = mysqli_insert_id($mysqli);
-
-    // IT-RT13: asking again supersedes the older PENDING client approval of the same type on this task (a department move or a contact change re-keyed it: nobody holds its key,
+    // IT-RT14: asking again supersedes the older PENDING client approval of the same type on this task (a department move or a contact change re-keyed it: nobody holds its key,
     // and it kept blocking the task even after the new request was answered). The gate is not weakened: the new request is pending too and blocks until it is answered.
-    if ($scope === 'client') {
-        $old_pending = [];
-        $op = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_type = '$type' AND approval_status = 'pending' AND approval_id <> $approval_id");
-        while ($op && ($opr = mysqli_fetch_row($op))) { $old_pending[] = intval($opr[0]); }
+    // But replacing a CUSTOMER's pending approval is a delete of a level-3 action (delete_ticket_task_approver): a level-2 technician could otherwise drop the client's request
+    // and send the replacement to a recipient he chose, so level 2 may only add an approval when none of that type is pending. The old row is deleted only after the new one is
+    // inserted, in ONE transaction that first locks the task row (SELECT ... FOR UPDATE), so two concurrent re-asks serialise and exactly one pending approval is left.
+    $old_pending = [];
+    mysqli_begin_transaction($mysqli);
+    try {
+        mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_id = $task_id FOR UPDATE");
+        if ($scope === 'client') {
+            $op = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_type = '$type' AND approval_status = 'pending' FOR UPDATE");
+            while ($op && ($opr = mysqli_fetch_row($op))) { $old_pending[] = intval($opr[0]); }
+            if ($old_pending && lookupUserPermission('module_support') < 3) {
+                mysqli_rollback($mysqli);
+                logAction("Task", "Modify", "$session_name tried to replace pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($task_name) . " without the level-3 permission (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+                flash_alert("A pending " . htmlspecialchars($type) . " approval is already waiting for the customer. Only a level-3 user can replace it (or delete it first).", 'error');
+                redirect();
+            }
+        }
+        mysqli_query($mysqli, "INSERT INTO task_approvals SET approval_scope = '$scope', approval_type = '$type', approval_required_user_id = $required_user_id, approval_status = 'pending', approval_created_by = $session_user_id, approval_url_key = '$approval_url_key', approval_task_id = $task_id");
+        $approval_id = mysqli_insert_id($mysqli);
         if ($old_pending) {
             mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id IN (" . implode(',', $old_pending) . ") AND approval_task_id = $task_id AND approval_status = 'pending'");
-            logAction("Task", "Modify", "$session_name superseded pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($mail_task_name) . " with new approval #$approval_id", $client_id, $ticket_id > 0 ? $ticket_id : 0);
         }
+        if (mysqli_errno($mysqli) || $approval_id < 1) {
+            throw new mysqli_sql_exception(mysqli_error($mysqli) ?: 'approval insert failed', mysqli_errno($mysqli));
+        }
+        mysqli_commit($mysqli);
+    } catch (Throwable $e) {
+        mysqli_rollback($mysqli);
+        error_log('add_ticket_task_approver: rolled back: ' . $e->getMessage());
+        flash_alert("The approval could not be saved and nothing was changed. Try again.", 'error');
+        redirect();
+    }
+    if ($old_pending) {
+        logAction("Task", "Modify", "$session_name superseded pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($task_name) . " with new approval #$approval_id", $client_id, $ticket_id > 0 ? $ticket_id : 0);
     }
 
     // --Notifications--
