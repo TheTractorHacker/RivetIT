@@ -12,7 +12,7 @@ if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$r
 $libs = (string) (getenv('RIVETIT_TEST_VENDOR') ?: '/var/www/mw-itflow.foleyit.com/vendor');
 if (!is_dir("$libs/nyholm/psr7/src") || !is_dir("$libs/psr/http-server-middleware/src") || !is_dir("$libs/psr/http-server-handler/src") || !is_dir("$libs/psr/http-message/src") || !is_dir("$libs/psr/http-factory/src")) {
     echo "SKIP  the PSR-7 / Nyholm packages are not available (set RIVETIT_TEST_VENDOR); the MCP middleware test did not run\n";
-    exit(0);
+    exit(77);   // IT-RT10: SKIPPED, not a pass
 }
 spl_autoload_register(static function (string $c) use ($libs): void {
     foreach (['Nyholm\\Psr7\\' => 'nyholm/psr7/src/', 'Psr\\Http\\Message\\' => 'psr/http-message/src/', 'Psr\\Http\\Message\\' => 'psr/http-factory/src/', 'Psr\\Http\\Server\\' => 'psr/http-server-middleware/src/'] as $ns => $dir) {
