@@ -46,7 +46,7 @@ $u = (int) mysqli_insert_id($m);
 mysqli_query($m, "INSERT INTO users SET user_name='Other Five', user_email='other5@example.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
 $u2 = (int) mysqli_insert_id($m);
 $cleanSql = "DELETE FROM logs WHERE log_ip LIKE '198.18.%' OR log_ip LIKE '198.19.%' OR log_ip LIKE '2001:db8:%' OR log_user_id IN ($u, $u2) OR log_type IN ('Integration Token')";
-$clean = function () use ($m, $cleanSql, $up): void { mysqli_query($m, $cleanSql); if ($up) { rivetRedisProvider()->client()->flushdb(); } foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/rivetit-rl-*/*.rl') as $lf) { @unlink($lf); } };   // the PRIVATE test Redis only; IT-RT8: and the local counters (Redis-less fallback)
+$clean = function () use ($m, $cleanSql, $up): void { mysqli_query($m, $cleanSql); mysqli_query($m, "DELETE FROM login_recognition"); if ($up) { rivetRedisProvider()->client()->flushdb(); } foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/rivetit-rl-*/*.rl') as $lf) { @unlink($lf); } };   // the PRIVATE test Redis only; IT-RT8: and the local counters (Redis-less fallback)
 $clean();
 $GLOBALS['session_user_agent'] = 'x';
 $GLOBALS['session_user_id'] = 0;
@@ -158,6 +158,7 @@ $probe = fn(string $ip) => [$gate($ip, 'tech5@example.test', $u, 'tech5@example.
 $cold = $probe('198.18.8.8');
 itrtOk($cold === [false, false, false], 'B4: an address with no sign-in history, past the 25-name cap, refuses a real e-mail, a real display name and an invented name alike');
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.18.8.8', log_user_id=$u2");   // ANOTHER account signed in from here
+itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 unset($GLOBALS['rivet_addr_recognised']);   // the verdict is cached once per request
 $warm = $probe('198.18.8.8');
 itrtOk($warm === [true, true, true], 'B4: once anyone has signed in from the address, all three are let through (decided from the address, not the typed name)');
@@ -220,7 +221,7 @@ $svc = $src('src/Mcp/OAuth/OAuthService.php');
 $rf = substr($svc, (int) strpos($svc, 'private function refresh('));
 itrtOk(strpos($rf, 'userMayUseMcp') < strpos($rf, 'redeemRefresh('), 'E5: the MFA-blocked refusal comes before the refresh token is spent');
 $lg = $src('login.php');
-itrtOk(str_contains($lg, 'The server is busy. Please try again in a moment.') && substr_count($lg, "'Too many MFA attempts for %'") === 1 && str_contains($lg, 'rivetLoginAddressFailures('), 'E6: login.php: busy lock message, MFA throttle rows on their own cap, address lockout per bucket');
+itrtOk(str_contains($lg, 'The server is busy. Please try again in a moment.') && substr_count($lg, 'rivetLogRoomWide(') === 2 && str_contains($lg, 'rivetLoginAddressFailures('), 'E6: login.php: busy lock message, MFA throttle rows on their own cap, address lockout per bucket');
 
 // ---- F: HTTP
 mysqli_query($m, "INSERT IGNORE INTO user_roles SET role_id = 9005, role_name = 'ItrtAdmin5', role_is_admin = 1");

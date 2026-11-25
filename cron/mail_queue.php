@@ -85,7 +85,9 @@ if ($config_enable_cron == 0) {
     exit("Cron: is not enabled -- Quitting..");
 }
 
-if (empty($config_smtp_provider)) {
+// IT-RT11: mailConfigured() (includes/project_tasks.php) says mail is on when a host OR a provider is set; an older install with only a host (provider NULL) sends as standard SMTP below
+// ($config_smtp_provider ?: 'standard_smtp'), so it must not be skipped here (approval mail was queued as "sent" and never left)
+if (empty($config_smtp_provider) && empty($config_smtp_host)) {
     logApp("Cron-Mail-Queue", "info", "SMTP sending skipped: provider not configured.");
     exit(0);
 }

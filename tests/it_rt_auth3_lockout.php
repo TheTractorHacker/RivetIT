@@ -37,6 +37,7 @@ mysqli_query($m, "INSERT INTO users SET user_name='vic', user_email='vic@example
 $uid = (int) mysqli_insert_id($m);
 mysqli_query($m, "DELETE FROM logs WHERE log_user_id = $uid");
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='10.0.0.9', log_user_id=$uid");
+itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 
 // ---- A: web sign-in throttle ----
 $sock = stream_socket_server('tcp://127.0.0.1:0'); $rport = (int) explode(':', (string) stream_socket_get_name($sock, false))[1]; fclose($sock);

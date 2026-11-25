@@ -110,6 +110,7 @@ function itrtDone(): void
  */
 function itrtSeedRecognition(mysqli $m): void
 {
+    mysqli_query($m, 'DELETE FROM `login_recognition`');   // only what the planted rows say: another test's leftovers must not decide this one
     mysqli_query($m, "INSERT INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
         SELECT x.log_user_id, x.b, x.seen FROM (
           SELECT log_user_id, MAX(log_created_at) AS seen,

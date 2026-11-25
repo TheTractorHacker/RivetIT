@@ -45,5 +45,13 @@ $db->query("UPDATE settings SET config_smtp_host = '', config_smtp_provider = ''
 $db->query("INSERT INTO tasks SET task_id = 4, task_name = 'fourth', task_ticket_id = 1");
 $r4 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 4, 'approval_scope' => 'client', 'approval_type' => 'any']);
 dsF_ok((int) $db->query("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 4")->fetch_row()[0] === 0 && str_contains(json_encode($r4['flashes'] ?? []), 'Nobody can receive'), '4: mail off and the contact has no portal login: the approval is refused ("Nobody can receive")');
+// ---- 5: the same class elsewhere (static): the security e-mails of login.php undo the SQL escape of the subject, body and sender name; the bulk priority reply names the old priority;
+// cron/mail_queue.php sends for a host-only (provider NULL) install
+$lg = (string) file_get_contents(dirname(__DIR__) . '/login.php');
+dsF_ok(substr_count($lg, "mailTemplateUndoSqlEscape((string) \$config_mail_from_name)") === 3 && substr_count($lg, "'subject'        => mailTemplateUndoSqlEscape(") >= 3 && substr_count($lg, "'body'           => mailTemplateUndoSqlEscape(") >= 3, '5a: login.php: the three security mails (new login, recovery code, failed 2FA) hand over raw subject, body and sender name');
+$tk = (string) file_get_contents(dirname(__DIR__) . '/agent/post/ticket.php');
+dsF_ok(str_contains($tk, 'updated the priority from $original_ticket_priority to $priority\', ticket_reply_type'), '5b: the bulk priority reply names the old priority (it said "from  to")');
+$cr = (string) file_get_contents(dirname(__DIR__) . '/cron/mail_queue.php');
+dsF_ok(str_contains($cr, 'if (empty($config_smtp_provider) && empty($config_smtp_host)) {'), '5c: cron/mail_queue.php skips only when host AND provider are empty (a host-only install sends as standard SMTP; mailConfigured() counts it as on)');
 foreach (['tasks', 'tickets', 'task_approvals', 'users', 'contacts', 'clients', 'logs', 'companies'] as $t) { $db->query("DELETE FROM `$t`"); }
 dsF_done();

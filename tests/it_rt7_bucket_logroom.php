@@ -95,6 +95,7 @@ mysqli_query($m, "DELETE FROM users WHERE user_email = 'rec7@example.test'");
 $must("INSERT INTO users SET user_name='Rec Seven', user_email='rec7@example.test', user_type=1, user_status=1, user_role_id=3, user_password='x'");
 $ru = (int) mysqli_insert_id($m);
 $must("INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='2001:db8:79:3::5', log_user_id=$ru, log_created_at=UTC_TIMESTAMP() - INTERVAL 2 DAY");
+itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 $must("INSERT INTO logs (log_type,log_action,log_description,log_ip,log_user_id,log_created_at) SELECT 'RT7 Filler','x','x','198.18.99.1',0,UTC_TIMESTAMP() - INTERVAL 1 DAY FROM seq_1_to_450000");
 $cnt = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type = 'RT7 Filler'"))[0];
 unset($GLOBALS['rivet_addr_recognised']);

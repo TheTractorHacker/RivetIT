@@ -640,10 +640,11 @@ function rivetRecognisedFloor(\mysqli $db): int
 function rivetRecognisedTable(\mysqli $db, ?string $email, string $bucket): ?bool
 {
     try {
+        $now = rivetGuardNow($db);   // the same clock the sign-in rows and every other guard window use
         if ($email === null) {   // any account
-            $stmt = $db->prepare('SELECT 1 FROM login_recognition WHERE bucket = ? AND last_seen > (NOW() - INTERVAL 30 DAY) LIMIT 1');
+            $stmt = $db->prepare("SELECT 1 FROM login_recognition WHERE bucket = ? AND last_seen > ($now - INTERVAL 30 DAY) LIMIT 1");
         } else {
-            $stmt = $db->prepare('SELECT 1 FROM login_recognition r JOIN users u ON u.user_id = r.user_id WHERE u.user_email = ? AND r.bucket = ? AND r.last_seen > (NOW() - INTERVAL 30 DAY) LIMIT 1');
+            $stmt = $db->prepare("SELECT 1 FROM login_recognition r JOIN users u ON u.user_id = r.user_id WHERE u.user_email = ? AND r.bucket = ? AND r.last_seen > ($now - INTERVAL 30 DAY) LIMIT 1");
         }
         if (!$stmt) {
             return null;
@@ -832,7 +833,8 @@ function rivetRecognisedRemember(int $userId, string $ip): void
         try {
             $b = rivetAddressBucket($ip);
             if (strlen($b) <= 64) {
-                $stmt = $db->prepare('INSERT INTO login_recognition (user_id, bucket, last_seen) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE last_seen = NOW()');
+                $now = rivetGuardNow($db);
+                $stmt = $db->prepare("INSERT INTO login_recognition (user_id, bucket, last_seen) VALUES (?, ?, $now) ON DUPLICATE KEY UPDATE last_seen = $now");
                 if ($stmt) {
                     $stmt->bind_param('is', $userId, $b);
                     $stmt->execute();

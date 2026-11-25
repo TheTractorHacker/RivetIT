@@ -61,12 +61,14 @@ $thr = (int) $val("SELECT COUNT(*) FROM logs WHERE log_type = 'API Login' AND lo
 itrtOk($thr >= 1 && $thr <= 12, "A4: the owner can see it: $thr deduplicated 'Throttled' audit rows");
 // the real user's usual address: recognised -> never refused by the account layer (the per-address caps still apply)
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success (API)', log_description='x', log_ip='198.18.63.9', log_user_id=$u, log_created_at = UTC_TIMESTAMP()");
+itrtSeedRecognition($m);
 $reset();
 $r = $gate('198.18.63.9', 'acct6@example.test', $u, 'acct6@example.test');
 itrtOk($r > 0, "A5: an address the account has signed in from is not refused while it is being guessed at from elsewhere (gate $r)");
 // an address recognised for SOME OTHER account is not enough
 $reset();
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.18.63.10', log_user_id=" . ($u + 100000) . ", log_created_at = UTC_TIMESTAMP()");
+itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 $r = $gate('198.18.63.10', 'acct6@example.test', $u, 'acct6@example.test');
 itrtOk($r === -2, "A6: an address recognised only for another account does not exempt (gate $r)");
 $clean();

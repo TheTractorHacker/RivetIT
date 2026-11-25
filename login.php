@@ -752,11 +752,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
 
                             $data = [[
                                 'from'           => $config_mail_from_email,
-                                'from_name'      => $config_mail_from_name,
+                                'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),   // IT-RT11: the settings value was sanitizeInput()'d (O\'Neil); the queue binds it, so it goes in raw
                                 'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                 'recipient_name' => $user_name,
-                                'subject'        => $subject,
-                                'body'           => $body
+                                'subject'        => mailTemplateUndoSqlEscape($subject),   // IT-RT11: $user_name is the SQL-escaped copy: undo it once, the queue binds the values
+                                'body'           => mailTemplateUndoSqlEscape($body)
                             ]];
                             addToMailQueue($data);
                         }
@@ -787,11 +787,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             if ((!empty($config_smtp_host) || !empty($config_smtp_provider))) {
                                 addToMailQueue([[
                                     'from'           => $config_mail_from_email,
-                                    'from_name'      => $config_mail_from_name,
+                                    'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),   // IT-RT11: the settings value was sanitizeInput()'d (O\'Neil); the queue binds it, so it goes in raw
                                     'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                     'recipient_name' => $user_name,
-                                    'subject'        => "$config_app_name: a recovery code was used to sign in as $user_name",
-                                    'body'           => "Hi $user_name, <br><br>A two-factor recovery code was just used to sign in to your $config_app_name account. You have $recovery_left recovery code(s) left. If this was not you, change your password and regenerate your recovery codes now.<br><br>IP Address: $session_ip<br> User Agent: $session_user_agent<br><br>Thanks, <br>$config_app_name"
+                                    'subject'        => mailTemplateUndoSqlEscape("$config_app_name: a recovery code was used to sign in as $user_name"),   // IT-RT11
+                                    'body'           => mailTemplateUndoSqlEscape("Hi $user_name, <br><br>A two-factor recovery code was just used to sign in to your $config_app_name account. You have $recovery_left recovery code(s) left. If this was not you, change your password and regenerate your recovery codes now.<br><br>IP Address: $session_ip<br> User Agent: $session_user_agent<br><br>Thanks, <br>$config_app_name"),   // IT-RT11
                                 ]]);
                             }
                             $_SESSION['alert_message'] = $recovery_left <= 3
@@ -969,11 +969,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                                 $body    = "Hi $user_name, <br><br>A recent login to your $config_app_name account was unsuccessful due to an incorrect 2FA code. If you did not attempt this login, your credentials may be compromised. <br><br>Thanks, <br>$config_app_name";
                                 $data    = [[
                                     'from'           => $config_mail_from_email,
-                                    'from_name'      => $config_mail_from_name,
+                                    'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),   // IT-RT11: the settings value was sanitizeInput()'d (O\'Neil); the queue binds it, so it goes in raw
                                     'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                     'recipient_name' => $user_name,
-                                    'subject'        => $subject,
-                                    'body'           => $body
+                                    'subject'        => mailTemplateUndoSqlEscape($subject),   // IT-RT11
+                                    'body'           => mailTemplateUndoSqlEscape($body)
                                 ]];
                                 addToMailQueue($data);
                             }
