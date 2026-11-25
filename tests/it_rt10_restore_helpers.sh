@@ -41,6 +41,14 @@ printf 'DELIMITER $$\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET
 run rivetit_restore_import "$W/app.cnf" db "$W/d2.sql" >/dev/null
 [[ "$(sed -n 2p "$W/stdin.txt")" == "DELIMITER \$\$" ]] && ok "a dump starting with DELIMITER keeps that line at the start of a line" || bad "DELIMITER first line moved: $(head -2 "$W/stdin.txt")"
 
+# IT-RT11: leading blanks before DELIMITER, and a lower-case word, still leave the DELIMITER line at the start of a line
+printf '  \tdelimiter $$\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.a = 1; END$$\nDELIMITER ;\n' > "$W/d3.sql"
+run rivetit_restore_import "$W/app.cnf" db "$W/d3.sql" >/dev/null
+[[ "$(sed -n 2p "$W/stdin.txt")" == "  "$'\t'"delimiter \$\$" ]] && ok "IT-RT11: an indented/lower-case DELIMITER first line stays at the start of its own line" || bad "indented DELIMITER first line moved: $(head -2 "$W/stdin.txt" | cat -A | head -2)"
+printf '\n-- x\nINSERT INTO t VALUES (1);\n' > "$W/d4.sql"
+run rivetit_restore_import "$W/app.cnf" db "$W/d4.sql" >/dev/null
+[[ "$(wc -l < "$W/stdin.txt")" == "$(wc -l < "$W/d4.sql")" ]] && ok "IT-RT11: a leading blank line keeps the line count (the lock shares it)" || bad "blank first line shifted the lines"
+
 # ---- kill helper ---------------------------------------------------------------------------------------------------------------------------------
 LOCK="rivetit_restore_123_456"
 echo fail > "$W/mode"; : > "$W/queries.txt"
