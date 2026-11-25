@@ -69,8 +69,8 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
         // Throttle (IT-DS-121): a request mails the account and replaces its reset token, so an unthrottled caller could flood an inbox or
         // keep every pending link of an account dead. Per address and per account; the answer shown never changes, so this is no oracle.
         require_once '../includes/redis_guards.php';
-        $reset_ip_ok = rivetRateLimit('portal_reset:ip:' . getIP(), 20, 900)['allowed'];
-        $reset_acct_ok = rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email_raw)), 3, 900)['allowed'];
+        $reset_ip_ok = rivetRateLimit('portal_reset:ip:' . getIP(), 20, 900, false, true)['allowed'];
+        $reset_acct_ok = rivetRateLimit('portal_reset:acct:' . hash('sha256', strtolower($email_raw)), 3, 900, false, true)['allowed'];
 
         $row = null;
         if ($reset_ip_ok && $reset_acct_ok) {

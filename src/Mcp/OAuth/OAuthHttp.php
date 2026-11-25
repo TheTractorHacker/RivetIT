@@ -104,8 +104,9 @@ final class OAuthHttp
         try {
             // IT-RT6: the per-install namespace (rivetRedisKeyPrefix), like every other guard: installs sharing one Redis server must not share these counters
             require_once __DIR__ . '/../../../includes/redis_guards.php';
-            $limiter = new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), rivetRedisKeyPrefix());
-            $hit = $limiter->hit($bucket, $limit, $windowSeconds);
+            // IT-RT10: through rivetRateLimit() with its local fallback: with Redis down (or the guards off) the counter is kept in the local slot store instead of allowing everything,
+            // and it is the SAME counter rivetRateLimitSpent() peeks at (the registration budget was read from the local store but spent only in Redis)
+            $hit = rivetRateLimit($bucket, $limit, $windowSeconds, false, true);
             if (!$hit['allowed']) {
                 header('Retry-After: ' . $hit['retry_after']);
             }

@@ -61,7 +61,7 @@ try {
         }
         // IT-DS-179: an anonymous GET starts a transaction; cap how often one address may (the discovery document is cached too)
         require_once __DIR__ . '/../includes/redis_guards.php';
-        $oidcInitLimit = rivetRateLimit('oidc:init:' . (string) getIP(), 20, 60);
+        $oidcInitLimit = rivetRateLimit('oidc:init:' . (string) getIP(), 20, 60, false, true);
         if (!$oidcInitLimit['allowed']) {
             http_response_code(429);
             header('Retry-After: ' . max(1, (int) $oidcInitLimit['retry_after']));
