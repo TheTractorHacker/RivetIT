@@ -57,5 +57,10 @@ foreach (["`WSREP_LAST_SEEN_GTID`() = ''", "WSREP_LAST_SEEN_GTID() = ''", "RELEA
 }
 rt13_accept('DEFAULT CHARSET table option is not the function', "CREATE TABLE `t` (`a` int) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;\n");
 rt13_accept('a column named `charset` / `collation` in a CHECK is a column', "CREATE TABLE `t` (`charset` varchar(9), `collation` varchar(9), CONSTRAINT `c` CHECK (`charset` <> `collation`));\n");
+
+// IT-RT13: the delimiter inside an executable comment (the client splits there, the server refuses the rest after the wizard's drop-all). BEFORE: accepted.
+rt13_refuse('"; " inside /*!40101 ... */ with the default delimiter (ex1)', "CREATE TABLE `b` (`x` int);\n/*!40101 INSERT INTO `b` VALUES (1); */;\n");
+rt13_accept('mysqldump trigger shape with DELIMITER ;; and ; inside the executable comment', "DELIMITER ;;\n/*!50003 CREATE*/ /*!50017 DEFINER=`app`@`localhost`*/ /*!50003 TRIGGER `tr` BEFORE INSERT ON `t` FOR EACH ROW BEGIN SET NEW.`v` = 1; SET NEW.`w` = 2; END */;;\nDELIMITER ;\n");
+rt13_accept('a plain INSERT inside /*!40101 */ without the delimiter', "/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE */;\n");
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

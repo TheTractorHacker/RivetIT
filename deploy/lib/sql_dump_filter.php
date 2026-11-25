@@ -417,6 +417,11 @@ final class RivetSqlDumpFilter
             }
             $c = $b[$p];
             if ($c === $d0 && ($dl === 1 || substr($b, $p, $dl) === $this->delim)) {
+                if ($this->exec) {
+                    // IT-RT13: the client ends the statement at the delimiter even inside an executable comment, so the server gets an unterminated "/*!40101 ..." and
+                    // refuses it (after the wizard's drop-all). mysqldump / mariadb-dump never write the delimiter inside one (routine bodies use "DELIMITER ;;").
+                    $this->fail('the statement delimiter (' . $this->delim . ') inside an executable comment: the client ends the statement there and the server refuses what is left');
+                }
                 $this->lineClean = false;
                 $raw = null;
                 if ($this->sink !== null) {
