@@ -5745,6 +5745,27 @@ function ticketRotateGuestKey($mysqli, int $ticket_id): string
     return $key;
 }
 
+/**
+ * IT-RT11: new random keys for the client-scope (e-mailed, unauthenticated) approval links of a ticket's tasks, whatever their status. guest_approve_ticket_task.php shows the
+ * ticket's subject and details to anybody holding id + key, also after the approval was answered, so every approval key is replaced (not only the pending ones) when the
+ * department or the contact of the ticket changes. @return int how many of the re-keyed approvals are still pending
+ */
+function ticketRotateClientApprovalKeys($mysqli, int $ticket_id): int
+{
+    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client'");
+    $ids = [];
+    $pending = 0;
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        $ids[] = intval($r[0]);
+        $pending += $r[1] === 'pending' ? 1 : 0;
+    }
+    foreach ($ids as $id) {
+        mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $id");
+    }
+
+    return $pending;
+}
+
 function sanitize_filename($filename, $strict = false) {
     // Remove path information and dots around the filename
     $filename = basename($filename);

@@ -384,6 +384,7 @@ if (isset($_POST['edit_ticket'])) {
 
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);   // the notification below reads the key back, so the new contact gets the new link
+        ticketRotateClientApprovalKeys($mysqli, $ticket_id);   // IT-RT11: and the previous contact's e-mailed approval links stop working too
     }
 
     // Category actually changed: apply the new category's SLA-exempt / Non-billable rules (this form does not edit billable itself).
@@ -674,6 +675,7 @@ if (isset($_POST['edit_ticket_contact'])) {
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
     if ($previous_contact_id !== $contact_id) {
         $url_key = ticketRotateGuestKey($mysqli, $ticket_id);
+        ticketRotateClientApprovalKeys($mysqli, $ticket_id);   // IT-RT11: the previous contact's e-mailed approval links stop working too
     }
 
     // Update the contact
@@ -2927,17 +2929,41 @@ if (isset($_POST['change_client_ticket'])) {
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
     // IR35 / IT-DS-117: the ticket keeps its contract only when that contract belongs to the new department (or to none); otherwise it is detached
     mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL)$ref_sql WHERE ticket_id = $ticket_id LIMIT 1");
-    if ($previous_contact_id !== $contact_id) {
+    $moved_department = $current_client_id !== $client_id;
+    $move_note = '';
+    if ($previous_contact_id !== $contact_id || $moved_department) {
+        // IT-RT11: a moved ticket (watchers are dropped below) or a changed contact: the guest-view link and EVERY client approval link (also the answered ones, which still
+        // show the ticket's subject and details) get new keys, whatever the old contact was and whether the contact id changed or stayed 0
         ticketRotateGuestKey($mysqli, $ticket_id);
+        $pending_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id);
+        if ($moved_department && $pending_rekeyed > 0) {
+            // a pending approval nobody in the new department can answer would block its task until a level-3 agent deletes it: it is withdrawn (the agent is told, and can ask again)
+            $withdrawn = 0;
+            $pend = mysqli_query($mysqli, "SELECT approval_id, approval_type FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending'");
+            while ($pend && ($pa = mysqli_fetch_assoc($pend))) {
+                if (!taskClientApprovalReachable($mysqli, (string) $pa['approval_type'], $client_id, $contact_id, true)) {
+                    mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = " . intval($pa['approval_id']));
+                    $withdrawn++;
+                }
+            }
+            $move_note .= " $pending_rekeyed pending client approval(s) were re-keyed (the old e-mailed links stopped working; the new department answers them in its portal)" . ($withdrawn > 0 ? ", $withdrawn of them withdrawn because nobody in the new department can answer them: ask again if needed" : '') . '.';
+        }
     }
-    if ($current_client_id !== $client_id) {
-        // IT-RT10: the ticket has left its department: the old department's pending client-approval links (e-mailed, unauthenticated) stop working, its external watchers
-        // no longer follow the ticket, and a dropped project takes its milestone and project labels off the ticket's tasks (they were still shown to the new department)
-        mysqli_query($mysqli, "UPDATE task_approvals JOIN tasks ON task_id = approval_task_id SET approval_url_key = SUBSTRING(SHA2(CONCAT(UUID(), RAND()), 256), 1, 40) WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending'");
+    if ($moved_department) {
+        // IT-RT10: the ticket has left its department: its external watchers no longer follow the ticket, and a dropped project takes its milestone and project labels off the
+        // ticket's tasks (they were still shown to the new department)
+        $dropped_watchers = intval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM ticket_watchers WHERE watcher_ticket_id = $ticket_id"))[0] ?? 0);
         mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_ticket_id = $ticket_id");
+        if ($dropped_watchers > 0) {
+            $move_note .= " $dropped_watchers watcher(s) were removed.";
+        }
         if ($drop_project) {
             mysqli_query($mysqli, "UPDATE tasks SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id");
             mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL");
+        }
+        if ($move_note !== '') {
+            $hist_status = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id"))[0] ?? '');
+            mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, $hist_status) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, "$session_name changed the department:" . $move_note) . "', ticket_history_ticket_id = $ticket_id");
         }
     }
 
@@ -2945,7 +2971,7 @@ if (isset($_POST['change_client_ticket'])) {
 
     customAction('ticket_update', $ticket_id);
 
-    flash_alert("Ticket department updated");
+    flash_alert("Ticket department updated." . $move_note);
 
     redirect();
 

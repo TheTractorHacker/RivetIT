@@ -10,7 +10,7 @@ $ok = true;
 $chk = function (bool $c, string $m) use (&$ok): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $ok = false; } };
 $a = strpos($src, "isset(\$_POST['change_client_ticket'])");
 $blk = substr($src, $a, strpos($src, "customAction('ticket_update'", $a) - $a);
-$chk(str_contains($blk, 'approval_url_key = SUBSTRING(SHA2(') && str_contains($blk, "approval_scope = 'client' AND approval_status = 'pending'"), 'T1: pending client approval links are re-keyed on a department change');
+$chk(str_contains($blk, 'ticketRotateClientApprovalKeys(') && str_contains($blk, '$moved_department'), 'T1: client approval links are re-keyed on a department move (IT-RT11: every client approval, with randomString(), by ticketRotateClientApprovalKeys)');
 $chk(str_contains($blk, 'DELETE FROM ticket_watchers WHERE watcher_ticket_id'), 'T2: the old department\'s watchers are dropped');
 $chk(str_contains($blk, 'SET task_milestone_id = NULL') && str_contains($blk, 'label_project_id IS NOT NULL'), 'T3: a dropped project takes its milestone and project labels off the tasks');
 $chk(str_contains($blk, "&& !\$keep_vendor ? ', ticket_vendor_ticket_number = NULL'"), 'T4: the vendor ticket number goes only with a dropped vendor');

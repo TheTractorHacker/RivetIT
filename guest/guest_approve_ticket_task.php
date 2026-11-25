@@ -70,6 +70,15 @@ $ticket_priority = nullable_htmlentities($task_row['ticket_priority']);
 $ticket_subject = nullable_htmlentities($task_row['ticket_subject']);
 $ticket_details = $purifier->purify($task_row['ticket_details']);
 
+// IT-RT11: an answered approval's link no longer shows the ticket (its subject and details): the link was e-mailed, it is unauthenticated, and the ticket may have moved on to
+// another department or contact since. Only a pending approval needs the ticket's content to be decided.
+if ($approval_status !== 'pending') {
+    $ticket_subject = '(shown only while the approval is pending)';
+    $ticket_status = '';
+    $ticket_priority = '';
+    $ticket_details = '';
+}
+
 ?>
 
     <div class="card mt-3">
