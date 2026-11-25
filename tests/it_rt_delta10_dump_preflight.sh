@@ -174,18 +174,18 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   printf '[client]\nsocket=%s\nuser=root\n' "$D2/s.sock" > "$T/scratch.cnf"; chmod 600 "$T/scratch.cnf"
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
   [[ "$(run "$T/good.sql")" == 0 ]] && grep -q "scratch instance passed" "$T/out" && ok "test import on an isolated scratch instance passes" || { bad "scratch import"; cat "$T/out"; }
-  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
+  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
   printf 'CREATE TABLE t (a int;\n' > "$T/syntax.sql"
   rc="$(run "$T/syntax.sql")"; [[ "$rc" != 0 ]] && grep -q "nothing in" "$T/out" && ok "a dump that does not import is refused before the target is touched" || bad "syntax error dump (rc=$rc)"
-  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")" ]] && ok "... and the throwaway schema is gone after the failure" || bad "schema left after failure"
+  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "... and the throwaway schema is gone after the failure" || bad "schema left after failure"
   # interrupt: SIGTERM while the test import runs still drops the schema (the import is made slow with many autocommitted inserts)
   php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE s (a int, b text) ENGINE=InnoDB;\n"); for($i=0;$i<300000;$i++){ fwrite($f,"INSERT INTO s VALUES ($i, \x27".str_repeat("x",200)."\x27);\n"); } fclose($f);' "$T/slow.sql"
   # (a fresh bash, like the restore scripts: the EXIT trap that runs the cleanup hooks is not inherited by a ( ) subshell)
   bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$T/slow.sql" "$DB" >/dev/null 2>&1 & p=$!
-  seen=""; for _ in $(seq 1 60); do seen="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")"; [[ -n "$seen" ]] && break; sleep 0.25; done
+  seen=""; for _ in $(seq 1 60); do seen="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")"; [[ -n "$seen" ]] && break; sleep 0.25; done
   [[ -n "$seen" ]] && ok "the throwaway schema exists while the import runs" || bad "never saw the throwaway schema"
   kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 1
-  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE '$DB'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
+  [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
   # a scratch file pointing at the target's own server is refused
   chmod 600 "$T/d.cnf"; RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/d.cnf"; rc="$(run "$T/good.sql")"; [[ "$rc" != 0 ]] && grep -q "same server" "$T/out" && ok "a scratch file that points at the target's server is refused" || bad "same-server scratch accepted"
   # IT-RT3: scratch defaults file must be trusted; plugin / init-command lines refused; a scratch server that holds schemas is refused

@@ -421,7 +421,7 @@ _restore_import_cleanup() {
     if [[ -n "${_RESTORE_IMPORT_PID}" ]]; then
         # IT-RT10: the import was still running when this script was told to stop (Ctrl-C, a dropped SSH session, TERM): the restore scripts' own "may be partially
         # restored" text never runs on this path, so say it here, once, whatever stopped the script
-        warn "The restore was INTERRUPTED while the database import was running: the database may now be partially restored. Do not use it as it is: restore the pre-restore safety backup taken at the start of this run (or run the restore again)."
+        warn "The restore was INTERRUPTED while the database import was running: the database may now be partially restored. Do not use it as it is: run the restore again, or restore the pre-restore safety backup if this run took one (it did not when --no-pre-restore-backup-confirmed was passed, and the restore.sh / restore_admin_zip.sh output above says where it was written)."
         kill -TERM "${_RESTORE_IMPORT_PID}" 2>/dev/null || true   # timeout relays it to the client
         for i in $(seq 1 20); do kill -0 "${_RESTORE_IMPORT_PID}" 2>/dev/null || break; sleep 0.25; done
         kill -KILL "${_RESTORE_IMPORT_PID}" 2>/dev/null || true
@@ -444,7 +444,8 @@ rivetit_restore_import() {
     # IT-RT10: the lock statement goes on the SAME line as the dump's first line (a space, no newline), so the "ERROR nnnn at line N" the client prints is the
     # line of the dump file itself; a dump that starts with a DELIMITER line (only valid at the start of a line) gets the lock on a line of its own
     local lsep=' '
-    [[ "$(head -c 9 -- "$3" 2>/dev/null | tr 'a-z' 'A-Z')" != "DELIMITER" ]] || lsep=$'\n'
+    # IT-RT11: judged on the first line with its leading blanks removed (" DELIMITER $$" is a client command too), not on the file's first 9 bytes
+    [[ "$(head -n1 -- "$3" 2>/dev/null | sed -e 's/^[[:space:]]*//' | head -c 9 | tr 'a-z' 'A-Z')" != "DELIMITER" ]] || lsep=$'\n'
     { printf "DO GET_LOCK('%s', 0);%s" "${lock}" "${lsep}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
     _RESTORE_IMPORT_PID=$!
     wait "${_RESTORE_IMPORT_PID}" || rc=$?

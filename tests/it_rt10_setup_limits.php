@@ -60,6 +60,7 @@ if (!function_exists('setupZipBudgetReason')) {
     $ok($why !== null && str_contains($why, 'too many'), 'more than 20000 entries are refused');
 }
 $idx = (string) file_get_contents($root . '/setup/index.php');
-$ok(!function_exists('setupZipBudgetReason') || (strpos($idx, 'setupZipBudgetReason') < strpos($idx, 'extractTo($tempDir)') && str_contains($idx, 'register_shutdown_function')), 'setup/index.php checks the budget before extractTo and registers a shutdown cleanup of the temp dir');
+// IT-RT11: the outer zip is no longer extracted with extractTo() (see it_rt11_setup_zip_real_bytes.php); the declared-size budget stays as the early refusal
+$ok(!function_exists('setupZipBudgetReason') || (str_contains($idx, 'setupZipBudgetReason') && str_contains($idx, 'register_shutdown_function') && (strpos($idx, 'setupZipBudgetReason') < (strpos($idx, 'extractTo($tempDir)') ?: strpos($idx, 'setupExtractOuterZip')))), 'setup/index.php checks the budget before it extracts and registers a shutdown cleanup of the temp dir');
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

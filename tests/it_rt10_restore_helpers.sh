@@ -41,6 +41,14 @@ printf 'DELIMITER $$\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET
 run rivetit_restore_import "$W/app.cnf" db "$W/d2.sql" >/dev/null
 [[ "$(sed -n 2p "$W/stdin.txt")" == "DELIMITER \$\$" ]] && ok "a dump starting with DELIMITER keeps that line at the start of a line" || bad "DELIMITER first line moved: $(head -2 "$W/stdin.txt")"
 
+# IT-RT11: leading blanks before DELIMITER, and a lower-case word, still leave the DELIMITER line at the start of a line
+printf '  \tdelimiter $$\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.a = 1; END$$\nDELIMITER ;\n' > "$W/d3.sql"
+run rivetit_restore_import "$W/app.cnf" db "$W/d3.sql" >/dev/null
+[[ "$(sed -n 2p "$W/stdin.txt")" == "  "$'\t'"delimiter \$\$" ]] && ok "IT-RT11: an indented/lower-case DELIMITER first line stays at the start of its own line" || bad "indented DELIMITER first line moved: $(head -2 "$W/stdin.txt" | cat -A | head -2)"
+printf '\n-- x\nINSERT INTO t VALUES (1);\n' > "$W/d4.sql"
+run rivetit_restore_import "$W/app.cnf" db "$W/d4.sql" >/dev/null
+[[ "$(wc -l < "$W/stdin.txt")" == "$(wc -l < "$W/d4.sql")" ]] && ok "IT-RT11: a leading blank line keeps the line count (the lock shares it)" || bad "blank first line shifted the lines"
+
 # ---- kill helper ---------------------------------------------------------------------------------------------------------------------------------
 LOCK="rivetit_restore_123_456"
 echo fail > "$W/mode"; : > "$W/queries.txt"
@@ -59,6 +67,7 @@ echo 30 > "$W/sleep"; echo free > "$W/mode"
 ( . "$CODE/deploy/lib/common.sh"; set +e; MYSQL_SANDBOX_ARGS=(); register_exit_hook _restore_import_cleanup 2>/dev/null; rivetit_restore_import "$W/app.cnf" db "$W/d1.sql" ) > "$W/int.out" 2>&1 &
 P=$!
 sleep 2; kill -TERM "$P" 2>/dev/null; wait "$P" 2>/dev/null; rm -f "$W/sleep"
+grep -q "if this run took one" "$W/int.out" && ok "IT-RT11: the warning does not promise a safety backup that may not exist" || bad "warning still names a backup unconditionally"
 grep -q "INTERRUPTED" "$W/int.out" && ok "TERM during the import prints the partial-restore warning" || bad "no warning after TERM: $(tail -3 "$W/int.out")"
 pgrep -f "$W/bin/mysql" >/dev/null && { bad "stub client left running"; kill $(pgrep -f "$W/bin/mysql") 2>/dev/null; } || ok "no client left behind"
 # ---- scratch schema naming (static: the full preflight needs a server) ---------------------------------------------------------------------------------
