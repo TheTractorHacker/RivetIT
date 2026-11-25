@@ -49,7 +49,9 @@ final class OidcAudit
         // IT-RT10: the counted rows are NOT exempt any more (the exemption let any number of /64s write two rows per request without limit): they have a budget of their own
         // (family 'oidc-rows-cnt': 60 per address bucket, 200 for the install, per 5 minutes) that the cheap refusals above cannot spend. The throttle does not depend on
         // the row: the guess counters above are charged first, and allow() reads them.
-        if ($result !== 'ok' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
+        // IT-RT12: the 'rows are being dropped' summary ('budget') is never itself budgeted: it is written at most once per 5 minutes (oidc-rows-summary below), and an attacker who
+        // spent the info budget first used to blind the admin page to the very fact that rows were dropped
+        if ($result !== 'ok' && $type !== 'budget' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
             $b = rivetAddressBucket($ip);
             $fam = $counted ? 'oidc-rows-cnt' : ($result === 'refused' ? 'oidc-rows' : 'oidc-rows-info');
             $famAll = $counted ? 200 : 600;
