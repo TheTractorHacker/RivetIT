@@ -773,7 +773,7 @@ if (isset($_POST['edit_ticket_project'])) {
 
     logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to " . logPlain((string) getFieldById('projects', $project_id, 'project_name')), $client_id, $ticket_id);   // IT-RT9: getFieldById() is already escaped once; $project_name was escaped twice
 
-    flash_alert("Project changed to <strong>" . getFieldById('projects', $project_id, 'project_name') . "</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
+    flash_alert("Project changed to <strong>" . getFieldById('projects', $project_id, 'project_name', 'html') . "</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
 
     redirect();
 
@@ -2204,6 +2204,7 @@ if (isset($_POST['bulk_add_ticket_project'])) {
         $ticket_count = count($_POST['ticket_ids']);
         $skip_other_dept = 0;           // IT-RT10: initialised here (they were set up in the bulk_ticket_reply handler: undefined-variable warnings on every bulk project assignment)
         $skip_foreign_project = [];
+        $skip_other_list = [];
 
         foreach ($_POST['ticket_ids'] as $ticket_id) {
             $ticket_id = intval($ticket_id);
@@ -2226,6 +2227,7 @@ if (isset($_POST['bulk_add_ticket_project'])) {
             if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
                 $ticket_count--;
                 $skip_other_dept++;
+                $skip_other_list[] = $ticket_prefix . $ticket_number;   // IT-RT12: named in the message, like the foreign-project ones
                 continue;
             }
             if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: and not out of a project this user cannot reach
@@ -2248,8 +2250,9 @@ if (isset($_POST['bulk_add_ticket_project'])) {
 
         // IT-RT10: ONE message (flash_alert keeps one): the result, and which tickets were left out and why
         $skip_note = $skip_foreign_project ? ' ' . count($skip_foreign_project) . ' ticket(s) skipped because they are in a project of a department you cannot access: ' . htmlspecialchars(implode(', ', array_slice($skip_foreign_project, 0, 10)), ENT_QUOTES) . '.' : '';
+        $skip_note .= $skip_other_list ? ' ' . count($skip_other_list) . ' ticket(s) skipped because the project does not belong to their department: ' . htmlspecialchars(implode(', ', array_slice($skip_other_list, 0, 10)), ENT_QUOTES) . '.' : '';   // IT-RT12
         if ($ticket_count > 0) {
-            flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>." . $skip_note, $skip_note !== '' || $skip_other_dept > 0 ? 'warning' : 'success');
+            flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>" . htmlspecialchars(stripslashes((string) $project_name), ENT_QUOTES) . "</strong>." . $skip_note, $skip_note !== '' || $skip_other_dept > 0 ? 'warning' : 'success');
         } else {
             flash_alert("No tickets were added: " . ($skip_foreign_project ? 'the tickets are in a project of a department you cannot access' : 'the project does not belong to their department'), 'error');
         }
