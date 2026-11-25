@@ -2990,6 +2990,21 @@ if (isset($_POST['change_client_ticket'])) {
                     : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (the new request replaces the old pending one)") : '') . '.';
         }
     }
+    $internal_stuck = 0;
+    if ($moved_department) {
+        // IT-RT13: a pending internal approval of a NAMED approver who cannot open the new department can never be answered (approve_ticket_task refuses them there). It stays
+        // (an approval gate is never dropped by a move, whoever moves), is counted in the flash, the history row and the audit log, and a level-3 user clears or re-assigns it.
+        require_once __DIR__ . '/../../includes/task_approval_guard.php';
+        $ires = mysqli_query($mysqli, "SELECT approval_id, approval_required_user_id FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'internal' AND approval_type = 'specific' AND approval_status = 'pending'");
+        while ($ires && ($ia = mysqli_fetch_assoc($ires))) {
+            if (!taskApproverEligible($mysqli, intval($ia['approval_required_user_id']), $client_id)) {
+                $internal_stuck++;
+            }
+        }
+        if ($internal_stuck > 0) {
+            $move_note .= " $internal_stuck pending internal approval(s) name an agent who cannot open the new department and were kept: a level-3 user has to delete them and choose another approver.";
+        }
+    }
     if ($moved_department) {
         // IT-RT10: the ticket has left its department: its external watchers no longer follow the ticket, and a dropped project takes its milestone and project labels off the
         // ticket's tasks (they were still shown to the new department)
@@ -3006,7 +3021,7 @@ if (isset($_POST['change_client_ticket'])) {
             // a SHORT summary (the long text is the flash): ticket_history_description is varchar(255); the agent name goes in raw and is escaped once
             $hist_status = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id"))[0] ?? '');
             // IT-RT13: the counts come FIRST and the agent name is cut, so a long name can never push them out of the 255 bytes
-            $hist_text = "Department changed: $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed, by " . mb_strcut(logPlain($session_name), 0, 60);
+            $hist_text = "Department changed: $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed" . ($internal_stuck > 0 ? ", $internal_stuck internal approval(s) stuck" : '') . ", by " . mb_strcut(logPlain($session_name), 0, 60);
             mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, mb_strcut($hist_status, 0, 200)) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, mb_strcut($hist_text, 0, 255)) . "', ticket_history_ticket_id = $ticket_id");
         }
     }
@@ -3030,6 +3045,9 @@ if (isset($_POST['change_client_ticket'])) {
     // IT-RT12: every withdrawal is audited by itself (as delete_ticket_task_approver does), and so is a pending approval a level-2 move could not withdraw
     foreach ($withdrawn_ids as $wid) {
         logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving ticket #$ticket_id to another department (nobody there can answer it)", $client_id, $ticket_id);
+    }
+    if ($internal_stuck > 0) {
+        logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $internal_stuck pending internal approval(s) name an agent who cannot open the new department and were kept", $client_id, $ticket_id);
     }
     if ($kept_unanswerable > 0) {
         logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $kept_unanswerable pending client approval(s) nobody there can answer were kept (" . ($client_id < 1 ? "the ticket has no department to answer them" : "only a level-3 user withdraws approvals") . ")", $client_id, $ticket_id);

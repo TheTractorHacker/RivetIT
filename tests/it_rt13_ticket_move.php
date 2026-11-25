@@ -77,4 +77,20 @@ $alive = (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id 
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = $stale") === 0 && $alive === 1, "5a: the stale pending 'any' approval is replaced by the new one (pending 'any' rows: $alive; outcome " . ($r['outcome'] ?? '?') . ')');
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 60 AND approval_type = 'technical'") === 1, '5b: a pending approval of ANOTHER type is left alone');
 dsF_ok(str_contains(json_encode($r['logs'] ?? []), 'superseded'), '5c: the replacement is audited (' . substr(json_encode($r['logs'] ?? []), 0, 200) . ')');
+
+// ---- 6: an internal "specific" approval whose approver cannot open the new department is kept, counted and audited (never silently dropped)
+$db->query("INSERT INTO user_roles SET role_id = 2, role_name = 'tech'"); $db->query("INSERT INTO user_role_permissions SET user_role_id = 2, module_id = 1, user_role_permission_level = 2");
+$db->query("INSERT INTO users SET user_id = 30, user_name = 'bob', user_email = 'bob@r13d.test', user_type = 1, user_status = 1, user_role_id = 2");
+$db->query("INSERT INTO user_client_permissions SET user_id = 30, client_id = 1");   // bob may open Dept A only
+$mkTicket(7, 1, 101);
+$db->query("INSERT INTO tasks SET task_id = 70, task_name = 'int', task_ticket_id = 7");
+$db->query("INSERT INTO task_approvals SET approval_scope = 'internal', approval_type = 'specific', approval_required_user_id = 30, approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-int-7', approval_task_id = 70");
+$r = $run($move(7, 2, 0), 3);
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 70") === 1 && str_contains($flash($r), '1 pending internal approval'), '6a: kept and the agent is told (' . substr($flash($r), 0, 200) . ')');
+dsF_ok(str_contains(json_encode($r['logs'] ?? []), 'internal approval') && str_contains($hist(7), '1 internal approval(s) stuck'), '6b: audited and in the history row (' . $hist(7) . ')');
+$mkTicket(8, 1, 101);
+$db->query("INSERT INTO tasks SET task_id = 80, task_name = 'int2', task_ticket_id = 8");
+$db->query("INSERT INTO task_approvals SET approval_scope = 'internal', approval_type = 'specific', approval_required_user_id = 30, approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-int-8', approval_task_id = 80");
+$r = $run($move(8, 1, 101), 3);
+dsF_ok(!str_contains($flash($r), 'internal approval'), '6c: a move that keeps the department says nothing about internal approvals');
 dsF_done();
