@@ -22,6 +22,7 @@ for ($i = 0; $i < 260; $i++) {
     mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='$ip', log_user_id=$u, log_created_at = NOW() - INTERVAL " . (20 - $i % 10) . " DAY");
 }
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='2001:db8:aa:bb::50', log_user_id=$u");
+itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 itrtOk(rivetLoginRecognisedIp('v6@example.test', '2001:db8:aa:bb::50'), 'yesterday-most-recent /64 is recognised after 260 older sign-ins from other /64s');
 itrtOk(rivetLoginRecognisedIp('v6@example.test', '2001:db8:aa:bb::51'), '...and another address in the same /64');
 itrtOk(!rivetLoginRecognisedIp('v6@example.test', '2001:db8:cc:dd::1'), '...an unknown /64 is not');

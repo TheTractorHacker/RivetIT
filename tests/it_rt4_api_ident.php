@@ -49,6 +49,7 @@ foreach ([['tech@example.test', $u, 'tech@example.test'], ['nobody@example.test'
 $tot = 0;
 for ($a = 0; $a < 12; $a++) {
     mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.18.9.$a', log_user_id=" . ($u + 100000) . ", log_created_at = UTC_TIMESTAMP()");
+    itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
     foreach (['tech@example.test', 'Tech Person', 'TECH PERSON', 'Tech@Example.test'] as $spell) { for ($k = 0; $k < 5; $k++) { unset($GLOBALS['rivet_addr_recognised']); if ($gate("198.18.9.$a", $spell, $u, 'tech@example.test') > 0) { $tot++; } } }
 }
 itrtOk($tot <= RIVET_API_SIGNIN_ACCOUNT_LIMIT, "B2: 240 guesses at one account over 12 addresses that another account signed in from: $tot passwords verified in all (account ceiling " . RIVET_API_SIGNIN_ACCOUNT_LIMIT . ')');
@@ -57,6 +58,7 @@ mysqli_query($m, "DELETE FROM logs WHERE log_ip LIKE '198.18.9.%'");
 
 // 3) shared address: tech is recognised at 198.18.2.7; 25 failures with invented names from that address do not lock tech out
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='198.18.2.7', log_user_id=$u");
+itrtSeedRecognition($m);
 for ($i = 0; $i < 30; $i++) { $gate('198.18.2.7', "invented$i@example.test", 0, ''); }
 $addr = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type='API Login' AND log_ip='198.18.2.7'"))[0];
 itrtOk($addr >= 25, "C: the shared address has burnt the address-wide cap ($addr failure rows)");

@@ -103,3 +103,23 @@ function itrtDone(): void
     echo $GLOBALS['itrt_fails'] === 0 ? "ALL PASS\n" : "{$GLOBALS['itrt_fails']} FAILED\n";
     exit($GLOBALS['itrt_fails'] === 0 ? 0 : 1);
 }
+
+/**
+ * IT-RT11: the recognition table (DB 2.6.238) is what the recognised-address lookups read. A test that PLANTS Login / Department Login Success rows straight into `logs` (instead of
+ * signing in through logAction(), which writes the table) calls this afterwards: it fills the table from the last 30 days of those rows with the migration's own back-fill statement.
+ */
+function itrtSeedRecognition(mysqli $m): void
+{
+    mysqli_query($m, "INSERT INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
+        SELECT x.log_user_id, x.b, x.seen FROM (
+          SELECT log_user_id, MAX(log_created_at) AS seen,
+            CASE WHEN LENGTH(INET6_ATON(log_ip)) = 4 THEN INET6_NTOA(INET6_ATON(log_ip))
+                 WHEN LEFT(HEX(INET6_ATON(log_ip)), 24) = '00000000000000000000FFFF' THEN INET6_NTOA(UNHEX(RIGHT(HEX(INET6_ATON(log_ip)), 8)))
+                 ELSE CONCAT(LOWER(LEFT(HEX(INET6_ATON(log_ip)), 16)), '/64') END AS b
+          FROM `logs`
+          WHERE log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_user_id > 0
+            AND log_created_at > (NOW() - INTERVAL 30 DAY) AND INET6_ATON(log_ip) IS NOT NULL
+          GROUP BY log_user_id, b
+        ) x ON DUPLICATE KEY UPDATE last_seen = GREATEST(`login_recognition`.last_seen, x.seen)");
+    unset($GLOBALS['rivet_addr_recognised'], $GLOBALS['rivet_recog_memo']);
+}

@@ -22,6 +22,7 @@ $ins = function (string $type, string $action, string $ip, int $n, string $age =
 };
 $ins('Login', 'Success', '2001:db8:aa:bb::50', 1, '1 DAY');
 $ins('Login', 'Success', '192.0.2.150', 1, '1 DAY');
+itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 $ins('Login', 'Failed', '198.51.100.1', 70);   // the account ceiling (60) is spent from other addresses
 itrtOk(rivetLoginRecognisedIp('v6@example.test', '2001:db8:aa:bb::50') === true, 'recognised: the exact IPv6 address that signed in');
 itrtOk(rivetLoginRecognisedIp('v6@example.test', '2001:db8:aa:bb:1234:5678:9abc:def0') === true, 'recognised: another address in the same /64 (privacy-address rotation)');

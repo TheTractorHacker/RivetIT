@@ -74,7 +74,7 @@ $ins = function (int $uid, string $type, string $action, string $ip, int $n, str
     for ($i = 0; $i < $n; $i++) { mysqli_query($m, "INSERT INTO logs SET log_type='$type', log_action='$action', log_description='x', log_ip='$ip', log_user_id=$uid, log_created_at = NOW() - INTERVAL $age"); }
 };
 mysqli_query($m, "DELETE FROM logs WHERE log_user_id IN ($a,$b,$c,$t)");
-$ins($b, 'Login', 'Success', '10.0.0.9', 1);
+$ins($b, 'Login', 'Success', '10.0.0.9', 1); itrtSeedRecognition($m);   // IT-RT11: the recognition table is what the lookup reads
 $ins($b, 'Login', 'Failed', '198.51.100.1', 30); $ins($b, 'API Login', 'Failed', '198.51.100.2', 29);
 itrtOk(rivetLoginThrottle('b@example.test', '192.0.2.10') === 0, 'web password: 30 web failures and 29 API failures in 5 minutes are still under the 60 ceiling (IT-RT8: the API rows do not count towards the web password budget)');
 $ins($b, 'Login', 'Failed', '198.51.100.3', 30);   // IT-RT8: the web PASSWORD budget counts web rows only (the API rows above no longer count): 60 web rows now
@@ -89,7 +89,7 @@ $ins($c, 'API Login', 'MFA Failed', '198.51.100.9', 1);
 itrtOk(rivetLoginThrottle('mfa:c@example.test', '192.0.2.11') > 0, 'web MFA: the 10th failed code (web + API together) closes the account to unknown addresses, no Redis needed');
 itrtOk(rivetLoginThrottle('pmfa:c@example.test', '192.0.2.11') > 0, 'department portal MFA uses the same tight budget');
 itrtOk(rivetLoginThrottle('c@example.test', '192.0.2.11') === 0, 'the MFA failures do not lock the password step');
-$ins($c, 'Login', 'Success', '10.0.0.8', 1);
+$ins($c, 'Login', 'Success', '10.0.0.8', 1); itrtSeedRecognition($m);
 itrtOk(rivetLoginThrottle('mfa:c@example.test', '10.0.0.8') === 0, 'a recognised address is exempt on the MFA step too (the mfa: prefix is stripped before the check)');
 
 // ---- C: API second-factor ceiling and a decaying password ceiling ----
@@ -99,6 +99,7 @@ itrtOk($mf === 10, "wrong codes are 'API Login / MFA Failed' rows ($mf)");
 $r = $login('t@example.test', '203.0.113.120', 'Correct-Horse-1!', '000000');
 itrtOk($r['code'] === 429, 'api MFA: the 11th wrong code from a new address is refused before the code is checked (429, tight 10 budget)');
 mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x', log_ip='203.0.113.121', log_user_id=$t");
+itrtSeedRecognition($m);
 itrtOk($login('t@example.test', '203.0.113.121', 'Correct-Horse-1!', '000000')['code'] === 401, 'api MFA: a recognised address still gets the normal 401');
 // password ceiling: 25 failures spaced across addresses, then they age out
 for ($i = 1; $i <= 25; $i++) { $login('a@example.test', '198.51.100.' . (100 + $i)); }
