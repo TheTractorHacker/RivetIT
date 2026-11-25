@@ -159,7 +159,7 @@ if (isset($_GET['approve_ticket_task'])) {
     mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = 'Guest approved ticket task $task_name_sql', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_user_id = $created_by");
 
     // Logging
-    logAction("Task", "Edit", "Guest user approved task $task_name via link (approval $approval_id)", 0, $task_id);
+    logAction("Task", "Edit", "Guest user approved task " . (string) $approval_row['task_name'] . " via link (approval $approval_id)", 0, $task_id);
 
     flash_alert("Task Approved");
     redirect();

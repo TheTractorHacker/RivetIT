@@ -452,7 +452,7 @@ if (isset($_GET['approve_ticket_task'])) {
     // TODO: Email agent
 
     // Logging
-    logAction("Task", "Edit", "Contact $session_contact_email approved task $task_name (approval $approval_id)", $session_client_id, $task_id);
+    logAction("Task", "Edit", "Contact " . logPlain($session_contact_email) . " approved task " . (string) $approval_row['task_name'] . " (approval $approval_id)", $session_client_id, $task_id);
 
     flash_alert("Task Approved");
     redirect();

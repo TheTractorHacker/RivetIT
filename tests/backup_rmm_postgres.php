@@ -54,7 +54,7 @@ $port = getenv('RIVETIT_TEST_PG_PORT');
 $pgpw = (string) getenv('RIVETIT_TEST_PG_PASSWORD');
 if (!$port || $pgpw === '') {
     echo "SKIP  PostgreSQL part: set RIVETIT_TEST_PG_PORT / RIVETIT_TEST_PG_PASSWORD (throwaway container)\n";
-    exit(0);
+    exit(77);   // IT-RT11: the PostgreSQL half did not run: SKIPPED (a failure above still exits 1 from the shutdown summary), not a pass
 }
 $sw = $rmm->dataStoreSwitch();
 $errs = $sw->saveConnection(['host' => '127.0.0.1', 'port' => (int) $port, 'database' => getenv('RIVETIT_TEST_PG_DB') ?: 'rmm_scratch', 'user' => getenv('RIVETIT_TEST_PG_USER') ?: 'postgres',

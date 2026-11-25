@@ -163,6 +163,7 @@ $b = $n(); $r = $appr(47, 'client', 'technical'); dsF_ok($n() === $b + 1, 'contr
 $b = $n(); $r = $appr(45, 'internal', 'any'); dsF_ok($n() === $b + 1, 'control: an internal approval on a global ticket is accepted');
 // IT-RT10: mail OFF = the approval is answerable only through the portal: an ACTIVE department login, the portal switched on, and (billing) a contact the portal lets open the ticket
 mysqli_query($db, "UPDATE settings SET config_smtp_host = '', config_smtp_provider = '', config_client_portal_enable = 1 WHERE company_id = 1");
+$db->query("INSERT IGNORE INTO clients SET client_id = 1, client_name = 'rt6 dept'");   // IT-RT11: the portal gate needs a live department row (check_login.php refuses an archived or missing one)
 $db->query("INSERT INTO users SET user_id = 70, user_name = 'p70', user_email = 'p70@example.test', user_type = 2, user_status = 1, user_password = 'x'");
 $db->query("INSERT INTO users SET user_id = 71, user_name = 'p71', user_email = 'p71@example.test', user_type = 2, user_status = 1, user_password = 'x'");
 $db->query("INSERT INTO contacts SET contact_id = 62, contact_name = 'billing only', contact_email = 'b62@example.test', contact_billing = 1, contact_client_id = 1, contact_user_id = 71");

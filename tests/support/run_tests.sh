@@ -1,17 +1,29 @@
 #!/usr/bin/env bash
-# IT-RT9: a tiny runner that honours the SKIP convention: exit 77 = the whole test was skipped (a needed tool is missing), reported apart from PASS.
-# usage: tests/support/run_tests.sh tests/it_rt9_restore_server.sh tests/it_rt9_dump_filter.php ...   (.php files run with php, anything else with bash)
+# IT-RT9/11: a tiny runner that honours the SKIP convention: exit 77 = the whole test was skipped (a needed tool is missing), reported apart from PASS.
+# usage: tests/support/run_tests.sh [--fail-on-skip] tests/it_rt9_restore_server.sh tests/it_rt9_dump_filter.php ...   (.php files run with php, anything else with bash)
 # Exit status: 0 when nothing failed (skips are listed, not hidden), 1 when any test failed.
-pass=0; fail=0; skip=0; failed=(); skipped=()
+# IT-RT11: --fail-on-skip (or RT_STRICT=1) also fails when anything was skipped: use it for launch gates and CI, where a skipped test is a test that did not run.
+# The output of every test is kept in a private temp folder (RT_LOG_DIR to choose it) instead of /dev/null: the last 20 lines are printed for a FAIL and the SKIP reason
+# for a SKIPPED, and the folder is removed at exit unless RT_KEEP_LOGS=1.
+strict="${RT_STRICT:-0}"
+if [[ "${1:-}" == "--fail-on-skip" ]]; then strict=1; shift; fi
+logdir="$(mktemp -d "${RT_LOG_DIR:-${TMPDIR:-/tmp}}/rt-run.XXXXXX")" || exit 2
+cleanup() { [[ "${RT_KEEP_LOGS:-0}" == "1" ]] && echo "logs kept in $logdir" || rm -rf "$logdir"; }
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+pass=0; fail=0; skip=0; failed=(); skipped=(); n=0
 for t in "$@"; do
+  n=$((n + 1)); out="$logdir/$n.log"
   case "$t" in *.php) cmd=(php "$t");; *) cmd=(bash "$t");; esac
-  "${cmd[@]}" >/dev/null 2>&1; rc=$?
+  "${cmd[@]}" >"$out" 2>&1; rc=$?
   case "$rc" in
     0)  pass=$((pass + 1)); echo "PASS    $t";;
-    77) skip=$((skip + 1)); skipped+=("$t"); echo "SKIPPED $t";;
-    *)  fail=$((fail + 1)); failed+=("$t"); echo "FAIL    $t (exit $rc)";;
+    77) skip=$((skip + 1)); skipped+=("$t"); echo "SKIPPED $t"; grep -i -m1 'skip' "$out" | sed 's/^/        reason: /';;
+    *)  fail=$((fail + 1)); failed+=("$t"); echo "FAIL    $t (exit $rc)"; tail -n 20 "$out" | sed 's/^/        | /';;
   esac
 done
 echo "passed $pass, failed $fail, skipped $skip"
 [[ ${#skipped[@]} -eq 0 ]] || echo "skipped: ${skipped[*]}"
-[[ $fail -eq 0 ]]
+[[ $fail -eq 0 ]] || exit 1
+if [[ "$strict" == "1" && $skip -gt 0 ]]; then echo "strict mode: $skip test(s) skipped, failing"; exit 1; fi
+exit 0

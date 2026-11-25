@@ -14,6 +14,8 @@ require_once $root . '/includes/project_tasks.php';
 $ins = function (string $set) use ($m): void { if (!mysqli_query($m, "INSERT INTO contacts SET $set")) { fwrite(STDERR, 'setup insert failed: ' . mysqli_error($m) . "\n"); exit(2); } };
 mysqli_query($m, "DELETE FROM contacts WHERE contact_email LIKE '%r9appr.test'");
 $cid = 93001;
+mysqli_query($m, "DELETE FROM clients WHERE client_id = $cid");
+mysqli_query($m, "INSERT INTO clients SET client_id = $cid, client_name = 'r9appr dept'");   // IT-RT11: the portal gate also needs a live (unarchived) department
 $ins("contact_name='Prim', contact_email='prim@r9appr.test', contact_client_id=$cid, contact_primary=1");
 $ins("contact_name='Tech', contact_email='tech@r9appr.test', contact_client_id=$cid, contact_technical=1");
 $names = fn(string $t) => array_column(taskClientApprovalRecipients($m, $t, $cid), 'contact_name');
@@ -46,7 +48,12 @@ $set('', 0);
 itrtOk(!taskClientApprovalReachable($m, 'technical', $cid, 0, true), 'A4i: mail off and the client portal switched off: nobody');
 $set('', 1);
 itrtOk(taskClientApprovalReachable($m, 'technical', $cid, 0, true), 'A4j: mail off, portal on, active login: reachable again');
+mysqli_query($m, "UPDATE clients SET client_archived_at = NOW() WHERE client_id = $cid");
+itrtOk(!taskClientApprovalReachable($m, 'technical', $cid, 0, true), 'A4k: IT-RT11 mail off: an archived department\'s login cannot sign in (check_login.php), so it does not count');
+mysqli_query($m, "UPDATE clients SET client_archived_at = NULL WHERE client_id = $cid");
+itrtOk(taskClientApprovalReachable($m, 'technical', $cid, 0, true), 'A4l: the department unarchived: reachable again');
 mysqli_query($m, "DELETE FROM users WHERE user_email LIKE '%r9appr.test'");
+mysqli_query($m, "DELETE FROM clients WHERE client_id = $cid");
 if ($oldSet) { mysqli_query($m, "UPDATE settings SET config_smtp_host = '" . mysqli_real_escape_string($m, (string) $oldSet['config_smtp_host']) . "', config_smtp_provider = '" . mysqli_real_escape_string($m, (string) $oldSet['config_smtp_provider']) . "', config_client_portal_enable = " . intval($oldSet['config_client_portal_enable']) . ' WHERE company_id = 1'); }
 itrtOk(taskClientApprovalRecipients($m, 'any', $cid) === [] && taskClientApprovalRecipients($m, 'technical', 0) === [], 'A5: other types / no department: nobody');
 mysqli_query($m, "DELETE FROM contacts WHERE contact_email LIKE '%r9appr.test'");

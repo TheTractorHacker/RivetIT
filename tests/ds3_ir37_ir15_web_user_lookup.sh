@@ -9,7 +9,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; chmod 755 "$T"; trap 'rm -rf "$T"' EXIT
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
-WU=nobody; id -u "$WU" >/dev/null 2>&1 || { echo "skip: no 'nobody' account"; exit 0; }
+WU=nobody; id -u "$WU" >/dev/null 2>&1 || { echo "skip: no 'nobody' account"; exit 77; }
 mkdir -p "$T/bin" "$T/app" "$T/etc" "$T/sd"; : > "$T/etc/sudoers"; touch "$T/app/config.php"
 printf '#!/bin/bash\necho "$*" >> %s/logger.out\n' "$T" > "$T/bin/logger"
 printf '#!/bin/bash\n# stub runuser: runuser -u USER -- CMD...\necho "runuser-as=$2" >> %s/runuser.out\nshift 3; exec "$@"\n' "$T" > "$T/bin/runuser"

@@ -162,10 +162,12 @@ function tokenReq(array $form, ?array $basic = null, array $o = []): array
     $basic ??= [$CLIENT_UID, $CLIENT_SECRET];
     return http('POST', '/oidc/token', ['body' => $form, 'basic' => $basic] + $o);
 }
-function exchange(string $code, array $over = [], ?array $basic = null): array
+function exchange(?string $code, array $over = [], ?array $basic = null): array
 {
     global $REDIRECT, $VERIFIER;
-    return tokenReq($over + ['grant_type' => 'authorization_code', 'code' => $code, 'redirect_uri' => $REDIRECT, 'code_verifier' => $VERIFIER], $basic);
+    // IT-RT11: authorizeCode() returns null when the authorize step was refused (for instance a 429 from the limiter); that is sent as an empty code and shows up as a failed
+    // assertion, instead of a TypeError that ends the whole run.
+    return tokenReq($over + ['grant_type' => 'authorization_code', 'code' => (string) $code, 'redirect_uri' => $REDIRECT, 'code_verifier' => $VERIFIER], $basic);
 }
 function setContact(string $col, $val): void
 {
@@ -191,6 +193,13 @@ $VERIFIER = b64u(random_bytes(48));
 $CONTACT_ID = 6;   // Sophie Tran (fictional demo data), portal login user 13, department 18
 $USER_ID = 13;
 $CLIENT_DEPT = 18;
+// IT-RT11: this suite is written against the demo data set (contact 6 with portal login 13 in department 18). On a schema-only scratch database those rows do not exist and every
+// later section would fail for that reason alone: say so and exit 77 (SKIPPED), not a wall of failures.
+$haveDemo = (int) ($mysqli->query("SELECT (SELECT COUNT(*) FROM contacts WHERE contact_id = $CONTACT_ID AND contact_client_id = $CLIENT_DEPT AND contact_user_id = $USER_ID) + (SELECT COUNT(*) FROM users WHERE user_id = $USER_ID) + (SELECT COUNT(*) FROM clients WHERE client_id = $CLIENT_DEPT)")->fetch_row()[0] ?? 0);
+if ($haveDemo < 3) {
+    echo "SKIP  oidc_provider: the demo fixtures (contact $CONTACT_ID, portal login $USER_ID, department $CLIENT_DEPT) are not in this database; load the demo data set or seed them (see the header)\n";
+    exit(77);
+}
 $mysqli->query("UPDATE contacts SET contact_employment_status = 'active', contact_archived_at = NULL, contact_name = 'Sophie Tran' WHERE contact_id = $CONTACT_ID");
 $hash = password_hash($PORTAL_PW, PASSWORD_DEFAULT);
 $st = $mysqli->prepare("UPDATE users SET user_password = ?, user_status = 1, user_archived_at = NULL, user_token = NULL WHERE user_id = ?");

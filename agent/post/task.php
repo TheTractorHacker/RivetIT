@@ -550,7 +550,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // which has no way to enforce those identity checks.
     // IT-RT6: a project-only task has no ticket: the mail is built from the project and the task (it said "[0] - " with a link to ticket 0)
     $project_only_task = $ticket_id < 1;
-    $mail_on = mailConfigured($mysqli);   // IT-RT10: host OR provider, the same predicate the reachability check uses
+    $mail_on = mailConfigured($mysqli);   // IT-RT10/11: host OR provider, the same predicate the reachability check and cron/mail_queue.php use
     $approval_project_id = intval($ctx['project_id'] ?? 0);
     $subject = $project_only_task ? "Task approval required - $mail_task_name" : "Ticket task approval required - [$mail_ticket_prefix$ticket_number] - $mail_ticket_subject";   // plain text: no escaping
     if ($scope == 'internal') {
