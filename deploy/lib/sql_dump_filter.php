@@ -139,6 +139,8 @@ final class RivetSqlDumpFilter
     private ?\Closure $sink = null;
     private string $capBuf = '';   // raw text of the current statement from earlier chunks
     private int $capFrom = 0;      // offset in $buf where the current statement's raw text starts
+    private bool $lenOnly = false;   // IT-RT11: the sink gets each statement's LENGTH, no text is captured
+    private int $capLen = 0;
     private int $sinkMax = 0;      // IT-RT10: refuse as soon as the statement being captured is longer than this (0 = no limit)
 
     /**
@@ -151,6 +153,19 @@ final class RivetSqlDumpFilter
         $this->sink = $sink === null ? null : \Closure::fromCallable($sink);
         $this->capBuf = '';
         $this->capFrom = 0;
+        $this->lenOnly = false;
+        $this->capLen = 0;
+    }
+
+    /**
+     * IT-RT11: like setStatementSink() but the callback gets only the byte length of each statement (the raw length, delimiter excluded) and the text is never
+     * captured: the setup wizard's CHECK pass only needs the longest statement, and capturing every statement whole let one huge INSERT pin memory for nothing.
+     */
+    public function setStatementLengthSink(?callable $sink): void
+    {
+        $this->setStatementSink($sink);
+        $this->lenOnly = $sink !== null;
+        $this->capLen = 0;
     }
 
     /**
@@ -164,15 +179,21 @@ final class RivetSqlDumpFilter
 
     private function capGuard(int $extra): void
     {
-        if ($this->sinkMax > 0 && strlen($this->capBuf) + $extra > $this->sinkMax) {
+        if ($this->sinkMax > 0 && ($this->lenOnly ? $this->capLen : strlen($this->capBuf)) + $extra > $this->sinkMax) {
             $this->fail('a statement is longer than ' . $this->sinkMax . ' bytes (the target\'s max_allowed_packet)');
         }
     }
 
-    /** the raw text of the statement that ends at buffer offset $to (null when it holds no token: comments only); call BEFORE endStatement() resets the tokens */
-    private function takeStatement(int $to): ?string
+    /** the raw text of the statement that ends at buffer offset $to (null when it holds no token: comments only); call BEFORE endStatement() resets the tokens. In length-only mode its byte length (int) instead of the text. */
+    private function takeStatement(int $to): string|int|null
     {
         $this->capGuard(max(0, $to - $this->capFrom));
+        if ($this->lenOnly) {
+            $len = $this->capLen + max(0, $to - $this->capFrom);
+            $this->capLen = 0;
+
+            return $this->tok !== [] ? $len : null;
+        }
         $raw = $this->capBuf . substr($this->buf, $this->capFrom, max(0, $to - $this->capFrom));
         $this->capBuf = '';
 
@@ -281,7 +302,11 @@ final class RivetSqlDumpFilter
                 $this->lineBase += substr_count($this->buf, "\n", 0, $this->pos);
                 if ($this->sink !== null) {
                     $this->capGuard(max(0, $this->pos - $this->capFrom));
-                    $this->capBuf .= substr($this->buf, $this->capFrom, max(0, $this->pos - $this->capFrom));
+                    if ($this->lenOnly) {
+                        $this->capLen += max(0, $this->pos - $this->capFrom);
+                    } else {
+                        $this->capBuf .= substr($this->buf, $this->capFrom, max(0, $this->pos - $this->capFrom));
+                    }
                     $this->capFrom = 0;
                 }
                 $this->buf = (string) substr($this->buf, $this->pos);
@@ -567,6 +592,7 @@ final class RivetSqlDumpFilter
                     $d0 = $arg[0];
                     $p = $nl;
                     $this->capBuf = '';
+                    $this->capLen = 0;
                     $this->capFrom = $nl;   // the DELIMITER line itself is never part of a statement
                     continue;
                 }

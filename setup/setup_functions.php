@@ -200,8 +200,9 @@ if (!function_exists('setupCheckRestoreSql')) {
             if ($packet > 0) {
                 $f->setSinkMaxBytes($packet - 16);   // IT-RT10: a statement the server would refuse stops the scan before it is held in memory
             }
-            $f->setStatementSink(static function (string $stmt) use (&$maxLen): void {
-                $maxLen = max($maxLen, strlen($stmt));
+            // IT-RT11: length only: this pass needs the longest statement, not its text (a 600 MB INSERT no longer pins memory while it is only measured)
+            $f->setStatementLengthSink(static function (int $len) use (&$maxLen): void {
+                $maxLen = max($maxLen, $len);
             });
             $f->run($fh);
         } catch (RuntimeException $e) {
@@ -266,9 +267,12 @@ if (!function_exists('importSqlFile')) {
         $filter = setupRestoreFilter($ctx ?? ['schemas' => [], 'version' => (string) ($mysqli->server_info ?? ''), 'cur' => '', 'privs' => null, 'binlog' => false]);
         // IT-RT10: ONE statement per query() (never multi_query): the checker lets a ";" through only inside one trigger / routine BEGIN ... END body, and the
         // server itself then refuses any text after that compound statement, whatever a future misjudgment of a body's end would have let through
+        // IT-RT11: a statement is captured whole only up to min(packet - 16, 256 MB): a target with a huge max_allowed_packet no longer lets one request hold ~1 GB
+        $capture = 256 * 1024 * 1024;
         if (($ctx['packet'] ?? 0) > 16) {
-            $filter->setSinkMaxBytes((int) $ctx['packet'] - 16);
+            $capture = min($capture, (int) $ctx['packet'] - 16);
         }
+        $filter->setSinkMaxBytes($capture);
         $filter->setStatementSink(static function (string $sql) use ($mysqli): void {
             if ($sql === '') {
                 return;
