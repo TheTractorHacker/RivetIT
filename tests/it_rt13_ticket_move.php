@@ -72,7 +72,9 @@ $db->query("UPDATE settings SET config_smtp_host = 'smtp.r13d.test'");
 $mkTicket(6, 1, 101);
 $stale = $mkApproval(60, 6, 'any', 'k-stale-6');
 $db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'technical', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-other-type', approval_task_id = 60");
+putenv("RT12_LEVEL=3");   // IT-RT14: replacing a pending client approval needs level 3
 $r = rtB_run('agent/post/task.php', [], ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 60, 'approval_scope' => 'client', 'approval_type' => 'any'], 1, true, ['tests/support/rt12_stub_move.php']);
+putenv("RT12_LEVEL");
 $alive = (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 60 AND approval_type = 'any' AND approval_status = 'pending'");
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = $stale") === 0 && $alive === 1, "5a: the stale pending 'any' approval is replaced by the new one (pending 'any' rows: $alive; outcome " . ($r['outcome'] ?? '?') . ')');
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 60 AND approval_type = 'technical'") === 1, '5b: a pending approval of ANOTHER type is left alone');

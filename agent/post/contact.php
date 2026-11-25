@@ -1075,7 +1075,7 @@ if (isset($_POST['move_contact_department'])) {
 
     logAction("Contact", "Move", "$session_name moved contact $contact_name from department $old_client_name to $new_client_name$unassigned" . ($rekeyed_total > 0 ? "; $rekeyed_total pending client approval(s) of their old tickets were re-keyed" : ''), $new_client_id, $contact_id);
 
-    flash_alert("<strong>$contact_name</strong> moved to <strong>$new_client_name</strong>" . ($rekeyed_total > 0 ? ". $rekeyed_total pending client approval(s) of their open tickets in the old department were re-keyed (the e-mailed links stopped working): ask again if needed." : ''));
+    flash_alert("<strong>$contact_name</strong> moved to <strong>$new_client_name</strong>" . ($rekeyed_total > 0 ? ". $rekeyed_total pending client approval(s) of their open tickets in the old department were re-keyed (the e-mailed links stopped working): a level-3 user can ask again if needed." : ''));
 
     redirect();
 
