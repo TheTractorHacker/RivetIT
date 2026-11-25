@@ -19,6 +19,7 @@ if (getenv('ITRT_CHILD') === '1') {
         global $mysqli, $session_ip, $session_user_id;
         $t = mysqli_real_escape_string($mysqli, (string) $type); $a = mysqli_real_escape_string($mysqli, (string) $action); $d = mysqli_real_escape_string($mysqli, (string) $description);
         mysqli_query($mysqli, "INSERT INTO logs SET log_type='$t', log_action='$a', log_description='$d', log_ip='" . mysqli_real_escape_string($mysqli, (string) $session_ip) . "', log_user_id=" . intval($session_user_id) . ", log_client_id=" . intval($client_id) . ", log_entity_id=" . intval($entity_id));
+        if ($a === 'Success (API)' && intval($session_user_id) > 0) { require_once getenv('ITRT_ROOT') . '/includes/redis_guards.php'; rivetRecognisedRemember(intval($session_user_id), (string) $session_ip); }   // what the real logAction() does at a successful sign-in
     }
     function decryptSetting(string $c, string $ctx = 'generic', ?callable $p = null): string { return $c; }
     function encryptSetting(string $c, string $ctx = 'generic'): string { return $c; }
