@@ -51,8 +51,9 @@ itrtOk($v['code'] === 302, 'the victim (recognised address, correct code) gets t
 $codes = array_count_values(array_column(array_slice($res, 0, 40), 'code'));
 echo '  attacker responses: ' . json_encode($codes) . sprintf("  batch took %.1fs\n", $took);
 itrtOk(($codes[429] ?? 0) === 40, 'every attacker guess is refused (429)');
-$thr = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type='Login' AND log_action='Throttled' AND log_ip='198.51.100.200'"))[0];
-itrtOk($thr <= 2, "...and the flood wrote $thr 'Throttled' row(s), not 40");
+$thr = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type='Login' AND log_action='Throttled' AND log_ip BETWEEN '198.51.100.100' AND '198.51.100.139'"))[0];   // IT-RT10: the attacker range (the old query looked at .200, which nobody uses: always 0)
+$perIp = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COALESCE(MAX(c),0) FROM (SELECT COUNT(*) c FROM logs WHERE log_type='Login' AND log_action='Throttled' AND log_ip BETWEEN '198.51.100.100' AND '198.51.100.139' GROUP BY log_ip) t"))[0];
+itrtOk($thr > 0 && $perIp <= 2 && $thr <= 40, "...and the flood wrote $thr 'Throttled' row(s) over the 40 attacker addresses, at most $perIp per address (a per-address room, not one row per attempt)");
 // the web and the API second-factor steps share one lock key
 itrtOk(rivetMfaLockKey(7) === 'apisignin:u7:mfa', 'web lock key == the API gate lock key for the same account (' . rivetMfaLockKey(7) . ')');
 $clean(); mysqli_query($m, "DELETE FROM user_settings WHERE user_id=$uid"); mysqli_query($m, "DELETE FROM users WHERE user_id=$uid");

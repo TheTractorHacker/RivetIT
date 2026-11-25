@@ -4372,6 +4372,12 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
         $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
     }
+    // IT-RT10: the same for every OTHER sanitizeInput()'d value interpolated into a description (ticket / task / project / contact / asset names): O'Neil arrived as
+    // O\'Neil and was escaped a second time below. A description that carries an escaped quote is escaped text, so it is put back to plain once; a description with no
+    // escaped quote is left alone (a raw value may legitimately hold a backslash, e.g. a UNC path).
+    if (is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"'))) {
+        $description = logPlain($description);
+    }
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
