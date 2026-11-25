@@ -233,15 +233,27 @@ if (isset($_POST['move_project_task'])) {
     }
     $task_name = sanitizeInput($ctx['row']['task_name']);
 
-    $error = projectTaskMove($mysqli, $ctx, $target_project_id, $target_milestone_id);
+    $rekey = null;
+    $error = projectTaskMove($mysqli, $ctx, $target_project_id, $target_milestone_id, $rekey);
     if ($error !== '') {
         flash_alert($error, 'error');
         redirect();
     }
 
     logAction("Task", "Edit", "$session_name moved task " . logPlain($task_name) . " to project #$target_project_id", $ctx['client_id'], $task_id);
+    $move_note = '';
+    if (!empty($rekey['rekeyed'])) {
+        // IT-RT14: the approval links e-mailed for the moved task stopped working (they were key-only: the old department's contact could still answer); said in the audit log and to the agent
+        logAction("Task", "Modify", "$session_name moved task " . logPlain($task_name) . " to project #$target_project_id: {$rekey['rekeyed']} client approval link(s) re-keyed ({$rekey['pending']} pending, " . count($rekey['withdrawn_ids']) . " withdrawn, {$rekey['kept']} kept for a level-3 user)", $ctx['client_id'], $task_id);
+        foreach ($rekey['withdrawn_ids'] as $wid) {
+            logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving task " . logPlain($task_name) . " to another project (nothing re-sends it)", $ctx['client_id'], $task_id);
+        }
+        $move_note = ". {$rekey['rekeyed']} client approval link(s) of the task were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
+            . (count($rekey['withdrawn_ids']) > 0 ? ", " . count($rekey['withdrawn_ids']) . " pending one(s) withdrawn: ask again if needed" : '')
+            . ($rekey['kept'] > 0 ? ", {$rekey['kept']} pending one(s) kept: only a level-3 user withdraws approvals" : '') . '.';
+    }
 
-    flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> moved");
+    flash_alert("Task <strong>" . htmlspecialchars(stripslashes($task_name), ENT_QUOTES) . "</strong> moved" . $move_note);
 
     redirect();
 

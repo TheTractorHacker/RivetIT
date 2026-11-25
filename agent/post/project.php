@@ -254,22 +254,15 @@ if (isset($_POST['edit_project'])) {
     // nothing is re-sent, a pending one stays pending for a level-3 user to clear or ask again, and the agent is told.
     $move_note = '';
     if ($client_id !== $project_current_client_id) {
-        $rekey_res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_project_id = $project_id AND (task_ticket_id IS NULL OR task_ticket_id = 0) AND approval_scope = 'client'");
-        $rekeyed = 0;
-        $rekeyed_pending = 0;
-        $withdrawn_ids = [];
-        $can_withdraw = lookupUserPermission('module_support') >= 3;   // IT-RT13: deleting an approval is a level-3 action (as on a ticket move)
-        while ($rekey_res && ($rk = mysqli_fetch_row($rekey_res))) {
-            mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = " . intval($rk[0]));
-            $rekeyed++;
-            $rekeyed_pending += $rk[1] === 'pending' ? 1 : 0;
-            // IT-RT13: nothing is re-sent and a project-only task has no page where the new department could answer, so a pending approval would block its task for good (and the
-            // project page has no list to clear it). A level-3 mover withdraws it (audited per approval; asking again then works); a level-2 mover keeps it, as on a ticket move.
-            if ($rk[1] === 'pending' && $can_withdraw && $client_id > 0) {
-                mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = " . intval($rk[0]) . " AND approval_status = 'pending'");
-                $withdrawn_ids[] = intval($rk[0]);
-            }
-        }
+        // IT-RT14: one shared helper with the task move; a level-3 mover withdraws a pending approval nobody can answer ALSO when the project goes to "no department" (the old
+        // "$client_id > 0" guard kept it, and the level-3 mover was told "only a level-3 user withdraws")
+        $task_res = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_project_id = $project_id AND (task_ticket_id IS NULL OR task_ticket_id = 0)");
+        $move_task_ids = [];
+        while ($task_res && ($tr = mysqli_fetch_row($task_res))) { $move_task_ids[] = intval($tr[0]); }
+        $rk_res = projectTaskRekeyApprovals($mysqli, $move_task_ids, lookupUserPermission('module_support') >= 3);   // IT-RT13: deleting an approval is a level-3 action (as on a ticket move)
+        $rekeyed = $rk_res['rekeyed'];
+        $rekeyed_pending = $rk_res['pending'];
+        $withdrawn_ids = $rk_res['withdrawn_ids'];
         if ($rekeyed > 0) {
             $kept_pending = $rekeyed_pending - count($withdrawn_ids);
             logAction("Project", "Edit", "$session_name moved project " . logPlain($project_name) . " to another department: $rekeyed client approval link(s) of its project-only tasks were re-keyed ($rekeyed_pending pending, " . count($withdrawn_ids) . " withdrawn, $kept_pending kept for a level-3 user)", $client_id, $project_id);
