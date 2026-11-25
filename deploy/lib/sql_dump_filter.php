@@ -59,7 +59,7 @@ final class RivetSqlDumpFilter
     private const QUOTED_FUNC_DENY = ['LOAD_FILE', 'SLEEP', 'BENCHMARK', 'GET_LOCK', 'MASTER_GTID_WAIT', 'MASTER_POS_WAIT', 'SOURCE_POS_WAIT',
         'WAIT_FOR_EXECUTED_GTID_SET', 'WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS', 'RELEASE_ALL_LOCKS', 'CONNECTION_ID', 'VERSION', 'UUID_SHORT',
         // IT-RT12: state of the target that a private test server does not share (binlog, locks, time-zone tables, collation of the connection)
-        'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'CONVERT_TZ', 'COLLATION', 'CHARSET', 'COERCIBILITY'];
+        'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY'];
     /** IT-RT8: environment functions refused in a trigger / routine body, quoted or not (the test import runs in another schema and as another account). */
     private const BODY_ENV_FUNCS = ['DATABASE', 'SCHEMA', 'USER', 'CURRENT_USER', 'CURRENT_ROLE', 'SESSION_USER', 'SYSTEM_USER', 'UUID_SHORT'];
     /** IT-RT10: functions whose value differs between the private test server and the target (or between two runs): refused in every expression of a CREATE TABLE (DEFAULT, generated column, CHECK, PARTITION BY), quoted or not, with or without parentheses */
@@ -98,6 +98,8 @@ final class RivetSqlDumpFilter
     private int $stmtLine = 1;
     private int $stmtPos = -1;      // buffer offset of the statement's first token (-1 = already converted to $stmtLine)
     private int $tokOverflow = 0;
+    /** IT-RT13: state of the CONVERT_TZ( call being read in a view: depth, argument index, tokens seen in the current zone argument (null = none) */
+    private ?array $ctz = null;
     private int $tableOverflow = 0;   // IT-RT11: tokens of a CREATE TABLE beyond the 200000 kept
     private bool $lineClean = true; // only whitespace since the last newline
     private string $prevStr = '';   // last byte of the previous string segment (a "*" + "/" pair split across segments)
@@ -638,6 +640,53 @@ final class RivetSqlDumpFilter
         return false;
     }
 
+    /** IT-RT13: validates the arguments of a CONVERT_TZ( call opened by token(): arg 1 is any expression without a sub-select or @variable, args 2 and 3 are ONE string literal each */
+    private function ctzStep(string $type, string $text): void
+    {
+        if ($this->ctz === null) {
+            return;
+        }
+        $c = &$this->ctz;
+        if ($type === 'V' || ($type === 'W' && in_array($text, ['SELECT', 'FROM', 'WITH'], true))) {
+            $this->fail('CONVERT_TZ() arguments may not hold a sub-select or a variable');
+        }
+        if ($type === 'P' && $text === '(') {
+            if ($c['a'] > 0) {
+                $this->fail('CONVERT_TZ() zone arguments must be string literals');
+            }
+            $c['d']++;
+            return;
+        }
+        if ($type === 'P' && $text === ')') {
+            $c['d']--;
+            if ($c['d'] === 0) {
+                $ok = $c['a'] === 2 && $c['n'] === 1;
+                $this->ctz = null;
+                if (!$ok) {
+                    $this->fail('CONVERT_TZ() needs exactly three arguments, the last two string literals');
+                }
+            }
+            return;
+        }
+        if ($c['d'] === 1 && $type === 'P' && $text === ',') {
+            if ($c['a'] > 0 && $c['n'] !== 1) {
+                $this->fail('CONVERT_TZ() zone arguments must be string literals');
+            }
+            $c['a']++;
+            $c['n'] = 0;
+            if ($c['a'] > 2) {
+                $this->fail('CONVERT_TZ() takes three arguments');
+            }
+            return;
+        }
+        if ($c['a'] > 0) {
+            if ($type !== 'S' || $c['n'] > 0 || !preg_match('/^([\'"])[A-Za-z0-9_\/+:\-]{1,64}\1$/D', $text)) {
+                $this->fail('CONVERT_TZ() zone arguments must be one plain string literal each (a zone name or an offset)');
+            }
+            $c['n']++;
+        }
+    }
+
     /** IT-RT9: the current CREATE statement is a view (the word VIEW comes before the first "(") */
     private function isViewStatement(): bool
     {
@@ -681,10 +730,22 @@ final class RivetSqlDumpFilter
             $this->fail(trim($this->l1[1], '`') . '() is not accepted in a backup dump (a quoted function name is still the function)');
         }
         if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'W'
-            && (in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'CONVERT_TZ', 'COLLATION', 'CHARSET', 'COERCIBILITY'], true)
+            && (in_array($this->l1[1], ['CONNECTION_ID', 'VERSION', 'UUID_SHORT', 'BINLOG_GTID_POS', 'IS_USED_LOCK', 'IS_FREE_LOCK', 'COLLATION', 'CHARSET', 'COERCIBILITY'], true)
                 || str_starts_with($this->l1[1], 'WSREP_'))   // IT-RT12: binlog / Galera / lock / time-zone-table / collation state differs between the test server and the target
             && ($this->tok[0][1] ?? '') === 'CREATE') {
             $this->fail($this->l1[1] . '() in a view/trigger/routine body is not accepted (the value differs between the test server and the target)');
+        }
+        $this->ctzStep($type, $text);
+        if ($type === 'P' && $text === '(' && $this->l1 !== null && in_array($this->l1[0], ['W', 'Q'], true)
+            && strtoupper(trim($this->l1[1], '`')) === 'CONVERT_TZ' && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
+            && ($this->tok[0][1] ?? '') === 'CREATE') {
+            // IT-RT13: the application's own reporting views (src/Reporting/EditionViews.php) use CONVERT_TZ(col, 'Zone/Name', 'UTC'), a view's SELECT is not run at
+            // import, so a VIEW may call it when both zones are plain string literals. In a trigger, routine, table expression it stays refused (the value
+            // depends on the time zone tables of the server: the private test server and the target differ).
+            if (!$this->isViewStatement() || $this->ctz !== null) {
+                $this->fail('CONVERT_TZ() is only accepted in a view, with the zone names as string literals (the value differs between the test server and the target)');
+            }
+            $this->ctz = ['d' => 1, 'a' => 0, 'n' => 0];
         }
         if ($type === 'P' && $text === '(' && $this->l1 !== null && in_array($this->l1[0], ['W', 'Q'], true)
             && in_array(strtoupper(trim($this->l1[1], '`')), self::BODY_ENV_FUNCS, true) && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
@@ -985,6 +1046,10 @@ final class RivetSqlDumpFilter
         $this->insClock = false;
         $this->tok = [];
         $this->tokOverflow = 0;
+        if ($this->ctz !== null) {
+            $this->ctz = null;
+            $this->fail('CONVERT_TZ( is not closed before the end of the statement');
+        }
         $this->sawSelect = $this->sawQual = $this->sawSemi = $this->sawValues = false;
         $this->l1 = $this->l2 = null;
         $startPos = $this->stmtPos;
