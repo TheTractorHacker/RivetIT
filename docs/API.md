@@ -157,7 +157,7 @@ Rules that matter to an integrator:
   is never issued in a token here, and an SSO token or ID token is refused on every `/api/v1` route.
 - A client holds at most two active secrets, so rotate by adding the new secret (the old one keeps working for the overlap you
   choose) and switching over.
-- Token endpoint failures are one uniform `401 invalid_client` and are throttled (`429`, `Retry-After`).
+- Token endpoint failures are one uniform `401 invalid_client` and are throttled (`429`, `Retry-After`). IPv6 clients are throttled and locked out per /64, so another host in the same /64 shares the limit; an allow-listed client (`Allowed IP addresses / CIDR` on the key) is throttled per exact address.
 - Errors on these routes are `{"error":{"code","message","correlation_id"}}`; send `X-Correlation-Id` (echoed) to trace a call.
 - Lists take `limit` (default 50, max 200), `cursor` (the opaque `next_cursor`) and `updated_since` (RFC 3339).
 - `POST` needs an `Idempotency-Key` header (8 to 128 characters). Same key and same body replays the original response

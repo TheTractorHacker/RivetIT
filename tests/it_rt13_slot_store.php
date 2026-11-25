@@ -14,9 +14,21 @@ $base = getenv('RIVETIT_RL_LOCAL_DIR') ?: '';
 if ($base === '' || !is_dir($base)) { fwrite(STDERR, "SKIP: RIVETIT_RL_LOCAL_DIR not set\n"); exit(77); }
 $fail = 0;
 $ok = function (bool $c, string $m) use (&$fail): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $fail++; } };
-$wipe = function () use ($base): void { foreach ((array) glob($base . '/rivetit-rl-*/*') as $f) { if (is_file($f)) { @unlink($f); } } };
+// IT-RT14: the slice of a source is HMAC(secret, source) % 128, so with a RANDOM secret two of three fixed test addresses share a slice 1 time in 43 and the isolation
+// assertions flaked (about 0.7% per run for S1c alone). The wipe therefore re-creates the file with a FIXED header secret and the sources A, B, C are picked (below) so their slices differ.
+$FIXED_SECRET = 'rt14-fixed-secr!';   // 16 bytes
+$sliceOf = fn(string $src, string $secret): int => 2 + (int) (hexdec(bin2hex(substr(hash_hmac('sha256', 'S|' . $src, $secret, true), 0, 4))) % RIVET_RL_LOCAL_SLICES);
+$wipe = function (bool $fixed = true) use ($base, $FIXED_SECRET): void {
+    foreach ((array) glob($base . '/rivetit-rl-*/*') as $f) { if (is_file($f)) { @unlink($f); } }
+    if (!$fixed) { return; }
+    rivetRateLimitLocal('rt14-prime', 1, 1, false, 'prime-src');   // creates the folder and the file
+    foreach ((array) glob($base . '/rivetit-rl-*/slots5.rl') as $f) { if (is_file($f)) { file_put_contents($f, $FIXED_SECRET . str_repeat("\0", RIVET_RL_LOCAL_SIZE - 16)); } }
+};
 $file = function () use ($base): string { $fs = array_values(array_filter((array) glob($base . '/rivetit-rl-*/slots5.rl'), 'is_file')); return $fs[0] ?? ''; };
-$A = '203.0.113.5'; $B = '198.51.100.7'; $C = '192.0.2.9';
+$pick = []; $used = [];
+foreach (['203.0.113.', '198.51.100.', '192.0.2.'] as $pfx) { for ($i = 1; $i < 250; $i++) { $sl = $sliceOf(rivetAddressBucket($pfx . $i), $FIXED_SECRET); if (!isset($used[$sl])) { $used[$sl] = 1; $pick[] = $pfx . $i; break; } } }
+[$A, $B, $C] = $pick;
+$ok(count($pick) === 3 && count($used) === 3, "S0: the three test sources $A, $B, $C sit in three different slices of the fixed-secret file");
 $wipe();
 
 // S1: a victim counter of source B, then source A sends 100000 distinct keys: B's counters and fresh keys are untouched
@@ -86,6 +98,38 @@ $wipe();
 $ok(!rivetRateLimitSpent('guess:x', 2, 600, $A), 'P1a: never charged => not spent');
 rivetRateLimitLocal('guess:x', 2, 600, false, $A); rivetRateLimitLocal('guess:x', 2, 600, false, $A);
 $ok(rivetRateLimitSpent('guess:x', 2, 600, $A), 'P1b: charged to the limit => the peek says spent');
+
+// IT-RT14 (ported from the deleted it_rt10/it_rt12 slot-store tests)
+// B4: a counter restarts after its own window ends
+$wipe();
+$r = [rivetRateLimitLocal('win:k', 1, 1, false, $A)['allowed'], rivetRateLimitLocal('win:k', 1, 1, false, $A)['allowed']];
+sleep(2);
+$r[] = rivetRateLimitLocal('win:k', 1, 1, false, $A)['allowed'];
+$ok($r === [true, false, true], 'B4: a 1 s counter refuses inside its window and counts afresh after it (' . json_encode($r) . ')');
+// B5: the slice (and the key) depend on the per-install secret
+$s1 = $sliceOf($A, $FIXED_SECRET); $s2 = $sliceOf($A, 'rt14-other-secr!');
+$other = 0; foreach (range(1, 40) as $n) { if ($sliceOf($A, 'rt14-other-s' . str_pad((string) $n, 4, '0')) !== $s1) { $other++; } }
+$ok($other >= 30, "B5a: the slice of one source changes with the secret ($other of 40 other secrets move it)");
+$wipe();
+rivetRateLimitLocal('sec:k', 1, 600, false, $A);
+$spentNow = !rivetRateLimitLocal('sec:k', 1, 600, false, $A)['allowed'];
+$f = $file(); $fh = fopen($f, 'c+'); fwrite($fh, 'rt14-other-secr!'); fclose($fh);   // another secret: the stored key no longer matches (HMAC key differs)
+$ok($spentNow && rivetRateLimitLocal('sec:k', 1, 600, false, $A)['allowed'], 'B5b: the same key under another secret is a different key (the counter is not found)');
+// B6: a leftover slots4.rl of the older design is removed
+$wipe(); $dir = dirname($file());
+file_put_contents($dir . '/slots4.rl', 'old'); file_put_contents($dir . '/slots3.rl', 'old');
+rivetRateLimitLocal('legacy:k', 3, 60, false, $A);
+$ok(!is_file($dir . '/slots4.rl') && !is_file($dir . '/slots3.rl') && is_file($dir . '/slots5.rl'), 'B6: leftover slots3.rl / slots4.rl are removed, slots5.rl stays');
+// S3d: an explicit source token wins over the request address
+$_SERVER['REMOTE_ADDR'] = '198.18.0.77'; unset($GLOBALS['session_ip']);
+$ok(rivetRateLimitSource($B) === rivetAddressBucket($B), 'S3d: an explicit source token wins over REMOTE_ADDR');
+// S3e: address-less callers (cron, CLI) share only the fixed none slice and cannot touch a real source's counters
+unset($_SERVER['REMOTE_ADDR']);
+$wipe();
+for ($i = 0; $i < 3; $i++) { rivetRateLimitLocal('cli:k', 3, 600, false, $A); }
+$none = []; for ($i = 0; $i < 3 * RIVET_RL_LOCAL_SLOTS; $i++) { $none[] = rivetRateLimitLocal('addressless:' . $i, 1, 600); }
+$ok(rivetRateLimitSource() === 'none' && !rivetRateLimitLocal('cli:k', 3, 600, false, $A)['allowed'] && count(array_filter($none, fn($x) => $x['allowed'])) === count($none), 'S3e: address-less callers use the none token and 3x the slice of keys leave source A counters intact');
+$ok(rivetRateLimitLocal('cli:other', 1, 600, false, $A)['allowed'], 'S3e2: a fresh key of source A is still counted normally');
 
 // F1: one file of the fixed, small size however many keys; the header holds the secret
 $f = $file();

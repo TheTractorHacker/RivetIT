@@ -169,3 +169,17 @@ was chosen, why, and how to reverse it. The per-item outcome for the whole list 
 - **Why.** The earlier reason (a move changes who can see the person and their assets) is exactly what the dialog states
   and handles; an unaudited field on the edit form is still not offered.
 - **Reverse.** Remove the `move_contact_department` handler in `agent/post/contact.php` and the row-menu entry.
+
+## 15. Accepted limitations of the sign-in and token-endpoint throttles (red-team rounds 13 and 14)
+
+- **Finding.** Several throttle properties were reported as exploitable only by a neighbour on the same network, or only at a cost that is deliberately bounded.
+- **Chosen (accepted, documented, not changed).**
+  - *Shared /64.* IPv6 clients are throttled and locked out per /64 (web sign-in, the token endpoints). A hostile host in the same /64 can make sign-in wait for everyone in it. An allow-listed API client is throttled per exact address (help text under "Allowed IP addresses / CIDR" on the key dialogs, `docs/API.md`).
+  - *No install-wide verify ceiling.* Each attempt at `api/v1/auth.php`, `api/v1/oauth.php` and `/oidc/token` runs one bcrypt or Argon2 verify. Total verify work is bounded only per source slice and by the database-counted per-address and per-client failure rows, not install-wide.
+  - *Timing linkage on a refused sign-in.* The silent-refusal path does extra work (recognition lookup, a throttled log row, an audit event, a notification) that a normal failure does not, so its latency differs. The leak is confined to the caller's own address bucket.
+  - *Owner lockout from unrecognised networks.* An attacker who spends a real account's 60 failed web passwords (or 10 second-factor codes) per 5 minutes from other addresses delays sign-in from addresses that account has not used before; recognised addresses keep their own limits. A break-glass unlock (an e-mailed one-time link or an administrator action) is not built.
+  - *Shared address bucket.* Anyone sharing an office NAT or a /64 who types your e-mail 10 times from that address can make your sign-ins from it wait up to 5 minutes.
+  - *API sign-in dummy hash.* A 429 and the verify time on the mobile endpoints use one fixed dummy hash, so the cost can differ from a real bcrypt account by a small amount of time.
+  - *Redis-down mobile sign-in.* `/api/v1/auth` and `/api/v1/portal_auth` fail closed (429) while Redis is down.
+- **Why.** Each is bounded (5-minute windows, per-address buckets, database-counted ceilings), none yields access, and removing it would need either account existence to be visible or a second authentication channel.
+- **Reverse.** See `docs/REDIS.md` (Redis-down posture) and `includes/redis_guards.php` (budgets).

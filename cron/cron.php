@@ -775,12 +775,18 @@ if ($config_backup_auto_enabled) {
         }
         if ($result !== null) {
         prune_backups($backup_dir, $config_backup_retain_count);
-        logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
-        appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
+        if (empty($result['restorable'])) {
+            // IT-RT14: written, but the restore tools would refuse its db.sql (BackupStatus already recorded the run as failed): never announce it as a plain success (same branch as cron/backup_cron.php)
+            logApp('Backup', 'error', "Auto-backup {$result['name']} would be refused by the restore tools: " . (string) ($result['restorable_reason'] ?? ''));
+            appNotify('Backup', "Auto-backup {$result['name']} was written, but its database dump would be refused when you restore it. See Admin > Backup.", '/admin/backup.php');
+        } else {
+            logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
+            appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
+        }
         // Mirrors cron/backup_cron.php's own heartbeat line - see its comment for why an
         // otherwise-silent cron block is worth a one-liner in the log on the run(s) that
         // actually do something, even on this straight-line, mostly-silent script.
-        echo gmdate('Y-m-d\TH:i:s\Z') . " cron: auto-backup built {$result['name']}\n";
+        echo gmdate('Y-m-d\TH:i:s\Z') . " cron: auto-backup built {$result['name']}" . (empty($result['restorable']) ? ' (WOULD BE REFUSED BY THE RESTORE TOOLS)' : '') . "\n";
         }
     }
 }

@@ -34,7 +34,7 @@ Where the connection comes from, in order: the `RIVETIT_REDIS_HOST`, `_PORT`, `_
 | Feature | Where | Behaviour when Redis is down |
 | --- | --- | --- |
 | Live ticket, chat and notification push (pub/sub) | `includes/redis_functions.php`, SSE streams | Saves still succeed; the live push is skipped |
-| REST API rate limiting (default 300 requests/min per token, set on the Redis page; `429` + `Retry-After`) | `api/v1/includes/api_ratelimit.php` over `rivetRateLimit()` | Allowed |
+| REST API rate limiting (default 300 requests/min per token, set on the Redis page; `429` + `Retry-After`) | `api/v1/includes/api_ratelimit.php` over `rivetRateLimit()` | Allowed, except the sign-in endpoints `/api/v1/auth` and `/api/v1/portal_auth` (mobile app and employee API), which fail closed: they answer `429` while Redis is down (a Redis outage is also visible to an outsider from one request) |
 | MCP OAuth discovery/JWKS cache | `mcp_server/RedisMetadataCache.php` | Cache miss |
 | MCP per-agent rate limit (60/min) | `src/Redis/RateLimit.php` | Allowed |
 | Job mutex for CLI scripts | `src/Redis/Lock.php`, `CronGuard.php` (used by `cron/integration_worker.php`) | Runs unguarded, as before |
@@ -45,10 +45,16 @@ Where the connection comes from, in order: the `RIVETIT_REDIS_HOST`, `_PORT`, `_
 The sign-in, token-endpoint, portal-reset and crash-intake throttles keep working without Redis, but on a deliberately smaller footing:
 
 - The **database-counted ceilings are the real limit**: failed sign-in rows per account (web and mobile together), the token endpoints' failure rows per address and client, the portal reset stamp (one reset mail per account per 2 minutes) and the anonymous crash-report count (200 per 10 minutes, read from the application log).
-- A **small local counter** (one 130 KB file in a private 0700 folder of the system temp directory, per web server host) only slows a burst from a single source. Each source (an IPv4 address or an IPv6 /64) has its own 32 counters; sources never touch each other's.
+- A **small local counter** (one 130 KB file in a private 0700 folder of the system temp directory, per web server host) only slows a burst from a single source. Each source (an IPv4 address or an IPv6 /64) has its own slice of 32 counters, chosen by a keyed hash into 128 slices: two sources share a slice only by a 1-in-128 hash collision, and a collision can only make counting more lenient for them (a full slice allows, it never refuses).
 - The local counter **fails open**: when it cannot count (its slice is full, the lock times out, the disk or the folder is unusable) it answers "allowed" and the database ceilings apply. It never refuses a new key because it is full, so filling it cannot lock anybody out.
 - When Redis is switched on but unreachable, administrators get one in-app notification per hour (per web host).
 - Install-wide audit-row dedupes (log-room "first" rows, the crash-refused note) live in a shared slice of the same file; with Redis down a spray of them can only cause extra audit rows, never a refusal.
+
+**Not covered.** `/api/v1/auth` and `/api/v1/portal_auth` are the exception to "sign-in keeps working": they refuse every request (`429`) while Redis is down, so the mobile app and the employee API cannot sign in during an outage (web sign-in does, on the ceilings above). MCP OAuth, portal SSO and the endpoint build host have their own, Redis-only or locally counted limits and are not part of this per-source file.
+
+## Sign-in recognition history (`login_recognition`)
+
+"This account has signed in from this address before" lives in the table `login_recognition` (DB 2.6.238), independent of Redis: user id, address bucket (an IPv4 address, or an IPv6 /64) and last-seen time. It is personal data held outside the activity log: rows are removed 31 days after the last sign-in from that bucket (a fixed horizon, written every 5 minutes by the main cron prune) and when the account is deleted, **whatever the log-retention setting is**. An install that keeps logs for 7 days therefore still holds up to 31 days of address buckets per account. The owner's own password change from an already recognised address keeps the rows; an administrator reset, a disable, sign-out-everywhere and MFA or passkey changes clear them.
 
 ## Building blocks (`src/Redis/`)
 

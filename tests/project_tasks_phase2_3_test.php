@@ -212,7 +212,7 @@ $db->query("DELETE FROM task_labels");
 $db->query("DELETE FROM clients");
 $db->query("DELETE FROM users WHERE user_email LIKE '%@pt23.test'");
 $db->query("DELETE FROM user_roles WHERE role_name LIKE 'PT23 %'");
-$notifBefore = (int) q1($db, 'SELECT COUNT(*) FROM notifications');
+$notifBefore = (int) q1($db, "SELECT COUNT(*) FROM notifications WHERE notification_type <> 'Redis'");   // IT-RT14: the Redis-down admin alert (one de-duplicated row) is not a task-reminder notification
 
 $db->query("INSERT INTO clients SET client_name = 'PT23 Client A', client_created_at = NOW()");
 $clientA = $db->insert_id;
@@ -795,7 +795,7 @@ $both = projectTaskProcessReminders($mysqli, function ($u, ...$rest) use ($mysql
     if (!$inner) { $inner = true; $calls['inner'] = projectTaskProcessReminders($mysqli, function () {}); }
 });
 ok($both === 1 && ($calls['inner'] ?? -1) === 0, 'two overlapping runs: the claim UPDATE lets only one deliver');
-ok((int) q1($db, 'SELECT COUNT(*) FROM notifications') === $notifBefore, 'no real notification row was created (stub notifier only)');
+ok((int) q1($db, "SELECT COUNT(*) FROM notifications WHERE notification_type <> 'Redis'") === $notifBefore, 'no real notification row was created (stub notifier only)');
 exec('php -l ' . escapeshellarg($ROOT . '/cron/task_reminders.php') . ' 2>&1', $o, $rc);
 ok($rc === 0 && str_contains(file_get_contents($ROOT . '/cron/cron.php'), "cron/task_reminders.php") && str_contains(file_get_contents($ROOT . '/src/Cron/JobCatalog.php'), "'task_reminders.php'"), 'cron/task_reminders.php parses, is required from cron.php and listed in the Cron page catalog');
 $db->query("DELETE FROM tasks WHERE task_id IN ($r1, $r2, $r3, $r4, $r5)");

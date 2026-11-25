@@ -130,15 +130,16 @@ try {
            AND log_user_agent='$session_user_agent' AND log_user_id=$userId"
     ))['c']);
 
-    if ($ip_prev === 0 && $ua_prev === 0 && !empty($config_smtp_host)) {
+    if ($ip_prev === 0 && $ua_prev === 0 && (!empty($config_smtp_host) || !empty($config_smtp_provider))) {   // IT-RT14: an OAuth-provider mailbox sends too (same gate as login.php)
         // IT-RT13: the queue binds its values, so they go in RAW (the $user_name / $session_* copies are SQL-escaped: O\'Neil); only the HTML body is escaped, once, per sink
         $rawName = (string) $userRow['user_name'];
         $rawUa = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
         $data = [[
             'from'           => $config_mail_from_email,
-            'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+            'from_name'      => (string) $config_mail_from_name,   // IT-RT14: load_global_settings.php gives the raw value (login.php sanitizes it, this file does not): nothing to undo
             'recipient'      => (string) $userRow['user_email'],
             'recipient_name' => $rawName,
+            'recipient_name_raw' => true,   // IT-RT14: the name is raw; without this the queue un-escapes it a second time (DOMAIN\nina -> line feed)
             'subject'        => 'New login to your ' . APP_NAME . ' account',
             'body'           => 'Hi ' . htmlspecialchars($rawName, ENT_QUOTES, 'UTF-8') . ',<br><br>A passkey sign-in was detected from a new device or location.<br><br>IP: ' . htmlspecialchars((string) getIP(), ENT_QUOTES, 'UTF-8') . '<br>Browser: ' . htmlspecialchars($rawUa, ENT_QUOTES, 'UTF-8') . '<br><br>If this was not you, please contact your administrator immediately.',
         ]];

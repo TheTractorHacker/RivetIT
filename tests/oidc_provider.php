@@ -1241,8 +1241,10 @@ t('admin POST: a loopback login URL is refused by UrlPolicy', q('SELECT ocfg_log
 $ap(['save_sso_client' => '1', 'csrf_token' => $adminCsrf, 'client_id' => $lms['client_id'], 'redirect_uris' => $REDIRECT]);
 t('admin POST: a client without the sso capability cannot be registered', (int) q('SELECT COUNT(*) n FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$lms['client_id']])[0]['n'] === 0);
 $ap(['save_sso_client' => '1', 'csrf_token' => $adminCsrf, 'client_id' => $CLIENT_ID, 'redirect_uris' => $REDIRECT . "\n" . 'https://datum.example/third/callback', 'login_url' => 'https://example.com/auth/login']);
-t('admin POST: valid registration saved (login URL passed UrlPolicy)', str_contains((string) q('SELECT ocfg_redirect_uris u FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$CLIENT_ID])[0]['u'], 'third/callback')
-    && q('SELECT ocfg_login_url u FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$CLIENT_ID])[0]['u'] === 'https://example.com/auth/login' && (int) q('SELECT ocfg_allow_profile p FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$CLIENT_ID])[0]['p'] === 0);
+// IT-RT14: UrlPolicy resolves the login host; with no DNS (an offline CI box) example.com does not resolve and the registration is refused for that reason, not because of a defect
+if (gethostbyname('example.com') === 'example.com') { echo "SKIP  admin POST valid registration: example.com does not resolve here (no DNS)\n"; }
+else { t('admin POST: valid registration saved (login URL passed UrlPolicy)', str_contains((string) q('SELECT ocfg_redirect_uris u FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$CLIENT_ID])[0]['u'], 'third/callback')
+    && q('SELECT ocfg_login_url u FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$CLIENT_ID])[0]['u'] === 'https://example.com/auth/login' && (int) q('SELECT ocfg_allow_profile p FROM oidc_client_config WHERE ocfg_client_id = ?', 'i', [$CLIENT_ID])[0]['p'] === 0); }
 OidcConfig::saveClient($mysqli, $CLIENT_ID, $REDIRECT . "\nhttps://datum.example/other/callback", 'https://datum.example/auth/login', true);
 $kidBefore = KeyStore::status($mysqli)['active_kid'];
 $ap(['rotate_sso_key' => '1', 'csrf_token' => 'wrong']);
