@@ -753,7 +753,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             $data = [[
                                 'from'           => $config_mail_from_email,
                                 'from_name'      => $config_mail_from_name,
-                                'recipient'      => $user_email,
+                                'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                 'recipient_name' => $user_name,
                                 'subject'        => $subject,
                                 'body'           => $body
@@ -788,7 +788,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                                 addToMailQueue([[
                                     'from'           => $config_mail_from_email,
                                     'from_name'      => $config_mail_from_name,
-                                    'recipient'      => $user_email,
+                                    'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                     'recipient_name' => $user_name,
                                     'subject'        => "$config_app_name: a recovery code was used to sign in as $user_name",
                                     'body'           => "Hi $user_name, <br><br>A two-factor recovery code was just used to sign in to your $config_app_name account. You have $recovery_left recovery code(s) left. If this was not you, change your password and regenerate your recovery codes now.<br><br>IP Address: $session_ip<br> User Agent: $session_user_agent<br><br>Thanks, <br>$config_app_name"
@@ -970,7 +970,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                                 $data    = [[
                                     'from'           => $config_mail_from_email,
                                     'from_name'      => $config_mail_from_name,
-                                    'recipient'      => $user_email,
+                                    'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                     'recipient_name' => $user_name,
                                     'subject'        => $subject,
                                     'body'           => $body

@@ -999,7 +999,9 @@ function rivetLoginThrottle(string $email, string $ip, bool $keyless = false): i
     // (it halved how many people behind one office address could sign in); the pair and account buckets below still cap code guessing.
     if (!$isMfa) {
         $byIp = rivetRateLimit('login:ip:' . $ip, 30, 300, false, true);   // IT-RT9: a local counter takes over when Redis is down
-        if (!$byIp['allowed']) {
+        // IT-RT10: an address that has signed in to THIS account before is not locked out of it by the shared per-address bucket (one host of an office or a /64 spending the 30
+        // used to lock the recognised users out as well); the pair bucket (10 a 5 minutes) and the database-counted account ceiling below still bound what it can guess
+        if (!$byIp['allowed'] && !($email !== '' && rivetLoginRecognisedIp($email, $rawIp))) {
             return max(1, (int) $byIp['retry_after']);
         }
     }
