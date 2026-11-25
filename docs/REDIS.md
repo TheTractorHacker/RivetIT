@@ -40,6 +40,16 @@ Where the connection comes from, in order: the `RIVETIT_REDIS_HOST`, `_PORT`, `_
 | Job mutex for CLI scripts | `src/Redis/Lock.php`, `CronGuard.php` (used by `cron/integration_worker.php`) | Runs unguarded, as before |
 | Readiness report | `health/ready.php` | Reported as `unavailable`; does not fail readiness |
 
+## When Redis is down or switched off (IT-RT13)
+
+The sign-in, token-endpoint, portal-reset and crash-intake throttles keep working without Redis, but on a deliberately smaller footing:
+
+- The **database-counted ceilings are the real limit**: failed sign-in rows per account (web and mobile together), the token endpoints' failure rows per address and client, the portal reset stamp (one reset mail per account per 2 minutes) and the anonymous crash-report count (200 per 10 minutes, read from the application log).
+- A **small local counter** (one 130 KB file in a private 0700 folder of the system temp directory, per web server host) only slows a burst from a single source. Each source (an IPv4 address or an IPv6 /64) has its own 32 counters; sources never touch each other's.
+- The local counter **fails open**: when it cannot count (its slice is full, the lock times out, the disk or the folder is unusable) it answers "allowed" and the database ceilings apply. It never refuses a new key because it is full, so filling it cannot lock anybody out.
+- When Redis is switched on but unreachable, administrators get one in-app notification per hour (per web host).
+- Install-wide audit-row dedupes (log-room "first" rows, the crash-refused note) live in a shared slice of the same file; with Redis down a spray of them can only cause extra audit rows, never a refusal.
+
 ## Building blocks (`src/Redis/`)
 
 - `Lock::acquire($name, $ttl)` returns a lock; check `held()` (proceed) and `degraded()` (Redis was unreachable, so
