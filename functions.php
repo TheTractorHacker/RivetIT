@@ -5760,6 +5760,20 @@ function flash_alert(string $message, string $type = 'success'): void {
 
 // Sanitize File Names
 /**
+ * IT-RT13: a ticket whose project link changed (edit_ticket, edit_ticket_project, bulk "add to project", a department move) must not keep the OLD project's milestone and
+ * project labels on its tasks (they fed the old project's counts and showed under the new project). Clears the milestone of every task of the ticket whose milestone belongs
+ * to another project, and removes project labels of another project; global labels (no project) stay. Returns the number of tasks touched.
+ */
+function ticketDetachTasksFromProject($mysqli, int $ticket_id, int $new_project_id): int
+{
+    mysqli_query($mysqli, "UPDATE tasks LEFT JOIN project_milestones ON milestone_id = task_milestone_id SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id AND task_milestone_id IS NOT NULL AND (milestone_id IS NULL OR milestone_project_id <> $new_project_id)");
+    $n = max(0, intval(mysqli_affected_rows($mysqli)));
+    mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL AND task_labels.label_project_id <> $new_project_id");
+
+    return $n;
+}
+
+/**
  * IT-DS-twin-R14 (IT-DS-100): replace a ticket's guest-link key. Call it whenever the ticket's contact or department changes or a
  * watcher is removed: the previous contact/watcher was emailed the guest link and must not keep reading, replying to or closing the
  * ticket with it. Returns the new key (already safe to embed in SQL / URLs: hex-free alphanumerics from randomString()).

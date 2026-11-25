@@ -390,6 +390,10 @@ if (isset($_POST['edit_ticket'])) {
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
+    if ($project_id !== $current_project_id) {
+        ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13: the old project's milestone and project labels do not follow the ticket's tasks
+    }
+
     if ($previous_contact_id !== $contact_id) {
         ticketRotateGuestKey($mysqli, $ticket_id);   // the notification below reads the key back, so the new contact gets the new link
         $contact_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, true);   // IT-RT11: and the previous contact's e-mailed approval links stop working too (IT-RT12: only the 'any' ones: technical/billing links went to other people)
@@ -778,6 +782,7 @@ if (isset($_POST['edit_ticket_project'])) {
     }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+    ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13: the old project's milestone and labels do not follow
 
     logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to " . logPlain((string) getFieldById('projects', $project_id, 'project_name')), $client_id, $ticket_id);   // IT-RT9: getFieldById() is already escaped once; $project_name was escaped twice
 
@@ -2250,6 +2255,7 @@ if (isset($_POST['bulk_add_ticket_project'])) {
 
             // Update ticket & insert reply
             mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+            ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13
 
             logAction("Ticket", "Reply", "$session_name added ticket $ticket_prefix$ticket_number - " . logPlain($ticket_subject) . " to project " . logPlain($project_name), $client_id, $ticket_id);
 
