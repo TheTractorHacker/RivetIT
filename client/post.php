@@ -428,18 +428,20 @@ if (isset($_GET['approve_ticket_task'])) {
 
     $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'"));
 
+    // IT-RT14: the missing-row check ran AFTER the row was read (warnings, then a notice built from nothing)
+    if (!$approval_row) {
+        flash_alert("Cannot find/approve that task", 'warning');
+        redirect();
+        exit;
+    }
+
     $task_name = nullable_htmlentities($approval_row['task_name']);
     $scope = nullable_htmlentities($approval_row['approval_scope']);
     $type = nullable_htmlentities($approval_row['approval_type']);
     $required_user = intval($approval_row['approval_required_user_id']);
     $created_by = intval($approval_row['approval_created_by']);
     $ticket_id = intval($approval_row['task_ticket_id']);
-
-    if (!$approval_row) {
-        flash_alert("Cannot find/approve that task", 'warning');
-        redirect();
-        exit;
-    }
+    $project_id = intval($approval_row['task_project_id']);
 
     // Approve
     mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = $session_user_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'");
@@ -448,7 +450,13 @@ if (isset($_GET['approve_ticket_task'])) {
     // Notify tech
     // htmlspecialchars() is not SQL escaping: a task name ending in a backslash broke this statement and 500'd the approver (IT-DS-175).
     $task_name_sql = mysqli_real_escape_string($mysqli, (string) $task_name);
-    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_contact_email approved ticket task $task_name_sql', notification_action = 'ticket.php?ticket_id=$ticket_id&client_id=$session_client_id', notification_client_id = $session_client_id, notification_user_id = $created_by");
+    // IT-RT14: a PROJECT task has no ticket (task_ticket_id 0): the notice said "ticket task" and linked to ticket.php?ticket_id=0
+    if ($ticket_id > 0) {
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_contact_email approved ticket task $task_name_sql', notification_action = 'ticket.php?ticket_id=$ticket_id&client_id=$session_client_id', notification_client_id = $session_client_id, notification_user_id = $created_by");
+    } else {
+        $project_action = $project_id > 0 ? "project_details.php?project_id=$project_id&client_id=$session_client_id" : '';
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Task', notification = '$session_contact_email approved project task $task_name_sql', notification_action = " . ($project_action !== '' ? "'" . mysqli_real_escape_string($mysqli, $project_action) . "'" : 'NULL') . ", notification_client_id = $session_client_id, notification_user_id = $created_by");
+    }
     // TODO: Email agent
 
     // Logging
