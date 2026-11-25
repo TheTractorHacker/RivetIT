@@ -480,6 +480,11 @@ if (isset($_POST['edit_ticket'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
+    if ($previous_contact_id !== $contact_id) {
+        // IT-RT14: a contact change through the edit form leaves a history row too (only edit_ticket_contact did)
+        ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("contact #$previous_contact_id to #$contact_id by $session_name"));
+    }
+
     logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed after the contact change)" : ''), $client_id, $ticket_id);
 
     flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)." : ''));
@@ -741,8 +746,8 @@ if (isset($_POST['edit_ticket_contact'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
-    // Update Ticket History
-    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status', ticket_history_description = '" . mysqli_real_escape_string($mysqli, mb_strcut(logPlain("$session_name changed the contact from $original_contact_name to $contact_name") . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : ''), 0, 255)) . "', ticket_history_ticket_id = $ticket_id");   // IT-RT13: the re-key count is recorded, and the text is cut to the column
+    // Update Ticket History (IT-RT14: the count comes first and the names are cut to fit, so a long name cannot push it out of the 255 bytes)
+    ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("$original_contact_name to $contact_name by $session_name"));
 
     logAction("Ticket", "Edit", "$session_name changed the contact from $original_contact_name to $contact_name for ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
 
@@ -3051,7 +3056,12 @@ if (isset($_POST['change_client_ticket'])) {
         throw $e;
     }
 
-    logAction("Ticket", "Change", "$session_name changed ticket client", $client_id, $ticket_id);
+    if (!$moved_department && $previous_contact_id !== $contact_id) {
+        // IT-RT14: a contact-only change leaves a history row (the move branch above writes its own)
+        ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . ($pending_rekeyed > 0 ? " ($pending_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("contact #$previous_contact_id to #$contact_id by $session_name"));
+    }
+    // IT-RT14: the audit row names the old and the new department and the counts (it said only "changed ticket client", logged under the NEW department)
+    logAction("Ticket", "Change", "$session_name changed ticket client" . ($moved_department ? " from department #$current_client_id to #$client_id" : " contact (department #$client_id)") . ": $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed", $client_id, $ticket_id);
     // IT-RT12: every withdrawal is audited by itself (as delete_ticket_task_approver does), and so is a pending approval a level-2 move could not withdraw
     foreach ($withdrawn_ids as $wid) {
         logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving ticket #$ticket_id to another department (nobody there can answer it)", $client_id, $ticket_id);

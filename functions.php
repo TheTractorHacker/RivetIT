@@ -5760,6 +5760,24 @@ function flash_alert(string $message, string $type = 'success'): void {
 
 // Sanitize File Names
 /**
+ * IT-RT14: write ONE ticket_history row. $head is the part that must survive (the counts, the verb); $tail (names, free text) is cut to what is left of the 255 bytes the
+ * column holds, on a character boundary, so a long agent or contact name can never push the counts out or make the INSERT overflow. Both are RAW text (not SQL-escaped).
+ * The status column takes the ticket's current status name. Returns false when the row could not be written.
+ */
+function ticketHistoryNote($mysqli, int $ticket_id, string $head, string $tail = ''): bool
+{
+    $head = mb_strcut($head, 0, 200, 'UTF-8');
+    $text = $head . mb_strcut($tail, 0, 255 - strlen($head), 'UTF-8');
+    $status = '';
+    $res = mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id");
+    if ($res && ($r = mysqli_fetch_row($res))) {
+        $status = mb_strcut((string) $r[0], 0, 200, 'UTF-8');
+    }
+
+    return (bool) mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, $status) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, $text) . "', ticket_history_ticket_id = $ticket_id");
+}
+
+/**
  * IT-RT13: a ticket whose project link changed (edit_ticket, edit_ticket_project, bulk "add to project", a department move) must not keep the OLD project's milestone and
  * project labels on its tasks (they fed the old project's counts and showed under the new project). Clears the milestone of every task of the ticket whose milestone belongs
  * to another project, and removes project labels of another project; global labels (no project) stay. Returns the number of tasks touched.
