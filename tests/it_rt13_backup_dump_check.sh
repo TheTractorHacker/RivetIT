@@ -22,6 +22,7 @@ GRANT ALL ON \`rt13\\_scratch\\_chk\`.* TO 'rt13app'@'localhost';
 SQL
 printf '[client]\nsocket=%s\nuser=rt13app\npassword=pw\n' "$SOCK" > "$W/app.cnf"
 source "$ROOT/deploy/lib/common.sh"; set +e
+register_exit_hook cleanup   # common.sh installs its own EXIT trap: hook ours into it
 cat > "$W/other_definer.sql" <<'SQL'
 CREATE TABLE `t` (`a` int);
 /*!50001 CREATE ALGORITHM=UNDEFINED */
