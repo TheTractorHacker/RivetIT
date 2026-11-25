@@ -47,6 +47,7 @@ itrtOk($rivetit_db_version() === '2.6.238', 'B1b: version reaches 2.6.238');
 
 // B2: a huge id gap is crossed in a handful of statements
 $clean(); mysqli_query($m, "SET SESSION sql_mode=''");
+mysqli_query($m, "TRUNCATE TABLE logs");   // IT-RT14: scratch DB only (config.php was checked above): leftovers of other tests must not push AUTO_INCREMENT past INT max (then the second insert fails and B2a is red for the wrong reason)
 mysqli_query($m, "INSERT INTO users SET user_name='R13 BF', user_email='bf@r13bf.test', user_type=1, user_status=1, user_role_id=3, user_password='x'"); $u = (int) mysqli_insert_id($m);
 $ins('198.19.113.2', 1);
 mysqli_query($m, "ALTER TABLE logs AUTO_INCREMENT = " . ((int) $val("SELECT MAX(log_id) FROM logs") + 400000000));
