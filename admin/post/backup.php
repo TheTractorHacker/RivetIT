@@ -120,6 +120,9 @@ function backup_order_views(array $viewSql): array {
     $out = [];
     $state = [];   // 1 visiting, 2 done
     $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
+    // IT-RT13: EXTRACT(unit FROM col) and TRIM([BOTH|LEADING|TRAILING] x FROM col) use the word FROM for something that is not a table list: with a column that has the name
+    // of another view it made a false edge, which cut the real dependency as a "cycle". Their FROM is renamed (balanced parentheses allowed before it).
+    $skel = array_map(static fn (string $t): string => (string) preg_replace('/\b(extract|trim)(\s*\((?:[^()]|(\((?:[^()]|(?3))*\)))*?)\bfrom\b/i', '$1$2 kw_from', $t), $skel);
     $cte = [];   // IT-RT10: view => [name defined by its own WITH clause => true]
     foreach ($skel as $vn => $text) {
         if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$]+))\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
