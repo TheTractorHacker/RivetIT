@@ -21,7 +21,7 @@ $m->query('DROP TABLE g_t');
 // restore into the same server: the dump must load
 $m->query('DROP TABLE IF EXISTS g_t');
 $loaded = true;
-foreach (preg_split('/;\n/', (string) $sql) as $st) { if (stripos($st, 'g_t') !== false && (stripos($st, 'CREATE TABLE') !== false || stripos($st, 'INSERT') !== false)) { if ($m->query($st . ';') === false) { $loaded = false; echo '  ' . $m->error . "\n"; } } }
+foreach (preg_split('/;\n/', (string) $sql) as $st) { if (strpos($st, '`g_t`') !== false && (stripos($st, 'CREATE TABLE') !== false || stripos($st, 'INSERT') !== false)) { if ($m->query($st . ';') === false) { $loaded = false; echo '  ' . $m->error . "\n"; } } }
 $ok($loaded, 'the CREATE TABLE + INSERTs for the generated-column table load');
 $r = $m->query('SELECT SUM(b), SUM(c) FROM g_t')->fetch_row(); $ok($r === ['6', '5'], 'generated values were recomputed by the server');
 $m->query('DROP TABLE IF EXISTS g_t');

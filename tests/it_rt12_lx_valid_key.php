@@ -14,6 +14,7 @@ $m = itrtDb();
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC', config_proxy_hops = 1, config_module_enable_rmm = 1 WHERE company_id = 1");
 mysqli_query($m, "UPDATE endpoint_agent_settings SET enabled = 1 WHERE id = 1");   // the master switch of the RMM module (restored below)
+@unlink($root . '/backups/rmm-state/rmm_state.json');   // IT-RT12: a state file left by an earlier test (module off) would answer 503 before the DB switch above is read
 foreach ((array) glob($base . '/rivetit-rl-*/*') as $f) { if (is_file($f)) { @unlink($f); } }
 $sel = 'abcdef012345'; $hash = str_repeat('ab', 32); $exp = time() + 3600; $name = 'install-linux.sh'; $ver = '1.2.3';
 mysqli_query($m, "DELETE FROM endpoint_agent_enrollment_tokens WHERE token_selector = '$sel'");

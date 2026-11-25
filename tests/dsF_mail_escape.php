@@ -9,7 +9,7 @@ dsF_ok(mailTemplateUndoSqlEscape(mysqli_escape_string_stub("Pat O'Brien")) === "
 function mysqli_escape_string_stub(string $s): string { return strtr($s, ["\\" => "\\\\", "'" => "\\'", '"' => '\\"', "\n" => "\\n", "\r" => "\\r", "\0" => "\\0", "\x1a" => "\\Z"]); }
 dsF_ok(mailTemplateUndoSqlEscape('Plain Name') === 'Plain Name', 'a plain name is unchanged');
 $q = (string) file_get_contents($root . '/functions.php');
-dsF_ok(str_contains($q, "\$recipient_name = mailTemplateUndoSqlEscape(strval(\$email['recipient_name']));"), 'addToMailQueue undoes caller escaping of recipient_name');
+dsF_ok(str_contains($q, "mailTemplateUndoSqlEscape(strval(\$email['recipient_name']))") && str_contains($q, "!empty(\$email['recipient_name_raw'])"), 'addToMailQueue undoes caller escaping of recipient_name unless the caller says it is raw (IT-RT12)');
 $a = substr($q, strpos($q, 'function addReply('));
 $a = substr($a, 0, strpos($a, "\nfunction ", 10) ?: strlen($a));
 dsF_ok(!str_contains($a, '$message_esc";') && !preg_match('/\$(tech_name|tech_email|client_name|ticket_subject) = sanitizeInput/', $a), 'addReply no longer builds mail text from SQL-escaped values');

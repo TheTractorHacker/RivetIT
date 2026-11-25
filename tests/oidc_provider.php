@@ -93,6 +93,9 @@ if ($sessDir === '' || !is_dir($sessDir)) {
 function rlReset(): void
 {
     global $rlOwnDir;
+    // with a throwaway Redis (RIVETIT_REDIS_PORT of the run) the limiter counters live there, not in the files: forget them too (never the live 6380)
+    $rp = (string) getenv('RIVETIT_REDIS_PORT');
+    if (ctype_digit($rp) && (int) $rp > 1 && !rivetitTestIsLiveRedis('127.0.0.1', $rp)) { @shell_exec('redis-cli -p ' . (int) $rp . ' flushall >/dev/null 2>&1'); }
     if (!isset($rlOwnDir)) { return; }
     foreach ((array) glob($rlOwnDir . '/*/*') as $f) { @unlink($f); }
 }

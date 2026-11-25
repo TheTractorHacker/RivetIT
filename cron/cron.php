@@ -194,14 +194,6 @@ if ($log_retention_days >= 1) {
     @mysqli_query($mysqli, "DELETE FROM automation_sla_marks WHERE created_at < CURDATE() - INTERVAL " . (2 * $log_retention_days) . " DAY");
 }
 
-// IT-RT12: the sign-in recognition record (login_recognition, DB 2.6.238) is only ever read for 30 days: older rows, and rows of users that no longer exist, hold user
-// addresses for no purpose (they used to stay for ever, beyond the log retention). Never fatal.
-try {
-    @mysqli_query($mysqli, "DELETE FROM login_recognition WHERE last_seen < NOW() - INTERVAL 45 DAY");
-    @mysqli_query($mysqli, "DELETE r FROM login_recognition r LEFT JOIN users u ON u.user_id = r.user_id WHERE u.user_id IS NULL");
-} catch (\Throwable $e) {
-}
-
 // RivetCore's own log tables: the audit trail has its own horizon; the webhook delivery log and finished integration jobs
 // follow the activity-log horizon. Never fatal: the cron's other work must run even if these tables are missing.
 if (class_exists(\RivetCore\Retention\RetentionService::class)) {

@@ -95,7 +95,7 @@ $wipeRl();
 $allowed = 0; for ($i = 0; $i < 30; $i++) { if (api_crash_report_allowed('2001:db8:1:2:' . dechex($i) . '::1')) { $allowed++; } }
 itrtOk($allowed === 20, "D2: crash reports from one /64 (30 addresses in it): $allowed accepted per 5 minutes (was unlimited with Redis down)");
 $wipeRl();
-$allowed = 0; for ($i = 0; $i < 300; $i++) { if (api_crash_report_allowed('203.0.113.' . ($i % 250 + 1) . '') && api_crash_report_global_ok(0)) { $allowed++; } }   // IT-RT9: the install-wide ceilings are api_crash_report_global_ok()
+$allowed = 0; for ($i = 0; $i < 300; $i++) { $GLOBALS['session_ip'] = '203.0.113.' . ($i % 250 + 1); if (api_crash_report_allowed('203.0.113.' . ($i % 250 + 1) . '') && api_crash_report_global_ok(0)) { $allowed++; } }   // IT-RT12: each simulated request has its own resolved source (the Redis-down slot store is per source)   // IT-RT9: the install-wide ceilings are api_crash_report_global_ok()
 itrtOk($allowed <= 200 + 5 && $allowed >= 150, "D3: crash reports from many addresses stop at the global ceiling ($allowed; limit 200 per 10 minutes)");
 $wipeRl();
 itrtOk(api_crash_report_allowed('203.0.113.9', 42) && api_crash_report_allowed('203.0.113.9', 42), 'D4: a signed-in caller has its own budget');

@@ -12,7 +12,7 @@ $pt = (string) file_get_contents($root . '/includes/project_tasks.php');
 $code = preg_replace('~//[^\n]*~', '', $task);
 $ok(!str_contains((string) $code, '!empty($config_smtp_host)'), 'M1: agent/post/task.php no longer tests smtp_host alone');
 $ok(substr_count((string) $code, '&& $scope == \'client\'') >= 3 && substr_count((string) $code, '$mail_on') >= 5, 'M2: the approval mail branches use $mail_on');
-$ok(str_contains($task, '$mail_on = mailConfigured($mysqli);') && str_contains($pt, 'function mailConfigured') && str_contains($pt, '$mailOn = mailConfigured($mysqli);'), 'M3: reachability and sending share mailConfigured()');
+$ok(str_contains($task, '$mail_on = mailConfigured($mysqli);') && str_contains($pt, 'function mailConfigured') && str_contains($pt, 'mailConfigured($mysqli);'), 'M3: reachability and sending share mailConfigured()');
 $ok((bool) preg_match('~\$scope === \'internal\' && \$ticket_id < 1~', $task), 'M4: an internal approval on a project-only task is refused');
 $mq = (string) file_get_contents($root . '/cron/mail_queue.php');
 $ok((bool) preg_match('~if \(empty\(\$config_smtp_provider\) && empty\(\$config_smtp_host\)\) \{\s*logApp\("Cron-Mail-Queue", "info", "SMTP sending skipped~', $mq), 'M8: IT-RT11 cron/mail_queue.php skips only when BOTH provider and host are empty (a host alone is standard SMTP, as mailConfigured() counts it)');

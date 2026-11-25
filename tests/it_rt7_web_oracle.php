@@ -32,6 +32,7 @@ $GLOBALS['session_user_id'] = 0;
 echo "== $mode\n";
 // what login.php does: throttle, then write the failure row (account id only when the attempt was a key-holding guess at an existing account)
 $attempt = function (string $email, string $ip, bool $keyless, int $uid) use ($m): int {
+    $GLOBALS['session_ip'] = $ip;   // IT-RT12: as login.php has it: the Redis-down slot store keys every counter under the request's resolved source, so each simulated address needs its own
     $wait = rivetLoginThrottle($email, $ip, $keyless);
     if ($wait === 0) {
         mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Failed', log_description='" . mysqli_real_escape_string($m, 'Failed login attempt using ' . $email) . "', log_ip='" . mysqli_real_escape_string($m, $ip) . "', log_user_id=$uid, log_created_at = UTC_TIMESTAMP()");
