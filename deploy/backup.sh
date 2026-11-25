@@ -301,6 +301,12 @@ EOF
         filter_out="$("${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
         if [[ ${filter_rc} -eq 3 ]]; then
             warn "This backup was written, but the restore tools would REFUSE its database dump: ${filter_out:0:400}. Open the dump at the line it names, fix that object (or restore with the in-app tools) and back up again."
+            # IT-RT12: record it where the application shows backup status (like the in-app backup does) instead of only a log line; the backup itself is still written
+            backup_report_status 0 "the backup was written, but its database dump would be refused by the restore tools: ${filter_out:0:300}"
+        elif [[ ${filter_rc} -ne 0 ]]; then
+            # IT-RT12: a checker that could not run (usage error, PHP fatal, out of memory) is not a pass: it used to fall through silently
+            warn "The restore check of this database dump did not complete (exit ${filter_rc}): ${filter_out:0:300}. Test the backup with the restore drill."
+            backup_report_status 0 "the restore check of the database dump did not complete (exit ${filter_rc})"
         fi
     fi
 

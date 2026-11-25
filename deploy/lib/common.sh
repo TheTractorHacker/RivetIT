@@ -445,7 +445,7 @@ rivetit_restore_import() {
     # line of the dump file itself; a dump that starts with a DELIMITER line (only valid at the start of a line) gets the lock on a line of its own
     local lsep=' '
     # IT-RT11: judged on the first line with its leading blanks removed (" DELIMITER $$" is a client command too), not on the file's first 9 bytes
-    [[ "$(head -n1 -- "$3" 2>/dev/null | sed -e 's/^[[:space:]]*//' | head -c 9 | tr 'a-z' 'A-Z')" != "DELIMITER" ]] || lsep=$'\n'
+    [[ "$(head -c 4096 -- "$3" 2>/dev/null | sed -n -e '1{s/^[[:space:]]*//;p;q}' | head -c 9 | tr 'a-z' 'A-Z')" != "DELIMITER" ]] || lsep=$'\n'
     { printf "DO GET_LOCK('%s', 0);%s" "${lock}" "${lsep}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
     _RESTORE_IMPORT_PID=$!
     wait "${_RESTORE_IMPORT_PID}" || rc=$?
