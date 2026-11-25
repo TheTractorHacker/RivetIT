@@ -225,10 +225,10 @@ if (!function_exists('setupCheckRestoreSql')) {
         $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
         $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
         $packet = (int) $one('SELECT @@max_allowed_packet');
-        // the application's OWN schema is not "another database": SHOW CREATE VIEW (MariaDB and MySQL) writes view bodies with `<schema>`.`<table>`.`<column>`, so every real
-        // dump of an install with views names it; the filter's deny list is the OTHER schemas the account can see
-        $deny = array_values(array_filter($schemas, static fn (string $n): bool => strtolower($n) !== strtolower($db)));
-        $ctx = ['schemas' => $schemas, 'deny' => $deny, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
+        // IT-RT14: the application's OWN schema stays on the deny list; the filter is told its name and lets a CREATE VIEW (only) qualify with it, with the exact spelling
+        // (schema names are case-sensitive unless lower_case_table_names is 1 or 2). The old exclusion let trigger / routine bodies name it as well.
+        $lctn = $all('SELECT @@lower_case_table_names');
+        $ctx = ['schemas' => $schemas, 'deny' => $schemas, 'own' => $db, 'ownCi' => $lctn !== null && isset($lctn[0]) && in_array((string) $lctn[0][0], ['1', '2'], true), 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
         $fh = @fopen($sqlPath, 'rb');
         if (!$fh) {
             throw new SetupRestoreRefused('cannot read db.sql', 'cannot read db.sql');
@@ -281,6 +281,9 @@ if (!function_exists('setupRestoreFilter')) {
     function setupRestoreFilter(array $ctx): RivetSqlDumpFilter {
         $f = new RivetSqlDumpFilter($ctx['deny'] ?? $ctx['schemas'], $ctx['version'], $ctx['cur'], $ctx['privs']);
         $f->setBinlogNoTrust($ctx['binlog']);
+        if (($ctx['own'] ?? '') !== '') {
+            $f->setOwnSchema((string) $ctx['own'], !empty($ctx['ownCi']));   // IT-RT14
+        }
 
         return $f;
     }
