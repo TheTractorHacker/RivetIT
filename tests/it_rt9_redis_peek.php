@@ -7,7 +7,7 @@ require_once __DIR__ . '/support/it_rt_d.php';
 define('FROM_API', 1);
 $root = dirname(__DIR__);
 $redis = rivetitTestStartRedis();
-if ($redis === null) { echo "SKIP  no redis-server here: the Redis half did not run\n"; exit(0); }
+if ($redis === null) { echo "SKIP  no redis-server here: the Redis half did not run\n"; exit(77); }
 $m = itrtDb();
 $GLOBALS['mysqli'] = $m;
 require_once $root . '/vendor/autoload.php';

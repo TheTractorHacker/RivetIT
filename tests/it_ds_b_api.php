@@ -128,8 +128,8 @@ $bad = 0;
 for ($i = 0; $i < 40; $i++) { [$cb] = $login($chicago, 'west@example.test', 'wrong-' . $i); if ($cb === 429) { $bad++; } }
 [$c, $j] = $login($chicago, 'west@example.test');
 $ok($c !== 200 && empty($j['token']) && $bad > 0, "IT-DS-5 (control): 40 fresh failures lock the identifier even for the right password ($bad of 40 answered 429; then got $c)");
-$dsbFlushPort = (int) ($dsbRedis['port'] ?? getenv('RIVETIT_REDIS_PORT') ?: 0);
-if ($dsbFlushPort > 1 && $dsbFlushPort !== 6380 && ($rs = @fsockopen('127.0.0.1', $dsbFlushPort, $en, $es, 2))) { fwrite($rs, "FLUSHALL\r\n"); fgets($rs); fclose($rs); }   // the throwaway Redis only: the address counters are not what this assertion is about
+$dsbFlushPort = (int) ($dsbRedis['port'] ?? 0);   // IT-RT10: only the port of the Redis THIS test started (never whatever RIVETIT_REDIS_PORT names: another Redis runs on 6379 here)
+if ($dsbFlushPort > 1024 && !in_array($dsbFlushPort, [6379, 6380], true) && ($rs = @fsockopen('127.0.0.1', $dsbFlushPort, $en, $es, 2))) { fwrite($rs, "FLUSHALL\r\n"); fgets($rs); fclose($rs); }   // the throwaway Redis only: the address counters are not what this assertion is about
 $q("UPDATE logs SET log_created_at = UTC_TIMESTAMP() - INTERVAL 10 MINUTE WHERE log_type IN ('API Login', 'Throttled') AND log_created_at > UTC_TIMESTAMP() - INTERVAL 1 HOUR");
 [$c, $j] = $login($chicago, 'west@example.test');
 $ok($c === 200 && !empty($j['token']), "IT-DS-5: 10-minute-old failures no longer count on a server west of UTC (got $c; was: locked for ~6 hours)");
