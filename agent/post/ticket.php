@@ -2936,6 +2936,16 @@ if (isset($_POST['change_client_ticket'])) {
     // IT-RT12: the whole move (replies, ticket row, key rotation, withdrawals, watchers, history) is ONE transaction: a failure part-way (an overlong history row used to throw after the
     // approvals were already deleted and the keys rotated) rolls everything back and the agent really is told nothing was saved
     $can_withdraw = lookupUserPermission('module_support') >= 3;   // deleting an approval is a level-3 action (delete_ticket_task_approver): a level-2 move never does it
+    // IT-RT13: a level-2 technician who is also a portal contact of the department he moves the ticket to (same e-mail address as his agent account) could name himself the ticket
+    // contact, answer the re-keyed 'any' client approval in the portal and move the ticket back. Refused while pending client approvals exist; level 3 may.
+    if (!$can_withdraw && $contact_id > 0 && $current_client_id !== $client_id) {
+        $new_contact_email = strtolower(trim((string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id"))[0] ?? '')));
+        $has_pending = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending' LIMIT 1"));
+        if ($has_pending && $new_contact_email !== '' && $new_contact_email === strtolower(trim((string) ($session_email ?? '')))) {
+            flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this move.", 'error');
+            redirect();
+        }
+    }
     $withdrawn_ids = [];
     $kept_unanswerable = 0;
     mysqli_begin_transaction($mysqli);

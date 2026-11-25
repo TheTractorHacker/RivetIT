@@ -93,4 +93,17 @@ $db->query("INSERT INTO tasks SET task_id = 80, task_name = 'int2', task_ticket_
 $db->query("INSERT INTO task_approvals SET approval_scope = 'internal', approval_type = 'specific', approval_required_user_id = 30, approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-int-8', approval_task_id = 80");
 $r = $run($move(8, 1, 101), 3);
 dsF_ok(!str_contains($flash($r), 'internal approval'), '6c: a move that keeps the department says nothing about internal approvals');
+
+// ---- 7: a level-2 technician cannot name his OWN portal contact (same e-mail as his agent account) on a ticket with pending client approvals
+$db->query("INSERT INTO contacts SET contact_id = 203, contact_name = 'Tech as contact', contact_email = 'tester@r13d.test', contact_client_id = 2");
+$mkTicket(9, 1, 101);
+$mkApproval(90, 9, 'any', 'k-any-9');
+$r = $run($move(9, 2, 203), 2, ['RT13_EMAIL' => 'Tester@R13D.test']);
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 9") === 1 && str_contains($flash($r), 'own portal contact'), '7a: level 2: refused, ticket stays (' . substr($flash($r), 0, 160) . ')');
+$r = $run($move(9, 2, 203), 3, ['RT13_EMAIL' => 'tester@r13d.test']);
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 9") === 2, '7b: level 3 may');
+$mkTicket(10, 1, 101);
+$mkApproval(100, 10, 'any', 'k-any-10');
+$r = $run($move(10, 2, 0), 2, ['RT13_EMAIL' => 'tester@r13d.test']);
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 10") === 2, '7c: level 2 moving with another contact (or none) is unaffected');
 dsF_done();
