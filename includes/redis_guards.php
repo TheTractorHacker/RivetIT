@@ -310,6 +310,14 @@ function rivetRedisDownNote(): void
         if (!isset($GLOBALS['mysqli']) || !($GLOBALS['mysqli'] instanceof \mysqli) || !function_exists('appNotify') || !rivetRedisGuardsOn()) {
             return;
         }
+        // IT-RT14: the dedupe is ALSO in the database (the local store fails open when it cannot count, which made this one notification per administrator on EVERY request): no new notice
+        // while one was posted in the last hour, or while one that an administrator DISMISSED is less than a day old (an install that deliberately runs without Redis can silence it).
+        $db = $GLOBALS['mysqli'];
+        $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 2000 FROM notifications) AND notification_type = 'Redis'"
+            . " AND (notification_timestamp > NOW() - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > NOW() - INTERVAL 1 DAY)) LIMIT 1");
+        if ($res && $res->num_rows > 0) {
+            return;
+        }
         if (rivetRateLimitLocal('redis-down-alert:all', 1, 3600, false, 'none')['allowed']) {
             appNotify('Redis', 'Redis is switched on but is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open). Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
         }
