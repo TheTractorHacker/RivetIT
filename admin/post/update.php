@@ -28,7 +28,8 @@ function update_pre_backup(bool $reuseRecent = false): ?string {
 
     if ($reuseRecent) {
         foreach (glob($BACKUP_DIR . '/itflow_*.zip') ?: [] as $existing) {
-            if (filemtime($existing) > time() - 600) {
+            // IT-RT14: a zip marked "<zip>.unrestorable" (the restore tools would refuse its dump) is not a safety net, whatever its age
+            if (filemtime($existing) > time() - 600 && !is_file($existing . '.unrestorable')) {
                 return null;
             }
         }

@@ -10,6 +10,7 @@ $ok = function (bool $c, string $l) use (&$fail): void { echo ($c ? 'ok    ' : '
 $srcFile = getenv('RIVETIT_RT10_OLD_BACKUP') ?: (__DIR__ . '/../admin/post/backup.php');
 $src = (string) file_get_contents($srcFile);
 preg_match('/function backup_view_sql_skeleton\(.*?\n}\n/s', $src, $m2) && eval($m2[0]);
+preg_match('/function backup_rename_extract_trim_from\(.*?\n}\n/s', $src, $m3) && eval($m3[0]);   // IT-RT14 (absent in older sources)
 preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm) || exit("FAIL backup_order_views not found\n");
 eval($mm[0]);
 $pos = static fn (array $o, string $v): int => (int) array_search($v, $o, true);

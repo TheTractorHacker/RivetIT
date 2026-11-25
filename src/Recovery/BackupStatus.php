@@ -124,7 +124,7 @@ final class BackupStatus
         @mysqli_query($db, 'UPDATE backup_runs SET run_started_at = FROM_UNIXTIME(' . max(0, $startedAt) . ') WHERE run_id = ' . (int) $id);
         $offsite = $r['offsite'] ?? null;
         self::finish($db, $id, $r);
-        if (!empty($r['ok']) && is_string($offsite) && str_starts_with($offsite, 'failed')) {
+        if (is_string($offsite) && str_starts_with($offsite, 'failed')) {   // IT-RT14: whatever ok is (a refused dump is ok=0 and its off-site copy can fail too)
             self::noteOffsite($db, (string) ($r['file'] ?? ''), $offsite);
         }
 

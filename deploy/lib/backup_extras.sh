@@ -171,6 +171,12 @@ backup_post_steps() {
         error "This backup has NO table snapshot (see the TABLE SNAPSHOT MISSING warning above): the archive is usable but restore drills will skip the row-count check."
         [[ "${rc}" -eq 0 ]] && rc=4
     fi
+    # IT-RT14: a run whose database dump the restore tools would refuse is not a good backup: exit 5 (the archive is written and reported), so deploy/update.sh's
+    # mandatory pre-update backup stops instead of printing "completed successfully", and the systemd unit shows the run as failed
+    if [[ -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then
+        error "${BACKUP_DUMP_CHECK_ERROR}"
+        [[ "${rc}" -eq 0 ]] && rc=5
+    fi
     backup_report_status 1
     return "${rc}"
 }
