@@ -5,6 +5,7 @@
 #   - an import interrupted by INT/TERM prints the partial-restore warning
 # BEFORE: RIVETIT_RT10_BASE_ROOT=<checkout of c417cfc66> runs the same probes against the old common.sh.
 set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; CODE="${RIVETIT_RT10_BASE_ROOT:-$ROOT}"
 W="$(mktemp -d /dev/shm/rt10rh.XXXXXX)" || exit 77
 trap 'rm -rf "$W"' EXIT

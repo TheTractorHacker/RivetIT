@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 /*
  * IT-RT10: a test that skips the WHOLE run exits 77 (tests/support/run_tests.sh reports it as SKIPPED instead of PASS). The setup / restore tests used to print
  * "SKIP" and exit 0. Static check, no database: a line that prints SKIP and ends the script must not use exit(0) / exit 0.

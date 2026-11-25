@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
 /*
  * IT-RT10: deploy/lib/sql_dump_filter.php, round-9 review items. Pure PHP, no database.
  *   - CREATE TABLE expressions (DEFAULT / generated column / CHECK): quoted and bare environment functions refused (the round-9 "only in a body" gap)

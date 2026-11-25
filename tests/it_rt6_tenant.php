@@ -89,14 +89,14 @@ $patch = function (array $body) use ($callApi, $db) {
     $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]); proc_close($p); @unlink($f); @unlink($f0); @unlink($tmp);
     return json_decode($out, true) ?: ['raw' => $out];
 };
-$r = $patch(['name' => 'renamed', 'milestone_id' => 32, 'label_ids' => [50]]);
+$r = $patch(['name' => 'renamed', 'milestone_id' => 0, 'label_ids' => []]);   // IT-RT10: what GET shows a restricted caller (hidden milestone null, labels gone)
 dsF_ok(($r[0] ?? 0) === 200 && $val("SELECT task_name FROM tasks WHERE task_id = 45") === 'renamed', 'ND-12: sending the task back with the SAME milestone and labels edits it (HTTP ' . ($r[0] ?? '?') . (isset($r['raw']) ? ' ' . substr($r['raw'], 0, 200) : '') . ')');
-$r = $patch(['name' => 'again', 'labels' => [['id' => 50, 'name' => 'ZQB_secret', 'color' => '#ffffff']], 'milestone_id' => 32]);
+$r = $patch(['name' => 'again', 'labels' => [], 'milestone_id' => null]);
 dsF_ok(($r[0] ?? 0) === 200, 'ND-12: the labels array exactly as GET returns it is accepted too (HTTP ' . ($r[0] ?? '?') . ')');
-$r = $patch(['name' => 'x', 'milestone_id' => 0]);
+$r = $patch(['name' => 'x', 'milestone_id' => 32]);
 dsF_ok(($r[0] ?? 0) === 403 && ($r[1]['code'] ?? '') === 'project_not_accessible' && (int) $val("SELECT task_milestone_id FROM tasks WHERE task_id = 45") === 32, 'a changed milestone is still refused with project_not_accessible and nothing is saved');
-$r = $patch(['name' => 'x', 'label_ids' => []]);
-dsF_ok(($r[0] ?? 0) === 403 && (int) $val("SELECT COUNT(*) FROM task_label_links WHERE task_id = 45") === 1, 'clearing the labels is a change: refused');
+$r = $patch(['name' => 'x', 'label_ids' => [50]]);
+dsF_ok(($r[0] ?? 0) === 403 && (int) $val("SELECT COUNT(*) FROM task_label_links WHERE task_id = 45") === 1, 'naming a hidden label is a change: refused');
 $r = $patch(['name' => 'x', 'labels' => ['brand new']]);
 dsF_ok(($r[0] ?? 0) === 403, 'a new label name is a change: refused');
 $r = $patch(['name' => 'plain']);
@@ -211,7 +211,7 @@ dsF_ok(str_contains($modal, "clientAccessScopeSql('ticket_client_id')") && str_c
 
 // ---------------------------------------------------------------- F: edit_ticket keeps the project (ND-16)
 $ticketSrc = (string) file_get_contents($root . '/agent/post/ticket.php');
-dsF_ok(str_contains($ticketSrc, "\$project_id = array_key_exists('project_id', \$_POST) ? intval(\$_POST['project_id']) : \$current_project_id;") && str_contains($ticketSrc, 'if ($project_id !== $current_project_id && ticketProjectOutsideClient('), 'ND-16: edit_ticket keeps the current project when the form has no project field, and does not re-judge an unchanged link');
+dsF_ok(str_contains($ticketSrc, "\$project_id = array_key_exists('project_id', \$_POST) && \$_POST['project_id'] !== 'keep' ? intval(\$_POST['project_id']) : \$current_project_id;") && str_contains($ticketSrc, 'if ($project_id !== $current_project_id && ticketProjectOutsideClient('), 'ND-16: edit_ticket keeps the current project when the form has no project field, and does not re-judge an unchanged link');
 $editModal = (string) file_get_contents($root . '/agent/modals/ticket/ticket_edit.php');
 dsF_ok(str_contains($editModal, '$project_id > 0 && !$project_listed') && str_contains($editModal, 'Linked project (another department)'), 'ND-16: the edit form keeps a link to another department\'s project selected (name not shown)');
 

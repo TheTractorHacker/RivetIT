@@ -134,7 +134,7 @@ echo "$out" | grep -q "REFUSED.*binary log" && ok "wizard: a trigger dump on log
 # the PoC: a '-- x;' line pair
 printf 'DROP TABLE IF EXISTS `zz1` -- x;\nSET max_statement_time=0;\nCREATE TABLE `zz2` (`a` int);\n' > "$W/poc.sql"
 out="$(php "$W/wiz.php" "$SOCK" "$DB" "$W/poc.sql" import "$ROOT/setup/setup_functions.php" 2>&1)"
-echo "$out" | grep -q "IMPORT-ERR" && echo "$out" | grep -q "max_statement_time=900" && ok "AFTER: the PoC is ONE statement the server rejects; the pinned max_statement_time (900) is untouched" || bad "PoC after: $out"
+{ echo "$out" | grep -q "IMPORT-ERR" || echo "$out" | grep -q "REFUSED.*DROP <kind> \[IF EXISTS\] name is only accepted as exactly that statement"; } && echo "$out" | grep -q "max_statement_time=900" && ok "AFTER: the PoC is ONE statement (refused by the checker or rejected by the server); the pinned max_statement_time (900) is untouched" || bad "PoC after: $out"
 # BEFORE: the previous importer (git show of the base commit), same file, same connection pins
 if git -C "$ROOT" show 0e13a1fbe:setup/setup_functions.php > "$W/old_sf.php" 2>/dev/null; then
   cat > "$W/old.php" <<'PHP'
