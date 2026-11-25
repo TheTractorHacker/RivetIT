@@ -106,4 +106,10 @@ $mkTicket(10, 1, 101);
 $mkApproval(100, 10, 'any', 'k-any-10');
 $r = $run($move(10, 2, 0), 2, ['RT13_EMAIL' => 'tester@r13d.test']);
 dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 10") === 2, '7c: level 2 moving with another contact (or none) is unaffected');
+
+// ---- 8: a contact-only change records the re-key in the history row and the audit log (not only in the flash)
+$mkTicket(11, 1, 101);
+$mkApproval(110, 11, 'any', 'k-any-11');
+$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 11, 'contact' => 102, 'contact_notify' => 0], 2);
+dsF_ok(str_contains($hist(11), '1 approval(s) re-keyed') && str_contains(json_encode($r['logs'] ?? []), '1 pending client approval(s) re-keyed'), '8: history row and audit log name the re-key (' . $hist(11) . ')');
 dsF_done();
