@@ -419,6 +419,9 @@ _RESTORE_IMPORT_DB=""
 _restore_import_cleanup() {
     local i
     if [[ -n "${_RESTORE_IMPORT_PID}" ]]; then
+        # IT-RT10: the import was still running when this script was told to stop (Ctrl-C, a dropped SSH session, TERM): the restore scripts' own "may be partially
+        # restored" text never runs on this path, so say it here, once, whatever stopped the script
+        warn "The restore was INTERRUPTED while the database import was running: the database may now be partially restored. Do not use it as it is: restore the pre-restore safety backup taken at the start of this run (or run the restore again)."
         kill -TERM "${_RESTORE_IMPORT_PID}" 2>/dev/null || true   # timeout relays it to the client
         for i in $(seq 1 20); do kill -0 "${_RESTORE_IMPORT_PID}" 2>/dev/null || break; sleep 0.25; done
         kill -KILL "${_RESTORE_IMPORT_PID}" 2>/dev/null || true
@@ -438,7 +441,11 @@ rivetit_restore_import() {
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
-    { printf "DO GET_LOCK('%s', 0);\n" "${lock}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
+    # IT-RT10: the lock statement goes on the SAME line as the dump's first line (a space, no newline), so the "ERROR nnnn at line N" the client prints is the
+    # line of the dump file itself; a dump that starts with a DELIMITER line (only valid at the start of a line) gets the lock on a line of its own
+    local lsep=' '
+    [[ "$(head -c 9 -- "$3" 2>/dev/null | tr 'a-z' 'A-Z')" != "DELIMITER" ]] || lsep=$'\n'
+    { printf "DO GET_LOCK('%s', 0);%s" "${lock}" "${lsep}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
     _RESTORE_IMPORT_PID=$!
     wait "${_RESTORE_IMPORT_PID}" || rc=$?
     if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
@@ -455,14 +462,27 @@ rivetit_restore_import() {
 # _restore_kill_import_threads DEFAULTS_FILE DB LOCK: KILL CONNECTION for the session that holds the named lock the import took (IS_USED_LOCK = its connection id).
 # Retried, and the answer is reported: a thread that cannot be killed is a warning, never silence. Never fatal.
 _restore_kill_import_threads() {
-    local lock="${3:-}" id left i
+    local lock="${3:-}" id left i qrc failed=0
     [[ -n "${1:-}" && "${lock}" =~ ^rivetit_restore_[0-9]+_[0-9]+$ ]] || return 0
     for i in 1 2 3; do
-        id="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null || true)"
+        qrc=0
+        id="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null)" || qrc=$?
+        if [[ ${qrc} -ne 0 ]]; then
+            # IT-RT10: the question itself failed (the account is at MAX_USER_CONNECTIONS because the looping thread still holds its slot, the server is at
+            # max_connections, the query timed out): that is NOT "nothing holds the lock" - the thread may well still be running. Try again, then say so.
+            failed=1
+            sleep 1
+            continue
+        fi
+        failed=0
         [[ "${id}" =~ ^[0-9]+$ ]] || return 0   # nothing holds the lock: the import session is gone
         timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -e "KILL CONNECTION ${id}" >/dev/null 2>&1 || true
         sleep 1
     done
+    if [[ ${failed} -eq 1 ]]; then
+        warn "Could not ask the database server whether the import's server thread is still running (the query failed or timed out, e.g. the account is at its connection limit). A looping trigger may still be running: look for it with SHOW PROCESSLIST (the session holding the lock '${lock}') and KILL CONNECTION it before restoring again."
+        return 0
+    fi
     left="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null || true)"
     [[ ! "${left}" =~ ^[0-9]+$ ]] || warn "The import's server thread (connection ${left}) could not be killed; kill it by hand (KILL CONNECTION ${left}) before restoring again."
     return 0
@@ -659,7 +679,7 @@ sql_dump_preflight() {
     local user_schemas
     user_schemas="$(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME NOT IN ('information_schema','mysql','performance_schema','sys') AND SCHEMA_NAME NOT LIKE 'rcheck\\_%'" 2>/dev/null)" \
         || die "Cannot list the schemas on the scratch instance. Nothing in '${db}' was changed."
-    [[ -z "${user_schemas}" ]] || die "The scratch instance holds schemas of its own ($(echo "${user_schemas}" | head -3 | tr '\n' ' ')...): a test import server must hold no data (it may be the target's server or a replica of it). Nothing in '${db}' was changed."
+    [[ -z "${user_schemas}" ]] || die "The scratch instance holds schemas of its own ($(echo "${user_schemas}" | head -3 | tr '\n' ' ')...): a test import server must hold no data (it may be the target's server or a replica of it; a schema that is not named rcheck_* was not left by this tool). Nothing in '${db}' was changed."
     _PREFLIGHT_SCRATCH_DEFAULTS="${scratch_defaults}"
     _PREFLIGHT_SCRATCH_OPT="${scratch_opt}"
     register_exit_hook _preflight_drop_scratch
@@ -671,8 +691,10 @@ sql_dump_preflight() {
     # behave only in the real import, after the drops. The scratch server was just proven to hold no schema of its own, so the name is free; it is dropped
     # again on exit (only after this CREATE succeeded, so a schema that already existed is never dropped).
     local scratch_name="rcheck_$$_${RANDOM}" tcs tcol cs_clause=""
+    # IT-RT10: the target's NAME only on the private temporary server (it is fresh and thrown away, so a leftover cannot exist); an operator's scratch server keeps
+    # an rcheck_ name, which the "holds schemas of its own" check above tolerates, so a run that was killed hard (no exit hook) does not block every later restore
     if [[ "${db}" =~ ^[A-Za-z0-9_]{1,64}$ ]]; then
-        scratch_name="${db}"
+        [[ -z "${_PREFLIGHT_TEMP_PID}" ]] || scratch_name="${db}"
         tcs="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${db}'" 2>/dev/null | head -n1 || true)"
         if [[ "${tcs}" =~ ^([a-z0-9_]+)\ ([A-Za-z0-9_]+)$ ]]; then
             tcol="${BASH_REMATCH[2]}"; cs_clause=" CHARACTER SET ${BASH_REMATCH[1]} COLLATE ${tcol}"

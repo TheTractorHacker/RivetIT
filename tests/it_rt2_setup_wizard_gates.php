@@ -8,11 +8,11 @@ require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
 $db = dsF_db();
 $sock = (string) getenv('RIVETIT_TEST_DB_SOCK');
-if ($sock === '' || !file_exists($sock)) { echo "SKIP  needs RIVETIT_TEST_DB_SOCK (a private server socket)\n"; exit(0); }
+if ($sock === '' || !file_exists($sock)) { echo "SKIP  needs RIVETIT_TEST_DB_SOCK (a private server socket)\n"; exit(77); }
 $work = sys_get_temp_dir() . '/rt2_setup_' . bin2hex(random_bytes(3));
 mkdir($work);
 exec('rsync -a --exclude=.git --exclude=vendor --exclude=node_modules --exclude=pentest_reports --exclude=docs ' . escapeshellarg($root . '/') . ' ' . escapeshellarg($work . '/') . ' 2>&1', $o, $rc);
-if ($rc !== 0) { echo "SKIP  rsync failed\n"; exit(0); }
+if ($rc !== 0) { echo "SKIP  rsync failed\n"; exit(77); }
 mkdir("$work/vendor"); file_put_contents("$work/vendor/autoload.php", "<?php\n");
 $cfg = "<?php\n\$dbhost='localhost'; \$dbusername=" . var_export((string) getenv('RIVETIT_TEST_DB_USER'), true) . "; \$dbpassword=" . var_export((string) getenv('RIVETIT_TEST_DB_PASS'), true)
     . "; \$database=" . var_export((string) getenv('RIVETIT_TEST_DB_NAME'), true) . ";\n\$mysqli = mysqli_connect(\$dbhost,\$dbusername,\$dbpassword,\$database,0," . var_export($sock, true) . ") or die('db');\n"

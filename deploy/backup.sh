@@ -292,6 +292,18 @@ EOF
     fi
     success "Database dump complete ($(du -h "${sql_file}" | awk '{print $1}'))."
 
+    # IT-RT10: the restore tools read db.sql through deploy/lib/sql_dump_filter.php and refuse what it does not accept (a /* comment */ inside a trigger or
+    # routine body, a DEFINER of another account ...). Only the in-app backup ran that check at backup time, so a CLI backup showed the problem on the day of
+    # the restore. Run it now; the verdict is a warning (the backup is still written: it is the only copy of the data), not a failure.
+    if command_exists "${PHP_BIN:-php}" && [[ -f "${SCRIPT_DIR}/lib/sql_dump_filter.php" ]]; then
+        local filter_ver filter_out filter_rc=0
+        filter_ver="$(mysql --defaults-extra-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        filter_out="$("${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
+        if [[ ${filter_rc} -eq 3 ]]; then
+            warn "This backup was written, but the restore tools would REFUSE its database dump: ${filter_out:0:400}. Open the dump at the line it names, fix that object (or restore with the in-app tools) and back up again."
+        fi
+    fi
+
     # backup-manifest.json travels inside the encrypted archive alongside the
     # dump. It carries a FINGERPRINT of config_settings_enc_key, not the key:
     # that key lives only in config.php (which this script does not back up)

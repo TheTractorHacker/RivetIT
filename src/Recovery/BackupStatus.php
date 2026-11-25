@@ -99,8 +99,12 @@ final class BackupStatus
             return;
         }
         $msg = 'Backup failed' . ($r['error'] ?? '' ? ': ' . $r['error'] : '.');
+        // IT-RT10: a backup that was written but whose dump the restore tools would refuse needs a different instruction than a full disk
+        $hint = str_contains((string) ($r['error'] ?? ''), 'would be refused by the restore tools')
+            ? "The backup file exists, but its database dump would be refused when you restore it (the reason above names the line and the statement). Fix that object and run a manual backup to confirm."
+            : "Open Admin > Backup to check the history, free disk space and permissions on the backups folder, then run a manual backup to confirm.";
         RecoveryAlerts::raise($db, 'backup.failed', substr($msg, 0, 200),
-            ("A " . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . " backup run did not complete.\n\n") . $msg . "\n\nOpen Admin > Backup to check the history, free disk space and permissions on the backups folder, then run a manual backup to confirm.",
+            ("A " . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . " backup run did not complete.\n\n") . $msg . "\n\n" . $hint,
             'backup.failed', ['error' => (string) ($r['error'] ?? ''), 'file' => (string) ($r['file'] ?? '')]);
     }
 

@@ -81,7 +81,7 @@ if (!function_exists('setupCheckRestoreSql')) {
      * CLI (a trigger or function cannot be created by an account without SUPER when log_bin_trust_function_creators=0) and the target's max_allowed_packet
      * are checked here too, before anything is dropped. There is no test import in the wizard (it has no private server to run one on).
      *
-     * @return array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool}
+     * @return array{schemas:list<string>,version:string,cur:string,privs:?array,binlog:bool,packet:int}
      */
     function setupCheckRestoreSql(object $mysqli, string $sqlPath, ?string $filterPath = null): array {
         $filterPath = $filterPath ?? (__DIR__ . '/../deploy/lib/sql_dump_filter.php');
@@ -114,12 +114,37 @@ if (!function_exists('setupCheckRestoreSql')) {
                 return null;
             }
         };
+        // IT-RT10: like $one, but a FAILURE is told apart from "no row": [ok, value, errno]. A statement this server does not know (an old MySQL has no CURRENT_ROLE,
+        // no APPLICABLE_ROLES) is "not applicable"; any other error (a denied or broken probe) must not read as "no role" / "no other schema"
+        $probe = static function (string $q) use ($mysqli): array {
+            try {
+                $r = $mysqli->query($q);
+                if ($r === false) {
+                    return [false, null, (int) ($mysqli->errno ?? 0)];
+                }
+                if (!is_object($r)) {
+                    return [true, null, 0];
+                }
+                $row = $r->fetch_row();
+                return [true, $row === null || $row === false ? null : (string) ($row[0] ?? ''), 0];
+            } catch (Throwable $e) {
+                return [false, null, (int) $e->getCode()];
+            }
+        };
+        $absent = static fn (int $errno): bool => in_array($errno, [1064, 1109, 1146, 1305, 1630], true);   // syntax, unknown table in information_schema, no such table / function
         $db = (string) $one('SELECT DATABASE()');
         if ($db === '') {
             throw new SetupRestoreRefused('no database is selected', 'no database is selected');
         }
         $schemas = [];
-        foreach ($all('SHOW DATABASES') ?? [] as $r) {
+        // IT-RT10: under --skip-show-database SHOW DATABASES fails (ERROR 1227) although other schemas stay readable through grants SHOW GRANTS does not list
+        // (an anonymous ''@'%' row): a failed listing used to be an EMPTY listing, which switched both the visible-schema check and the filter's deny list off.
+        // information_schema.SCHEMATA is the second source; with neither, nothing is imported.
+        $listed = $all('SHOW DATABASES') ?? $all('SELECT SCHEMA_NAME FROM information_schema.SCHEMATA');
+        if ($listed === null) {
+            throw new SetupRestoreRefused('the schema list cannot be read', 'the schemas the database account can see cannot be listed, so it cannot be shown to be limited to the application schema; restore with deploy/restore_admin_zip.sh');
+        }
+        foreach ($listed as $r) {
             $schemas[] = (string) $r[0];
         }
         $grants = [];
@@ -141,11 +166,17 @@ if (!function_exists('setupCheckRestoreSql')) {
                 'the database account in config.php is not limited to the application schema; restore with deploy/restore_admin_zip.sh instead, or use the account install.sh created');
         }
         // parity with deploy/lib/common.sh _restore_account_reason: a role carries privileges SHOW GRANTS does not list, and another visible schema means the account is not confined
-        $role = $one("SELECT IFNULL(CURRENT_ROLE(), '')");
+        [$roleOk, $role, $roleErr] = $probe("SELECT IFNULL(CURRENT_ROLE(), '')");
+        if (!$roleOk && !$absent($roleErr)) {
+            throw new SetupRestoreRefused('the active role cannot be read (error ' . $roleErr . ')', 'the database account\'s active role cannot be read; restore with deploy/restore_admin_zip.sh');
+        }
         if ($role !== null && $role !== '' && strtoupper($role) !== 'NONE') {
             throw new SetupRestoreRefused('the restore session has an active role (' . $role . ')', 'the database account has an active role, which carries privileges that cannot be checked; restore with deploy/restore_admin_zip.sh');
         }
-        $roles = $one('SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES');
+        [$rolesOk, $roles, $rolesErr] = $probe('SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES');
+        if (!$rolesOk && !$absent($rolesErr)) {
+            throw new SetupRestoreRefused('the usable roles cannot be read (error ' . $rolesErr . ')', 'the roles of the database account cannot be read; restore with deploy/restore_admin_zip.sh');
+        }
         if ($roles !== null && ctype_digit($roles) && (int) $roles > 0) {
             throw new SetupRestoreRefused('the restore account can use ' . $roles . ' role(s)', 'the database account can use roles, which carry privileges that cannot be checked; restore with deploy/restore_admin_zip.sh');
         }
@@ -158,7 +189,7 @@ if (!function_exists('setupCheckRestoreSql')) {
         $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
         $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
         $packet = (int) $one('SELECT @@max_allowed_packet');
-        $ctx = ['schemas' => $schemas, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog];
+        $ctx = ['schemas' => $schemas, 'version' => $version, 'cur' => $cur, 'privs' => $privs, 'binlog' => $binlog, 'packet' => $packet];
         $fh = @fopen($sqlPath, 'rb');
         if (!$fh) {
             throw new SetupRestoreRefused('cannot read db.sql', 'cannot read db.sql');
@@ -166,11 +197,18 @@ if (!function_exists('setupCheckRestoreSql')) {
         $maxLen = 0;
         try {
             $f = setupRestoreFilter($ctx);
+            if ($packet > 0) {
+                $f->setSinkMaxBytes($packet - 16);   // IT-RT10: a statement the server would refuse stops the scan before it is held in memory
+            }
             $f->setStatementSink(static function (string $stmt) use (&$maxLen): void {
                 $maxLen = max($maxLen, strlen($stmt));
             });
             $f->run($fh);
         } catch (RuntimeException $e) {
+            if (str_contains($e->getMessage(), 'max_allowed_packet')) {
+                throw new SetupRestoreRefused('a statement exceeds the target\'s max_allowed_packet (' . $packet . '): ' . substr($e->getMessage(), 0, 200),
+                    'db.sql holds a statement larger than the database server accepts (max_allowed_packet); raise it or restore with deploy/restore_admin_zip.sh');
+            }
             $line = preg_match('/^line (\d+):/', $e->getMessage(), $m) ? ' (line ' . $m[1] . ')' : '';
             throw new SetupRestoreRefused('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300),
                 'db.sql was refused by the dump checker' . $line . '; nothing was changed. The reason is in the server\'s error log.');
@@ -226,24 +264,32 @@ if (!function_exists('importSqlFile')) {
         if (!$fh) throw new RuntimeException("Failed to open SQL file");
 
         $filter = setupRestoreFilter($ctx ?? ['schemas' => [], 'version' => (string) ($mysqli->server_info ?? ''), 'cur' => '', 'privs' => null, 'binlog' => false]);
+        // IT-RT10: ONE statement per query() (never multi_query): the checker lets a ";" through only inside one trigger / routine BEGIN ... END body, and the
+        // server itself then refuses any text after that compound statement, whatever a future misjudgment of a body's end would have let through
+        if (($ctx['packet'] ?? 0) > 16) {
+            $filter->setSinkMaxBytes((int) $ctx['packet'] - 16);
+        }
         $filter->setStatementSink(static function (string $sql) use ($mysqli): void {
             if ($sql === '') {
                 return;
             }
-            if ($mysqli->multi_query($sql) === false) {
+            if ($mysqli->query($sql) === false) {
                 throw new RuntimeException("SQL error: " . $mysqli->error);
             }
-            // flush the result sets, and do not lose an error of a later one (next_result() returns false on it, which ended the loop silently before)
-            while ($mysqli->more_results()) {
-                if (!$mysqli->next_result()) {
-                    throw new RuntimeException("SQL error: " . $mysqli->error);
-                }
-            }
         });
+        $done = false;
         try {
             $filter->run($fh);
+            $done = true;
         } finally {
             fclose($fh);
+            // IT-RT10: the in-app dump writes SET AUTOCOMMIT = 0 and never sets it back: the connection would stay in a transaction that is rolled back at the
+            // end of the request (the 'Backup Restore' log row and every later write of the wizard were lost). Commit what was imported, or undo a failed tail.
+            try {
+                $mysqli->query($done ? 'COMMIT' : 'ROLLBACK');
+                $mysqli->query('SET autocommit = 1');
+            } catch (Throwable $e) {
+            }
         }
     }
 }
@@ -251,6 +297,37 @@ if (!function_exists('importSqlFile')) {
 // ------------------------------
 // safeExtractZip
 // ------------------------------
+if (!function_exists('setupZipBudgetReason')) {
+    /**
+     * IT-RT10: the decompressed size of an uploaded archive, added up from the central directory BEFORE anything is extracted (a 614 KB upload expanded to
+     * 601 MB in the temp dir of an unauthenticated visitor; deflate reaches about 1000:1). Returns a refusal text, or null when the archive is fine: at most
+     * 4 GB and 20000 entries, no more than 64 times the archive's own size (plus 64 MB), and room on the temp disk (twice the size) when that can be read.
+     */
+    function setupZipBudgetReason(ZipArchive $zip, int $archiveBytes, string $tmpDir): ?string {
+        $n = (int) $zip->numFiles;
+        if ($n > 20000) {
+            return 'the backup holds too many files (' . $n . ')';
+        }
+        $total = 0;
+        for ($i = 0; $i < $n; $i++) {
+            $st = $zip->statIndex($i);
+            $total += is_array($st) ? max(0, (int) ($st['size'] ?? 0)) : 0;
+            if ($total > 4 * 1024 * 1024 * 1024) {
+                return 'the backup would expand to more than 4 GB';
+            }
+        }
+        if ($total > 64 * max(0, $archiveBytes) + 64 * 1024 * 1024) {
+            return 'the backup would expand to ' . (int) ($total / 1048576) . ' MB, which is out of proportion to its size (a zip bomb)';
+        }
+        $free = @disk_free_space($tmpDir);
+        if ($free !== false && $total * 2 > $free) {
+            return 'there is not enough free space in the temporary directory to unpack the backup';
+        }
+
+        return null;
+    }
+}
+
 if (!function_exists('safeExtractZip')) {
     /**
      * Extract a zip safely to $destDir.

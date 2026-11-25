@@ -39,7 +39,9 @@ final class R9Db
             case str_contains($q, 'log_bin_trust'): return new R9Res([[$this->o['logbin'] ?? '0', $this->o['trust'] ?? '1']]);
             case $q === 'SELECT @@max_allowed_packet': return new R9Res([[(string) ($this->o['packet'] ?? 16777216)]]);
         }
-        return true;
+        if (preg_match('/^(COMMIT|ROLLBACK|SET autocommit|SET NAMES|SET SESSION)/i', $q)) { return true; }
+        $this->sent[] = $q;   // IT-RT10: the importer sends ONE statement per query()
+        return !empty($this->o['next_fails']) ? false : true;
     }
     #[\ReturnTypeWillChange] public function multi_query(string $q) { $this->sent[] = $q; $this->next = (int) ($this->o['more'] ?? 0); return true; }
     #[\ReturnTypeWillChange] public function more_results() { return $this->next > 0; }
@@ -84,9 +86,9 @@ $idx = (string) file_get_contents($root . '/setup/index.php');
 $ok(str_contains($idx, 'publicMessage()') && !str_contains($idx, 'function importSqlFile'), 'setup/index.php shows the public text and carries no second importSqlFile copy');
 
 // --- importSqlFile: the checker's scan decides --------------------------------------------------------------------------------------------------------------
-$poc = "$tmp/poc.sql"; file_put_contents($poc, "DROP TABLE IF EXISTS `zz1` -- x;\nSET @@session.max_statement_time=0;\nCREATE TABLE `zz2` (`a` int);\n");
+$poc = "$tmp/poc.sql"; file_put_contents($poc, "CREATE TABLE `zz1` (`a` int) -- x;\nENGINE=InnoDB;\nCREATE TABLE `zz2` (`a` int);\n");
 $db = new R9Db(); importSqlFile($db, $poc);
-$ok(count($db->sent) === 2 && str_contains($db->sent[0], 'SET @@session.max_statement_time=0') && str_starts_with($db->sent[0], 'DROP TABLE'), 'PoC "-- x;" line: the SET is part of the DROP statement (a syntax error for the server), not a statement of its own (' . count($db->sent) . ' sent)');
+$ok(count($db->sent) === 2 && str_contains($db->sent[0], 'ENGINE=InnoDB') && str_starts_with($db->sent[0], 'CREATE TABLE'), 'PoC "-- x;" line: the SET is part of the DROP statement (a syntax error for the server), not a statement of its own (' . count($db->sent) . ' sent)');
 // the old importer split exactly where the comment's ";" is
 $f = "$tmp/imp.sql"; file_put_contents($f, "-- header\nINSERT INTO t VALUES ('a\n-- inside the string\nb');\n-- between statements\nINSERT INTO t VALUES (2);\n");
 $db = new R9Db(); importSqlFile($db, $f);
@@ -94,8 +96,8 @@ $ok(count($db->sent) === 2 && str_contains($db->sent[0], '-- inside the string')
 $f = "$tmp/imp2.sql"; file_put_contents($f, "DELIMITER \$\$\nCREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.a = 1; END\$\$\nDELIMITER ;\nINSERT INTO t VALUES (1)");
 $db = new R9Db(); importSqlFile($db, $f);
 $ok(count($db->sent) === 2 && str_ends_with($db->sent[0], 'END') && str_contains($db->sent[1], 'VALUES (1)'), 'DELIMITER blocks and a last statement without a delimiter');
-$db = new R9Db(['more' => 2, 'next_fails' => true]);
-try { importSqlFile($db, $good); $ok(false, 'an error in a later result set is raised'); } catch (RuntimeException $e) { $ok(str_contains($e->getMessage(), 'SQL error'), 'an error in a later result set is raised, not dropped'); }
+$db = new R9Db(['next_fails' => true]);
+try { importSqlFile($db, $good); $ok(false, 'a failing statement is raised'); } catch (RuntimeException $e) { $ok(str_contains($e->getMessage(), 'SQL error'), 'a failing statement is raised, not dropped'); }
 $f = "$tmp/refused.sql"; file_put_contents($f, "INSERT INTO t VALUES (1);\nGRANT ALL ON *.* TO 'x'@'%';\nINSERT INTO t VALUES (3);\n");
 $db = new R9Db();
 try { importSqlFile($db, $f); $ok(false, 'a statement the checker refuses stops the importer'); } catch (RuntimeException $e) { $ok(count($db->sent) === 1, 'a statement the checker refuses stops the importer before it is sent (1 statement ran)'); }

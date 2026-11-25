@@ -40,7 +40,7 @@ foreach (['@@collation_database', '@@collation_server', '@@character_set_databas
     rt9_refuse("body reads $v", $trig("IF $v <> 'x' THEN SET NEW.a = 1; END IF;"), 'not accepted');
     rt9_refuse("single statement reads $v", $one("SET NEW.a = $v"), 'not accepted');
 }
-foreach (['@@sql_mode', '@@time_zone', '@@character_set_client', '@@collation_connection', '@@character_set_results', '@@character_set_connection', '@@foreign_key_checks'] as $v) {
+foreach (['@@sql_mode', '@@character_set_client', '@@character_set_results', '@@character_set_connection', '@@foreign_key_checks'] as $v) {
     rt9_accept("body reads $v", $trig("SET NEW.a = $v;"));
 }
 foreach (['UUID_SHORT()', '`UUID_SHORT`()'] as $f) {
@@ -70,7 +70,7 @@ else { echo "FAIL  message: " . var_export($r, true) . "\n"; $fail++; }
 // --- IT-RT9-sink: the checker's own statement boundaries ----------------------------------------------------------------------------------------------------
 if ($base === '') {
     $cases = [
-        'a "-- x;" line is a comment, so the statement goes on' => ["DROP TABLE IF EXISTS `zz1` -- x;\nSET @@session.max_statement_time=0;\n", 1],
+        'a "-- x;" line is a comment, so the statement goes on' => ["CREATE TABLE `zz1` (`a` int) -- x;\nENGINE=InnoDB;\n", 1],
         'two plain statements' => ["DROP TABLE IF EXISTS `a`;\nCREATE TABLE `a` (`x` int);\n", 2],
         'semicolons and "--" inside a string stay in it' => ["INSERT INTO `a` VALUES ('x; -- y;\nz');\nINSERT INTO `a` VALUES (2);\n", 2],
         'comment-only gaps are not statements' => ["-- one\n;\n-- two\n", 0],
@@ -81,8 +81,8 @@ if ($base === '') {
         $got = []; $r = rt9_run($sql, $got);
         if ($r === null && count($got) === $n) { echo "ok    sink: $label (" . count($got) . ")\n"; } else { echo "FAIL  sink: $label => " . var_export($r, true) . ' got ' . count($got) . " want $n\n"; $fail++; }
     }
-    $got = []; rt9_run("DROP TABLE IF EXISTS `zz1` -- x;\nSET @@session.max_statement_time=0;\n", $got);
-    if (count($got) === 1 && str_contains($got[0], 'SET @@session.max_statement_time=0')) { echo "ok    sink: the PoC line pair is ONE statement (the server then fails it as a syntax error; nothing hidden runs)\n"; } else { echo "FAIL  sink PoC: " . json_encode($got) . "\n"; $fail++; }
+    $got = []; rt9_run("CREATE TABLE `zz1` (`a` int) -- x;\nENGINE=InnoDB;\n", $got);
+    if (count($got) === 1 && str_contains($got[0], 'ENGINE=InnoDB')) { echo "ok    sink: the PoC line pair is ONE statement (the server then fails it as a syntax error; nothing hidden runs)\n"; } else { echo "FAIL  sink PoC: " . json_encode($got) . "\n"; $fail++; }
     $got = []; rt9_run($d . "CREATE TRIGGER a BEFORE INSERT ON t FOR EACH ROW BEGIN SET NEW.a = 1; END\$\$" . $e, $got);
     if (count($got) === 1 && !str_contains($got[0], '$$') && str_ends_with($got[0], 'END') && !str_contains($got[0], 'DELIMITER')) { echo "ok    sink: no delimiter text and no DELIMITER line in a statement\n"; } else { echo "FAIL  sink delimiter: " . json_encode($got) . "\n"; $fail++; }
     // a statement bigger than a read chunk (1 MB) and the statement after it

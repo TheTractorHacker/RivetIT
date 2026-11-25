@@ -112,8 +112,8 @@ if (preg_match('/function backup_order_views\(.*?\n}\n/s', $src, $mm)) {
     if ($o === ['v_alpha', 'v_beta']) { echo "ok    v_alpha / v_beta (the R7 reviewer's pair)\n"; } else { echo 'FAIL  alpha/beta: ' . implode(',', $o) . "\n"; $fail++; }
     $o = backup_order_views(['z' => 'CREATE VIEW `z` AS select `a`.`id` AS `id` from (`db`.`a` join `b` on(`a`.`id` = `b`.`id`))', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'b' => 'CREATE VIEW `b` AS select 1 AS `id`']);
     if ($o === ['a', 'b', 'z'] || $o === ['b', 'a', 'z']) { echo "ok    FROM ( `db`.`a` JOIN `b` ) names are dependencies\n"; } else { echo 'FAIL  join order: ' . implode(',', $o) . "\n"; $fail++; }
-    $o = backup_order_views(['z' => 'CREATE VIEW `z` AS select 1 AS `id` from `q`, `a`', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'q' => 'CREATE VIEW `q` AS select 1 AS `id`']);
-    if (array_search('a', $o) < array_search('z', $o) && array_search('q', $o) < array_search('z', $o)) { echo "ok    a comma FROM list too\n"; } else { echo 'FAIL  comma order: ' . implode(',', $o) . "\n"; $fail++; }
+    $o = backup_order_views(['z' => 'CREATE VIEW `z` AS select 1 AS `id` from (`q` join `a`)', 'a' => 'CREATE VIEW `a` AS select 1 AS `id`', 'q' => 'CREATE VIEW `q` AS select 1 AS `id`']);
+    if (array_search('a', $o) < array_search('z', $o) && array_search('q', $o) < array_search('z', $o)) { echo "ok    a joined FROM list (SHOW CREATE VIEW prints a comma join as join) too\n"; } else { echo 'FAIL  comma order: ' . implode(',', $o) . "\n"; $fail++; }
 } else { echo "FAIL  backup_order_views not found\n"; $fail++; }
 
 // --- IT-RT8-corpus-reason: the latin1 PoCs are refused for their PAYLOAD too (SET character_set_client = latin1 is an accepted header now) -----------------
