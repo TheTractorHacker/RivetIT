@@ -155,7 +155,7 @@ function rivetRateLimitLocal(string $bucket, int $limit, int $windowSeconds, boo
             }
             $key = substr(hash_hmac('sha256', $bucket, $secret, true), 0, 16);
             $now = time();
-            $reserved = (bool) preg_match('/(^|:)all(:|$)|-all(:|$)|summary|^apisignin-alert$|^logroom-all/', $bucket);
+            $reserved = (bool) preg_match('/(^|[:_-])all(_day)?(:|$)|summary|^apisignin-alert$/', $bucket);
             $slotsBase = RIVET_RL_LOCAL_HEADER;
             $groupFirst = RIVET_RL_LOCAL_RESERVED + (int) (hexdec(bin2hex(substr($key, 0, 4))) % RIVET_RL_LOCAL_GROUPS) * RIVET_RL_LOCAL_WAYS;
             // the region this bucket may live in: the reserved slots (install-wide ceilings) or its hashed group

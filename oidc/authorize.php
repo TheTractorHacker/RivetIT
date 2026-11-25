@@ -136,8 +136,8 @@ if (isset($v['client_id'])) {
     }
     $client = $checked['client'];
     $req = $checked['req'];
-    // IT-RT9: pending requests are stored per address bucket at most 30 a minute (each is a row until it expires); no install-wide cap, anonymous traffic could spend it
-    if (!rivetRateLimit('oidc-pending:' . rivetAddressBucket(OidcAudit::ip()), 30, 60, false, true)['allowed']) {
+    // IT-RT9: pending requests are stored per address bucket at most 120 a minute (IT-RT10: was 30, which refused a whole office NAT at shift start; each is a row until it expires); no install-wide cap, anonymous traffic could spend it
+    if (!rivetRateLimit('oidc-pending:' . rivetAddressBucket(OidcAudit::ip()), 120, 60, false, true)['allowed']) {
         header('Retry-After: 60');
         $refuse(429, 'authorize', 'pending_rate_limited', (int) $client['client_id'], 0, 'Please wait a moment', 'Too many sign-in requests were started from this network. Try again in a minute.');
     }

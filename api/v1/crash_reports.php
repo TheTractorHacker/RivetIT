@@ -23,12 +23,17 @@ if (!api_crash_report_allowed((string) getIP(), (int) $api_user_id)) {
     header('Retry-After: ' . api_rate_limit_retry_after());
     api_error(429, 'Rate limit exceeded');
 }
-if (!api_crash_report_is_new($stack_trace, (string) getIP(), (int) $api_user_id)) {
+// IT-RT10: the repeat allowance is only LOOKED at first and spent after the install-wide ceiling has said yes: a real crash retried during a refusal used to use up its
+// allowance, and was then answered 201 'logged' without ever being stored
+if (!api_crash_report_is_new($stack_trace, (string) getIP(), (int) $api_user_id, true)) {
     api_response(201, ['logged' => true]);
 }
 if (!api_crash_report_global_ok((int) $api_user_id)) {   // IT-RT9: the install-wide anonymous ceilings are spent only by a report that is stored
     header('Retry-After: ' . api_rate_limit_retry_after());
     api_error(429, 'Rate limit exceeded');
+}
+if (!api_crash_report_is_new($stack_trace, (string) getIP(), (int) $api_user_id)) {
+    api_response(201, ['logged' => true]);
 }
 
 // IT-DS-107: every client-supplied single-line field loses CR, LF and other control characters, so none of them can start a line

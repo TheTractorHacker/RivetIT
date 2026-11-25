@@ -96,9 +96,13 @@ function api_crash_report_global_ok(int $userId = 0): bool {
  * key (only addresses, hex ids and numbers of 6 or more digits are masked), so two bugs in the same frames are not merged.
  * @return bool true when this report should be stored
  */
-function api_crash_report_is_new(string $stackTrace, string $ip = '', int $userId = 0): bool {
+function api_crash_report_is_new(string $stackTrace, string $ip = '', int $userId = 0, bool $peek = false): bool {
     $norm = (string) preg_replace('/[0-9a-f]{8,}|\d{6,}/i', '#', substr($stackTrace, 0, 2048));
     $who = $userId > 0 ? 'u' . $userId : 'b' . rivetAddressBucket($ip);
+    $bucket = 'crash_dup:' . sha1($who . '|' . $norm);
+    if ($peek) {   // IT-RT10: would the NEXT report of this stack be stored? Spends nothing
+        return !rivetRateLimitSpent('api:' . $bucket, 5, 3600);
+    }
 
-    return api_rate_limit('crash_dup:' . sha1($who . '|' . $norm), 5, 3600, false, true);
+    return api_rate_limit($bucket, 5, 3600, false, true);
 }
