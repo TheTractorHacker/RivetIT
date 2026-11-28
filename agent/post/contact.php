@@ -31,6 +31,14 @@ if (isset($_POST['add_contact'])) {
 
     enforceClientAccess($client_id);
 
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): while the department has a pending client approval, a level-2 user may add a contact, but not with an e-mail address or an
+    // approver role (primary / technical / billing): those decide who is mailed and who can answer the sign-off. A level-3 user sets them afterwards.
+    $gate_held = [];
+    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+        if ($email !== '') { $gate_held[] = 'the e-mail address'; $email = ''; $email_raw = ''; }
+        if ($contact_primary || $contact_technical || $contact_billing) { $gate_held[] = 'the primary / technical / billing role'; $contact_primary = $contact_technical = $contact_billing = 0; }
+    }
+
     // Create User Account
     $user_id = 0;
     if ($name && $email && $auth_method && !$portal_level3) {
@@ -108,11 +116,14 @@ if (isset($_POST['add_contact'])) {
     if ($portal_held) {
         logAction("Contact", "Modify", "$session_name (below level 3) tried to set " . implode(' and ', $portal_held) . " of new contact $name: ignored", $client_id, $contact_id);
     }
+    if ($gate_held) {
+        logAction("Contact", "Modify", "$session_name (below level 3) tried to set " . implode(' and ', $gate_held) . " of new contact $name while a client sign-off approval is pending in this department: ignored", $client_id, $contact_id);   // IT-RT15
+    }
 
     customAction('contact_create', $contact_id);
 
-    if ($portal_held) {
-        flash_alert("Contact <strong>$name</strong> created, but " . implode(' and ', $portal_held) . " was ignored (only a level-3 user can create or change a contact's portal login).", 'warning');
+    if ($portal_held || $gate_held) {
+        flash_alert("Contact <strong>$name</strong> created, but " . implode(' and ', array_merge($portal_held, $gate_held)) . " was ignored (only a level-3 user can create or change a contact's portal login" . ($gate_held ? "; and while a client sign-off approval is pending in this department, only a level-3 user sets a contact's e-mail address or approver role" : '') . ").", 'warning');
     } else {
         flash_alert("Contact <strong>$name</strong> created");
     }
@@ -157,7 +168,7 @@ if (isset($_POST['edit_contact'])) {
     }
 
     // Get Contact Info
-    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id, contact_email FROM contacts WHERE contact_id = $contact_id");
+    $sql = mysqli_query($mysqli,"SELECT contact_photo, contact_user_id, contact_client_id, contact_email, contact_primary, contact_technical, contact_billing FROM contacts WHERE contact_id = $contact_id");
     $row = mysqli_fetch_assoc($sql);
     $existing_contact_email = (string) ($row['contact_email'] ?? '');
     $existing_file_name = sanitizeInput($row['contact_photo']);
@@ -165,6 +176,23 @@ if (isset($_POST['edit_contact'])) {
     $client_id = intval($row['contact_client_id']);
 
     enforceClientAccess();
+
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): while the department has a pending client approval, a level-2 user does not change a contact's e-mail address or its
+    // primary / technical / billing role, whether or not the contact has a portal login (they decide who is mailed the approval link and who can answer it); the rest of the
+    // form still saves. The held fields are named in the one final flash and an audit row.
+    $gate_held = [];
+    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+        if (strcasecmp(trim((string) ($_POST['email'] ?? '')), trim($existing_contact_email)) !== 0) {
+            $gate_held[] = 'the e-mail change';
+            $_POST['email'] = $existing_contact_email;
+            $email = sanitizeInput($existing_contact_email);
+        }
+        $held_roles = [];
+        foreach (['contact_primary' => 'primary', 'contact_technical' => 'technical', 'contact_billing' => 'billing'] as $col => $label) {
+            if (intval($$col) !== intval($row[$col] ?? 0)) { $held_roles[] = $label; $$col = intval($row[$col] ?? 0); }
+        }
+        if ($held_roles) { $gate_held[] = 'the ' . implode(' / ', $held_roles) . ' role change'; }
+    }
 
     if (!file_exists("../uploads/clients/$client_id")) {
         mkdirMissing("../uploads/clients/$client_id");
@@ -353,11 +381,14 @@ if (isset($_POST['edit_contact'])) {
     if ($portal_held) {
         logAction("Contact", "Modify", "$session_name (below level 3) tried to change " . implode(' and ', $portal_held) . " of contact $name: ignored", $client_id, $contact_id);
     }
+    if ($gate_held) {
+        logAction("Contact", "Modify", "$session_name (below level 3) tried to change " . implode(' and ', $gate_held) . " of contact $name while a client sign-off approval is pending in this department: ignored", $client_id, $contact_id);   // IT-RT15
+    }
 
     customAction('contact_update', $contact_id);
 
-    if ($portal_held) {
-        flash_alert("Contact <strong>$name</strong> updated, but " . implode(' and ', $portal_held) . " was ignored (only a level-3 user can create or change a contact's portal login).", 'warning');
+    if ($portal_held || $gate_held) {
+        flash_alert("Contact <strong>$name</strong> updated, but " . implode(' and ', array_merge($portal_held, $gate_held)) . " was ignored (" . ($portal_held ? "only a level-3 user can create or change a contact's portal login" : '') . ($portal_held && $gate_held ? '; ' : '') . ($gate_held ? "while a client sign-off approval is pending in this department, only a level-3 user changes a contact's e-mail address or approver role" : '') . ").", 'warning');
     } else {
         flash_alert("Contact <strong>$name</strong> updated");
     }
@@ -641,6 +672,14 @@ if (isset($_POST['bulk_edit_contact_role'])) {
 
             enforceClientAccess();
 
+            // IT-RT15: THE sign-off rule (approvalGateLockedFor): the billing / technical roles decide who is mailed and can answer a pending client sign-off: below level 3 they are
+            // not changed while the contact's department has one (the other contacts of the selection are still updated); every skipped contact is audited
+            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+                $gate_skipped = ($gate_skipped ?? 0) + 1;
+                logAction("Contact", "Modify", "$session_name (below level 3) tried to change the contact role of $contact_name while a client sign-off approval is pending in this department: ignored", $client_id, $contact_id);
+                continue;
+            }
+
             mysqli_query($mysqli,"UPDATE contacts SET contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical WHERE contact_id = $contact_id");
 
             logAction("Contact", "Edit", "$session_name updated the contact role for $contact_name", $client_id, $contact_id);
@@ -651,7 +690,7 @@ if (isset($_POST['bulk_edit_contact_role'])) {
 
         logAction("Contact", "Bulk Edit", "$session_name edited the contact role for $contact_count contacts", $client_id);
 
-        flash_alert("You updated contact roles for <b>$contact_count</b> contacts");
+        flash_alert("You updated contact roles for <b>" . ($contact_count - ($gate_skipped ?? 0)) . "</b> contacts" . (!empty($gate_skipped) ? ". " . intval($gate_skipped) . " contact(s) were not changed: a client sign-off approval is pending in their department, only a level-3 user changes roles then." : ''), !empty($gate_skipped) ? 'warning' : 'success');
     }
 
     redirect();
@@ -790,6 +829,13 @@ if (isset($_POST['bulk_archive_contacts'])) {
 
             enforceClientAccess();
 
+            // IT-RT15: THE sign-off rule (approvalGateLockedFor): archiving clears the approver roles and ends the portal login: not below level 3 while the department has a pending client sign-off
+            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+                $gate_skipped = ($gate_skipped ?? 0) + 1;
+                logAction("Contact", "Modify", "$session_name (below level 3) tried to archive $contact_name while a client sign-off approval is pending in this department: refused", $client_id, $contact_id);
+                continue;
+            }
+
             // Archive Contact User
             $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
             if ($contact_user_id > 0) {
@@ -811,7 +857,7 @@ if (isset($_POST['bulk_archive_contacts'])) {
 
         logAction("Contact", "Bulk Archive", "$session_name archived $count contacts", $client_id);
 
-        flash_alert("Archived $count contact(s)", 'error');
+        flash_alert("Archived $count contact(s)" . (!empty($gate_skipped) ? ". " . intval($gate_skipped) . " contact(s) were not archived: a client sign-off approval is pending in their department, only a level-3 user archives contacts then." : ''), 'error');
 
     }
 
@@ -1105,6 +1151,11 @@ if (isset($_POST['move_contact_department'])) {
         flash_alert("Choose a different, active department to move <strong>$contact_name</strong> to.", 'error');
         redirect();
     }
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a contact does not move out of, or into, a department that has a pending client sign-off (a portal login moved
+    // into another department used to be flagged there and answer that department's approval)
+    if (approvalGateLockedFor($mysqli, ['client' => $old_client_id], 'module_client') || approvalGateLockedFor($mysqli, ['client' => $new_client_id], 'module_client')) {
+        approvalGateDeny("move contact $contact_name to another department", $old_client_id, $contact_id, 'Contact');
+    }
     $new_client_name = sanitizeInput($new['client_name']);
     $old_client_name = sanitizeInput(getFieldById('clients', $old_client_id, 'client_name'));
 
@@ -1210,6 +1261,11 @@ if (isset($_GET['archive_contact'])) {
     $contact_user_id = intval($row['contact_user_id']);
 
     enforceClientAccess();
+
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): archiving clears the approver roles and ends the portal login
+    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+        approvalGateDeny("archive contact $contact_name", $client_id, $contact_id, 'Contact');
+    }
 
     // Archive Contact User
     $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only

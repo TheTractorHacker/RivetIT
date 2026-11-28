@@ -30,20 +30,20 @@ $hcount = fn(int $t) => (int) $val("SELECT COUNT(*) FROM ticket_history WHERE ti
 $appr = function (int $task, int $ticket) use ($db): void { $db->query("INSERT INTO tasks SET task_id = $task, task_name = 't$task', task_ticket_id = $ticket"); $db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'ak$task', approval_task_id = $task"); };
 // 1: change_client_ticket contact-only, same department
 $mk(1, 1, 101); $appr(10, 1);
-$r = $run(['change_client_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 1, 'new_client_id' => 1, 'new_contact_id' => 102]);
+$r = $run(['change_client_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 1, 'new_client_id' => 1, 'new_contact_id' => 102], 3);   // IT-RT15: level 3 (level 2 may not change the contact of a gated ticket)
 dsF_ok($hcount(1) === 1 && str_starts_with($hist(1), 'Contact changed (1 approval(s) re-keyed): '), '1a: a contact-only change_client_ticket writes a history row, count first (' . $hist(1) . ')');
 dsF_ok(str_contains(json_encode($r['logs'] ?? []), 'contact (department #1): 1 approval(s) re-keyed'), '1b: and the audit row carries the counts (' . substr(json_encode($r['logs'] ?? []), 0, 200) . ')');
 // no change of contact: no row
 $mk(2, 1, 101);
 $r = $run(['change_client_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 2, 'new_client_id' => 1, 'new_contact_id' => 101]);
-dsF_ok($hcount(2) === 0, '1c: no contact change, no row');
+dsF_ok($hcount(2) === 0 && !str_contains(json_encode($r['logs'] ?? []), 'changed ticket client'), '1c: no contact change, no row, and (IT-RT15) no "changed ticket client" audit row either');
 // 2: long agent name
 $mk(3, 1, 101); $appr(30, 3);
-$r = $run(['change_client_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 3, 'new_client_id' => 1, 'new_contact_id' => 102], 2, ['RT12_NAME' => str_repeat('N', 340)]);
+$r = $run(['change_client_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 3, 'new_client_id' => 1, 'new_contact_id' => 102], 3, ['RT12_NAME' => str_repeat('N', 340)]);
 dsF_ok($hcount(3) === 1 && strlen($hist(3)) <= 255 && str_starts_with($hist(3), 'Contact changed (1 approval(s) re-keyed): '), '2: a 340-byte agent name: the count survives, the row fits the column (' . strlen($hist(3)) . ' bytes)');
 // 3: edit_ticket contact change
 $mk(4, 1, 101); $appr(40, 4);
-$r = $run(['edit_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 4, 'subject' => 'S', 'priority' => 'Low', 'details' => 'd', 'contact_id' => 102, 'assigned_to' => 0, 'category_id' => 0, 'vendor_ticket_number' => '', 'asset_id' => 0, 'vendor_id' => 0, 'location_id' => 0]);
+$r = $run(['edit_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 4, 'subject' => 'S', 'priority' => 'Low', 'details' => 'd', 'contact_id' => 102, 'assigned_to' => 0, 'category_id' => 0, 'vendor_ticket_number' => '', 'asset_id' => 0, 'vendor_id' => 0, 'location_id' => 0], 3);
 dsF_ok($hcount(4) === 1 && str_starts_with($hist(4), 'Contact changed (1 approval(s) re-keyed): '), '3: an edit_ticket contact change writes a history row (' . $hist(4) . ' | ' . json_encode($r['flashes'] ?? []) . ')');
 // 4: department move: audit row names both departments
 $mk(5, 1, 101);

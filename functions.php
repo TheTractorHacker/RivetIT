@@ -5759,40 +5759,7 @@ function flash_alert(string $message, string $type = 'success'): void {
 }
 
 // Sanitize File Names
-/**
- * IT-RT14: may the acting agent make himself (or a department he holds a portal identity in) the answerer of the ticket's pending client approvals? Below module_support level 3,
- * while the ticket has a pending client-scope approval, an agent must not name a contact that IS him (the contact's e-mail, or the e-mail of its portal login, equals his agent
- * e-mail, or the contact is linked to his own user row) - and must not move the ticket (contact left empty) into a department where such a contact exists: the move re-keys
- * the approval, the portal contact answers it by key alone, and he could then approve his own sign-off gate. Level 3 may. $contact_id 0 = "no contact named" (only a move into
- * $target_client_id is checked). Returns true when the change must be refused.
- */
-function ticketSelfContactBlocked($mysqli, int $ticket_id, int $target_client_id, int $contact_id, bool $moving): bool
-{
-    global $session_email, $session_user_id;
-    if (lookupUserPermission('module_support') >= 3 || ($contact_id < 1 && (!$moving || $target_client_id < 1))) {
-        return false;
-    }
-    $pending = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending' LIMIT 1"));
-    if (!$pending) {
-        return false;
-    }
-    $email = mysqli_real_escape_string($mysqli, strtolower(trim((string) ($session_email ?? ''))));
-    $uid = intval($session_user_id ?? 0);
-    $mine = [];
-    if ($uid > 0) {
-        $mine[] = "contact_user_id = $uid";
-    }
-    if ($email !== '') {
-        $mine[] = "LOWER(contact_email) = '$email'";
-        $mine[] = "LOWER(user_email) = '$email'";
-    }
-    if (!$mine) {
-        return false;
-    }
-    $where = $contact_id > 0 ? "contact_id = $contact_id" : "contact_client_id = $target_client_id";
-
-    return (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts LEFT JOIN users ON user_id = contact_user_id WHERE $where AND contact_archived_at IS NULL AND (" . implode(' OR ', $mine) . ") LIMIT 1"));
-}
+/* IT-RT15: ticketSelfContactBlocked() (the R14 "cannot name your own portal contact" guard) is gone; approvalGateLockedFor() in includes/task_approval_guard.php is the one rule. */
 
 /**
  * IT-RT14: write ONE ticket_history row. $head is the part that must survive (the counts, the verb); $tail (names, free text) is cut to what is left of the 255 bytes the

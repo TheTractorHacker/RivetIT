@@ -61,6 +61,7 @@ $db->query("INSERT INTO tickets SET ticket_id = 190, ticket_client_id = 1, ticke
 $db->query("INSERT INTO tickets SET ticket_id = 191, ticket_client_id = 1, ticket_contact_id = 96, ticket_subject = 'S', ticket_details = 'd', ticket_status = 5, ticket_closed_at = NOW(), ticket_url_key = 'guestkey191'");
 $db->query("INSERT INTO tasks SET task_id = 900, task_name = 't', task_ticket_id = 190");
 $db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-any-190', approval_task_id = 900");
+putenv('RT12_LEVEL=3');   // IT-RT15: moving a contact out of a department with a pending client approval is a level-3 action
 $r = rtB_run('agent/post/contact.php', [], ['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 96, 'new_client_id' => 2], 1, true, ['tests/support/rt13_stub_contact.php']);
 dsF_ok((string) $val("SELECT ticket_url_key FROM tickets WHERE ticket_id = 190") !== 'guestkey190' && (string) $val("SELECT ticket_url_key FROM tickets WHERE ticket_id = 191") !== 'guestkey191', '3a: guest keys of both of the moved contact\'s old tickets are rotated (' . ($r['outcome'] ?? '?') . ')');
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 900") === 1 && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_task_id = 900") !== 'k-any-190', '3b: the pending any-approval link is re-keyed');

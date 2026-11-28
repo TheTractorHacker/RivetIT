@@ -237,6 +237,11 @@ if (isset($_POST['edit_project'])) {
         redirect();
     }
 
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a project with a pending client approval on a project-only task does not change department
+    if ($client_id !== $project_current_client_id && approvalGateLockedFor($mysqli, ['project' => $project_id])) {
+        approvalGateDeny("move project #$project_id to another department", $project_current_client_id, $project_id, 'Project');
+    }
+
     // Optional planning/budget fields
     $project_start = sanitizeInput($_POST['start_date'] ?? '');
     $project_estimated_hours = floatval($_POST['estimated_hours'] ?? 0);

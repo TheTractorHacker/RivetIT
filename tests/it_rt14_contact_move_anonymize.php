@@ -34,6 +34,7 @@ $db->query("INSERT INTO tasks SET task_id = 901, task_name = 't2', task_ticket_i
 $db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'technical', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-tech-191', approval_task_id = 901");
 $db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'k-any-191', approval_task_id = 901");
 $db->query("INSERT INTO ticket_watchers SET watcher_name = 'Mover', watcher_email = 'MOVER@r14c.test', watcher_ticket_id = 191");
+putenv('RT12_LEVEL=3');   // IT-RT15: the move of a contact out of a department with a pending client approval is a level-3 action
 $r = rtB_run('agent/post/contact.php', [], ['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 96, 'new_client_id' => 2], 1, true, $stub);
 dsF_ok((int) $val("SELECT contact_technical + contact_billing FROM contacts WHERE contact_id = 96") === 0, '2a: the technical / billing flags do not follow the person to the new department');
 dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_type = 'technical'") !== 'k-tech-191' && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_type = 'any'") === 'k-any-191', '2b: the old department\'s technical approval link he held is re-keyed (an unrelated any-approval is not)');

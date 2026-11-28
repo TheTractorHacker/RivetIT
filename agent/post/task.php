@@ -515,6 +515,28 @@ if (isset($_POST['add_ticket_task_approver'])) {
             flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
             redirect();
         }
+        // IT-RT15: below level 3 a client approval is not asked of the asker himself: when the recipient is a contact with the asker's own e-mail (or a contact linked to his own
+        // user row) he could answer the sign-off he requested. Applies when no approval is pending yet too (the pending-gate in the transaction below covers the other case).
+        if (lookupUserPermission('module_support') < 3) {
+            $mine_email = strtolower(trim((string) ($session_email ?? '')));
+            $self_hit = false;
+            $cand = [];
+            if ($type === 'any' && $ticket_id > 0 && $ticket_contact_id > 0) {
+                $cand = mysqli_fetch_all(mysqli_query($mysqli, "SELECT contact_email, contact_user_id FROM contacts WHERE contact_id = $ticket_contact_id"), MYSQLI_ASSOC);
+            } elseif ($type !== 'any' && $contacts_client_id > 0) {
+                foreach (taskClientApprovalRecipients($mysqli, $type, $contacts_client_id) as $rc) { $cand[] = ['contact_email' => $rc['contact_email'], 'contact_user_id' => 0]; }
+            }
+            foreach ($cand as $c) {
+                if (($mine_email !== '' && strtolower(trim((string) $c['contact_email'])) === $mine_email) || (intval($c['contact_user_id']) > 0 && intval($c['contact_user_id']) === intval($session_user_id))) {
+                    $self_hit = true;
+                }
+            }
+            if ($self_hit) {
+                logAction("Task", "Modify", "$session_name tried to ask a client " . $type . " approval of task " . logPlain($task_name) . " that would be mailed to his own e-mail address, without the level-3 permission (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+                flash_alert("That client approval would be sent to your own e-mail address; a level-3 user has to ask it.", 'error');
+                redirect();
+            }
+        }
     }
 
     // IT-RT10: an internal approval of a project-only task would be announced (notification, mail) with a link to a page that has no approve action: refuse it
@@ -549,10 +571,13 @@ if (isset($_POST['add_ticket_task_approver'])) {
         if ($scope === 'client') {
             $op = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_type = '$type' AND approval_status = 'pending' FOR UPDATE");
             while ($op && ($opr = mysqli_fetch_row($op))) { $old_pending[] = intval($opr[0]); }
-            if ($old_pending && lookupUserPermission('module_support') < 3) {
+            // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a NEW client approval is not asked while the ticket (or, for a project-only task, the project) already has a
+            // pending client approval on ANY task (this subsumes the R14 "cannot replace the pending one of the same type" check: a replacement is a pending one too). Checked inside the
+            // transaction, after the task row is locked.
+            if (approvalGateLockedFor($mysqli, $ticket_id > 0 ? ['ticket' => $ticket_id] : ['project' => intval($ctx['project_id'] ?? 0), 'tasks' => [$task_id]])) {
                 mysqli_rollback($mysqli);
-                logAction("Task", "Modify", "$session_name tried to replace pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($task_name) . " without the level-3 permission (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
-                flash_alert("A pending " . htmlspecialchars($type) . " approval is already waiting for the customer. Only a level-3 user can replace it (or delete it first).", 'error');
+                logAction("Task", "Modify", "$session_name tried to ask a new client " . $type . " approval for task " . logPlain($task_name) . ($old_pending ? " (replacing pending approval(s) #" . implode(', #', $old_pending) . ")" : "") . " while a client sign-off approval is pending, without the level-3 permission (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+                flash_alert("A client sign-off approval is already pending" . ($old_pending ? " for this task (a " . htmlspecialchars($type) . " approval is waiting for the customer)" : " on this " . ($ticket_id > 0 ? "ticket" : "project")) . ". Only a level-3 user can replace it, delete it or ask another one.", 'error');
                 redirect();
             }
         }

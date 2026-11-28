@@ -387,10 +387,9 @@ if (isset($_POST['edit_ticket'])) {
 
     // IT-DS-twin-R14: a different contact must not keep the previous contact's emailed guest link
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
-    // IT-RT14: the same self-contact rule as on a department move (a level-2 technician naming his own portal contact on a ticket with pending client approvals)
-    if ($previous_contact_id !== $contact_id && ticketSelfContactBlocked($mysqli, $ticket_id, intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $contact_id, false)) {
-        flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this change.", 'error');
-        redirect();
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 the ticket's contact does not change while the ticket has a pending client approval
+    if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
+        approvalGateDeny("change the contact of ticket #$ticket_id", intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $ticket_id);
     }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
@@ -695,10 +694,9 @@ if (isset($_POST['edit_ticket_contact'])) {
 
     // IT-DS-100: the previous contact's emailed guest link must stop working when the contact changes
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
-    // IT-RT14: the same self-contact rule as on a department move
-    if ($previous_contact_id !== $contact_id && ticketSelfContactBlocked($mysqli, $ticket_id, $client_id, $contact_id, false)) {
-        flash_alert("You cannot name your own portal contact on a ticket that has pending client approvals; ask a level-3 user to make this change.", 'error');
-        redirect();
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor), as in edit_ticket
+    if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
+        approvalGateDeny("change the contact of ticket #$ticket_id", $client_id, $ticket_id);
     }
     if ($previous_contact_id !== $contact_id) {
         $url_key = ticketRotateGuestKey($mysqli, $ticket_id);
@@ -2952,10 +2950,14 @@ if (isset($_POST['change_client_ticket'])) {
     // approvals were already deleted and the keys rotated) rolls everything back and the agent really is told nothing was saved
     $can_withdraw = lookupUserPermission('module_support') >= 3;   // deleting an approval is a level-3 action (delete_ticket_task_approver): a level-2 move never does it
     $previous_contact_id_for_guard = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
-    // IT-RT13/14: a level-2 technician who is also a portal contact (or holds a portal login) of the department he moves the ticket to could name himself the ticket contact, or simply
-    // be a primary / technical contact there, answer the re-keyed client approval in the portal and move the ticket back. Refused while pending client approvals exist; level 3 may.
-    if (($current_client_id !== $client_id || $previous_contact_id_for_guard !== $contact_id) && ticketSelfContactBlocked($mysqli, $ticket_id, $client_id, $contact_id, $current_client_id !== $client_id)) {
-        flash_alert("You cannot name your own portal contact, or move the ticket into a department where you are a portal contact, while it has pending client approvals; ask a level-3 user to make this change.", 'error');
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor) replaces the R13/R14 "self contact" guard (which a named second contact, another e-mail or a same-department contact
+    // change walked around): below level 3 neither the department nor the contact of a ticket with a pending client approval changes, whoever the contact is.
+    if (($current_client_id !== $client_id || $previous_contact_id_for_guard !== $contact_id) && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
+        approvalGateDeny("move ticket #$ticket_id to another department or change its contact", $current_client_id, $ticket_id);
+    }
+    if ($current_client_id === $client_id && $previous_contact_id_for_guard === $contact_id) {
+        // IT-RT15: nothing to change (it used to turn every reply internal, rotate the guest key and write a "changed ticket client contact" audit row)
+        flash_alert("The ticket already has that department and contact. Nothing was changed.");
         redirect();
     }
     $withdrawn_ids = [];

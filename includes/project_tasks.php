@@ -571,6 +571,15 @@ function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $targe
         }
     }
     $moving_list = implode(',', $moving);
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a task with a pending client approval does not change department (a move to a project of another department)
+    if ($target_project_id !== intval($ctx['project_id']) && function_exists('approvalGateLockedFor')
+        && intval(getFieldById('projects', intval($ctx['project_id']), 'project_client_id')) !== intval(getFieldById('projects', $target_project_id, 'project_client_id'))
+        && approvalGateLockedFor($mysqli, ['tasks' => $moving])) {
+        global $session_name;
+        logAction('Task', 'Modify', ($session_name ?? '') . " tried to move task #$task_id to a project of another department while a client sign-off approval is pending, without the level-3 permission (refused)", intval($ctx['client_id'] ?? 0), $task_id);
+
+        return 'A client sign-off approval is pending on this task: only a level-3 user can move it to another department.';
+    }
     if ($target_project_id !== intval($ctx['project_id'])) {
         if (projectTaskLabelTablesExist($mysqli)) {
             mysqli_query($mysqli, "DELETE l FROM task_label_links l JOIN task_labels t ON t.label_id = l.label_id WHERE l.task_id IN ($moving_list) AND t.label_project_id IS NOT NULL AND t.label_project_id <> $target_project_id");
