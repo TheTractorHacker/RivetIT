@@ -12,7 +12,8 @@ require_once '../includes/load_global_settings.php';
 require_once '../includes/portal_guard.php';
 
 
-if (empty($config_smtp_host)) {
+// IT-RT15: mail is configured when EITHER an SMTP host OR an OAuth provider (Microsoft 365 / Google) is set; the page was unreachable on OAuth-mail installs
+if (empty($config_smtp_host) && empty($config_smtp_provider)) {
     header("Location: /login.php");
     exit();
 }
