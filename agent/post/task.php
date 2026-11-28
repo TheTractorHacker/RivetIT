@@ -279,6 +279,16 @@ if (isset($_POST['edit_ticket_task'])) {
     }
     $client_id = $ctx['client_id'];
 
+    // IT-RT15: a client approval is an answer to THIS task text: below level 3 the name of a task that has a pending or an answered (approved / declined) client approval is not
+    // changed (a level-2 technician could rename the approved task to something else and complete it under the customer's sign-off)
+    $old_task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id"));
+    if (lookupUserPermission('module_support') < 3 && $old_task && (string) $old_task['task_name'] !== logPlain($task_name)
+        && mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' LIMIT 1"))) {
+        logAction("Task", "Modify", "$session_name tried to rename task " . logPlain((string) $old_task['task_name']) . " that has a client approval, without the level-3 permission (refused)", $client_id, $task_id);
+        flash_alert("This task has a client approval, which was given for its current wording. Only a level-3 user can rename it.", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name'$task_order_sql, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
 
     logAction("Task", "Edit", "$session_name edited task " . logPlain($task_name), $client_id, $task_id);
@@ -569,7 +579,7 @@ if (isset($_POST['add_ticket_task_approver'])) {
     try {
         mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_id = $task_id FOR UPDATE");
         if ($scope === 'client') {
-            $op = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_type = '$type' AND approval_status = 'pending' FOR UPDATE");
+            $op = mysqli_query($mysqli, "SELECT approval_id FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_type = '$type' AND approval_status = 'pending'");   // IT-RT15: no FOR UPDATE here: task_approvals has no index on approval_task_id (it locked the whole table for every ask); the task row lock above already serialises the asks for this task
             while ($op && ($opr = mysqli_fetch_row($op))) { $old_pending[] = intval($opr[0]); }
             // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a NEW client approval is not asked while the ticket (or, for a project-only task, the project) already has a
             // pending client approval on ANY task (this subsumes the R14 "cannot replace the pending one of the same type" check: a replacement is a pending one too). Checked inside the

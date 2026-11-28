@@ -230,7 +230,7 @@ if (preg_match('~\$ms_q = mysqli_query\(\$mysqli, "(SELECT tasks\.task_milestone
 
 // ---------------------------------------------------------------- H: logAction does not double-escape the agent's name (ND-19)
 $tok = token_get_all((string) file_get_contents($root . '/functions.php'));
-foreach (['rivetLogClockSql', 'logOneLine', 'logAction'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
+foreach (['rivetLogClockSql', 'logOneLine', 'logDescriptionStored', 'logAction'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
 if (!function_exists('mb_scrub')) { function mb_scrub($s, $e = null) { return $s; } }
 $mysqli = $db;
 $session_name = mysqli_real_escape_string($db, "Tech O'All");   // what load_user_session.php stores: sanitizeInput()'d

@@ -4365,6 +4365,37 @@ function logOneLine($text): string
     return preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', $text) ?? $text;
 }
 
+/**
+ * IT-RT15: the text logAction() STORES for a description (before SQL escaping): the plain-session-name restore, the "every quote escaped" unescape and the one-line rule; with
+ * $cut also the 1000-byte cut of the log_description column. ONE function, so anything that compares against a stored log row (the log-room de-duplication in
+ * includes/redis_guards.php) can normalise its text the same way instead of comparing the raw text with the stored text (a control character, an escaped apostrophe or an
+ * over-long description made them differ, so the dedupe missed and a repeated refusal wrote rows up to the per-bucket cap instead of one).
+ */
+function logDescriptionStored($description, bool $cut = false): string
+{
+    global $session_name;
+    // IT-RT6: $session_name is sanitizeInput()'d (SQL-escaped, includes/load_user_session.php) and ~900 call sites interpolate it, so "Tech O'All" arrived here as
+    // Tech O\'All and the escape below doubled the backslash into the log row. Put the plain name back for exactly that escaped text.
+    // IT-RT13: "every quote in the description is an escaped one" is judged on the text as it arrived: restoring an apostrophe name first put a bare quote in, which switched the
+    // rule off for every other escaped value in the same description.
+    $all_quotes_escaped = is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description);
+    if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
+        $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
+    }
+    // IT-RT10/11: the same for every OTHER sanitizeInput()'d value interpolated into a description (ticket / task / project / contact / asset names): O'Neil arrived as
+    // O\'Neil and was escaped a second time below. IT-RT11: no guessing per description. The text is put back only when EVERY quote in it is an escaped one
+    // (mysqli_real_escape_string escapes all of them), and then only \' and \" are undone: never \n \r \0 \Z (typed text such as x\'\nForged became a real line feed,
+    // NUL or CR) and never \\ (a raw UNC path next to an escaped name kept its backslashes). A description that also holds a bare quote is mixed raw / escaped text and is
+    // stored as it is; a call site that needs exact control wraps its own sanitizeInput() values in logPlain().
+    if ($all_quotes_escaped) {
+        $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
+    }
+    // IT-RT12: a log line is ONE line of text: control characters (CR / LF / NUL / ESC ...) typed by anybody, including an unauthenticated user whose input is logged, become
+    // spaces (they forged extra lines in the log page and its exports); tab stays
+    $description = logOneLine($description);
+    return $cut ? mb_strcut(mb_scrub((string) $description, 'UTF-8'), 0, 1000, 'UTF-8') : (string) $description;
+}
+
 function logAction($type, $action, $description, $client_id = 0, $entity_id = 0) {
     global $mysqli, $session_user_agent, $session_ip, $session_user_id, $session_name;
 
@@ -4384,27 +4415,9 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     // remember to do it themselves.
     $raw_log_type = (string) $type;
     $raw_log_action = (string) $action;
-    // IT-RT6: $session_name is sanitizeInput()'d (SQL-escaped, includes/load_user_session.php) and ~900 call sites interpolate it, so "Tech O'All" arrived here as
-    // Tech O\'All and the escape below doubled the backslash into the log row. Put the plain name back for exactly that escaped text.
-    // IT-RT13: "every quote in the description is an escaped one" is judged on the text as it arrived: restoring an apostrophe name first put a bare quote in, which switched the
-    // rule off for every other escaped value in the same description.
-    $all_quotes_escaped = is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description);
-    if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
-        $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
-    }
-    // IT-RT10/11: the same for every OTHER sanitizeInput()'d value interpolated into a description (ticket / task / project / contact / asset names): O'Neil arrived as
-    // O\'Neil and was escaped a second time below. IT-RT11: no guessing per description. The text is put back only when EVERY quote in it is an escaped one
-    // (mysqli_real_escape_string escapes all of them), and then only \' and \" are undone: never \n \r \0 \Z (typed text such as x\'\nForged became a real line feed,
-    // NUL or CR) and never \\ (a raw UNC path next to an escaped name kept its backslashes). A description that also holds a bare quote is mixed raw / escaped text and is
-    // stored as it is; a call site that needs exact control wraps its own sanitizeInput() values in logPlain().
-    if ($all_quotes_escaped) {
-        $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
-    }
-    // IT-RT12: a log line is ONE line of text: control characters (CR / LF / NUL / ESC ...) typed by anybody, including an unauthenticated user whose input is logged, become
-    // spaces (they forged extra lines in the log page and its exports); tab stays
     $type = logOneLine($type);
     $action = logOneLine($action);
-    $description = logOneLine($description);
+    $description = logDescriptionStored($description);
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));

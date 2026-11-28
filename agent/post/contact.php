@@ -194,6 +194,16 @@ if (isset($_POST['edit_contact'])) {
         if ($held_roles) { $gate_held[] = 'the ' . implode(' / ', $held_roles) . ' role change'; }
     }
 
+    // IT-RT15: whoever holds a department portal login can answer that department's client approvals when the role makes it an approver: so, with or without a pending approval,
+    // the primary / technical / billing role of a contact THAT HAS a portal login is a level-3 matter, like its e-mail, password and sign-in method
+    if (!$portal_level3 && $contact_user_id > 0) {
+        $held_login_roles = [];
+        foreach (['contact_primary' => 'primary', 'contact_technical' => 'technical', 'contact_billing' => 'billing'] as $col => $label) {
+            if (intval($$col) !== intval($row[$col] ?? 0)) { $held_login_roles[] = $label; $$col = intval($row[$col] ?? 0); }
+        }
+        if ($held_login_roles) { $portal_held[] = 'the ' . implode(' / ', $held_login_roles) . ' role change (this contact has a portal login)'; }
+    }
+
     if (!file_exists("../uploads/clients/$client_id")) {
         mkdirMissing("../uploads/clients/$client_id");
     }
@@ -213,7 +223,7 @@ if (isset($_POST['edit_contact'])) {
                 $portal_held[] = 'the e-mail change (this contact has a portal login)';
                 $email = sanitizeInput($kept_email_raw);
             }
-            if (strcasecmp((string) $auth_method, (string) ($linked_login['user_auth_method'] ?? '')) !== 0) {
+            if ((string) $auth_method !== '' && strcasecmp((string) $auth_method, (string) ($linked_login['user_auth_method'] ?? '')) !== 0) {   // IT-RT15: a form without the sign-in field (portal switched off) posts '' = no change, not a "held" change
                 $portal_held[] = 'the sign-in method change';
                 $auth_method = sanitizeInput((string) ($linked_login['user_auth_method'] ?? ''));
             }
@@ -239,7 +249,13 @@ if (isset($_POST['edit_contact'])) {
                 logAction("Contact", "Modify", "$session_name set the portal password of contact $name (login #" . intval($contact_user_id) . ")", $client_id, $contact_id);   // IT-RT13: explicit, so it never reads like the customer's own change
             }
         } else {
-            flash_alert("The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it.", 'warning');
+            // IT-RT15: reported in the ONE final flash (the immediate flash used to be overwritten by "Contact updated"), and below level 3 the contact e-mail of such a contact
+            // is held too (it used to change freely: the login is not editable here, but the e-mail is where its approval mail and reset link go)
+            $portal_login_note = "The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it.";
+            if (!$portal_level3 && strcasecmp(trim((string) ($_POST['email'] ?? '')), trim($existing_contact_email)) !== 0) {
+                $portal_held[] = 'the e-mail change (this contact has a portal login)';
+                $email = sanitizeInput($existing_contact_email);
+            }
             $send_email = 0;
         }
     // Create New User
@@ -388,9 +404,9 @@ if (isset($_POST['edit_contact'])) {
     customAction('contact_update', $contact_id);
 
     if ($portal_held || $gate_held) {
-        flash_alert("Contact <strong>$name</strong> updated, but " . implode(' and ', array_merge($portal_held, $gate_held)) . " was ignored (" . ($portal_held ? "only a level-3 user can create or change a contact's portal login" : '') . ($portal_held && $gate_held ? '; ' : '') . ($gate_held ? "while a client sign-off approval is pending in this department, only a level-3 user changes a contact's e-mail address or approver role" : '') . ").", 'warning');
+        flash_alert("Contact <strong>$name</strong> updated, but " . implode(' and ', array_merge($portal_held, $gate_held)) . " was ignored (" . ($portal_held ? "only a level-3 user can create or change a contact's portal login" : '') . ($portal_held && $gate_held ? '; ' : '') . ($gate_held ? "while a client sign-off approval is pending in this department, only a level-3 user changes a contact's e-mail address or approver role" : '') . ")." . (!empty($portal_login_note) ? " $portal_login_note" : ''), 'warning');
     } else {
-        flash_alert("Contact <strong>$name</strong> updated");
+        flash_alert("Contact <strong>$name</strong> updated" . (!empty($portal_login_note) ? ". $portal_login_note" : ''), !empty($portal_login_note) ? 'warning' : 'success');
     }
 
     redirect();
@@ -665,13 +681,19 @@ if (isset($_POST['bulk_edit_contact_role'])) {
             $contact_id = intval($contact_id);
 
             // Get Contact Details for Logging
-            $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id FROM contacts WHERE contact_id = $contact_id");
+            $sql = mysqli_query($mysqli,"SELECT contact_name, contact_client_id, contact_user_id FROM contacts WHERE contact_id = $contact_id");
             $row = mysqli_fetch_assoc($sql);
             $contact_name = sanitizeInput($row['contact_name']);
             $client_id = intval($row['contact_client_id']);
 
             enforceClientAccess();
 
+            // IT-RT15: the roles of a contact that has a portal login are level 3 (see edit_contact)
+            if (intval($row['contact_user_id'] ?? 0) > 0 && lookupUserPermission('module_client') < 3) {
+                $gate_skipped = ($gate_skipped ?? 0) + 1;
+                logAction("Contact", "Modify", "$session_name (below level 3) tried to change the contact role of $contact_name, who has a portal login: ignored", $client_id, $contact_id);
+                continue;
+            }
             // IT-RT15: THE sign-off rule (approvalGateLockedFor): the billing / technical roles decide who is mailed and can answer a pending client sign-off: below level 3 they are
             // not changed while the contact's department has one (the other contacts of the selection are still updated); every skipped contact is audited
             if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
@@ -1071,6 +1093,16 @@ if (isset($_GET['anonymize_contact'])) {
         mysqli_query($mysqli,"UPDATE logs SET log_description = '$description' WHERE log_id = $log_id AND log_client_id = $client_id");
     }
 
+
+    // IT-RT15: the Ticket History card (ticket_history rows: "Contact changed ... Pat to Sam", watcher e-mails) was never redacted. Rows of this contact's own tickets get the
+    // first-name / one-word-name rule too; rows of other tickets of the department only the full name / e-mail / phone, like the log rows.
+    $th_sql = mysqli_query($mysqli, "SELECT ticket_history_id, ticket_history_description, ticket_contact_id FROM ticket_history JOIN tickets ON ticket_id = ticket_history_ticket_id WHERE ticket_client_id = $client_id");
+    while ($th_sql && ($th = mysqli_fetch_assoc($th_sql))) {
+        $th_new = mb_strcut($redactText((string) $th['ticket_history_description'], intval($th['ticket_contact_id']) === $contact_id), 0, 255, 'UTF-8');
+        if ($th_new !== (string) $th['ticket_history_description']) {
+            mysqli_query($mysqli, "UPDATE ticket_history SET ticket_history_description = '" . mysqli_real_escape_string($mysqli, $th_new) . "' WHERE ticket_history_id = " . intval($th['ticket_history_id']));
+        }
+    }
 
     // Get all tickets this contact raised
     $contact_tickets_sql = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_client_id = $client_id AND ticket_contact_id =  $contact_id");

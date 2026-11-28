@@ -757,7 +757,7 @@ if (isset($_POST['edit_ticket_contact'])) {
     // Update Ticket History (IT-RT14: the count comes first and the names are cut to fit, so a long name cannot push it out of the 255 bytes)
     ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("$original_contact_name to $contact_name by $session_name"));
 
-    logAction("Ticket", "Edit", "$session_name changed the contact from $original_contact_name to $contact_name for ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
+    logAction("Ticket", "Edit", "$session_name changed the contact from " . logPlain($original_contact_name) . " to " . logPlain($contact_name) . " for ticket " . logPlain($ticket_prefix) . $ticket_number . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
 
     flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)." : ''));
 
