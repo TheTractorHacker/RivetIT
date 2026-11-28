@@ -49,8 +49,8 @@ try {
     $service = new OAuthService($mysqli, OAuthConfig::issuer($config_base_url), OAuthConfig::resource($config_base_url), null,
         OAuthHttp::limitedFetcher(OAuthConfig::cimd($mysqli)['mode'] === 'any'));
     [$status, $body] = $service->token($params['values']);
-    if ($status >= 400 && in_array($body['error'] ?? '', ['invalid_grant', 'invalid_client'], true)) {
-        OAuthHttp::recordGuessFailure($mysqli, (string) $body['error']);   // IT-RT14
+    if ($status >= 400 && OAuthHttp::countsAsGuess((string) ($body['error'] ?? ''))) {
+        OAuthHttp::recordGuessFailure($mysqli, (string) $body['error']);   // IT-RT14; IT-RT15: only invalid_client (failed client authentication) counts, not invalid_grant
     }
     OAuthHttp::json($status, $body, $status === 401 ? ['WWW-Authenticate' => ('Basic realm="' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' MCP"')] : []);
 } catch (\Throwable $e) {

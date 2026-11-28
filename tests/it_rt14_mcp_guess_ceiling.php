@@ -20,9 +20,9 @@ $rows = fn() => (int) $db->query("SELECT COUNT(*) FROM logs WHERE log_type = 'MC
 $from = function (string $ip) { $_SERVER['REMOTE_ADDR'] = $ip; unset($GLOBALS['session_ip']); };
 $from('203.0.113.9');
 dsF_ok(!OAuthHttp::guessCeilingSpent($db), '1a: a fresh address is not refused');
-for ($i = 0; $i < 19; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_grant'); }
+for ($i = 0; $i < 19; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client'); }
 dsF_ok(!OAuthHttp::guessCeilingSpent($db) && $rows() === 19, '1b: 19 failed grants are counted and still allowed (' . $rows() . ' rows)');
-OAuthHttp::recordGuessFailure($db, 'invalid_grant');
+OAuthHttp::recordGuessFailure($db, 'invalid_client');
 dsF_ok(OAuthHttp::guessCeilingSpent($db), '1c: the 20th failed grant makes the address bucket refused (counted in the database, Redis is down)');
 for ($i = 0; $i < 40; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client'); }
 dsF_ok($rows() === 25, '1d: rows are capped per bucket (' . $rows() . ' <= 25): a flood cannot write a row per request');
@@ -30,22 +30,25 @@ $from('198.51.100.7');
 dsF_ok(!OAuthHttp::guessCeilingSpent($db), '1e: another address is not affected');
 // another address of the same IPv6 /64 shares the bucket
 $from('2001:db8:1:2::5');
-for ($i = 0; $i < 20; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_grant'); }
+for ($i = 0; $i < 20; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client'); }
 $from('2001:db8:1:2:aaaa:bbbb:cccc:dddd');
 dsF_ok(OAuthHttp::guessCeilingSpent($db), '1f: an IPv6 /64 is ONE bucket');
 // independent of any shared "room": rows of a full install-wide family for ANOTHER log type do not suppress counting here
 $db->query("DELETE FROM logs");
 for ($i = 0; $i < 500; $i++) { $db->query("INSERT INTO logs SET log_type = 'Integration Token', log_action = 'Failed', log_description = 'x', log_ip = '192.0.2." . ($i % 250) . "'"); }
 $from('203.0.113.50');
-for ($i = 0; $i < 20; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_grant'); }
+for ($i = 0; $i < 20; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client'); }
 dsF_ok(OAuthHttp::guessCeilingSpent($db), '1g: other families\' rows (a full Integration Token family) do not stop this bucket being counted');
 // the install-wide cap bounds the table
 $db->query("DELETE FROM logs");
-for ($b = 1; $b <= 45; $b++) { $from("203.0.113.$b"); for ($i = 0; $i < 25; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_grant'); } }
-dsF_ok($rows() <= OAuthHttp::GUESS_ALL_ROWS, '1h: the install-wide row cap bounds the table (' . $rows() . ' rows from 45 addresses)');
-$from('203.0.113.1');
+for ($b = 1; $b <= 170; $b++) { $from('10.' . intdiv($b, 250) . '.' . ($b % 250) . '.1'); for ($i = 0; $i < 25; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client'); } }
+dsF_ok($rows() <= OAuthHttp::GUESS_ALL_ROWS, '1h: the install-wide row cap bounds the table (' . $rows() . ' rows from 170 addresses)');
+$from('10.0.1.1');
 dsF_ok(OAuthHttp::guessCeilingSpent($db), '1i: and an address that wrote its rows before the cap is still refused');
 // static: the token endpoint uses both
 $t = (string) file_get_contents($root . '/oauth/token.php');
-dsF_ok(str_contains($t, 'guessCeilingSpent($mysqli)') && str_contains($t, 'recordGuessFailure($mysqli'), '2: oauth/token.php checks the ceiling before any lookup and records failed grants');
+dsF_ok(str_contains($t, 'guessCeilingSpent($mysqli)') && str_contains($t, 'recordGuessFailure($mysqli') && str_contains($t, 'countsAsGuess('), '2: oauth/token.php checks the ceiling before any lookup and records failed grants');
+// IT-RT15: invalid_grant (a legitimate client's stale refresh token / used code) does not count; only a failed client authentication does
+dsF_ok(OAuthHttp::countsAsGuess('invalid_client') && !OAuthHttp::countsAsGuess('invalid_grant') && !OAuthHttp::countsAsGuess('invalid_request') && !OAuthHttp::countsAsGuess(''), '3a: only invalid_client counts toward the DB ceiling');
+dsF_ok(!str_contains($t, "['invalid_grant', 'invalid_client']"), '3b: oauth/token.php no longer records invalid_grant');
 dsF_done();

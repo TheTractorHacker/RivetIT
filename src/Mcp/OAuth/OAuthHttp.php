@@ -126,8 +126,19 @@ final class OAuthHttp
      */
     public const GUESS_BUCKET_MAX = 20;
     public const GUESS_BUCKET_ROWS = 25;
-    public const GUESS_ALL_ROWS = 1000;
+    public const GUESS_ALL_ROWS = 4000;   // IT-RT15: was 1000 (about 50 buckets switched the DB brake off for every fresh bucket); now only invalid_client rows are written, so legitimate traffic no longer feeds it. Residual (ACCEPTED, as for the other token endpoints): about 160 distinct address buckets that each fail 25 times still spend it.
     public const GUESS_WINDOW = 600;
+
+    /**
+     * IT-RT15: which token-endpoint errors count toward the DB guess ceiling. ONLY a failed client authentication (invalid_client: an unknown client_id / a credential where none
+     * is accepted) does. invalid_grant (a used, expired or revoked code or refresh token) is what a legitimate client behind a shared egress address produces all day (a stale
+     * refresh token retried in a loop), and counting it refused every token request of that address bucket, valid refreshes of other users included, also with Redis up. Guessing
+     * a code / refresh token stays bounded by the per-minute counters (the secrets are high-entropy, single-use and PKCE-bound).
+     */
+    public static function countsAsGuess(string $error): bool
+    {
+        return $error === 'invalid_client';
+    }
 
     /** true when this address bucket already failed too often in the window (counted in the database, so it holds without Redis). Fails open on a database error. */
     public static function guessCeilingSpent(\mysqli $db): bool
