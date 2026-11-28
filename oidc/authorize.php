@@ -141,18 +141,19 @@ if (isset($v['client_id'])) {
         header('Retry-After: 60');
         $refuse(429, 'authorize', 'pending_rate_limited', (int) $client['client_id'], 0, 'Please wait a moment', 'Too many sign-in requests were started from this network. Try again in a minute.');
     }
-    // IT-RT14: an install-wide bound on LIVE pending requests (each lives 5 minutes), counted in the database so it holds whatever the local counters do: the per-bucket 120 a minute has no
-    // install-wide ceiling behind it, and many /64s could store a row each, indefinitely. 2000 live requests is far above any real sign-in rush.
-    try {
-        $livePending = (int) (($mysqli->query('SELECT COUNT(*) FROM oidc_pending WHERE opend_expires_at > NOW()')->fetch_row()[0]) ?? 0);
-    } catch (\Throwable $e) {
-        $livePending = 0;
-    }
-    if ($livePending >= 2000) {
-        header('Retry-After: 60');
-        $refuse(429, 'authorize', 'pending_install_limit', (int) $client['client_id'], 0, 'Please wait a moment', 'Too many sign-in requests are waiting. Try again in a minute.');
-    }
     $pendingId = $provider->createPending($client, $req);
+    // IT-RT15: the table is bounded by EVICTION, never by refusing a request. IT-RT14 refused every new sign-in once 2000 unexpired rows existed, so an anonymous caller
+    // (rows are written before any login) could shut SSO down for everyone with a few addresses. Now, above a high-water mark (5000 unconsumed live rows, far above a real
+    // sign-in rush: they live 5 minutes) the OLDEST unconsumed rows are deleted; the newest request (a real user's, just made) is never the one dropped, and the per-address-bucket
+    // rate limit above is what limits any one source.
+    try {
+        $liveRows = (int) (($mysqli->query('SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()')->fetch_row()[0]) ?? 0);
+        if ($liveRows > 5000) {
+            $over = $liveRows - 4500;   // trim to a margin under the mark so the next requests do not each pay for a trim
+            $keep = $mysqli->real_escape_string(\ITFlow\Oidc\OidcProvider::hash($pendingId));
+            $mysqli->query("DELETE FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' ORDER BY opend_created_at ASC LIMIT $over");
+        }
+    } catch (\Throwable $e) { /* the request itself is unaffected */ }
     $setPendingCookie($pendingId);
     $_COOKIE[OIDC_PENDING_COOKIE] = $pendingId;
     $pending = $provider->loadPending($pendingId);

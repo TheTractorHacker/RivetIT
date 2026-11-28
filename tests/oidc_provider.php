@@ -462,16 +462,16 @@ echo "== authorize: who is signing in\n";
 rlReset();
 $r = http('GET', '/oidc/authorize?' . authq(['next' => 'https://evil.example/', 'redirect' => '//evil.example', 'last_visited' => b64u('https://evil.example')]));
 t('no session: login redirect target is fixed; extra redirect-looking params are ignored', $r['status'] === 302 && $r['loc'] === '/login.php');
-// IT-RT14: an install-wide, database-counted bound on LIVE pending requests (2000): at the bound a new authorize request is refused (429) and stores nothing; below it, requests work again
+// IT-RT15: the table is bounded by EVICTION of the oldest unconsumed rows, never by refusing sign-ins (IT-RT14 refused at 2000 live rows: a pre-auth lockout of every SSO sign-in)
 $mysqli->query("INSERT INTO oidc_pending (opend_hash, opend_client_id, opend_redirect_uri, opend_scope, opend_state, opend_nonce, opend_challenge, opend_force_login, opend_max_age, opend_expires_at)
-    SELECT SHA2(CONCAT('r14fill', seq), 256), 1, 'https://r14.example/cb', 'openid', 's', 'n', 'c', 0, 0, NOW() + INTERVAL 5 MINUTE FROM seq_1_to_2000");
+    SELECT SHA2(CONCAT('r14fill', seq), 256), 1, 'https://r14.example/cb', 'openid', 's', 'n', 'c', 0, 0, NOW() + INTERVAL 5 MINUTE FROM seq_1_to_5200");
 rlReset();
 $r = http('GET', '/oidc/authorize?' . authq());
-t('IT-RT14: with 2000 live pending requests a new authorize request is refused (429)', $r['status'] === 429, 'status ' . $r['status']);
+t('IT-RT15: with 5200 live pending requests a new authorize request STILL works (login redirect, no 429)', $r['status'] === 302 && $r['loc'] === '/login.php', 'status ' . $r['status']);
+$left = (int) $mysqli->query("SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()")->fetch_row()[0];
+t('IT-RT15: the table was trimmed to the margin under the high-water mark (oldest rows evicted), the new row kept', $left <= 4501 && $left >= 4400, 'live rows ' . $left);
 $mysqli->query("DELETE FROM oidc_pending WHERE opend_redirect_uri = 'https://r14.example/cb'");
 rlReset();
-$r = http('GET', '/oidc/authorize?' . authq());
-t('IT-RT14: below the bound the same request works again (login redirect)', $r['status'] === 302 && $r['loc'] === '/login.php', 'status ' . $r['status']);
 $r = http('GET', '/oidc/authorize');
 t('resume without a pending cookie: plain page', $r['status'] === 400 && $r['loc'] === null);
 $r = http('GET', '/oidc/authorize?next=https://evil.example', ['cookie' => 'rivet_oidc_pending=' . b64u(random_bytes(32))]);
