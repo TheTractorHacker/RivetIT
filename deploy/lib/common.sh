@@ -102,6 +102,8 @@ mysql_require_sandbox() {
     # The dump may only restore these values (the filter allows SET ... = @OLD_x only for a variable saved from the same system variable and
     # refuses a trigger/routine body that touches it) or set one from a short list of harmless modes. MariaDB also gets a per-statement time limit,
     # so a trigger that loops (or a SLEEP-like call) ends in an error instead of hanging the restore.
+    # IT-RT15: and a pinned session time zone ('+00:00'): a DEFAULT / CHECK / generated column / trigger that reads NOW() against UTC_TIMESTAMP() (or converts a TIMESTAMP)
+    # gave the OS zone of whichever server ran it, so the test import and the target could differ.
     MYSQL_SANDBOX_ARGS+=(--default-character-set=utf8mb4)
     if [[ "${help_text}" == *"--sandbox"* ]]; then
         # IT-RT6: the time limit sits in a MariaDB-only executable comment. The CLIENT being MariaDB (Debian's default-mysql-client) says nothing about the
@@ -109,9 +111,9 @@ mysql_require_sandbox() {
         # (a hostile looping statement used to hold a restore for up to an hour); RIVETIT_RESTORE_STATEMENT_TIMEOUT raises it for a huge table.
         local stmt_s="${RIVETIT_RESTORE_STATEMENT_TIMEOUT:-900}"
         [[ "${stmt_s}" =~ ^[0-9]+$ && "${stmt_s}" -ge 1 ]] || stmt_s=900
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}' /*M!100108 , max_statement_time=${stmt_s} */")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00' /*M!100108 , max_statement_time=${stmt_s} */")
     else
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}'")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00'")
     fi
 }
 
@@ -286,7 +288,7 @@ _preflight_start_temp_instance() {
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
     # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).
     "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
-        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
+        --symbolic-links=0 --default-time-zone='+00:00' --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
         --local-infile=0 --secure-file-priv="${d}/tmp" >"${c}/err.log" 2>&1 &
     _PREFLIGHT_TEMP_PID=$!
     # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it. An

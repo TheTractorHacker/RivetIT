@@ -103,7 +103,7 @@ rt14_refuse('DROP TABLE IF EXISTS 123', "DROP TABLE IF EXISTS 123;\n");
 rt14_refuse('DROP TABLE IF EXISTS a keyword', "DROP TABLE IF EXISTS READ;\n");
 rt14_refuse('DROP VIEW with a list item that is a keyword', "DROP VIEW IF EXISTS `a`, WRITE;\n");
 rt14_accept('DROP TABLE IF EXISTS `x`', "DROP TABLE IF EXISTS `x`;\n");
-rt14_accept('DROP TABLE IF EXISTS plain_name', "DROP TABLE IF EXISTS plain_name;\n");
+rt14_refuse('DROP TABLE IF EXISTS plain_name (IT-RT15: backtick names only)', "DROP TABLE IF EXISTS plain_name;\n");
 rt14_accept('DROP TABLE IF EXISTS `a`, `b` (list)', "DROP TABLE IF EXISTS `a`, `b`;\n");
 rt14_refuse('LOCK TABLES with no lock type', "LOCK TABLES `a`;\n");
 rt14_refuse('LOCK TABLES, no type on the second name', "LOCK TABLES `a` WRITE, `b`;\n");

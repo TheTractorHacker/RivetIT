@@ -54,7 +54,7 @@ rt11_refuse("IT-RT12: DEFAULT uuid() in the last column", "CREATE TABLE `t` (\n 
 
 // --- multi-table DROP --------------------------------------------------------------------------------------------------------------------------------
 rt11_accept('DROP TABLE IF EXISTS a, b', "DROP TABLE IF EXISTS `a`, `b`;\n");
-rt11_accept('DROP VIEW IF EXISTS a, b, c', "DROP VIEW IF EXISTS `a`, `b`, c;\n");
+rt11_accept('DROP VIEW IF EXISTS a, b, c', "DROP VIEW IF EXISTS `a`, `b`, `c`;\n");
 rt11_refuse('DROP TABLE a, b without IF EXISTS (the second name may not exist)', "DROP TABLE `a`, `b`;\n");
 rt11_refuse('DROP TABLE a, b.c (qualified)', "DROP TABLE IF EXISTS `a`, `other`.`c`;\n");
 rt11_refuse('DROP TABLE a, (trailing comma)', "DROP TABLE IF EXISTS `a`,;\n");

@@ -98,6 +98,11 @@ final class RivetSqlDumpFilter
     private int $stmtLine = 1;
     private int $stmtPos = -1;      // buffer offset of the statement's first token (-1 = already converted to $stmtLine)
     private int $tokOverflow = 0;
+    /** IT-RT15: paren depth of the CREATE statement being read, and whether a body-opening BEGIN (depth 0, not an alias / column / name) has been seen: kept while reading, so a "-- " comment line does not rescan the tokens (it was quadratic) and a bare column named begin cannot switch the check off */
+    private int $stmtDepth = 0;
+    private bool $stmtBegin = false;
+    /** IT-RT15: identifiers of a CREATE statement seen AFTER the 4096-token cap (names of views a long view / trigger / routine reads must still reach noteNames) */
+    private array $ovNames = [];
     /** IT-RT13: state of the CONVERT_TZ( call being read in a view: depth, argument index, tokens seen in the current zone argument (null = none) */
     private ?array $ctz = null;
     /** IT-RT14: the current statement called CONVERT_TZ( (set in token(), read and cleared by endStatement()) */
@@ -487,13 +492,7 @@ final class RivetSqlDumpFilter
                         // wizard's drop-all) to the server. The same text with a BEGIN block is fine, and so is a comment without the delimiter.
                         $kind = self::createHead($this->tok)[0];
                         if (in_array($kind, ['PROCEDURE', 'FUNCTION', 'TRIGGER'], true)) {
-                            $hasBegin = false;
-                            foreach ($this->tok as $tk) {
-                                if ($tk[0] === 'W' && $tk[1] === 'BEGIN') {
-                                    $hasBegin = true;
-                                    break;
-                                }
-                            }
+                            $hasBegin = $this->stmtBegin;
                             $nl = strpos($b, "\n", $p);
                             $line = substr($b, $p, ($nl === false ? $len : $nl) - $p);
                             if (!$hasBegin && str_contains($line, $this->delim)) {
@@ -693,7 +692,11 @@ final class RivetSqlDumpFilter
             return;
         }
         $c = &$this->ctz;
-        if ($type === 'V' || ($type === 'W' && in_array($text, ['SELECT', 'FROM', 'WITH', 'VALUES', 'TABLE'], true))) {
+        $prev = (string) $c['prev'];
+        $c['prev'] = $type === 'W' ? $text : '';
+        // IT-RT15: FROM is the keyword of TRIM(BOTH x FROM a) / EXTRACT(YEAR FROM a), not a sub-select: allowed only directly inside those two calls (SELECT is refused everywhere)
+        $fromOk = $text === 'FROM' && $type === 'W' && $c['d'] >= 2 && in_array(end($c['st']), ['TRIM', 'EXTRACT'], true);
+        if ($type === 'V' || ($type === 'W' && !$fromOk && in_array($text, ['SELECT', 'FROM', 'WITH', 'VALUES', 'TABLE'], true))) {
             $this->fail('CONVERT_TZ() arguments may not hold a sub-select or a variable');
         }
         if ($type === 'P' && $text === '(') {
@@ -701,9 +704,13 @@ final class RivetSqlDumpFilter
                 $this->fail('CONVERT_TZ() zone arguments must be string literals');
             }
             $c['d']++;
+            $c['st'][] = $prev;
             return;
         }
         if ($type === 'P' && $text === ')') {
+            if ($c['d'] > 1) {
+                array_pop($c['st']);
+            }
             $c['d']--;
             if ($c['d'] === 0) {
                 $ok = $c['a'] === 2 && $c['n'] === 1;
@@ -753,7 +760,12 @@ final class RivetSqlDumpFilter
                 return ['', 0];
             }
             if (in_array($tx, ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT', 'TABLE', 'INDEX', 'DATABASE', 'SCHEMA', 'USER', 'ROLE', 'SEQUENCE', 'SERVER'], true)) {
-                return [$tx, $i + 1];
+                $at = $i + 1;
+                // IT-RT15: an optional IF NOT EXISTS sits between the kind word and the object name (noteNames() recorded the view as "if")
+                if (($t[$at][0] ?? '') === 'W' && $t[$at][1] === 'IF' && ($t[$at + 1][1] ?? '') === 'NOT' && ($t[$at + 2][1] ?? '') === 'EXISTS') {
+                    $at += 3;
+                }
+                return [$tx, $at];
             }
             $i++;
             if ($tx === 'DEFINER' && ($t[$i - 2][1] ?? '') === 'SECURITY') {
@@ -821,9 +833,14 @@ final class RivetSqlDumpFilter
         }
     }
 
-    private function isOwnSchemaInView(string $name): bool
+    private function isOwnSchemaInView(string $name, bool $quoted = true): bool
     {
         if ($this->ownSchema === '' || !$this->isViewStatement()) {
+            return false;
+        }
+
+        // IT-RT15: a bare word reaches here upper-cased: its spelling is unknown, so an exact-case match is only possible for a `quoted` name (an all-caps target schema let `rivetit`.t through)
+        if (!$quoted && !$this->ownSchemaCi) {
             return false;
         }
 
@@ -845,6 +862,18 @@ final class RivetSqlDumpFilter
         }
         if ($type === 'P' && $text === ';') {
             $this->sawSemi = true;
+        }
+        if ($type === 'P' && $text === '(') {
+            $this->stmtDepth++;
+        } elseif ($type === 'P' && $text === ')' && $this->stmtDepth > 0) {
+            $this->stmtDepth--;
+        } elseif ($type === 'W' && $text === 'BEGIN' && !$this->stmtBegin && $this->stmtDepth === 0 && ($this->tok[0][1] ?? '') === 'CREATE') {
+            $pv = $this->l1;
+            $alias = $pv !== null && (($pv[0] === 'W' && in_array($pv[1], ['AS', 'SELECT', 'DISTINCT', 'ALL', 'FROM', 'WHERE', 'BY', 'ON', 'AND', 'OR', 'NOT', 'SET', 'INTO', 'JOIN', 'TABLE', 'VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EXISTS'], true))
+                || ($pv[0] === 'P' && in_array($pv[1], [',', '.', '=', '+', '-', '*', '/'], true)));
+            if (!$alias) {
+                $this->stmtBegin = true;
+            }
         }
         if ($type === 'P' && $text === '(' && $this->l1 !== null && $this->l1[0] === 'Q'
             && !($this->l2 !== null && $this->l2[0] === 'P' && $this->l2[1] === '.')
@@ -873,7 +902,7 @@ final class RivetSqlDumpFilter
             if (!$this->isViewStatement() || $this->ctz !== null) {
                 $this->fail('CONVERT_TZ() is only accepted in a view, with the zone names as string literals (the value differs between the test server and the target)');
             }
-            $this->ctz = ['d' => 1, 'a' => 0, 'n' => 0];
+            $this->ctz = ['d' => 1, 'a' => 0, 'n' => 0, 'st' => [], 'prev' => ''];
             $this->stmtCtz = true;
         }
         if ($type === 'P' && $text === '(' && $this->l1 !== null && in_array($this->l1[0], ['W', 'Q'], true)
@@ -947,7 +976,7 @@ final class RivetSqlDumpFilter
         if ($l1 !== null && $l1[0] === 'P' && $l1[1] === '.' && $l2 !== null) {
             // name . name : a qualified reference. First part = schema (or a table/alias/NEW/OLD, which is fine unless it is an existing schema).
             // IT-RT4: the deny list is checked for ANY word before a ".", digit-led names ("1db.users") included; a real number never equals a schema.
-            if (($l2[0] === 'Q' || $l2[0] === 'W') && isset($this->deny[strtolower(trim($l2[1], '`'))]) && !$this->isOwnSchemaInView(trim($l2[1], '`'))) {
+            if (($l2[0] === 'Q' || $l2[0] === 'W') && isset($this->deny[strtolower(trim($l2[1], '`'))]) && !$this->isOwnSchemaInView(trim($l2[1], '`'), $l2[0] === 'Q')) {
                 $this->fail('a reference to the schema "' . substr(trim($l2[1], '`'), 0, 40) . '" (another database on this server)');
             }
             if ($this->isIdent($l2) && ($this->isIdent([$type, $text]) || ($type === 'P' && $text === '*'))) {
@@ -977,6 +1006,12 @@ final class RivetSqlDumpFilter
             $this->tok[] = [$type, $text];
         } else {
             $this->tokOverflow++;
+            if (($this->tok[0][1] ?? '') === 'CREATE' && count($this->ovNames) < 200000) {
+                $k = self::identKey([$type, $text]);
+                if ($k !== null) {
+                    $this->ovNames[$k] = true;
+                }
+            }
         }
     }
 
@@ -999,15 +1034,13 @@ final class RivetSqlDumpFilter
     }
 
     /** @param array{0:string,1:string} $t a Q token or a word that is not a number (1, 1.5, 1E5, 0x1F are not qualified names; "1db" is a name) */
-    /** IT-RT14: a name the server accepts as a table name in DROP / LOCK TABLES: a backtick name, or a bare word that is a plain identifier and not a keyword of those statements */
+    /**
+     * IT-RT15: a name accepted in DROP / LOCK TABLES: a backtick name only. Every dumper (mysqldump, mariadb-dump, the in-app dump) quotes them, and any bare
+     * word that is not on a hand-kept list ("ORDER", "GROUP", "LIMIT", "UNION" ...) is a syntax error (1064) for the server, after the wizard's drop-all.
+     */
     private static function plainTableName(array $t): bool
     {
-        if ($t[0] === 'Q') {
-            return true;
-        }
-
-        return $t[0] === 'W' && preg_match('/^[A-Z_$][A-Z0-9_$]*$/', $t[1]) === 1
-            && !in_array($t[1], ['IF', 'EXISTS', 'READ', 'WRITE', 'LOCAL', 'LOW_PRIORITY', 'KEY', 'INDEX', 'SELECT', 'FROM', 'WHERE', 'TABLE', 'TABLES', 'VIEW', 'RESTRICT', 'CASCADE', 'TEMPORARY', 'WAIT', 'NOWAIT', 'AND', 'OR', 'NOT', 'NULL', 'ON', 'AS', 'BY', 'IN', 'IS', 'TO', 'FOR', 'ALL'], true);
+        return $t[0] === 'Q';
     }
 
     private function isIdent(array $t): bool
@@ -1177,7 +1210,7 @@ final class RivetSqlDumpFilter
      * time-zone tables) and the target (with them) differ: finish() refuses that combination whatever the statement order.
      * @param list<array{0:string,1:string}> $t
      */
-    private function noteNames(array $t, bool $hadCtz): void
+    private function noteNames(array $t, bool $hadCtz, array $ovNames = []): void
     {
         [$kind, $at] = self::createHead($t);
         if (!in_array($kind, ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true)) {
@@ -1199,8 +1232,10 @@ final class RivetSqlDumpFilter
             }
             $names[$k] = true;
         }
+        $names += $ovNames;
         if ($kind === 'VIEW') {
-            $this->viewRefs[$own] = $names;
+            // IT-RT15: merged, not replaced: a later CREATE OR REPLACE VIEW of the same name must not forget what an earlier definition read (INSERT through the first one)
+            $this->viewRefs[$own] = ($this->viewRefs[$own] ?? []) + $names;
             if ($hadCtz) {
                 $this->ctzViews[$own] = true;
             }
@@ -1240,6 +1275,8 @@ final class RivetSqlDumpFilter
         $this->clientDirty = false;
         $t = $this->tok;
         $over = $this->tokOverflow;
+        $ovNames = $this->ovNames;
+        $this->ovNames = [];
         $sel = $this->sawSelect;
         $qual = $this->sawQual;
         $semi = $this->sawSemi;
@@ -1250,6 +1287,8 @@ final class RivetSqlDumpFilter
         $this->insClock = false;
         $this->tok = [];
         $this->tokOverflow = 0;
+        $this->stmtDepth = 0;
+        $this->stmtBegin = false;
         $hadCtz = $this->stmtCtz;
         $this->stmtCtz = false;
         if ($this->ctz !== null) {
@@ -1268,7 +1307,7 @@ final class RivetSqlDumpFilter
         if ($first === 'CREATE') {
             $this->tableOverflow = $over;
             $routine = $this->checkCreate($t, $sel, $qual);
-            $this->noteNames($t, $hadCtz);
+            $this->noteNames($t, $hadCtz, $ovNames);
         } elseif ($first === 'INSERT' || $first === 'REPLACE') {
             foreach (array_slice($t, 1, 6) as $tk) {
                 $k = self::identKey($tk);
@@ -2223,6 +2262,9 @@ final class RivetSqlDumpFilter
                     $this->fail('SQL_MODE may only be set to a plain string literal');
                 }
             } elseif ($vt === 'P' && $vx === '-' && ($t[$i + 1][0] ?? '') === 'W' && ctype_digit($t[$i + 1][1])) {
+                if ($name === 'TIME_ZONE') {
+                    $this->fail('TIME_ZONE may only be set to \'+00:00\' (or restored from the variable that saved it), not a number');   // IT-RT15: SET time_zone = -5 passed here and the server refuses it
+                }
                 if ($restore) {
                     // IT-RT6: "SET SQL_MODE = -1" (and a negative character set / collation id) skipped every check of the value
                     $this->fail($name . ' may only be set to a plain string literal or a saved user variable');

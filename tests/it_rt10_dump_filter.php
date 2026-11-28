@@ -74,7 +74,7 @@ rt10_refuse('SET session.x still refused', $trig("SET session.max_statement_time
 
 // --- DROP / LOCK TABLES exact shapes (the server refuses the rest after the drops) ---------------------------------------------------------------------------
 rt10_accept('DROP TABLE IF EXISTS `x`', "DROP TABLE IF EXISTS `x`;\n");
-rt10_accept('DROP VIEW x', "DROP VIEW x;\n");
+rt10_accept('DROP VIEW x', "DROP VIEW `x`;\n");
 rt10_accept('DROP TRIGGER IF EXISTS `x`', "DROP TRIGGER IF EXISTS `x`;\n");
 rt10_refuse('DROP TABLE with a trailing statement fragment', "DROP TABLE IF EXISTS `zz1` -- x\nSET SESSION foo = 1;\n");
 rt10_refuse('DROP TABLE a, b', "DROP TABLE `a`, `b`;\n");
