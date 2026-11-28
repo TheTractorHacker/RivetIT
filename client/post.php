@@ -435,6 +435,18 @@ if (isset($_GET['approve_ticket_task'])) {
         exit;
     }
 
+    // IT-RT15: the person answering must not be the agent who asked for the sign-off, nor an agent account when the requester is a technician below full Support access
+    // (a level-2 technician can name his own address or make himself a department contact). The refusal is audited and the approval stays pending.
+    require_once __DIR__ . '/../includes/portal_approval_guard.php';
+    $raw_contact_email = (string) ($contact['contact_email'] ?? $session_contact_email);   // the raw address (session_contact_email is SQL-escaped)
+    $self_signoff = portalApprovalSelfSignoffReason($mysqli, $raw_contact_email, (int) $session_user_id, intval($approval_row['approval_created_by']));
+    if ($self_signoff !== '') {
+        logAction('Task', 'Blocked', 'Portal approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') by ' . logPlain($session_contact_email) . ' refused: ' . $self_signoff, $session_client_id, $task_id);
+        flash_alert('This approval cannot be answered from your account. Ask another contact of your department to answer it.', 'warning');
+        redirect();
+        exit;
+    }
+
     $task_name = nullable_htmlentities($approval_row['task_name']);
     $scope = nullable_htmlentities($approval_row['approval_scope']);
     $type = nullable_htmlentities($approval_row['approval_type']);
@@ -445,17 +457,24 @@ if (isset($_GET['approve_ticket_task'])) {
 
     // Approve
     mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = $session_user_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'");
-
+    // IT-RT15: a click that matched no pending row (another contact, or the link used twice, answered first) must not report success, notify or log 'approved' again
+    if (mysqli_affected_rows($mysqli) < 1) {
+        flash_alert('That task has already been answered', 'warning');
+        redirect();
+        exit;
+    }
 
     // Notify tech
-    // htmlspecialchars() is not SQL escaping: a task name ending in a backslash broke this statement and 500'd the approver (IT-DS-175).
-    $task_name_sql = mysqli_real_escape_string($mysqli, (string) $task_name);
-    // IT-RT14: a PROJECT task has no ticket (task_ticket_id 0): the notice said "ticket task" and linked to ticket.php?ticket_id=0
+    // IT-RT15: the notice is stored from the RAW task name (it is escaped where shown; the entity-encoded copy overflowed notifications.notification (1000) after the approval had committed,
+    // 500ing the approver) and cut to fit; type 'Ticket' for project tasks too, like the guest path (no push category maps a 'Task' type).
+    $task_raw = mb_strcut((string) $approval_row['task_name'], 0, 400, 'UTF-8');
     if ($ticket_id > 0) {
-        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_contact_email approved ticket task $task_name_sql', notification_action = 'ticket.php?ticket_id=$ticket_id&client_id=$session_client_id', notification_client_id = $session_client_id, notification_user_id = $created_by");
+        $note_text = mysqli_real_escape_string($mysqli, mb_strcut($raw_contact_email . ' approved ticket task ' . $task_raw, 0, 900, 'UTF-8'));
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = 'ticket.php?ticket_id=$ticket_id&client_id=$session_client_id', notification_client_id = $session_client_id, notification_user_id = $created_by");
     } else {
         $project_action = $project_id > 0 ? "project_details.php?project_id=$project_id&client_id=$session_client_id" : '';
-        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Task', notification = '$session_contact_email approved project task $task_name_sql', notification_action = " . ($project_action !== '' ? "'" . mysqli_real_escape_string($mysqli, $project_action) . "'" : 'NULL') . ", notification_client_id = $session_client_id, notification_user_id = $created_by");
+        $note_text = mysqli_real_escape_string($mysqli, mb_strcut($raw_contact_email . ' approved project task ' . $task_raw, 0, 900, 'UTF-8'));
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = " . ($project_action !== '' ? "'" . mysqli_real_escape_string($mysqli, $project_action) . "'" : 'NULL') . ", notification_client_id = $session_client_id, notification_user_id = $created_by");
     }
     // TODO: Email agent
 

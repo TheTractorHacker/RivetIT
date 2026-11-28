@@ -15,7 +15,7 @@ $g = ['session_client_id' => 1, 'session_contact_id' => 3, 'session_user_id' => 
 $notes = fn() => mysqli_fetch_all($q("SELECT notification_type, notification, notification_action FROM notifications ORDER BY notification_id"), MYSQLI_ASSOC);
 $r = sec_run('client/post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => 901, 'approval_url_key' => 'k1', 'csrf_token' => 't']], $g);
 $n = $notes();
-$ok(count($n) === 1 && $n[0]['notification_type'] === 'Task' && str_contains($n[0]['notification'], 'project task') && !str_contains((string) $n[0]['notification_action'], 'ticket_id=0') && str_contains((string) $n[0]['notification_action'], 'project_id=77'), "project task: a 'Task' notice linking the project, not ticket 0 (" . json_encode($n) . ") [$r]");
+$ok(count($n) === 1 && $n[0]['notification_type'] === 'Ticket' && str_contains($n[0]['notification'], 'project task') && !str_contains((string) $n[0]['notification_action'], 'ticket_id=0') && str_contains((string) $n[0]['notification_action'], 'project_id=77'), "project task: a 'Ticket'-type notice (the type every push category maps; IT-RT15) linking the project, not ticket 0 (" . json_encode($n) . ") [$r]");
 $q("DELETE FROM notifications");
 sec_run('client/post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 802, 'approval_id' => 902, 'approval_url_key' => 'k2', 'csrf_token' => 't']], $g);
 $n = $notes();
