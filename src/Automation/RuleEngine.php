@@ -161,7 +161,6 @@ final class RuleEngine
         return $this->finish($rule, $event, $chain, $status, $message, (int) round((microtime(true) - $t0) * 1000));
     }
 
-    /** Writes the run log, and the audit trail row the older "Recent activity" list reads. @return array{rule_id:int, ok:bool, status:string, message:string, run_id:int} */
     /** One line of plain text: control characters and the Unicode line/paragraph separators become spaces. */
     public static function oneLine(string $text): string
     {
@@ -171,6 +170,7 @@ final class RuleEngine
         return preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', $text) ?? $text;
     }
 
+    /** Writes the run log, and the audit trail row the older "Recent activity" list reads. @return array{rule_id:int, ok:bool, status:string, message:string, run_id:int} */
     private function finish(array $rule, string $event, array $chain, string $status, string $message, int $ms): array
     {
         $ruleId = (int) $rule['rule_id'];
