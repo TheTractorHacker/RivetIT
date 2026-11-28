@@ -47,4 +47,24 @@ rm -f "$W/ckdone"
   main --app-dir="$W/app" --passphrase-file="$W/pp" --dest="$D" --no-offsite >"$W/out.log" 2>&1; echo "RC=$?" >> "$W/out.log" )
 rc="$(grep -o 'RC=[0-9]*' "$W/out.log" | tail -1 | cut -d= -f2)"
 [[ "$rc" == 0 && -f "$W/ckdone" ]] && ok "planted <archive>.unrestorable directory: the run still ends 0 and reaches the checksum" || bad "retention aborted the run: rc=$rc checksum=$([[ -f "$W/ckdone" ]] && echo y || echo n) ($(grep -v '^$' "$W/out.log" | tail -2 | tr '\n' ' ' | cut -c1-200))"
+# ---- (3) retention keeps the newest restorable archive PER INSTANCE and the settings-key of a kept archive
+CL="$W/cl.sh"; src deploy/backup.sh | awk '/^cleanup_old_backups\(\) \{/,/^}/' > "$CL"
+D3="$W/dest3"; mkdir -p "$D3"
+mk(){ : > "$D3/$1"; touch -d "$2 days ago" "$D3/$1"; }
+mk backup-dbA-20250101T000000Z.tar.gz.enc 40; mk backup-dbA-20250102T000000Z.tar.gz.enc 30; mk backup-dbB-20250101T000000Z.tar.gz.enc 40
+mk backup-dbA-20250102T000000Z.settings-key 30; mk backup-dbA-20250101T000000Z.settings-key 40
+( set +e; DEST="$D3"; RETENTION_DAYS=14; info(){ :; }; warn(){ :; }; rivetit_stage_root(){ echo "$W/stage"; }; . "$CL"; cleanup_old_backups ) >/dev/null 2>&1
+left="$(ls "$D3" | tr '\n' ' ')"
+if [[ "$BEF" == 1 ]]; then [[ "$left" != *dbB-2025* ]] && echo "(before: instance B's only archive aged out: $left)"; else
+[[ "$left" == *backup-dbA-20250102T000000Z.tar.gz.enc* && "$left" == *backup-dbB-20250101T000000Z.tar.gz.enc* && "$left" != *backup-dbA-20250101T000000Z.tar.gz.enc* && "$left" == *backup-dbA-20250102T000000Z.settings-key* && "$left" != *backup-dbA-20250101T000000Z.settings-key* ]] && ok "newest restorable archive of EACH instance kept, with its settings-key ($left)" || bad "retention scope: $left"; fi
+# ---- (4) update.sh --accept-unverified-backup
+UPD="$W/upd.sh"; src deploy/update.sh | awk '/^run_pre_update_backup\(\) \{/,/^}/' > "$UPD"
+for code in 6 4 3 5 1; do for acc in 0 1; do
+  out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; ACCEPT_UNVERIFIED_BACKUP=$acc; announce(){ :; }; success(){ echo SUCCESS; }; warn(){ echo WARN; }; die(){ echo "DIE"; exit 9; }
+     printf '#!/bin/sh\nexit %s\n' "$code" > "$W/backup.sh"; chmod 755 "$W/backup.sh"; . "$UPD"; run_pre_update_backup; echo "CONT" ) 2>&1 | tr '\n' ' ')"
+  case "$code$acc" in
+    60|40|30|50|10|51|11) [[ "$out" == DIE* ]] && ok "update.sh: exit $code, flag=$acc stops" || bad "upd $code/$acc: $out";;
+    61|41|31) [[ "$out" == *CONT* ]] && ok "update.sh: exit $code with --accept-unverified-backup goes on" || bad "upd $code/$acc: $out";;
+  esac
+done; done
 exit "$fail"

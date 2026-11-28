@@ -221,14 +221,14 @@ Neither given: this script refuses to run and explains both options.
 Other options:
   --no-pre-restore-backup-confirmed
                               Skip taking a safety backup of --app-dir's
-                              current state before overwriting it.
-  --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
-                              reports a problem with it (exit 3-6, e.g. 5 = its database dump would
-                              be refused). Default: warn loudly and go on (the archive is kept). Without
+                              current state before overwriting it. Without
                               this flag a safety backup always runs, using
                               --passphrase-file if given or otherwise a
                               freshly generated one-off passphrase this
                               script prints and saves next to that backup.
+  --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
+                              reports a problem with it (exit 3-6, e.g. 5 = its database dump would
+                              be refused). Default: warn loudly and go on (the archive is kept).
   --unattended                 Cron-friendly: log file only, no terminal echo.
   --allow-unsigned             Restore a zip whose signature is missing or does not verify (zips made before backup signing existed, or
                               signed under a key you do not have). NEVER the default: only after verifying where the zip came from.

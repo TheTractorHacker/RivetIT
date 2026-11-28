@@ -47,7 +47,7 @@ out="$(runres deploy/restore_admin_zip.sh 5 1 "")"
 # --- (3) update.sh
 UPD="$W/upd.sh"; src deploy/update.sh | awk '/^run_pre_update_backup\(\) \{/,/^}/' > "$UPD"
 for code in 5 6 1 0; do
-  out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; announce(){ :; }; success(){ echo SUCCESS; }; warn(){ :; }; die(){ echo "DIE: $*"; exit 9; }
+  out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; ACCEPT_UNVERIFIED_BACKUP=0; announce(){ :; }; success(){ echo SUCCESS; }; warn(){ :; }; die(){ echo "DIE: $*"; exit 9; }
      printf '#!/bin/sh\nexit %s\n' "$code" > "$W/backup.sh"; chmod 755 "$W/backup.sh"; . "$UPD"; run_pre_update_backup ) 2>&1)"
   case "$code" in
     5) [[ "$out" == DIE:*REFUSED* ]] && ok "update.sh: 5 stops (REFUSED)" || bad "upd 5: $out";;

@@ -107,6 +107,10 @@ Options:
                               (used by the restore tools' safety backup).
   --help                      Show this help and exit.
 
+Exit codes: 0 ok; 3 off-site copy failed; 4 no table snapshot; 5 the restore tools would refuse the
+database dump; 6 the dump check did not complete (its limit is RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT
+seconds, default 1800); anything else is a failed backup.
+
 Must be run as root. Every run's outcome (success + file size + duration,
 or the specific failure) is logged to /var/log/itflow-backup.log.
 EOF
@@ -224,15 +228,22 @@ cleanup_old_backups() {
     local -a deleted=()
     # IT-RT15: a run of refused nightly dumps used to age out every restorable archive (retention counted age only). The newest archive that is NOT marked
     # <archive>.unrestorable is kept whatever its age; refused archives age out normally.
-    local keep="" f
+    # IT-RT16: one newest-restorable archive PER INSTANCE (the name before the timestamp): a shared --dest holding several instances' archives kept only the one newest of all
+    local f k
+    local -A keep=()
     while IFS= read -r -d '' f; do
         # a marker counts only as a plain file (never through a symlink)
-        [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]] && continue
-        if [[ -z "${keep}" || "${f}" -nt "${keep}" ]]; then keep="${f}"; fi
+        if [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]]; then continue; fi
+        k="$(basename -- "${f}")"
+        if [[ "${k}" == *-[0-9]*T[0-9]*Z.tar.gz.enc ]]; then k="${k%-[0-9]*T[0-9]*Z.tar.gz.enc}"; else k="-"; fi
+        if [[ -z "${keep[${k}]:-}" || "${f}" -nt "${keep[${k}]}" ]]; then keep["${k}"]="${f}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -print0)
+    local is_kept
     while IFS= read -r -d '' f; do
-        if [[ -n "${keep}" && "${f}" == "${keep}" ]]; then
-            info "Keeping ${f##*/} past the retention window: it is the newest backup whose database dump the restore tools accept."
+        is_kept=0
+        for k in "${!keep[@]}"; do if [[ "${keep[${k}]}" == "${f}" ]]; then is_kept=1; fi; done
+        if [[ "${is_kept}" -eq 1 ]]; then
+            info "Keeping ${f##*/} past the retention window: it is the newest backup of its instance whose database dump the restore tools accept."
             continue
         fi
         deleted+=("$(basename "${f}")")
@@ -252,7 +263,12 @@ cleanup_old_backups() {
         if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
     # The settings-key files that belong to those archives age out with them.
-    find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete 2>/dev/null || warn "retention: could not remove some settings-key files"
+    # (never the one that belongs to a kept archive: the key is what makes that archive's settings recoverable)
+    while IFS= read -r -d '' f; do
+        is_kept=0
+        for k in "${!keep[@]}"; do if [[ "${keep[${k}]%.tar.gz.enc}.settings-key" == "${f}" ]]; then is_kept=1; fi; done
+        if [[ "${is_kept}" -eq 0 ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -print0)
     # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
     # (the stage root is root-owned and web-unwritable; the old location inside ${DEST} is swept too, root-owned entries only)
     find "$(rivetit_stage_root)" -maxdepth 1 -type d -user root \( -name '.stage.*' -o -name '.snap.*' \) -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
