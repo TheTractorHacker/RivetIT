@@ -482,6 +482,9 @@ EOF
 }
 
 main() {
+    # IT-RT16: registered FIRST, so a run that dies in require_root / validate_args / setup_logging / read_app_config is recorded as a failed run too (it used to leave no trace
+    # in the log or in the app's backup_runs; the hook does nothing until APP_DIR names a real instance)
+    register_exit_hook backup_exit_hook
     parse_args "$@"
     require_root "$@"
     validate_args
@@ -499,7 +502,6 @@ main() {
     # keeps normal `set -e` propagation intact for the whole function, and
     # do_backup's own die() calls already log a specific, actionable message
     # for every failure that matters before this script exits non-zero.
-    register_exit_hook backup_exit_hook
     do_backup
     backup_post_steps
 }

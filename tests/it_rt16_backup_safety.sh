@@ -67,4 +67,13 @@ for code in 6 4 3 5 1; do for acc in 0 1; do
     61|41|31) [[ "$out" == *CONT* ]] && ok "update.sh: exit $code with --accept-unverified-backup goes on" || bad "upd $code/$acc: $out";;
   esac
 done; done
+# ---- (5) a run that dies in validate_args (bad passphrase file mode) is still reported as failed
+chmod 644 "$W/pp"; rm -f "$W/reported"
+( export PATH="$W/bin:$PATH" RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_STAGE_ROOT="$W/stage"
+  cd "$W/tree/deploy" || exit 99; . ./backup.sh
+  require_root(){ :; }; setup_logging(){ :; }; LOG_FILE=/dev/null; chown(){ :; }
+  backup_report_status(){ echo "ok=$1" > "$W/reported"; }
+  main --app-dir="$W/app" --passphrase-file="$W/pp" --dest="$W/dest" --no-offsite >/dev/null 2>&1 ) ; chmod 600 "$W/pp"
+if [[ "$BEF" == 1 ]]; then [[ ! -f "$W/reported" ]] && echo "(before: the early failure left no report)"; else
+[[ "$(cat "$W/reported" 2>/dev/null)" == "ok=0" ]] && ok "a failure in validate_args is reported to the app as a failed run" || bad "no failure report: $(cat "$W/reported" 2>/dev/null)"; fi
 exit "$fail"
