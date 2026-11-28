@@ -1,0 +1,62 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
+/*
+ * IT-RT15 (admin/post/backup.php, src/Recovery/BackupStatus.php). BEFORE: RIVETIT_RT15_OLD_BACKUP=<7a4c2fd03 backup.php>.
+ *  pure: backup_rename_extract_trim_from() is linear when a backtick name holds "trim(" (it scanned to the end of the text for every such name);
+ *  part 2 (needs DSC_SOCK under /tmp, DSC_DB containing 'scratch', DSC_USER, DSC_PASS; run by it_rt15_backup_names.sh): a view, trigger, procedure and function whose
+ *  NAME holds a backtick no longer abort the in-app dump, and the dump restores; newestGoodAge() ignores an archive with an .unrestorable marker.
+ */
+define('APP_NAME', 'RivetIT');
+$srcFile = getenv('RIVETIT_RT15_OLD_BACKUP') ?: (__DIR__ . '/../admin/post/backup.php');
+$src = (string) file_get_contents($srcFile);
+$root = dirname(__DIR__);
+$fail = 0; $ok = function (bool $c, string $l) use (&$fail): void { echo ($c ? 'ok    ' : 'FAIL  ') . $l . "\n"; if (!$c) { $fail++; } };
+$a = strpos($src, 'function fwrite_ln('); $b = strpos($src, 'function zip_uploads(');
+eval(substr($src, $a, $b - $a));
+$names = ''; for ($i = 0; $i < 6000; $i++) { $names .= "`c{$i}trim(` AS `x{$i}`, "; }
+$text = 'select ' . $names . ' trim(BOTH \' \' FROM `a`) from t';
+$t0 = microtime(true); $r = backup_rename_extract_trim_from($text); $el = microtime(true) - $t0;
+$ok(str_contains($r, 'kw_from') || str_contains($r, 'KW_FROM') || $r !== $text, 'the real TRIM(... FROM ...) is still renamed');
+$ok($el < 1.0, 'backtick names holding "trim(" are skipped: ' . round($el, 3) . 's');
+$sock = (string) getenv('DSC_SOCK'); $db = (string) getenv('DSC_DB'); $u = (string) getenv('DSC_USER'); $pw = (string) getenv('DSC_PASS');
+if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "SKIP: part 2 skipped (no private scratch server)\n"; echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1); }
+preg_match('/function backup_dump_restorable\(.*?\n}\n/s', $src, $rm) || exit("FAIL backup_dump_restorable not found\n");
+eval(str_replace("dirname(__DIR__, 2)", var_export($root, true), $rm[0]));
+require_once $root . '/src/Recovery/BackupStatus.php';
+mysqli_report(MYSQLI_REPORT_OFF);
+$m = new mysqli('localhost', $u, $pw, $db, 0, $sock); $m->set_charset('utf8mb4');
+foreach (['DROP VIEW IF EXISTS `v``w`', 'DROP TRIGGER IF EXISTS `tr``g`', 'DROP PROCEDURE IF EXISTS `pr``c`', 'DROP FUNCTION IF EXISTS `fn``c`', 'DROP TABLE IF EXISTS `t15`'] as $q) { $m->query($q); }
+$m->query('CREATE TABLE `t15` (`id` int PRIMARY KEY, `a` int) ENGINE=InnoDB');
+$m->query('CREATE VIEW `v``w` AS SELECT `id` FROM `t15`');
+$m->query('CREATE TRIGGER `tr``g` BEFORE INSERT ON `t15` FOR EACH ROW SET NEW.a = 1');
+$m->query('CREATE PROCEDURE `pr``c`() SELECT 1');
+$m->query('CREATE FUNCTION `fn``c`() RETURNS INT DETERMINISTIC RETURN 1');
+if ($m->error) { echo 'create: ' . $m->error . "\n"; exit(2); }
+$m->query('INSERT INTO `t15` (`id`) VALUES (1), (2)');
+$out = sys_get_temp_dir() . '/rt15_bt_' . bin2hex(random_bytes(3)) . '.sql'; register_shutdown_function(static function () use ($out): void { @unlink($out); });
+mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+$threw = null;
+try { dump_database_streaming($m, $out); } catch (\Throwable $e) { $threw = $e->getMessage(); }
+mysqli_report(MYSQLI_REPORT_OFF);
+$ok($threw === null, 'the in-app dump completes with backtick names on a view, trigger, procedure and function' . ($threw !== null ? ' (' . substr($threw, 0, 100) . ')' : ''));
+if ($threw !== null) { echo "FAILED: $fail\n"; exit(1); }
+$sql = (string) file_get_contents($out);
+$ok(str_contains($sql, 'DROP VIEW IF EXISTS `v``w`;') && str_contains($sql, 'DROP TRIGGER IF EXISTS `tr``g`;') && str_contains($sql, 'DROP PROCEDURE IF EXISTS `pr``c`;') && str_contains($sql, 'DROP FUNCTION IF EXISTS `fn``c`;'), 'every DROP doubles the backtick');
+$why = backup_dump_restorable($m, $out);
+$ok($why === null, 'the restore check passes the dump' . ($why !== null ? ' (' . substr($why, 0, 160) . ')' : ''));
+foreach (['DROP VIEW `v``w`', 'DROP TRIGGER `tr``g`', 'DROP PROCEDURE `pr``c`', 'DROP FUNCTION `fn``c`', 'DROP TABLE `t15`'] as $q) { $m->query($q); }
+$rc = 0; $o = [];
+exec('mariadb -S ' . escapeshellarg($sock) . ' -u' . escapeshellarg($u) . ' -p' . escapeshellarg($pw) . ' ' . escapeshellarg($db) . ' < ' . escapeshellarg($out) . ' 2>&1', $o, $rc);
+$n = $m->query('SELECT COUNT(*) FROM `v``w`') ? (int) $m->query('SELECT COUNT(*) FROM `v``w`')->fetch_row()[0] : -1;
+$ok($rc === 0 && $n === 2, "the dump restores (rc=$rc view rows=$n " . substr(implode(' ', $o), 0, 120) . ')');
+foreach (['DROP VIEW IF EXISTS `v``w`', 'DROP TRIGGER IF EXISTS `tr``g`', 'DROP PROCEDURE IF EXISTS `pr``c`', 'DROP FUNCTION IF EXISTS `fn``c`', 'DROP TABLE IF EXISTS `t15`'] as $q) { $m->query($q); }
+// stale watcher: a fresh archive with a marker is not a good backup
+$d = sys_get_temp_dir() . '/rt15st_' . bin2hex(random_bytes(4)); mkdir($d, 0700);
+register_shutdown_function(static function () use ($d): void { foreach (glob($d . '/*') ?: [] as $f) { @unlink($f); } @rmdir($d); });
+file_put_contents("$d/itflow_20260101000001_auto.zip", 'x'); touch("$d/itflow_20260101000001_auto.zip", time() - 5 * 86400);
+file_put_contents("$d/itflow_20260101000002_auto.zip", 'x'); file_put_contents("$d/itflow_20260101000002_auto.zip.unrestorable", 'x');
+file_put_contents("$d/backup-db-1.tar.gz.enc", 'x'); file_put_contents("$d/backup-db-1.tar.gz.enc.unrestorable", 'x');
+$age = \ITFlow\Recovery\BackupStatus::newestGoodAge($m, $d);
+$ok($age !== null && $age > 4 * 86400, 'newestGoodAge() skips the zip and the CLI archive marked unrestorable (age ' . var_export($age, true) . ')');
+echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1);

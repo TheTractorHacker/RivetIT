@@ -119,7 +119,21 @@ function backup_rename_extract_trim_from(string $t): string {
     }
     $n = strlen($t);
     $at = [];   // offsets of the FROM words to rename
+    // IT-RT15: a match INSIDE a `backtick name` (a column called `trim(`) is no call: it used to scan to the end of the text for every such name (quadratic)
+    $spans = [];
+    if (preg_match_all('/`(?:[^`]|``)*`/', $t, $sp, PREG_OFFSET_CAPTURE)) {
+        foreach ($sp[0] as [$stx, $soff]) {
+            $spans[] = [$soff, $soff + strlen($stx)];
+        }
+    }
+    $si = 0;
     foreach ($m[0] as [$txt, $off]) {
+        while (isset($spans[$si]) && $spans[$si][1] <= $off) {
+            $si++;
+        }
+        if (isset($spans[$si]) && $spans[$si][0] <= $off) {
+            continue;
+        }
         $i = $off + strlen($txt);
         $depth = 1;
         while ($i < $n) {
@@ -297,13 +311,14 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     $tr = $mysqli->query("SHOW TRIGGERS");
     if ($tr) {
         while ($t = $tr->fetch_assoc()) {
-            $cr2 = $mysqli->query("SHOW CREATE TRIGGER `{$mysqli->real_escape_string($t['Trigger'])}`");
+            $qtr = '`' . str_replace('`', '``', (string) $t['Trigger']) . '`';   // IT-RT15: a backtick in an object name is doubled everywhere it is quoted
+            $cr2 = $mysqli->query("SHOW CREATE TRIGGER {$qtr}");
             if ($cr2) {
                 $row = $cr2->fetch_assoc();
                 $sql = $row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? '');
                 $cr2->close();
                 // IT-RT4: a BEGIN ... END body has bare ";" inside, so it needs its own delimiter (like the routines below)
-                fwrite_ln($fh, "DROP TRIGGER IF EXISTS `{$t['Trigger']}`;");
+                fwrite_ln($fh, "DROP TRIGGER IF EXISTS {$qtr};");
                 fwrite_ln($fh, "DELIMITER $$");
                 fwrite_ln($fh, $sql);
                 fwrite_ln($fh, '$$');   // IT-RT5: on its own line - a body ending in a "-- comment" would swallow a "$$" glued to it
@@ -329,7 +344,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
             if (!$rr) continue;
             while ($routine = $rr->fetch_assoc()) {
                 $rName = $routine['Name'];
-                $cr3 = $mysqli->query("SHOW CREATE {$routineType} `{$mysqli->real_escape_string($rName)}`");
+                $qrn = '`' . str_replace('`', '``', (string) $rName) . '`';
+                $cr3 = $mysqli->query("SHOW CREATE {$routineType} {$qrn}");
                 if (!$cr3) continue;
                 $row = $cr3->fetch_assoc();
                 // MySQL/MariaDB names this column "Create Function"/"Create Procedure" (title case),
@@ -342,7 +358,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 $sql = $row['Create ' . ucfirst(strtolower($routineType))] ?? '';
                 $cr3->close();
                 if ($sql === '') continue;
-                fwrite_ln($fh, "DROP {$routineType} IF EXISTS `{$rName}`;");
+                fwrite_ln($fh, "DROP {$routineType} IF EXISTS {$qrn};");
                 fwrite_ln($fh, "DELIMITER $$");
                 fwrite_ln($fh, $sql);
                 fwrite_ln($fh, '$$');   // IT-RT5: own line (see the trigger loop)
@@ -358,7 +374,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     // then write each view after the views its text names (a name inside backticks; a false match only adds an ordering, a cycle is cut where it closes).
     $viewSql = [];
     foreach ($views as $view) {
-        $vr = $mysqli->query("SHOW CREATE VIEW `{$mysqli->real_escape_string($view)}`");
+        $vr = $mysqli->query("SHOW CREATE VIEW `" . str_replace('`', '``', (string) $view) . "`");
         if ($vr) {
             $row = $vr->fetch_assoc();
             $viewSql[$view] = (string) ($row['Create View'] ?? '');
@@ -366,7 +382,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         }
     }
     foreach (backup_order_views($viewSql) as $view) {
-        fwrite_ln($fh, "DROP VIEW IF EXISTS `{$view}`;");
+        fwrite_ln($fh, "DROP VIEW IF EXISTS `" . str_replace('`', '``', (string) $view) . "`;");
         fwrite_ln($fh, $viewSql[$view] . ";");
         fwrite_ln($fh, "");
     }
@@ -748,6 +764,18 @@ function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
         }
         $t0 = microtime(true);
         $f->run($fh);
+        // IT-RT15: the DEFINER check needs the account the restore will use (unknown here), so it cannot refuse; a definer that is not this connection's account is logged,
+        // because the restore tools will refuse it unless they run as that account (or with RIVETIT_RESTORE_ALLOW_PRIVILEGED=1)
+        try {
+            $cu = strtolower((string) ($mysqli->query('SELECT CURRENT_USER()')->fetch_row()[0] ?? ''));
+            foreach ($f->definers() as $d) {
+                if ($cu !== '' && strtolower((string) $d) !== $cu) {
+                    error_log('Backup: db.sql has an object with DEFINER ' . substr((string) $d, 0, 80) . ' (this account is ' . substr($cu, 0, 80) . '): the restore tools refuse it unless run as that account');
+                    break;
+                }
+            }
+        } catch (\Throwable $e) {
+        }
         $ms = (int) round((microtime(true) - $t0) * 1000);
         if ($ms > 5000) {
             error_log('Backup: restore check of db.sql took ' . $ms . ' ms (' . (int) @filesize($sqlFile) . ' bytes)');   // IT-RT14: the check re-reads the whole dump (about 9 MB/s)
@@ -899,7 +927,7 @@ if (isset($_GET['backup_download_fresh'])) {
         flash_alert(htmlspecialchars($e->getMessage(), ENT_QUOTES), 'error');
         redirect();
     }
-    register_shutdown_function(function() use ($result) { @unlink($result['path']); });
+    register_shutdown_function(function() use ($result) { @unlink($result['path']); @unlink($result['path'] . '.unrestorable'); });   // IT-RT15: the marker too (it was left behind in the temp directory)
 
     if (empty($result['restorable'])) {
         // IT-RT13: a download cannot carry a flash message: say it in the header and the audit log
@@ -966,6 +994,7 @@ if (isset($_GET['backup_s3_now'])) {
     }
     $s3_ok = backup_upload_to_s3($result['path'], $result['name'], true);
     @unlink($result['path']);
+    @unlink($result['path'] . '.unrestorable');   // IT-RT15
     if ($s3_ok) {
         logAction('System', 'Backup S3', "$session_name backed up {$result['name']} to remote storage");
         flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage");

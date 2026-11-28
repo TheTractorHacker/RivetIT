@@ -47,7 +47,10 @@ $ok(str_contains($sql, 'INSERT INTO `we``ird` (`id`, `c``ol`) VALUES'), 'the INS
 $ok(backup_dump_restorable($m, $out) === null, 'backup_dump_restorable() passes the dump (own schema + server schemas handed to the checker)');
 $m->query('DROP TABLE `we``ird`');
 $rc = 0; $o = [];
-exec('mariadb -S ' . escapeshellarg($sock) . ' -u' . escapeshellarg($u) . ' -p' . escapeshellarg($pw) . ' ' . escapeshellarg($db) . ' < ' . escapeshellarg($out) . ' 2>&1', $o, $rc);
+// IT-RT15: restore a copy without DEFINER clauses: the shipped views carry the DEFINER of whoever loaded db.sql, which need not be DSC_USER
+$out2 = $out . '.nodef'; register_shutdown_function(static function () use ($out2): void { @unlink($out2); });
+file_put_contents($out2, preg_replace('/DEFINER\s*=\s*(`[^`]*`|\'[^\']*\'|\w+)@(`[^`]*`|\'[^\']*\'|[\w%.]+)/', '', $sql));
+exec('mariadb -S ' . escapeshellarg($sock) . ' -u' . escapeshellarg($u) . ' -p' . escapeshellarg($pw) . ' ' . escapeshellarg($db) . ' < ' . escapeshellarg($out2) . ' 2>&1', $o, $rc);
 $n = $m->query('SELECT COUNT(*) FROM `we``ird`') ? (int) $m->query('SELECT COUNT(*) FROM `we``ird`')->fetch_row()[0] : -1;
 $ok($rc === 0 && $n === 2, "the dump restores on the server (rc=$rc rows=$n " . substr(implode(' ', $o), 0, 120) . ')');
 $m->query('DROP TABLE IF EXISTS `we``ird`');

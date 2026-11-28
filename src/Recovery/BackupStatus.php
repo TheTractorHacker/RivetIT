@@ -175,6 +175,10 @@ final class BackupStatus
         }
         $newest = 0;
         foreach (array_merge(glob($backupDir . '/itflow_*.zip') ?: [], glob($backupDir . '/backup-*.enc') ?: []) as $f) {
+            // IT-RT15: an archive marked "<file>.unrestorable" (the restore tools refuse its dump) is not a good backup: it used to keep the stale watcher quiet
+            if (is_file($f . '.unrestorable') && !is_link($f . '.unrestorable')) {
+                continue;
+            }
             $newest = max($newest, (int) @filemtime($f));
         }
         if ($newest > 0) {

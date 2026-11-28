@@ -236,6 +236,9 @@ run_pre_update_backup() {
         if [[ "${brc}" -eq 5 ]]; then
             # IT-RT14: backup.sh wrote the archive, but the restore tools would refuse its database dump: it is not a way back
             die "The pre-update backup was written, but its database dump would be REFUSED by the restore tools (deploy/backup.sh exit 5 — the reason is printed above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that object and re-run, or pass --no-backup-confirmed to update without a restorable backup."
+        elif [[ "${brc}" -eq 6 ]]; then
+            # IT-RT15: the archive was written but the dump check could not run (timeout / PHP fatal / OOM): not proven restorable, so the update still stops, with its own message
+            die "The pre-update backup was written, but the restore check of its database dump did not complete (deploy/backup.sh exit 6 — see its output above), so it is not proven restorable. Aborting the update entirely; ${APP_DIR} was NOT touched. Run the restore drill or re-run once the check can finish, or pass --no-backup-confirmed to update without a proven backup."
         elif [[ "${brc}" -ne 0 ]]; then
             die "Pre-update backup failed (deploy/backup.sh exited ${brc} — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
         fi

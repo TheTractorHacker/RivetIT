@@ -147,6 +147,7 @@ ADMIN_USER=""
 ADMIN_PASSWORD_FILE=""
 CONFIRM_RESTORE=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
+STRICT_SAFETY_BACKUP=0
 UNATTENDED=0
 
 # Populated later by read_app_config() / extract_zip() / import_database().
@@ -220,7 +221,10 @@ Neither given: this script refuses to run and explains both options.
 Other options:
   --no-pre-restore-backup-confirmed
                               Skip taking a safety backup of --app-dir's
-                              current state before overwriting it. Without
+                              current state before overwriting it.
+  --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
+                              reports a problem with it (exit 3-6, e.g. 5 = its database dump would
+                              be refused). Default: warn loudly and go on (the archive is kept). Without
                               this flag a safety backup always runs, using
                               --passphrase-file if given or otherwise a
                               freshly generated one-off passphrase this
@@ -267,6 +271,7 @@ parse_args() {
             --admin-password-file=*)  ADMIN_PASSWORD_FILE="${arg#*=}" ;;
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
+            --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
             --unattended)               UNATTENDED=1 ;;
             --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
             --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
@@ -482,11 +487,11 @@ run_pre_restore_backup() {
     register_tmpfile "${before_sentinel}"
 
     announce "Taking a safety backup of ${APP_DIR}'s CURRENT state via deploy/backup.sh before overwriting anything."
-    if ! "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${safety_passphrase_file}"; then
-        die "Pre-restore safety backup failed (see deploy/backup.sh's output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
-    fi
-    success "Pre-restore safety backup completed successfully."
-
+    local brc=0 verdict
+    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${safety_passphrase_file}" || brc=$?
+    verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
+    # IT-RT15: whenever an archive was written (anything but a hard failure) its auto-generated passphrase is saved FIRST, before any verdict can end the run:
+    # it used to be shredded with the tmpfile when the exit-5 abort fired, leaving a written archive nobody could open
     if [[ "${generated_passphrase}" -eq 1 ]]; then
         local newest
         newest="$(find "${dest}" -maxdepth 1 -type f -name 'backup-*.tar.gz.enc' -newer "${before_sentinel}" -print 2>/dev/null | sort | tail -n1)"
@@ -496,9 +501,16 @@ run_pre_restore_backup() {
             chmod 600 "${saved}"
             chown root:root "${saved}"
             warn "This safety backup's passphrase was auto-generated (no --passphrase-file was given) and saved to ${saved} (600, root-only) — that file is the ONLY copy. Move it somewhere durable if you want to keep this safety backup usable; it will NOT survive past this script's cleanup otherwise being findable only via that saved copy."
-        else
+        elif [[ "${verdict}" != "fail" ]]; then
             warn "Could not identify the safety backup's own output file to save its auto-generated passphrase next to. The passphrase itself was only ever held in a tmpfile that has now been shredded — that safety backup is effectively unrecoverable. Re-run with --passphrase-file next time to avoid this."
         fi
+    fi
+    if [[ "${verdict}" == "fail" ]]; then
+        die "Pre-restore safety backup failed (deploy/backup.sh exited ${brc}; see its output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
+    elif [[ "${verdict}" == "warn" ]]; then
+        warn "The pre-restore safety backup was written but deploy/backup.sh exited ${brc} (5 = the restore tools would refuse its database dump, 6 = that check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing with the restore; treat that safety archive as possibly NOT restorable. Re-run with --strict-safety-backup to stop in this case."
+    else
+        success "Pre-restore safety backup completed successfully."
     fi
 }
 

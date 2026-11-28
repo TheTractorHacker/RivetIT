@@ -708,4 +708,4 @@ else
 fi
 
 success "Hardening pass complete."
-$DRY_RUN && log "This was a dry run - nothing was actually changed. Re-run without --dry-run to apply."
+if $DRY_RUN; then log "This was a dry run - nothing was actually changed. Re-run without --dry-run to apply."; fi

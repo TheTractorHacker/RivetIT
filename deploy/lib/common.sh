@@ -102,6 +102,8 @@ mysql_require_sandbox() {
     # The dump may only restore these values (the filter allows SET ... = @OLD_x only for a variable saved from the same system variable and
     # refuses a trigger/routine body that touches it) or set one from a short list of harmless modes. MariaDB also gets a per-statement time limit,
     # so a trigger that loops (or a SLEEP-like call) ends in an error instead of hanging the restore.
+    # IT-RT15: and a pinned session time zone ('+00:00'): a DEFAULT / CHECK / generated column / trigger that reads NOW() against UTC_TIMESTAMP() (or converts a TIMESTAMP)
+    # gave the OS zone of whichever server ran it, so the test import and the target could differ.
     MYSQL_SANDBOX_ARGS+=(--default-character-set=utf8mb4)
     if [[ "${help_text}" == *"--sandbox"* ]]; then
         # IT-RT6: the time limit sits in a MariaDB-only executable comment. The CLIENT being MariaDB (Debian's default-mysql-client) says nothing about the
@@ -109,9 +111,9 @@ mysql_require_sandbox() {
         # (a hostile looping statement used to hold a restore for up to an hour); RIVETIT_RESTORE_STATEMENT_TIMEOUT raises it for a huge table.
         local stmt_s="${RIVETIT_RESTORE_STATEMENT_TIMEOUT:-900}"
         [[ "${stmt_s}" =~ ^[0-9]+$ && "${stmt_s}" -ge 1 ]] || stmt_s=900
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}' /*M!100108 , max_statement_time=${stmt_s} */")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00' /*M!100108 , max_statement_time=${stmt_s} */")
     else
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}'")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00'")
     fi
 }
 
@@ -286,7 +288,7 @@ _preflight_start_temp_instance() {
     # Like the target where it matters for a faithful import: a big max_allowed_packet (a pasted image in a ticket reply is a multi-MB row) and a
     # redo log that holds a big transaction. The server's stderr goes to a root-only file (no --log-error: that file would belong to its account).
     "${priv[@]}" "${server}" --no-defaults --datadir="${d}/data" --tmpdir="${d}/tmp" --socket="${d}/run/s.sock" --pid-file="${d}/run/s.pid" --skip-networking \
-        --symbolic-links=0 --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
+        --symbolic-links=0 --default-time-zone='+00:00' --innodb-buffer-pool-size=128M --innodb-log-file-size=96M --max-allowed-packet="${_PREFLIGHT_PKT:-1073741824}" \
         --local-infile=0 --secure-file-priv="${d}/tmp" >"${c}/err.log" 2>&1 &
     _PREFLIGHT_TEMP_PID=$!
     # --defaults-file (exclusive) is used for every call: root's ~/.my.cnf or a global [client] socket/host/password cannot redirect or break it. An
@@ -576,6 +578,19 @@ GRANT ${dplist} ON ${q}.* TO '${du}'@'${dh}';
     printf '%s' "${_PREFLIGHT_CTL_DIR}/acct.cnf"
 }
 
+# rivetit_safety_backup_verdict <backup.sh exit status> [strict 0|1]: IT-RT15. What a restore tool does with the exit status of its pre-restore safety backup.
+# Prints "ok" (0), "warn" (the archive was written but backup.sh has a complaint: 3 off-site copy failed, 4 no table snapshot, 5 the restore tools would refuse the
+# archive's dump, 6 the dump check did not complete) or "fail" (nothing usable was written). A refused dump check must NOT stop a restore: the safety archive still
+# holds the data, and the restore may be exactly what repairs the problem. With strict=1 (the operator's explicit --strict-safety-backup) 3-6 fail as before.
+rivetit_safety_backup_verdict() {
+    local rc="$1" strict="${2:-0}"
+    case "${rc}" in
+        0) printf 'ok' ;;
+        3|4|5|6) if [[ "${strict}" == "1" ]]; then printf 'fail'; else printf 'warn'; fi ;;
+        *) printf 'fail' ;;
+    esac
+}
+
 # rivetit_backup_dump_check DEFAULTS_FILE DUMP DB [PHP]: IT-RT13. The restore-time statement check (sql_dump_filter.php) run at BACKUP time with the SAME context the restore
 # gives it (the schemas on the server, the server version, the confined account's privileges and CURRENT_USER for the DEFINER / privilege checks, the binary-log
 # gate), so a dump that only the restore's own context would refuse (another DEFINER, a missing TRIGGER / CREATE VIEW privilege, a trigger under log_bin with
@@ -768,6 +783,18 @@ sql_dump_preflight() {
         if [[ "${tcs}" =~ ^([a-z0-9_]+)\ ([A-Za-z0-9_]+)$ ]]; then
             tcol="${BASH_REMATCH[2]}"; cs_clause=" CHARACTER SET ${BASH_REMATCH[1]} COLLATE ${tcol}"
         fi
+    fi
+    # IT-RT15: an operator's scratch server never lost the rcheck_<pid>_<n> schemas of runs killed hard (SIGKILL / OOM / power): each holds a full copy of a dump. Dropped here when
+    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables).
+    if [[ -z "${_PREFLIGHT_TEMP_PID}" ]]; then
+        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL 1 DAY)" stale_s stale_pid
+        while IFS= read -r stale_s; do
+            [[ "${stale_s}" =~ ^rcheck_([0-9]+)_[0-9]+$ ]] || continue
+            stale_pid="${BASH_REMATCH[1]}"
+            if ! kill -0 "${stale_pid}" 2>/dev/null; then
+                mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${stale_s}\`" >/dev/null 2>&1 || true
+            fi
+        done < <(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${stale_q}" 2>/dev/null || true)
     fi
     if ! mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch_name}\`${cs_clause}" >/dev/null 2>&1; then
         # the scratch server may not know the target's collation (another version): the same name with its own defaults, then

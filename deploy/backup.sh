@@ -214,16 +214,32 @@ write_settings_key_file() {
 cleanup_old_backups() {
     info "Enforcing retention: removing backup-*.enc older than ${RETENTION_DAYS} day(s) from ${DEST}..."
     local -a deleted=()
+    # IT-RT15: a run of refused nightly dumps used to age out every restorable archive (retention counted age only). The newest archive that is NOT marked
+    # <archive>.unrestorable is kept whatever its age; refused archives age out normally.
+    local keep="" f
     while IFS= read -r -d '' f; do
+        # a marker counts only as a plain file (never through a symlink)
+        [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]] && continue
+        if [[ -z "${keep}" || "${f}" -nt "${keep}" ]]; then keep="${f}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -print0)
+    while IFS= read -r -d '' f; do
+        if [[ -n "${keep}" && "${f}" == "${keep}" ]]; then
+            info "Keeping ${f##*/} past the retention window: it is the newest backup whose database dump the restore tools accept."
+            continue
+        fi
         deleted+=("$(basename "${f}")")
+        rm -f -- "${f}" "${f}.unrestorable"
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -mtime "+${RETENTION_DAYS}" -print0)
 
     if [[ "${#deleted[@]}" -gt 0 ]]; then
-        find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -mtime "+${RETENTION_DAYS}" -delete
         info "Deleted ${#deleted[@]} backup(s) older than ${RETENTION_DAYS}d: ${deleted[*]}"
     else
         info "No backups older than ${RETENTION_DAYS} day(s) to delete."
     fi
+    # markers whose archive is gone
+    while IFS= read -r -d '' f; do
+        [[ -e "${f%.unrestorable}" ]] || rm -f -- "${f}"
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
     # The settings-key files that belong to those archives age out with them.
     find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete
     # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
@@ -312,10 +328,12 @@ EOF
             # IT-RT12: record it where the application shows backup status (like the in-app backup does) instead of only a log line; the backup itself is still written.
             # IT-RT13: kept in BACKUP_DUMP_CHECK_ERROR and sent by the run's final report (an early report latched the one-report guard and hid the real outcome)
             BACKUP_DUMP_CHECK_ERROR="the backup was written, but its database dump would be refused by the restore tools: ${filter_out:0:300}"
+            BACKUP_DUMP_CHECK_KIND="refused"
         elif [[ ${filter_rc} -ne 0 ]]; then
             # IT-RT12: a checker that could not run (usage error, PHP fatal, out of memory) is not a pass: it used to fall through silently
             warn "The restore check of this database dump did not complete (exit ${filter_rc}): ${filter_out:0:300}. Test the backup with the restore drill."
             BACKUP_DUMP_CHECK_ERROR="the restore check of the database dump did not complete (exit ${filter_rc})"
+            BACKUP_DUMP_CHECK_KIND="incomplete"
         fi
     fi
 
@@ -403,6 +421,14 @@ EOF
     chown root:root "${staged_enc}"
     # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
     rivetit_publish "${staged_enc}" "${encrypted}"
+
+    # IT-RT15: the marker retention reads (see cleanup_old_backups); written beside the archive, never inside it
+    if [[ "${BACKUP_DUMP_CHECK_KIND}" == "refused" ]]; then
+        # written in the root-only staging directory and published with rivetit_publish (rename/link, never a write THROUGH a name the web user may have planted a symlink at)
+        local staged_marker="${stage}/marker.unrestorable"
+        printf 'the restore tools refuse this archive'"'"'s database dump\n' > "${staged_marker}"
+        rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" || true
+    fi
 
     write_settings_key_file "${staged_key}"
     if [[ -f "${staged_key}" ]]; then
