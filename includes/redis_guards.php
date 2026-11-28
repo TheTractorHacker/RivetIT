@@ -740,7 +740,7 @@ function rivetAuditRecent(\mysqli $db, string $eventType, ?string $entityId, str
     try {
         $cond = $entityId !== null ? 'entity_id = ?' : 'summary = ?';
         $val = $entityId !== null ? $entityId : mb_strcut($summary, 0, 500, 'UTF-8');
-        $stmt = $db->prepare('SELECT 1 FROM audit_events WHERE event_type = ? AND created_at > NOW() - INTERVAL ' . max(1, $seconds) . " SECOND AND $cond LIMIT 1");
+        $stmt = $db->prepare('SELECT 1 FROM audit_events WHERE event_type = ? AND created_at > CURRENT_TIMESTAMP - INTERVAL ' . max(1, $seconds) . " SECOND AND $cond LIMIT 1");
         if (!$stmt) {
             return false;
         }

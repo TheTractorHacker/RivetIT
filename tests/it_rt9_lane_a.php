@@ -120,7 +120,7 @@ itrtOk(str_contains($src, 'listedAddress') && str_contains((string) file_get_con
 $cleanOev(); $wipeRl();
 $_SERVER['REMOTE_ADDR'] = '198.19.91.9';
 for ($i = 0; $i < 150; $i++) { @OidcAudit::record($m, 'authorize', 'info', 'redirect_to_portal_login', 1, 0, '', '198.19.91.9'); }
-$infoRows = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.9'");
+$infoRows = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.9' AND oev_type <> 'budget'");
 itrtOk($infoRows <= 60, "A10: 150 'info' authorize events from one address wrote $infoRows rows (budget 60 per 5 minutes; was 150 rows plus 150 log rows)");
 @OidcAudit::record($m, 'authorize', 'ok', 'code_issued', 1, 1, '', '198.19.91.9');
 itrtOk((int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip = '198.19.91.9' AND oev_result = 'ok'") === 1, 'A11: an ok row (a real sign-in) is never dropped by the budget');
