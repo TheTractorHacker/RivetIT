@@ -1102,11 +1102,10 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
     $lock = 'logroom:' . $type . '|' . $action . '|' . $bucket;
     // IT-RT7: with Redis the per-bucket cap above already serialises most repeats, so the lock waits up to a second instead of dropping a legitimate concurrent row
     // (60 parallel failures from one /64 wrote 3 rows where the cap allows 10); without Redis it stays a zero-wait lock (the refusal is then the cap).
-    $redisAnswers = false;   // IT-RT8: the wait depends on Redis having ANSWERED (the module flag alone waited a second per row when it was down)
-    try {
-        $redisAnswers = rivetRedisGuardsOn() && rivetRedisProvider()->client() !== null;
-    } catch (\Throwable $e) { /* no wait */ }
-    $gotLock = rivetSigninLock($db, $lock, $redisAnswers ? 1 : 0);   // held to the end of the request: the caller writes its row next
+    // IT-RT16: the wait is ONE second with Redis down as well. The zero wait dropped the row of every request that met a parallel one from the same bucket (no row, so no count), and the
+    // endpoints whose brake IS these rows (Comet webhook, integration token) were passed by about as many guesses as the attacker had parallel connections. The lock is per address
+    // bucket, so only the attacker's own parallel requests (and its NAT neighbours) queue behind one another; a request that waits the full second still answers.
+    $gotLock = rivetSigninLock($db, $lock, 1);   // held to the end of the request: the caller writes its row next
     if (!$gotLock) {
         return false;   // a parallel refusal from this bucket is writing its row right now
     }
