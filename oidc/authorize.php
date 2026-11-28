@@ -141,17 +141,57 @@ if (isset($v['client_id'])) {
         header('Retry-After: 60');
         $refuse(429, 'authorize', 'pending_rate_limited', (int) $client['client_id'], 0, 'Please wait a moment', 'Too many sign-in requests were started from this network. Try again in a minute.');
     }
-    $pendingId = $provider->createPending($client, $req);
-    // IT-RT15: the table is bounded by EVICTION, never by refusing a request. IT-RT14 refused every new sign-in once 2000 unexpired rows existed, so an anonymous caller
-    // (rows are written before any login) could shut SSO down for everyone with a few addresses. Now, above a high-water mark (5000 unconsumed live rows, far above a real
-    // sign-in rush: they live 5 minutes) the OLDEST unconsumed rows are deleted; the newest request (a real user's, just made) is never the one dropped, and the per-address-bucket
-    // rate limit above is what limits any one source.
+    // IT-RT16: the pending table is bounded in the DATABASE (the Redis limits above fail open with Redis down and a full local slice), per address bucket first: the first 8 hex
+    // characters of a stored request name its sender's bucket (OidcProvider::bucketTag), so a bucket's live rows are one primary-key prefix range. A bucket that already holds 600 live
+    // requests is the one refused (a real office NAT is far below it: requests live 10 minutes), never another bucket's sign-in.
+    $bucket = rivetAddressBucket(OidcAudit::ip());
+    $tag = \ITFlow\Oidc\OidcProvider::bucketTag($bucket);
+    try {
+        $mine = (int) (($mysqli->query("SELECT COUNT(*) FROM oidc_pending WHERE opend_hash LIKE '{$tag}%' AND opend_consumed_at IS NULL AND opend_expires_at > NOW()")->fetch_row()[0]) ?? 0);
+    } catch (\Throwable $e) {
+        $mine = 0;   // the table is for the sign-in; a failed count never refuses one
+    }
+    if ($mine >= 600) {
+        header('Retry-After: 60');
+        $refuse(429, 'authorize', 'pending_bucket_full', (int) $client['client_id'], 0, 'Please wait a moment', 'Too many sign-in requests are waiting from this network. Try again in a few minutes.');
+    }
+    $pendingId = $provider->createPending($client, $req, $bucket);
+    // IT-RT15: the table is bounded by EVICTION above a high-water mark, never by an install-wide refusal (IT-RT14 refused every new sign-in once 2000 rows existed). IT-RT16: the trim is
+    // SERIALISED (a named lock with no wait: a request that finds it taken skips the trim, the holder is already doing it; 16 parallel requests each deleted a full margin and
+    // over-trimmed to 3500), takes the rows of the HEAVIEST address buckets first (a flood evicts its own rows, not the in-flight sign-in of somebody who is still at the portal login),
+    // falls back to the oldest rows only when every bucket is light, and leaves ONE audit row per 5 minutes saying how many were dropped.
     try {
         $liveRows = (int) (($mysqli->query('SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()')->fetch_row()[0]) ?? 0);
-        if ($liveRows > 5000) {
-            $over = $liveRows - 4500;   // trim to a margin under the mark so the next requests do not each pay for a trim
-            $keep = $mysqli->real_escape_string(\ITFlow\Oidc\OidcProvider::hash($pendingId));
-            $mysqli->query("DELETE FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' ORDER BY opend_created_at ASC LIMIT $over");
+        if ($liveRows > 5000 && (int) (($mysqli->query("SELECT GET_LOCK('rivetit_oidc_pending_trim', 0)")->fetch_row()[0]) ?? 0) === 1) {
+            try {
+                $liveRows = (int) (($mysqli->query('SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()')->fetch_row()[0]) ?? 0);
+                $over = $liveRows - 4500;   // trim to a margin under the mark so the next requests do not each pay for a trim
+                $dropped = 0;
+                if ($over > 0) {
+                    $keep = $mysqli->real_escape_string(\ITFlow\Oidc\OidcProvider::pendingHash($pendingId));
+                    $heavy = [];
+                    $hr = $mysqli->query("SELECT LEFT(opend_hash, 8) AS t FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() GROUP BY t HAVING COUNT(*) > 50 ORDER BY COUNT(*) DESC LIMIT 200");
+                    while ($hr && ($hrow = $hr->fetch_row())) {
+                        if (preg_match('/^[0-9a-f]{8}$/', (string) $hrow[0]) === 1) {
+                            $heavy[] = "'" . $hrow[0] . "'";
+                        }
+                    }
+                    if ($heavy !== []) {
+                        $mysqli->query("DELETE FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' AND LEFT(opend_hash, 8) IN (" . implode(',', $heavy) . ") ORDER BY opend_created_at ASC LIMIT $over");
+                        $dropped += max(0, $mysqli->affected_rows);
+                    }
+                    if ($dropped < $over) {
+                        $rest = $over - $dropped;
+                        $mysqli->query("DELETE FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' ORDER BY opend_created_at ASC LIMIT $rest");
+                        $dropped += max(0, $mysqli->affected_rows);
+                    }
+                }
+                if ($dropped > 0 && rivetRateLimit('oidc-pending-evicted', 1, 300, false, true)['allowed']) {
+                    OidcAudit::record($mysqli, 'budget', 'info', 'pending_evicted', (int) $client['client_id'], 0, "$dropped waiting sign-in requests were dropped (more than 5000 were waiting; the heaviest address buckets first)");
+                }
+            } finally {
+                @$mysqli->query("SELECT RELEASE_LOCK('rivetit_oidc_pending_trim')");
+            }
         }
     } catch (\Throwable $e) { /* the request itself is unaffected */ }
     $setPendingCookie($pendingId);

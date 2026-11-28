@@ -117,10 +117,27 @@ final class OidcProvider
     }
 
     /** Stores a validated request while the person signs in. Returns the id to keep in the browser cookie (never in a URL). */
-    public function createPending(array $client, array $req): string
+    /**
+     * IT-RT16: the first 8 hex characters of the stored pending hash (and of the id the browser holds) name the sender's address BUCKET, so the table can be counted and trimmed per
+     * bucket with no schema change (the primary key is a prefix range). Nothing is derived from it that an attacker cannot already choose: the rest of the id is 35 random characters.
+     */
+    public static function bucketTag(string $bucket): string
     {
-        $id = self::randomId();
-        $h = self::hash($id);
+        return substr(hash('sha256', 'oidc-pending|' . $bucket), 0, 8);
+    }
+
+    /** The stored form of a pending id: its 8-hex bucket tag, then the first 56 hex of its SHA-256. A legacy id (43 random characters, hashed whole) is looked up by hash() as well. */
+    public static function pendingHash(string $id): string
+    {
+        $tag = preg_match('/^[0-9a-f]{8}/', $id) === 1 ? substr($id, 0, 8) : '00000000';
+
+        return $tag . substr(self::hash($id), 0, 56);
+    }
+
+    public function createPending(array $client, array $req, string $bucket = ''): string
+    {
+        $id = self::bucketTag($bucket) . substr(self::randomId(), 0, 35);   // 43 characters, as before
+        $h = self::pendingHash($id);
         $ttl = OidcConfig::PENDING_TTL;
         $cid = (int) $client['client_id'];
         $force = (int) $req['force_login'];
@@ -130,7 +147,9 @@ final class OidcProvider
         $st->bind_param('sisssssiii', $h, $cid, $req['redirect_uri'], $req['scope'], $req['state'], $req['nonce'], $req['challenge'], $force, $maxAge, $ttl);
         $st->execute();
         $st->close();
-        $this->db->query('DELETE FROM oidc_pending WHERE opend_expires_at < NOW() - INTERVAL 1 DAY');
+        // IT-RT16: an expired request is of no use to anybody (the resume answers 'expired' for it either way): pruned after 15 minutes, a bounded slice per call (it was a day, which let a
+        // source that paces under the high-water mark keep hundreds of thousands of rows)
+        $this->db->query('DELETE FROM oidc_pending WHERE opend_expires_at < NOW() - INTERVAL 15 MINUTE LIMIT 2000');
         return $id;
     }
 
@@ -140,9 +159,10 @@ final class OidcProvider
         if (preg_match('/^[A-Za-z0-9_-]{43}$/D', $id) !== 1) {
             return null;
         }
-        $h = self::hash($id);
-        $st = $this->db->prepare('SELECT *, UNIX_TIMESTAMP(opend_created_at) AS created_epoch FROM oidc_pending WHERE opend_hash = ? AND opend_consumed_at IS NULL AND opend_expires_at > NOW()');
-        $st->bind_param('s', $h);
+        $h = self::pendingHash($id);
+        $hl = self::hash($id);   // a request stored before IT-RT16
+        $st = $this->db->prepare('SELECT *, UNIX_TIMESTAMP(opend_created_at) AS created_epoch FROM oidc_pending WHERE opend_hash IN (?, ?) AND opend_consumed_at IS NULL AND opend_expires_at > NOW()');
+        $st->bind_param('ss', $h, $hl);
         $st->execute();
         $row = $st->get_result()->fetch_assoc();
         $st->close();
@@ -152,9 +172,10 @@ final class OidcProvider
     /** One-shot: true for exactly one caller. A back-button replay of the same request finds it consumed. */
     public function consumePending(string $id): bool
     {
-        $h = self::hash($id);
-        $st = $this->db->prepare('UPDATE oidc_pending SET opend_consumed_at = NOW() WHERE opend_hash = ? AND opend_consumed_at IS NULL AND opend_expires_at > NOW()');
-        $st->bind_param('s', $h);
+        $h = self::pendingHash($id);
+        $hl = self::hash($id);
+        $st = $this->db->prepare('UPDATE oidc_pending SET opend_consumed_at = NOW() WHERE opend_hash IN (?, ?) AND opend_consumed_at IS NULL AND opend_expires_at > NOW()');
+        $st->bind_param('ss', $h, $hl);
         $st->execute();
         $n = $st->affected_rows;
         $st->close();
