@@ -387,6 +387,11 @@ if (isset($_POST['edit_ticket'])) {
 
     // IT-DS-twin-R14: a different contact must not keep the previous contact's emailed guest link
     $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT16: the edit form lists only ACTIVE contacts, so a ticket whose contact was archived re-posts contact 0: that is "no change", not a contact change (every level-2 save of
+    // the ticket was refused as a re-addressing while an approval was pending). The archived contact stays linked.
+    if ($contact_id === 0 && $previous_contact_id > 0 && mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts WHERE contact_id = $previous_contact_id AND contact_archived_at IS NOT NULL LIMIT 1"))) {
+        $contact_id = $previous_contact_id;
+    }
     // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 the ticket's contact does not change while the ticket has a pending client approval
     if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
         approvalGateDeny("change the contact of ticket #$ticket_id", intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $ticket_id);

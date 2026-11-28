@@ -103,4 +103,23 @@ $r = rtB_run_code("define('FROM_POST_HANDLER', true); require " . var_export(dir
     . "echo json_encode(\$o);");
 $o = json_decode(substr($r[1], 0, strpos($r[1] . 'RT-FELL', 'RT-FELL')), true) ?: [];
 dsF_ok(($o['with'] ?? null) === true && ($o['without'] ?? null) === false && ($o['broken'] ?? null) === true, 'D8: taskNameLockedByClientApproval(): true with an approval, false without, TRUE (fail closed) when the query fails: ' . json_encode($o));
+
+echo "-- the lock is not a trap\n";
+$edit = fn(int $c) => ['edit_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 1, 'subject' => 'S2', 'priority' => 'Low', 'details' => 'd', 'contact_id' => $c, 'assigned_to' => 0, 'category_id' => 0, 'vendor_ticket_number' => '', 'asset_id' => 0, 'vendor_id' => 0, 'location_id' => 0];
+$seed(true);
+$db->query("UPDATE contacts SET contact_archived_at = NOW() WHERE contact_id = 101");
+$r = $contact('agent/post/ticket.php', [], $edit(0), 2, 2);
+dsF_ok((string) $val("SELECT ticket_subject FROM tickets WHERE ticket_id = 1") === 'S2' && (int) $val("SELECT ticket_contact_id FROM tickets WHERE ticket_id = 1") === 101, 'L1: the ticket\'s contact is ARCHIVED (the form re-posts 0) and an approval is pending: a level-2 save still works and keeps the contact (' . $flash($r) . ')');
+$seed(true);
+$r = $contact('agent/post/ticket.php', [], $edit(102), 2, 2);
+dsF_ok((int) $val("SELECT ticket_contact_id FROM tickets WHERE ticket_id = 1") === 101, 'L2: ... but naming ANOTHER contact is still refused');
+$seed(true);
+$db->query("UPDATE tickets SET ticket_closed_at = NOW() WHERE ticket_id = 1");
+$r = $contact($C, [], $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'new@r16d.test'], 2, 2);
+$held_on_closed = (string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102");
+$db->query("UPDATE task_approvals SET approval_status = 'pending'");
+dsF_ok($held_on_closed === 'oa@r16d.test', 'L3: the project-only approval of the department still holds the lock (the closed ticket\'s does not)');
+$db->query("DELETE FROM task_approvals WHERE approval_task_id = 50");
+$r = $contact($C, [], $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'new2@r16d.test'], 2, 2);
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new2@r16d.test', 'L4: the only pending approval is on a CLOSED ticket: it no longer freezes the department\'s contacts for level 2');
 dsF_done();

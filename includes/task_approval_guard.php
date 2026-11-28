@@ -69,7 +69,7 @@ if (!function_exists('taskApproverEligible')) {
  *   'project' => project id     any project-only task of that project (a task with no ticket)
  *   'client'  => client id      any task of any ticket of that department, and any task of any project of that department (the department-wide question)
  *   'tasks'   => list<int>      these task ids
- * "Pending" = approval_scope 'client' AND approval_status 'pending' (an answered approval no longer gates anything).
+ * "Pending" = approval_scope 'client' AND approval_status 'pending' on a task whose ticket is not closed (an answered approval, or one left on a closed ticket, no longer gates anything).
  *
  * approvalGateLockedFor(mysqli, scope, module = 'module_support'): true when the acting user's $module level is below 3 AND approvalGatePending(scope). The caller refuses (and
  * audits) when it returns true. $module is the permission that governs the handler (module_client for the contact handlers). Fails closed: a database error counts as pending.
@@ -95,7 +95,7 @@ if (!function_exists('approvalGatePending')) {
         if (!$parts) {
             return false;
         }
-        $res = mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id WHERE approval_scope = 'client' AND approval_status = 'pending' AND (" . implode(' OR ', $parts) . ") LIMIT 1");
+        $res = mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id WHERE approval_scope = 'client' AND approval_status = 'pending' AND (" . implode(' OR ', $parts) . ") AND NOT EXISTS (SELECT 1 FROM tickets ctk WHERE ctk.ticket_id = tasks.task_ticket_id AND ctk.ticket_closed_at IS NOT NULL) LIMIT 1");   // IT-RT16: an approval left on a CLOSED ticket no longer freezes the department's contacts for level 2
         if ($res === false) {
             return true;
         }

@@ -124,9 +124,10 @@ final class OAuthHttp
      * GUESS_BUCKET_MAX of them inside GUESS_WINDOW seconds is refused before any lookup. The rows are written by this class directly, with a per-bucket cap and its OWN install-wide
      * row cap (no shared room helper: when other buckets had used up a shared room, this bucket's failures stopped being counted).
      */
-    public const GUESS_BUCKET_MAX = 20;
-    public const GUESS_BUCKET_ROWS = 25;
-    public const GUESS_ALL_ROWS = 4000;   // IT-RT15: was 1000 (about 50 buckets switched the DB brake off for every fresh bucket); now only invalid_client rows are written, so legitimate traffic no longer feeds it. Residual (ACCEPTED, as for the other token endpoints): about 160 distinct address buckets that each fail 25 times still spend it.
+    public const GUESS_BUCKET_MAX = 20;       // IT-RT16: failures of ONE client_id from one address bucket (a disabled / misconfigured client behind a shared egress locks only itself)
+    public const GUESS_BUCKET_ANY_MAX = 60;   // IT-RT16: failures of ANY client_id from one address bucket (a flood of made-up client ids)
+    public const GUESS_BUCKET_ROWS = 70;
+    public const GUESS_ALL_ROWS = 4000;       // IT-RT16: when full, the OLDEST rows are removed to make room (it used to stop writing: about 160 buckets switched the DB brake off for every fresh one)
     public const GUESS_WINDOW = 600;
 
     /**
@@ -140,48 +141,69 @@ final class OAuthHttp
         return $error === 'invalid_client';
     }
 
-    /** true when this address bucket already failed too often in the window (counted in the database, so it holds without Redis). Fails open on a database error. */
-    public static function guessCeilingSpent(\mysqli $db): bool
+    /** IT-RT16: a short, non-reversible tag of a client_id for the counted rows (so a ceiling can be kept per client). */
+    private static function clientTag(string $clientId): string
+    {
+        return $clientId === '' ? '' : substr(hash('sha256', $clientId), 0, 12);
+    }
+
+    /**
+     * true when this address bucket already failed too often in the window (counted in the database, so it holds without Redis). Fails open on a database error.
+     * IT-RT16: with a $clientId the ceiling is that client's own (GUESS_BUCKET_MAX failures of that client_id from this bucket), so one disabled or misconfigured client behind a
+     * shared egress address locks only ITSELF, not every other user's valid token request; without one (checked before the body is read) it is the higher bucket-wide
+     * GUESS_BUCKET_ANY_MAX for a flood of made-up client ids.
+     */
+    public static function guessCeilingSpent(\mysqli $db, string $clientId = ''): bool
     {
         try {
-            return self::guessCounts($db)[0] >= self::GUESS_BUCKET_MAX;
+            $c = self::guessCounts($db, $clientId);
+
+            return $c[0] >= self::GUESS_BUCKET_ANY_MAX || ($clientId !== '' && $c[2] >= self::GUESS_BUCKET_MAX);
         } catch (\Throwable) {
             return false;
         }
     }
 
-    /** @return array{0:int,1:int} rows of this bucket, rows of all addresses, inside the window */
-    private static function guessCounts(\mysqli $db): array
+    /** @return array{0:int,1:int,2:int} rows of this bucket, rows of all addresses, rows of this bucket for $clientId, inside the window */
+    private static function guessCounts(\mysqli $db, string $clientId = ''): array
     {
         require_once __DIR__ . '/../../../includes/redis_guards.php';
         $bucket = rivetAddressBucket(self::clientIp());
         $floor = rivetLogsFloorIdSince($db, self::GUESS_WINDOW);
         $cond = rivetBucketSql($bucket);
         $now = rivetGuardNow($db);
-        $st = $db->prepare("SELECT COUNT(*), COALESCE(SUM($cond), 0) FROM logs WHERE log_id > ? AND log_type = 'MCP OAuth' AND log_action = 'Failed' AND log_created_at > ($now - INTERVAL " . self::GUESS_WINDOW . ' SECOND)');
+        $tag = self::clientTag($clientId);
+        $st = $db->prepare("SELECT COUNT(*), COALESCE(SUM($cond), 0), COALESCE(SUM(($cond) AND log_description LIKE ?), 0) FROM logs WHERE log_id > ? AND log_type = 'MCP OAuth' AND log_action = 'Failed' AND log_created_at > ($now - INTERVAL " . self::GUESS_WINDOW . ' SECOND)');
         if (!$st) {
-            return [0, 0];
+            return [0, 0, 0];
         }
-        $st->bind_param('i', $floor);
+        $like = $tag === '' ? '%[c:no-client]' : '%[c:' . $tag . ']';
+        $st->bind_param('si', $like, $floor);
         $st->execute();
         $all = 0;
         $n = 0;
-        $st->bind_result($all, $n);
+        $nc = 0;
+        $st->bind_result($all, $n, $nc);
         $st->fetch();
         $st->close();
 
-        return [(int) $n, (int) $all];
+        return [(int) $n, (int) $all, (int) $nc];
     }
 
     /** Record one failed grant from this address (a counted log row; capped per bucket and install-wide so a flood cannot write a row per request). */
-    public static function recordGuessFailure(\mysqli $db, string $error): void
+    public static function recordGuessFailure(\mysqli $db, string $error, string $clientId = ''): void
     {
         try {
             [$n, $all] = self::guessCounts($db);
-            if ($n >= self::GUESS_BUCKET_ROWS || $all >= self::GUESS_ALL_ROWS) {
+            if ($n >= self::GUESS_BUCKET_ROWS) {
                 return;
             }
-            \ITFlow\Integration\IntegrationAuth::audit($db, 'MCP OAuth', 'Failed', 'Token request refused (' . preg_replace('/[^a-z_]/', '', $error) . ')', 0, self::clientIp());
+            if ($all >= self::GUESS_ALL_ROWS) {
+                // IT-RT16: make room by removing the oldest counted rows (a flood from many buckets can no longer switch the brake off for every fresh bucket)
+                $db->query("DELETE FROM logs WHERE log_type = 'MCP OAuth' AND log_action = 'Failed' ORDER BY log_id ASC LIMIT 200");
+            }
+            $tag = self::clientTag($clientId);
+            \ITFlow\Integration\IntegrationAuth::audit($db, 'MCP OAuth', 'Failed', 'Token request refused (' . preg_replace('/[^a-z_]/', '', $error) . ')' . ($tag !== '' ? ' [c:' . $tag . ']' : ''), 0, self::clientIp());
         } catch (\Throwable) {
             // the per-minute counters still apply
         }

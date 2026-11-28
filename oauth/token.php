@@ -20,7 +20,7 @@ try {
     if (!OAuthHttp::allow('oauth:token:ip:' . OAuthHttp::clientNet(), 120, 60)) {
         OAuthHttp::tooMany();
     }
-    // IT-RT14: the database-counted ceiling behind the guess counters (they fail open with Redis down): an address bucket that keeps failing is refused before any lookup
+    // IT-RT14: the database-counted ceiling behind the guess counters (they fail open with Redis down): an address bucket that keeps failing with MANY client ids is refused before any lookup (IT-RT16: one client_id's own failures only lock that client, below)
     if (OAuthHttp::guessCeilingSpent($mysqli)) {
         OAuthHttp::tooMany();
     }
@@ -40,6 +40,10 @@ try {
         OAuthHttp::json(400, ['error' => 'invalid_request', 'error_description' => 'A parameter was sent more than once.']);
     }
     $clientId = $params['values']['client_id'] ?? '';
+    // IT-RT16: the DB ceiling PER CLIENT (this address bucket, this client_id): a disabled or misconfigured client behind a shared egress address locks only itself
+    if ($clientId !== '' && OAuthHttp::guessCeilingSpent($mysqli, $clientId)) {
+        OAuthHttp::tooMany();
+    }
     // Per address AND client: a bucket per client alone would let anyone who knows a public client_id (Claude's is a published URL)
     // use it up from anywhere and lock that client's real token requests out.
     if ($clientId !== '' && !OAuthHttp::allow('oauth:token:client:' . OAuthHttp::clientNet() . ':' . hash('sha256', $clientId), 60, 60)) {
@@ -50,7 +54,7 @@ try {
         OAuthHttp::limitedFetcher(OAuthConfig::cimd($mysqli)['mode'] === 'any'));
     [$status, $body] = $service->token($params['values']);
     if ($status >= 400 && OAuthHttp::countsAsGuess((string) ($body['error'] ?? ''))) {
-        OAuthHttp::recordGuessFailure($mysqli, (string) $body['error']);   // IT-RT14; IT-RT15: only invalid_client (failed client authentication) counts, not invalid_grant
+        OAuthHttp::recordGuessFailure($mysqli, (string) $body['error'], (string) $clientId);   // IT-RT14; IT-RT15: only invalid_client (failed client authentication) counts, not invalid_grant
     }
     OAuthHttp::json($status, $body, $status === 401 ? ['WWW-Authenticate' => ('Basic realm="' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' MCP"')] : []);
 } catch (\Throwable $e) {
