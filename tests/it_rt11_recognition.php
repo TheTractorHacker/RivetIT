@@ -88,7 +88,7 @@ itrtOk($rivetit_db_version() === '2.6.238', 'R5b: the version moved to 2.6.238')
 mysqli_query($m, "UPDATE settings SET config_current_database_version = '2.6.237' WHERE company_id = 1");
 $run();
 itrtOk((int) $val("SELECT COUNT(*) FROM login_recognition WHERE user_id = $u") === 3 && $rivetit_db_version() === '2.6.238', 'R5c: the block runs a second time without error or duplicates');
-itrtOk(str_contains((string) file_get_contents($root . '/db.sql'), 'CREATE TABLE IF NOT EXISTS `login_recognition`') && str_contains((string) file_get_contents($root . '/includes/database_version.php'), '2.6.238'), 'R5d: db.sql has the table and LATEST_DATABASE_VERSION is 2.6.238');
+itrtOk(str_contains((string) file_get_contents($root . '/db.sql'), 'CREATE TABLE IF NOT EXISTS `login_recognition`') && (preg_match('/LATEST_DATABASE_VERSION",\s*"([0-9.]+)"/', (string) file_get_contents($root . '/includes/database_version.php'), $r5v) === 1 && version_compare($r5v[1], '2.6.238', '>=')), 'R5d: db.sql has the table and LATEST_DATABASE_VERSION is 2.6.238 or later');   // IT-RT16: 2.6.239 now
 $reset();
 itrtOk(rivetLoginRecognisedIp('real@r11rec.test', '198.19.111.50') === true, 'R5e: a back-filled address is recognised at once');
 $clean();

@@ -9,7 +9,7 @@ if (!is_file("$root/config.php") || !str_contains((string) file_get_contents("$r
 $m = itrtDb();
 mysqli_query($m, "INSERT INTO settings (company_id) SELECT 1 FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC' WHERE company_id = 1");
-mysqli_query($m, "DELETE FROM users WHERE user_id IN (9101, 9102)");
+mysqli_query($m, "DELETE FROM users WHERE user_type = 1 AND user_id <> 9101");   // IT-RT16 verify: a scratch install made by setup_cli already has an administrator, who would get a notice too (N1 counts ONE)
 mysqli_query($m, "INSERT INTO user_roles (role_id, role_name, role_is_admin) VALUES (9100, 'RT16 admin', 1) ON DUPLICATE KEY UPDATE role_is_admin = 1");
 mysqli_query($m, "INSERT INTO users SET user_id = 9101, user_name = 'rt16 admin', user_email = 'rt16adm@x.test', user_type = 1, user_status = 1, user_role_id = 9100");
 $child = sys_get_temp_dir() . '/rt16_note_child_' . bin2hex(random_bytes(4)) . '.php';

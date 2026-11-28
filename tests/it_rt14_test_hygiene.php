@@ -24,13 +24,14 @@ $gateRun = static function (string $args, string $env = '') use ($root): array {
     $o = []; exec('cd ' . escapeshellarg($root) . ' && ' . $env . ' RIVETIT_REDIS_PORT=1 RT_GATE_ALLOW_NO_DB=1 bash tests/support/launch_gate.sh ' . $args . ' 2>&1', $o, $rc);
     return [implode("\n", $o), $rc];
 };
-$tiny = sys_get_temp_dir() . '/rt15-tiny-' . bin2hex(random_bytes(4)) . '.php';
+// IT-RT16: the gate takes only a file directly under <repo>/tests/ (named *.php|sh), so the tiny test lives there for the run
+$tiny = $root . '/tests/it_rt14_zz_tiny_' . bin2hex(random_bytes(4)) . '.php';
 file_put_contents($tiny, "<?php echo \"PASS tiny\\n\"; exit(0);\n");
 register_shutdown_function(static function () use ($tiny): void { @unlink($tiny); });
 [$out, $rc] = $gateRun(escapeshellarg('tests/it_rt13_convert_tz_views.php'));
 $ok($rc === 2 && !str_contains($out, 'PASS    tests/it_rt13_convert_tz_views.php'), 'H2a: a run with only the no-op helper is refused (exit 2), not counted as a PASS');
-[$out, $rc] = $gateRun('--fail-on-skip');
-$ok($rc === 2, 'H2c: --fail-on-skip alone runs zero tests and is refused (exit 2)');
+// IT-RT16: H2c (--fail-on-skip alone is refused) is gone: the flag alone now selects the default set (it_rt10..it_rt16, which includes THIS test: running it here recursed without end);
+// tests/it_rt16_launch_gate.sh checks that selection with a stub run_tests.sh instead.
 [$out, $rc] = $gateRun('--help'); $ok($rc === 2 && !str_contains($out, 'PASS'), 'H2d: an unknown flag is refused, not run as a test file');
 [$out, $rc] = $gateRun('tests/no_such_test_file.php'); $ok($rc === 2, 'H2e: a missing test file is refused');
 $o = []; exec('cd ' . escapeshellarg($root) . ' && RIVETIT_REDIS_PORT=1 env -u DSC_DB -u DSC_SOCK bash tests/support/launch_gate.sh ' . escapeshellarg($tiny) . ' 2>&1', $o, $rcNoDb);
@@ -43,5 +44,5 @@ register_shutdown_function(static function () use ($sum): void { @unlink($sum); 
 $ok($rc === 0 && preg_match('/^launch gate: commit \S+, redis (up|down), passed 1, failed 0, skipped 0, exit 0$/m', $out) === 1 && str_contains($out, 'redis down'), 'H2b: the gate prints commit, Redis state and counts');
 $ok(is_file($sum) && trim((string) file_get_contents($sum)) === trim((string) (preg_match('/^launch gate:.*$/m', $out, $m) ? $m[0] : '?')), 'H3: the same line is written to RT_GATE_SUMMARY');
 $gate = (string) file_get_contents(__DIR__ . '/support/launch_gate.sh');
-$ok(str_contains($gate, 'tests/it_rt1[0-5]_*.php'), 'H4: the default gate set covers it_rt14_* and it_rt15_*');
+$ok(str_contains($gate, 'tests/it_rt1[0-6]_*.php'), 'H4: the default gate set covers it_rt14_*, it_rt15_* and it_rt16_*');
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1);

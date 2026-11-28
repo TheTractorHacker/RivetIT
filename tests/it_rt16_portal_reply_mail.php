@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (tests/redis_isolation_scan.php requires it as the first statement)
 /* IT-RT16 lane A: client/post.php add_ticket_comment (REAL handler block, secauthz harness). The notice and the mail to the assigned technician were built from sanitizeInput() copies
  * (SQL escapes: O\'Brien) and the notice was escaped a second time by notifyUser(); the HTML body carried the subject and department name unescaped. They now use the raw text, and the
  * body is HTML-escaped. Scratch DB only. */
