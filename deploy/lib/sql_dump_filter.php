@@ -105,6 +105,10 @@ final class RivetSqlDumpFilter
     private array $ovNames = [];
     /** IT-RT16: more than 200000 distinct identifiers after the token cap: the statement's name set is incomplete */
     private bool $ovFull = false;
+    /** IT-RT16: column names that carry a DEFAULT uuid_v4()/uuid_v7(); a trigger / routine body or a WITH CHECK OPTION view may not name one */
+    private array $uuidCols = [];
+    /** @var array<string,bool> views written WITH CHECK OPTION (their reads are evaluated by an INSERT through them) */
+    private array $checkViews = [];
     /** IT-RT13: state of the CONVERT_TZ( call being read in a view: depth, argument index, tokens seen in the current zone argument (null = none) */
     private ?array $ctz = null;
     /** IT-RT14: the current statement called CONVERT_TZ( (set in token(), read and cleared by endStatement()) */
@@ -494,7 +498,7 @@ final class RivetSqlDumpFilter
                         // wizard's drop-all) to the server. The same text with a BEGIN block is fine, and so is a comment without the delimiter.
                         $kind = self::createHead($this->tok)[0];
                         if (in_array($kind, ['PROCEDURE', 'FUNCTION', 'TRIGGER'], true)) {
-                            $hasBegin = $this->stmtBegin;
+                            $hasBegin = $this->bodyIsBlock($kind);
                             $nl = strpos($b, "\n", $p);
                             $line = substr($b, $p, ($nl === false ? $len : $nl) - $p);
                             if (!$hasBegin && str_contains($line, $this->delim)) {
@@ -1023,6 +1027,61 @@ final class RivetSqlDumpFilter
         }
     }
 
+    /**
+     * IT-RT16: does the body of the CREATE TRIGGER / PROCEDURE / FUNCTION read so far start with BEGIN? Decided by the FIRST body token (the first word, after the header,
+     * that is BEGIN or opens a statement), never by a bare word BEGIN that turns up later (a column, an implicit alias, a parameter): that fooled the old flag.
+     */
+    private function bodyIsBlock(string $kind): bool
+    {
+        $t = $this->tok;
+        $n = count($t);
+        $k = 1;
+        if ($kind === 'TRIGGER') {
+            for (; $k + 2 < $n; $k++) {
+                if ($t[$k][0] === 'W' && $t[$k][1] === 'FOR' && $t[$k + 1][1] === 'EACH' && $t[$k + 2][1] === 'ROW') {
+                    $k += 3;
+                    break;
+                }
+            }
+            if ($k + 2 >= $n && ($t[$k - 1][1] ?? '') !== 'ROW') {
+                return false;
+            }
+        } else {
+            $depth = 0;
+            $seen = false;
+            for (; $k < $n; $k++) {
+                if ($t[$k][0] === 'P' && $t[$k][1] === '(') {
+                    $depth++;
+                    $seen = true;
+                } elseif ($t[$k][0] === 'P' && $t[$k][1] === ')') {
+                    $depth--;
+                    if ($seen && $depth === 0) {
+                        $k++;
+                        break;
+                    }
+                }
+            }
+        }
+        $depth = 0;
+        for (; $k < $n; $k++) {
+            [$ty, $tx] = $t[$k];
+            if ($ty === 'P' && $tx === '(') {
+                $depth++;
+            } elseif ($ty === 'P' && $tx === ')') {
+                $depth--;
+            } elseif ($ty === 'W' && $depth === 0) {
+                if ($tx === 'BEGIN') {
+                    return true;
+                }
+                if (in_array($tx, ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'REPLACE', 'SET', 'CALL', 'IF', 'WHILE', 'RETURN', 'LOOP', 'REPEAT', 'CASE', 'DECLARE', 'WITH', 'DO', 'SIGNAL', 'RESIGNAL', 'TRUNCATE', 'DROP', 'CREATE', 'ALTER', 'LOCK'], true)) {
+                    return false;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** IT-RT11: the statement being read is CREATE [OR REPLACE] [TEMPORARY] TABLE (its first tokens are CREATE ... TABLE with only modifiers between). */
     private function isTableCreate(): bool
     {
@@ -1048,7 +1107,14 @@ final class RivetSqlDumpFilter
      */
     private static function plainTableName(array $t): bool
     {
-        return $t[0] === 'Q';
+        if ($t[0] !== 'Q') {
+            return false;
+        }
+        // IT-RT16: a name the server accepts: 1 to 64 characters, no trailing space ("``", a 65-character name and "`a `" are 1103 / 1059 / 1280 errors AFTER the wizard's drop-all)
+        $name = str_replace('``', '`', substr($t[1], 1, max(0, strlen($t[1]) - 2)));
+        $len = function_exists('mb_strlen') ? @mb_strlen($name, 'UTF-8') : strlen($name);
+
+        return $name !== '' && $len !== false && $len <= 64 && !str_ends_with($name, ' ');
     }
 
     private function isIdent(array $t): bool
@@ -1218,7 +1284,7 @@ final class RivetSqlDumpFilter
      * time-zone tables) and the target (with them) differ: finish() refuses that combination whatever the statement order.
      * @param list<array{0:string,1:string}> $t
      */
-    private function noteNames(array $t, bool $hadCtz, array $ovNames = []): void
+    private function noteNames(array $t, bool $hadCtz, array $ovNames = [], bool $over = false): void
     {
         [$kind, $at] = self::createHead($t);
         if (!in_array($kind, ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true)) {
@@ -1244,6 +1310,13 @@ final class RivetSqlDumpFilter
         if ($kind === 'VIEW') {
             // IT-RT15: merged, not replaced: a later CREATE OR REPLACE VIEW of the same name must not forget what an earlier definition read (INSERT through the first one)
             $this->viewRefs[$own] = ($this->viewRefs[$own] ?? []) + $names;
+            $isCheck = $over;
+            for ($i = $at; $i + 1 < $n && !$isCheck; $i++) {
+                $isCheck = ($t[$i][1] ?? '') === 'CHECK' && ($t[$i + 1][1] ?? '') === 'OPTION' && $t[$i][0] === 'W';
+            }
+            if ($isCheck) {
+                $this->checkViews[$own] = true;
+            }
             if ($hadCtz) {
                 $this->ctzViews[$own] = true;
             }
@@ -1255,6 +1328,18 @@ final class RivetSqlDumpFilter
     /** IT-RT14: checks that need the whole file */
     private function finish(): void
     {
+        if ($this->uuidCols !== []) {
+            $hit = array_keys(array_intersect_key($this->uuidCols, $this->bodyNames));
+            if ($hit !== []) {
+                $this->fail('a trigger / routine / event body mentions the column `' . substr((string) $hit[0], 0, 40) . '`, which has a DEFAULT uuid_v4()/uuid_v7() (a random value it could branch on: the test import and the real one differ)');
+            }
+            foreach (array_keys($this->checkViews) as $v) {
+                $hit = array_keys(array_intersect_key($this->uuidCols, $this->viewRefs[$v] ?? []));
+                if ($hit !== []) {
+                    $this->fail('the WITH CHECK OPTION view `' . substr((string) $v, 0, 40) . '` names the column `' . substr((string) $hit[0], 0, 40) . '`, which has a DEFAULT uuid_v4()/uuid_v7() (an INSERT through the view evaluates it against a random value)');
+                }
+            }
+        }
         if ($this->ctzViews === []) {
             return;
         }
@@ -1320,7 +1405,7 @@ final class RivetSqlDumpFilter
             if ($ovFull && in_array(self::createHead($t)[0], ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true)) {
                 $this->fail('a CREATE VIEW / TRIGGER / PROCEDURE / FUNCTION / EVENT with more than 200000 distinct names after its 4096th token is not accepted (the views it reads cannot all be recorded)');
             }
-            $this->noteNames($t, $hadCtz, $ovNames);
+            $this->noteNames($t, $hadCtz, $ovNames, $over > 0);
         } elseif ($first === 'INSERT' || $first === 'REPLACE') {
             foreach (array_slice($t, 1, 6) as $tk) {
                 $k = self::identKey($tk);
@@ -1357,7 +1442,7 @@ final class RivetSqlDumpFilter
                     $di += 2;
                 }
                 if (!isset($t[$di]) || !$this->isIdent($t[$di]) || !self::plainTableName($t[$di])) {
-                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name" (a backtick name, or a plain bare identifier that is not a keyword)');
+                    $this->fail('DROP is only accepted as "DROP <kind> [IF EXISTS] name" (a backtick name of 1 to 64 characters with no trailing space)');
                 }
                 // IT-RT11: DROP TABLE / VIEW accept a list ("DROP TABLE IF EXISTS a, b": the server takes it, and only with IF EXISTS, and a dump a person assembled may hold it)
                 $de = $di + 1;
@@ -1655,7 +1740,23 @@ final class RivetSqlDumpFilter
                     }
                     $after = $q >= 0 ? ($t[$q] ?? ['P', ')']) : ['', ''];
                     if ($q >= 0 && (($after[0] === 'P' && in_array($after[1], [',', ')'], true)) || ($after[0] === 'W' && in_array($after[1], ['NOT', 'NULL', 'COMMENT', 'UNIQUE', 'PRIMARY', 'KEY', 'REFERENCES', 'COLLATE', 'INVISIBLE', 'WITH', 'WITHOUT'], true)))) {
-                        $uuidDefault = true;   // IT-RT15: CHECK is no longer a keyword that may follow it; see the scan after the loop
+                        $uuidDefault = true;
+                        // the column's own name: the token after the nearest "," / "(" that opens this column definition
+                        $ck = null;
+                        for ($j = $k - 1, $dd = 0; $j >= 0; $j--) {
+                            if ($t[$j][0] === 'P' && $t[$j][1] === ')') {
+                                $dd++;
+                            } elseif ($t[$j][0] === 'P' && ($t[$j][1] === '(' || $t[$j][1] === ',') && $dd === 0) {
+                                $ck = isset($t[$j + 1]) ? self::identKey($t[$j + 1]) : null;
+                                break;
+                            } elseif ($t[$j][0] === 'P' && $t[$j][1] === '(') {
+                                $dd--;
+                            }
+                        }
+                        if ($ck !== null) {
+                            $this->uuidCols[$ck] = true;
+                        }
+                        // IT-RT15: CHECK is no longer a keyword that may follow it; see the scan after the loop
                         $k = $q - 1;
                         continue;
                     }
