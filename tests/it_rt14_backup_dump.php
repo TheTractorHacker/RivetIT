@@ -24,8 +24,8 @@ foreach (['n1', 'n2', 'n3', 'n4', 'n5', 'n6'] as $i => $n) {
 }
 prune_backups($d, 2);
 $left = array_map('basename', glob($d . '/itflow_*.zip') ?: []); sort($left);
-$ok($left === ['itflow_20260101000001_auto.zip', 'itflow_20260101000002_auto.zip', 'itflow_20260101000004_auto.zip', 'itflow_20260101000005_auto.zip'],
-    'retain 2: the two newest RESTORABLE zips survive three newer refused ones, only the newest two refused ones are kept (' . implode(',', array_map(fn ($x) => substr($x, 14, 8), $left)) . ')');
+$ok($left === ['itflow_20260101000001_auto.zip', 'itflow_20260101000002_auto.zip', 'itflow_20260101000005_auto.zip'],
+    'retain 2: the two newest RESTORABLE zips survive three newer refused ones, only the newest refused one is kept (IT-RT16: at most half the retention count, at least one) (' . implode(',', array_map(fn ($x) => substr($x, 14, 8), $left)) . ')');
 $ok(!is_file("$d/itflow_20260101000003_auto.zip.unrestorable") || is_file("$d/itflow_20260101000003_auto.zip"), 'no orphan marker next to a deleted zip');
 $ok(count(glob($d . '/*.unrestorable') ?: []) === count(array_filter($left, fn ($x) => is_file("$d/$x.unrestorable"))), 'markers exist only for kept zips');
 $sock = (string) getenv('DSC_SOCK'); $db = (string) getenv('DSC_DB'); $u = (string) getenv('DSC_USER'); $pw = (string) getenv('DSC_PASS');

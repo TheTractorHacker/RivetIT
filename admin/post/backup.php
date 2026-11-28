@@ -722,6 +722,9 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     if ($snapshotFile !== null) { @unlink($snapshotFile); }
 
     $zipOk = $zipClosed && is_file($finalZip) && filesize($finalZip) > 0;
+    if ($zipOk && $restorable === null) {
+        @unlink($finalZip . '.unrestorable');   // IT-RT16: a stale marker of an earlier, refused run of the same name must not make a good zip look refused
+    }
     if ($zipOk && $restorable !== null) {
         @touch($finalZip . '.unrestorable');   // IT-RT14: prune_backups() and the pre-update "recent backup" reuse must not count this zip as a safety net
         @chmod($finalZip . '.unrestorable', 0640);
@@ -807,10 +810,13 @@ function prune_backups(string $backupDir, int $retainCount): void {
     usort($files, fn($a, $b) => filemtime($b) - filemtime($a)); // newest first
     // IT-RT14: a zip the restore tools would refuse (marker "<zip>.unrestorable", written by build_backup) does not take a retention slot: a run of refused nightly dumps used to
     // push every restorable backup out. Restorable zips are counted among themselves; a refused one is kept only while it is among the newest $retainCount files overall.
+    // IT-RT16: and at most half the retention count (at least one) of them, so a run of refused backups holds at most 1.5x the retention on a disk-tight host
     $restorableSeen = 0;
+    $refusedKept = 0;
+    $refusedMax = max(1, intdiv($retainCount, 2));
     foreach ($files as $i => $f) {
         $marked = is_file($f . '.unrestorable');
-        if ($marked ? $i < $retainCount : ++$restorableSeen <= $retainCount) {
+        if ($marked ? ($i < $retainCount && ++$refusedKept <= $refusedMax) : ++$restorableSeen <= $retainCount) {
             continue;
         }
         @unlink($f);
@@ -1060,6 +1066,7 @@ if (isset($_GET['backup_delete'])) {
     $path = $BACKUP_DIR . '/' . $safe;
     if (is_file($path)) {
         @unlink($path);
+        @unlink($path . '.unrestorable');   // IT-RT16: the marker goes with its zip
         logAction('System', 'Backup Delete', "$session_name deleted backup $safe");
         flash_alert("Backup <strong>$safe</strong> deleted", 'error');
     }
