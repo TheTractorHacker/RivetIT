@@ -86,6 +86,11 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             if ($row && !empty($row['reset_just_sent'])) {
                 $row = null;
             }
+            // IT-RT16: and at most THREE reset mails per account per 15 minutes in the database, whatever the sources and whether Redis answers: the per-account counter above is per source with
+            // Redis down (N addresses sent 3N mails and kept the real owner's link dead). The count is keyed on the account's own stored address, not on how the caller typed it.
+            if ($row && rivetLogRowCount($mysqli, 'Contact', 'Modify', 'Sent a portal password reset e-mail for ' . (string) $row['user_email'] . '.', 900) >= 3) {
+                $row = null;
+            }
         }
 
         // IT-RT-IT-AUTH-7: the token write, the log row, the template render and the mail-queue insert only happen for a real account, so they would
@@ -117,7 +122,7 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             $url = "https://$config_base_url/client/login_reset.php?" . http_build_query(['email' => $row['user_email'], 'token' => $token, 'client' => $client]);
             // IT-RT-IT-AUTH-2: the link is good for one hour (the nightly cron still clears every token as a backstop).
             mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = '$token_hash', user_password_reset_token_expire = (NOW() + INTERVAL 1 HOUR) WHERE user_id = $user_id LIMIT 1");
-            mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for $email.', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client" . rivetLogClockSql($mysqli));
+            mysqli_query($mysqli, "INSERT INTO logs SET log_type = 'Contact', log_action = 'Modify', log_description = 'Sent a portal password reset e-mail for " . mysqli_real_escape_string($mysqli, (string) $row['user_email']) . ".', log_ip = '$ip', log_user_agent = '$user_agent', log_client_id = $client" . rivetLogClockSql($mysqli));
 
             // Send reset email
             $mt = renderMailTemplate($mysqli, 'password_reset', [

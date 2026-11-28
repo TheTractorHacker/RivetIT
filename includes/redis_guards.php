@@ -706,6 +706,32 @@ function rivetLogRowRecent(\mysqli $db, string $type, string $action, string $de
 }
 
 /**
+ * IT-RT16: how many log rows of this type + action with exactly this description were written in the last $seconds (all addresses). A database count: the per-ACCOUNT ceilings
+ * (portal reset mails) that must hold with Redis down and a full local slice, where the local counter is per source and fails open. The log_id floor keeps it a bounded range.
+ */
+function rivetLogRowCount(\mysqli $db, string $type, string $action, string $description, int $seconds): int
+{
+    try {
+        $floor = rivetLogsFloorIdSince($db, $seconds);
+        $now = rivetGuardNow($db);
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description = ? AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . ' SECOND)');
+        if (!$stmt) {
+            return 0;
+        }
+        $stmt->bind_param('isss', $floor, $type, $action, $description);
+        $stmt->execute();
+        $n = 0;
+        $stmt->bind_result($n);
+        $stmt->fetch();
+        $stmt->close();
+
+        return (int) $n;
+    } catch (\Throwable $e) {
+        return 0;
+    }
+}
+
+/**
  * IT-RT14: how many log rows of one type + action the address BUCKET of $ip wrote in the last $seconds (a database count, so it holds with Redis down and a full local slice).
  * Used as the "this address has failed enough" brake of the endpoints that guess a shared secret (Comet webhook). The log_id floor keeps it a bounded primary-key range.
  */
