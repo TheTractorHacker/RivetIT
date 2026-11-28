@@ -576,6 +576,19 @@ GRANT ${dplist} ON ${q}.* TO '${du}'@'${dh}';
     printf '%s' "${_PREFLIGHT_CTL_DIR}/acct.cnf"
 }
 
+# rivetit_safety_backup_verdict <backup.sh exit status> [strict 0|1]: IT-RT15. What a restore tool does with the exit status of its pre-restore safety backup.
+# Prints "ok" (0), "warn" (the archive was written but backup.sh has a complaint: 3 off-site copy failed, 4 no table snapshot, 5 the restore tools would refuse the
+# archive's dump, 6 the dump check did not complete) or "fail" (nothing usable was written). A refused dump check must NOT stop a restore: the safety archive still
+# holds the data, and the restore may be exactly what repairs the problem. With strict=1 (the operator's explicit --strict-safety-backup) 3-6 fail as before.
+rivetit_safety_backup_verdict() {
+    local rc="$1" strict="${2:-0}"
+    case "${rc}" in
+        0) printf 'ok' ;;
+        3|4|5|6) if [[ "${strict}" == "1" ]]; then printf 'fail'; else printf 'warn'; fi ;;
+        *) printf 'fail' ;;
+    esac
+}
+
 # rivetit_backup_dump_check DEFAULTS_FILE DUMP DB [PHP]: IT-RT13. The restore-time statement check (sql_dump_filter.php) run at BACKUP time with the SAME context the restore
 # gives it (the schemas on the server, the server version, the confined account's privileges and CURRENT_USER for the DEFINER / privilege checks, the binary-log
 # gate), so a dump that only the restore's own context would refuse (another DEFINER, a missing TRIGGER / CREATE VIEW privilege, a trigger under log_bin with

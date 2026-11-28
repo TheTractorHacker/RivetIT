@@ -14,6 +14,8 @@ BACKUP_STATUS_SENT=0
 # IT-RT13: set by backup.sh when the restore check of the dump refused it / could not run; reported ONCE by the final backup_report_status (with the file, size, sha256
 # and off-site result of the run), instead of an early report that latched BACKUP_STATUS_SENT and hid the real outcome of the run
 BACKUP_DUMP_CHECK_ERROR=""
+# IT-RT15: "refused" (the filter said no: exit 5) or "incomplete" (the check could not run: timeout / PHP fatal / OOM: exit 6); empty when the error above is empty
+BACKUP_DUMP_CHECK_KIND=""
 BACKUP_OFFSITE_RESULT=""
 BACKUP_PG_INCLUDED=0
 
@@ -173,9 +175,12 @@ backup_post_steps() {
     fi
     # IT-RT14: a run whose database dump the restore tools would refuse is not a good backup: exit 5 (the archive is written and reported), so deploy/update.sh's
     # mandatory pre-update backup stops instead of printing "completed successfully", and the systemd unit shows the run as failed
+    # IT-RT15: 5 = the filter REFUSED the dump; 6 = the check itself did not complete (timeout, PHP fatal, OOM): the restore tools get a different verdict for each
     if [[ -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then
         error "${BACKUP_DUMP_CHECK_ERROR}"
-        [[ "${rc}" -eq 0 ]] && rc=5
+        if [[ "${rc}" -eq 0 ]]; then
+            if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
+        fi
     fi
     backup_report_status 1
     return "${rc}"
