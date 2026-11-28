@@ -244,6 +244,9 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
 
     fwrite_ln($fh, "-- " . APP_NAME . " DB Dump | Generated: " . date('Y-m-d H:i:s'));
     fwrite_ln($fh, "SET NAMES 'utf8mb4';");
+    // IT-RT16: TIMESTAMP columns are dumped as text in the SESSION's zone; the web session runs in the company's zone, and the CLI import is pinned to UTC, so the same
+    // dump restored through two tools gave different instants. The dump is read in UTC and says so (the restore tools pin '+00:00' as well).
+    fwrite_ln($fh, "SET TIME_ZONE = '+00:00';");
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 0;");
     fwrite_ln($fh, "SET UNIQUE_CHECKS = 0;");
     fwrite_ln($fh, "SET AUTOCOMMIT = 0;");
@@ -257,6 +260,10 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     // InnoDB, and a consistent-snapshot read takes no locks, so writers are
     // never blocked by a backup.
     $mysqli->query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    $prevTz = null;
+    $tzRes = $mysqli->query("SELECT @@session.time_zone");
+    if ($tzRes) { $tzRow = $tzRes->fetch_row(); $prevTz = isset($tzRow[0]) ? (string) $tzRow[0] : null; $tzRes->close(); }
+    $mysqli->query("SET SESSION time_zone = '+00:00'");
     $mysqli->query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
 
     $tables = []; $views = [];
@@ -404,6 +411,9 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
 
     // Ends the read-only snapshot opened above (nothing to commit).
     $mysqli->query("COMMIT");
+    if ($prevTz !== null && preg_match('/^(SYSTEM|[+-]\d{1,2}:\d{2}|[A-Za-z0-9_\/+-]{1,64})$/', $prevTz)) {
+        $mysqli->query("SET SESSION time_zone = '" . $mysqli->real_escape_string($prevTz) . "'");   // the rest of the request keeps the company's zone
+    }
 
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 1;");
     fwrite_ln($fh, "SET UNIQUE_CHECKS = 1;");
