@@ -230,7 +230,7 @@ run_pre_restore_backup() {
 
     announce "Taking a safety backup of ${APP_DIR}'s CURRENT state via deploy/backup.sh before overwriting anything."
     local brc=0 verdict
-    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}" || brc=$?
+    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}" --no-retention || brc=$?
     verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
     if [[ "${verdict}" == "fail" ]]; then
         die "Pre-restore safety backup failed (deploy/backup.sh exited ${brc}; see its output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."

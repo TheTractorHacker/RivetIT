@@ -481,28 +481,34 @@ run_pre_restore_backup() {
         generated_passphrase=1
     fi
 
-    local dest="${APP_DIR}/backups"
-    local before_sentinel
-    before_sentinel="$(mktemp)"
-    register_tmpfile "${before_sentinel}"
+    # IT-RT16: the archive is learned from backup.sh itself (--result-file, written inside a root-only directory) and NEVER by scanning
+    # ${APP_DIR}/backups, which the web user can write (a planted decoy archive + a symlink at <decoy>.passphrase made root overwrite any file).
+    local result_dir result_file
+    result_dir="$(mktemp -d -p "$(rivetit_stage_root)" .restore-result.XXXXXXXX)"
+    chmod 700 "${result_dir}"
+    register_tmpfile "${result_dir}"
+    result_file="${result_dir}/published-archive"
 
     announce "Taking a safety backup of ${APP_DIR}'s CURRENT state via deploy/backup.sh before overwriting anything."
     local brc=0 verdict
-    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${safety_passphrase_file}" || brc=$?
+    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${safety_passphrase_file}" --result-file="${result_file}" --no-retention || brc=$?
     verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
     # IT-RT15: whenever an archive was written (anything but a hard failure) its auto-generated passphrase is saved FIRST, before any verdict can end the run:
     # it used to be shredded with the tmpfile when the exit-5 abort fired, leaving a written archive nobody could open
     if [[ "${generated_passphrase}" -eq 1 ]]; then
-        local newest
-        newest="$(find "${dest}" -maxdepth 1 -type f -name 'backup-*.tar.gz.enc' -newer "${before_sentinel}" -print 2>/dev/null | sort | tail -n1)"
-        if [[ -n "${newest}" ]]; then
-            local saved="${newest}.passphrase"
-            cp "${safety_passphrase_file}" "${saved}"
-            chmod 600 "${saved}"
-            chown root:root "${saved}"
-            warn "This safety backup's passphrase was auto-generated (no --passphrase-file was given) and saved to ${saved} (600, root-only) — that file is the ONLY copy. Move it somewhere durable if you want to keep this safety backup usable; it will NOT survive past this script's cleanup otherwise being findable only via that saved copy."
+        local newest="" saved
+        if [[ -f "${result_file}" && ! -L "${result_file}" ]]; then newest="$(head -n1 "${result_file}")"; fi
+        if [[ -n "${newest}" ]] && rivetit_safety_archive_ok "${newest}" "${APP_DIR}/backups"; then
+            saved="${newest}.passphrase"
+            # published by rename/link from a root-only staged copy: a symlink or decoy at the final name is replaced, never followed
+            cp -- "${safety_passphrase_file}" "${result_dir}/passphrase.stage"
+            chmod 600 "${result_dir}/passphrase.stage"
+            ( rivetit_publish "${result_dir}/passphrase.stage" "${saved}" ) || warn "Could not save the safety backup's passphrase next to it (${saved}); it is shredded with this run's temp files."
+            if [[ -f "${saved}" && ! -L "${saved}" ]]; then
+                warn "This safety backup's passphrase was auto-generated (no --passphrase-file was given) and saved to ${saved} (600, root-only) — that file is the ONLY copy. Move it somewhere durable if you want to keep this safety backup usable; it will NOT survive past this script's cleanup otherwise being findable only via that saved copy."
+            fi
         elif [[ "${verdict}" != "fail" ]]; then
-            warn "Could not identify the safety backup's own output file to save its auto-generated passphrase next to. The passphrase itself was only ever held in a tmpfile that has now been shredded — that safety backup is effectively unrecoverable. Re-run with --passphrase-file next time to avoid this."
+            warn "Could not identify the safety backup's own output file to save its auto-generated passphrase next to. The passphrase itself was only ever held in a tmpfile that has now been shredded — that safety backup is effectively unrestorable. Re-run with --passphrase-file next time to avoid this."
         fi
     fi
     if [[ "${verdict}" == "fail" ]]; then

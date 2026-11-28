@@ -69,6 +69,8 @@ OFFSITE_ENABLED=0
 OFFSITE_DISABLED=0
 OFFSITE_CONFIG="/etc/itflow/offsite.conf"
 OFFSITE_RETENTION_OVERRIDE=""
+RESULT_FILE_ARG=""
+SKIP_RETENTION=0
 
 print_help() {
     cat <<'EOF'
@@ -99,6 +101,10 @@ Options:
                               presence turns the off-site copy on).
   --offsite-retention-days=<N>  Retention for the off-site copies (default: the
                               config's OFFSITE_RETENTION_DAYS, else --retention-days).
+  --result-file=<path>        Write the path of the published archive to this file (for
+                              callers that must not scan the web-writable --dest).
+  --no-retention              Skip the age-based clean-up of old archives in --dest
+                              (used by the restore tools' safety backup).
   --help                      Show this help and exit.
 
 Must be run as root. Every run's outcome (success + file size + duration,
@@ -118,6 +124,8 @@ parse_args() {
             --no-offsite)         OFFSITE_DISABLED=1 ;;
             --offsite=*)          OFFSITE_ENABLED=1; OFFSITE_CONFIG="${arg#*=}" ;;
             --offsite-retention-days=*) OFFSITE_RETENTION_OVERRIDE="${arg#*=}" ;;
+            --result-file=*)      RESULT_FILE_ARG="${arg#*=}" ;;
+            --no-retention)       SKIP_RETENTION=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -228,7 +236,10 @@ cleanup_old_backups() {
             continue
         fi
         deleted+=("$(basename "${f}")")
-        rm -f -- "${f}" "${f}.unrestorable"
+        # IT-RT16: retention runs after the archive is published and must never end the run (a directory the web user planted at <archive>.unrestorable made
+        # "rm -f" fail and set -e stop the run before the checksum / off-site copy): every removal here is best effort.
+        rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"
+        if [[ -e "${f}.unrestorable" || -L "${f}.unrestorable" ]]; then rm -f -- "${f}.unrestorable" 2>/dev/null || warn "retention: could not remove ${f##*/}.unrestorable"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -mtime "+${RETENTION_DAYS}" -print0)
 
     if [[ "${#deleted[@]}" -gt 0 ]]; then
@@ -238,10 +249,10 @@ cleanup_old_backups() {
     fi
     # markers whose archive is gone
     while IFS= read -r -d '' f; do
-        [[ -e "${f%.unrestorable}" ]] || rm -f -- "${f}"
+        if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
     # The settings-key files that belong to those archives age out with them.
-    find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete
+    find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete 2>/dev/null || warn "retention: could not remove some settings-key files"
     # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
     # (the stage root is root-owned and web-unwritable; the old location inside ${DEST} is swept too, root-owned entries only)
     find "$(rivetit_stage_root)" -maxdepth 1 -type d -user root \( -name '.stage.*' -o -name '.snap.*' \) -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
@@ -421,13 +432,16 @@ EOF
     chown root:root "${staged_enc}"
     # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
     rivetit_publish "${staged_enc}" "${encrypted}"
+    # IT-RT16: tell a caller which archive THIS run published (it must not find it by scanning the web-writable folder)
+    if [[ -n "${RESULT_FILE_ARG}" ]]; then printf '%s\n' "${encrypted}" > "${RESULT_FILE_ARG}"; fi
 
     # IT-RT15: the marker retention reads (see cleanup_old_backups); written beside the archive, never inside it
     if [[ "${BACKUP_DUMP_CHECK_KIND}" == "refused" ]]; then
         # written in the root-only staging directory and published with rivetit_publish (rename/link, never a write THROUGH a name the web user may have planted a symlink at)
         local staged_marker="${stage}/marker.unrestorable"
         printf 'the restore tools refuse this archive'"'"'s database dump\n' > "${staged_marker}"
-        rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" || true
+        # rivetit_publish die()s (exit 1) on failure, which "|| true" cannot catch: a subshell turns that into a warning
+        ( rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" ) || warn "Could not publish the .unrestorable marker next to ${encrypted##*/} (something is in the way); the archive itself is fine."
     fi
 
     write_settings_key_file "${staged_key}"
@@ -444,7 +458,11 @@ EOF
     success "Backup complete: ${encrypted} (${size_human}, ${duration}s)"
     log "BACKUP OK database=${DB_NAME} file=${encrypted} size=${size_human} duration=${duration}s"
 
-    cleanup_old_backups
+    if [[ "${SKIP_RETENTION}" -eq 1 ]]; then
+        info "Retention skipped (--no-retention)."
+    else
+        cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
+    fi
 }
 
 main() {

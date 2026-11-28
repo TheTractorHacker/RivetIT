@@ -1691,6 +1691,16 @@ rivetit_stage_root() {
 #   3. the working name is unlinked, and DEST is re-checked: same dev:inode as the descriptor, one hard link, the source's size and sha256.
 # Any mismatch removes what was linked and dies. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1: the function named by
 # RIVETIT_PUBLISH_TEST_HOOK is called with the working name after it is written, to simulate the web user swapping it.)
+# rivetit_safety_archive_ok <archive> <dir>: the archive a safety backup reported is a plain, root-owned, single-link file named backup-*.tar.gz.enc directly in <dir>
+# (a path read back from backup.sh's own result file is still checked: never act on a symlink, a directory or another user's file).
+rivetit_safety_archive_ok() {
+    local f="$1" dir="$2" owner
+    [[ -n "${f}" && "${f}" != *$'\n'* && "$(dirname -- "${f}")" == "${dir%/}" && "$(basename -- "${f}")" == backup-*.tar.gz.enc ]] || return 1
+    [[ -f "${f}" && ! -L "${f}" ]] || return 1
+    owner="$(stat -c '%u:%h' -- "${f}" 2>/dev/null || true)"
+    [[ "${owner}" == "0:1" || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${owner}" == "$(id -u):1" ) ]]
+}
+
 rivetit_publish() {
     local src="$1" dest="$2" tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
     [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."

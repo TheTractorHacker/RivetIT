@@ -25,11 +25,12 @@ S
 src deploy/lib/common.sh | awk '/^rivetit_safety_backup_verdict\(\) \{/,/^}/' > "$W/verdict.sh"
 rbody(){ src "$1" | awk '/^run_pre_restore_backup\(\) \{/,/^}/'; }
 mkbackup(){ # EXIT [writes archive]
-  printf '#!/bin/sh\nmkdir -p "$APP/backups"; [ "%s" = nowrite ] || : > "$APP/backups/backup-db-1.tar.gz.enc"\nexit %s\n' "${2:-write}" "$1" > "$W/backup.sh"; chmod 755 "$W/backup.sh"; }
+  printf '#!/bin/bash\nfor a in "$@"; do case "$a" in --result-file=*) RF="${a#*=}";; esac; done\nmkdir -p "$APP/backups"; [ "%s" = nowrite ] || { : > "$APP/backups/backup-db-1.tar.gz.enc"; [ -n "${RF:-}" ] && printf "%%s\\n" "$APP/backups/backup-db-1.tar.gz.enc" > "$RF"; }\nexit %s\n' "${2:-write}" "$1" > "$W/backup.sh"; chmod 755 "$W/backup.sh"; }
 runres(){ # SCRIPT EXIT STRICT [admin]
   local body; body="$(rbody "$1")"
   ( set +e; export APP="$W/app"; SCRIPT_DIR="$W"; APP_DIR="$W/app"; PASSPHRASE_FILE="${4:-}"; NO_PRE_RESTORE_BACKUP_CONFIRMED=0; STRICT_SAFETY_BACKUP="$3"
-    . "$W/trust.sh"; [[ -s "$W/verdict.sh" ]] && . "$W/verdict.sh"
+    mkdir -p "$W/stage"; export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_STAGE_ROOT="$W/stage"; [[ "$BEF" == 1 ]] || . "$ROOT/deploy/lib/common.sh" 2>/dev/null
+    . "$W/trust.sh"; [[ -s "$W/verdict.sh" ]] && . "$W/verdict.sh"; rivetit_path_trusted(){ return 0; }; chown(){ :; }
     rm -f "$W/app/backups/"*; mkbackup "$2"
     eval "$body"; run_pre_restore_backup; echo "ENDED rc=$?"; ls "$W/app/backups" | tr '\n' ' ' ) 2>&1; }
 for script in deploy/restore.sh deploy/restore_admin_zip.sh; do
