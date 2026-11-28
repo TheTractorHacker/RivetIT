@@ -7,15 +7,20 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$here/../.." || exit 2
 # IT-RT15: the gate always runs strict, so --fail-on-skip is accepted as a no-op; any other argument starting with '-' is refused (it used to be run as a "test file": the gate printed
 # "passed 0" and exited 0), and so is anything that is not an existing file. No test selected, or no test that actually ran, fails the gate (exit 2) instead of passing it.
-args=()
+args=(); given=0
+repo="$(pwd -P)"
 for a in "$@"; do
   if [[ "$a" == "--fail-on-skip" ]]; then continue; fi
   if [[ "$a" == -* ]]; then echo "launch_gate.sh: unknown option '$a' (the gate takes test files only; it always runs with --fail-on-skip)" >&2; exit 2; fi
-  [[ -f "$a" ]] || { echo "launch_gate.sh: '$a' is not a test file" >&2; exit 2; }
-  args+=("$a")
+  given=1
+  # IT-RT16: only a real test: a file directly under <repo>/tests/ named *.php or *.sh (never tests/support/*, an empty stub or a path spelled around the check), resolved with realpath
+  rp="$(realpath -e -- "$a" 2>/dev/null)" || { echo "launch_gate.sh: '$a' is not a test file" >&2; exit 2; }
+  if [[ ! -f "$rp" || "$(dirname -- "$rp")" != "${repo}/tests" || ! "$(basename -- "$rp")" =~ ^[A-Za-z0-9_.-]+\.(php|sh)$ ]]; then echo "launch_gate.sh: '$a' is not a test file (only tests/<name>.php|sh)" >&2; exit 2; fi
+  [[ -s "$rp" ]] || { echo "launch_gate.sh: '$a' is empty" >&2; exit 2; }
+  args+=("tests/$(basename -- "$rp")")
 done
-if [[ $# -gt 0 && ${#args[@]} -eq 0 ]]; then echo "launch_gate.sh: arguments were given but no test file among them (use no arguments for the default set)" >&2; exit 2; fi
-if [[ ${#args[@]} -gt 0 ]]; then files=("${args[@]}"); else files=(tests/it_rt1[0-5]_*.php tests/it_rt1[0-5]_*.sh); fi
+if [[ "$given" -eq 1 && ${#args[@]} -eq 0 ]]; then echo "launch_gate.sh: arguments were given but no test file among them (use no arguments for the default set)" >&2; exit 2; fi
+if [[ ${#args[@]} -gt 0 ]]; then files=("${args[@]}"); else files=(tests/it_rt1[0-6]_*.php tests/it_rt1[0-6]_*.sh); fi
 # the tests need a PRIVATE scratch DB: without it every one of them would skip, so say so up front (RT_GATE_ALLOW_NO_DB=1 is for the gate's own self-test)
 if [[ "${RT_GATE_ALLOW_NO_DB:-0}" != "1" && ( -z "${DSC_DB:-}" || -z "${DSC_SOCK:-}" ) ]]; then
   echo "launch_gate.sh: DSC_DB / DSC_SOCK are not set (a private scratch MariaDB is required, see the header)" >&2; exit 2
