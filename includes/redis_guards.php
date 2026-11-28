@@ -681,7 +681,7 @@ function rivetBucketSql(string $bucket, string $col = 'log_ip'): string
 function rivetLogRowRecent(\mysqli $db, string $type, string $action, string $description, int $seconds): bool
 {
     if (function_exists('logDescriptionStored')) {
-        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+        $description = logDescriptionStored($description, true);   // IT-RT15: compare the text logAction really stores (IT-RT16: including its 1000-byte cut)
     }
     try {
         $floor = rivetLogsFloorIdSince($db, $seconds);
@@ -1033,13 +1033,16 @@ function rivetLogRoomWide(string $type, string $action, string $description, str
 function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int $max = 10, int $window = 300, ?string $description = null, int $globalMax = 400, string $capLike = ''): bool
 {
     if ($description !== null && function_exists('logDescriptionStored')) {
-        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+        // IT-RT15: compare the text logAction really stores. IT-RT16: normalised EXACTLY ONCE, with the 1000-byte cut: logDescriptionStored() is not idempotent
+        // (a backslash-backslash-quote turns into backslash-quote and then into a bare quote) and a description over 1000 bytes was compared uncut, so the dedupe missed and wrote
+        // a row per refusal; the note below is told the text is final.
+        $description = logDescriptionStored($description, true);
     }
     $bucket = rivetAddressBucket($ip);
     $key = 'logroom:' . sha1($type . '|' . $action . '|' . $bucket . '|' . ($description ?? '') . '|' . $capLike);
     if (!rivetRateLimit($key, $description !== null ? 1 : $max, $window)['allowed']) {
         if ($description !== null) {
-            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window);
+            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window, true);
         }
 
         return false;
@@ -1066,7 +1069,10 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         if (!$stmt) {
             return true;
         }
-        $dupLike = addcslashes($same, '%_\\') . ' (%refused in this window)';
+        // IT-RT16: the note rewrites a row to (text cut to RIVET_LOGROOM_BASE bytes) + ' (at least N refused in this window)'; a long text is therefore recognised by its prefix
+        $dupLike = strlen($same) > RIVET_LOGROOM_BASE
+            ? addcslashes(mb_strcut($same, 0, RIVET_LOGROOM_BASE, 'UTF-8'), '%_\\') . '%'
+            : addcslashes($same, '%_\\') . ' (%refused in this window)';
         if ($capLike !== '') {
             $stmt->bind_param('ssisss', $same, $dupLike, $floor, $type, $action, $capLike);
         } else {
@@ -1081,7 +1087,7 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         $stmt->close();
         if ($description !== null && $dup > 0) {
             rivetSigninLockRelease($db, $lock);
-            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window);   // IT-RT8: counted from the database path too (Redis down)
+            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window, true);   // IT-RT8: counted from the database path too (Redis down)
 
             return false;
         }
@@ -1120,6 +1126,9 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         return true;
     }
 }
+
+/** IT-RT16: bytes of a deduplicated description kept in front of the ' (at least N refused in this window)' suffix (the column holds 1000). */
+const RIVET_LOGROOM_BASE = 930;
 
 /**
  * IT-RT7: the all-addresses ceiling of one row family was reached: write ONE summary row per family and window ("further rows suppressed") and an audit event, so
@@ -1178,10 +1187,10 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
  * IT-RT5: a repeat of a deduplicated refusal row was suppressed: count it (Redis) and, at most every 30 s, rewrite that row's description to carry
  * "(N refused in this window)". Quiet without Redis (there is no counter to read).
  */
-function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $bucket, string $description, int $window): void
+function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $bucket, string $description, int $window, bool $stored = false): void
 {
-    if (function_exists('logDescriptionStored')) {
-        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+    if (!$stored && function_exists('logDescriptionStored')) {
+        $description = logDescriptionStored($description, true);   // IT-RT15/16: compare the text logAction really stores; a caller that already did it passes $stored = true (never normalised twice)
     }
     try {
         // IT-RT8: the counter also runs without Redis (a local file counter), so a database-only install records how many attempts were refused too
@@ -1194,9 +1203,9 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
             return;
         }
         $floor = rivetLogsFloorIdSince($db, $window);
-        $base = mb_strcut($description, 0, 900, 'UTF-8');
+        $base = mb_strcut($description, 0, RIVET_LOGROOM_BASE, 'UTF-8');
         $like = addcslashes($base, '%_\\') . '%';
-        $stmt = $db->prepare('SELECT log_id, log_ip FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description LIKE ? ORDER BY log_id DESC LIMIT 50');
+        $stmt = $db->prepare('SELECT log_id, log_ip, log_description FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description LIKE ? ORDER BY log_id DESC LIMIT 50');
         if (!$stmt) {
             return;
         }
@@ -1204,15 +1213,18 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
         $stmt->execute();
         $res = $stmt->get_result();
         $id = 0;
+        $cur = '';
         while ($res && ($r = $res->fetch_row())) {
             if (rivetAddressBucket((string) $r[1]) === $bucket) {
                 $id = (int) $r[0];
+                $cur = (string) $r[2];
                 break;
             }
         }
         $stmt->close();
-        if ($id > 0) {
-            $d = $base . ' (at least ' . $n . ' refused in this window)';   // IT-RT9: a lower bound: the last burst before the window ends is not flushed
+        $d = $base . ' (at least ' . $n . ' refused in this window)';   // IT-RT9: a lower bound: the last burst before the window ends is not flushed
+        // IT-RT16: with a store that cannot count (n stays 1) every repeat used to rewrite the row to the very same text: no write when nothing would change
+        if ($id > 0 && $cur !== $d) {
             $up = $db->prepare('UPDATE logs SET log_description = ? WHERE log_id = ?');
             if ($up) {
                 $up->bind_param('si', $d, $id);
