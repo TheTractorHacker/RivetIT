@@ -107,7 +107,13 @@ if (!function_exists('approvalGatePending')) {
 if (!function_exists('approvalGateLockedFor')) {
     function approvalGateLockedFor(\mysqli $mysqli, array $scope, string $module = 'module_support'): bool
     {
-        if (lookupUserPermission($module) >= 3) {
+        // IT-RT16: the contact handlers (module_client) decide who is mailed and who can sign in to answer, which is a Support matter as much as a Client one: a user with module_client 3
+        // and module_support 2 re-addressed and answered a pending approval himself. For module_client the LOWER of the two levels governs.
+        $level = lookupUserPermission($module);
+        if ($module === 'module_client') {
+            $level = min($level, lookupUserPermission('module_support'));
+        }
+        if ($level >= 3) {
             return false;
         }
 
@@ -125,6 +131,71 @@ if (!function_exists('approvalGateDeny')) {
         global $session_name;
         logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what while a client sign-off approval is pending, without the level-3 permission (refused)", $client_id, $entity_id);
         flash_alert("You cannot $what while a client sign-off approval is pending; ask a level-3 user to do this.", 'error');
+        redirect();
+    }
+}
+
+if (!function_exists('taskNameLockedByClientApproval')) {
+    /**
+     * IT-RT16: a client approval is an answer to THIS wording of the task. True when the task has ANY client-scope approval (pending, approved or declined). A pure database
+     * question (no permission involved): the caller applies it to users below level 3 (agent: lookupUserPermission('module_support') < 3; API token: its own level). Used by
+     * edit_ticket_task, edit_project_task and PATCH /api/v1/tasks/{id}. Fails closed: a database error counts as locked.
+     */
+    function taskNameLockedByClientApproval(\mysqli $mysqli, int $task_id): bool
+    {
+        try {
+            $stmt = $mysqli->prepare("SELECT 1 FROM task_approvals WHERE approval_task_id = ? AND approval_scope = 'client' LIMIT 1");
+            if (!$stmt) {
+                return true;
+            }
+            $stmt->bind_param('i', $task_id);
+            if (!$stmt->execute()) {
+                $stmt->close();
+                return true;
+            }
+            $locked = (bool) $stmt->get_result()->fetch_row();
+            $stmt->close();
+
+            return $locked;
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+}
+
+if (!function_exists('approvalRotateKey')) {
+    /**
+     * IT-RT16: replace the shared key of a client approval AND retire the per-recipient e-mailed links (task_approval_recipients.recipient_key). A department or contact change
+     * used to re-key only approval_url_key; the recorded recipient links would have kept working. The recipient rows themselves stay (the portal answer is bound to them).
+     */
+    function approvalRotateKey(\mysqli $mysqli, int $approval_id): void
+    {
+        mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $approval_id");
+        try {
+            mysqli_query($mysqli, "UPDATE task_approval_recipients SET recipient_key = NULL WHERE recipient_approval_id = $approval_id");
+        } catch (\Throwable $e) { /* DB 2.6.239 not applied yet: there are no recipient links */ }
+    }
+}
+
+if (!function_exists('taskRenameRequested')) {
+    /**
+     * IT-RT16: is the posted name a RENAME of the stored one? Both sides go through the normalisation the save applies (strip_tags + trim, no SQL escaping), so a task named by
+     * another path (an API call, an import: tags, edge spaces) does not look renamed when a form re-posts it unchanged, and the quote / backslash escaping of sanitizeInput()
+     * is not part of the comparison.
+     */
+    function taskRenameRequested(string $storedRaw, string $postedRaw): bool
+    {
+        return trim(strip_tags($storedRaw)) !== trim(strip_tags($postedRaw));
+    }
+}
+
+if (!function_exists('taskRenameDeny')) {
+    /** IT-RT16: audit row + flash + redirect for a refused rename (below level 3, task with a client approval). Never returns. */
+    function taskRenameDeny(string $storedRaw, int $client_id, int $task_id): void
+    {
+        global $session_name;
+        logAction("Task", "Modify", ($session_name ?? '') . " tried to rename task " . $storedRaw . " that has a client approval, without the level-3 permission (refused)", $client_id, $task_id);
+        flash_alert("This task has a client approval, which was given for its current wording. Only a level-3 user can rename it.", 'error');
         redirect();
     }
 }

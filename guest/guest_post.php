@@ -128,14 +128,28 @@ if (isset($_POST['add_ticket_csat_comment'], $_POST['url_key'])) {
 
 if (isset($_GET['approve_ticket_task'])) {
 
+    // IT-RT16: the same answer rule as the portal (includes/portal_approval_guard.php clientApprovalAnswerReason): a BOUND approval is answered only through the link key of one of
+    // its recorded recipients (the shared approval_url_key, which the portal shows to contacts, opens nothing), the recipient contact must still have the e-mail address and
+    // roles it had when the approval was asked, and must not be the agent who asked. An approval asked before the update by a technician below full Support access is answered
+    // in the signed-in portal only. A refusal is audited and the approval stays pending.
+    require_once __DIR__ . '/../includes/portal_approval_guard.php';
+
     $task_id = intval($_GET['approve_ticket_task']);
     $approval_id = intval($_GET['approval_id']);
-    $url_key = sanitizeInput($_GET['approval_url_key']);
+    $url_key_raw = (string) ($_GET['approval_url_key'] ?? '');
+    $url_key = sanitizeInput($url_key_raw);
 
-    $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'"));
+    $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND " . guestApprovalKeyCondition($mysqli, $url_key) . " AND approval_status = 'pending' AND approval_scope = 'client'"));
 
     if (!$approval_row) {
         exit("Cannot find/approve that task");
+    }
+
+    $refusal = clientApprovalAnswerReason($mysqli, $approval_row, 'guest', ['recipient_key' => $url_key_raw]);
+    if ($refusal !== '') {
+        logAction('Task', 'Blocked', 'Guest approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') refused: ' . $refusal, 0, $task_id);
+        flash_alert('This approval cannot be answered from this link. Please contact us.', 'warning');
+        redirect();
     }
 
     $task_name = nullable_htmlentities($approval_row['task_name']);
@@ -151,18 +165,22 @@ if (isset($_GET['approve_ticket_task'])) {
     $approved_by = sanitizeInput('Guest link (' . getIP() . ')' . ($required_user ? " - requested of user #$required_user" : ''));
 
     // Approve
-    mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = '$approved_by' WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'");
+    mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = '$approved_by' WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_status = 'pending' AND approval_scope = 'client'");
+    // IT-RT16: a click that matched no pending row (answered or withdrawn first) must not notify or log 'approved' again
+    if (mysqli_affected_rows($mysqli) < 1) {
+        flash_alert('That task has already been answered', 'warning');
+        redirect();
+    }
 
     // Notify tech
-    // htmlspecialchars() is not SQL escaping: a task name ending in a backslash broke this statement and 500'd the approver (IT-DS-175).
-    // IT-RT12: the notification is stored from the RAW name (it is escaped where it is shown; the HTML-entity copy showed &#039; in the agent UI and the API), and a
-    // project-only task (no ticket) says so and links to its project, not to "ticket 0".
-    $task_name_sql = mysqli_real_escape_string($mysqli, (string) $approval_row['task_name']);
+    // IT-RT12: the notification is stored from the RAW name (it is escaped where it is shown: the entity-encoded copy showed &#039; in the agent UI and the API), cut to fit the column
+    // (IT-RT16: mb_strcut, like the portal path), and a project-only task (no ticket) says so and links to its project, not to "ticket 0".
+    $task_raw = mb_strcut((string) $approval_row['task_name'], 0, 400, 'UTF-8');
     if ($ticket_id > 0) {
-        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved ticket task ' . (string) $approval_row['task_name']);
+        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved ticket task ' . $task_raw);
         $note_action = "ticket.php?ticket_id=$ticket_id";
     } else {
-        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved task ' . (string) $approval_row['task_name']);
+        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved task ' . $task_raw);
         $note_action = 'project_details.php?project_id=' . intval($approval_row['task_project_id'] ?? 0);
     }
     mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = '$note_action', notification_user_id = $created_by");

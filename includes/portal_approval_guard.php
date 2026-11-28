@@ -46,8 +46,11 @@ function portalApprovalSelfSignoffReason(\mysqli $db, string $contactEmail, int 
             return '';
         }
         $res = $db->query('SELECT user_id, user_role_id FROM users WHERE user_type = 1 AND user_archived_at IS NULL AND (' . implode(' OR ', $clauses) . ')');
+        if ($res === false) {
+            return 'the identity check could not be completed';   // IT-RT16: a failed query is not "no agent" (fail closed; reachable with mysqli exceptions off)
+        }
         $agents = [];
-        while ($res && ($r = $res->fetch_assoc())) {
+        while ($r = $res->fetch_assoc()) {
             $agents[(int) $r['user_id']] = (int) $r['user_role_id'];
         }
         if ($agents === []) {
@@ -57,19 +60,7 @@ function portalApprovalSelfSignoffReason(\mysqli $db, string $contactEmail, int 
             return 'the account answering is the agent who requested the approval';
         }
         // the requester's own level (module_support): below 3, or unknown, an agent identity may not answer
-        $level = 0;
-        if ($requestedBy > 0) {
-            $q = $db->prepare("SELECT COALESCE(MAX(CASE WHEN r.role_is_admin = 1 THEN 3 ELSE 0 END), 0), COALESCE(MAX(p.user_role_permission_level), 0)
-                FROM users u LEFT JOIN user_roles r ON r.role_id = u.user_role_id
-                LEFT JOIN modules m ON m.module_name = 'module_support'
-                LEFT JOIN user_role_permissions p ON p.user_role_id = u.user_role_id AND p.module_id = m.module_id
-                WHERE u.user_id = ?");
-            $q->bind_param('i', $requestedBy);
-            $q->execute();
-            $lr = $q->get_result()->fetch_row();
-            $q->close();
-            $level = $lr ? max((int) $lr[0], (int) $lr[1]) : 0;
-        }
+        $level = portalApprovalRequesterLevel($db, $requestedBy);
         if ($level < 3) {
             return 'the account answering is an agent account and the approval was requested by a technician below full Support access';
         }
@@ -78,4 +69,149 @@ function portalApprovalSelfSignoffReason(\mysqli $db, string $contactEmail, int 
     } catch (\Throwable $e) {
         return 'the identity check could not be completed';   // fail closed: the approval stays pending
     }
+}
+
+/**
+ * IT-RT16: the Support level (0-3) of the agent who asked an approval; 3 for an administrator role, 0 when the user is unknown. Throws on a database error (callers fail closed).
+ */
+function portalApprovalRequesterLevel(\mysqli $db, int $requestedBy): int
+{
+    if ($requestedBy <= 0) {
+        return 0;
+    }
+    $q = $db->prepare("SELECT COALESCE(MAX(CASE WHEN r.role_is_admin = 1 THEN 3 ELSE 0 END), 0), COALESCE(MAX(p.user_role_permission_level), 0)
+        FROM users u LEFT JOIN user_roles r ON r.role_id = u.user_role_id
+        LEFT JOIN modules m ON m.module_name = 'module_support'
+        LEFT JOIN user_role_permissions p ON p.user_role_id = u.user_role_id AND p.module_id = m.module_id
+        WHERE u.user_id = ?");
+    $q->bind_param('i', $requestedBy);
+    $q->execute();
+    $lr = $q->get_result()->fetch_row();
+    $q->close();
+
+    return $lr ? max((int) $lr[0], (int) $lr[1]) : 0;
+}
+
+/**
+ * IT-RT16: THE answer rule for a CLIENT approval, used by the portal (client/post.php) and the e-mailed guest link (guest/guest_post.php) so they cannot drift apart.
+ * $approval is the task_approvals row (with the approval_recipient_bound column when DB 2.6.239 is applied).
+ *
+ * A BOUND approval (asked after 2.6.239: its recipients were recorded in task_approval_recipients) is answered only by one of its recipients:
+ *   portal: the signed-in contact ($contactId) is a recorded recipient;   guest: $recipientKey is the key of that recipient's own e-mailed link (the shared approval_url_key
+ *   is NOT accepted, it is shown to portal contacts);
+ *   and the recipient contact still exists, is not archived, still sits in the task's department and has the SAME e-mail and primary / technical / billing flags as at the ask
+ *   (an e-mail or role change after the ask re-addresses the sign-off: refused, the approval stays pending, an agent asks again);
+ *   and the person is not the agent who asked (portalApprovalSelfSignoffReason).
+ * An UNBOUND approval (asked before the update) keeps the strictest pre-2.6.239 rule: the portal runs portalApprovalSelfSignoffReason(); the guest link, which has no identity,
+ * answers only an approval requested by a level-3 user.
+ * Fails closed: any database error is a refusal.
+ *
+ * @param array{contact_id?:int,contact_email?:string,login_user_id?:int,recipient_key?:string} $who
+ * @return string '' when the answer may stand, otherwise a short reason (audit text)
+ */
+function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channel, array $who): string
+{
+    try {
+        $approvalId = (int) ($approval['approval_id'] ?? 0);
+        $requestedBy = (int) ($approval['approval_created_by'] ?? 0);
+        if ($approvalId <= 0) {
+            return 'the approval could not be identified';
+        }
+        // the bound flag is read from the database, not from the caller's row (a stale or hand-built row must not read as unbound)
+        $q = $db->prepare('SELECT approval_recipient_bound FROM task_approvals WHERE approval_id = ?');
+        $bound = 0;
+        $hasColumn = true;
+        try {
+            $q->bind_param('i', $approvalId);
+            $q->execute();
+            $r = $q->get_result()->fetch_row();
+            $q->close();
+            if (!$r) {
+                return 'the approval could not be identified';
+            }
+            $bound = (int) $r[0];
+        } catch (\Throwable $e) {
+            if (!str_contains($e->getMessage(), 'approval_recipient_bound')) {
+                throw $e;
+            }
+            $hasColumn = false;   // DB 2.6.239 not applied yet: every approval is unbound
+        }
+        if (!$hasColumn || $bound !== 1) {
+            if ($channel === 'portal') {
+                return portalApprovalSelfSignoffReason($db, (string) ($who['contact_email'] ?? ''), (int) ($who['login_user_id'] ?? 0), $requestedBy);
+            }
+
+            return portalApprovalRequesterLevel($db, $requestedBy) >= 3 ? '' : 'this approval was asked by a technician below full Support access and can only be answered in the signed-in portal';
+        }
+        if ($channel === 'portal') {
+            $contactId = (int) ($who['contact_id'] ?? 0);
+            if ($contactId <= 0) {
+                return 'the account answering is not a recipient of this approval';
+            }
+            $q = $db->prepare('SELECT recipient_contact_id, recipient_email, recipient_primary, recipient_technical, recipient_billing FROM task_approval_recipients WHERE recipient_approval_id = ? AND recipient_contact_id = ? LIMIT 1');
+            $q->bind_param('ii', $approvalId, $contactId);
+        } else {
+            $key = (string) ($who['recipient_key'] ?? '');
+            if ($key === '') {
+                return 'this link does not belong to a recipient of the approval';
+            }
+            $q = $db->prepare('SELECT recipient_contact_id, recipient_email, recipient_primary, recipient_technical, recipient_billing FROM task_approval_recipients WHERE recipient_approval_id = ? AND recipient_key = ? LIMIT 1');
+            $q->bind_param('is', $approvalId, $key);
+        }
+        $q->execute();
+        $rec = $q->get_result()->fetch_assoc();
+        $q->close();
+        if (!$rec) {
+            return $channel === 'portal' ? 'the account answering is not a recipient of this approval' : 'this link does not belong to a recipient of the approval';
+        }
+        $q = $db->prepare('SELECT contact_email, contact_primary, contact_technical, contact_billing, contact_archived_at, contact_user_id, contact_client_id FROM contacts WHERE contact_id = ?');
+        $cid = (int) $rec['recipient_contact_id'];
+        $q->bind_param('i', $cid);
+        $q->execute();
+        $c = $q->get_result()->fetch_assoc();
+        $q->close();
+        if (!$c || $c['contact_archived_at'] !== null) {
+            return 'the recipient contact no longer exists or was archived';
+        }
+        if (strtolower(trim((string) $c['contact_email'])) !== strtolower(trim((string) $rec['recipient_email']))
+            || (int) $c['contact_primary'] !== (int) $rec['recipient_primary'] || (int) $c['contact_technical'] !== (int) $rec['recipient_technical'] || (int) $c['contact_billing'] !== (int) $rec['recipient_billing']) {
+            return 'the recipient contact\'s e-mail address or role changed after the approval was asked';
+        }
+        // the recipient must still belong to the task's department
+        $q = $db->prepare('SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0) FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = ?');
+        $tid = (int) ($approval['approval_task_id'] ?? 0);
+        $q->bind_param('i', $tid);
+        $q->execute();
+        $d = $q->get_result()->fetch_row();
+        $q->close();
+        if (!$d || (int) $d[0] <= 0 || (int) $d[0] !== (int) $c['contact_client_id']) {
+            return 'the recipient contact is not in the department of the task';
+        }
+        // the person answering is not the agent who asked (portal: the signed-in login; guest: the contact's own login)
+        $login = $channel === 'portal' ? (int) ($who['login_user_id'] ?? 0) : (int) $c['contact_user_id'];
+
+        return portalApprovalSelfSignoffReason($db, (string) $c['contact_email'], $login, $requestedBy);
+    } catch (\Throwable $e) {
+        return 'the identity check could not be completed';
+    }
+}
+
+/**
+ * IT-RT16: the SQL condition "this link key opens this approval" for the e-mailed guest links (task_approvals joined as-is, so the columns are unqualified). A BOUND approval
+ * (DB 2.6.239) is opened only by the key of one of its recipients; the shared approval_url_key is the portal's key (shown to portal contacts) and opens only an unbound approval.
+ * Before the update every approval is unbound. $keyEscaped is the already SQL-escaped key.
+ */
+function guestApprovalKeyCondition(\mysqli $db, string $keyEscaped): string
+{
+    static $avail = null;
+    if ($avail === null) {
+        $a = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
+        $b = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
+        $avail = $a && $b && (int) $a->fetch_row()[0] === 1 && (int) $b->fetch_row()[0] === 1;
+    }
+    if (!$avail) {
+        return "approval_url_key = '$keyEscaped'";
+    }
+
+    return "((approval_url_key = '$keyEscaped' AND approval_recipient_bound = 0) OR EXISTS (SELECT 1 FROM task_approval_recipients WHERE recipient_approval_id = approval_id AND recipient_key = '$keyEscaped'))";
 }

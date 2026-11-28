@@ -30,6 +30,8 @@ $ap_contact_ok = $ap_cid > 0 && taskClientApprovalReachable($mysqli, 'any', 0, $
 $ap_can_tech = taskClientApprovalReachable($mysqli, 'technical', $ap_contacts_client, $ap_cid, $ap_ticket_id > 0);
 $ap_can_bill = taskClientApprovalReachable($mysqli, 'billing', $ap_contacts_client, $ap_cid, $ap_ticket_id > 0);
 $ap_can_dept = $ap_can_tech || $ap_can_bill;
+// IT-RT16: asking a customer's sign-off is a level-3 action (agent/post/task.php refuses it below that): the option is not offered to a level-2 user
+$ap_level3 = lookupUserPermission('module_support') >= 3;
 
 // Generate the HTML form content using output buffering.
 ob_start();
@@ -57,7 +59,7 @@ ob_start();
                     <select class="form-control" name="approval_scope" id="approval_scope" required>
                         <option value="">Select scope...</option>
                         <option value="internal">Internal</option>
-                        <?php if ($ap_can_dept || $ap_contact_ok) { ?><option value="client">Department</option><?php } ?>
+                        <?php if ($ap_level3 && ($ap_can_dept || $ap_contact_ok)) { ?><option value="client">Department</option><?php } ?>
                     </select>
                 </div>
             </div>

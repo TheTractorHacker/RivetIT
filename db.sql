@@ -5436,6 +5436,7 @@ CREATE TABLE `task_approvals` (
   `approval_approved_by` varchar(255) DEFAULT NULL,
   `approval_url_key` varchar(200) NOT NULL,
   `approval_task_id` int(11) NOT NULL,
+  `approval_recipient_bound` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`approval_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -11223,6 +11224,21 @@ CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
   `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`routing_id`),
   UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `task_approval_recipients` (
+  `recipient_id` int(11) NOT NULL AUTO_INCREMENT,
+  `recipient_approval_id` int(11) NOT NULL,
+  `recipient_contact_id` int(11) NOT NULL,
+  `recipient_email` varchar(255) NOT NULL DEFAULT '',
+  `recipient_primary` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_technical` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_billing` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_key` varchar(64) DEFAULT NULL,
+  `recipient_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`recipient_id`),
+  UNIQUE KEY `approval_contact` (`recipient_approval_id`,`recipient_contact_id`),
+  UNIQUE KEY `recipient_key` (`recipient_key`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE IF NOT EXISTS `login_recognition` (

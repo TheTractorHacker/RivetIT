@@ -13185,3 +13185,27 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         }
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.238'");
     }
+
+    if ($rivetit_db_version() == '2.6.238') {
+        // DB 2.6.239: recipient-bound client approvals (IT-RT16). Additive and idempotent (safe on a populated table, every statement can run twice).
+        //  task_approval_recipients  who a CLIENT approval was asked of: the contact, its e-mail and primary / technical / billing flags AS THEY WERE at the ask, and (for a mailed
+        //                            recipient) the key of that recipient's own e-mailed link. The portal and the guest link both answer against it and refuse when the contact's
+        //                            e-mail or flags changed since the ask.
+        //  task_approvals.approval_recipient_bound  1 once recipient rows were recorded. Rows asked before this update stay 0 ("unbound") and keep the strictest pre-2.6.239 rule.
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `task_approval_recipients` (
+          `recipient_id` int(11) NOT NULL AUTO_INCREMENT,
+          `recipient_approval_id` int(11) NOT NULL,
+          `recipient_contact_id` int(11) NOT NULL,
+          `recipient_email` varchar(255) NOT NULL DEFAULT '',
+          `recipient_primary` tinyint(1) NOT NULL DEFAULT 0,
+          `recipient_technical` tinyint(1) NOT NULL DEFAULT 0,
+          `recipient_billing` tinyint(1) NOT NULL DEFAULT 0,
+          `recipient_key` varchar(64) DEFAULT NULL,
+          `recipient_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`recipient_id`),
+          UNIQUE KEY `approval_contact` (`recipient_approval_id`,`recipient_contact_id`),
+          UNIQUE KEY `recipient_key` (`recipient_key`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        mysqli_query($mysqli, "ALTER TABLE `task_approvals` ADD COLUMN IF NOT EXISTS `approval_recipient_bound` tinyint(1) NOT NULL DEFAULT 0");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.239'");
+    }

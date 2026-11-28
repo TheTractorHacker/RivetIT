@@ -1,6 +1,7 @@
 <?php
 
 require_once "includes/inc_all_guest.php";
+require_once __DIR__ . '/../includes/portal_approval_guard.php';   // IT-RT16
 
 //Initialize the HTML Purifier to prevent XSS
 require_once "../plugins/htmlpurifier/HTMLPurifier.standalone.php";
@@ -45,7 +46,7 @@ $task_row = mysqli_fetch_assoc(mysqli_query($mysqli,
         LEFT JOIN tasks ON approval_task_id = task_id
         LEFT JOIN tickets on task_ticket_id = ticket_id
         LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
-    WHERE approval_id = $approval_id AND approval_url_key = '$url_key' AND approval_scope = 'client'
+    WHERE approval_id = $approval_id AND " . guestApprovalKeyCondition($mysqli, $url_key) . " AND approval_scope = 'client'
     LIMIT 1"
 ));
 
@@ -109,7 +110,11 @@ if ($approval_status !== 'pending') {
                 <strong>Status:</strong> <?= ucfirst($approval_status)?>
                 <br>
                 <?php
-                if ($approval_status == 'pending') { ?>
+                // IT-RT16: the same answer rule as guest_post.php: no button for a link that would be refused (the recipient changed, or a technician asked the sign-off)
+                $guest_refusal = $approval_status == 'pending' ? clientApprovalAnswerReason($mysqli, $task_row, 'guest', ['recipient_key' => (string) $_GET['url_key']]) : '';
+                if ($approval_status == 'pending' && $guest_refusal !== '') { ?>
+                    <strong>Action: </strong>This approval cannot be answered from this link. Please contact us.
+                <?php } elseif ($approval_status == 'pending') { ?>
                     <strong>Action: </strong><a href="guest_post.php?approve_ticket_task=<?= $task_id ?>&approval_id=<?= $approval_id ?>&approval_url_key=<?= $url_key ?>" class="confirm-link text-bold">Approve Task</a>
                 <?php } ?>
             </p>

@@ -31,6 +31,16 @@ if (isset($_POST['add_contact'])) {
 
     enforceClientAccess($client_id);
 
+    // IT-RT16: while the department has a pending client approval a portal login (its password, e-mail, sign-in method) is a level-3 matter in BOTH modules: a user with Client 3 but
+    // Support 2 created a login with his own address and answered the approval himself
+    if ($portal_level3 && lookupUserPermission('module_support') < 3 && approvalGatePending($mysqli, ['client' => $client_id])) {
+        $portal_level3 = false;
+        if (!empty($_POST['contact_password'])) {
+            unset($_POST['contact_password']);
+            $portal_held[] = 'the typed portal password';
+        }
+    }
+
     // IT-RT15: THE sign-off rule (approvalGateLockedFor): while the department has a pending client approval, a level-2 user may add a contact, but not with an e-mail address or an
     // approver role (primary / technical / billing): those decide who is mailed and who can answer the sign-off. A level-3 user sets them afterwards.
     $gate_held = [];
@@ -176,6 +186,16 @@ if (isset($_POST['edit_contact'])) {
     $client_id = intval($row['contact_client_id']);
 
     enforceClientAccess();
+
+    // IT-RT16: while the department has a pending client approval a portal login (its password, e-mail, sign-in method) is a level-3 matter in BOTH modules: a user with Client 3 but
+    // Support 2 created a login with his own address and answered the approval himself
+    if ($portal_level3 && lookupUserPermission('module_support') < 3 && approvalGatePending($mysqli, ['client' => $client_id])) {
+        $portal_level3 = false;
+        if (!empty($_POST['contact_password'])) {
+            unset($_POST['contact_password']);
+            $portal_held[] = 'the typed portal password';
+        }
+    }
 
     // IT-RT15: THE sign-off rule (approvalGateLockedFor): while the department has a pending client approval, a level-2 user does not change a contact's e-mail address or its
     // primary / technical / billing role, whether or not the contact has a portal login (they decide who is mailed the approval link and who can answer it); the rest of the
@@ -911,6 +931,14 @@ if (isset($_POST['bulk_restore_contacts'])) {
 
             enforceClientAccess();
 
+            // IT-RT16: see restore_contact: held while the department has a pending client approval (level-3 action then)
+            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+                logAction("Contact", "Modify", "$session_name tried to restore contact $contact_name while a client sign-off approval is pending, without the level-3 permission (refused)", $client_id, $contact_id);
+                $count--;
+                $restore_held = ($restore_held ?? 0) + 1;
+                continue;
+            }
+
             // unArchive Contact User
             $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
             if ($contact_user_id > 0) {
@@ -925,7 +953,7 @@ if (isset($_POST['bulk_restore_contacts'])) {
 
         logAction("Contact", "Bulk Restore", "$session_name restored $count contacts", $client_id);
 
-        flash_alert("Restored <strong>$count</strong> contact(s)");
+        flash_alert("Restored <strong>$count</strong> contact(s)" . (!empty($restore_held) ? ". " . intval($restore_held) . " were not restored: a client sign-off approval is pending, so a level-3 user has to restore them." : ''), !empty($restore_held) ? 'warning' : 'success');
 
     }
 
@@ -1238,7 +1266,7 @@ if (isset($_POST['move_contact_department'])) {
         $rr_ids = [];
         while ($rr && ($x = mysqli_fetch_row($rr))) { $rr_ids[] = intval($x[0]); }
         foreach ($rr_ids as $rid) {
-            mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $rid");
+            approvalRotateKey($mysqli, $rid);   // IT-RT16: also retires the per-recipient e-mailed links
         }
         $role_rekeyed = count($rr_ids);
     }
@@ -1332,6 +1360,12 @@ if (isset($_GET['restore_contact'])) {
     $contact_user_id = intval($row['contact_user_id']);
 
     enforceClientAccess();
+
+    // IT-RT16: restoring brings back an archived contact's primary role and its portal login (archive keeps contact_primary): while the department has a pending client approval
+    // that is the same re-addressing as editing the e-mail or role, so it is a level-3 action then (approvalGateLockedFor)
+    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+        approvalGateDeny("restore contact $contact_name", $client_id, $contact_id, 'Contact');
+    }
 
     // unArchive Contact User
     $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only

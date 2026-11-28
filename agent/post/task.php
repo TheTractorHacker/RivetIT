@@ -120,6 +120,14 @@ if (isset($_POST['edit_project_task'])) {
     }
     $client_id = $ctx['client_id'];
 
+    // IT-RT16: the same rename rule as edit_ticket_task (a project task, or a ticket task opened through this form, can have a client approval too)
+    if (lookupUserPermission('module_support') < 3) {
+        $old_task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id"));
+        if ($old_task && taskRenameRequested((string) $old_task['task_name'], (string) ($_POST['name'] ?? '')) && taskNameLockedByClientApproval($mysqli, $task_id)) {
+            taskRenameDeny((string) $old_task['task_name'], intval($client_id), $task_id);
+        }
+    }
+
     if ($task_start !== '' && $task_due !== '' && $task_due < $task_start) {
         flash_alert("The due date cannot be before the start date. Nothing was saved.", 'error');
         redirect();
@@ -282,11 +290,8 @@ if (isset($_POST['edit_ticket_task'])) {
     // IT-RT15: a client approval is an answer to THIS task text: below level 3 the name of a task that has a pending or an answered (approved / declined) client approval is not
     // changed (a level-2 technician could rename the approved task to something else and complete it under the customer's sign-off)
     $old_task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id"));
-    if (lookupUserPermission('module_support') < 3 && $old_task && (string) $old_task['task_name'] !== logPlain($task_name)
-        && mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' LIMIT 1"))) {
-        logAction("Task", "Modify", "$session_name tried to rename task " . logPlain((string) $old_task['task_name']) . " that has a client approval, without the level-3 permission (refused)", $client_id, $task_id);
-        flash_alert("This task has a client approval, which was given for its current wording. Only a level-3 user can rename it.", 'error');
-        redirect();
+    if (lookupUserPermission('module_support') < 3 && $old_task && taskRenameRequested((string) $old_task['task_name'], (string) ($_POST['name'] ?? '')) && taskNameLockedByClientApproval($mysqli, $task_id)) {
+        taskRenameDeny((string) $old_task['task_name'], intval($client_id), $task_id);
     }
 
     mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name'$task_order_sql, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
@@ -519,33 +524,20 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // task until a level-3 agent deletes it. A global ticket has no department (technical / billing contacts of "department 0" are not mailed), and "any" goes to
     // the ticket's own contact, which a project-only task does not have.
     if ($scope === 'client') {
+        // IT-RT16: asking a CUSTOMER'S sign-off is a level-3 action (module_support 3 or an administrator role). Rounds 11-15 closed the ways a level-2 technician could address the
+        // sign-off to a mailbox, contact or portal login he controls one door at a time (contact e-mail / flags / login / department / ticket contact edits, here and in the API,
+        // imports and syncs) and each round found the next. Nothing in the database tells a customer's mailbox from a technician's own, so the one robust rule is that the
+        // person who ASKS is trusted with the customer's address book. The approval is also bound to its recipients (task_approval_recipients, DB 2.6.239).
+        if (lookupUserPermission('module_support') < 3) {
+            logAction("Task", "Modify", "$session_name tried to ask a client " . $type . " approval of task " . logPlain($task_name) . " without the level-3 permission (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+            flash_alert("Asking a customer's sign-off needs a level-3 user (it decides who is addressed). Ask a level-3 user to add this approval.", 'error');
+            redirect();
+        }
         // IT-RT8: the recipients are resolved BEFORE the INSERT (flagged or primary contacts with a valid e-mail; the ticket's own contact for 'any')
         $reachable = taskClientApprovalReachable($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
         if (!$reachable) {
             flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
             redirect();
-        }
-        // IT-RT15: below level 3 a client approval is not asked of the asker himself: when the recipient is a contact with the asker's own e-mail (or a contact linked to his own
-        // user row) he could answer the sign-off he requested. Applies when no approval is pending yet too (the pending-gate in the transaction below covers the other case).
-        if (lookupUserPermission('module_support') < 3) {
-            $mine_email = strtolower(trim((string) ($session_email ?? '')));
-            $self_hit = false;
-            $cand = [];
-            if ($type === 'any' && $ticket_id > 0 && $ticket_contact_id > 0) {
-                $cand = mysqli_fetch_all(mysqli_query($mysqli, "SELECT contact_email, contact_user_id FROM contacts WHERE contact_id = $ticket_contact_id"), MYSQLI_ASSOC);
-            } elseif ($type !== 'any' && $contacts_client_id > 0) {
-                foreach (taskClientApprovalRecipients($mysqli, $type, $contacts_client_id) as $rc) { $cand[] = ['contact_email' => $rc['contact_email'], 'contact_user_id' => 0]; }
-            }
-            foreach ($cand as $c) {
-                if (($mine_email !== '' && strtolower(trim((string) $c['contact_email'])) === $mine_email) || (intval($c['contact_user_id']) > 0 && intval($c['contact_user_id']) === intval($session_user_id))) {
-                    $self_hit = true;
-                }
-            }
-            if ($self_hit) {
-                logAction("Task", "Modify", "$session_name tried to ask a client " . $type . " approval of task " . logPlain($task_name) . " that would be mailed to his own e-mail address, without the level-3 permission (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
-                flash_alert("That client approval would be sent to your own e-mail address; a level-3 user has to ask it.", 'error');
-                redirect();
-            }
         }
     }
 
@@ -575,6 +567,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
     // and send the replacement to a recipient he chose, so level 2 may only add an approval when none of that type is pending. The old row is deleted only after the new one is
     // inserted, in ONE transaction that first locks the task row (SELECT ... FOR UPDATE), so two concurrent re-asks serialise and exactly one pending approval is left.
     $old_pending = [];
+    $recipient_keys = [];
+    $recipient_set = [];
     mysqli_begin_transaction($mysqli);
     try {
         mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_id = $task_id FOR UPDATE");
@@ -593,8 +587,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
         }
         mysqli_query($mysqli, "INSERT INTO task_approvals SET approval_scope = '$scope', approval_type = '$type', approval_required_user_id = $required_user_id, approval_status = 'pending', approval_created_by = $session_user_id, approval_url_key = '$approval_url_key', approval_task_id = $task_id");
         $approval_id = mysqli_insert_id($mysqli);
+        // IT-RT16: who this approval was asked of (contact, e-mail and role flags as they are NOW, and one link key per mailed recipient)
+        if ($scope === 'client' && $approval_id > 0 && taskApprovalRecipientsAvailable($mysqli)) {
+            $recipient_set = taskClientApprovalRecipientSet($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
+            $recipient_keys = taskApprovalRecordRecipients($mysqli, $approval_id, $recipient_set);
+        }
         if ($old_pending) {
             mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id IN (" . implode(',', $old_pending) . ") AND approval_task_id = $task_id AND approval_status = 'pending'");
+            if (taskApprovalRecipientsAvailable($mysqli)) {
+                mysqli_query($mysqli, "DELETE FROM task_approval_recipients WHERE recipient_approval_id IN (" . implode(',', $old_pending) . ")");
+            }
         }
         if (mysqli_errno($mysqli) || $approval_id < 1) {
             throw new mysqli_sql_exception(mysqli_error($mysqli) ?: 'approval insert failed', mysqli_errno($mysqli));
@@ -639,7 +641,8 @@ if (isset($_POST['add_ticket_task_approver'])) {
             ? "To approve this task, please <a href=\"https://$mail_base_url/agent/project_details.php?project_id=$approval_project_id\">log in and view the project</a>."
             : "To approve this task, please <a href=\"https://$mail_base_url/agent/ticket.php?ticket_id=$ticket_id\">log in and view the ticket</a>.";
     } else {
-        $action_html = "To approve this task, please click <a href=\"https://$mail_base_url/guest/guest_approve_ticket_task.php?task_approval_id=$approval_id&url_key=$approval_url_key\">here</a>.";
+        // IT-RT16: __RECIPIENT_KEY__ is replaced per recipient (each mailed contact has its own link, bound to that contact); an approval asked before DB 2.6.239 has the one shared key
+        $action_html = "To approve this task, please click <a href=\"https://$mail_base_url/guest/guest_approve_ticket_task.php?task_approval_id=$approval_id&url_key=__RECIPIENT_KEY__\">here</a>.";
     }
     $ticket_block = $project_only_task ? "" : "Ticket: {$mail_h($mail_ticket_prefix)}$ticket_number<br>Subject: {$mail_h($mail_ticket_subject)}<br>Status: {$mail_h($mail_ticket_status)}<br>Portal: <a href=\"https://$mail_base_url/guest/guest_view_ticket.php?ticket_id=$ticket_id&url_key=$mail_ticket_url_key\">View ticket</a><br><br>";
     $intro = $project_only_task ? "A project task requires your approval:- " : "A ticket regarding {$mail_h($mail_ticket_subject)} has a task requiring your approval:- ";
@@ -674,67 +677,38 @@ if (isset($_POST['add_ticket_task_approver'])) {
         }
     }
 
-    if ($mail_on && $scope == 'client' && $type == 'any') {
-
-        $contact_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_id = $ticket_contact_id LIMIT 1"));
-        $contact_name = (string) ($contact_row['contact_name'] ?? '');
-        $contact_email = (string) ($contact_row['contact_email'] ?? '');
-
+    // IT-RT16: the client approval is mailed to the recorded recipients, each with ITS OWN link key (approvals asked before DB 2.6.239 are unbound: the shared key, the old recipients)
+    if ($mail_on && $scope == 'client') {
         $data = [];
-
-        if (filter_var($contact_email, FILTER_VALIDATE_EMAIL)) {
-            $data[] = [
-                'from' => $ticket_from['email'],
-                'from_name' => $ticket_from['name'],
-                'recipient' => $contact_email,
-                'recipient_name' => $contact_name,
-                'recipient_name_raw' => true,
-                'subject' => $subject,
-                'body' => $body
-            ];
+        if ($recipient_set) {
+            foreach ($recipient_set as $rc) {
+                if (empty($rc['mail'])) { continue; }
+                $data[] = [
+                    'from' => $ticket_from['email'],
+                    'from_name' => $ticket_from['name'],
+                    'recipient' => (string) $rc['contact_email'],
+                    'recipient_name' => (string) $rc['contact_name'],
+                    'recipient_name_raw' => true,
+                    'subject' => $subject,
+                    'body' => str_replace('__RECIPIENT_KEY__', rawurlencode((string) ($recipient_keys[$rc['contact_id']] ?? '')), $body)
+                ];
+            }
+        } else {
+            $legacy_body = str_replace('__RECIPIENT_KEY__', rawurlencode($approval_url_key), $body);
+            if ($type == 'any') {
+                $contact_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_id = $ticket_contact_id LIMIT 1"));
+                if (filter_var((string) ($contact_row['contact_email'] ?? ''), FILTER_VALIDATE_EMAIL)) {
+                    $data[] = ['from' => $ticket_from['email'], 'from_name' => $ticket_from['name'], 'recipient' => (string) $contact_row['contact_email'], 'recipient_name' => (string) ($contact_row['contact_name'] ?? ''), 'recipient_name_raw' => true, 'subject' => $subject, 'body' => $legacy_body];
+                }
+            } elseif (($type == 'technical' || $type == 'billing') && $contacts_client_id > 0) {
+                foreach (taskClientApprovalRecipients($mysqli, $type, $contacts_client_id) as $rc) {
+                    $data[] = ['from' => $ticket_from['email'], 'from_name' => $ticket_from['name'], 'recipient' => (string) $rc['contact_email'], 'recipient_name' => (string) $rc['contact_name'], 'recipient_name_raw' => true, 'subject' => $subject, 'body' => $legacy_body];
+                }
+            }
+        }
+        if ($data) {
             addToMailQueue($data);
         }
-
-    }
-
-    if ($mail_on && $scope == 'client' && $type == 'technical' && $contacts_client_id > 0) {
-
-        $data = [];
-
-        foreach (taskClientApprovalRecipients($mysqli, 'technical', $contacts_client_id) as $technical_contact) {   // IT-RT9: flagged contacts; the primary contact only when none is flagged
-            $data[] = [
-                'from' => $ticket_from['email'],
-                'from_name' => $ticket_from['name'],
-                'recipient' => (string) $technical_contact['contact_email'],
-                'recipient_name' => (string) $technical_contact['contact_name'],
-                'recipient_name_raw' => true,
-                'subject' => $subject,
-                'body' => $body
-            ];
-        }
-
-        addToMailQueue($data);
-
-    }
-
-    if ($mail_on && $scope == 'client' && $type == 'billing' && $contacts_client_id > 0) {
-
-        $data = [];
-
-        foreach (taskClientApprovalRecipients($mysqli, 'billing', $contacts_client_id) as $billing_contact) {   // IT-RT9: flagged contacts; the primary contact only when none is flagged
-            $data[] = [
-                'from' => $ticket_from['email'],
-                'from_name' => $ticket_from['name'],
-                'recipient' => (string) $billing_contact['contact_email'],
-                'recipient_name' => (string) $billing_contact['contact_name'],
-                'recipient_name_raw' => true,
-                'subject' => $subject,
-                'body' => $body
-            ];
-        }
-
-        addToMailQueue($data);
-
     }
 
     // Logging

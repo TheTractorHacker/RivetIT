@@ -519,7 +519,7 @@ function projectTaskRekeyApprovals($mysqli, array $task_ids, bool $can_withdraw)
         $rows[] = [intval($r[0]), (string) $r[1]];
     }
     foreach ($rows as [$id, $status]) {
-        mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $id");
+        approvalRotateKey($mysqli, $id);   // IT-RT16: also retires the per-recipient e-mailed links
         $out['rekeyed']++;
         if ($status !== 'pending') {
             continue;
@@ -726,7 +726,7 @@ function taskPortalLoginSql(string $userIdColumn): string
 /**
  * IT-RT9: the recipients of a department (client-scope) technical / billing approval: the department's FLAGGED contacts (not archived, valid e-mail); only when
  * none of them can be reached, its primary contacts as the fallback. (IT-RT8 sent to flagged AND primary contacts, which widened who could act on the link.)
- * @return list<array{contact_name:string,contact_email:string}> raw database values (escape on output)
+ * @return list<array{contact_id:int,contact_name:string,contact_email:string}> raw database values (escape on output)
  */
 function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId, bool $portalOnly = false, int $ticketContactId = 0): array
 {
@@ -740,10 +740,10 @@ function taskClientApprovalRecipients($mysqli, string $type, int $contactsClient
         // is needed. IT-RT10: that is an ACTIVE, unarchived department login (user_type 2) with the portal switched on, and, for billing, a contact the portal lets open the
         // ticket (primary, technical, or the ticket's own contact: client/ticket.php), not any billing-flagged login.
         $portalWhere = $portalOnly ? taskPortalLoginSql('contacts.contact_user_id') . ($type === 'billing' ? ' AND (contact_primary = 1 OR contact_technical = 1 OR contact_id = ' . max(0, $ticketContactId) . ')' : '') : " AND contact_email IS NOT NULL AND contact_email != ''";
-        $res = mysqli_query($mysqli, "SELECT contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL" . $portalWhere . ' LIMIT 200');
+        $res = mysqli_query($mysqli, "SELECT contact_id, contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL" . $portalWhere . ' LIMIT 200');
         while ($res && ($r = mysqli_fetch_assoc($res))) {
             if ($portalOnly || filter_var((string) $r['contact_email'], FILTER_VALIDATE_EMAIL) !== false) {
-                $out[] = ['contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email']];
+                $out[] = ['contact_id' => (int) $r['contact_id'], 'contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email']];
             }
         }
         if ($out !== []) {
@@ -807,4 +807,95 @@ function taskClientApprovalReachable($mysqli, string $type, int $contactsClientI
     }
 
     return false;
+}
+
+
+/**
+ * IT-RT16 (DB 2.6.239): is the recipient table there? Before the update an approval is asked unbound (the old shared link and the old identity rule).
+ */
+function taskApprovalRecipientsAvailable($mysqli): bool
+{
+    static $known = null;
+    if ($known === null) {
+        $res = mysqli_query($mysqli, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
+        $t = mysqli_query($mysqli, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
+        $known = $res && $t && (int) mysqli_fetch_row($res)[0] === 1 && (int) mysqli_fetch_row($t)[0] === 1;
+    }
+
+    return $known;
+}
+
+/**
+ * IT-RT16: WHO a department (client-scope) approval is asked of, resolved at ask time. The union of
+ *   - the contacts that are MAILED (valid e-mail, mail configured): 'any' = the ticket's own contact; technical / billing = taskClientApprovalRecipients(); each gets its own link;
+ *   - the contacts that can answer in the signed-in portal (an active department login; client/ticket.php offers Approve to a primary contact for every type, to a technical /
+ *     billing contact for its own type, and to the ticket's own contact for 'any'; a technical contact also sees an 'any' approval of any ticket of the department).
+ * @return list<array{contact_id:int,contact_name:string,contact_email:string,primary:int,technical:int,billing:int,mail:bool}>
+ */
+function taskClientApprovalRecipientSet($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket): array
+{
+    if ($type !== 'any' && $type !== 'technical' && $type !== 'billing') {
+        return [];
+    }
+    $mailOn = mailConfigured($mysqli);
+    $ids = [];
+    $mailIds = [];
+    if ($mailOn) {
+        if ($type === 'any') {
+            if ($taskHasTicket && $ticketContactId > 0) {
+                $res = mysqli_query($mysqli, "SELECT contact_id, contact_email FROM contacts WHERE contact_id = $ticketContactId AND contact_archived_at IS NULL AND contact_email IS NOT NULL AND contact_email != ''");
+                while ($res && ($r = mysqli_fetch_row($res))) {
+                    if (filter_var((string) $r[1], FILTER_VALIDATE_EMAIL) !== false) { $ids[] = $mailIds[] = (int) $r[0]; }
+                }
+            }
+        } else {
+            foreach (taskClientApprovalRecipients($mysqli, $type, $contactsClientId) as $rc) { $ids[] = $mailIds[] = (int) $rc['contact_id']; }
+        }
+    }
+    if ($taskHasTicket) {
+        $portal = taskPortalLoginSql('contacts.contact_user_id');
+        $roleSql = $type === 'technical' ? 'contact_primary = 1 OR contact_technical = 1' : ($type === 'billing' ? 'contact_primary = 1 OR contact_billing = 1' : 'contact_primary = 1 OR contact_technical = 1' . ($ticketContactId > 0 ? ' OR contact_id = ' . $ticketContactId : ''));
+        $res = mysqli_query($mysqli, "SELECT contact_id FROM contacts WHERE contact_client_id = $contactsClientId AND contact_archived_at IS NULL AND ($roleSql)" . $portal . ' LIMIT 200');
+        while ($res && ($r = mysqli_fetch_row($res))) { $ids[] = (int) $r[0]; }
+    }
+    $ids = array_values(array_unique(array_filter($ids)));
+    if ($ids === []) {
+        return [];
+    }
+    $out = [];
+    $res = mysqli_query($mysqli, 'SELECT contact_id, contact_name, contact_email, contact_primary, contact_technical, contact_billing FROM contacts WHERE contact_id IN (' . implode(',', $ids) . ')');
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $out[] = ['contact_id' => (int) $r['contact_id'], 'contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email'],
+            'primary' => (int) $r['contact_primary'], 'technical' => (int) $r['contact_technical'], 'billing' => (int) $r['contact_billing'], 'mail' => in_array((int) $r['contact_id'], $mailIds, true)];
+    }
+
+    return $out;
+}
+
+/**
+ * IT-RT16: record the recipients of an approval (inside the ask transaction) and mark it bound. Each MAILED recipient gets its own random link key. Throws on a database error
+ * (the ask rolls back). @param list<array<string,mixed>> $recipients taskClientApprovalRecipientSet() rows
+ * @return array<int,string> contact_id => recipient link key ('' for a portal-only recipient)
+ */
+function taskApprovalRecordRecipients($mysqli, int $approvalId, array $recipients): array
+{
+    $keys = [];
+    mysqli_query($mysqli, "DELETE FROM task_approval_recipients WHERE recipient_approval_id = $approvalId");   // an auto-increment id that was handed out before leaves nothing behind
+    foreach ($recipients as $r) {
+        $cid = (int) $r['contact_id'];
+        $key = !empty($r['mail']) ? randomString(32) : '';
+        $keys[$cid] = $key;
+        $stmt = $mysqli->prepare('INSERT INTO task_approval_recipients (recipient_approval_id, recipient_contact_id, recipient_email, recipient_primary, recipient_technical, recipient_billing, recipient_key) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $email = (string) $r['contact_email'];
+        $kk = $key !== '' ? $key : null;
+        $p = (int) $r['primary']; $t = (int) $r['technical']; $b = (int) $r['billing'];
+        $stmt->bind_param('iisiiis', $approvalId, $cid, $email, $p, $t, $b, $kk);
+        $stmt->execute();
+        $stmt->close();
+    }
+    if ($recipients !== []) {
+        mysqli_query($mysqli, "UPDATE task_approvals SET approval_recipient_bound = 1 WHERE approval_id = $approvalId");
+    }
+
+    return $keys;
 }

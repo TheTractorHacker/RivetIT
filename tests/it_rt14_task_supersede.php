@@ -30,7 +30,9 @@ $handler = getenv('RT14_HANDLER') ?: 'agent/post/task.php';   // a "before" copy
 $pending = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 1 AND approval_scope = 'client' AND approval_type = 'any' AND approval_status = 'pending'");
 // 1: none pending: level 2 may add one
 $r = $run($post, 2, $handler);
-dsF_ok($pending() === 1, '1a: level 2 adds a client approval when none is pending');
+dsF_ok($pending() === 0, '1a: (IT-RT16) level 2 cannot ask a client approval at all, even when none is pending');
+$r = $run($post, 3, $handler);
+dsF_ok($pending() === 1, '1b: level 3 adds a client approval when none is pending');
 $orig = (int) $val("SELECT approval_id FROM task_approvals WHERE approval_task_id = 1");
 // 2: pending exists: level 2 is refused, the customer's approval stays untouched, nothing new is mailed
 $r = $run($post, 2, $handler);

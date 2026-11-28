@@ -5836,7 +5836,7 @@ function ticketRotateClientApprovalKeys($mysqli, int $ticket_id, bool $onlyAny =
         $pending += $r[1] === 'pending' ? 1 : 0;
     }
     foreach ($ids as $id) {
-        mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $id");
+        approvalRotateKey($mysqli, $id);   // IT-RT16: also retires the per-recipient e-mailed links
     }
 
     return $pending;

@@ -439,7 +439,9 @@ if (isset($_GET['approve_ticket_task'])) {
     // (a level-2 technician can name his own address or make himself a department contact). The refusal is audited and the approval stays pending.
     require_once __DIR__ . '/../includes/portal_approval_guard.php';
     $raw_contact_email = (string) ($contact['contact_email'] ?? $session_contact_email);   // the raw address (session_contact_email is SQL-escaped)
-    $self_signoff = portalApprovalSelfSignoffReason($mysqli, $raw_contact_email, (int) $session_user_id, intval($approval_row['approval_created_by']));
+    // IT-RT16: ONE rule for the portal and the guest link (clientApprovalAnswerReason): a bound approval is answered by one of its recorded recipients (this contact), whose e-mail and
+    // roles are still the ones at the ask, and who is not the agent who asked; an unbound (pre-2.6.239) approval keeps the identity rule above. Fails closed.
+    $self_signoff = clientApprovalAnswerReason($mysqli, $approval_row, 'portal', ['contact_id' => (int) ($session_contact_id ?? 0), 'contact_email' => $raw_contact_email, 'login_user_id' => (int) $session_user_id]);
     if ($self_signoff !== '') {
         logAction('Task', 'Blocked', 'Portal approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') by ' . logPlain($session_contact_email) . ' refused: ' . $self_signoff, $session_client_id, $task_id);
         flash_alert('This approval cannot be answered from your account. Ask another contact of your department to answer it.', 'warning');
