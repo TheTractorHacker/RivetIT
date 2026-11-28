@@ -680,6 +680,9 @@ function rivetBucketSql(string $bucket, string $col = 'log_ip'): string
 /** IT-RT14: is there a log row of this type + action with exactly this description in the last $seconds? (a bounded, database-side second opinion for the one-per-window dedupes). */
 function rivetLogRowRecent(\mysqli $db, string $type, string $action, string $description, int $seconds): bool
 {
+    if (function_exists('logDescriptionStored')) {
+        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+    }
     try {
         $floor = rivetLogsFloorIdSince($db, $seconds);
         $now = rivetGuardNow($db);
@@ -1029,6 +1032,9 @@ function rivetLogRoomWide(string $type, string $action, string $description, str
  */
 function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int $max = 10, int $window = 300, ?string $description = null, int $globalMax = 400, string $capLike = ''): bool
 {
+    if ($description !== null && function_exists('logDescriptionStored')) {
+        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+    }
     $bucket = rivetAddressBucket($ip);
     $key = 'logroom:' . sha1($type . '|' . $action . '|' . $bucket . '|' . ($description ?? '') . '|' . $capLike);
     if (!rivetRateLimit($key, $description !== null ? 1 : $max, $window)['allowed']) {
@@ -1174,6 +1180,9 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
  */
 function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $bucket, string $description, int $window): void
 {
+    if (function_exists('logDescriptionStored')) {
+        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+    }
     try {
         // IT-RT8: the counter also runs without Redis (a local file counter), so a database-only install records how many attempts were refused too
         $nk = 'logroom-n:' . sha1($type . '|' . $action . '|' . $bucket . '|' . $description);
@@ -1221,7 +1230,7 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
  *  - 10 attempts per (account, address) every 5 minutes: a guesser is stopped from ITS address and cannot lock the real user out;
  *  - the account-wide ceiling against guessing spread over many addresses, an address that has signed in to the account before is exempt: 60
  *    failed passwords per 5 minutes, but only 10 failed second-factor codes ($email prefixed 'mfa:' or 'pmfa:'). Counted from the failed-sign-in
- *    rows in the database (web + mobile API together), so it does not fail open without Redis.
+ *    rows in the database (web password failures only; second-factor codes are counted across web and mobile), so it does not fail open without Redis.
  * Requests already refused by an earlier bucket do not count against the later ones. @return int 0 when allowed, otherwise seconds to wait
  */
 function rivetLoginThrottle(string $email, string $ip, bool $keyless = false): int
