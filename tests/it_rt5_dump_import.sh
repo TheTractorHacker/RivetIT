@@ -38,7 +38,7 @@ export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_S
 export RIVETIT_RESTORE_STATEMENT_TIMEOUT=3
 mysql_require_sandbox
 A=" ${MYSQL_SANDBOX_ARGS[*]} "
-[[ "$A" == *" --default-character-set=utf8mb4 "* && "$A" == *"--init-command=SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION' /*M!100108 , max_statement_time=3 */"* ]] && ok "the client arguments pin utf8mb4, sql_mode and a statement time limit" || bad "pinned args: ${MYSQL_SANDBOX_ARGS[*]}"
+[[ "$A" == *" --default-character-set=utf8mb4 "* && "$A" == *"--init-command=SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', time_zone='+00:00' /*M!100108 , max_statement_time=3 */"* ]] && ok "the client arguments pin utf8mb4, sql_mode and a statement time limit" || bad "pinned args: ${MYSQL_SANDBOX_ARGS[*]}"
 CORP="$ROOT/tests/fixtures/dump_corpus"
 D(){ $R -N -e "SHOW DATABASES LIKE '$1'"; }
 

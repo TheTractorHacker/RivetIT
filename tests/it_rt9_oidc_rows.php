@@ -24,7 +24,8 @@ $GLOBALS['session_user_agent'] = 'x';
 $GLOBALS['session_user_id'] = 0;
 $val = fn(string $sql) => mysqli_fetch_row(mysqli_query($m, $sql))[0] ?? null;
 $wipe = function () use ($m): void { mysqli_query($m, "DELETE FROM oidc_events WHERE oev_ip LIKE '2001:db8:9:%'"); mysqli_query($m, "DELETE FROM logs WHERE log_type = 'SSO Provider' AND log_ip LIKE '2001:db8:9:%'"); };
-$wipeRl = function (): void { foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/*/*') as $f) { @unlink($f); } if (rivetRedisGuardsOn()) { try { $r = new \Redis(); $r->connect((string) getenv('RIVETIT_REDIS_HOST'), (int) getenv('RIVETIT_REDIS_PORT')); $r->flushDB(); } catch (\Throwable $e) {} } };
+// Predis (the client the app uses), not phpredis: where the extension is missing a silent no-op left the once-per-window summary key set and D2b failed with Redis up
+$wipeRl = function (): void { foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/*/*') as $f) { @unlink($f); } if (rivetRedisGuardsOn()) { try { $r = new \Predis\Client(['host' => (string) getenv('RIVETIT_REDIS_HOST'), 'port' => (int) getenv('RIVETIT_REDIS_PORT')]); $r->flushdb(); } catch (\Throwable $e) {} } };
 $guesses = function (string $addr) use ($m): int {   // failed client authentications until the lockout answers: how many the guesser got
     $_SERVER['REMOTE_ADDR'] = $addr;
     $n = 0;

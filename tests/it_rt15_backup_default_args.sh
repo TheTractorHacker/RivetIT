@@ -4,6 +4,7 @@
 # Also: no deploy/ or scripts/ shell file may end a function or a script with a bare '[ ] && x' / '$VAR && x' list (the same trap).
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/support/test_env.sh"   # RR4-9: never reach the live Redis from a child (the isolation scan requires it)
 W="$(mktemp -d /tmp/rt15d.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 command -v php >/dev/null || { echo "SKIP: needs php"; exit 77; }

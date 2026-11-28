@@ -28,7 +28,9 @@ $stored = (string) $mysqli->query('SELECT notification FROM notifications')->fet
 $ok($stored === 'x approved ticket task ' . $name, '175: the SQL-escaped pattern stores the exact text');
 foreach (['client/post.php', 'guest/guest_post.php'] as $h) {
     $src = (string) file_get_contents("$root/$h");
-    $ok(((str_contains($src, 'mysqli_real_escape_string($mysqli, (string) $task_name)') && preg_match('/notification = \'[^\']*\$task_name_sql\'/', $src) === 1 && !preg_match('/notification = \'[^\']*\$task_name[^_]/', $src)) || ($h === 'guest/guest_post.php' && preg_match('/\$note_text = mysqli_real_escape_string\(\$mysqli, .Guest approved[^;]*\$approval_row\[.task_name.\]/', $src) === 1 && str_contains($src, "notification = '\$note_text'"))), "175: $h inserts the SQL-escaped task name");
+    $ok(((str_contains($src, 'mysqli_real_escape_string($mysqli, (string) $task_name)') && preg_match('/notification = \'[^\']*\$task_name_sql\'/', $src) === 1 && !preg_match('/notification = \'[^\']*\$task_name[^_]/', $src)) || ($h === 'guest/guest_post.php' && preg_match('/\$note_text = mysqli_real_escape_string\(\$mysqli, .Guest approved[^;]*\$approval_row\[.task_name.\]/', $src) === 1 && str_contains($src, "notification = '\$note_text'"))
+        // IT-RT15: client/post.php stores the notice from the RAW name, cut to fit and SQL-escaped as a whole ($note_text), in both branches
+        || ($h === 'client/post.php' && substr_count($src, '$note_text = mysqli_real_escape_string($mysqli, mb_strcut(') === 2 && substr_count($src, "notification = '\$note_text'") === 2 && !preg_match('/notification = \'[^\']*\$task_name[^_]/', $src))), "175: $h inserts the SQL-escaped task name");
 }
 
 // ---- IT-DS-176: the passkey wrapping-key cookie
