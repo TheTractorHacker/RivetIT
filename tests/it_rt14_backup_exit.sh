@@ -32,7 +32,7 @@ rc="$( ( set +e; SCRIPT_DIR="$ROOT/deploy"; . "$EXTRAS"; APP_DIR="$W/app"; DEST=
 UPD="$ROOT/deploy/update.sh"; [[ "${RIVETIT_RT14_BEFORE:-0}" == 1 ]] && { git -C "$ROOT" show 02be8df52:deploy/update.sh > "$W/update_old.sh"; UPD="$W/update_old.sh"; }
 body="$(awk '/^run_pre_update_backup\(\) \{/,/^}/' "$UPD")"
 for code in 0 5 1; do
-  out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; announce(){ :; }; success(){ echo "SUCCESS"; }; warn(){ :; }
+  out="$( ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; ACCEPT_UNVERIFIED_BACKUP=0; announce(){ :; }; success(){ echo "SUCCESS"; }; warn(){ :; }
      die(){ echo "DIE: $*"; exit 9; }
      printf '#!/bin/sh\nexit %s\n' "$code" > "$W/backup.sh"; chmod 755 "$W/backup.sh"
      eval "$body"; run_pre_update_backup ) 2>&1)"

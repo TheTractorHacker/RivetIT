@@ -102,6 +102,7 @@ mysql_require_sandbox() {
     # The dump may only restore these values (the filter allows SET ... = @OLD_x only for a variable saved from the same system variable and
     # refuses a trigger/routine body that touches it) or set one from a short list of harmless modes. MariaDB also gets a per-statement time limit,
     # so a trigger that loops (or a SLEEP-like call) ends in an error instead of hanging the restore.
+    # IT-RT16: also the other session values a body can read and a target's global config can change (div_precision_increment, lc_time_names, default_week_format, group_concat_max_len, collation_connection).
     # IT-RT15: and a pinned session time zone ('+00:00'): a DEFAULT / CHECK / generated column / trigger that reads NOW() against UTC_TIMESTAMP() (or converts a TIMESTAMP)
     # gave the OS zone of whichever server ran it, so the test import and the target could differ.
     MYSQL_SANDBOX_ARGS+=(--default-character-set=utf8mb4)
@@ -111,9 +112,9 @@ mysql_require_sandbox() {
         # (a hostile looping statement used to hold a restore for up to an hour); RIVETIT_RESTORE_STATEMENT_TIMEOUT raises it for a huge table.
         local stmt_s="${RIVETIT_RESTORE_STATEMENT_TIMEOUT:-900}"
         [[ "${stmt_s}" =~ ^[0-9]+$ && "${stmt_s}" -ge 1 ]] || stmt_s=900
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00' /*M!100108 , max_statement_time=${stmt_s} */")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!100108 , max_statement_time=${stmt_s} */")
     else
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00'")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci'")
     fi
 }
 
@@ -785,9 +786,11 @@ sql_dump_preflight() {
         fi
     fi
     # IT-RT15: an operator's scratch server never lost the rcheck_<pid>_<n> schemas of runs killed hard (SIGKILL / OOM / power): each holds a full copy of a dump. Dropped here when
-    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables).
+    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables). IT-RT16: a schema with NO table yet is never swept (a concurrent run on another host has just created it, before its first CREATE TABLE).
     if [[ -z "${_PREFLIGHT_TEMP_PID}" ]]; then
-        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL 1 DAY)" stale_s stale_pid
+        local stale_days="${RIVETIT_RCHECK_STALE_DAYS:-1}"
+        [[ "${stale_days}" =~ ^[0-9]{1,3}$ ]] || stale_days=1
+        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND EXISTS (SELECT 1 FROM information_schema.TABLES t0 WHERE t0.TABLE_SCHEMA = s.SCHEMA_NAME) AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL ${stale_days} DAY)" stale_s stale_pid
         while IFS= read -r stale_s; do
             [[ "${stale_s}" =~ ^rcheck_([0-9]+)_[0-9]+$ ]] || continue
             stale_pid="${BASH_REMATCH[1]}"
@@ -1691,6 +1694,16 @@ rivetit_stage_root() {
 #   3. the working name is unlinked, and DEST is re-checked: same dev:inode as the descriptor, one hard link, the source's size and sha256.
 # Any mismatch removes what was linked and dies. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1: the function named by
 # RIVETIT_PUBLISH_TEST_HOOK is called with the working name after it is written, to simulate the web user swapping it.)
+# rivetit_safety_archive_ok <archive> <dir>: the archive a safety backup reported is a plain, root-owned, single-link file named backup-*.tar.gz.enc directly in <dir>
+# (a path read back from backup.sh's own result file is still checked: never act on a symlink, a directory or another user's file).
+rivetit_safety_archive_ok() {
+    local f="$1" dir="$2" owner
+    [[ -n "${f}" && "${f}" != *$'\n'* && "$(dirname -- "${f}")" == "${dir%/}" && "$(basename -- "${f}")" == backup-*.tar.gz.enc ]] || return 1
+    [[ -f "${f}" && ! -L "${f}" ]] || return 1
+    owner="$(stat -c '%u:%h' -- "${f}" 2>/dev/null || true)"
+    [[ "${owner}" == "0:1" || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${owner}" == "$(id -u):1" ) ]]
+}
+
 rivetit_publish() {
     local src="$1" dest="$2" tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
     [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."

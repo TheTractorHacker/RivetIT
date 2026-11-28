@@ -613,7 +613,7 @@ final class RestoreDrill
 
         // IT-RT5: a PINNED session (same as deploy/lib/common.sh): utf8mb4 and a plain sql_mode beat the server's own defaults, so the filter's model of
         // quotes and backslashes is the one the client and server really use; MariaDB also gets a per-statement time limit (a looping trigger ends).
-        $mode = "SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'";
+        $mode = "SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci'";   // IT-RT16: same pins as deploy/lib/common.sh
         if (in_array('--sandbox', $flags, true)) {
             // IT-RT6: in a MariaDB-only executable comment (a MySQL SERVER behind a MariaDB client ignores it instead of failing every connection); 900 s
             $mode .= ' /*M!100108 , max_statement_time=900 */';

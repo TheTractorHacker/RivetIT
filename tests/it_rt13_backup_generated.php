@@ -39,8 +39,12 @@ $ok(str_contains($cols, '`made`') && str_contains($cols, '`upd`') && str_contain
 $ok(str_contains($cols, '`inv`'), 'the INVISIBLE column is written');
 $m->query('DROP TABLE g_t');
 $loaded = true;
+// IT-RT16: the dump now says SET TIME_ZONE = '+00:00' in its header (its TIMESTAMPs are UTC text): apply it for the load like a real restore does, then give the session its zone back
+$zOrig = (string) $m->query('SELECT @@session.time_zone')->fetch_row()[0];
+if (preg_match("/SET TIME_ZONE = '[^']+';/", $sql, $zm)) { $m->query($zm[0]); }
 foreach (preg_split('/;\n/', $sql) as $st) { if (strpos($st, '`g_t`') !== false && (stripos($st, 'CREATE TABLE') !== false || stripos($st, 'INSERT') !== false)) { if ($m->query($st . ';') === false) { $loaded = false; echo '  ' . $m->error . "\n"; } } }
 $ok($loaded, 'the CREATE TABLE + INSERTs load');
+$m->query("SET SESSION time_zone = '" . $m->real_escape_string($zOrig) . "'");
 $r = $m->query('SELECT SUM(b), SUM(c), MIN(made), MAX(upd), SUM(inv), MAX(ex) FROM g_t')->fetch_row();
 $ok($r === ['6', '5', '2018-01-01 01:01:01', '2021-02-03 04:05:06', '85', 'x-y'], 'values round-trip: ' . json_encode($r));
 $m->query('DROP TABLE IF EXISTS g_t');

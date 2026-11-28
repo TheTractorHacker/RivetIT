@@ -115,6 +115,7 @@ REFRESH_ONLY=0
 WEB_USER_ARG=""
 PASSPHRASE_FILE=""
 NO_BACKUP_CONFIRMED=0
+ACCEPT_UNVERIFIED_BACKUP=0
 UNATTENDED=0
 
 # Populated later in main() by determine_owner().
@@ -139,6 +140,11 @@ Backup (pass exactly one; the script refuses to run with neither):
                               recent backup from elsewhere.
 
 Options:
+  --accept-unverified-backup  With --passphrase-file: go on with the update when the pre-update backup was
+                              WRITTEN but backup.sh exited 6 (its dump check did not complete, e.g. a very
+                              large database hit the 1800 s limit; raise it with RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT=<seconds>),
+                              4 (no table snapshot) or 3 (off-site copy failed). Never accepts exit 5 (the
+                              restore tools would REFUSE the dump) or a failed backup.
   --trust-commit=<sha>        After the update, replace the root-owned copy of the deploy tooling
                               (/usr/local/lib/rivetit/deploy) with deploy/ of THIS commit, read from the
                               repository's object database (never from the web folder). Give the full
@@ -169,6 +175,7 @@ parse_args() {
             --app-dir=*)             APP_DIR="${arg#*=}" ;;
             --passphrase-file=*)     PASSPHRASE_FILE="${arg#*=}" ;;
             --no-backup-confirmed)   NO_BACKUP_CONFIRMED=1 ;;
+            --accept-unverified-backup) ACCEPT_UNVERIFIED_BACKUP=1 ;;
             --trust-commit=*)        TRUST_COMMIT="${arg#*=}" ;;
             --refresh-tooling)       REFRESH_ONLY=1 ;;
             --web-user=*)            WEB_USER_ARG="${arg#*=}" ;;
@@ -236,9 +243,13 @@ run_pre_update_backup() {
         if [[ "${brc}" -eq 5 ]]; then
             # IT-RT14: backup.sh wrote the archive, but the restore tools would refuse its database dump: it is not a way back
             die "The pre-update backup was written, but its database dump would be REFUSED by the restore tools (deploy/backup.sh exit 5 — the reason is printed above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that object and re-run, or pass --no-backup-confirmed to update without a restorable backup."
+        elif [[ "${ACCEPT_UNVERIFIED_BACKUP}" -eq 1 && ( "${brc}" -eq 6 || "${brc}" -eq 4 || "${brc}" -eq 3 ) ]]; then
+            # IT-RT16: the archive exists; only its check / snapshot / off-site copy is incomplete. Opt-in, loud, never for exit 5.
+            warn "The pre-update backup was written but deploy/backup.sh exited ${brc} (6 = dump check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing because --accept-unverified-backup was passed: treat that archive as NOT proven restorable."
+            return 0
         elif [[ "${brc}" -eq 6 ]]; then
             # IT-RT15: the archive was written but the dump check could not run (timeout / PHP fatal / OOM): not proven restorable, so the update still stops, with its own message
-            die "The pre-update backup was written, but the restore check of its database dump did not complete (deploy/backup.sh exit 6 — see its output above), so it is not proven restorable. Aborting the update entirely; ${APP_DIR} was NOT touched. Run the restore drill or re-run once the check can finish, or pass --no-backup-confirmed to update without a proven backup."
+            die "The pre-update backup was written, but the restore check of its database dump did not complete (deploy/backup.sh exit 6 — see its output above), so it is not proven restorable. Aborting the update entirely; ${APP_DIR} was NOT touched. Run the restore drill, raise the limit (RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT=<seconds>, default 1800) and re-run, pass --accept-unverified-backup to go on with the written archive, or pass --no-backup-confirmed to update without a proven backup."
         elif [[ "${brc}" -ne 0 ]]; then
             die "Pre-update backup failed (deploy/backup.sh exited ${brc} — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
         fi

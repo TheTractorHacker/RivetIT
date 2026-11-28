@@ -69,6 +69,8 @@ OFFSITE_ENABLED=0
 OFFSITE_DISABLED=0
 OFFSITE_CONFIG="/etc/itflow/offsite.conf"
 OFFSITE_RETENTION_OVERRIDE=""
+RESULT_FILE_ARG=""
+SKIP_RETENTION=0
 
 print_help() {
     cat <<'EOF'
@@ -99,7 +101,15 @@ Options:
                               presence turns the off-site copy on).
   --offsite-retention-days=<N>  Retention for the off-site copies (default: the
                               config's OFFSITE_RETENTION_DAYS, else --retention-days).
+  --result-file=<path>        Write the path of the published archive to this file (for
+                              callers that must not scan the web-writable --dest).
+  --no-retention              Skip the age-based clean-up of old archives in --dest
+                              (used by the restore tools' safety backup).
   --help                      Show this help and exit.
+
+Exit codes: 0 ok; 3 off-site copy failed; 4 no table snapshot; 5 the restore tools would refuse the
+database dump; 6 the dump check did not complete (its limit is RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT
+seconds, default 1800); anything else is a failed backup.
 
 Must be run as root. Every run's outcome (success + file size + duration,
 or the specific failure) is logged to /var/log/itflow-backup.log.
@@ -118,6 +128,8 @@ parse_args() {
             --no-offsite)         OFFSITE_DISABLED=1 ;;
             --offsite=*)          OFFSITE_ENABLED=1; OFFSITE_CONFIG="${arg#*=}" ;;
             --offsite-retention-days=*) OFFSITE_RETENTION_OVERRIDE="${arg#*=}" ;;
+            --result-file=*)      RESULT_FILE_ARG="${arg#*=}" ;;
+            --no-retention)       SKIP_RETENTION=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -216,19 +228,29 @@ cleanup_old_backups() {
     local -a deleted=()
     # IT-RT15: a run of refused nightly dumps used to age out every restorable archive (retention counted age only). The newest archive that is NOT marked
     # <archive>.unrestorable is kept whatever its age; refused archives age out normally.
-    local keep="" f
+    # IT-RT16: one newest-restorable archive PER INSTANCE (the name before the timestamp): a shared --dest holding several instances' archives kept only the one newest of all
+    local f k
+    local -A keep=()
     while IFS= read -r -d '' f; do
         # a marker counts only as a plain file (never through a symlink)
-        [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]] && continue
-        if [[ -z "${keep}" || "${f}" -nt "${keep}" ]]; then keep="${f}"; fi
+        if [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]]; then continue; fi
+        k="$(basename -- "${f}")"
+        if [[ "${k}" == *-[0-9]*T[0-9]*Z.tar.gz.enc ]]; then k="${k%-[0-9]*T[0-9]*Z.tar.gz.enc}"; else k="-"; fi
+        if [[ -z "${keep[${k}]:-}" || "${f}" -nt "${keep[${k}]}" ]]; then keep["${k}"]="${f}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -print0)
+    local is_kept
     while IFS= read -r -d '' f; do
-        if [[ -n "${keep}" && "${f}" == "${keep}" ]]; then
-            info "Keeping ${f##*/} past the retention window: it is the newest backup whose database dump the restore tools accept."
+        is_kept=0
+        for k in "${!keep[@]}"; do if [[ "${keep[${k}]}" == "${f}" ]]; then is_kept=1; fi; done
+        if [[ "${is_kept}" -eq 1 ]]; then
+            info "Keeping ${f##*/} past the retention window: it is the newest backup of its instance whose database dump the restore tools accept."
             continue
         fi
         deleted+=("$(basename "${f}")")
-        rm -f -- "${f}" "${f}.unrestorable"
+        # IT-RT16: retention runs after the archive is published and must never end the run (a directory the web user planted at <archive>.unrestorable made
+        # "rm -f" fail and set -e stop the run before the checksum / off-site copy): every removal here is best effort.
+        rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"
+        if [[ -e "${f}.unrestorable" || -L "${f}.unrestorable" ]]; then rm -f -- "${f}.unrestorable" 2>/dev/null || warn "retention: could not remove ${f##*/}.unrestorable"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -mtime "+${RETENTION_DAYS}" -print0)
 
     if [[ "${#deleted[@]}" -gt 0 ]]; then
@@ -238,10 +260,15 @@ cleanup_old_backups() {
     fi
     # markers whose archive is gone
     while IFS= read -r -d '' f; do
-        [[ -e "${f%.unrestorable}" ]] || rm -f -- "${f}"
+        if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
     # The settings-key files that belong to those archives age out with them.
-    find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete
+    # (never the one that belongs to a kept archive: the key is what makes that archive's settings recoverable)
+    while IFS= read -r -d '' f; do
+        is_kept=0
+        for k in "${!keep[@]}"; do if [[ "${keep[${k}]%.tar.gz.enc}.settings-key" == "${f}" ]]; then is_kept=1; fi; done
+        if [[ "${is_kept}" -eq 0 ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -print0)
     # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
     # (the stage root is root-owned and web-unwritable; the old location inside ${DEST} is swept too, root-owned entries only)
     find "$(rivetit_stage_root)" -maxdepth 1 -type d -user root \( -name '.stage.*' -o -name '.snap.*' \) -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
@@ -421,13 +448,16 @@ EOF
     chown root:root "${staged_enc}"
     # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
     rivetit_publish "${staged_enc}" "${encrypted}"
+    # IT-RT16: tell a caller which archive THIS run published (it must not find it by scanning the web-writable folder)
+    if [[ -n "${RESULT_FILE_ARG}" ]]; then printf '%s\n' "${encrypted}" > "${RESULT_FILE_ARG}"; fi
 
     # IT-RT15: the marker retention reads (see cleanup_old_backups); written beside the archive, never inside it
     if [[ "${BACKUP_DUMP_CHECK_KIND}" == "refused" ]]; then
         # written in the root-only staging directory and published with rivetit_publish (rename/link, never a write THROUGH a name the web user may have planted a symlink at)
         local staged_marker="${stage}/marker.unrestorable"
         printf 'the restore tools refuse this archive'"'"'s database dump\n' > "${staged_marker}"
-        rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" || true
+        # rivetit_publish die()s (exit 1) on failure, which "|| true" cannot catch: a subshell turns that into a warning
+        ( rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" ) || warn "Could not publish the .unrestorable marker next to ${encrypted##*/} (something is in the way); the archive itself is fine."
     fi
 
     write_settings_key_file "${staged_key}"
@@ -444,10 +474,17 @@ EOF
     success "Backup complete: ${encrypted} (${size_human}, ${duration}s)"
     log "BACKUP OK database=${DB_NAME} file=${encrypted} size=${size_human} duration=${duration}s"
 
-    cleanup_old_backups
+    if [[ "${SKIP_RETENTION}" -eq 1 ]]; then
+        info "Retention skipped (--no-retention)."
+    else
+        cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
+    fi
 }
 
 main() {
+    # IT-RT16: registered FIRST, so a run that dies in require_root / validate_args / setup_logging / read_app_config is recorded as a failed run too (it used to leave no trace
+    # in the log or in the app's backup_runs; the hook does nothing until APP_DIR names a real instance)
+    register_exit_hook backup_exit_hook
     parse_args "$@"
     require_root "$@"
     validate_args
@@ -465,7 +502,6 @@ main() {
     # keeps normal `set -e` propagation intact for the whole function, and
     # do_backup's own die() calls already log a specific, actionable message
     # for every failure that matters before this script exits non-zero.
-    register_exit_hook backup_exit_hook
     do_backup
     backup_post_steps
 }
