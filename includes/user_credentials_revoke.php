@@ -41,8 +41,10 @@ if (!function_exists('userRevokeBearerCredentials')) {
             $keepBucket = '';
             if ($ownChangeFromIp !== null && $ownChangeFromIp !== '' && function_exists('rivetAddressBucket')) {
                 $bk = mysqli_real_escape_string($mysqli, rivetAddressBucket($ownChangeFromIp));
-                // only a row inside the 30-day recognition window counts as "recognised"
-                $res = mysqli_query($mysqli, "SELECT 1 FROM login_recognition WHERE user_id = $userId AND bucket = '$bk' AND last_seen > (UTC_TIMESTAMP() - INTERVAL 30 DAY) LIMIT 1");
+                // only a row inside the 30-day recognition window counts as "recognised". IT-RT15: on the clock last_seen is WRITTEN on and rivetRecognisedTable() reads on (rivetGuardNow,
+                // the install's local time), not UTC_TIMESTAMP(): the two drifted by the zone offset (up to 14 h at the edge of the window)
+                $nowSql = function_exists('rivetGuardNow') ? rivetGuardNow($mysqli) : 'NOW()';
+                $res = mysqli_query($mysqli, "SELECT 1 FROM login_recognition WHERE user_id = $userId AND bucket = '$bk' AND last_seen > ($nowSql - INTERVAL 30 DAY) LIMIT 1");
                 if ($res && mysqli_num_rows($res) > 0) {
                     $keepBucket = $bk;
                 }
