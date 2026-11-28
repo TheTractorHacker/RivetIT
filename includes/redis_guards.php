@@ -731,6 +731,31 @@ function rivetLogRowCount(\mysqli $db, string $type, string $action, string $des
     }
 }
 
+/**
+ * IT-RT16: has an audit event of this type been recorded for this entity (or, with no entity, with this summary) in the last $seconds? A database second opinion for the one-per-window
+ * audit dedupes whose local counter fails open when its slice is full. event_type + created_at is an index prefix. Fails toward "not recorded yet" (a missing row never hides an event).
+ */
+function rivetAuditRecent(\mysqli $db, string $eventType, ?string $entityId, string $summary, int $seconds): bool
+{
+    try {
+        $cond = $entityId !== null ? 'entity_id = ?' : 'summary = ?';
+        $val = $entityId !== null ? $entityId : mb_strcut($summary, 0, 500, 'UTF-8');
+        $stmt = $db->prepare('SELECT 1 FROM audit_events WHERE event_type = ? AND created_at > NOW() - INTERVAL ' . max(1, $seconds) . " SECOND AND $cond LIMIT 1");
+        if (!$stmt) {
+            return false;
+        }
+        $stmt->bind_param('ss', $eventType, $val);
+        $stmt->execute();
+        $stmt->store_result();
+        $found = $stmt->num_rows > 0;
+        $stmt->close();
+
+        return $found;
+    } catch (\Throwable $e) {
+        return false;
+    }
+}
+
 /** IT-RT16: how many log rows of this type + action exist (all addresses) in the last $seconds: the "is this family under flood" question of the endpoints whose per-bucket brake lives in log rows. */
 function rivetLogTypeCount(\mysqli $db, string $type, string $action, int $seconds): int
 {
@@ -1638,7 +1663,9 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
             logAction('API Login', 'Throttled', $note);
         }
         // IT-RT8: ONE audit event and ONE alert per account and window (it was one per attacking bucket, up to 400, and named the victim as the actor)
-        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300, false, true)['allowed']) {   // IT-RT9: local counter when Redis is down (the dedupe failed open: an audit event per refused request)
+        // IT-RT16: the local dedupe counter fails open when its shared slice is full (about 34 blocked addresses fill it), which made this an audit event per refused request; the audit table's
+        // own recent row for the same account is the second opinion
+        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300, false, true)['allowed'] && !rivetAuditRecent($db, 'auth.api_signin_ceiling', $uid > 0 ? (string) $uid : null, $note, 300)) {   // IT-RT9: local counter when Redis is down (the dedupe failed open: an audit event per refused request)
             try {
                 \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
             } catch (\Throwable $e) { /* the log row above is the record */ }
