@@ -7,6 +7,7 @@ require __DIR__ . '/secauthz_bootstrap.php';
 sec_fn(['nullable_htmlentities']);
 sec_reset_fixture();
 foreach (['tasks', 'task_approvals', 'notifications'] as $t) { $q("DELETE FROM $t"); }
+$q("DELETE FROM tickets"); $q("DELETE FROM projects"); $q("INSERT INTO tickets SET ticket_id = 55, ticket_client_id = 1, ticket_prefix = 'T', ticket_number = 5, ticket_subject = 's', ticket_details = 'd', ticket_status = 1"); $q("INSERT INTO projects SET project_id = 77, project_name = 'P', project_client_id = 1");   // IT-RT16: the portal answer checks the task's department against the session's
 $q("INSERT INTO tasks SET task_id = 801, task_name = 'Project task', task_ticket_id = 0, task_project_id = 77");
 $q("INSERT INTO tasks SET task_id = 802, task_name = 'Ticket task', task_ticket_id = 55, task_project_id = 0");
 $q("INSERT INTO task_approvals SET approval_id = 901, approval_task_id = 801, approval_url_key = 'k1', approval_status = 'pending', approval_scope = 'client', approval_type = 'any', approval_created_by = 10");

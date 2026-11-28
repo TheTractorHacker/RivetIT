@@ -5,7 +5,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
  * the ticket's contact or department (edit_ticket, edit_ticket_contact, change_client_ticket), move a project or a project task to another department, nor edit the e-mail / role
  * flags / archive / department of ANY contact of that department (add_contact, edit_contact, bulk_edit_contact_role, archive_contact, bulk_archive_contacts,
  * move_contact_department), nor ask a NEW client approval; level 3 is unaffected, and so is everything when no approval is pending. One door per test line, driven through the
- * REAL handlers (child processes, scratch DB). RT15_ROOT can point the whole test at another checkout (a "before" export of the base commit). */
+ * REAL handlers (child processes, scratch DB). */
 require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 foreach (['tasks', 'tickets', 'task_approvals', 'ticket_history', 'ticket_watchers', 'projects', 'user_client_permissions', 'users', 'contacts', 'clients', 'logs'] as $t) { $db->query("DELETE FROM `$t`"); }

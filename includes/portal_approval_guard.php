@@ -106,7 +106,7 @@ function portalApprovalRequesterLevel(\mysqli $db, int $requestedBy): int
  * answers only an approval requested by a level-3 user.
  * Fails closed: any database error is a refusal.
  *
- * @param array{contact_id?:int,contact_email?:string,login_user_id?:int,recipient_key?:string} $who
+ * @param array{contact_id?:int,contact_email?:string,login_user_id?:int,client_id?:int,recipient_key?:string} $who   client_id (portal): the session's department, required to be the task's
  * @return string '' when the answer may stand, otherwise a short reason (audit text)
  */
 function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channel, array $who): string
@@ -135,6 +135,18 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
                 throw $e;
             }
             $hasColumn = false;   // DB 2.6.239 not applied yet: every approval is unbound
+        }
+        // the department of the task (a ticket task: the ticket's department; a project-only task: the project's). The portal session must belong to it (the key alone is not a
+        // department check: a contact of another department that holds a key, or a moved contact whose old links were not all rotated, could answer)
+        $q = $db->prepare('SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0) FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = ?');
+        $tid = (int) ($approval['approval_task_id'] ?? 0);
+        $q->bind_param('i', $tid);
+        $q->execute();
+        $d = $q->get_result()->fetch_row();
+        $q->close();
+        $taskDept = $d ? (int) $d[0] : 0;
+        if ($channel === 'portal' && isset($who['client_id']) && ($taskDept <= 0 || (int) $who['client_id'] !== $taskDept)) {
+            return 'the task does not belong to the department of this portal session';
         }
         if (!$hasColumn || $bound !== 1) {
             if ($channel === 'portal') {
@@ -178,13 +190,7 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
             return 'the recipient contact\'s e-mail address or role changed after the approval was asked';
         }
         // the recipient must still belong to the task's department
-        $q = $db->prepare('SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0) FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = ?');
-        $tid = (int) ($approval['approval_task_id'] ?? 0);
-        $q->bind_param('i', $tid);
-        $q->execute();
-        $d = $q->get_result()->fetch_row();
-        $q->close();
-        if (!$d || (int) $d[0] <= 0 || (int) $d[0] !== (int) $c['contact_client_id']) {
+        if ($taskDept <= 0 || $taskDept !== (int) $c['contact_client_id']) {
             return 'the recipient contact is not in the department of the task';
         }
         // the person answering is not the agent who asked (portal: the signed-in login; guest: the contact's own login)

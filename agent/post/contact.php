@@ -73,7 +73,7 @@ if (isset($_POST['add_contact'])) {
     mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $user_id, contact_client_id = $client_id");
 
     $contact_id = mysqli_insert_id($mysqli);
-    queueWebhookEvent('contact.created', ['contact_id' => intval($contact_id), 'contact_name' => $_POST['name'] ?? '', 'contact_email' => $_POST['email'] ?? '', 'client_id' => $client_id, 'source' => 'agent', 'created_by_user_id' => intval($session_user_id)]);
+    queueWebhookEvent('contact.created', ['contact_id' => intval($contact_id), 'contact_name' => $_POST['name'] ?? '', 'contact_email' => $email_raw, 'client_id' => $client_id, 'source' => 'agent', 'created_by_user_id' => intval($session_user_id)]);
 
     // Hire / start date (same supplementary pattern as the edit branch; $start_date is YYYY-MM-DD or '').
     $start_date_ok = $start_date !== '' && ($start_date_dt = DateTime::createFromFormat('!Y-m-d', $start_date)) && $start_date_dt->format('Y-m-d') === $start_date;
@@ -133,7 +133,7 @@ if (isset($_POST['add_contact'])) {
     customAction('contact_create', $contact_id);
 
     if ($portal_held || $gate_held) {
-        flash_alert("Contact <strong>$name</strong> created, but " . implode(' and ', array_merge($portal_held, $gate_held)) . " was ignored (only a level-3 user can create or change a contact's portal login" . ($gate_held ? "; and while a client sign-off approval is pending in this department, only a level-3 user sets a contact's e-mail address or approver role" : '') . ").", 'warning');
+        flash_alert("Contact <strong>$name</strong> created, but " . implode(' and ', array_merge($portal_held, $gate_held)) . " was ignored (" . implode('; ', array_filter([$portal_held ? "only a level-3 user can create or change a contact's portal login" : '', $gate_held ? "while a client sign-off approval is pending in this department, only a level-3 user sets a contact's e-mail address or approver role" : ''])) . ").", 'warning');   // IT-RT16: only the reasons that applied
     } else {
         flash_alert("Contact <strong>$name</strong> created");
     }
@@ -249,6 +249,10 @@ if (isset($_POST['edit_contact'])) {
             }
         } elseif ($login_editable) {
             $login_before = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_email FROM users WHERE user_id = $contact_user_id"));
+            // IT-RT16: a form saved with the portal switched off posts no sign-in method: that is "no change", not "blank the login's method" (it ended its API tokens)
+            if ((string) $auth_method === '') {
+                $auth_method = sanitizeInput((string) ($linked_login['user_auth_method'] ?? ''));
+            }
             mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id AND user_type = 2");
             $login_email_changed = strcasecmp((string) ($login_before['user_email'] ?? ''), trim((string) ($_POST['email'] ?? ''))) !== 0;
             $login_method_changed = strtolower((string) ($linked_login['user_auth_method'] ?? '')) !== strtolower((string) $auth_method);
@@ -271,7 +275,10 @@ if (isset($_POST['edit_contact'])) {
         } else {
             // IT-RT15: reported in the ONE final flash (the immediate flash used to be overwritten by "Contact updated"), and below level 3 the contact e-mail of such a contact
             // is held too (it used to change freely: the login is not editable here, but the e-mail is where its approval mail and reset link go)
-            $portal_login_note = "The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it.";
+            // IT-RT16: said only when a login field was actually posted with a change (a phone-only save of such a contact used to end in this warning every time)
+            $login_field_posted = !empty($_POST['contact_password']) || strcasecmp(trim((string) ($_POST['email'] ?? '')), trim($existing_contact_email)) !== 0
+                || ((string) $auth_method !== '' && strcasecmp((string) $auth_method, (string) ($linked_login['user_auth_method'] ?? '')) !== 0);
+            $portal_login_note = $login_field_posted ? "The portal login linked to this contact was not changed: it has an agent role, so only an administrator can edit it." : '';
             if (!$portal_level3 && strcasecmp(trim((string) ($_POST['email'] ?? '')), trim($existing_contact_email)) !== 0) {
                 $portal_held[] = 'the e-mail change (this contact has a portal login)';
                 $email = sanitizeInput($existing_contact_email);
@@ -710,7 +717,7 @@ if (isset($_POST['bulk_edit_contact_role'])) {
 
             // IT-RT15: the roles of a contact that has a portal login are level 3 (see edit_contact)
             if (intval($row['contact_user_id'] ?? 0) > 0 && lookupUserPermission('module_client') < 3) {
-                $gate_skipped = ($gate_skipped ?? 0) + 1;
+                $login_skipped = ($login_skipped ?? 0) + 1;   // IT-RT16: two reasons, two counters
                 logAction("Contact", "Modify", "$session_name (below level 3) tried to change the contact role of $contact_name, who has a portal login: ignored", $client_id, $contact_id);
                 continue;
             }
@@ -730,9 +737,13 @@ if (isset($_POST['bulk_edit_contact_role'])) {
 
         } // End Assign Location Loop
 
-        logAction("Contact", "Bulk Edit", "$session_name edited the contact role for $contact_count contacts", $client_id);
+        $role_updated = $contact_count - ($gate_skipped ?? 0) - ($login_skipped ?? 0);   // IT-RT16: the audit row counts the contacts actually changed
+        logAction("Contact", "Bulk Edit", "$session_name edited the contact role for $role_updated of $contact_count contacts", $client_id);
 
-        flash_alert("You updated contact roles for <b>" . ($contact_count - ($gate_skipped ?? 0)) . "</b> contacts" . (!empty($gate_skipped) ? ". " . intval($gate_skipped) . " contact(s) were not changed: a client sign-off approval is pending in their department, only a level-3 user changes roles then." : ''), !empty($gate_skipped) ? 'warning' : 'success');
+        flash_alert("You updated contact roles for <b>" . ($contact_count - ($gate_skipped ?? 0) - ($login_skipped ?? 0)) . "</b> contacts"
+            . (!empty($login_skipped) ? ". " . intval($login_skipped) . " contact(s) have a portal login: only a level-3 user changes their roles" : '')
+            . (!empty($gate_skipped) ? ". " . intval($gate_skipped) . " contact(s) were not changed: a client sign-off approval is pending in their department, only a level-3 user changes roles then" : '')
+            , (!empty($gate_skipped) || !empty($login_skipped)) ? 'warning' : 'success');
     }
 
     redirect();
@@ -1256,7 +1267,7 @@ if (isset($_POST['move_contact_department'])) {
     // IT-RT14: a person who was a technical / billing / primary contact of the old department holds the e-mailed technical / billing approval links of EVERY ticket and project task
     // of that department: they get new keys (nothing is re-sent; the remaining flagged contacts are asked again by an agent), and the person stops following the department's
     // tickets as a watcher
-    $role_types = array_merge($was_technical || $was_primary ? ['technical'] : [], $was_billing || $was_primary ? ['billing'] : []);
+    $role_types = array_merge($was_technical || $was_primary ? ['technical', 'any'] : [], $was_billing || $was_primary ? ['billing'] : []);   // IT-RT16: a primary / technical contact also saw (and held the key of) the department's 'any' approvals in the portal
     $role_rekeyed = 0;
     if ($role_types) {
         $types_sql = "'" . implode("','", $role_types) . "'";

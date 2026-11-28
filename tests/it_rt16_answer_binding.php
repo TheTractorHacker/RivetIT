@@ -65,6 +65,12 @@ $ok($status($a) === 'pending', 'P7: the recipient is the agent who asked (same a
 $a = $mk(702); $q("UPDATE contacts SET contact_email = 'REC@Dept.Example ' WHERE contact_id = 301"); $portal($a, 301, "shared$n");
 $ok($status($a) === 'approved', 'P8: only a case / blank difference in the e-mail is not a change');
 
+$a = $mk(701, false);
+$GLOBALS['contact'] = ['contact_email' => 'someone@deptb.example'];
+sec_run('client/post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => $a, 'approval_url_key' => "shared$n", 'csrf_token' => 't']],
+    ['session_client_id' => 2, 'session_contact_id' => 399, 'session_user_id' => 710, 'session_contact_email' => 'someone@deptb.example', 'contact' => ['contact_email' => 'someone@deptb.example']]);
+$ok($status($a) === 'pending', 'P9: a portal session of ANOTHER department holding the key cannot answer (department check, bound or not)');
+
 echo "-- guest link\n";
 $a = $mk(702); $guest($a, "rk$n");
 $ok($status($a) === 'approved' && str_starts_with((string) $one("SELECT approval_approved_by FROM task_approvals WHERE approval_id = $a"), 'Guest link ('), 'G1: the recipient\'s own link key approves a bound approval');

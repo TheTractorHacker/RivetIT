@@ -19,6 +19,7 @@ $q("INSERT INTO users SET user_id = 702, user_name = 'Boss', user_email = 'boss@
 $q("INSERT INTO users SET user_id = 703, user_name = 'Other', user_email = 'other.agent@msp.example', user_password = 'x', user_type = 1, user_role_id = 770");
 $q("INSERT INTO users SET user_id = 710, user_name = 'Portal Login', user_email = 'portal.login@dept.example', user_password = 'x', user_type = 2");
 $q("INSERT INTO users SET user_id = 711, user_name = 'Portal Login2', user_email = 'tech2@msp.example', user_password = 'x', user_type = 2");   // a portal login using an agent's address
+$q("DELETE FROM tickets"); $q("INSERT INTO tickets SET ticket_id = 55, ticket_client_id = 1, ticket_prefix = 'T', ticket_number = 5, ticket_subject = 's', ticket_details = 'd', ticket_status = 1");   // IT-RT16: the portal answer checks the task's department against the session's
 $q("INSERT INTO tasks SET task_id = 801, task_name = 'T1', task_ticket_id = 55, task_project_id = 0");
 $n = 0;
 $mk = function (int $by, string $key) use ($q, &$n): int { $n++; $id = 9000 + $n; $q("INSERT INTO task_approvals SET approval_id = $id, approval_task_id = 801, approval_url_key = '$key', approval_status = 'pending', approval_scope = 'client', approval_type = 'any', approval_created_by = $by"); return $id; };

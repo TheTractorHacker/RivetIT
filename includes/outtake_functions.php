@@ -12,7 +12,11 @@
 // or ['ok' => false, 'error' => '...'] on failure.
 function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signature_optional = false) {
     $outtake_id = intval($outtake_id);
-    $signed_name = sanitizeInput($signed_name);
+    // IT-RT16: the name is kept RAW for the PDF, the ticket note, the audit row and the return value (escaped once where it is used); $signed_name_sql is the SQL-escaped copy. The
+    // escaped copy used to be printed ("O\'Neil" in the PDF and the API response) and escaped a second time for the note.
+    $signed_name_raw = trim(strip_tags((string) $signed_name));
+    $signed_name_sql = sanitizeInput($signed_name);
+    $signed_name = $signed_name_sql;
 
     if (empty($signed_name)) {
         return ['ok' => false, 'error' => 'Please enter a full name.'];
@@ -53,7 +57,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
     // Save signature + signed info
     // Claim the form atomically: of two simultaneous signers only one gets the row (IT-DS-112: the second is refused, never overwrites)
     $sig_escaped = mysqli_real_escape_string($mysqli, $signature);
-    mysqli_query($mysqli, "UPDATE ticket_outtake_forms SET outtake_signed_name = '$signed_name', outtake_signed_at = NOW(), outtake_signature = '$sig_escaped' WHERE outtake_id = $outtake_id AND outtake_signed_at IS NULL");
+    mysqli_query($mysqli, "UPDATE ticket_outtake_forms SET outtake_signed_name = '$signed_name_sql', outtake_signed_at = NOW(), outtake_signature = '$sig_escaped' WHERE outtake_id = $outtake_id AND outtake_signed_at IS NULL");
     if (mysqli_affected_rows($mysqli) < 1) {
         return ['ok' => false, 'error' => 'This form has already been signed or does not exist.'];
     }
@@ -177,7 +181,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
 
     // Build right-column lines and calculate needed height
     $sig_lines = [
-        ['B', 'Signed by:'], ['', $signed_name],
+        ['B', 'Signed by:'], ['', $signed_name_raw],
         ['B', 'Date:'],      ['', $signed_at_str],
     ];
     if ($client_name) { $sig_lines[] = ['B', 'Department:']; $sig_lines[] = ['', $client_name]; }
@@ -249,7 +253,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
     $file_id = mysqli_insert_id($mysqli);
 
     // Add internal ticket reply noting PDF is attached
-    $reply_msg = mysqli_real_escape_string($mysqli, "Outtake form signed by $signed_name on $signed_at_str. PDF saved to department files: $pdf_name");
+    $reply_msg = mysqli_real_escape_string($mysqli, "Outtake form signed by $signed_name_raw on $signed_at_str. PDF saved to department files: $pdf_name");
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$reply_msg', ticket_reply_type = 'Internal', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
 
     // Also copy the signed PDF into the ticket's attachments
@@ -263,7 +267,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
     $att_name_esc = mysqli_real_escape_string($mysqli, $pdf_name);
     mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name='$att_name_esc', ticket_attachment_reference_name='$att_ref', ticket_attachment_reply_id=NULL, ticket_attachment_ticket_id=$ticket_id");
 
-    logAction("Outtake", "Sign", "Outtake form signed by $signed_name — PDF attached ($pdf_name)", $client_id, $ticket_id);
+    logAction("Outtake", "Sign", "Outtake form signed by $signed_name_raw — PDF attached ($pdf_name)", $client_id, $ticket_id);
 
     return [
         'ok'          => true,
@@ -271,7 +275,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
         'client_id'   => $client_id,
         'pdf_name'    => $pdf_name,
         'file_id'     => $file_id,
-        'signed_name' => $signed_name,
+        'signed_name' => $signed_name_raw,
         'signed_at'   => $signed_at_str,
     ];
 }

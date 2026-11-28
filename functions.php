@@ -4367,11 +4367,12 @@ function logOneLine($text): string
 
 /**
  * IT-RT15: the text logAction() STORES for a description (before SQL escaping): the plain-session-name restore, the "every quote escaped" unescape and the one-line rule; with
- * $cut also the 1000-byte cut of the log_description column. ONE function, so anything that compares against a stored log row (the log-room de-duplication in
+ * the 1000-byte cut of the log_description column ($cut, IT-RT16: now the DEFAULT: the dedupe callers in includes/redis_guards.php call it without the argument and an over-long
+ * description made their equality compare miss the stored, cut row). ONE function, so anything that compares against a stored log row (the log-room de-duplication in
  * includes/redis_guards.php) can normalise its text the same way instead of comparing the raw text with the stored text (a control character, an escaped apostrophe or an
  * over-long description made them differ, so the dedupe missed and a repeated refusal wrote rows up to the per-bucket cap instead of one).
  */
-function logDescriptionStored($description, bool $cut = false): string
+function logDescriptionStored($description, bool $cut = true): string
 {
     global $session_name;
     // IT-RT6: $session_name is sanitizeInput()'d (SQL-escaped, includes/load_user_session.php) and ~900 call sites interpolate it, so "Tech O'All" arrived here as
@@ -4417,7 +4418,7 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     $raw_log_action = (string) $action;
     $type = logOneLine($type);
     $action = logOneLine($action);
-    $description = logDescriptionStored($description);
+    $description = logDescriptionStored($description, false);   // IT-RT16: the audit trail keeps the uncut text; the INSERT below cuts
     $raw_log_description = (string) $description;
     $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
     $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
@@ -4549,6 +4550,7 @@ function logApp($category, $type, $details) {
     // is TEXT as of DB 2.6.41 so the column itself no longer caps this either.
     $details = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 20000, 'UTF-8'));
 
+    $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));   // IT-RT16: $type was interpolated as it came
     mysqli_query($mysqli, "INSERT INTO app_logs SET app_log_category = '$category', app_log_type = '$type', app_log_details = '$details'");
 }
 
@@ -4559,7 +4561,13 @@ function logAuth($status, $details) {
         $session_user_id = 0;
     }
 
-    mysqli_query($mysqli, "INSERT INTO auth_logs SET auth_log_status = $status, auth_log_details = '$details', auth_log_ip = '$session_ip', auth_log_user_agent = '$session_user_agent', auth_log_user_id = $session_user_id");
+    // IT-RT16: every value is escaped here (they were interpolated as they came; the function has no callers today, but it is a public sink)
+    $status = intval($status);
+    $details = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 1000, 'UTF-8'));
+    $ip_sql = mysqli_real_escape_string($mysqli, (string) $session_ip);   // locals: the globals stay as they are
+    $ua_sql = mysqli_real_escape_string($mysqli, (string) $session_user_agent);
+    $uid_sql = intval($session_user_id);
+    mysqli_query($mysqli, "INSERT INTO auth_logs SET auth_log_status = $status, auth_log_details = '$details', auth_log_ip = '$ip_sql', auth_log_user_agent = '$ua_sql', auth_log_user_id = $uid_sql");
 }
 
 // One row per inbound email the mailbox poller touches - see processInboundMessage() in
