@@ -175,6 +175,13 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   RIVETIT_RESTORE_SCRATCH_DEFAULTS="$T/scratch.cnf"; export RIVETIT_RESTORE_SCRATCH_DEFAULTS
   [[ "$(run "$T/good.sql")" == 0 ]] && grep -q "scratch instance passed" "$T/out" && ok "test import on an isolated scratch instance passes" || { bad "scratch import"; cat "$T/out"; }
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
+  # IT-RT15: schemas left by a run killed hard on an operator's scratch server are swept: a dead pid (empty or old tables) goes, a live pid and a fresh table stay
+  mariadb -S "$D2/s.sock" -uroot -e "CREATE DATABASE rcheck_999999_1; CREATE DATABASE rcheck_$$_2; CREATE DATABASE rcheck_999998_3; CREATE TABLE rcheck_999998_3.fresh (a int)"
+  run "$T/good.sql" >/dev/null
+  left="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'" | tr '\n' ' ')"
+  [[ "$left" != *rcheck_999999_1* ]] && ok "IT-RT15: a stale rcheck_ schema of a dead pid is dropped" || bad "stale rcheck_ schema left: $left"
+  [[ "$left" == *rcheck_$$_2* && "$left" == *rcheck_999998_3* ]] && ok "IT-RT15: a schema with a live pid and one with a fresh table are kept" || bad "live/fresh schema dropped: $left"
+  mariadb -S "$D2/s.sock" -uroot -e "DROP DATABASE IF EXISTS rcheck_$$_2; DROP DATABASE IF EXISTS rcheck_999998_3"
   printf 'CREATE TABLE t (a int;\n' > "$T/syntax.sql"
   rc="$(run "$T/syntax.sql")"; [[ "$rc" != 0 ]] && grep -q "nothing in" "$T/out" && ok "a dump that does not import is refused before the target is touched" || bad "syntax error dump (rc=$rc)"
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "... and the throwaway schema is gone after the failure" || bad "schema left after failure"

@@ -63,5 +63,11 @@ $big = $tb . "DELIMITER ;;\nCREATE PROCEDURE `p1`() BEGIN\n" . str_repeat("-- c\
 rt15_run($big);
 $el = microtime(true) - $t0;
 if ($el > 5.0) { echo "FAIL  comment lines took {$el}s\n"; $fail++; } else { echo "ok    20000 comment lines: " . round($el, 2) . "s\n"; }
+// DEFAULT uuid_v4()/uuid_v7() stays fine alone, but no CHECK / generated column may share the table (they could read the random value)
+rt15_accept('DEFAULT uuid_v7() alone', "CREATE TABLE `u` (`id` uuid NOT NULL DEFAULT uuid_v7(), `n` int) ENGINE=InnoDB;\n");
+rt15_refuse('DEFAULT uuid_v4() + column CHECK', "CREATE TABLE `u` (`id` uuid DEFAULT uuid_v4() CHECK (`id` > '8'), `n` int) ENGINE=InnoDB;\n");
+rt15_refuse('DEFAULT uuid_v4() + generated column', "CREATE TABLE `u` (`id` uuid DEFAULT uuid_v4(), `g` int AS (`id` > '8') VIRTUAL) ENGINE=InnoDB;\n");
+rt15_refuse('DEFAULT uuid_v4() + table CHECK', "CREATE TABLE `u` (`id` uuid DEFAULT uuid_v4(), CONSTRAINT `c` CHECK (`id` > '8')) ENGINE=InnoDB;\n");
+rt15_accept('a CHECK without any uuid default', "CREATE TABLE `u` (`n` int CHECK (`n` > 0)) ENGINE=InnoDB;\n");
 echo $fail === 0 ? "ALL OK\n" : "FAILED: $fail\n";
 exit($fail === 0 ? 0 : 1);

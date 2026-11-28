@@ -784,6 +784,18 @@ sql_dump_preflight() {
             tcol="${BASH_REMATCH[2]}"; cs_clause=" CHARACTER SET ${BASH_REMATCH[1]} COLLATE ${tcol}"
         fi
     fi
+    # IT-RT15: an operator's scratch server never lost the rcheck_<pid>_<n> schemas of runs killed hard (SIGKILL / OOM / power): each holds a full copy of a dump. Dropped here when
+    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables).
+    if [[ -z "${_PREFLIGHT_TEMP_PID}" ]]; then
+        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL 1 DAY)" stale_s stale_pid
+        while IFS= read -r stale_s; do
+            [[ "${stale_s}" =~ ^rcheck_([0-9]+)_[0-9]+$ ]] || continue
+            stale_pid="${BASH_REMATCH[1]}"
+            if ! kill -0 "${stale_pid}" 2>/dev/null; then
+                mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${stale_s}\`" >/dev/null 2>&1 || true
+            fi
+        done < <(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${stale_q}" 2>/dev/null || true)
+    fi
     if ! mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch_name}\`${cs_clause}" >/dev/null 2>&1; then
         # the scratch server may not know the target's collation (another version): the same name with its own defaults, then
         mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "CREATE DATABASE \`${scratch_name}\`" >/dev/null 2>&1 \

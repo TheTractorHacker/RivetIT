@@ -1608,6 +1608,7 @@ final class RivetSqlDumpFilter
         $n = count($t);
         $depth = 0;
         $exprAt = -1;   // the depth the current expression started at, -1 = not in an expression
+        $uuidDefault = false;
         for ($k = $open; $k < $n; $k++) {
             [$ty, $tx] = $t[$k];
             if ($ty === 'P') {
@@ -1640,7 +1641,8 @@ final class RivetSqlDumpFilter
                         $q = -1;
                     }
                     $after = $q >= 0 ? ($t[$q] ?? ['P', ')']) : ['', ''];
-                    if ($q >= 0 && (($after[0] === 'P' && in_array($after[1], [',', ')'], true)) || ($after[0] === 'W' && in_array($after[1], ['NOT', 'NULL', 'COMMENT', 'UNIQUE', 'PRIMARY', 'KEY', 'CHECK', 'REFERENCES', 'COLLATE', 'INVISIBLE', 'WITH', 'WITHOUT'], true)))) {
+                    if ($q >= 0 && (($after[0] === 'P' && in_array($after[1], [',', ')'], true)) || ($after[0] === 'W' && in_array($after[1], ['NOT', 'NULL', 'COMMENT', 'UNIQUE', 'PRIMARY', 'KEY', 'REFERENCES', 'COLLATE', 'INVISIBLE', 'WITH', 'WITHOUT'], true)))) {
+                        $uuidDefault = true;   // IT-RT15: CHECK is no longer a keyword that may follow it; see the scan after the loop
                         $k = $q - 1;
                         continue;
                     }
@@ -1673,6 +1675,15 @@ final class RivetSqlDumpFilter
                 continue;
             }
             $this->fail($name . ' in a CREATE TABLE expression (DEFAULT / generated column / CHECK) is not accepted in a backup dump (its value differs between the test import and the real one)');
+        }
+        if ($uuidDefault) {
+            // IT-RT15: a random / time-based DEFAULT uuid_v4()/uuid_v7() "cannot steer anything" only while nothing reads the column: a CHECK or a generated column in the same
+            // table can (an INSERT that omits the column then passes or fails by chance, or by when it runs), so the table may hold neither
+            foreach ($t as $tk) {
+                if ($tk[0] === 'W' && in_array($tk[1], ['CHECK', 'GENERATED', 'AS'], true)) {
+                    $this->fail('a CREATE TABLE with a DEFAULT uuid_v4()/uuid_v7() column may not also hold a CHECK or a generated column (they could read the random value)');
+                }
+            }
         }
     }
 
