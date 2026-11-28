@@ -54,6 +54,21 @@ $r = $ct($base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'new-r@r1
 dsF_ok(str_contains($flash($r), 'agent role') || str_contains($flash($r), 'ignored'), 'S5b: ... while a changed login field still says so (' . substr($flash($r), 0, 120) . ')');
 $r = $ct($base + ['edit_contact' => 1, 'contact_id' => 101, 'email' => 'a@r16l.test', 'auth_method' => ''], 3, 3);
 dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === 'local', 'S6: a level-3 save with the portal switched off (no sign-in method posted) keeps the login\'s sign-in method');
+// -- anonymise: a one-word name is redacted in the Ticket log rows of tickets HE raised (and only those), and in the history of his ticket that moved to another department
+$db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'");
+$db->query("INSERT INTO contacts SET contact_id = 120, contact_name = 'Pat', contact_email = 'pat@r16l.test', contact_client_id = 1");
+$db->query("INSERT INTO tickets SET ticket_id = 301, ticket_client_id = 1, ticket_contact_id = 120, ticket_prefix = 'T', ticket_number = 1, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1");
+$db->query("INSERT INTO tickets SET ticket_id = 302, ticket_client_id = 2, ticket_contact_id = 120, ticket_prefix = 'T', ticket_number = 2, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1");
+$db->query("INSERT INTO tickets SET ticket_id = 303, ticket_client_id = 1, ticket_contact_id = 101, ticket_prefix = 'T', ticket_number = 3, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1");
+$db->query("DELETE FROM logs");
+$db->query("INSERT INTO logs SET log_type = 'Ticket', log_action = 'Modify', log_description = 'Pat rang back about the printer', log_client_id = 1, log_entity_id = 301");
+$db->query("INSERT INTO logs SET log_type = 'Ticket', log_action = 'Modify', log_description = 'Pat from the vendor rang', log_client_id = 1, log_entity_id = 303");
+$db->query("INSERT INTO ticket_history SET ticket_history_status = 'Open', ticket_history_description = 'Contact changed: Pat to Sam', ticket_history_ticket_id = 302");
+putenv('RT16_CLIENT=3'); putenv('RT16_SUPPORT=3');
+$r = rtB_run('agent/post/contact.php', ['anonymize_contact' => 120, 'csrf_token' => 'x'], [], 1, true, ['tests/it_rt16_stub_contact.php']);
+putenv('RT16_CLIENT'); putenv('RT16_SUPPORT');
+dsF_ok(str_contains((string) $val("SELECT log_description FROM logs WHERE log_entity_id = 301"), '*****') && str_contains((string) $val("SELECT log_description FROM logs WHERE log_entity_id = 303"), 'Pat from the vendor'), 'S9: the one-word name is redacted in the Ticket log row of a ticket HE raised, not in another person\'s ticket row');
+dsF_ok(str_contains((string) $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 302"), '*****') || !str_contains((string) $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 302"), 'Pat to'), 'S10: and in the history of his ticket that now sits in another department (' . $val("SELECT ticket_history_description FROM ticket_history WHERE ticket_history_ticket_id = 302") . ')');
 // -- outtake: raw name
 $o = (string) file_get_contents($root . '/includes/outtake_functions.php');
 dsF_ok(str_contains($o, "['', \$signed_name_raw]") && str_contains($o, 'signed by $signed_name_raw on $signed_at_str') && str_contains($o, "'signed_name' => \$signed_name_raw") && str_contains($o, "outtake_signed_name = '\$signed_name_sql'"), 'S7: signOuttakeForm: SQL gets the escaped copy, the PDF line, the ticket note, the audit row and the result get the RAW name (source check: the PDF library is not run here)');

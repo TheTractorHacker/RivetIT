@@ -1122,11 +1122,17 @@ if (isset($_GET['anonymize_contact'])) {
 
 
     // Redact audit logs
+    // IT-RT16: a log row is ABOUT this contact when it is a Contact row of his entity OR a Ticket row of a ticket he raised (the one-word name / first name rule used to skip those)
+    $own_ticket_ids = [];
+    $ot_res = mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_contact_id = $contact_id");
+    while ($ot_res && ($ot_row = mysqli_fetch_row($ot_res))) { $own_ticket_ids[(int) $ot_row[0]] = true; }
     $log_sql = mysqli_query($mysqli, "SELECT * FROM logs WHERE log_client_id =  $client_id");
     while ($log = mysqli_fetch_assoc($log_sql)) {
         $log_id = intval($log['log_id']);
         $description = $log['log_description'];
-        $description = $redactText($description, $log['log_type'] === 'Contact' && intval($log['log_entity_id'] ?? 0) === $contact_id);   // IT-RT14: other people's rows get the full name / e-mail / phone only
+        $about_log = ($log['log_type'] === 'Contact' && intval($log['log_entity_id'] ?? 0) === $contact_id)
+            || ($log['log_type'] === 'Ticket' && isset($own_ticket_ids[intval($log['log_entity_id'] ?? 0)]));
+        $description = $redactText($description, $about_log);   // IT-RT14: other people's rows get the full name / e-mail / phone only
         $description = sanitizeInput($description);
 
         mysqli_query($mysqli,"UPDATE logs SET log_description = '$description' WHERE log_id = $log_id AND log_client_id = $client_id");
@@ -1135,7 +1141,7 @@ if (isset($_GET['anonymize_contact'])) {
 
     // IT-RT15: the Ticket History card (ticket_history rows: "Contact changed ... Pat to Sam", watcher e-mails) was never redacted. Rows of this contact's own tickets get the
     // first-name / one-word-name rule too; rows of other tickets of the department only the full name / e-mail / phone, like the log rows.
-    $th_sql = mysqli_query($mysqli, "SELECT ticket_history_id, ticket_history_description, ticket_contact_id FROM ticket_history JOIN tickets ON ticket_id = ticket_history_ticket_id WHERE ticket_client_id = $client_id");
+    $th_sql = mysqli_query($mysqli, "SELECT ticket_history_id, ticket_history_description, ticket_contact_id FROM ticket_history JOIN tickets ON ticket_id = ticket_history_ticket_id WHERE ticket_client_id = $client_id OR ticket_contact_id = $contact_id");   // IT-RT16: also the history of his tickets that sit in another department now
     while ($th_sql && ($th = mysqli_fetch_assoc($th_sql))) {
         $th_new = mb_strcut($redactText((string) $th['ticket_history_description'], intval($th['ticket_contact_id']) === $contact_id), 0, 255, 'UTF-8');
         if ($th_new !== (string) $th['ticket_history_description']) {
