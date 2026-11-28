@@ -75,6 +75,12 @@ $prov = new \ITFlow\Oidc\OidcProvider($m, []);
 $legacy = \ITFlow\Oidc\OidcProvider::randomId();
 mysqli_query($m, "INSERT INTO oidc_pending (opend_hash, opend_client_id, opend_redirect_uri, opend_scope, opend_state, opend_nonce, opend_challenge, opend_expires_at) VALUES ('" . \ITFlow\Oidc\OidcProvider::hash($legacy) . "', $cid, 'https://rt16.example/cb', 'openid', 's', 'n', 'c', NOW() + INTERVAL 5 MINUTE)");
 itrtOk($prov->loadPending($legacy) !== null && $prov->consumePending($legacy) && $prov->loadPending($legacy) === null, 'P9: a request stored before this change (whole-id hash) still loads and is consumed once');
+// the 'info' rows are budgeted per bucket (60 per 5 minutes): the suppression leaves ONE summary row
+mysqli_query($m, "DELETE FROM oidc_events"); mysqli_query($m, "DELETE FROM oidc_pending");
+foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/*/*') as $f) { @unlink($f); }
+for ($i = 0; $i < 75; $i++) { $hit('198.18.16.120'); }
+$sum = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM oidc_events WHERE oev_reason = 'info_rows_suppressed'"))[0];
+itrtOk($sum === 1, "P10: past the info-row budget ONE 'info_rows_suppressed' summary row is written ($sum)");
 foreach (['oidc_pending', 'oidc_events', 'oidc_client_config'] as $t) { mysqli_query($m, "DELETE FROM $t"); }
 mysqli_query($m, "DELETE FROM integration_clients WHERE client_name LIKE 'RT16 SSO%'");
 @proc_terminate($proc);
