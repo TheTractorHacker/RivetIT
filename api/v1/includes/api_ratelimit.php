@@ -107,7 +107,7 @@ function api_crash_report_db_ok(): bool {
     try {
         // IT-RT14: the newest 20000 rows (a bounded primary-key range), not 3000: other app_logs writers (refusal notes, the Comet warning) push stored crashes out of a short range
         $res = $db->query("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash'"
-            . " AND app_log_created_at > NOW() - INTERVAL 10 MINUTE AND app_log_details LIKE '%Caller: unauthenticated%'");
+            . " AND app_log_created_at > NOW() - INTERVAL 10 MINUTE AND SUBSTRING_INDEX(app_log_details, CHAR(10, 10), 1) LIKE '%\nCaller: unauthenticated\nFatal:%'");   // IT-RT15: only the server-written header (before the first blank line), never the client's stack trace
         $n = $res ? (int) ($res->fetch_row()[0] ?? 0) : 0;
     } catch (\Throwable $e) {
         return true;
@@ -123,9 +123,9 @@ function api_crash_report_user_db_ok(int $userId): bool {
         return true;
     }
     try {
-        $like = '%Caller: user #' . $userId . "\n%";
+        $like = "%\nCaller: user #" . $userId . "\nFatal:%";   // IT-RT15: matched in the server-written header only (SUBSTRING_INDEX below), never in the client's stack trace
         $st = $db->prepare("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash'"
-            . " AND app_log_created_at > NOW() - INTERVAL 5 MINUTE AND app_log_details LIKE ?");
+            . " AND app_log_created_at > NOW() - INTERVAL 5 MINUTE AND SUBSTRING_INDEX(app_log_details, CHAR(10, 10), 1) LIKE ?");
         if (!$st) {
             return true;
         }
