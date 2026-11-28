@@ -103,6 +103,8 @@ final class RivetSqlDumpFilter
     private bool $stmtBegin = false;
     /** IT-RT15: identifiers of a CREATE statement seen AFTER the 4096-token cap (names of views a long view / trigger / routine reads must still reach noteNames) */
     private array $ovNames = [];
+    /** IT-RT16: more than 200000 distinct identifiers after the token cap: the statement's name set is incomplete */
+    private bool $ovFull = false;
     /** IT-RT13: state of the CONVERT_TZ( call being read in a view: depth, argument index, tokens seen in the current zone argument (null = none) */
     private ?array $ctz = null;
     /** IT-RT14: the current statement called CONVERT_TZ( (set in token(), read and cleared by endStatement()) */
@@ -1006,10 +1008,16 @@ final class RivetSqlDumpFilter
             $this->tok[] = [$type, $text];
         } else {
             $this->tokOverflow++;
-            if (($this->tok[0][1] ?? '') === 'CREATE' && count($this->ovNames) < 200000) {
-                $k = self::identKey([$type, $text]);
-                if ($k !== null) {
-                    $this->ovNames[$k] = true;
+            if (($this->tok[0][1] ?? '') === 'CREATE') {
+                // IT-RT16: a bare number is never an object name (it only filled the set); a name that does not fit under the cap is NOT dropped silently:
+                // ovFull makes endStatement() refuse a view / trigger / routine / event (fail closed), or the CONVERT_TZ-view closure could be padded around.
+                $k = ($type === 'W' && ctype_digit($text[0] ?? '')) ? null : self::identKey([$type, $text]);
+                if ($k !== null && !isset($this->ovNames[$k])) {
+                    if (count($this->ovNames) < 200000) {
+                        $this->ovNames[$k] = true;
+                    } else {
+                        $this->ovFull = true;
+                    }
                 }
             }
         }
@@ -1276,7 +1284,9 @@ final class RivetSqlDumpFilter
         $t = $this->tok;
         $over = $this->tokOverflow;
         $ovNames = $this->ovNames;
+        $ovFull = $this->ovFull;
         $this->ovNames = [];
+        $this->ovFull = false;
         $sel = $this->sawSelect;
         $qual = $this->sawQual;
         $semi = $this->sawSemi;
@@ -1307,6 +1317,9 @@ final class RivetSqlDumpFilter
         if ($first === 'CREATE') {
             $this->tableOverflow = $over;
             $routine = $this->checkCreate($t, $sel, $qual);
+            if ($ovFull && in_array(self::createHead($t)[0], ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true)) {
+                $this->fail('a CREATE VIEW / TRIGGER / PROCEDURE / FUNCTION / EVENT with more than 200000 distinct names after its 4096th token is not accepted (the views it reads cannot all be recorded)');
+            }
             $this->noteNames($t, $hadCtz, $ovNames);
         } elseif ($first === 'INSERT' || $first === 'REPLACE') {
             foreach (array_slice($t, 1, 6) as $tk) {
