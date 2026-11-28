@@ -13,6 +13,7 @@ $ok(!str_contains((string) $code, "'recog-scan-all'"), 'C1: no install-wide reco
 $ok((bool) preg_match("~rivetRateLimit\\('loginrelief:' \\. rivetAddressBucket\\(\\\$rawIp\\) \\. ':' \\.~", (string) $code), 'C2: the relief budget key includes the typed e-mail');
 // the effect on the store: spending the relief budget of one e-mail leaves another e-mail's budget at the same address untouched
 $base = getenv('RIVETIT_RL_LOCAL_DIR') ?: '';
+$ok($base !== '' && is_dir($base), 'C3 precondition: the test bootstrap gave this run a private local-counter folder (IT-RT16: the behavioural check below must never be skipped silently)');
 if ($base !== '' && is_dir($base)) {
     $b = rivetAddressBucket('2001:db8:1::5');
     for ($i = 0; $i < 20; $i++) { rivetRateLimitLocal('loginrelief:' . $b . ':' . substr(hash('sha256', 'stranger@example.com'), 0, 24), 20, 600); }

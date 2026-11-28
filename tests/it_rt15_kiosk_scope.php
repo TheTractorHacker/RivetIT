@@ -100,4 +100,10 @@ $ok($e !== null && $e->http === 422 && (int) $one("SELECT COUNT(*) FROM training
 
 // ---- install-wide controls
 $src = file_get_contents("$root/src/Training/Api/KioskAdminActions.php");
-$ok((bool) preg_match('/function pinClearPause.*?requireUnscoped/s', $src) && (bool) preg_match('/function pinSourcesRefresh.*?requireUnscoped/s', $src), 'pin_clear_pause and pin_sources_refresh refuse a department-scoped user');
+// IT-RT16: anchored inside each function body (the old regexes also matched the later requireUnscoped definition, so they passed with the calls removed)
+$bodyOf = function (string $fn) use ($src): string {
+    $p = strpos($src, "function $fn("); $o = strpos($src, '{', (int) $p); $d = 0;
+    for ($i = (int) $o, $n = strlen($src); $i < $n; $i++) { if ($src[$i] === '{') { $d++; } elseif ($src[$i] === '}' && --$d === 0) { return substr($src, $o, $i - $o + 1); } }
+    return '';
+};
+$ok(str_contains($bodyOf('pinClearPause'), 'self::requireUnscoped($c)') && str_contains($bodyOf('pinSourcesRefresh'), 'self::requireUnscoped($c)'), 'pin_clear_pause and pin_sources_refresh refuse a department-scoped user');

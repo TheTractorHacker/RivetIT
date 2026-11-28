@@ -245,6 +245,28 @@ final class DeviceEnrollment
         if ($scope !== null && $defaultClientId > 0 && !in_array($defaultClientId, $scope, true)) {
             throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']);   // IT-RT15: whole batch refused before anything is written
         }
+        // IT-RT16: every per-item refusal that insertKiosk() would raise is raised here, before the first write,
+        // so a refused batch commits nothing (no orphan pending code, no 're-enrolled' revoke of a live device).
+        if ($scope !== null && $defaultClientId < 1) {
+            foreach ($clean as $it) {
+                if ($it['asset_id'] === null) {
+                    throw ApiException::validation(['default_client_id' => 'Pick a department for this device.']);
+                }
+            }
+        }
+        if ($expiresAt !== null && !KTime::isFuture($expiresAt)) {
+            throw ApiException::validation(['expires' => 'That time has already passed.']);
+        }
+        if ($assetIds !== [] && $scope !== null) {
+            // IT-RT16: a device of ANOTHER department sitting on an in-scope asset is neither listed, revocable nor replaceable by this user
+            $ids = array_values(array_unique($assetIds));
+            foreach (Db::all($db, "SELECT k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k JOIN assets a ON a.asset_id = k.kiosk_asset_id
+                WHERE k.kiosk_status IN ('active','pending') AND k.kiosk_asset_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ')', str_repeat('i', count($ids)), $ids) as $k) {
+                if (!self::deptInScope($k, $scope)) {
+                    throw new ApiException(409, 'asset_enrolled_elsewhere', 'One of these assets is already a training device of another department.');
+                }
+            }
+        }
         if ($assetIds !== [] && !$replace) {
             $ids = array_values(array_unique($assetIds));
             $existing = Db::all($db, "SELECT kiosk_asset_id, kiosk_label FROM training_kiosks WHERE kiosk_status = 'active' AND kiosk_asset_id IN ("
@@ -323,6 +345,14 @@ final class DeviceEnrollment
         if ($k === null) {
             return true; // not found: the caller answers 404 itself
         }
+        $dept = (int) $k['d'] > 0 ? (int) $k['d'] : (int) ($k['a'] ?? 0);
+
+        return $dept > 0 && in_array($dept, $scope, true);
+    }
+
+    /** IT-RT16: true when a device row's department (its default, else its asset's) is inside the scope. */
+    private static function deptInScope(array $k, array $scope): bool
+    {
         $dept = (int) $k['d'] > 0 ? (int) $k['d'] : (int) ($k['a'] ?? 0);
 
         return $dept > 0 && in_array($dept, $scope, true);
@@ -574,6 +604,15 @@ final class DeviceEnrollment
                     throw ApiException::validation(['asset_id' => 'Only tablets, phones, laptops and desktops can be training devices.']);
                 }
                 $existing = Db::all($db, "SELECT kiosk_id, kiosk_label, kiosk_status FROM training_kiosks WHERE kiosk_asset_id = ? AND kiosk_status IN ('active','pending') FOR UPDATE", 'i', [$assetId]);
+                if ($scope !== null) {
+                    // IT-RT16: never revoke (or name) a device that belongs to a department outside the user's scope
+                    foreach (Db::all($db, 'SELECT k.kiosk_id, k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_id IN ('
+                        . implode(',', array_map('intval', array_column($existing, 'kiosk_id') ?: [0])) . ')') as $o) {
+                        if (!self::deptInScope($o, $scope)) {
+                            throw new ApiException(409, 'asset_enrolled_elsewhere', 'This asset is already a training device of another department.');
+                        }
+                    }
+                }
                 $active = array_values(array_filter($existing, static fn($k) => $k['kiosk_status'] === 'active'));
                 if ($active !== [] && !$replace) {
                     throw new ApiException(409, 'asset_enrolled', 'This asset is already a training device.', [], ['label' => (string) $active[0]['kiosk_label'], 'kiosk_id' => (int) $active[0]['kiosk_id']]);

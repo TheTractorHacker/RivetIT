@@ -76,6 +76,7 @@ final class KioskAdminActions
             $open[(int) $s['ksess_kiosk_id']] = (string) $s['ksess_role'];
         }
         $out = [];
+        $canAssets = Access::canAssets();   // IT-RT16: asset name/serial/owner name are Assets data; a kiosk-only role sees the device label and type only
         foreach ($rows as $r) {
             $id = (int) $r['kiosk_id'];
             $why = $r['kiosk_status'] === 'active' ? KioskAuth::invalidReason($db, $r) : null;
@@ -89,15 +90,15 @@ final class KioskAdminActions
                 'unlisted' => $unlisted,
                 'asset' => $unlisted ? null : [
                     'id' => (int) $r['kiosk_asset_id'],
-                    'name' => (string) ($r['asset_name'] ?? ''),
-                    'serial' => (string) ($r['asset_serial'] ?? $r['kiosk_asset_serial'] ?? ''),
+                    'name' => $canAssets ? (string) ($r['asset_name'] ?? '') : '',
+                    'serial' => $canAssets ? (string) ($r['asset_serial'] ?? $r['kiosk_asset_serial'] ?? '') : '',
                     'type' => (string) ($r['asset_type'] ?? $r['kiosk_asset_type']),
                     'archived' => $r['asset_archived_at'] !== null || $r['asset_row_id'] === null,
                 ],
                 'temporary' => $r['kiosk_expires_at_utc'] !== null,
                 'expires_at' => self::iso($r['kiosk_expires_at_utc']),
                 'expired' => DeviceLifecycle::isExpired($r['kiosk_expires_at_utc']),
-                'personal' => $r['kiosk_personal_contact_id'] !== null ? ['id' => (int) $r['kiosk_personal_contact_id'], 'name' => (string) ($r['personal_name'] ?? '')] : null,
+                'personal' => $r['kiosk_personal_contact_id'] !== null ? ['id' => (int) $r['kiosk_personal_contact_id'], 'name' => $canAssets ? (string) ($r['personal_name'] ?? '') : ''] : null,
                 'forced_shared' => (int) ($r['kiosk_force_shared'] ?? 0) === 1,
                 'assignment_ok' => $why !== 'assignment_changed' && $why !== 'owner_ineligible',
                 'default_department' => (string) ($r['default_client_name'] ?? ''),
@@ -116,7 +117,7 @@ final class KioskAdminActions
             ];
         }
         // ManageEngine MDM status of each device's asset, when the MDM sync is on and has linked it (read-only, no user data; empty otherwise).
-        if (Access::canAssets()) {
+        if ($canAssets) {
             $mdm = \ITFlow\Integrations\ManageEngine\MdmDeviceStatus::forAssets($db, array_map(static fn (array $k): int => (int) ($k['asset']['id'] ?? 0), $out));
             foreach ($out as $i => $k) {
                 if ($k['asset'] !== null && isset($mdm[$k['asset']['id']])) {
