@@ -731,6 +731,29 @@ function rivetLogRowCount(\mysqli $db, string $type, string $action, string $des
     }
 }
 
+/** IT-RT16: how many log rows of this type + action exist (all addresses) in the last $seconds: the "is this family under flood" question of the endpoints whose per-bucket brake lives in log rows. */
+function rivetLogTypeCount(\mysqli $db, string $type, string $action, int $seconds): int
+{
+    try {
+        $floor = rivetLogsFloorIdSince($db, $seconds);
+        $now = rivetGuardNow($db);
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . ' SECOND)');
+        if (!$stmt) {
+            return 0;
+        }
+        $stmt->bind_param('iss', $floor, $type, $action);
+        $stmt->execute();
+        $n = 0;
+        $stmt->bind_result($n);
+        $stmt->fetch();
+        $stmt->close();
+
+        return (int) $n;
+    } catch (\Throwable $e) {
+        return 0;
+    }
+}
+
 /**
  * IT-RT14: how many log rows of one type + action the address BUCKET of $ip wrote in the last $seconds (a database count, so it holds with Redis down and a full local slice).
  * Used as the "this address has failed enough" brake of the endpoints that guess a shared secret (Comet webhook). The log_id floor keeps it a bounded primary-key range.
