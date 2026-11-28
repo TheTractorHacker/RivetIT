@@ -155,7 +155,9 @@ validate_args() {
     if [[ "${OFFSITE_ENABLED}" -eq 0 && "${OFFSITE_DISABLED}" -eq 0 && -f "${OFFSITE_CONFIG}" ]]; then
         OFFSITE_ENABLED=1
     fi
-    [[ "${OFFSITE_DISABLED}" -eq 1 ]] && OFFSITE_ENABLED=0
+    # an if, not "[[ ]] && ...": as the LAST statement a false test made validate_args return 1 and set -e ended every run without --no-offsite before it dumped anything
+    if [[ "${OFFSITE_DISABLED}" -eq 1 ]]; then OFFSITE_ENABLED=0; fi
+    return 0
 }
 
 setup_logging() {
