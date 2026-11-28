@@ -218,7 +218,8 @@ cleanup_old_backups() {
     # <archive>.unrestorable is kept whatever its age; refused archives age out normally.
     local keep="" f
     while IFS= read -r -d '' f; do
-        [[ -e "${f}.unrestorable" ]] && continue
+        # a marker counts only as a plain file (never through a symlink)
+        [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]] && continue
         if [[ -z "${keep}" || "${f}" -nt "${keep}" ]]; then keep="${f}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -print0)
     while IFS= read -r -d '' f; do
@@ -423,7 +424,10 @@ EOF
 
     # IT-RT15: the marker retention reads (see cleanup_old_backups); written beside the archive, never inside it
     if [[ "${BACKUP_DUMP_CHECK_KIND}" == "refused" ]]; then
-        printf 'the restore tools refuse this archive'"'"'s database dump\n' > "${encrypted}.unrestorable" || true
+        # written in the root-only staging directory and published with rivetit_publish (rename/link, never a write THROUGH a name the web user may have planted a symlink at)
+        local staged_marker="${stage}/marker.unrestorable"
+        printf 'the restore tools refuse this archive'"'"'s database dump\n' > "${staged_marker}"
+        rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" || true
     fi
 
     write_settings_key_file "${staged_key}"

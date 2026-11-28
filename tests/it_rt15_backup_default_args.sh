@@ -36,6 +36,25 @@ run
 rc="$(grep -o 'RC=[0-9]*' "$W/out.log" | tail -1 | cut -d= -f2)"
 n="$(find "$W/dest" -maxdepth 1 -name 'backup-*.tar.gz.enc' | wc -l)"
 if [[ "$rc" == 0 && "$n" -ge 1 ]]; then ok "default args: exit 0 and an archive exists ($n)"; else bad "default args: rc=$rc archives=$n ($(tail -3 "$W/out.log" | tr '\n' ' '))"; fi
+# a refused dump writes <archive>.unrestorable: a symlink planted at that name must be replaced, never written through (victim unchanged)
+cat > "$W/bin/mysqldump" <<'S'
+#!/bin/sh
+printf -- 'DROP DATABASE victim;\nCREATE TABLE `t` (`a` int) ENGINE=InnoDB;\n'
+S
+rm -rf "$W/dest"; mkdir -p "$W/dest"; printf 'VICTIM' > "$W/victim"; ln -s "$W/victim" "$W/dest/backup-rt15db-20260101T000000Z.tar.gz.enc.unrestorable"
+( export PATH="$W/bin:$PATH" RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_STAGE_ROOT="$W/stage"
+  cd "$W/tree/deploy" || exit 99; . ./backup.sh
+  require_root(){ :; }; setup_logging(){ :; }; LOG_FILE=/dev/null
+  read_app_config(){ DB_HOST=localhost; DB_USER=u; DB_PASS=p; DB_NAME=rt15db; SETTINGS_ENC_KEY=""; INSTALLATION_ID="x"; }
+  rivetit_path_trusted(){ return 0; }; chown(){ :; }; backup_make_snapshot(){ return 1; }; backup_postgres_dump(){ return 1; }
+  as_app_user(){ shift; "$@"; }; backup_write_checksum(){ :; }; backup_cleanup_checksums(){ :; }; backup_report_status(){ :; }
+  date(){ if [[ "$*" == *%Y%m%d* ]]; then echo 20260101T000000Z; else command date "$@"; fi; }
+  OFFSITE_CONFIG="$W/nonexistent-offsite.conf"
+  mrc=0; main --app-dir="$W/app" --passphrase-file="$W/pp" --dest="$W/dest" >"$W/out2.log" 2>&1 || mrc=$?; echo "RC=$mrc" >> "$W/out2.log" )
+rc2="$(grep -o 'RC=[0-9]*' "$W/out2.log" | tail -1 | cut -d= -f2)"
+m="$W/dest/backup-rt15db-20260101T000000Z.tar.gz.enc.unrestorable"
+[[ "$(cat "$W/victim")" == VICTIM ]] && ok "planted symlink at the .unrestorable name: victim file unchanged" || bad "victim overwritten: $(cat "$W/victim")"
+[[ "$rc2" == 5 && -f "$m" && ! -L "$m" ]] && ok "refused dump: exit 5 and a plain-file marker replaced the symlink" || bad "marker rc=$rc2 link=$([[ -L "$m" ]] && echo y || echo n) $(tail -2 "$W/out2.log" | tr '\n' ' ')"
 # the static scan: a function or script whose LAST statement is a bare '&&' list returns that list's (false) status
 python3 -I - "$ROOT" <<'P' || fail=1
 import re,subprocess,sys
