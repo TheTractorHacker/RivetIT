@@ -849,7 +849,7 @@ if (isset($_POST['request_onboarding'])) {
     if ($ob_result['needs_ticket']) {
         $ob_subject = sanitizeInput('Onboarding: ' . $ob['clean']['name'] . ' starts ' . $ob['clean']['start_date']);
         $ob_manager_name = sanitizeInput(getFieldById('contacts', intval($ob['clean']['manager_id']), 'contact_name'));
-        $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars($session_contact_name) . '.</p><ul>'
+        $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars(mailTemplateUndoSqlEscape((string) $session_contact_name)) . '.</p><ul>'
             . '<li>New hire: ' . htmlspecialchars($ob['clean']['name']) . '</li>'
             . '<li>Email: ' . htmlspecialchars($ob['clean']['email']) . '</li>'
             . '<li>Start date: ' . htmlspecialchars($ob['clean']['start_date']) . '</li>'
@@ -869,7 +869,7 @@ if (isset($_POST['request_onboarding'])) {
         $ob_ticket_id = mysqli_insert_id($mysqli);
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_category_rules.php';
         ticketCategoryApplyOnCreate($mysqli, $ob_ticket_id, intval($ob_category));
-        appNotify("Ticket", "$session_contact_name requested onboarding for $ob_name - ticket $config_ticket_prefix$ob_ticket_number", "/agent/ticket.php?ticket_id=$ob_ticket_id&client_id=$session_client_id", $session_client_id, $ob_ticket_id);
+        appNotify("Ticket", mailTemplateUndoSqlEscape((string) $session_contact_name) . " requested onboarding for " . mailTemplateUndoSqlEscape($ob_name) . " - ticket " . mailTemplateUndoSqlEscape((string) $config_ticket_prefix) . $ob_ticket_number, "/agent/ticket.php?ticket_id=$ob_ticket_id&client_id=$session_client_id", $session_client_id, $ob_ticket_id);
         customAction('ticket_create', $ob_ticket_id);
         logAction("Ticket", "Create", "$session_contact_name raised onboarding ticket $config_ticket_prefix$ob_ticket_number for $ob_name from the department portal", $session_client_id, $ob_ticket_id);
         flash_alert('Onboarding requested. The IT team has a ticket for it.');
