@@ -311,10 +311,10 @@ function rivetRedisDownNote(): void
             return;
         }
         // IT-RT14: the dedupe is ALSO in the database (the local store fails open when it cannot count, which made this one notification per administrator on EVERY request): no new notice
-        // while one was posted in the last hour, or while one that an administrator DISMISSED is less than a day old (an install that deliberately runs without Redis can silence it).
+        // while one was posted in the last hour, or while one that an administrator DISMISSED is less than SEVEN days old (IT-RT15: was a day, which re-raised the notice every day on an install that deliberately runs without Redis; the dismissal is the way to say so, and the notice returns weekly).
         $db = $GLOBALS['mysqli'];
         $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 2000 FROM notifications) AND notification_type = 'Redis'"
-            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 DAY)) LIMIT 1");
+            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 7 DAY)) LIMIT 1");
         if ($res && $res->num_rows > 0) {
             return;
         }

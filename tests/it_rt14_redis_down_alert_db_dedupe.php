@@ -4,7 +4,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT14 lane A: the hourly "Redis is switched on but is not reachable" notice is de-duplicated in the DATABASE as well: when the local store cannot count (its counter is wiped
  * between requests here, standing in for a full slice / failed write) the notice used to be inserted for every administrator on every request. A notice an administrator DISMISSED
- * silences it for a day. Scratch DB, Redis unreachable. */
+ * silences it for seven days (IT-RT15; was a day). Scratch DB, Redis unreachable. */
 putenv('RIVETIT_REDIS_PORT=1'); $_ENV['RIVETIT_REDIS_PORT'] = '1';
 define('FROM_API', 1);
 $root = dirname(__DIR__);
@@ -39,6 +39,13 @@ $child();
 itrtOk($n() === 2 * $first, 'D3: an undismissed notice older than an hour is raised again (' . $n() . ')');
 mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 3 HOUR, notification_dismissed_at = NOW() WHERE notification_type = 'Redis'");
 $k = $n(); $child();
-itrtOk($n() === $k, 'D4: a notice the administrator dismissed less than a day ago silences it (' . $n() . ')');
+itrtOk($n() === $k, 'D4: a notice the administrator dismissed less than a week ago silences it (' . $n() . ')');
+// IT-RT15: the dismissal now silences it for SEVEN days (an install that runs without Redis on purpose is not re-nagged every day); older than that it returns
+mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 3 DAY, notification_dismissed_at = NOW() WHERE notification_type = 'Redis'");
+$k = $n(); $child();
+itrtOk($n() === $k, 'D5: IT-RT15: a notice dismissed 3 days ago still silences it (' . $n() . ')');
+mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 8 DAY, notification_dismissed_at = NOW() WHERE notification_type = 'Redis'");
+$k = $n(); $child();
+itrtOk($n() > $k, 'D6: IT-RT15: one dismissed 8 days ago no longer does (' . $n() . ')');
 mysqli_query($m, "DELETE FROM notifications WHERE notification_type = 'Redis'"); mysqli_query($m, "DELETE FROM users WHERE user_email = 'adm@r14alert.test'");
 itrtDone();
