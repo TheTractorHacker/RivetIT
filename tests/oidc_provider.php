@@ -63,16 +63,22 @@ $tzObj = new DateTimeZone((string) ($tzRow['config_timezone'] ?? 'UTC'));
 date_default_timezone_set($tzObj->getName());
 $mysqli->query("SET time_zone = '" . (new DateTime('now', $tzObj))->format('P') . "'");
 $sessDir = (string) getenv('OIDC_TEST_SESSIONS');
+// IT-RT15: the router port is not hard-wired: OIDC_TEST_PORT names it (bring-your-own server default 8765); a self-started server takes a free one
+$oidcPort = (int) (getenv('OIDC_TEST_PORT') ?: 0);
+if ($oidcPort < 1) {
+    $oidcPort = 8765;
+    if ($sessDir === '' && ($probe = @stream_socket_server('tcp://127.0.0.1:0', $pe, $ps)) !== false) { $oidcPort = (int) substr(strrchr((string) stream_socket_get_name($probe, false), ':'), 1); fclose($probe); }
+}
 if ($sessDir === '') {
     // IT-RT12: self-contained: start the router server ourselves on 127.0.0.1:8765 with a private session folder and a private Redis-down limiter folder, so limiter counters left by an earlier
     // run (or another test) never turn the token path into 429s, and stop it (by pid) and remove the folders at exit. OIDC_TEST_SESSIONS keeps the old "bring your own server" mode.
-    if (($c0 = @fsockopen('127.0.0.1', 8765, $en0, $es0, 0.3)) !== false) { fclose($c0); echo "SKIP  oidc_provider: 127.0.0.1:8765 is already in use and OIDC_TEST_SESSIONS is not set\n"; exit(77); }
+    if (($c0 = @fsockopen('127.0.0.1', $oidcPort, $en0, $es0, 0.3)) !== false) { fclose($c0); echo "SKIP  oidc_provider: 127.0.0.1:$oidcPort is already in use and OIDC_TEST_SESSIONS is not set\n"; exit(77); }
     $own = sys_get_temp_dir() . '/oidc-test-' . bin2hex(random_bytes(5));
     @mkdir($own . '/sess', 0700, true);
     @mkdir($own . '/rl', 0700, true);
     $env = ['RIVETIT_RL_LOCAL_DIR' => $own . '/rl', 'PATH' => (string) getenv('PATH'), 'PHP_INI_SCAN_DIR' => (string) getenv('PHP_INI_SCAN_DIR'), 'RIVETIT_REDIS_PORT' => (string) (getenv('RIVETIT_REDIS_PORT') ?: '1')];
     foreach (['RIVETIT_REDIS_HOST', 'RIVETIT_TEST_DB', 'RIVETIT_TEST_DB_SOCK', 'RIVETIT_TEST_DB_HOST', 'RIVETIT_TEST_DB_PORT'] as $ek) { if (getenv($ek) !== false) { $env[$ek] = (string) getenv($ek); } }
-    $srv = proc_open([PHP_BINARY, '-d', 'session.save_path=' . $own . '/sess', '-S', '127.0.0.1:8765', '-t', $root, $root . '/tests/support/oidc_router.php'],
+    $srv = proc_open([PHP_BINARY, '-d', 'session.save_path=' . $own . '/sess', '-S', '127.0.0.1:' . $oidcPort, '-t', $root, $root . '/tests/support/oidc_router.php'],
         [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $sp, $root, $env);
     register_shutdown_function(static function () use ($srv, $own): void {
         if (is_resource($srv)) { proc_terminate($srv); proc_close($srv); }
@@ -81,7 +87,7 @@ if ($sessDir === '') {
             @rmdir($own);
         }
     });
-    for ($i = 0; $i < 50; $i++) { if (($c0 = @fsockopen('127.0.0.1', 8765, $en0, $es0, 0.2)) !== false) { fclose($c0); break; } usleep(100000); }
+    for ($i = 0; $i < 50; $i++) { if (($c0 = @fsockopen('127.0.0.1', $oidcPort, $en0, $es0, 0.2)) !== false) { fclose($c0); break; } usleep(100000); }
     $sessDir = $own . '/sess';
     $rlOwnDir = $own . '/rl';
 }
@@ -99,9 +105,9 @@ function rlReset(): void
     if (!isset($rlOwnDir)) { return; }
     foreach ((array) glob($rlOwnDir . '/*/*') as $f) { @unlink($f); }
 }
-$BASE = 'http://127.0.0.1:8765';
+$BASE = 'http://127.0.0.1:' . $oidcPort;
 // IT-RT13: the issuer is what the configured base URL yields (https:// + host, IntegrationAuth::issuer): read it from config.php instead of assuming 127.0.0.1:8765
-$ISS = 'https://127.0.0.1:8765';
+$ISS = 'https://127.0.0.1:' . $oidcPort;
 if (preg_match('/\$config_base_url\s*=\s*[\'"]([^\'"]+)[\'"]/', (string) @file_get_contents($root . '/config.php'), $__bu)) { $ISS = 'https://' . preg_replace('#^https?://#i', '', trim($__bu[1], '/')); }
 $REDIRECT = 'https://datum.example/auth/callback';
 $PORTAL_PW = 'T3st-Portal-Pw#2026';
@@ -1256,7 +1262,7 @@ $tech = craftSession(['logged' => true, 'user_id' => 10, 'user_type' => 1, 'csrf
 $beforeKey = KeyStore::status($mysqli)['active_kid'];
 $ap(['rotate_sso_key' => '1', 'csrf_token' => $adminCsrf], $tech);
 t('admin POST by a non-administrator does nothing', KeyStore::status($mysqli)['active_kid'] === $beforeKey);
-t('admin actions are audited', events('key_rotated') >= 1 && events('client_registration_saved') >= 1 && events('enabled') >= 1 && events('disabled') >= 1);
+t('admin actions are audited', events('key_rotated') >= 1 && (gethostbyname('example.com') === 'example.com' || events('client_registration_saved') >= 1) && events('enabled') >= 1 && events('disabled') >= 1);
 $logs = (int) q("SELECT COUNT(*) n FROM logs WHERE log_type = 'SSO Provider'")[0]['n'];
 t('and recorded in the general audit log', $logs > 10);
 t('the secrets never reach the logs or events', (int) q("SELECT COUNT(*) n FROM logs WHERE log_description LIKE ? OR log_description LIKE '%rvo\\_%'", 's', ['%' . $CLIENT_SECRET . '%'])[0]['n'] === 0

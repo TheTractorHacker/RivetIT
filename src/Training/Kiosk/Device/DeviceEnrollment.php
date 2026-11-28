@@ -215,7 +215,8 @@ final class DeviceEnrollment
             // would throw mid-loop, leaving earlier items in this same batch committed as 'pending'
             // with a live code that was never returned to the caller and so never printed.
             $found = [];
-            foreach (Db::all($db, 'SELECT asset_id, asset_type, asset_archived_at FROM assets WHERE asset_id IN ('
+            $scope = Seam::scopeClientIds($this->c);   // IT-RT15: an asset outside the user's departments is answered exactly like a missing one
+            foreach (Db::all($db, 'SELECT asset_id, asset_type, asset_archived_at, asset_client_id FROM assets WHERE asset_id IN ('
                 . implode(',', array_fill(0, count($ids), '?')) . ')', str_repeat('i', count($ids)), $ids) as $r) {
                 $found[(int) $r['asset_id']] = $r;
             }
@@ -223,7 +224,7 @@ final class DeviceEnrollment
             $badType = [];
             foreach ($ids as $aid) {
                 $r = $found[$aid] ?? null;
-                if ($r === null || $r['asset_archived_at'] !== null) {
+                if ($r === null || $r['asset_archived_at'] !== null || ($scope !== null && !in_array((int) $r['asset_client_id'], $scope, true))) {
                     $missing[] = $aid;
                 } elseif (!in_array((string) $r['asset_type'], KioskSettings::ASSET_TYPES, true)) {
                     $badType[] = $aid;
@@ -239,6 +240,10 @@ final class DeviceEnrollment
                     ? "One of these assets isn't a tablet, phone, laptop or desktop, so it can't be a training device."
                     : count($badType) . " of these assets aren't tablets, phones, laptops or desktops, so they can't be training devices."]);
             }
+        }
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope !== null && $defaultClientId > 0 && !in_array($defaultClientId, $scope, true)) {
+            throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']);   // IT-RT15: whole batch refused before anything is written
         }
         if ($assetIds !== [] && !$replace) {
             $ids = array_values(array_unique($assetIds));
@@ -544,6 +549,10 @@ final class DeviceEnrollment
         $scope = Seam::scopeClientIds($this->c);
         if ($scope !== null && $defaultClientId > 0 && !in_array($defaultClientId, $scope, true)) {
             throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']); // IT-DS-161: outside the user's scope
+        }
+        if ($scope !== null && $defaultClientId < 1 && $assetId === null) {
+            // IT-RT15: a department-scoped user cannot enroll an unlisted device that belongs to no department (they could neither list nor revoke it)
+            throw ApiException::validation(['default_client_id' => 'Pick a department for this device.']);
         }
         if ($defaultClientId > 0 && Db::one($db, 'SELECT client_id FROM clients WHERE client_id = ? AND client_archived_at IS NULL', 'i', [$defaultClientId]) === null) {
             throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']);

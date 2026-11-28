@@ -9,8 +9,12 @@
 strict="${RT_STRICT:-0}"
 tests=()
 for a in "$@"; do
-  if [[ "$a" == "--fail-on-skip" ]]; then strict=1; else tests+=("$a"); fi
+  # IT-RT15: only --fail-on-skip is a flag; any other argument starting with '-' is a mistake (it used to be run as a test file), and an empty list is a mistake too
+  if [[ "$a" == "--fail-on-skip" ]]; then strict=1
+  elif [[ "$a" == -* ]]; then echo "run_tests.sh: unknown option '$a' (only --fail-on-skip is accepted)" >&2; exit 2
+  else tests+=("$a"); fi
 done
+if [[ ${#tests[@]} -eq 0 ]]; then echo "run_tests.sh: no test files given" >&2; exit 2; fi
 tmo="${RT_TIMEOUT:-600}"
 logdir="$(mktemp -d "${RT_LOG_DIR:-${TMPDIR:-/tmp}}/rt-run.XXXXXX")" || exit 2
 cleanup() { [[ "${RT_KEEP_LOGS:-0}" == "1" ]] && echo "logs kept in $logdir" || rm -rf "$logdir"; }

@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
 /* IT-RT14 lane A (Medium): Redis down, a source that has filled its own 32-counter slice used to be unthrottled at /api/v1/oauth/token and /oidc/token once the all-addresses row
- * ceiling (400 'Integration Token'/'Failed' rows, 200 counted OIDC rows) was spent: the database-counted brake (recentFailures(), oev rows) only sees rows that ceiling lets through.
+ * ceiling (IT-RT14: 4000 'Integration Token'/'Failed' rows and 4000 counted OIDC rows per window) was spent: the database-counted brake (recentFailures(), oev rows) only sees rows that ceiling lets through.
  *  T1 real HTTP: ceiling spent by other buckets + the attacker's slice pre-filled -> the 9th wrong-secret guess is refused with 429 (before: 60 of 60 answered 401)
  *  T2 OIDC OidcAudit::record()/allow(): same state -> the counted row is still written and allow() refuses after 20 failed authentications
  * Scratch DB; Redis is off (port 1). */

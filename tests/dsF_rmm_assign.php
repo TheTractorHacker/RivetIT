@@ -14,7 +14,7 @@ foreach ([10 => 2, 11 => 0, 12 => 1, 13 => 2, 14 => 2] as $id => $c) {
 }
 foreach ([10, 11, 12] as $id) { if (!$db->query("INSERT INTO asset_rmm_links SET asset_id = $id, integration_id = 1")) { fwrite(STDERR, "seed links: {$db->error}\n"); exit(2); } }
 $agent = $db->query("INSERT INTO endpoint_agent_devices SET asset_id = 14, client_id = 2");
-if (!$agent) { echo "note: endpoint_agent_devices seed failed ({$db->error}); skipping that case\n"; }
+if (!$agent) { echo "SKIP  endpoint_agent_devices seed failed ({$db->error}); skipping that case\n"; }
 $db->query("INSERT INTO user_client_permissions SET user_id = 5, client_id = 1");   // user 5: restricted to A
 // user 6 has no rows (unrestricted)
 

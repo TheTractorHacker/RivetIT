@@ -287,6 +287,7 @@ final class KioskAdminActions
     public static function pinClearPause(Ctx $c, ApiContext $a): array
     {
         Access::apiKiosk(2);
+        self::requireUnscoped($c);
         $reason = self::reason($a);
         if ((new PinAdmin($c, self::keys()))->clearPause($reason)) {
             self::audit($c, 'training.kiosk_cooldown_cleared', 'settings', 1, 'clear_pause', 'Cleared the system-wide training sign-in pause', ['reason' => $reason]);
@@ -561,6 +562,7 @@ final class KioskAdminActions
     public static function pinSourcesRefresh(Ctx $c, ApiContext $a): array
     {
         Access::apiKiosk(2);
+        self::requireUnscoped($c);
         try {
             $r = (new PinAdmin($c, self::keys()))->refreshSources();
         } catch (\RuntimeException $e) {
@@ -578,6 +580,9 @@ final class KioskAdminActions
         Access::apiKiosk(3);
         $reason = self::reason($a);
         $r = (new PinAdmin($c, self::keys()))->bulkUnblockOdoo($reason);
+        foreach ($r['trainers'] as $tid) {
+            KioskAlerts::notify($c->db, 'trainer_slip', (int) $tid);   // IT-RT15: same alert as the single-person action
+        }
         if ($r['unblocked'] > 0) {
             self::audit($c, 'training.pin_odoo_unblocked', 'settings', 1, 'pin_odoo_bulk_unblock', 'Confirmed ' . $r['unblocked'] . ' Odoo links for PIN sign-in', ['reason' => $reason]);
         }
@@ -612,6 +617,14 @@ final class KioskAdminActions
         }
         $preset = (string) ($a->enum('expires', DeviceLifecycle::PRESETS, false) ?? 'keep');
         return [$assetId, DeviceLifecycle::expiryFor($preset, $a->str('expires_until', 20, false))];
+    }
+
+    /** IT-RT15: install-wide controls (the system-wide pause, the PIN source refresh) are not department-scoped: a department-scoped user cannot use them. */
+    private static function requireUnscoped(Ctx $c): void
+    {
+        if (Seam::scopeClientIds($c) !== null) {
+            throw ApiException::forbidden('This applies to every department, so it needs an administrator who is not limited to some departments.');
+        }
     }
 
     /** An active trainer target needs module_training level 3 or admin (403); true when the target is a trainer. */

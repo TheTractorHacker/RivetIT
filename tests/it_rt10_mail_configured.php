@@ -28,7 +28,8 @@ if (getenv('DSC_DB') && getenv('DSC_SOCK')) {
     $ok(mailConfigured($m) === true, 'M7: host only: mail on');
     mysqli_query($m, "UPDATE settings SET config_smtp_host = '', config_smtp_provider = '' WHERE company_id = 1");
 } else {
-    echo "NOTE: no scratch DB (DSC_DB/DSC_SOCK): settings checks M5-M7 not run\n";
+    // IT-RT15: a section that did not run is a SKIP (run_tests.sh reports PARTIAL and the strict gate fails it), never a NOTE on a green run
+    echo "SKIP  no scratch DB (DSC_DB/DSC_SOCK): settings checks M5-M7 not run\n";
 }
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

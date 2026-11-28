@@ -162,6 +162,15 @@ final class RuleEngine
     }
 
     /** Writes the run log, and the audit trail row the older "Recent activity" list reads. @return array{rule_id:int, ok:bool, status:string, message:string, run_id:int} */
+    /** One line of plain text: control characters and the Unicode line/paragraph separators become spaces. */
+    public static function oneLine(string $text): string
+    {
+        $text = mb_scrub($text, 'UTF-8');
+        $text = preg_replace('/[\x00-\x1f\x7f]/', ' ', $text) ?? $text;
+
+        return preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', $text) ?? $text;
+    }
+
     private function finish(array $rule, string $event, array $chain, string $status, string $message, int $ms): array
     {
         $ruleId = (int) $rule['rule_id'];
@@ -202,7 +211,8 @@ final class RuleEngine
             $stmt = mysqli_prepare($this->mysqli, "INSERT INTO audit_events (event_type, entity_type, entity_id, action, summary, metadata_json) VALUES ('automation.rule_fired', 'automation_rule', ?, ?, ?, ?)");
             $id = (string) $ruleId;
             $action = $status === 'ok' ? 'ok' : ($status === 'failed' ? 'failed' : $status);
-            $summary = mb_substr("Rule '" . $rule['name'] . "' on $event: $message", 0, 500);
+            // IT-RT15: the message can carry an e-mailed ticket subject: no line break of any kind (C0, DEL, U+2028/2029, U+0085) may reach the exported/tailed audit trail
+            $summary = mb_substr(self::oneLine("Rule '" . $rule['name'] . "' on $event: $message"), 0, 500);
             $meta = json_encode(['event' => $event, 'rule_id' => $ruleId, 'status' => $status], JSON_UNESCAPED_SLASHES);
             mysqli_stmt_bind_param($stmt, 'ssss', $id, $action, $summary, $meta);
             mysqli_stmt_execute($stmt);

@@ -59,5 +59,30 @@ $wipe(); $wipeRl();
 for ($b = 1; $b <= 300; $b++) { \ITFlow\Oidc\OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', "2001:db8:9:" . dechex(0x1000 + $b) . "::1"); }
 $cnt = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip LIKE '2001:db8:9:%' AND oev_reason = 'client_auth_failed'");
 itrtOk($cnt === 300, "D1: 300 failed client authentications from 300 /64s wrote $cnt rows (IT-RT14: the counted rows are the database lockout, their install-wide ceiling is 4000 per 5 min, no longer 200)");
+// IT-RT15 D2: the 4000 install-wide ceiling on counted OIDC rows is itself tested (mutation: famAll = PHP_INT_MAX used to leave every test green): spend the family counter, then the next counted row
+// from a fresh bucket is dropped and ONE summary row is written
+$wipe(); $wipeRl();
+mysqli_query($m, "DELETE FROM oidc_events WHERE oev_reason = 'refused_rows_suppressed'");
+for ($i = 0; $i < 4000; $i++) { rivetRateLimit('oidc-rows-cnt-all', 4000, 300, false, true); }
+\ITFlow\Oidc\OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', '2001:db8:9:d2::1');
+\ITFlow\Oidc\OidcAudit::record($m, 'token', 'refused', 'client_auth_failed', 0, 0, '', '2001:db8:9:d3::1');
+$d2 = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_ip LIKE '2001:db8:9:d_:%' AND oev_reason = 'client_auth_failed'");
+itrtOk($d2 === 0, "D2: with the install-wide counted-row ceiling spent, further counted rows are dropped ($d2 written)");
+$d2s = (int) $val("SELECT COUNT(*) FROM oidc_events WHERE oev_reason = 'refused_rows_suppressed' AND oev_at > NOW() - INTERVAL 10 MINUTE");
+itrtOk($d2s === 1, "D2b: and exactly one summary row says so ($d2s)");
+$g2 = $guesses('2001:db8:9:d4::1');
+itrtOk($g2 === 20, "D2c: the guess counters do not depend on the row ceiling: the lockout still trips at $g2 (20)");
+// IT-RT15 D3: the 'Integration Token' failure rows (api/v1/oauth.php) share the same 4000 install-wide room: with that many rows in the window a fresh address gets no room, a lower count still does
+mysqli_query($m, "DELETE FROM logs WHERE log_type = 'Integration Token' AND log_ip LIKE '2001:db8:9:%'");
+$wipeRl();
+$room = rivetLogRoom($m, 'Integration Token', 'Failed', '2001:db8:9:e1::1', 25, 600, null, 4000);
+itrtOk($room === true, 'D3a: a fresh address has room while the install-wide count is below 4000');
+mysqli_query($m, "INSERT INTO logs (log_type, log_action, log_description, log_ip, log_created_at) SELECT 'Integration Token', 'Failed', 'x', CONCAT('2001:db8:9:', LPAD(HEX(seq), 4, '0'), '::1'), NOW() FROM seq_1_to_4001");
+$wipeRl();
+$room = rivetLogRoom($m, 'Integration Token', 'Failed', '2001:db8:9:e2::1', 25, 600, null, 4000);
+itrtOk($room === false, 'D3b: with 4001 Integration Token failure rows in the window a fresh address gets no room (the ceiling is enforced)');
+mysqli_query($m, "DELETE FROM logs WHERE log_type = 'Integration Token' AND log_ip LIKE '2001:db8:9:%'");
+itrtOk(str_contains((string) file_get_contents($root . '/api/v1/oauth.php'), "rivetLogRoom(\$mysqli, 'Integration Token', 'Failed', \$oauth_ip, 25, 600, null, 4000)"), 'D3c: api/v1/oauth.php really uses that 4000 ceiling');
+itrtOk(str_contains((string) file_get_contents($root . '/src/Oidc/OidcAudit.php'), '$counted ? 4000 : 600'), 'D2d: OidcAudit really uses the 4000 ceiling for counted rows');
 $wipe(); $wipeRl();
 itrtDone();
