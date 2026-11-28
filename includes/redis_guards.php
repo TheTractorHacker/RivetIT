@@ -311,15 +311,18 @@ function rivetRedisDownNote(): void
             return;
         }
         // IT-RT14: the dedupe is ALSO in the database (the local store fails open when it cannot count, which made this one notification per administrator on EVERY request): no new notice
-        // while one was posted in the last hour, or while one that an administrator DISMISSED is less than SEVEN days old (IT-RT15: was a day, which re-raised the notice every day on an install that deliberately runs without Redis; the dismissal is the way to say so, and the notice returns weekly).
+        // while one was posted in the last hour, or while one that an administrator DISMISSED was dismissed less than SEVEN days ago.
+        // IT-RT16: the seven days run from the DISMISSAL time (they ran from the post time, so a notice dismissed on day 6 silenced a new outage for one more day), and the search covers the newest 20000
+        // notifications (it was 2000: on a busy install the dismissed row fell out of the range and the notice came back every hour). Accepted: a dismissal is the way to say "this install runs
+        // without Redis"; it also silences a NEW outage for the rest of the seven days (documented in docs/REDIS.md and the CHANGELOG).
         $db = $GLOBALS['mysqli'];
-        $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 2000 FROM notifications) AND notification_type = 'Redis'"
-            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 7 DAY)) LIMIT 1");
+        $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 20000 FROM notifications) AND notification_type = 'Redis'"
+            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR notification_dismissed_at > CURRENT_TIMESTAMP - INTERVAL 7 DAY) LIMIT 1");
         if ($res && $res->num_rows > 0) {
             return;
         }
         if (rivetRateLimitLocal('redis-down-alert:all', 1, 3600, false, 'none')['allowed']) {
-            appNotify('Redis', 'Redis is switched on but is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open). Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
+            appNotify('Redis', 'Redis (live updates and rate limits) is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open). Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
         }
     } catch (\Throwable $e) { /* a notice must never break a request */ }
 }
