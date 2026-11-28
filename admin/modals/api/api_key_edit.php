@@ -35,7 +35,7 @@ ob_start();
                 <input type="date" class="form-control" id="akEditExpires" name="expires" value="<?php echo $c['client_expires_at'] ? nullable_htmlentities(substr($c['client_expires_at'], 0, 10)) : ''; ?>"></div>
             <div class="col-md-7"><label class="form-label" for="akEditIps">Allowed IP addresses / CIDR</label>
                 <textarea class="form-control" id="akEditIps" name="allowed_ips" rows="2" placeholder="Blank = any address."><?php echo nullable_htmlentities((string) $c['client_allowed_ips']); ?></textarea>
-                <div class="form-text">IPv6 clients are throttled and locked out per /64, so another host in the same /64 shares your sign-in and token limits. List the client's exact address or CIDR to give it a throttle of its own.</div></div>
+                <div class="form-text">IPv6 clients are throttled and locked out per /64, so another host in the same /64 shares your sign-in and token limits. Only an entry that names one address (a bare address, /32 or /128) gives the client a throttle of its own; hosts inside a listed range share the IPv4 address or IPv6 /64 bucket with their neighbours.</div></div>
         </div>
         <?php echo ak_dept_fields($mysqli, $depts === null, $depts ?? [], 'akEditDept'); ?>
         <?php echo ak_scope_fields($scopes, 'akEdit'); ?>
