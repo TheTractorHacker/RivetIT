@@ -45,11 +45,11 @@ dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 1") ==
 
 // ---- 2: history row: counts first, long name cut, kept counted, plain move writes a row
 $mkTicket(2, 1, 101);
-$mkApproval(20, 2, 'technical', 'k-t-2');   // B has no flagged technical contact with a login: unanswerable; level 2 keeps it
-$r = $run($move(2, 2, 0), 2, ['RT12_NAME' => str_repeat("Zoë O'Néill ", 28), 'RT12_STRICT' => '1']);
+$mkApproval(20, 2, 'technical', 'k-t-2');   // B has no flagged technical contact with a login: unanswerable; IT-RT15: level 2 may not move a gated ticket at all, level 3 withdraws it
+$r = $run($move(2, 2, 0), 3, ['RT12_NAME' => str_repeat("Zoë O'Néill ", 28), 'RT12_STRICT' => '1']);
 $h = $hist(2);
-dsF_ok(str_starts_with($h, 'Department changed: 1 approval(s) re-keyed, 0 withdrawn, 1 kept, 0 watcher(s) removed, by ') && strlen($h) <= 255, '2a: a 340-byte multibyte name: counts (incl. kept) are first and intact (' . strlen($h) . ' bytes: ' . substr($h, 0, 110) . ')');
-dsF_ok(str_contains($flash($r), 'only a level-3 user withdraws approvals'), '2b: level 2 into a department: kept wording says only level 3 withdraws (' . substr($flash($r), 0, 260) . ')');
+dsF_ok(str_starts_with($h, 'Department changed: 1 approval(s) re-keyed, 1 withdrawn, 0 kept, 0 watcher(s) removed, by ') && strlen($h) <= 255, '2a: a 340-byte multibyte name: counts (incl. kept) are first and intact (' . strlen($h) . ' bytes: ' . substr($h, 0, 110) . ')');
+dsF_ok(str_contains($flash($r), 'withdrawn because nobody in the new department can answer them'), '2b: level 3 into a department: withdrawn wording (' . substr($flash($r), 0, 260) . ')');
 $mkTicket(3, 1, 101);
 $r = $run($move(3, 2, 0), 3);
 dsF_ok($hist(3) !== '' && str_contains($hist(3), '0 approval(s) re-keyed'), '2c: a plain move with nothing to re-key still writes a history row (' . $hist(3) . ')');
@@ -64,7 +64,7 @@ dsF_ok(str_contains($flash($r), 'no department to answer') && !str_contains($fla
 $mkTicket(5, 1, 101);
 $mkApproval(50, 5, 'any', 'k-any-5');
 $db->query("INSERT INTO contacts SET contact_id = 102, contact_name = 'A other', contact_email = 'a2@r13d.test', contact_client_id = 1");
-$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 5, 'contact' => 102, 'contact_notify' => 0], 2);
+$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 5, 'contact' => 102, 'contact_notify' => 0], 3);   // IT-RT15: level 3 (level 2 may not change the contact of a gated ticket)
 dsF_ok(preg_match("/A other\\. 1 pending client approval/", $flash($r)) === 1, '4: the re-key note is a separate sentence (' . substr($flash($r), 0, 200) . ')');
 
 // ---- 5: "ask again" really unblocks: a new client approval supersedes the stale pending one of the same type (the old one was re-keyed, nobody holds its key)
@@ -101,17 +101,17 @@ $db->query("INSERT INTO contacts SET contact_id = 203, contact_name = 'Tech as c
 $mkTicket(9, 1, 101);
 $mkApproval(90, 9, 'any', 'k-any-9');
 $r = $run($move(9, 2, 203), 2, ['RT13_EMAIL' => 'Tester@R13D.test']);
-dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 9") === 1 && str_contains($flash($r), 'own portal contact'), '7a: level 2: refused, ticket stays (' . substr($flash($r), 0, 160) . ')');
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 9") === 1 && str_contains($flash($r), 'sign-off'), '7a: level 2: refused, ticket stays (' . substr($flash($r), 0, 160) . ')');
 $r = $run($move(9, 2, 203), 3, ['RT13_EMAIL' => 'tester@r13d.test']);
 dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 9") === 2, '7b: level 3 may');
 $mkTicket(10, 1, 101);
 $mkApproval(100, 10, 'any', 'k-any-10');
 $r = $run($move(10, 2, 0), 2, ['RT13_EMAIL' => 'someone.else@r13d.test']);
-dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 10") === 2, '7c: level 2 moving with another contact (or none) is unaffected');
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 10") === 1, '7c: IT-RT15: level 2 moving with another contact (or none) is refused as well (one rule)');
 
 // ---- 8: a contact-only change records the re-key in the history row and the audit log (not only in the flash)
 $mkTicket(11, 1, 101);
 $mkApproval(110, 11, 'any', 'k-any-11');
-$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 11, 'contact' => 102, 'contact_notify' => 0], 2);
+$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 11, 'contact' => 102, 'contact_notify' => 0], 3);
 dsF_ok(str_contains($hist(11), '1 approval(s) re-keyed') && str_contains(json_encode($r['logs'] ?? []), '1 pending client approval(s) re-keyed'), '8: history row and audit log name the re-key (' . $hist(11) . ')');
 dsF_done();

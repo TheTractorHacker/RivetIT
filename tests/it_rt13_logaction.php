@@ -6,7 +6,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 $root = dirname(__DIR__);
-foreach (['rivetLogClockSql', 'logOneLine', 'logAction', 'logPlain'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
+foreach (['rivetLogClockSql', 'logOneLine', 'logDescriptionStored', 'logAction', 'logPlain'] as $fn) { rtB_load_functions($root . '/functions.php', [$fn]); }
 $mysqli = $db; $session_name = 'Tech'; $session_ip = '127.0.0.1'; $session_user_agent = 'x'; $session_user_id = 0;
 $last = fn() => (string) $db->query("SELECT log_description FROM logs ORDER BY log_id DESC LIMIT 1")->fetch_row()[0];
 $db->query("DELETE FROM logs");

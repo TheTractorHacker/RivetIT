@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
-/* IT-RT14 lane D: a level-2 technician cannot make himself the answerer of a ticket's pending client approvals: naming his own portal contact (e-mail equal to his agent e-mail,
+/* IT-RT14 lane D (updated IT-RT15: the contract is now the one sign-off rule, see tests/it_rt15_signoff_rule.php): a level-2 technician cannot make himself the answerer of a ticket's pending client approvals: naming his own portal contact (e-mail equal to his agent e-mail,
  * a portal LOGIN with his e-mail, or a contact linked to his user row) through edit_ticket_contact, edit_ticket or change_client_ticket, or moving the ticket (contact left empty)
  * into a department where he holds such a contact (primary / technical). Level 3 may; no pending approval: unaffected. Scratch DB. */
 require __DIR__ . '/rtB_lib.php';
@@ -35,7 +35,7 @@ $edit = fn(int $t, int $c) => ['edit_ticket' => 1, 'csrf_token' => 'x', 'ticket_
 $mv = fn(int $t, int $client, int $c) => ['change_client_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => $t, 'new_client_id' => $client, 'new_contact_id' => $c];
 // edit_ticket_contact
 $mk(1); $r = $run($cc(1, 111), 2);
-dsF_ok($cid(1) === 101 && str_contains(json_encode($r['flashes'] ?? []), 'own portal contact'), '1a: edit_ticket_contact: naming a contact with MY e-mail is refused at level 2 (contact stays ' . $cid(1) . ')');
+dsF_ok($cid(1) === 101 && str_contains(json_encode($r['flashes'] ?? []), 'sign-off'), '1a: edit_ticket_contact: naming a contact with MY e-mail is refused at level 2 (contact stays ' . $cid(1) . ')');
 $r = $run($cc(1, 112), 2);
 dsF_ok($cid(1) === 101, '1b: a contact whose portal LOGIN has my e-mail (contact e-mail differs) is refused too');
 $r = $run($cc(1, 111), 3);
@@ -44,17 +44,17 @@ $mk(2, false); $r = $run($cc(2, 111), 2);
 dsF_ok($cid(2) === 111, '1d: no pending client approval: a level-2 contact change is unaffected');
 $mk(3); $db->query("INSERT INTO contacts SET contact_id = 102, contact_name = 'Other', contact_email = 'o@r14s.test', contact_client_id = 1 ON DUPLICATE KEY UPDATE contact_id = contact_id");
 $r = $run($cc(3, 102), 2);
-dsF_ok($cid(3) === 102, '1e: naming somebody else is unaffected');
+dsF_ok($cid(3) === 101, '1e: IT-RT15: naming somebody else is refused too (ONE rule: the contact of a gated ticket does not change below level 3)');
 // edit_ticket
 $mk(4); $r = $run($edit(4, 111), 2);
-dsF_ok($cid(4) === 101 && str_contains(json_encode($r['flashes'] ?? []), 'own portal contact'), '2a: edit_ticket: the same refusal');
+dsF_ok($cid(4) === 101 && str_contains(json_encode($r['flashes'] ?? []), 'sign-off'), '2a: edit_ticket: the same refusal');
 $r = $run($edit(4, 102), 2);
-dsF_ok($cid(4) === 102, '2b: edit_ticket naming somebody else saves');
+dsF_ok($cid(4) === 101, '2b: IT-RT15: edit_ticket naming somebody else is refused too');
 // change_client_ticket
 $mk(5); $r = $run($mv(5, 1, 112), 2);
 dsF_ok($cid(5) === 101, '3a: change_client_ticket (same department): naming my login contact is refused');
 $mk(6); $r = $run($mv(6, 2, 0), 2);
-dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 6") === 1 && str_contains(json_encode($r['flashes'] ?? []), 'portal contact'), '3b: moving into a department where I am a PRIMARY portal contact (contact left empty) is refused at level 2');
+dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 6") === 1 && str_contains(json_encode($r['flashes'] ?? []), 'sign-off'), '3b: moving into a department where I am a PRIMARY portal contact (contact left empty) is refused at level 2');
 $r = $run($mv(6, 2, 0), 3);
 dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 6") === 2, '3c: level 3 may');
 dsF_done();

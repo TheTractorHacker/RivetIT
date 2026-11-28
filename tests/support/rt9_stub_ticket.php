@@ -3,6 +3,7 @@
 // are pure DB code, no-ops for the side effects).
 require_once __DIR__ . '/rtB_stub_ticket.php';
 if (!function_exists('lookupUserPermission')) { function lookupUserPermission($module) { return 3; } }   // IT-RT12: the department move asks whether the actor may withdraw approvals (level 3)
+require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';   // IT-RT15: approvalGateLockedFor()
 function recalculateTicketSla($m, $id) {}
 function queueWebhookEvent($e, $d) {}
 function getWebhookTicketPayload($id) { return []; }
@@ -11,7 +12,7 @@ function ticketCategoryApplyOnCategoryChange(...$a) { return []; }
 function ticketBillableOverrideColumnExists($m) { return false; }
 function ticketNotifyHooks(...$a) {}
 $tok = token_get_all((string) file_get_contents(dirname(__DIR__, 2) . '/functions.php'));
-$want = ['ticketReferenceOutsideClient', 'ticketRotateGuestKey', 'ticketRotateClientApprovalKeys', 'ticketDetachTasksFromProject', 'ticketHistoryNote', 'ticketSelfContactBlocked'];   // IT-RT11: the real key rotation (it was a stub returning '')
+$want = ['ticketReferenceOutsideClient', 'ticketRotateGuestKey', 'ticketRotateClientApprovalKeys', 'ticketDetachTasksFromProject', 'ticketHistoryNote'];   // IT-RT11: the real key rotation (it was a stub returning '')
 for ($i = 0, $N = count($tok); $i < $N; $i++) {
     if (!is_array($tok[$i]) || $tok[$i][0] !== T_FUNCTION) { continue; }
     $j = $i + 1; while (is_array($tok[$j]) && $tok[$j][0] === T_WHITESPACE) { $j++; }

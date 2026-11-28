@@ -46,8 +46,8 @@ $r2 = $run($move(1, 1, 101), 2);
 dsF_ok((int) $val("SELECT ticket_client_id FROM tickets WHERE ticket_id = 1") === 1 && (int) $val("SELECT ticket_contact_id FROM tickets WHERE ticket_id = 1") === 101, '1a: the ticket went out and came back (' . ($r1['outcome'] ?? '?') . '/' . ($r2['outcome'] ?? '?') . ')');
 dsF_ok($exists($a1) && $exists($a1b), '1b: a LEVEL-2 technician cannot delete pending client approvals by bouncing the ticket through "no department" (both approvals still there, status pending)');
 dsF_ok((string) $val("SELECT approval_status FROM task_approvals WHERE approval_id = $a1") === 'pending', '1c: and they are still pending (the task stays gated)');
-dsF_ok(str_contains($logText($r1), 'approval') && str_contains($logText($r1), 'no department to answer'), '1d: the move writes an audit row that names the approvals it could not withdraw (' . substr($logText($r1), 0, 200) . ')');
-dsF_ok(str_contains(json_encode($r1['flashes'] ?? []), 'no department to answer'), '1e: the agent is told why they were kept (IT-RT13: no department, not a level-3 problem)');
+dsF_ok(str_contains($logText($r1), 'approval') && str_contains($logText($r1), 'without the level-3 permission'), '1d: IT-RT15: the refused move writes an audit row (' . substr($logText($r1), 0, 200) . ')');
+dsF_ok(str_contains(json_encode($r1['flashes'] ?? []), 'level-3'), '1e: IT-RT15: the agent is told a level-3 user must do it');
 
 // ---- 2: a level-3 user withdraws the approvals nobody can answer, with one audit row per approval (Dept C: no contact there can sign in to the portal)
 $mkTicket(2, 1, 101);
@@ -99,7 +99,7 @@ $mkTicket(6, 1, 101);
 $e1 = $mkApproval(60, 6, 'any', 'pending', 'k-any-6');
 $e2 = $mkApproval(61, 6, 'technical', 'pending', 'k-tech-6');
 $e3 = $mkApproval(62, 6, 'billing', 'pending', 'k-bill-6');
-$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 6, 'contact' => 102, 'contact_notify' => 0], 2);
+$r = $run(['edit_ticket_contact' => 1, 'csrf_token' => 'x', 'ticket_id' => 6, 'contact' => 102, 'contact_notify' => 0], 3);   // IT-RT15: level 3 (level 2 may not change the contact of a gated ticket)
 dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = $e1") !== 'k-any-6' && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = $e2") === 'k-tech-6' && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = $e3") === 'k-bill-6', '6a: edit_ticket_contact: the any-approval link dies, the technical/billing links (addressed to other people) keep working');
 dsF_ok(str_contains(json_encode($r['flashes'] ?? []), 're-keyed'), '6b: and the agent is told (' . json_encode($r['flashes'] ?? []) . ')');
 $mkTicket(7, 1, 101);

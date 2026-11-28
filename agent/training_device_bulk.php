@@ -21,7 +21,7 @@ if (\ITFlow\Training\Core\Access::pageGuardKiosk(3)) { require_once "../includes
 define('TRAINING_PAGE', 1);
 
 $tr_departments = [];
-$tr_res = mysqli_query($mysqli, 'SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL ORDER BY client_name');
+$tr_res = mysqli_query($mysqli, 'SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL ' . ($access_permission_query ?? '') . ' ORDER BY client_name');   // IT-RT15: only the departments this user may access
 while ($tr_res && ($tr_row = mysqli_fetch_assoc($tr_res))) {
     $tr_departments[] = ['id' => (int) $tr_row['client_id'], 'name' => (string) $tr_row['client_name']];
 }

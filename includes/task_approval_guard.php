@@ -55,3 +55,76 @@ if (!function_exists('taskApproverEligible')) {
         return userMayAccessClient($mysqli, $approverId, (bool) $row['is_admin'], $clientId);
     }
 }
+
+/*
+ * IT-RT15: THE ONE SIGN-OFF RULE. Round 14 closed the doors to a client sign-off gate one at a time (contact named, department move, portal login, ask again, ...) and every
+ * round found the next one. They are replaced by ONE rule, answered from the database and called from every handler that can change who may answer, or who is mailed:
+ *
+ *   while a pending CLIENT approval exists in the scope a handler touches, a user below level 3 (module_support for ticket / task / project handlers, module_client for contact
+ *   handlers) may not change the ticket's contact or department, move a contact or a project, edit the e-mail / role flags / portal login of a contact of that department,
+ *   archive such a contact, or ask a NEW client approval. Level 3 (and administrators: lookupUserPermission() is 3 for them) is unaffected.
+ *
+ * approvalGatePending(mysqli, scope): the pure DB question, no permission involved. $scope keys (any combination, OR-ed; absent / 0 = not asked):
+ *   'ticket'  => ticket id      any task of that ticket
+ *   'project' => project id     any project-only task of that project (a task with no ticket)
+ *   'client'  => client id      any task of any ticket of that department, and any task of any project of that department (the department-wide question)
+ *   'tasks'   => list<int>      these task ids
+ * "Pending" = approval_scope 'client' AND approval_status 'pending' (an answered approval no longer gates anything).
+ *
+ * approvalGateLockedFor(mysqli, scope, module = 'module_support'): true when the acting user's $module level is below 3 AND approvalGatePending(scope). The caller refuses (and
+ * audits) when it returns true. $module is the permission that governs the handler (module_client for the contact handlers). Fails closed: a database error counts as pending.
+ */
+if (!function_exists('approvalGatePending')) {
+    function approvalGatePending(\mysqli $mysqli, array $scope): bool
+    {
+        $parts = [];
+        if (($t = intval($scope['ticket'] ?? 0)) > 0) {
+            $parts[] = "tasks.task_ticket_id = $t";
+        }
+        if (($p = intval($scope['project'] ?? 0)) > 0) {
+            $parts[] = "(tasks.task_project_id = $p AND (tasks.task_ticket_id IS NULL OR tasks.task_ticket_id = 0))";
+        }
+        if (($c = intval($scope['client'] ?? 0)) > 0) {
+            $parts[] = "tasks.task_ticket_id IN (SELECT ticket_id FROM tickets WHERE ticket_client_id = $c)";
+            $parts[] = "tasks.task_project_id IN (SELECT project_id FROM projects WHERE project_client_id = $c)";
+        }
+        $ids = array_values(array_filter(array_map('intval', (array) ($scope['tasks'] ?? []))));
+        if ($ids) {
+            $parts[] = 'tasks.task_id IN (' . implode(',', $ids) . ')';
+        }
+        if (!$parts) {
+            return false;
+        }
+        $res = mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id WHERE approval_scope = 'client' AND approval_status = 'pending' AND (" . implode(' OR ', $parts) . ") LIMIT 1");
+        if ($res === false) {
+            return true;
+        }
+
+        return (bool) mysqli_fetch_row($res);
+    }
+}
+
+if (!function_exists('approvalGateLockedFor')) {
+    function approvalGateLockedFor(\mysqli $mysqli, array $scope, string $module = 'module_support'): bool
+    {
+        if (lookupUserPermission($module) >= 3) {
+            return false;
+        }
+
+        return approvalGatePending($mysqli, $scope);
+    }
+}
+
+if (!function_exists('approvalGateDeny')) {
+    /**
+     * IT-RT15: the common refusal of approvalGateLockedFor(): writes the audit row (always), flashes the reason and redirects. $what is a short RAW phrase ("change this ticket's
+     * contact"); the flash and the log say that a client sign-off is pending and that a level-3 user must do it. Never returns.
+     */
+    function approvalGateDeny(string $what, int $client_id = 0, int $entity_id = 0, string $log_type = 'Ticket'): void
+    {
+        global $session_name;
+        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what while a client sign-off approval is pending, without the level-3 permission (refused)", $client_id, $entity_id);
+        flash_alert("You cannot $what while a client sign-off approval is pending; ask a level-3 user to do this.", 'error');
+        redirect();
+    }
+}

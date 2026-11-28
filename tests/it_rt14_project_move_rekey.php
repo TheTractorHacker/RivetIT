@@ -26,11 +26,11 @@ $mv = function (int $target, int $level) {
     putenv('RT12_LEVEL');
     return $r;
 };
-// 1: other department, level 2: re-keyed, pending kept
+// 1: other department, level 2. IT-RT15: refused while the task has a PENDING client approval (the sign-off rule); with only answered approvals it moves and is re-keyed
 $seed(); $r = $mv(6, 2);
-dsF_ok((int) $val("SELECT task_project_id FROM tasks WHERE task_id = 50") === 6, '1a: the task moved to the Dept B project (' . ($r['outcome'] ?? '?') . ')');
-dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500") !== 'oldkeyP' && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 501") !== 'oldkeyQ', '1b: both approval links (pending and answered) have new keys');
-dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 500") === 1 && str_contains(json_encode($r['flashes'] ?? []), 'kept') && str_contains(json_encode($r['logs'] ?? []), 're-keyed'), '1c: level 2 keeps the pending one, and is told / audits it (' . substr(json_encode($r['flashes'] ?? []), 0, 200) . ')');
+dsF_ok((int) $val("SELECT task_project_id FROM tasks WHERE task_id = 50") === 5 && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500") === 'oldkeyP' && str_contains(json_encode($r['logs'] ?? []), 'without the level-3 permission'), '1a: IT-RT15: level 2 with a pending approval: the task stays, the approval is untouched, audited (' . ($r['outcome'] ?? '?') . ')');
+$seed(); $db->query("UPDATE task_approvals SET approval_status = 'approved' WHERE approval_id = 500"); $r = $mv(6, 2);
+dsF_ok((int) $val("SELECT task_project_id FROM tasks WHERE task_id = 50") === 6 && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 500") !== 'oldkeyP' && (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 501") !== 'oldkeyQ', '1b: with only answered approvals a level-2 move goes through and both approval links (answered) have new keys');
 // 2: level 3 withdraws the pending one
 $seed(); $r = $mv(6, 3);
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 500") === 0 && (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 501") === 1 && str_contains(json_encode($r['logs'] ?? []), 'withdrew client approval #500'), '2: level 3 withdraws the pending approval (audited by id), the answered one stays re-keyed');
