@@ -214,7 +214,10 @@ if (isset($_POST['add_ticket'])) {
     // even when the default-technician setting (Admin > Settings > Tickets)
     // assigned it - that setting only sets the fallback assignee, it doesn't
     // change who gets notified about new tickets.
-    appNotify("Ticket", "$session_contact_name raised a new ticket $config_ticket_prefix$ticket_number - $subject" . ($catalog_request_status === 'pending_approval' ? ' (waiting for approval)' : ''), "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
+    // IT-RT16: the notice and the mails are built from the RAW text (sanitizeInput() output carries SQL escapes: appNotify() / notifyUser() escape again, which stored O\\'Brien with its backslashes)
+    $notify_name = mailTemplateUndoSqlEscape((string) $session_contact_name);
+    $notify_subject = preg_replace('/[\r\n]+/', ' ', strip_tags(trim((string) $_POST['subject'])));
+    appNotify("Ticket", "$notify_name raised a new ticket " . mailTemplateUndoSqlEscape((string) $config_ticket_prefix) . "$ticket_number - $notify_subject" . ($catalog_request_status === 'pending_approval' ? ' (waiting for approval)' : ''), "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
 
     // Notify agent DL of the new ticket, if populated with a valid email
     if ($config_ticket_new_ticket_notification_email) {
@@ -291,21 +294,25 @@ if (isset($_POST['add_ticket_comment'])) {
 
         $ticket_number = intval($ticket_details['ticket_number']);
         $ticket_assigned_to = intval($ticket_details['ticket_assigned_to']);
-        $ticket_subject = sanitizeInput($ticket_details['ticket_subject']);
-        $client_name = sanitizeInput($ticket_details['client_name']);
+        // IT-RT16: RAW values (plain for the subject and the in-app notice, htmlspecialchars() in the HTML body): the sanitizeInput() copies carried SQL escapes into the mail and were
+        // escaped a second time by notifyUser(), and a lone '<' or '&' reached the HTML body unescaped
+        $ticket_subject = preg_replace('/[\r\n]+/', ' ', (string) $ticket_details['ticket_subject']);
+        $client_name = (string) $ticket_details['client_name'];
+        $reply_prefix = mailTemplateUndoSqlEscape((string) $config_ticket_prefix);
+        $reply_by = mailTemplateUndoSqlEscape((string) $session_contact_name);
 
         if ($ticket_details && $ticket_assigned_to !== 0) {
 
             // In-app + push notification for the assigned tech
-            notifyUser($ticket_assigned_to, 'Ticket', "$session_contact_name replied to Ticket $config_ticket_prefix$ticket_number - $ticket_subject", "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
+            notifyUser($ticket_assigned_to, 'Ticket', "$reply_by replied to Ticket $reply_prefix$ticket_number - $ticket_subject", "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
 
             // Get tech details
             $tech_details = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_email, user_name FROM users WHERE user_id = $ticket_assigned_to LIMIT 1"));
-            $tech_email = sanitizeInput($tech_details['user_email']);
-            $tech_name = sanitizeInput($tech_details['user_name']);
+            $tech_email = (string) $tech_details['user_email'];
+            $tech_name = (string) $tech_details['user_name'];
 
-            $subject = "$config_app_name Ticket updated - [$config_ticket_prefix$ticket_number] $ticket_subject";
-            $body    = "Hello $tech_name,<br><br>A new reply has been added to the below ticket, check " . htmlspecialchars(APP_NAME) . " for full details.<br><br>Department: $client_name<br>Ticket: $config_ticket_prefix$ticket_number<br>Subject: $ticket_subject<br><br>https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id";
+            $subject = mailTemplateUndoSqlEscape((string) $config_app_name) . " Ticket updated - [$reply_prefix$ticket_number] $ticket_subject";
+            $body    = "Hello " . htmlspecialchars($tech_name, ENT_QUOTES, 'UTF-8') . ",<br><br>A new reply has been added to the below ticket, check " . htmlspecialchars(APP_NAME) . " for full details.<br><br>Department: " . htmlspecialchars($client_name, ENT_QUOTES, 'UTF-8') . "<br>Ticket: " . htmlspecialchars($reply_prefix, ENT_QUOTES, 'UTF-8') . "$ticket_number<br>Subject: " . htmlspecialchars($ticket_subject, ENT_QUOTES, 'UTF-8') . "<br><br>https://" . htmlspecialchars((string) mailTemplateUndoSqlEscape((string) $config_base_url), ENT_QUOTES, 'UTF-8') . "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id";
 
             $data = [
                 [
@@ -313,6 +320,7 @@ if (isset($_POST['add_ticket_comment'])) {
                     'from_name' => $config_ticket_from_name,
                     'recipient' => $tech_email,
                     'recipient_name' => $tech_name,
+                    'recipient_name_raw' => true,
                     'subject' => $subject,
                     'body' => $body
                 ]
@@ -843,7 +851,7 @@ if (isset($_POST['request_onboarding'])) {
     if ($ob_result['needs_ticket']) {
         $ob_subject = sanitizeInput('Onboarding: ' . $ob['clean']['name'] . ' starts ' . $ob['clean']['start_date']);
         $ob_manager_name = sanitizeInput(getFieldById('contacts', intval($ob['clean']['manager_id']), 'contact_name'));
-        $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars($session_contact_name) . '.</p><ul>'
+        $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars(mailTemplateUndoSqlEscape((string) $session_contact_name)) . '.</p><ul>'
             . '<li>New hire: ' . htmlspecialchars($ob['clean']['name']) . '</li>'
             . '<li>Email: ' . htmlspecialchars($ob['clean']['email']) . '</li>'
             . '<li>Start date: ' . htmlspecialchars($ob['clean']['start_date']) . '</li>'
@@ -863,7 +871,7 @@ if (isset($_POST['request_onboarding'])) {
         $ob_ticket_id = mysqli_insert_id($mysqli);
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_category_rules.php';
         ticketCategoryApplyOnCreate($mysqli, $ob_ticket_id, intval($ob_category));
-        appNotify("Ticket", "$session_contact_name requested onboarding for $ob_name - ticket $config_ticket_prefix$ob_ticket_number", "/agent/ticket.php?ticket_id=$ob_ticket_id&client_id=$session_client_id", $session_client_id, $ob_ticket_id);
+        appNotify("Ticket", mailTemplateUndoSqlEscape((string) $session_contact_name) . " requested onboarding for " . mailTemplateUndoSqlEscape($ob_name) . " - ticket " . mailTemplateUndoSqlEscape((string) $config_ticket_prefix) . $ob_ticket_number, "/agent/ticket.php?ticket_id=$ob_ticket_id&client_id=$session_client_id", $session_client_id, $ob_ticket_id);
         customAction('ticket_create', $ob_ticket_id);
         logAction("Ticket", "Create", "$session_contact_name raised onboarding ticket $config_ticket_prefix$ob_ticket_number for $ob_name from the department portal", $session_client_id, $ob_ticket_id);
         flash_alert('Onboarding requested. The IT team has a ticket for it.');

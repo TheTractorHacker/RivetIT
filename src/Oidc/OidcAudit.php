@@ -58,6 +58,9 @@ final class OidcAudit
             if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true, $b)['allowed'] || !rivetRateLimit($fam . '-all', $famAll, 300, false, true)['allowed']) {
                 if ($result === 'refused' && rivetRateLimit('oidc-rows-summary', 1, 300, false, true)['allowed']) {
                     self::record($db, 'budget', 'info', 'refused_rows_suppressed', 0, 0, 'refused-event rows are being dropped (flood); the lockout still counts failed client authentication');
+                } elseif ($result !== 'refused' && rivetRateLimit('oidc-rows-summary-info', 1, 300, false, true)['allowed']) {
+                    // IT-RT16: the 'info' rows (a well-formed authorize request with no session) are budgeted too and their suppression left no trace at all
+                    self::record($db, 'budget', 'info', 'info_rows_suppressed', 0, 0, 'info-event rows are being dropped (a flood of sign-in starts); sign-ins themselves are not refused');
                 }
                 return;
             }

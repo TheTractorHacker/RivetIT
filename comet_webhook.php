@@ -58,7 +58,20 @@ if (rivetRedisGuardsOn()) {
 if (function_exists('rivetRecentLogRows') && rivetRecentLogRows($mysqli, 'Comet Webhook', 'Failed', (string) $comet_ip, 600) >= 30) {
     $comet_blocked = true;
 }
-$comet_secret_ok = !$comet_blocked && !empty($config_comet_webhook_secret) && hash_equals((string) $config_comet_webhook_secret, (string) $received);
+// IT-RT16: two things the bucket-wide brake got wrong. (1) It could be blinded: the failure rows are written within an all-addresses room of 3000 per 10 minutes, so once fresh address
+// buckets had spent it nothing was counted for the next one. Now, while 3000 'Failed' rows exist across all addresses (the room is spent), an address that is NOT a known sender is
+// refused BEFORE its secret is compared (no guess, no oracle) until they age out. (2) It could be turned on the real server: 30 wrong secrets from a neighbour in the Comet server's /64 (or
+// behind its NAT) refused the server's correct deliveries too. An EXACT address that has delivered a correct secret before ('Accepted' row in the last 7 days, one row per address per day)
+// is a known sender: its correct secret is answered whatever its neighbours did. A known sender's WRONG secret is still counted and refused like anybody's.
+$comet_known_sender = function_exists('rivetLogRowCount') && rivetLogRowCount($mysqli, 'Comet Webhook', 'Accepted', 'Webhook accepted from ' . (string) $comet_ip, 604800) > 0;
+$comet_flood = function_exists('rivetLogTypeCount') && rivetLogTypeCount($mysqli, 'Comet Webhook', 'Failed', 600) >= 3000;
+$comet_secret_match = !empty($config_comet_webhook_secret) && hash_equals((string) $config_comet_webhook_secret, (string) $received);
+if ($comet_known_sender && $comet_secret_match) {
+    $comet_blocked = false;
+} elseif ($comet_flood) {
+    $comet_blocked = true;
+}
+$comet_secret_ok = !$comet_blocked && $comet_secret_match;
 if (!$comet_secret_ok) {
     if ($comet_blocked || !rivetRateLimit('comet_ip:' . $comet_bucket, 30, 60, false, true)['allowed']) {
         http_response_code(429);
@@ -84,6 +97,10 @@ if (!rivetRateLimit('comet_ok:' . $comet_bucket, 600, 60)['allowed']) {
     header('Retry-After: 60');
     echo json_encode(['error' => 'Too many requests']);
     exit;
+}
+// IT-RT16: remember this exact address as a known sender (one row per address per day; only a correct secret gets here)
+if (!$comet_known_sender || rivetLogRowCount($mysqli, 'Comet Webhook', 'Accepted', 'Webhook accepted from ' . (string) $comet_ip, 86400) === 0) {
+    \ITFlow\Integration\IntegrationAuth::audit($mysqli, 'Comet Webhook', 'Accepted', 'Webhook accepted from ' . (string) $comet_ip, 0, (string) $comet_ip);
 }
 
 $raw_body = file_get_contents('php://input', false, null, 0, 1048577);

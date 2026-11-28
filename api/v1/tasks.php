@@ -124,6 +124,27 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
     if (array_key_exists('name', $body)) {
         $name = sanitizeInput(mb_substr((string) $body['name'], 0, 255));
         if ($name === '') api_error(400, 'name cannot be empty');
+        // IT-RT16: a client approval is an answer to THIS task text: below Service Desk level 3 a task that has one (pending or answered) is not renamed (PATCH with a level-2 token renamed
+        // an approved task, which agent/post/task.php edit_project_task already refuses). The shared helper is used when it is loaded; the one-line query is the fallback, and fails closed.
+        if (!$is_create && !api_has_module_permission($mysqli, $uid, 'module_support', 3)) {
+            $cur = mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id");
+            $curRow = $cur ? mysqli_fetch_assoc($cur) : null;
+            if ($curRow && $name !== sanitizeInput((string) $curRow['task_name'])) {
+                if (!function_exists('taskNameLockedByClientApproval') && is_file(dirname(__DIR__, 2) . '/includes/task_approval_guard.php')) {
+                    require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';
+                }
+                if (function_exists('taskNameLockedByClientApproval')) {
+                    $locked = taskNameLockedByClientApproval($mysqli, $task_id);
+                } else {
+                    $q = mysqli_query($mysqli, "SELECT 1 FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' LIMIT 1");
+                    $locked = $q === false || (bool) mysqli_fetch_row($q);
+                }
+                if ($locked) {
+                    logAction('Task', 'Modify', 'API tried to rename task ' . logPlain((string) $curRow['task_name']) . ' that has a client approval, without Service Desk level 3 (refused)', 0, $task_id);
+                    api_error(403, 'This task has a client approval, which was given for its current wording. Only a level 3 user can rename it.');
+                }
+            }
+        }
         $sets[] = "task_name = '$name'";
     }
     if (array_key_exists('progress', $body)) {

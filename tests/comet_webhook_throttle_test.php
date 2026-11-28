@@ -18,6 +18,9 @@ function rivetRedisProvider() { return new class { public function client() { re
 // IT-RT14: the block also counts wrong secrets in the database (rivetRecentLogRows / rivetLogRoom) when Redis did not answer; with no database here both are "nothing counted"
 function rivetRecentLogRows($db, string $type, string $action, string $ip, int $seconds = 600): int { return 0; }
 function rivetLogRoom(...$a): bool { return false; }
+function rivetLogRowCount(...$a): int { return 0; }   // IT-RT16: no known sender here (the database half is tests/it_rt16_comet_known_sender.php)
+function rivetLogTypeCount(...$a): int { return 0; }
+eval('namespace ITFlow\\Integration { class IntegrationAuth { public static function audit(...$a): void {} } }');
 function rivetAddressBucket(string $ip): string { return $ip; }   // IT-RT15: the webhook keys its counters on the address bucket (an IPv4 address is its own bucket)
 $mysqli = null;
 function rivetRateLimit(string $bucket, int $limit, int $window): array { $n = ($GLOBALS['buckets'][$bucket] = ($GLOBALS['buckets'][$bucket] ?? 0) + 1); return ['allowed' => $n <= $limit]; }

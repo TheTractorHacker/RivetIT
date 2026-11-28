@@ -95,6 +95,50 @@ function api_crash_report_global_ok(int $userId = 0): bool {
 }
 
 /**
+ * IT-RT16: the app_logs id at which the last $seconds begin (binary search on the primary key by creation time, about 20 point lookups), so the crash backstops count a TIME window and
+ * not "the newest 20000 rows": other app_logs writers (the refusal rows of this very endpoint, the Comet warning) pushed stored crashes out of a row-count window, so the database
+ * count never reached its ceiling. Bounded below to the newest 400000 rows (cost cap), and never above the newest 3000 rows (a margin for clocks that differ a little; the count
+ * query filters by time too). Falls back to the old 20000-row window when it cannot search.
+ */
+function api_app_logs_floor_since(\mysqli $db, int $seconds): int {
+    try {
+        $row = $db->query('SELECT COALESCE(MAX(app_log_id), 0) FROM app_logs')->fetch_row();
+        $max = (int) ($row[0] ?? 0);
+        if ($max <= 3000) {
+            return 0;
+        }
+        $lo = max(0, $max - 400000);
+        $hi = $max;
+        $st = $db->prepare('SELECT app_log_id, (app_log_created_at > NOW() - INTERVAL ? SECOND) FROM app_logs WHERE app_log_id >= ? ORDER BY app_log_id LIMIT 1');
+        if (!$st) {
+            return max(0, $max - 20000);
+        }
+        $sec = max(1, $seconds);
+        for ($i = 0; $i < 30 && $lo < $hi; $i++) {
+            $mid = intdiv($lo + $hi, 2);
+            $st->bind_param('ii', $sec, $mid);
+            $st->execute();
+            $id = 0;
+            $recent = null;
+            $st->bind_result($id, $recent);
+            if (!$st->fetch()) {
+                $hi = $mid;
+            } elseif ((int) $recent === 1) {
+                $hi = $mid;
+            } else {
+                $lo = max($mid, (int) $id) + 1;
+            }
+            $st->free_result();
+        }
+        $st->close();
+
+        return max(0, min($lo - 1, $max - 3000));
+    } catch (\Throwable $e) {
+        return -1;
+    }
+}
+
+/**
  * IT-RT13: the database-counted backstop of the anonymous crash intake (the real limit with Redis down: the local counter fails open when it cannot count). Anonymous reports are
  * stored as 'mobile_crash' app_logs rows naming 'unauthenticated'; 200 of them in the last 10 minutes (read from the newest 3000 rows, a bounded primary-key range) refuses more.
  * Fails open when the table cannot be read.
@@ -106,7 +150,9 @@ function api_crash_report_db_ok(): bool {
     }
     try {
         // IT-RT14: the newest 20000 rows (a bounded primary-key range), not 3000: other app_logs writers (refusal notes, the Comet warning) push stored crashes out of a short range
-        $res = $db->query("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash'"
+        $fl = api_app_logs_floor_since($db, 600);
+        $floorSql = $fl >= 0 ? (string) $fl : '(SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs)';
+        $res = $db->query("SELECT COUNT(*) FROM app_logs WHERE app_log_id > $floorSql AND app_log_category = 'mobile_crash'"
             . " AND app_log_created_at > NOW() - INTERVAL 10 MINUTE AND SUBSTRING_INDEX(app_log_details, CHAR(10, 10), 1) LIKE '%\nCaller: unauthenticated\nFatal:%'");   // IT-RT15: only the server-written header (before the first blank line), never the client's stack trace
         $n = $res ? (int) ($res->fetch_row()[0] ?? 0) : 0;
     } catch (\Throwable $e) {
@@ -124,7 +170,9 @@ function api_crash_report_user_db_ok(int $userId): bool {
     }
     try {
         $like = "%\nCaller: user #" . $userId . "\nFatal:%";   // IT-RT15: matched in the server-written header only (SUBSTRING_INDEX below), never in the client's stack trace
-        $st = $db->prepare("SELECT COUNT(*) FROM app_logs WHERE app_log_id > (SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs) AND app_log_category = 'mobile_crash'"
+        $fl = api_app_logs_floor_since($db, 300);
+        $floorSql = $fl >= 0 ? (string) $fl : '(SELECT COALESCE(MAX(app_log_id), 0) - 20000 FROM app_logs)';
+        $st = $db->prepare("SELECT COUNT(*) FROM app_logs WHERE app_log_id > $floorSql AND app_log_category = 'mobile_crash'"
             . " AND app_log_created_at > NOW() - INTERVAL 5 MINUTE AND SUBSTRING_INDEX(app_log_details, CHAR(10, 10), 1) LIKE ?");
         if (!$st) {
             return true;

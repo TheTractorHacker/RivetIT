@@ -890,7 +890,7 @@ t('(control) restored: the path again', PortalResume::agentResumeUrl($mysqli, [P
 $pv2->consumePending($pidA);
 t('consumed pending id: null', PortalResume::agentResumeUrl($mysqli, [PortalResume::COOKIE => $pidA], $ADMIN_UID) === null);
 $pidE = $mkPending();
-$mysqli->query("UPDATE oidc_pending SET opend_expires_at = NOW() - INTERVAL 1 SECOND WHERE opend_hash = '" . hash('sha256', $pidE) . "'");
+$mysqli->query("UPDATE oidc_pending SET opend_expires_at = NOW() - INTERVAL 1 SECOND WHERE opend_hash = '" . OidcProvider::pendingHash($pidE) . "'");
 t('expired pending id: null', PortalResume::agentResumeUrl($mysqli, [PortalResume::COOKIE => $pidE], $ADMIN_UID) === null);
 
 echo "-- (d) real login.php agent sign-in resumes the request\n";
@@ -1177,7 +1177,7 @@ t('PortalResume: a real pending id yields only the fixed path', PortalResume::re
 $pv->consumePending($pid);
 t('PortalResume: a consumed pending id yields nothing', PortalResume::resumeUrl($mysqli, [PortalResume::COOKIE => $pid]) === null);
 $pid2 = $pv->createPending(OidcConfig::ssoClient($mysqli, $CLIENT_UID), ['redirect_uri' => $REDIRECT, 'scope' => 'openid', 'state' => 'abcdefgh', 'nonce' => 'nonce1234', 'challenge' => b64u(random_bytes(32)), 'force_login' => 0, 'max_age' => null]);
-$mysqli->query("UPDATE oidc_pending SET opend_expires_at = NOW() - INTERVAL 1 SECOND WHERE opend_hash = '" . hash('sha256', $pid2) . "'");
+$mysqli->query("UPDATE oidc_pending SET opend_expires_at = NOW() - INTERVAL 1 SECOND WHERE opend_hash = '" . OidcProvider::pendingHash($pid2) . "'");
 t('PortalResume: an expired pending id yields nothing', PortalResume::resumeUrl($mysqli, [PortalResume::COOKIE => $pid2]) === null);
 $pc = portalSession();
 $h1 = http('GET', '/client/index.php', ['cookie' => $pc . '; rivet_oidc_pending=https://evil.example/']);

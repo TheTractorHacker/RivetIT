@@ -311,15 +311,18 @@ function rivetRedisDownNote(): void
             return;
         }
         // IT-RT14: the dedupe is ALSO in the database (the local store fails open when it cannot count, which made this one notification per administrator on EVERY request): no new notice
-        // while one was posted in the last hour, or while one that an administrator DISMISSED is less than SEVEN days old (IT-RT15: was a day, which re-raised the notice every day on an install that deliberately runs without Redis; the dismissal is the way to say so, and the notice returns weekly).
+        // while one was posted in the last hour, or while one that an administrator DISMISSED was dismissed less than SEVEN days ago.
+        // IT-RT16: the seven days run from the DISMISSAL time (they ran from the post time, so a notice dismissed on day 6 silenced a new outage for one more day), and the search covers the newest 20000
+        // notifications (it was 2000: on a busy install the dismissed row fell out of the range and the notice came back every hour). Accepted: a dismissal is the way to say "this install runs
+        // without Redis"; it also silences a NEW outage for the rest of the seven days (documented in docs/REDIS.md and the CHANGELOG).
         $db = $GLOBALS['mysqli'];
-        $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 2000 FROM notifications) AND notification_type = 'Redis'"
-            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR (notification_dismissed_at IS NOT NULL AND notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 7 DAY)) LIMIT 1");
+        $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 20000 FROM notifications) AND notification_type = 'Redis'"
+            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR notification_dismissed_at > CURRENT_TIMESTAMP - INTERVAL 7 DAY) LIMIT 1");
         if ($res && $res->num_rows > 0) {
             return;
         }
         if (rivetRateLimitLocal('redis-down-alert:all', 1, 3600, false, 'none')['allowed']) {
-            appNotify('Redis', 'Redis is switched on but is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open). Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
+            appNotify('Redis', 'Redis (live updates and rate limits) is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open). Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
         }
     } catch (\Throwable $e) { /* a notice must never break a request */ }
 }
@@ -681,7 +684,7 @@ function rivetBucketSql(string $bucket, string $col = 'log_ip'): string
 function rivetLogRowRecent(\mysqli $db, string $type, string $action, string $description, int $seconds): bool
 {
     if (function_exists('logDescriptionStored')) {
-        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+        $description = logDescriptionStored($description, true);   // IT-RT15: compare the text logAction really stores (IT-RT16: including its 1000-byte cut)
     }
     try {
         $floor = rivetLogsFloorIdSince($db, $seconds);
@@ -699,6 +702,80 @@ function rivetLogRowRecent(\mysqli $db, string $type, string $action, string $de
         return $found;
     } catch (\Throwable $e) {
         return false;
+    }
+}
+
+/**
+ * IT-RT16: how many log rows of this type + action with exactly this description were written in the last $seconds (all addresses). A database count: the per-ACCOUNT ceilings
+ * (portal reset mails) that must hold with Redis down and a full local slice, where the local counter is per source and fails open. The log_id floor keeps it a bounded range.
+ */
+function rivetLogRowCount(\mysqli $db, string $type, string $action, string $description, int $seconds): int
+{
+    try {
+        $floor = rivetLogsFloorIdSince($db, $seconds);
+        $now = rivetGuardNow($db);
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description = ? AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . ' SECOND)');
+        if (!$stmt) {
+            return 0;
+        }
+        $stmt->bind_param('isss', $floor, $type, $action, $description);
+        $stmt->execute();
+        $n = 0;
+        $stmt->bind_result($n);
+        $stmt->fetch();
+        $stmt->close();
+
+        return (int) $n;
+    } catch (\Throwable $e) {
+        return 0;
+    }
+}
+
+/**
+ * IT-RT16: has an audit event of this type been recorded for this entity (or, with no entity, with this summary) in the last $seconds? A database second opinion for the one-per-window
+ * audit dedupes whose local counter fails open when its slice is full. event_type + created_at is an index prefix. Fails toward "not recorded yet" (a missing row never hides an event).
+ */
+function rivetAuditRecent(\mysqli $db, string $eventType, ?string $entityId, string $summary, int $seconds): bool
+{
+    try {
+        $cond = $entityId !== null ? 'entity_id = ?' : 'summary = ?';
+        $val = $entityId !== null ? $entityId : mb_strcut($summary, 0, 500, 'UTF-8');
+        $stmt = $db->prepare('SELECT 1 FROM audit_events WHERE event_type = ? AND created_at > CURRENT_TIMESTAMP - INTERVAL ' . max(1, $seconds) . " SECOND AND $cond LIMIT 1");
+        if (!$stmt) {
+            return false;
+        }
+        $stmt->bind_param('ss', $eventType, $val);
+        $stmt->execute();
+        $stmt->store_result();
+        $found = $stmt->num_rows > 0;
+        $stmt->close();
+
+        return $found;
+    } catch (\Throwable $e) {
+        return false;
+    }
+}
+
+/** IT-RT16: how many log rows of this type + action exist (all addresses) in the last $seconds: the "is this family under flood" question of the endpoints whose per-bucket brake lives in log rows. */
+function rivetLogTypeCount(\mysqli $db, string $type, string $action, int $seconds): int
+{
+    try {
+        $floor = rivetLogsFloorIdSince($db, $seconds);
+        $now = rivetGuardNow($db);
+        $stmt = $db->prepare("SELECT COUNT(*) FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_created_at > ($now - INTERVAL " . max(1, $seconds) . ' SECOND)');
+        if (!$stmt) {
+            return 0;
+        }
+        $stmt->bind_param('iss', $floor, $type, $action);
+        $stmt->execute();
+        $n = 0;
+        $stmt->bind_result($n);
+        $stmt->fetch();
+        $stmt->close();
+
+        return (int) $n;
+    } catch (\Throwable $e) {
+        return 0;
     }
 }
 
@@ -1033,13 +1110,16 @@ function rivetLogRoomWide(string $type, string $action, string $description, str
 function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int $max = 10, int $window = 300, ?string $description = null, int $globalMax = 400, string $capLike = ''): bool
 {
     if ($description !== null && function_exists('logDescriptionStored')) {
-        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+        // IT-RT15: compare the text logAction really stores. IT-RT16: normalised EXACTLY ONCE, with the 1000-byte cut: logDescriptionStored() is not idempotent
+        // (a backslash-backslash-quote turns into backslash-quote and then into a bare quote) and a description over 1000 bytes was compared uncut, so the dedupe missed and wrote
+        // a row per refusal; the note below is told the text is final.
+        $description = logDescriptionStored($description, true);
     }
     $bucket = rivetAddressBucket($ip);
     $key = 'logroom:' . sha1($type . '|' . $action . '|' . $bucket . '|' . ($description ?? '') . '|' . $capLike);
     if (!rivetRateLimit($key, $description !== null ? 1 : $max, $window)['allowed']) {
         if ($description !== null) {
-            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window);
+            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window, true);
         }
 
         return false;
@@ -1047,11 +1127,10 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
     $lock = 'logroom:' . $type . '|' . $action . '|' . $bucket;
     // IT-RT7: with Redis the per-bucket cap above already serialises most repeats, so the lock waits up to a second instead of dropping a legitimate concurrent row
     // (60 parallel failures from one /64 wrote 3 rows where the cap allows 10); without Redis it stays a zero-wait lock (the refusal is then the cap).
-    $redisAnswers = false;   // IT-RT8: the wait depends on Redis having ANSWERED (the module flag alone waited a second per row when it was down)
-    try {
-        $redisAnswers = rivetRedisGuardsOn() && rivetRedisProvider()->client() !== null;
-    } catch (\Throwable $e) { /* no wait */ }
-    $gotLock = rivetSigninLock($db, $lock, $redisAnswers ? 1 : 0);   // held to the end of the request: the caller writes its row next
+    // IT-RT16: the wait is ONE second with Redis down as well. The zero wait dropped the row of every request that met a parallel one from the same bucket (no row, so no count), and the
+    // endpoints whose brake IS these rows (Comet webhook, integration token) were passed by about as many guesses as the attacker had parallel connections. The lock is per address
+    // bucket, so only the attacker's own parallel requests (and its NAT neighbours) queue behind one another; a request that waits the full second still answers.
+    $gotLock = rivetSigninLock($db, $lock, 1);   // held to the end of the request: the caller writes its row next
     if (!$gotLock) {
         return false;   // a parallel refusal from this bucket is writing its row right now
     }
@@ -1066,7 +1145,10 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         if (!$stmt) {
             return true;
         }
-        $dupLike = addcslashes($same, '%_\\') . ' (%refused in this window)';
+        // IT-RT16: the note rewrites a row to (text cut to RIVET_LOGROOM_BASE bytes) + ' (at least N refused in this window)'; a long text is therefore recognised by its prefix
+        $dupLike = strlen($same) > RIVET_LOGROOM_BASE
+            ? addcslashes(mb_strcut($same, 0, RIVET_LOGROOM_BASE, 'UTF-8'), '%_\\') . '%'
+            : addcslashes($same, '%_\\') . ' (%refused in this window)';
         if ($capLike !== '') {
             $stmt->bind_param('ssisss', $same, $dupLike, $floor, $type, $action, $capLike);
         } else {
@@ -1081,7 +1163,7 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         $stmt->close();
         if ($description !== null && $dup > 0) {
             rivetSigninLockRelease($db, $lock);
-            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window);   // IT-RT8: counted from the database path too (Redis down)
+            rivetLogRoomNote($db, $type, $action, $bucket, $description, $window, true);   // IT-RT8: counted from the database path too (Redis down)
 
             return false;
         }
@@ -1120,6 +1202,9 @@ function rivetLogRoom(\mysqli $db, string $type, string $action, string $ip, int
         return true;
     }
 }
+
+/** IT-RT16: bytes of a deduplicated description kept in front of the ' (at least N refused in this window)' suffix (the column holds 1000). */
+const RIVET_LOGROOM_BASE = 930;
 
 /**
  * IT-RT7: the all-addresses ceiling of one row family was reached: write ONE summary row per family and window ("further rows suppressed") and an audit event, so
@@ -1178,10 +1263,10 @@ function rivetLogRoomCeiling(\mysqli $db, string $type, string $action, string $
  * IT-RT5: a repeat of a deduplicated refusal row was suppressed: count it (Redis) and, at most every 30 s, rewrite that row's description to carry
  * "(N refused in this window)". Quiet without Redis (there is no counter to read).
  */
-function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $bucket, string $description, int $window): void
+function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $bucket, string $description, int $window, bool $stored = false): void
 {
-    if (function_exists('logDescriptionStored')) {
-        $description = logDescriptionStored($description);   // IT-RT15: compare the text logAction really stores
+    if (!$stored && function_exists('logDescriptionStored')) {
+        $description = logDescriptionStored($description, true);   // IT-RT15/16: compare the text logAction really stores; a caller that already did it passes $stored = true (never normalised twice)
     }
     try {
         // IT-RT8: the counter also runs without Redis (a local file counter), so a database-only install records how many attempts were refused too
@@ -1194,9 +1279,9 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
             return;
         }
         $floor = rivetLogsFloorIdSince($db, $window);
-        $base = mb_strcut($description, 0, 900, 'UTF-8');
+        $base = mb_strcut($description, 0, RIVET_LOGROOM_BASE, 'UTF-8');
         $like = addcslashes($base, '%_\\') . '%';
-        $stmt = $db->prepare('SELECT log_id, log_ip FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description LIKE ? ORDER BY log_id DESC LIMIT 50');
+        $stmt = $db->prepare('SELECT log_id, log_ip, log_description FROM logs WHERE log_id > ? AND log_type = ? AND log_action = ? AND log_description LIKE ? ORDER BY log_id DESC LIMIT 50');
         if (!$stmt) {
             return;
         }
@@ -1204,15 +1289,18 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
         $stmt->execute();
         $res = $stmt->get_result();
         $id = 0;
+        $cur = '';
         while ($res && ($r = $res->fetch_row())) {
             if (rivetAddressBucket((string) $r[1]) === $bucket) {
                 $id = (int) $r[0];
+                $cur = (string) $r[2];
                 break;
             }
         }
         $stmt->close();
-        if ($id > 0) {
-            $d = $base . ' (at least ' . $n . ' refused in this window)';   // IT-RT9: a lower bound: the last burst before the window ends is not flushed
+        $d = $base . ' (at least ' . $n . ' refused in this window)';   // IT-RT9: a lower bound: the last burst before the window ends is not flushed
+        // IT-RT16: with a store that cannot count (n stays 1) every repeat used to rewrite the row to the very same text: no write when nothing would change
+        if ($id > 0 && $cur !== $d) {
             $up = $db->prepare('UPDATE logs SET log_description = ? WHERE log_id = ?');
             if ($up) {
                 $up->bind_param('si', $d, $id);
@@ -1575,7 +1663,9 @@ function rivetApiSigninGate(\mysqli $db, string $ip, string $identifier, int $ui
             logAction('API Login', 'Throttled', $note);
         }
         // IT-RT8: ONE audit event and ONE alert per account and window (it was one per attacking bucket, up to 400, and named the victim as the actor)
-        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300, false, true)['allowed']) {   // IT-RT9: local counter when Redis is down (the dedupe failed open: an audit event per refused request)
+        // IT-RT16: the local dedupe counter fails open when its shared slice is full (about 34 blocked addresses fill it), which made this an audit event per refused request; the audit table's
+        // own recent row for the same account is the second opinion
+        if (rivetRateLimit('apisignin-ceil:' . sha1(($uid > 0 ? 'u' . $uid : 'n' . $tag)), 1, 300, false, true)['allowed'] && !rivetAuditRecent($db, 'auth.api_signin_ceiling', $uid > 0 ? (string) $uid : null, $note, 300)) {   // IT-RT9: local counter when Redis is down (the dedupe failed open: an audit event per refused request)
             try {
                 \ITFlow\Audit\AuditService::record('auth.api_signin_ceiling', null, 'user', $uid > 0 ? $uid : null, 'failed', $note);
             } catch (\Throwable $e) { /* the log row above is the record */ }

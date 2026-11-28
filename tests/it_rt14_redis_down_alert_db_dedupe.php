@@ -44,8 +44,12 @@ itrtOk($n() === $k, 'D4: a notice the administrator dismissed less than a week a
 mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 3 DAY, notification_dismissed_at = NOW() WHERE notification_type = 'Redis'");
 $k = $n(); $child();
 itrtOk($n() === $k, 'D5: IT-RT15: a notice dismissed 3 days ago still silences it (' . $n() . ')');
-mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 8 DAY, notification_dismissed_at = NOW() WHERE notification_type = 'Redis'");
+mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 9 DAY, notification_dismissed_at = NOW() - INTERVAL 8 DAY WHERE notification_type = 'Redis'");
 $k = $n(); $child();
-itrtOk($n() > $k, 'D6: IT-RT15: one dismissed 8 days ago no longer does (' . $n() . ')');
+itrtOk($n() > $k, 'D6: IT-RT15/16: one dismissed 8 days ago no longer silences it (' . $n() . ')');
+// IT-RT16: the seven days run from the DISMISSAL: posted 8 days ago but dismissed just now, it is still silent
+mysqli_query($m, "UPDATE notifications SET notification_timestamp = NOW() - INTERVAL 8 DAY, notification_dismissed_at = NOW() - INTERVAL 1 DAY WHERE notification_type = 'Redis'");
+$k = $n(); $child();
+itrtOk($n() === $k, 'D7: IT-RT16: posted 8 days ago, dismissed 1 day ago: still silent (' . $n() . ')');
 mysqli_query($m, "DELETE FROM notifications WHERE notification_type = 'Redis'"); mysqli_query($m, "DELETE FROM users WHERE user_email = 'adm@r14alert.test'");
 itrtDone();
