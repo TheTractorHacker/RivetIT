@@ -148,7 +148,7 @@ PHP
   $R -e "DROP TABLE IF EXISTS $DB.zz1, $DB.zz2" >/dev/null 2>&1
   out="$(php "$W/old.php" "$SOCK" "$DB" "$W/old_sf.php" "$W/poc.sql" 2>&1)"
   echo "$out" | grep -q "max_statement_time=0" && ok "BEFORE (0e13a1fbe): the old importer ran the hidden SET and the pinned limit became 0 ($(echo "$out" | tr '\n' ' '))" || echo "note: old importer result: $(echo "$out" | tr '\n' ' ')"
-else echo "note: base commit 0e13a1fbe is not in this clone; BEFORE leg skipped"; fi
+else echo "SKIP  base commit 0e13a1fbe is not in this clone; BEFORE leg skipped"; fi
 
 # ---- RestoreDrill: a timed-out import's server thread is killed ---------------------------------------------------------------------------------------------------
 $R -e "CREATE USER 'rt9drill'@'localhost' IDENTIFIED BY 'dpw'; GRANT ALL ON \`drill\\_%\`.* TO 'rt9drill'@'localhost'; GRANT SET USER ON *.* TO 'rt9drill'@'localhost'" >/dev/null 2>&1

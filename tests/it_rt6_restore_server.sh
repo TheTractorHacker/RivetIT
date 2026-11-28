@@ -123,7 +123,7 @@ php "$ROOT/deploy/lib/sql_dump_filter.php" "$W/mst.sql" >/dev/null 2>&1 && bad "
 $R -e "DROP TABLE IF EXISTS $DB.c1, $DB.c2; CREATE TABLE $DB.c1 (a int); CREATE TABLE $DB.c2 (a int)"
 printf 'DELIMITER $$\nCREATE TRIGGER c1t BEFORE INSERT ON `c1` FOR EACH ROW BEGIN SET max_statement_time = 0; END$$\nDELIMITER ;\nINSERT INTO `c1` VALUES (1);\nINSERT INTO `c2` VALUES (@@max_statement_time);\n' > "$W/ctl.sql"
 RIVETIT_RESTORE_STATEMENT_TIMEOUT=7 bash -c ". '$ROOT/deploy/lib/common.sh'; mysql_require_sandbox; mysql --defaults-extra-file='$W/rt6conf.cnf' \"\${MYSQL_SANDBOX_ARGS[@]}\" $DB < '$W/ctl.sql'" >/dev/null 2>&1
-[[ "$($R -N -e "SELECT COUNT(*) FROM $DB.c1")" == 1 ]] && ok "control: the unfiltered trigger imported and (per the report) clears the session limit" || echo "note: control import did not run (not an assertion)"
+[[ "$($R -N -e "SELECT COUNT(*) FROM $DB.c1")" == 1 ]] && ok "control: the unfiltered trigger imported and (per the report) clears the session limit" || echo "SKIP  control import did not run (not an assertion)"
 
 # --- 5. the scratch-defaults option names accept both spellings --------------------------------------------------------------------------------------------
 printf '[client]\nsocket=%s\nuser=root\nmax_allowed_packet=1G\ndefault_character_set=utf8mb4\nconnect_timeout=5\n' "$SOCK" > "$W/under.cnf"
