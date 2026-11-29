@@ -27,7 +27,7 @@ $ok(str_contains($dec, 'limit_req_zone $server_name') && str_contains($dec, 'dep
 $ok(str_contains($dec, 'rivetGuardNow') && str_contains($dec, 'Kiosk name search is install-wide'), 'T3d: decision 16 lists the DST guard window and the kiosk name search');
 $re = (string) file_get_contents($root . '/src/Automation/RuleEngine.php');
 $ok((bool) preg_match('~Writes the run log[^\n]*\*/\s*private function finish\(~', $re), 'T4: finish() sits directly under its own docblock');
-$ok(str_contains((string) file_get_contents($root . '/oidc/authorize.php'), '$liveRows > 5000') && str_contains((string) file_get_contents($root . '/src/Mcp/OAuth/OAuthHttp.php'), "return \$error === 'invalid_client'") && str_contains((string) file_get_contents($root . '/includes/redis_guards.php'), 'INTERVAL 7 DAY'), 'T5a: the code facts match the docs (5000 eviction mark, only invalid_client counts, 7-day dismissal)');
+$ok(str_contains((string) file_get_contents($root . '/oidc/authorize.php'), '$liveRows > 5000') && str_contains((string) file_get_contents($root . '/src/Mcp/OAuth/OAuthHttp.php'), "return \$error === 'invalid_client'") && str_contains((string) file_get_contents($root . '/includes/redis_guards.php'), '604800'), 'T5a: the code facts match the docs (5000 eviction mark, only invalid_client counts, 7-day dismissal)');
 $bh = (string) file_get_contents($root . '/api/v1/build_host.php');
 $ok(!str_contains($bh, 'rivetGuardNow') && !preg_match('/FROM\s+logs/i', $bh), 'T5b: build_host.php has no database-counted ceiling (the docs say so)');
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1);
