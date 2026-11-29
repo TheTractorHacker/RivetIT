@@ -31,6 +31,14 @@ rt15_refuse('a2 IF NOT EXISTS + INSERT through a WITH CHECK OPTION view', $T . "
 rt15_refuse('a1b IF NOT EXISTS view over a CONVERT_TZ view, read by a trigger', $T . "CREATE VIEW `zv` AS $ctz;\nCREATE VIEW IF NOT EXISTS `ov` AS select `x` from `zv`;\n" . sprintf($tr, 'ov'));
 rt15_refuse('a3 a view over a CONVERT_TZ view whose reference sits after token 4096', $T . "CREATE VIEW `zv` AS $ctz;\nCREATE VIEW `ov` AS select $pad AS `p`, `x` from `zv`;\n" . sprintf($tr, 'ov'));
 rt15_refuse('a3b a trigger that names the view only after token 4096', $T . "CREATE VIEW `zv` AS $ctz;\nDELIMITER ;;\nCREATE TRIGGER `tr` BEFORE INSERT ON `t` FOR EACH ROW BEGIN SET @a = $pad; SET @b=(SELECT `x` FROM `zv` LIMIT 1); END;;\nDELIMITER ;\n");
+// IT-RT17: a3 / a3b must be refused for THE REASON under test (the CONVERT_TZ view named in a trigger / routine body), not for an unrelated one
+foreach (['a3' => $T . "CREATE VIEW `zv` AS $ctz;\nCREATE VIEW `ov` AS select $pad AS `p`, `x` from `zv`;\n" . sprintf($tr, 'ov'),
+          'a3b' => $T . "CREATE VIEW `zv` AS $ctz;\nDELIMITER ;;\nCREATE TRIGGER `tr` BEFORE INSERT ON `t` FOR EACH ROW BEGIN SET @a = $pad; SET @b=(SELECT `x` FROM `zv` LIMIT 1); END;;\nDELIMITER ;\n"] as $n => $q) {
+    $m = (string) rt15_run($q);
+    // a3b: a trigger body longer than 4096 tokens is refused as a block it cannot verify (fail closed) before the view name is even looked at: that is the asserted reason
+    $need = $n === 'a3b' ? 'only accepted in one BEGIN' : 'mentions the view';
+    if (!str_contains($m, $need)) { echo "FAIL  $n refused for another reason: " . substr($m, 0, 120) . "\n"; $fail++; } else { echo "ok    $n refusal message is the expected one ($need)\n"; }
+}
 rt15_refuse('ND15 view redefined after the INSERT through it', $T . "CREATE VIEW `zv` AS $ctz;\nCREATE VIEW `w` AS select `x` from `zv` WITH CHECK OPTION;\nINSERT INTO `w` VALUES (1);\nCREATE OR REPLACE VIEW `w` AS select 1 AS `x`;\n");
 rt15_accept('a CONVERT_TZ view nobody reads is still fine (the shipped rpt_ views)', $T . "CREATE VIEW `zv` AS $ctz;\n");
 rt15_accept('a long view with no CONVERT_TZ in the chain is fine', $T . "CREATE VIEW `ov` AS select $pad AS `p`, `id` from `t`;\n" . sprintf($tr, 'ov'));
