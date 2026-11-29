@@ -36,6 +36,7 @@
 set -euo pipefail
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
+UNITS_ONLY=0
 SRC_ARG=""
 WEB_USER_ARG=""
 FIX_GIT=0
@@ -43,7 +44,7 @@ WEB_ONLY=0
 APP_ARG=""
 RMM_PIN_BACKUP=""; RMM_PIN_RESTORE=""; RMM_TRUSTED_DIR=""; RMM_FROM_REF=""; RMM_GIT_URL=""; ASSUME_YES=0
 UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
-for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --web-user-only) WEB_ONLY=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; --rmm-sha256-backup=*) RMM_PIN_BACKUP="${a#*=}" ;; --rmm-sha256-restore=*) RMM_PIN_RESTORE="${a#*=}" ;; --rmm-trusted-dir=*) RMM_TRUSTED_DIR="${a#*=}" ;; --rmm-from-ref=*) RMM_FROM_REF="${a#*=}" ;; --rmm-git-url=*) RMM_GIT_URL="${a#*=}" ;; --yes) ASSUME_YES=1 ;; -h|--help) sed -n 2,40p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
+for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPOINT=1 ;; --units-only) UNITS_ONLY=1 ;; --src=*) SRC_ARG="${a#*=}" ;; --web-user=*) WEB_USER_ARG="${a#*=}" ;; --fix-git-perms) FIX_GIT=1 ;; --web-user-only) WEB_ONLY=1 ;; --app-dir=*) APP_ARG="${a#*=}" ;; --rmm-sha256-backup=*) RMM_PIN_BACKUP="${a#*=}" ;; --rmm-sha256-restore=*) RMM_PIN_RESTORE="${a#*=}" ;; --rmm-trusted-dir=*) RMM_TRUSTED_DIR="${a#*=}" ;; --rmm-from-ref=*) RMM_FROM_REF="${a#*=}" ;; --rmm-git-url=*) RMM_GIT_URL="${a#*=}" ;; --yes) ASSUME_YES=1 ;; -h|--help) sed -n 2,40p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;; esac; done
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 # Test hook only (non-root run with RIVETIT_TRUST_TEST_NONROOT=1): the default destination can be redirected.
 [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" && "${DEST}" == "/usr/local/lib/rivetit" ]] && DEST="${RIVETIT_TRUSTED_DIR}"
@@ -53,6 +54,58 @@ SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 # of the tree being copied, which may be the web-writable application tree (review IR16).
 # shellcheck source=./lib/common.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
+# offsite_dropin UNIT (IT-RT20): ReadWritePaths for the off-site targets the sandboxed backup unit writes, rendered from /etc/itflow/offsite.conf with
+# the SAME parser backup.sh uses (offsite_load_config: last line wins, comments/quotes handled). Every path carries "-" so a missing directory
+# (unmounted NAS) cannot stop the unit with 226/NAMESPACE before the local backup is taken. OFFSITE_RCLONE_CONFIG's file is writable too:
+# rotating-token remotes (Box/OneDrive) rewrite it, and /etc is read-only under ProtectSystem=strict. S3 gets /root/.aws. Idempotent.
+offsite_dropin() {
+    local u="$1" conf="${OFFSITE_CONF:-/etc/itflow/offsite.conf}" paths="" want
+    [[ "${u}" == *backup* && "${u}" != *drill* ]] || return 0
+    if [[ -f "${conf}" ]]; then
+        paths="$( source "$(dirname "${BASH_SOURCE[0]}")/lib/offsite.sh" 2>/dev/null; OFFSITE_METHOD=""; offsite_load_config "${conf}" >/dev/null 2>&1 || exit 0
+                  case "${OFFSITE_METHOD}" in
+                      local) [[ "${OFFSITE_LOCAL_DIR}" == /* ]] && printf '%s' "-${OFFSITE_LOCAL_DIR}" ;;
+                      rclone) [[ "${OFFSITE_RCLONE_CONFIG:-}" == /* ]] && printf '%s' "-${OFFSITE_RCLONE_CONFIG}" ;;
+                      s3) printf '%s' "-/root/.aws" ;;
+                  esac )"
+    fi
+    if [[ -z "${paths}" || "${paths}" == *[[:space:]]* || "${paths}" == *%* ]]; then
+        [[ -e "${u}.d/10-offsite.conf" ]] && { rm -f "${u}.d/10-offsite.conf"; echo "Removed the off-site sandbox drop-in for ${u}"; changed=1; }
+        return 0
+    fi
+    want="$(printf '[Service]\nReadWritePaths=%s\n' "${paths}")"
+    if [[ "${want}" != "$(cat "${u}.d/10-offsite.conf" 2>/dev/null)" ]]; then
+        install -d -m 755 "${u}.d" && printf '%s\n' "${want}" > "${u}.d/10-offsite.conf" && { echo "Allowed ${paths#-} in the sandbox of ${u}"; changed=1; }
+    fi
+}
+
+# repoint_units: point the backup / restore-drill units at the root-owned copy (their ExecStart still names the app tree on installs made before
+# IT-DS-28) and repair the sandbox of units rendered by IT-RT18/IT-RT19 (IT-RT20: idempotent, also run by update.sh via --units-only). Run
+# `systemctl daemon-reload` afterwards (done here when systemctl is available and root).
+repoint_units() {
+    changed=0; local u d
+    for u in "${UNIT_DIR}"/rivetit-backup-*.service "${UNIT_DIR}"/rivetit-restore-drill-*.service "${UNIT_DIR}"/itflow-backup*.service "${UNIT_DIR}"/itflow-restore-drill*.service; do
+        [[ -f "${u}" ]] || continue
+        # IT-RT20: sandboxed units (ProtectSystem=strict) get ONE drop-in that owns only /var/lib/rivetit/stage (StateDirectory=rivetit/stage, 0711):
+        # IT-RT19's StateDirectory=rivetit took over the SHARED /var/lib/rivetit (reset it to 0700 and chowned it to root on every start, so www-data lost
+        # the key file). The empty StateDirectory= first drops the one the base unit may still carry. Rewritten only when it differs (idempotent).
+        if grep -q '^ProtectSystem=strict' "${u}"; then
+            d="[Service]\nStateDirectory=\nStateDirectory=rivetit/stage\nStateDirectoryMode=0711\n"
+            [[ "${u}" == *backup* && "${u}" != *drill* ]] && d="${d}ReadWritePaths=-${DEST}/stage\n"
+            if [[ "$(printf "${d}")" != "$(cat "${u}.d/10-rt19-stage.conf" 2>/dev/null)" ]]; then
+                install -d -m 755 "${u}.d" && printf "${d}" > "${u}.d/10-rt19-stage.conf" \
+                    && { echo "Wrote the state/staging sandbox drop-in for ${u}"; changed=1; }
+            fi
+        fi
+        offsite_dropin "${u}"
+        if grep -Eq '^ExecStart=.*bash [^ ]*/deploy/(backup|restore_drill)\.sh' "${u}" && ! grep -Eq "^ExecStart=.*bash ${DEST}/deploy/" "${u}"; then
+            sed -i -E "s#^(ExecStart=.*bash )[^ ]*/deploy/(backup|restore_drill)\.sh#\1${DEST}/deploy/\2.sh#" "${u}"
+            echo "Repointed ${u}"; changed=1
+        fi
+    done
+    if [[ "${changed}" -eq 1 && "${EUID}" -eq 0 ]] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload; fi
+}
+if [[ "${UNITS_ONLY}" -eq 1 ]]; then repoint_units; exit 0; fi
 if [[ "${WEB_ONLY}" -eq 1 ]]; then
     # Only the web-user record (install.sh writes it once the account exists, after the packages that create it are installed).
     [[ -n "${WEB_USER_ARG}" ]] || { echo "--web-user-only needs --web-user=NAME" >&2; exit 2; }
@@ -192,21 +245,5 @@ else
 fi
 echo "Installed root-owned tooling in ${DEST}/deploy. Run e.g. sudo ${DEST}/deploy/backup.sh --app-dir=<app> ..."
 
-# Point the backup / restore-drill units at the root-owned copy (their ExecStart still names the app tree on installs made before
-# IT-DS-28). Only the path changes. Run `systemctl daemon-reload` afterwards (done here when systemctl is available and root).
-if [[ "${REPOINT}" -eq 1 ]]; then
-    changed=0
-    for u in "${UNIT_DIR}"/rivetit-backup-*.service "${UNIT_DIR}"/rivetit-restore-drill-*.service "${UNIT_DIR}"/itflow-backup*.service "${UNIT_DIR}"/itflow-restore-drill*.service; do
-        [[ -f "${u}" ]] || continue
-        # IT-RT19: units rendered by IT-RT18 sandbox (ProtectSystem=strict) without root's staging directory; a drop-in adds it (ReadWritePaths= accumulates) and creates /var/lib/rivetit.
-        if grep -q '^ProtectSystem=strict' "${u}" && [[ "${u}" == *backup* && "${u}" != *drill* ]] && ! grep -q '/usr/local/lib/rivetit/stage' "${u}"; then
-            install -d -m 755 "${u}.d" && printf '[Service]\nStateDirectory=rivetit\nStateDirectoryMode=0700\nReadWritePaths=-%s/stage\n' "${DEST}" > "${u}.d/10-rt19-stage.conf" \
-                && { echo "Added the staging-directory sandbox drop-in for ${u}"; changed=1; }
-        fi
-        if grep -Eq '^ExecStart=.*bash [^ ]*/deploy/(backup|restore_drill)\.sh' "${u}" && ! grep -Eq "^ExecStart=.*bash ${DEST}/deploy/" "${u}"; then
-            sed -i -E "s#^(ExecStart=.*bash )[^ ]*/deploy/(backup|restore_drill)\.sh#\1${DEST}/deploy/\2.sh#" "${u}"
-            echo "Repointed ${u}"; changed=1
-        fi
-    done
-    if [[ "${changed}" -eq 1 && "${EUID}" -eq 0 ]] && command -v systemctl >/dev/null 2>&1; then systemctl daemon-reload; fi
-fi
+# (the unit repair lives in repoint_units, defined above; it runs here for --repoint-units and alone for --units-only)
+if [[ "${REPOINT}" -eq 1 ]]; then repoint_units; fi

@@ -57,7 +57,7 @@ function rivetSetupKeyfileResolve(string $value, string $cwd, string $appRoot): 
     $root = @realpath($appRoot);
     $root = $root !== false ? rtrim($root, '/') : rtrim($appRoot, '/');
     if ($root !== '' && ($abs === $root || str_starts_with($abs, $root . '/'))) {
-        return [$abs, "Refusing the key file '$abs': it is inside the application folder ($root). Keep it outside the web root, for example /etc/rivetit/keys.json or /var/lib/rivetit/keys.json.\n"];
+        return [$abs, "Refusing the key file '$abs': it is inside the application folder ($root). Keep it outside the web root, for example /etc/rivetit/keys.json (a root-owned directory such as /etc/rivetit; not /var/lib/rivetit, which the backup tooling uses).\n"];
     }
 
     return [$abs, null];

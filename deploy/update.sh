@@ -84,6 +84,10 @@ ensure_trusted_tooling() {
         bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --src="${SCRIPT_DIR}" --dest="${RIVETIT_TRUSTED_DIR}" --repoint-units \
             || die "install-trusted-tooling.sh --repoint-units failed; run it by hand before the next backup."
     fi
+    # IT-RT20: idempotent unit repair on every update (sandbox state-directory drop-in from IT-RT18/19 units, off-site ReadWritePaths drop-in, daemon-reload).
+    # --units-only copies nothing: it only edits unit drop-ins, so running it from this (root-owned) script directory is safe.
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
+        || warn "Could not refresh the backup unit drop-ins (install-trusted-tooling.sh --units-only); run it by hand."
 }
 
 # refresh_trusted_copy(): replace the root-owned copy of deploy/ with deploy/ of the commit the operator typed (--trust-commit), extracted from

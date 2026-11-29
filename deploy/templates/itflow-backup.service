@@ -55,12 +55,12 @@ User=root
 # IT-RT18: the web user owns the app tree (and can rename backups/ to a symlink), so root's writes are confined to the paths below; a redirected
 # write outside them fails instead of landing in /etc. If you pass --dest=<elsewhere>, add that directory here. The "-" prefix ignores a missing path.
 ProtectSystem=strict
-# IT-RT19: IT-RT18 left out root's staging directory (<tooling root>/stage), so every timer-run backup died at mktemp. StateDirectory=rivetit creates /var/lib/rivetit
-# (0700, also the fallback stage root) before the sandbox is built, so a host that never had it still starts. Optional paths carry "-" so a renamed or missing one
+# IT-RT19: IT-RT18 left out root's staging directory (<tooling root>/stage), so every timer-run backup died at mktemp. StateDirectory=rivetit/stage creates ONLY /var/lib/rivetit/stage
+# (0711, the fallback stage root; IT-RT20: never StateDirectory=rivetit, which would reset the shared /var/lib/rivetit to 0700 and chown it on every start) before the sandbox is built, so a host that never had it still starts. Optional paths carry "-" so a renamed or missing one
 # cannot stop the unit before backup.sh can report. install.sh writes a drop-in for OFFSITE_LOCAL_DIR; a custom --dest needs one too.
-StateDirectory=rivetit
-StateDirectoryMode=0700
-ReadWritePaths=-${APP_DIR}/backups /var/log -/var/lib/rivetit -/usr/local/lib/rivetit/stage -/root/.config/rclone -/root/.cache
+StateDirectory=rivetit/stage
+StateDirectoryMode=0711
+ReadWritePaths=-${APP_DIR}/backups /var/log -/usr/local/lib/rivetit/stage -/root/.config/rclone -/root/.cache
 PrivateTmp=yes
 ProtectHome=read-only
 NoNewPrivileges=yes
