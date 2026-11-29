@@ -1689,7 +1689,7 @@ rivetit_stage_root() {
 # a name created and then renamed "by name" can therefore be swapped for a file the web user made. So:
 #   1. the working file is created with O_EXCL|O_CREAT (bash noclobber) and root keeps the OPEN FILE DESCRIPTOR; the content is written through it,
 #      so the inode is provably the one root created, whatever happens to its name afterwards;
-#   2. DEST is removed (unlink never follows a link) and the inode is linked to it with link(2) via /proc/self/fd (ln -L): link fails with
+#   2. DEST is removed (unlink never follows a link) and the inode is linked to it with link(2) via /proc/self/fd (ln -T -L): link fails with
 #      EEXIST instead of replacing anything, so a file the web user races in at DEST makes the publish FAIL, never publish theirs;
 #   3. the working name is unlinked, and DEST is re-checked: same dev:inode as the descriptor, one hard link, the source's size and sha256.
 # Any mismatch removes what was linked and dies. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1: the function named by
@@ -1707,6 +1707,8 @@ rivetit_safety_archive_ok() {
 rivetit_publish() {
     local src="$1" dest="$2" tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
     [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."
+    # IT-RT17: DEST must never be (or lead into) a directory: a planted directory, or a symlink to one, would make link(2) create the file INSIDE it.
+    [[ ! -d "${dest}" ]] || die "Could not publish ${dest}: it is a directory (or a link to one); refusing to write into it."
     want_sha="$(sha256sum -- "${src}" | cut -d' ' -f1)"; size_src="$(stat -c %s -- "${src}")"
     # If the working name is renamed/unlinked while we hold it (the web user owns the directory), the inode has no name left and link(2) cannot
     # re-attach it: start again with a fresh working file (a few times), never publish whatever the name points at now.
@@ -1721,8 +1723,9 @@ rivetit_publish() {
         if [[ "$(stat -L -c %h "/proc/self/fd/${fd}" 2>/dev/null)" != 1 ]]; then
             exec {fd}>&-; rm -f -- "${tmp}"; continue   # our inode lost its name (swapped) or gained another: do not publish; retry
         fi
-        rm -f -- "${dest}"
-        if ln -L "/proc/self/fd/${fd}" "${dest}" 2>/dev/null; then linked=1; fi
+        if ! rm -f -- "${dest}"; then exec {fd}>&-; rm -f -- "${tmp}"; die "Could not publish ${dest}: the existing name could not be removed. Nothing was published."; fi
+        # -T: DEST is the link NAME, never a target directory (a directory or symlink-to-directory raced in at DEST fails with EEXIST instead of receiving the file inside it)
+        if ln -T -L "/proc/self/fd/${fd}" "${dest}" 2>/dev/null; then linked=1; fi
         exec {fd}>&-
         rm -f -- "${tmp}"
         [[ "${linked}" -eq 1 ]] && break
