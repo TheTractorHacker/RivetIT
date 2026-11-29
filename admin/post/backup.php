@@ -983,10 +983,12 @@ if (isset($_GET['backup_save'])) {
     logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server");
     $s3_ok = backup_upload_to_s3($result['path'], $result['name']);
     $s3_note = $config_backup_s3_enabled ? ($s3_ok ? ' and uploaded to remote storage' : ' (remote storage upload failed - check Admin > Backup)') : '';
-    flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    if (!empty($result['restorable'])) {   // IT-RT17: a backup the restore tools would refuse is never announced as a plain success first
+        flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    }
     if (empty($result['restorable'])) {
         // IT-RT10: written, but the restore tools would refuse its db.sql: say so instead of a bare success
-        flash_alert('This backup was written, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
+        flash_alert('Backup ' . htmlspecialchars((string) $result['name'], ENT_QUOTES) . $s3_note . ' was written, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
     }
     redirect();
 }
@@ -1017,7 +1019,7 @@ if (isset($_GET['backup_s3_now'])) {
     @unlink($result['path'] . '.unrestorable');   // IT-RT15
     if ($s3_ok) {
         logAction('System', 'Backup S3', "$session_name backed up {$result['name']} to remote storage");
-        flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage");
+        if (!empty($result['restorable'])) { flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage"); }   // IT-RT17
         if (empty($result['restorable'])) {
             // IT-RT13: uploaded, but the restore tools would refuse its db.sql: not a bare success
             flash_alert('This backup was uploaded, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
