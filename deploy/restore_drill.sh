@@ -134,8 +134,10 @@ fi
 # root's shred anywhere). The exit hook shreds them AS the app user (what it can reach it already owns); the shared trap then rm -rf's the rest.
 _drill_shred_as_owner() {
     [[ -n "${APP_OWNER}" ]] || return 0
+    # IT-RT20: WORK/key exists only when a settings-key file was copied; a missing path made find exit 1 and every such drill warned falsely.
+    local WORK_KEY_ARG=""; [[ -e "${WORK}/key" ]] && WORK_KEY_ARG="${WORK}/key"
     # IT-RT19: from a neutral directory (the web user may not be able to enter the caller's cwd, which made find do nothing), with -f for read-only files, and a warning on failure.
-    ( cd / && as_app_user "${APP_DIR}" find -P "${UNPACKED}" "${WORK}/key" -xdev -type f -exec shred -f -u {} + ) >/dev/null 2>&1 || warn "Could not shred every decrypted file as the app user; the shared cleanup removes them."
+    ( cd / && as_app_user "${APP_DIR}" find -P "${UNPACKED}" ${WORK_KEY_ARG} -xdev -type f -exec shred -f -u {} + ) >/dev/null 2>&1 || warn "Could not shred every decrypted file as the app user; the shared cleanup removes them."
 }
 register_exit_hook _drill_shred_as_owner
 set +e

@@ -27,8 +27,8 @@ probe="$(bw_run "$T/rw" bash -c "touch '$T/ro/x' 2>/dev/null && echo LEAK; touch
 svc="$ROOT/deploy/templates/itflow-backup.service"
 tmpl_rwp="$(sed -n 's/^ReadWritePaths=//p' "$svc")"
 drill_rwp="$(sed -n 's/^ReadWritePaths=//p' "$ROOT/deploy/templates/itflow-restore-drill.service")"
-grep -q '^StateDirectory=rivetit' "$svc" && ok "backup unit creates /var/lib/rivetit itself (StateDirectory=rivetit)" || bad "no StateDirectory=rivetit in the backup unit"
-grep -q '^StateDirectory=rivetit' "$ROOT/deploy/templates/itflow-restore-drill.service" && ok "drill unit creates /var/lib/rivetit itself" || bad "no StateDirectory in the drill unit"
+grep -q '^StateDirectory=rivetit/stage$' "$svc" && ! grep -q '^StateDirectory=rivetit$' "$svc" && grep -q '^StateDirectoryMode=0711' "$svc" && ok "backup unit owns only /var/lib/rivetit/stage (IT-RT20)" || bad "backup unit StateDirectory must be rivetit/stage 0711"
+grep -q '^StateDirectory=rivetit/stage$' "$ROOT/deploy/templates/itflow-restore-drill.service" && ! grep -q '^StateDirectory=rivetit$' "$ROOT/deploy/templates/itflow-restore-drill.service" && ok "drill unit owns only the stage dir" || bad "drill unit StateDirectory must be rivetit/stage"
 [[ " $tmpl_rwp " == *" -/usr/local/lib/rivetit/stage "* || " $tmpl_rwp " == *" /usr/local/lib/rivetit/stage "* ]] && ok "backup unit lists the root staging directory" || bad "stage dir missing from ReadWritePaths: $tmpl_rwp"
 for p in ${tmpl_rwp}; do [[ "$p" == *'${APP_DIR}'* && "$p" != -* ]] && bad "optional app path without '-': $p"; done
 

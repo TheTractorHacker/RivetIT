@@ -690,7 +690,7 @@ setup_upload_dirs() {
         # .gitignore), so only create it when actually missing.
         # IT-RT19: created by the web user (runuser), never by root by name inside a tree the web user owns (a planted symlink would be followed).
         if [[ ! -e "${APP_DIR}/uploads/${d}/index.php" && ! -L "${APP_DIR}/uploads/${d}/index.php" ]]; then
-            runuser -u www-data -- touch "${APP_DIR}/uploads/${d}/index.php" || warn "Could not create ${APP_DIR}/uploads/${d}/index.php."
+            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${d}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${d}/index.php."
         fi
     done
     mkdir -p "${APP_DIR}/backups"
@@ -702,14 +702,22 @@ install_fix_config_perms() {
     local c="${APP_DIR}/config.php"
     [[ -f "${c}" && ! -L "${c}" ]] || return 0
     command -v runuser >/dev/null 2>&1 || die "runuser is required to set permissions on ${c} without following a web-planted link."
-    runuser -u "$(detect_web_user)" -- chmod 640 "${c}" || warn "Could not set 640 on ${c}."
+    ( cd / && runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
 }
 
 set_file_permissions() {
     info "Setting ownership (www-data:www-data) and permissions under ${APP_DIR}..."
     chown -R www-data:www-data "${APP_DIR}"
-    find "${APP_DIR}" -type d -exec chmod 750 {} +
-    find "${APP_DIR}" -type f -exec chmod 640 {} +
+    # IT-RT20: on a fresh install setup_upload_dirs runs BEFORE this chown (the dirs were still root-owned, so the placeholder could not be created): create it now, as the web user.
+    local _pd
+    for _pd in "${UPLOAD_SUBDIRS[@]}"; do
+        if [[ -d "${APP_DIR}/uploads/${_pd}" && ! -L "${APP_DIR}/uploads/${_pd}" && ! -e "${APP_DIR}/uploads/${_pd}/index.php" && ! -L "${APP_DIR}/uploads/${_pd}/index.php" ]]; then
+            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
+        fi
+    done
+    # IT-RT20: as the web user from /: it owns the tree after the chown, so a link it plants is never followed by root.
+    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
+    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
 
     # Re-widen exactly what the app needs to write to or execute directly.
     # IT-RT18: never through a symlink the web user planted (chmod -R follows a command-line symlink): refuse it, and walk with find -P -xdev.
@@ -717,7 +725,7 @@ set_file_permissions() {
     for _d in uploads backups; do
         if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
         # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
-        [[ -d "${APP_DIR}/${_d}" ]] && { runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + || warn "Could not widen ${APP_DIR}/${_d}."; }
+        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
@@ -726,16 +734,16 @@ set_file_permissions() {
     # practice here since "other" still can't read it to run it, but it's
     # unintended and easy to avoid).
     if [[ -f "${APP_DIR}/scripts/setup_cli.php" ]]; then
-        chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php"
+        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
     fi
     if [[ -f "${APP_DIR}/scripts/update_cli.php" ]]; then
-        chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php"
+        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
     fi
     if [[ -d "${APP_DIR}/deploy" ]]; then
-        find "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' -exec chmod u+x,g+x {} +
+        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/cron" ]]; then
-        find "${APP_DIR}/cron" -maxdepth 1 -name '*.php' -exec chmod u+x,g+x {} +
+        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
     fi
     success "Ownership and permissions set."
 }
@@ -1261,13 +1269,8 @@ install_backup_timers() {
         chmod 644 "${unit_dir}/rivetit-${unit}-${safe_name}.service" "${unit_dir}/rivetit-${unit}-${safe_name}.timer"
         # A timer fires the service of the same name.
     done
-    # IT-RT19: an off-site "local" copy writes outside the sandbox's paths: allow exactly that directory in a drop-in.
-    local _loc; _loc="$(sed -n 's/^OFFSITE_LOCAL_DIR=["'"'"']\{0,1\}\(\/[^"'"'"' ]*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' /etc/itflow/offsite.conf 2>/dev/null | head -n1)"
-    if [[ -n "${_loc}" ]]; then
-        install -d -m 755 "${unit_dir}/rivetit-backup-${safe_name}.service.d"
-        printf '[Service]\nReadWritePaths=%s\n' "${_loc}" > "${unit_dir}/rivetit-backup-${safe_name}.service.d/10-offsite.conf"
-        info "Allowed the off-site local directory ${_loc} in the backup unit's sandbox."
-    fi
+    # IT-RT20: the off-site drop-in is rendered by write_offsite_dropin (same parser as deploy/lib/offsite.sh); update.sh re-renders it on every run.
+    RIVETIT_UNIT_DIR="${unit_dir}" bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --units-only --dest=/usr/local/lib/rivetit  # renders the sandbox + off-site drop-ins
     systemctl daemon-reload
     systemctl enable --now "rivetit-backup-${safe_name}.timer" "rivetit-restore-drill-${safe_name}.timer"
     success "Installed backup timers: rivetit-backup-${safe_name}.timer (02:30) and rivetit-restore-drill-${safe_name}.timer (03:30)."
