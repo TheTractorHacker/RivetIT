@@ -31,4 +31,11 @@ post(){ ( set +e; SCRIPT_DIR="$W/deploy"; APP_DIR="$W/app"; DEST="$W/app/backups
 [[ "$(post 1 "dump refused" refused)" == rc=5 ]] && ok "refused dump + off-site failure + no snapshot: exit 5" || bad "refused masked: $(post 1 'dump refused' refused)"
 [[ "$(post 0 "check did not finish" incomplete)" == rc=6 ]] && ok "unchecked dump + off-site failure: exit 6" || bad "incomplete masked: $(post 0 'x' incomplete)"
 [[ "$(post 1 "" "")" == rc=3 ]] && ok "no dump problem: off-site failure stays exit 3" || bad "exit 3 changed: $(post 1 '' '')"
+# update.sh: exit 3 / 4 get their own message (the local archive is good) and --accept-unverified-backup never lets 5 through
+body="$(awk '/^run_pre_update_backup\(\) \{/,/^}/' <(src deploy/update.sh))"
+upd(){ ( set +e; SCRIPT_DIR="$W"; RIVETIT_TRUSTED_DIR=/nonexistent; APP_DIR=/app; PASSPHRASE_FILE=/pp; ACCEPT_UNVERIFIED_BACKUP="$2"; announce(){ :; }; success(){ echo SUCCESS; }; warn(){ :; }
+   die(){ echo "DIE: $*"; exit 9; }; printf '#!/bin/sh\nexit %s\n' "$1" > "$W/backup.sh"; chmod 755 "$W/backup.sh"; eval "$body"; run_pre_update_backup ) 2>&1; }
+[[ "$(upd 3 0)" == DIE:*"off-site copy failed"*accept-unverified* ]] && ok "exit 3: specific message naming the off-site copy and the opt-in" || bad "exit 3: $(upd 3 0 | cut -c1-120)"
+[[ "$(upd 4 0)" == DIE:*"no table snapshot"* ]] && ok "exit 4: specific message" || bad "exit 4: $(upd 4 0 | cut -c1-120)"
+[[ "$(upd 5 1)" == DIE:*REFUSED* ]] && ok "exit 5 stays fatal even with --accept-unverified-backup" || bad "exit 5 accepted: $(upd 5 1 | cut -c1-120)"
 exit $fail
