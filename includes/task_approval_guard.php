@@ -470,14 +470,16 @@ if (!function_exists('approvalContactVetStamp')) {
      * notes, tags, bulk edits, workflow, the mail-request converter, the e-mail parser, the portal and directory sync never do. A below-level-3 caller or an empty address clears the
      * vet. No-op before DB 2.6.240. Returns true when the contact is vetted afterwards. Never throws.
      */
-    function approvalContactVetStamp(\mysqli $mysqli, int $contact_id, int $user_id): bool
+    function approvalContactVetStamp(\mysqli $mysqli, int $contact_id, int $user_id, ?string $saved_sql_email = null): bool
     {
         try {
             if ($contact_id < 1 || !approvalContactVetColumns($mysqli)) {
                 return false;
             }
             require_once __DIR__ . '/portal_approval_guard.php';
-            $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id");
+            // IT-RT21: $saved_sql_email is the (SQL-escaped) address the caller's own INSERT/UPDATE wrote: the vet is stamped only when the stored address still IS that address,
+            // so an edit by someone else between the handler's UPDATE and this read can never be vetted by this save. null = read whatever is stored (old behaviour).
+            $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id" . ($saved_sql_email !== null ? " AND contact_email = '$saved_sql_email'" : ''));
             $row = $res ? mysqli_fetch_row($res) : null;
             $email = $row ? trim((string) $row[0]) : '';
             if (!$row || $email === '' || $user_id < 1 || portalApprovalRequesterLevel($mysqli, $user_id) < 3) {
@@ -574,7 +576,7 @@ if (!function_exists('approvalEmailGmailClause')) {
         if ($at === false || $at < 1 || !in_array(substr($email, $at + 1), ['gmail.com', 'googlemail.com'], true)) {
             return null;
         }
-        $local = substr($email, 0, $at);
+        $local = str_replace('"', '', substr($email, 0, $at));   // IT-RT21: a quoted local part "a.b"@gmail.com is the mailbox a.b
         if (($p = strpos($local, '+')) !== false && $p > 0) {
             $local = substr($local, 0, $p);
         }
@@ -583,7 +585,7 @@ if (!function_exists('approvalEmailGmailClause')) {
             return null;
         }
 
-        return "(LOWER($col) REGEXP '@(gmail|googlemail)\\\\.com\$' AND REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(LOWER($col), '@', 1), '+', 1), '.', '') = '" . $db->real_escape_string($local) . "')";
+        return "(LOWER($col) REGEXP '@(gmail|googlemail)\\\\.com\$' AND REPLACE(REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(LOWER($col), '@', 1), '+', 1), '\"', ''), '.', '') = '" . $db->real_escape_string($local) . "')";
     }
 }
 

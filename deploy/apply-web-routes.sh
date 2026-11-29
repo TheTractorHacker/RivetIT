@@ -585,7 +585,8 @@ confirm_diff() {   # confirm_diff HASH
 }
 
 remember_dry_run() {
-    mkdir -p "${STATE_DIR}" && chmod 700 "${STATE_DIR}" 2>/dev/null || true
+    # IT-RT21: chmod only a directory WE create (the default is the shared /var/lib/rivetit; resetting its mode would break the other users of it)
+    if [[ ! -d "${STATE_DIR}" ]]; then mkdir -p "${STATE_DIR}" && chmod 700 "${STATE_DIR}" 2>/dev/null || true; fi
     printf '%s %s\n' "$1" "$(date +%s)" > "${STATE_DIR}/last-dry-run" 2>/dev/null || true
 }
 

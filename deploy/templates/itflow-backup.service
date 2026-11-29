@@ -57,7 +57,7 @@ User=root
 ProtectSystem=strict
 # IT-RT19: IT-RT18 left out root's staging directory (<tooling root>/stage), so every timer-run backup died at mktemp. StateDirectory=rivetit/stage creates ONLY /var/lib/rivetit/stage
 # (0711, the fallback stage root; IT-RT20: never StateDirectory=rivetit, which would reset the shared /var/lib/rivetit to 0700 and chown it on every start) before the sandbox is built, so a host that never had it still starts. Optional paths carry "-" so a renamed or missing one
-# cannot stop the unit before backup.sh can report. install.sh writes a drop-in for OFFSITE_LOCAL_DIR; a custom --dest needs one too.
+# cannot stop the unit before backup.sh can report. install-trusted-tooling.sh --units-only (run by install.sh and update.sh) renders a drop-in from /etc/itflow/offsite.conf for the local directory, the rclone config's directory or /root/.aws; a custom --dest needs its own. Installs whose units pre-date IT-RT18 (released versions) are not sandboxed at all.
 StateDirectory=rivetit/stage
 StateDirectoryMode=0711
 ReadWritePaths=-${APP_DIR}/backups /var/log -/usr/local/lib/rivetit/stage -/root/.config/rclone -/root/.cache

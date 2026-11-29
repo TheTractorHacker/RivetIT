@@ -19,7 +19,7 @@ out="$(run)"
 d="$T/units/rivetit-backup-x.service.d"
 grep -qx 'StateDirectory=' "$d/10-rt19-stage.conf" && grep -qx 'StateDirectory=rivetit/stage' "$d/10-rt19-stage.conf" && grep -qx 'StateDirectoryMode=0711' "$d/10-rt19-stage.conf" && ok "backup drop-in resets StateDirectory to rivetit/stage 0711" || bad "backup drop-in wrong: $(cat "$d/10-rt19-stage.conf" 2>&1)"
 grep -q 'StateDirectory=rivetit/stage' "$T/units/rivetit-restore-drill-x.service.d/10-rt19-stage.conf" 2>/dev/null && ok "drill unit gets a drop-in too" || bad "drill drop-in missing"
-grep -qx 'ReadWritePaths=-/etc/itflow/rclone.conf' "$d/10-offsite.conf" 2>/dev/null && ok "rclone config file writable, with '-', quotes/spaces parsed like backup.sh" || bad "offsite drop-in: $(cat "$d/10-offsite.conf" 2>&1) :: $out"
+grep -qx 'ReadWritePaths=-/etc/itflow' "$d/10-offsite.conf" 2>/dev/null && ok "rclone config DIRECTORY writable (token refresh renames a temp file), with '-', quotes/spaces parsed like backup.sh" || bad "offsite drop-in: $(cat "$d/10-offsite.conf" 2>&1) :: $out"
 before="$(find "$T/units" -type f -exec stat -c '%n %Y' {} + | sort)"; sleep 1.1; run >/dev/null
 [[ "$before" == "$(find "$T/units" -type f -exec stat -c '%n %Y' {} + | sort)" ]] && ok "second run changes nothing (idempotent)" || bad "not idempotent"
 printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=/mnt/nas/rivetit/x\n' > "$T/offsite.conf"; run >/dev/null
@@ -33,4 +33,18 @@ grep -E '^\s*(find|chmod) ' <<<"$sec" | grep -q . && bad "set_file_permissions s
 grep -c 'cd / && runuser' <<<"$sec" | grep -qv '^0$' && ok "runuser calls start from /" || bad "no cd /"
 # restore_drill shred: no false warning without a key dir
 grep -q 'WORK_KEY_ARG' "$ROOT/deploy/restore_drill.sh" && ok "drill shred path list conditional" || bad "drill shred unchanged"
+
+# IT-RT21 regression: a false trailing [[ ]] && printf made --units-only abort rc=1 before daemon-reload (bare rclone = the shipped example, relative local dir)
+rc_of(){ RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_UNIT_DIR="$T/units" OFFSITE_CONF="$T/offsite.conf" bash "$ROOT/deploy/install-trusted-tooling.sh" --dest="$T/dest" --units-only >/dev/null 2>&1; echo $?; }
+rm -rf "$T/units"/*.d
+printf 'OFFSITE_METHOD=rclone\nOFFSITE_RCLONE_REMOTE=b2:bkt\n' > "$T/offsite.conf"
+[[ "$(rc_of)" == "0" ]] && ok "bare rclone (no OFFSITE_RCLONE_CONFIG) exits 0" || bad "bare rclone: --units-only failed"
+[[ -f "$T/units/rivetit-restore-drill-x.service.d/10-rt19-stage.conf" ]] && ok "the drill unit is still repaired after a bare rclone backup unit" || bad "drill unit skipped after the offsite error"
+[[ ! -e "$d/10-offsite.conf" ]] && ok "bare rclone writes no off-site drop-in" || bad "unexpected drop-in for bare rclone"
+printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=relative/dir\n' > "$T/offsite.conf"
+[[ "$(rc_of)" == "0" ]] && ok "relative local dir exits 0" || bad "relative local dir: --units-only failed"
+printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=/mnt/with space/x\n' > "$T/offsite.conf"
+out2="$(RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_UNIT_DIR="$T/units" OFFSITE_CONF="$T/offsite.conf" bash "$ROOT/deploy/install-trusted-tooling.sh" --dest="$T/dest" --units-only 2>&1)"; rc2=$?
+[[ "$rc2" == "0" && "$out2" == *"not accepted by the off-site parser"* ]] && ok "a path with a space exits 0 and says so" || bad "space path: rc=$rc2 $out2"
+grep -q 'refresh_trusted_copy' "$ROOT/deploy/update.sh" && sed -n '/^refresh_trusted_copy()/,/^}/p' "$ROOT/deploy/update.sh" | grep -q -- '--units-only' && ok "update.sh repairs the units with the NEW installer in the same run" || bad "update.sh does not repair in the same run"
 exit $fail

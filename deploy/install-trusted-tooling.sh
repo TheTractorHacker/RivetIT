@@ -62,20 +62,28 @@ offsite_dropin() {
     local u="$1" conf="${OFFSITE_CONF:-/etc/itflow/offsite.conf}" paths="" want
     [[ "${u}" == *backup* && "${u}" != *drill* ]] || return 0
     if [[ -f "${conf}" ]]; then
-        paths="$( source "$(dirname "${BASH_SOURCE[0]}")/lib/offsite.sh" 2>/dev/null; OFFSITE_METHOD=""; offsite_load_config "${conf}" >/dev/null 2>&1 || exit 0
+        paths="$( source "$(dirname "${BASH_SOURCE[0]}")/lib/offsite.sh" 2>/dev/null; OFFSITE_METHOD=""; offsite_load_config "${conf}" >/dev/null 2>&1 || { printf '!'; exit 0; }
                   case "${OFFSITE_METHOD}" in
-                      local) [[ "${OFFSITE_LOCAL_DIR}" == /* ]] && printf '%s' "-${OFFSITE_LOCAL_DIR}" ;;
-                      rclone) [[ "${OFFSITE_RCLONE_CONFIG:-}" == /* ]] && printf '%s' "-${OFFSITE_RCLONE_CONFIG}" ;;
+                      local) if [[ "${OFFSITE_LOCAL_DIR:-}" == /* ]]; then printf '%s' "-${OFFSITE_LOCAL_DIR}"; fi ;;
+                      rclone) if [[ "${OFFSITE_RCLONE_CONFIG:-}" == /* ]]; then printf '%s' "-$(dirname -- "${OFFSITE_RCLONE_CONFIG}")"; fi ;;   # the DIRECTORY: rclone saves a refreshed token through a temp file + rename
                       s3) printf '%s' "-/root/.aws" ;;
-                  esac )"
+                  esac; true )"   # IT-RT21: "; true": a false trailing [[ ]] && printf (bare rclone, relative local dir) made this substitution fail and set -e abort the whole repoint before daemon-reload
     fi
-    if [[ -z "${paths}" || "${paths}" == *[[:space:]]* || "${paths}" == *%* ]]; then
+    if [[ "${paths}" == '!' ]]; then
+        echo "WARNING: ${conf} was not accepted by the off-site parser (a value with a space, a % or a bad key): no sandbox drop-in was written for ${u}; an off-site copy outside its backups folder will fail under ProtectSystem=strict." >&2
+        paths=""
+    fi
+    if [[ "${paths}" == *[[:space:]]* || "${paths}" == *%* ]]; then
+        echo "WARNING: the off-site path '${paths#-}' contains a space or % and cannot be listed in ReadWritePaths; no sandbox drop-in was written for ${u} (an off-site copy to it will fail under ProtectSystem=strict)." >&2
+        paths=""
+    fi
+    if [[ -z "${paths}" ]]; then
         [[ -e "${u}.d/10-offsite.conf" ]] && { rm -f "${u}.d/10-offsite.conf"; echo "Removed the off-site sandbox drop-in for ${u}"; changed=1; }
         return 0
     fi
     want="$(printf '[Service]\nReadWritePaths=%s\n' "${paths}")"
     if [[ "${want}" != "$(cat "${u}.d/10-offsite.conf" 2>/dev/null)" ]]; then
-        install -d -m 755 "${u}.d" && printf '%s\n' "${want}" > "${u}.d/10-offsite.conf" && { echo "Allowed ${paths#-} in the sandbox of ${u}"; changed=1; }
+        if install -d -m 755 "${u}.d" && printf '%s\n' "${want}" > "${u}.d/10-offsite.conf"; then echo "Allowed ${paths#-} in the sandbox of ${u}"; changed=1; else echo "WARNING: could not write the off-site drop-in for ${u}" >&2; fi
     fi
 }
 
@@ -91,13 +99,12 @@ repoint_units() {
         # the key file). The empty StateDirectory= first drops the one the base unit may still carry. Rewritten only when it differs (idempotent).
         if grep -q '^ProtectSystem=strict' "${u}"; then
             d="[Service]\nStateDirectory=\nStateDirectory=rivetit/stage\nStateDirectoryMode=0711\n"
-            [[ "${u}" == *backup* && "${u}" != *drill* ]] && d="${d}ReadWritePaths=-${DEST}/stage\n"
+            if [[ "${u}" == *backup* && "${u}" != *drill* ]]; then d="${d}ReadWritePaths=-${DEST}/stage\n"; fi
             if [[ "$(printf "${d}")" != "$(cat "${u}.d/10-rt19-stage.conf" 2>/dev/null)" ]]; then
-                install -d -m 755 "${u}.d" && printf "${d}" > "${u}.d/10-rt19-stage.conf" \
-                    && { echo "Wrote the state/staging sandbox drop-in for ${u}"; changed=1; }
+                if install -d -m 755 "${u}.d" && printf "${d}" > "${u}.d/10-rt19-stage.conf"; then echo "Wrote the state/staging sandbox drop-in for ${u}"; changed=1; else echo "WARNING: could not write the stage drop-in for ${u}" >&2; fi
             fi
         fi
-        offsite_dropin "${u}"
+        offsite_dropin "${u}" || echo "WARNING: could not render the off-site sandbox drop-in for ${u}; continuing" >&2   # IT-RT21: one unit's failure never skips the rest or the daemon-reload
         if grep -Eq '^ExecStart=.*bash [^ ]*/deploy/(backup|restore_drill)\.sh' "${u}" && ! grep -Eq "^ExecStart=.*bash ${DEST}/deploy/" "${u}"; then
             sed -i -E "s#^(ExecStart=.*bash )[^ ]*/deploy/(backup|restore_drill)\.sh#\1${DEST}/deploy/\2.sh#" "${u}"
             echo "Repointed ${u}"; changed=1

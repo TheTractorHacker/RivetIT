@@ -110,6 +110,11 @@ refresh_trusted_copy() {
     [[ -n "${WEB_USER_ARG}" ]] && inst_args+=(--web-user="${WEB_USER_ARG}")
     bash "${stage}/deploy/install-trusted-tooling.sh" "${inst_args[@]}" >/dev/null || rc=$?
     rm -rf "${stage}"
+    # IT-RT21: repair the units with the NEW installer in this same run (ensure_trusted_tooling above ran the old script of this process).
+    if [[ "${rc}" -eq 0 ]]; then
+        bash "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
+            || warn "Could not refresh the backup unit drop-ins with the new installer; run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --units-only"
+    fi
     return "${rc}"
 }
 
