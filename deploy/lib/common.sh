@@ -1505,6 +1505,11 @@ read_app_config() {
     DB_NAME="${cfg_lines[3]:-}"
     INSTALLATION_ID="${cfg_lines[4]:-}"
     SETTINGS_ENC_KEY="${cfg_lines[5]:-}"
+    # IT-RT18: config.php is written by the web user, and root later writes this value into a file: only a hex key may pass (no newline/text smuggling).
+    if [[ -n "${SETTINGS_ENC_KEY}" && ! "${SETTINGS_ENC_KEY}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then
+        warn "config.php's settings-encryption key is not a 32-128 character hex string; ignoring it."
+        SETTINGS_ENC_KEY=""
+    fi
 
     # These values come from app code run as the web user (IT-DS-28): they are only ever used as values (client options, a defaults
     # file), but refuse shapes that could not be a real host or schema name.
@@ -1711,40 +1716,55 @@ rivetit_safety_archive_ok() {
 }
 
 rivetit_publish() {
-    local src="$1" dest="$2" tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
+    # IT-RT18: the whole publish runs in a subshell that has cd -P'ed into DEST's directory after pinning its dev:inode, and every step uses bare names
+    # (./base). The web user owns the parent of the backups directory and can rename the directory to a symlink at any moment; after the pin such a
+    # rename cannot redirect a single write. die() inside the subshell only ends the subshell; the parent then dies too, so callers behave as before.
+    local src="$1" dest="$2" ddir dbase id_pin
     [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."
+    [[ "${src}" == /* ]] || src="${PWD}/${src}"
+    ddir="$(dirname -- "${dest}")"; dbase="$(basename -- "${dest}")"
+    [[ ! -L "${ddir}" && -d "${ddir}" ]] || die "Could not publish ${dest}: its directory is missing, not a directory or a symlink; refusing."
+    id_pin="$(stat -c '%d:%i:%u' -- "${ddir}" 2>/dev/null || true)"
+    [[ -n "${id_pin}" ]] || die "Could not publish ${dest}: cannot stat its directory."
+    ( _rivetit_publish_pinned "${src}" "${dest}" "${ddir}" "${dbase}" "${id_pin}" ) || die "Could not publish ${dest}. Nothing was published."
+}
+
+_rivetit_publish_pinned() {
+    local src="$1" dest="$2" ddir="$3" dbase="$4" id_pin="$5" tmpb tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
+    cd -P -- "${ddir}" 2>/dev/null || die "Could not publish ${dest}: cannot enter its directory."
+    [[ "$(stat -c '%d:%i:%u' -- . 2>/dev/null)" == "${id_pin}" ]] || die "Could not publish ${dest}: its directory was replaced while publishing (dev:inode/owner changed); refusing."
     # IT-RT17: DEST must never be (or lead into) a directory: a planted directory, or a symlink to one, would make link(2) create the file INSIDE it.
-    [[ ! -d "${dest}" ]] || die "Could not publish ${dest}: it is a directory (or a link to one); refusing to write into it."
+    [[ ! -d "./${dbase}" ]] || die "Could not publish ${dest}: it is a directory (or a link to one); refusing to write into it."
     want_sha="$(sha256sum -- "${src}" | cut -d' ' -f1)"; size_src="$(stat -c %s -- "${src}")"
     # If the working name is renamed/unlinked while we hold it (the web user owns the directory), the inode has no name left and link(2) cannot
     # re-attach it: start again with a fresh working file (a few times), never publish whatever the name points at now.
     for attempt in 1 2 3; do
-        tmp="${dest}.part.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+        tmpb="${dbase}.part.$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"; tmp="./${tmpb}"
         old_umask="$(umask)"; umask 077   # the artifact is root's: 0600, as the mktemp-created file was
         set -C; exec {fd}>"${tmp}" || { set +C; umask "${old_umask}"; die "Cannot create a new (O_EXCL) working file next to ${dest}."; }; set +C; umask "${old_umask}"
         if ! cat -- "${src}" >&"${fd}"; then exec {fd}>&-; rm -f -- "${tmp}"; die "Could not write the working file for ${dest}."; fi
-        if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_PUBLISH_TEST_HOOK:-}" && "${attempt}" -eq 1 ]]; then "${RIVETIT_PUBLISH_TEST_HOOK}" "${tmp}" || true; fi
+        if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && -n "${RIVETIT_PUBLISH_TEST_HOOK:-}" && "${attempt}" -eq 1 ]]; then "${RIVETIT_PUBLISH_TEST_HOOK}" "${ddir}/${tmpb}" || true; fi
         id_fd="$(stat -L -c '%d:%i' "/proc/self/fd/${fd}" 2>/dev/null || true)"
         [[ -n "${id_fd}" ]] || { exec {fd}>&-; rm -f -- "${tmp}"; die "Could not identify the working file for ${dest}."; }
         if [[ "$(stat -L -c %h "/proc/self/fd/${fd}" 2>/dev/null)" != 1 ]]; then
             exec {fd}>&-; rm -f -- "${tmp}"; continue   # our inode lost its name (swapped) or gained another: do not publish; retry
         fi
-        if ! rm -f -- "${dest}"; then exec {fd}>&-; rm -f -- "${tmp}"; die "Could not publish ${dest}: the existing name could not be removed. Nothing was published."; fi
+        if ! rm -f -- "./${dbase}"; then exec {fd}>&-; rm -f -- "${tmp}"; die "Could not publish ${dest}: the existing name could not be removed. Nothing was published."; fi
         # -T: DEST is the link NAME, never a target directory (a directory or symlink-to-directory raced in at DEST fails with EEXIST instead of receiving the file inside it)
-        if ln -T -L "/proc/self/fd/${fd}" "${dest}" 2>/dev/null; then linked=1; fi
+        if ln -T -L "/proc/self/fd/${fd}" "./${dbase}" 2>/dev/null; then linked=1; fi
         exec {fd}>&-
         rm -f -- "${tmp}"
         [[ "${linked}" -eq 1 ]] && break
         die "Could not publish ${dest}: the name could not be created exclusively (something appeared at it while publishing). Nothing was published."
     done
     [[ "${linked}" -eq 1 ]] || die "Could not publish ${dest}: the working file kept being replaced in the backup directory. Nothing was published."
-    id_dest="$(stat -c '%d:%i' -- "${dest}" 2>/dev/null || true)"; nl="$(stat -c %h -- "${dest}" 2>/dev/null || true)"
-    size_dest="$(stat -c %s -- "${dest}" 2>/dev/null || true)"
-    if [[ -L "${dest}" || "${id_dest}" != "${id_fd}" || "${nl}" != 1 || "${size_dest}" != "${size_src}" ]]; then
-        rm -f -- "${dest}"; die "Could not publish ${dest}: it is not the file that was written (inode/links/size check failed)."
+    id_dest="$(stat -c '%d:%i' -- "./${dbase}" 2>/dev/null || true)"; nl="$(stat -c %h -- "./${dbase}" 2>/dev/null || true)"
+    size_dest="$(stat -c %s -- "./${dbase}" 2>/dev/null || true)"
+    if [[ -L "./${dbase}" || "${id_dest}" != "${id_fd}" || "${nl}" != 1 || "${size_dest}" != "${size_src}" ]]; then
+        rm -f -- "./${dbase}"; die "Could not publish ${dest}: it is not the file that was written (inode/links/size check failed)."
     fi
-    have_sha="$(sha256sum -- "${dest}" | cut -d' ' -f1)"
-    [[ "${have_sha}" == "${want_sha}" ]] || { rm -f -- "${dest}"; die "Could not publish ${dest}: sha256 of the published file differs from the source."; }
+    have_sha="$(sha256sum -- "./${dbase}" | cut -d' ' -f1)"
+    [[ "${have_sha}" == "${want_sha}" ]] || { rm -f -- "./${dbase}"; die "Could not publish ${dest}: sha256 of the published file differs from the source."; }
 }
 
 # rivetit_check_key_file PATH [LABEL] (IT-DS-twin-R2): a key file named on the command line, or auto-discovered next to an archive in a directory the
@@ -1954,18 +1974,20 @@ register_exit_hook() {
 
 _cleanup_tmpfiles() {
     local _rc=$? h f
+    set +e   # IT-RT18: every step is best effort; one failing find/shred must not strand the rest of the secret temp files
     for h in "${_ITFLOW_EXIT_HOOKS[@]:-}"; do
         [[ -n "${h}" ]] && { "${h}" "${_rc}" || true; }
     done
     for f in "${_ITFLOW_TMPFILES[@]:-}"; do
         [[ -n "${f}" && -e "${f}" ]] || continue
         if [[ -d "${f}" ]]; then
-            # A registered directory (e.g. restore.sh's decrypted-archive
-            # extraction dir) may hold sensitive files of its own — shred
-            # each one individually before removing the tree, same intent
-            # as the plain-file branch below, just recursive.
-            find "${f}" -type f -exec shred -u {} + 2>/dev/null
-            rm -rf "${f}"
+            # A registered directory (e.g. restore.sh's decrypted-archive extraction dir) may hold sensitive files of its own: shred each one
+            # before removing the tree. IT-RT18: only inside what WE own. A subtree owned by another user (the restore drill hands WORK/unpacked
+            # to the web user) is pruned: shred follows intermediate symlinks, so shredding by path inside a tree someone else controls lets them
+            # aim root's shred at any file. That subtree is shredded as its owner by the script that handed it over, then removed by rm -rf
+            # (which never follows a symlink) with --one-file-system.
+            find -P "${f}" -xdev \( -type d ! -user "$(id -u)" -prune \) -o \( -type f -user "$(id -u)" -exec shred -u {} + \) 2>/dev/null || true
+            rm -rf --one-file-system -- "${f}" || true
         else
             shred -u "${f}" 2>/dev/null || rm -f "${f}"
         fi
