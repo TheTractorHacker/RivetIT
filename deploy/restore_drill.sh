@@ -130,6 +130,13 @@ if [[ "${EUID}" -eq 0 && -n "${APP_OWNER}" ]]; then
     chown -R -h "${APP_OWNER}" "${UNPACKED}" "${WORK}/key" 2>/dev/null || chown -R -h "${APP_OWNER}" "${UNPACKED}"
     chmod 711 "${WORK}"
 fi
+# IT-RT18: the web user owns WORK/unpacked and WORK/key from here on, so root never shreds inside them (a directory swapped for a symlink would aim
+# root's shred anywhere). The exit hook shreds them AS the app user (what it can reach it already owns); the shared trap then rm -rf's the rest.
+_drill_shred_as_owner() {
+    [[ -n "${APP_OWNER}" ]] || return 0
+    ( as_app_user "${APP_DIR}" find -P "${UNPACKED}" "${WORK}/key" -xdev -type f -exec shred -u {} + ) >/dev/null 2>&1 || true
+}
+register_exit_hook _drill_shred_as_owner
 set +e
 as_app_user "${APP_DIR}" "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --extracted-dir="${UNPACKED}" --source-name="${NAME}" --source-mtime="${MTIME}" "${KEY_ARGS[@]}"
 rc=$?
