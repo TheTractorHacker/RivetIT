@@ -9,6 +9,7 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/redis_isolation.php';
 require_once __DIR__ . '/test_db_guard.php';   // IT-RT3: the host's own database server is never a test target
+rivetitTestRequireScratchKey();               // IT-RT17: nor is the host's live key file: a database test run names its own scratch key
 
 /*
  * IT-RT4 (#91): every test that opens a database does it under RIVETIT_TEST_DB=1, and ~90 of them connect straight with new mysqli('localhost', ...)

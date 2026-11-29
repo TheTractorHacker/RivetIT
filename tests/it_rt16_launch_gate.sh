@@ -21,5 +21,5 @@ mkdir -p "$STUB/tests/support"; cp "$G" "$STUB/tests/support/launch_gate.sh"
 printf '#!/usr/bin/env bash\nshift\nprintf "%%s\\n" "$@" > "%s/args"\necho "passed $#, failed 0, skipped 0"\n' "$STUB" > "$STUB/tests/support/run_tests.sh"
 printf '<?php\n' > "$STUB/tests/it_rt10_a.php"; printf '<?php\n' > "$STUB/tests/it_rt16_b.php"
 ( cd "$STUB" && git init -q . 2>/dev/null; RT_GATE_ALLOW_NO_DB=1 bash tests/support/launch_gate.sh --fail-on-skip >/dev/null 2>&1; echo "rc=$?" > "$STUB/rc" )
-[[ "$(cat "$STUB/rc")" == rc=0 && "$(cat "$STUB/args" 2>/dev/null | tr '\n' ' ')" == *it_rt10_a.php*it_rt16_b.php* ]] && ok "--fail-on-skip alone runs the default set (it_rt10..it_rt16)" || bad "flag alone: $(cat "$STUB/rc") $(cat "$STUB/args" 2>/dev/null | tr '\n' ' ')"
+[[ "$(cat "$STUB/rc")" == rc=0 && "$(cat "$STUB/args" 2>/dev/null | tr '\n' ' ')" == *it_rt10_a.php*it_rt16_b.php* ]] && ok "--fail-on-skip alone runs the default set (it_rt10..it_rt17)" || bad "flag alone: $(cat "$STUB/rc") $(cat "$STUB/args" 2>/dev/null | tr '\n' ' ')"
 exit "$fail"
