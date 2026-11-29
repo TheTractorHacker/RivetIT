@@ -82,6 +82,7 @@ if (isset($_POST['add_contact'])) {
     mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $user_id, contact_client_id = $client_id");
 
     $contact_id = mysqli_insert_id($mysqli);
+    approvalContactVetStamp($mysqli, intval($contact_id), intval($session_user_id));   // IT-RT20: an explicit vet, only when a level-3 user saves the contact with its address
     queueWebhookEvent('contact.created', ['contact_id' => intval($contact_id), 'contact_name' => $_POST['name'] ?? '', 'contact_email' => $email !== '' ? $email_raw : '', 'client_id' => $client_id, 'source' => 'agent', 'created_by_user_id' => intval($session_user_id)]);
 
     // Hire / start date (same supplementary pattern as the edit branch; $start_date is YYYY-MM-DD or '').
@@ -338,6 +339,7 @@ if (isset($_POST['edit_contact'])) {
     $lifecycle_before = \ITFlow\Workflow\LifecycleEvents::snapshot($mysqli, intval($contact_id));
 
     mysqli_query($mysqli,"UPDATE contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $contact_user_id WHERE contact_id = $contact_id");
+    approvalContactVetStamp($mysqli, intval($contact_id), intval($session_user_id));   // IT-RT20: level 3 / admin: vet the saved address; below level 3: a changed address un-vets by itself (hash mismatch)
 
     // Master-plan Phase 2 employee fields (supplementary update, same
     // reasoning as the department fields in agent/post/client.php - keeps
@@ -1287,6 +1289,9 @@ if (isset($_POST['move_contact_department'])) {
     // IT-RT14: the technical / billing flags do not follow the person: they decided who gets the OLD department's technical / billing approval mails, and carried over they would
     // have made the person an approver of the NEW department's technical / billing approvals without anybody choosing it (as contact_primary has always been cleared)
     mysqli_query($mysqli, "UPDATE contacts SET contact_client_id = $new_client_id, contact_primary = 0, contact_technical = 0, contact_billing = 0, contact_location_id = $location_id WHERE contact_id = $contact_id");
+    if (approvalContactVetColumns($mysqli)) {
+        mysqli_query($mysqli, "UPDATE contacts SET contact_vetted_by = NULL, contact_vetted_hash = NULL, contact_vetted_at = NULL WHERE contact_id = $contact_id");   // IT-RT20: a vet belongs to the department it was given in; a level-3 save in the new one vets again
+    }
 
     // IT-RT13: the person has left the department, so the tickets they raised there no longer belong to a contact of that department (IR18): their guest link and 'any' approval
     // link (both e-mailed to them) stop working, and an open ticket loses the reference to the moved contact. Closed tickets keep the contact for the record.
@@ -1959,6 +1964,7 @@ if (isset($_POST["import_contacts_csv"])) {
                 if ($import_locked && $email !== '') { $email = ''; $email_held++; }
                 mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_department = '$department', contact_email = '$email', contact_phone = '$phone', contact_extension = '$ext', contact_mobile = '$mobile', contact_location_id = $location_id, contact_client_id = $client_id");
                 $imported_contact_id = mysqli_insert_id($mysqli);
+                if (!$import_locked && $email !== '') { approvalContactVetStamp($mysqli, intval($imported_contact_id), intval($session_user_id)); }   // IT-RT20: a level-3 import with an address vets it
                 logAction("Contact", "Create", "$session_name imported contact $name via CSV file", $client_id, $imported_contact_id);   // IT-RT19: one audit row per imported contact (the recipient review and the ask's vetting read it)
                 $row_count = $row_count + 1;
             }else{

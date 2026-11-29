@@ -86,10 +86,10 @@ $db->query("INSERT INTO tasks SET task_id = 10, task_name = 't', task_ticket_id 
 $db->query("INSERT INTO task_approvals SET approval_scope = 'client', approval_type = 'any', approval_status = 'approved', approval_created_by = 1, approval_url_key = 'ak', approval_task_id = 10");
 $db->query("INSERT INTO contacts SET contact_id = 301, contact_name = 'Staged', contact_email = 'staged@mailbox.test', contact_client_id = 1");   // no audit row: an import / direct write
 $db->query("INSERT INTO contacts SET contact_id = 302, contact_name = 'Vetted', contact_email = 'vetted@cust.test', contact_client_id = 1");
-$db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'adm edited', log_user_id = 1, log_entity_id = 302, log_client_id = 1");
+$db->query("UPDATE contacts SET contact_vetted_by = 1, contact_vetted_hash = SHA2(LOWER(TRIM(contact_email)), 256), contact_vetted_at = NOW() WHERE contact_id = 302");   // IT-RT20: the explicit vet
 $db->query("INSERT INTO contacts SET contact_id = 303, contact_name = 'By L2', contact_email = 'l2@mailbox.test', contact_client_id = 1");
 $db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Create', log_description = 'tess created', log_user_id = 7, log_entity_id = 303, log_client_id = 1");
-dsF_ok(!approvalContactVetting($db, 301)['vetted'] && approvalContactVetting($db, 302)['vetted'] && !approvalContactVetting($db, 303)['vetted'], 'C1: vetting: no audit row = unvetted; a level-3 (admin) row = vetted; a level-2 row = unvetted');
+dsF_ok(!approvalContactVetting($db, 301)['vetted'] && approvalContactVetting($db, 302)['vetted'] && !approvalContactVetting($db, 303)['vetted'], 'C1: vetting: no vet = unvetted; a level-3 (admin) vet = vetted; a level-2 audit row is not a vet');
 $cid = fn() => (int) $val('SELECT ticket_contact_id FROM tickets WHERE ticket_id = 1');
 $setc = function (int $c, int $level) {
     putenv("RT12_LEVEL=$level");
@@ -117,7 +117,7 @@ $ask = function (int $level) use ($db) {
 $n = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_scope = 'client'");
 $r = $ask(3);
 dsF_ok($n() === 0 && str_contains(json_encode($r['logs'] ?? []), 'not vetted by a level-3 user'), 'D1: a level-3 ask whose recipient has no audit row is REFUSED (' . substr(json_encode($r), 0, 300) . ')');
-$db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'adm edited', log_user_id = 1, log_entity_id = 301, log_client_id = 1");
+$db->query("UPDATE contacts SET contact_vetted_by = 1, contact_vetted_hash = SHA2(LOWER(TRIM(contact_email)), 256), contact_vetted_at = NOW() WHERE contact_id = 301");   // IT-RT20
 $r = $ask(3);
 dsF_ok($n() === 1, 'D2: once a level-3 user saved the contact the same ask goes through');
 @unlink($me_tmp);

@@ -980,6 +980,9 @@ CREATE TABLE `contacts` (
   `contact_department` varchar(200) DEFAULT NULL,
   `contact_client_id` int(11) NOT NULL DEFAULT 0,
   `contact_portal_role` enum('none','supervisor','manager') NOT NULL DEFAULT 'none',
+  `contact_vetted_by` int(11) DEFAULT NULL,
+  `contact_vetted_hash` char(64) DEFAULT NULL,
+  `contact_vetted_at` datetime DEFAULT NULL,
   PRIMARY KEY (`contact_id`),
   KEY `idx_contacts_client_archived` (`contact_client_id`,`contact_archived_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

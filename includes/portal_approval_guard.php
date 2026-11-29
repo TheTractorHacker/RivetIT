@@ -43,6 +43,9 @@ function portalApprovalSelfSignoffReason(\mysqli $db, string $contactEmail, int 
                     $esc = static fn (string $x): string => $db->real_escape_string(addcslashes($x, '%_\\'));
                     $clauses[] = "(LOWER(user_email) = '" . $db->real_escape_string($v[0] . '@' . $v[1]) . "' OR LOWER(user_email) LIKE '" . $esc($v[0]) . "+%@" . $esc($v[1]) . "')";
                 }
+                if (($g = approvalEmailGmailClause($db, 'user_email', $e)) !== null) {
+                    $clauses[] = $g;   // IT-RT20: Gmail dots and googlemail.com
+                }
             }
         }
         if ($loginUserId > 0) {
@@ -275,6 +278,9 @@ function approvalEmailIsLowAgent(\mysqli $db, string $email): bool
         if (($v = approvalEmailVariants($email)) !== null) {
             $esc = static fn (string $x): string => $db->real_escape_string(addcslashes($x, '%_\\'));
             $clauses[] = "(LOWER(user_email) = '" . $db->real_escape_string($v[0] . '@' . $v[1]) . "' OR LOWER(user_email) LIKE '" . $esc($v[0]) . "+%@" . $esc($v[1]) . "')";
+        }
+        if (($g = approvalEmailGmailClause($db, 'user_email', $email)) !== null) {
+            $clauses[] = $g;   // IT-RT20
         }
         $res = $db->query('SELECT user_id FROM users WHERE user_type = 1 AND user_archived_at IS NULL AND (' . implode(' OR ', $clauses) . ')');
         if ($res === false) {

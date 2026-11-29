@@ -13209,3 +13209,13 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         mysqli_query($mysqli, "ALTER TABLE `task_approvals` ADD COLUMN IF NOT EXISTS `approval_recipient_bound` tinyint(1) NOT NULL DEFAULT 0");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.239'");
     }
+
+    if ($rivetit_db_version() == '2.6.239') {
+        // DB 2.6.240: explicit contact vetting (IT-RT20). Additive and idempotent (safe on a populated table, every statement can run twice). A contact is vetted for a client sign-off
+        // only when a level-3 / administrator user saved it (add / edit contact, level-3 CSV import) and the address saved then is still the contact's address:
+        //  contacts.contact_vetted_by    the user who vetted it            contacts.contact_vetted_hash  sha256 of the lower-cased, trimmed contact_email at that save
+        //  contacts.contact_vetted_at    when
+        // Existing contacts start UNVETTED (NULL) on purpose: the old inference (any level-3 audit row) is exactly what this replaces; a level-3 user vets a contact by saving it.
+        mysqli_query($mysqli, "ALTER TABLE `contacts` ADD COLUMN IF NOT EXISTS `contact_vetted_by` int(11) DEFAULT NULL, ADD COLUMN IF NOT EXISTS `contact_vetted_hash` char(64) DEFAULT NULL, ADD COLUMN IF NOT EXISTS `contact_vetted_at` datetime DEFAULT NULL");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.240'");
+    }

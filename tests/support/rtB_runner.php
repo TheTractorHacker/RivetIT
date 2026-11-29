@@ -60,6 +60,10 @@ if (str_ends_with((string) $req['handler'], 'agent/post/task.php') && isset($_PO
 if (str_ends_with((string) $req['handler'], 'agent/post/task.php') && isset($_POST['add_ticket_task_approver']) && getenv('RT19_NOVET') !== '1') {
     $mysqli->query("INSERT INTO logs (log_type, log_action, log_description, log_user_id, log_entity_id) SELECT 'Contact', 'Edit', 'test: vetted by level 3', 1, contact_id FROM contacts WHERE contact_id NOT IN (SELECT log_entity_id FROM logs WHERE log_type = 'Contact')");
 }
+if (str_ends_with((string) $req['handler'], 'agent/post/task.php') && isset($_POST['add_ticket_task_approver']) && getenv('RT19_NOVET') !== '1') {
+    // IT-RT20 (DB 2.6.240): the explicit vet: stamp every contact nobody vetted as saved by user 1 (an administrator) with its CURRENT address
+    try { $mysqli->query("UPDATE contacts SET contact_vetted_by = 1, contact_vetted_hash = SHA2(LOWER(TRIM(contact_email)), 256), contact_vetted_at = NOW() WHERE contact_vetted_hash IS NULL"); } catch (\Throwable $e) { /* columns not there */ }
+}
 register_shutdown_function(function () { if (!defined('RT_DONE')) { echo json_encode(['outcome' => 'fell-through'] + $GLOBALS['rt']) . "\n"; } });
 require $root . '/' . $req['handler'];
 

@@ -908,7 +908,8 @@ function taskApprovalRecipientReview($mysqli, array $set, int $ticketContactId =
         if ($lastUid > 0) {
             try { $below3 = portalApprovalRequesterLevel($mysqli, $lastUid) < 3; } catch (\Throwable $e) { $below3 = true; }
         }
-        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0, 'last_below3' => $below3, 'unvetted' => !approvalContactVetting($mysqli, $cid)['vetted'], 'unvetted_reason' => approvalContactVetting($mysqli, $cid)['reason'], 'agent_below3' => approvalEmailIsLowAgent($mysqli, (string) $r['contact_email']), 'is_ticket_contact' => $ticketContactId > 0 && $cid === $ticketContactId];
+        $vet = approvalContactVetting($mysqli, $cid);   // IT-RT20: asked once per recipient
+        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0, 'last_below3' => $below3, 'unvetted' => !$vet['vetted'], 'unvetted_reason' => $vet['reason'], 'agent_below3' => approvalEmailIsLowAgent($mysqli, (string) $r['contact_email']), 'is_ticket_contact' => $ticketContactId > 0 && $cid === $ticketContactId];
     }
 
     return $out;

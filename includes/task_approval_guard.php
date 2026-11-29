@@ -300,13 +300,14 @@ if (!function_exists('approvalGateDeny')) {
      * IT-RT15: the common refusal of approvalGateLockedFor(): writes the audit row (always), flashes the reason and redirects. $what is a short RAW phrase ("change this ticket's
      * contact"); the flash and the log say that a client sign-off is pending and that a level-3 user must do it. Never returns.
      */
-    function approvalGateDeny(string $what, int $client_id = 0, int $entity_id = 0, string $log_type = 'Ticket'): void
+    function approvalGateDeny(string $what, int $client_id = 0, int $entity_id = 0, string $log_type = 'Ticket', bool $nothingPending = false, string $reason = ''): void
     {
-        global $session_name, $mysqli;
+        global $session_name, $mysqli;   // IT-RT20: $nothingPending (callers already pass it) was missing from the signature; $reason replaces the 'pending' wording (the unvetted-contact denial)
         $blockers = isset($GLOBALS['approval_gate_last_scope']) && $mysqli instanceof \mysqli ? approvalGateBlockers($mysqli, (array) $GLOBALS['approval_gate_last_scope']) : '';   // IT-RT17: which approval holds it
         // IT-RT18: $nothingPending = the always-on rule (a flagged or portal-login contact): the message must not claim an approval is pending
-        $because = $nothingPending ? 'it is a level-3 action for a contact with a role or a portal login' : 'a client sign-off approval is pending';
-        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what" . ($nothingPending ? ' (a contact with a role or a portal login)' : ' while a client sign-off approval is pending') . ", without the level-3 permission (refused)" . (!$nothingPending && $blockers !== '' ? " [pending: $blockers]" : ''), $client_id, $entity_id);
+        $nothingPending = $nothingPending || $reason !== '';
+        $because = $reason !== '' ? $reason : ($nothingPending ? 'it is a level-3 action for a contact with a role or a portal login' : 'a client sign-off approval is pending');
+        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what" . ($reason !== '' ? ' (' . $reason . ')' : ($nothingPending ? ' (a contact with a role or a portal login)' : ' while a client sign-off approval is pending')) . ", without the level-3 permission (refused)" . (!$nothingPending && $blockers !== '' ? " [pending: $blockers]" : ''), $client_id, $entity_id);
         flash_alert("You cannot $what: $because" . (!$nothingPending && $blockers !== '' ? " ($blockers)" : '') . "; ask a level-3 user to do this.", 'error');
         redirect();
     }
@@ -416,7 +417,7 @@ if (!function_exists('userSelfEmailChange')) {
             $eq[] = "LOWER({c}) = '" . $db->real_escape_string('"' . $v[0] . '"@' . $v[1]) . "'";
             $eq[] = "LOWER({c}) LIKE '" . $esc($v[0]) . "+%@" . $esc($v[1]) . "'";
         }
-        $where = static fn (string $col): string => '(' . implode(' OR ', array_map(static fn (string $c): string => str_replace('{c}', $col, $c), $eq)) . ')';
+        $where = static fn (string $col): string => '(' . implode(' OR ', array_map(static fn (string $c): string => str_replace('{c}', $col, $c), $eq)) . (($g = approvalEmailGmailClause($db, $col, $e)) !== null ? ' OR ' . $g : '') . ')';
         $clash = false;
         try {
             $r1 = $db->query('SELECT 1 FROM contacts WHERE contact_archived_at IS NULL AND ' . $where('contact_email') . ' LIMIT 1');
@@ -433,17 +434,97 @@ if (!function_exists('userSelfEmailChange')) {
     }
 }
 
+if (!function_exists('approvalContactVetColumns')) {
+    /**
+     * IT-RT20 (DB 2.6.240): are the explicit vetting columns of contacts there? Positive answers are cached for the request; a missing column is asked again (a code-before-migration
+     * deployment starts using them the moment the migration is applied). A failed lookup reads as "not there" (the log-based rule below, never a refusal of everything).
+     */
+    function approvalContactVetColumns(\mysqli $mysqli): bool
+    {
+        static $yes = false;
+        if ($yes) {
+            return true;
+        }
+        try {
+            $res = mysqli_query($mysqli, "SHOW COLUMNS FROM contacts LIKE 'contact_vetted_hash'");
+            $yes = $res !== false && (bool) mysqli_fetch_row($res);
+        } catch (\Throwable $e) {
+            return false;
+        }
+
+        return $yes;
+    }
+}
+
+if (!function_exists('approvalContactEmailHash')) {
+    /** IT-RT20: what a vet is bound to: sha256 of the lower-cased, trimmed address (64 hex characters). */
+    function approvalContactEmailHash(string $email): string
+    {
+        return hash('sha256', strtolower(trim($email)));
+    }
+}
+
+if (!function_exists('approvalContactVetStamp')) {
+    /**
+     * IT-RT20: record that a LEVEL-3 / administrator user saved this contact and saw its e-mail address. ONLY add_contact, edit_contact and the level-3 CSV import call this;
+     * notes, tags, bulk edits, workflow, the mail-request converter, the e-mail parser, the portal and directory sync never do. A below-level-3 caller or an empty address clears the
+     * vet. No-op before DB 2.6.240. Returns true when the contact is vetted afterwards. Never throws.
+     */
+    function approvalContactVetStamp(\mysqli $mysqli, int $contact_id, int $user_id): bool
+    {
+        try {
+            if ($contact_id < 1 || !approvalContactVetColumns($mysqli)) {
+                return false;
+            }
+            require_once __DIR__ . '/portal_approval_guard.php';
+            $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id");
+            $row = $res ? mysqli_fetch_row($res) : null;
+            $email = $row ? trim((string) $row[0]) : '';
+            if (!$row || $email === '' || $user_id < 1 || portalApprovalRequesterLevel($mysqli, $user_id) < 3) {
+                mysqli_query($mysqli, "UPDATE contacts SET contact_vetted_by = NULL, contact_vetted_hash = NULL, contact_vetted_at = NULL WHERE contact_id = $contact_id AND contact_vetted_hash IS NOT NULL" . ($row && $email !== '' ? " AND contact_vetted_hash <> '" . approvalContactEmailHash($email) . "'" : ''));
+
+                return false;
+            }
+            mysqli_query($mysqli, "UPDATE contacts SET contact_vetted_by = $user_id, contact_vetted_hash = '" . approvalContactEmailHash($email) . "', contact_vetted_at = NOW() WHERE contact_id = $contact_id");
+
+            return true;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+}
+
 if (!function_exists('approvalContactVetting')) {
     /**
-     * IT-RT19: was this contact last changed by someone trusted with who signs off for the customer? Vetted = its newest Contact Create / Edit / Modify audit row exists and was
-     * written by a user with module_support level 3 (or an administrator role). UNVETTED (reason given) = no per-contact audit row at all (an import, a sync, a direct write) or the
-     * newest row is by a user below level 3 or by nobody. A level-3 user vets a contact by saving it (the Edit row). The ask refuses unvetted recipients. Fails closed.
+     * IT-RT20 (DB 2.6.240): EXPLICIT vetting. Vetted = a level-3 / administrator user saved this contact (contacts.contact_vetted_*, approvalContactVetStamp) and the address the vet
+     * recorded (sha256 of the lower-cased, trimmed e-mail) is the contact's CURRENT address. Only an e-mail change un-vets; names, phones, tags, notes, workflow steps, the nightly
+     * log purge and a customer's own portal edit do not. Contacts the mail converter, the e-mail parser, the portal or a directory sync made are unvetted until a level-3 save. The vetter
+     * must still be level 3 today. Before DB 2.6.240 the old rule applies: the newest Contact Create / Edit / Modify audit row exists and was written by a level-3 user. Fails closed.
      * @return array{vetted:bool,reason:string,by:string,at:string}
      */
     function approvalContactVetting(\mysqli $mysqli, int $contact_id): array
     {
         try {
             require_once __DIR__ . '/portal_approval_guard.php';
+            if (approvalContactVetColumns($mysqli)) {
+                $res = mysqli_query($mysqli, "SELECT c.contact_email, c.contact_vetted_by, c.contact_vetted_hash, c.contact_vetted_at, COALESCE(u.user_name, '') FROM contacts c LEFT JOIN users u ON u.user_id = c.contact_vetted_by WHERE c.contact_id = $contact_id");
+                $row = $res ? mysqli_fetch_row($res) : null;
+                if (!$row) {
+                    return ['vetted' => false, 'reason' => 'the contact could not be read', 'by' => '', 'at' => ''];
+                }
+                if ((string) $row[2] === '' || (int) $row[1] < 1) {
+                    return ['vetted' => false, 'reason' => 'no level-3 user has checked this contact\'s e-mail address', 'by' => '', 'at' => ''];
+                }
+                if (trim((string) $row[0]) === '' || !hash_equals((string) $row[2], approvalContactEmailHash((string) $row[0]))) {
+                    return ['vetted' => false, 'reason' => 'the e-mail address changed after a level-3 user checked it', 'by' => (string) $row[4], 'at' => (string) $row[3]];
+                }
+                if (portalApprovalRequesterLevel($mysqli, (int) $row[1]) < 3) {
+                    return ['vetted' => false, 'reason' => 'the user who checked the address is no longer level 3', 'by' => (string) $row[4], 'at' => (string) $row[3]];
+                }
+
+                return ['vetted' => true, 'reason' => '', 'by' => (string) $row[4], 'at' => (string) $row[3]];
+            }
+            // code before database (2.6.240 not applied yet): the inferred rule
             $res = mysqli_query($mysqli, "SELECT l.log_created_at, COALESCE(u.user_name, ''), l.log_user_id FROM logs l LEFT JOIN users u ON u.user_id = l.log_user_id WHERE l.log_type = 'Contact' AND l.log_action IN ('Create', 'Edit', 'Modify') AND l.log_entity_id = $contact_id ORDER BY l.log_id DESC LIMIT 1");
             $row = $res ? mysqli_fetch_row($res) : null;
             if (!$row) {
@@ -455,7 +536,7 @@ if (!function_exists('approvalContactVetting')) {
 
             return ['vetted' => true, 'reason' => '', 'by' => (string) $row[1], 'at' => (string) $row[0]];
         } catch (\Throwable $e) {
-            return ['vetted' => false, 'reason' => 'the audit record could not be read', 'by' => '', 'at' => ''];
+            return ['vetted' => false, 'reason' => 'the vetting record could not be read', 'by' => '', 'at' => ''];
         }
     }
 }
@@ -478,6 +559,31 @@ if (!function_exists('approvalTicketContactSetDenied')) {
         } catch (\Throwable $e) { /* fail closed: treat as having an approval */ }
 
         return !approvalContactVetting($mysqli, $contact_id)['vetted'];
+    }
+}
+
+if (!function_exists('approvalEmailGmailClause')) {
+    /**
+     * IT-RT20: Gmail ignores dots in the local part and googlemail.com is gmail.com. For such an address returns a SQL condition on $col matching every spelling of the same mailbox
+     * (dots, +tag, googlemail.com); null for any other domain (hyphens and other providers' aliases are NOT folded: that would be a guess). $col is a trusted column name.
+     */
+    function approvalEmailGmailClause(\mysqli $db, string $col, string $email): ?string
+    {
+        $email = strtolower(trim($email));
+        $at = strrpos($email, '@');
+        if ($at === false || $at < 1 || !in_array(substr($email, $at + 1), ['gmail.com', 'googlemail.com'], true)) {
+            return null;
+        }
+        $local = substr($email, 0, $at);
+        if (($p = strpos($local, '+')) !== false && $p > 0) {
+            $local = substr($local, 0, $p);
+        }
+        $local = str_replace('.', '', $local);
+        if ($local === '') {
+            return null;
+        }
+
+        return "(LOWER($col) REGEXP '@(gmail|googlemail)\\\\.com\$' AND REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(LOWER($col), '@', 1), '+', 1), '.', '') = '" . $db->real_escape_string($local) . "')";
     }
 }
 

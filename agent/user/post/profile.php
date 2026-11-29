@@ -131,7 +131,9 @@ if (isset($_POST['edit_your_user_details'])) {
 
     logAction("User Account", "Edit", "$session_name edited their account $extended_log_description");
 
-    flash_alert("User details updated");
+    if (!isset($self_email) || !empty($self_email['ok'])) {   // IT-RT20: a held e-mail change already flashed its own error; do not say plain success on top of it
+        flash_alert("User details updated");
+    }
 
     if ($logout) {
         logoutAuthorise();   // IT-RT3: the redirect is the app's own sign-out (a bare GET ?logout only shows the confirmation page)
