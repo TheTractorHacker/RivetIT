@@ -33,7 +33,7 @@ dsF_ok(guestApprovalKeyCondition($stub, 'k') === '1 = 0', 'S2: the guest key con
 dsF_ok(clientApprovalAnswerReason($stub, ['approval_id' => 5, 'approval_created_by' => 1, 'approval_task_id' => 1], 'portal', ['contact_id' => 1]) !== '', 'S3: the answer rule refuses when the lookup fails');
 dsF_ok(approvalBindingSchemaAvailable($db) === true || approvalBindingSchemaAvailable($db) === false, 'S4: a healthy lookup still answers true / false');
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/post/contact.php');
-dsF_ok(str_contains($src, "secSessionsOnPasswordChange(\$mysqli, (int) \$contact_user_id, null);\n                }") , 'N1: No Access ends the login\'s portal sessions');
+dsF_ok(str_contains($src, "secSessionsOnPasswordChange(\$mysqli, (int) \$contact_user_id, null);\n                    userRevokeBearerCredentials(\$mysqli, (int) \$contact_user_id);") , 'N1: No Access ends the login\'s portal sessions and bearer credentials');
 dsF_ok(str_contains((string) file_get_contents(dirname(__DIR__) . '/agent/modals/contact/contact_edit.php'), "min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) >= 3"), 'M1: the contact modal offers the login fields only when the server will honour them (lower of client / support)');
 // deferred doors (source-level: these run inside the portal / Training API / workflow engine, which have no harness here)
 $read = fn(string $f): string => (string) file_get_contents(dirname(__DIR__) . '/' . $f);

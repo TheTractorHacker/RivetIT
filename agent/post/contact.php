@@ -288,6 +288,7 @@ if (isset($_POST['edit_contact'])) {
                     // IT-RT18: "No Access" also ends the login's live portal sessions (a signed-in session kept answering approvals; compare a password change)
                     require_once __DIR__ . '/../../includes/security_sessions.php';
                     secSessionsOnPasswordChange($mysqli, (int) $contact_user_id, null);
+                    userRevokeBearerCredentials($mysqli, (int) $contact_user_id);   // IT-RT18: and every other credential of the revoked login (remember-me, passkeys, MCP grants)
                 }
             }
 
