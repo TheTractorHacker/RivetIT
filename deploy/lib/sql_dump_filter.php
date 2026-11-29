@@ -1013,9 +1013,9 @@ final class RivetSqlDumpFilter
         } else {
             $this->tokOverflow++;
             if (($this->tok[0][1] ?? '') === 'CREATE') {
-                // IT-RT16: a bare number is never an object name (it only filled the set); a name that does not fit under the cap is NOT dropped silently:
+                // IT-RT16/17: a bare number is never an object name (it only filled the set); a name that does not fit under the cap is NOT dropped silently:
                 // ovFull makes endStatement() refuse a view / trigger / routine / event (fail closed), or the CONVERT_TZ-view closure could be padded around.
-                $k = ($type === 'W' && ctype_digit($text[0] ?? '')) ? null : self::identKey([$type, $text]);
+                $k = $this->isIdent([$type, $text]) ? self::identKey([$type, $text]) : null;   // IT-RT17: a name that merely STARTS with a digit (1zv) is a name; only a pure number is not
                 if ($k !== null && !isset($this->ovNames[$k])) {
                     if (count($this->ovNames) < 200000) {
                         $this->ovNames[$k] = true;
