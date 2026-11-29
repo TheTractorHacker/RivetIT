@@ -444,6 +444,37 @@ function rivetGuardNow(?\mysqli $db = null): string
 
 function rivetLogsFloorIdSince(\mysqli $db, int $seconds): int
 {
+    // IT-RT18: the floor search is ~40 queries and the same for every caller, so an unauthenticated flood (portal reset, sign-in counters) paid it on every request. The floor of a
+    // window only ever moves up, so a floor remembered for 20 s is merely lower (a slightly longer scan; every count also filters by time) and never hides a row. Redis, fail open.
+    $cacheKey = null;
+    $client = null;
+    if (rivetRedisGuardsOn()) {
+        try {
+            $client = rivetRedisProvider()->client();
+            if ($client) {
+                $cacheKey = rivetRedisKeyPrefix() . 'logfloor:' . max(1, $seconds);
+                $hit = $client->get($cacheKey);
+                if ($hit !== false && $hit !== null && ctype_digit((string) $hit)) {
+                    return (int) $hit;
+                }
+            }
+        } catch (\Throwable $e) {
+            $cacheKey = null;
+        }
+    }
+    $floor = rivetLogsFloorIdSinceUncached($db, $seconds);
+    if ($cacheKey !== null && $client) {
+        try {
+            $client->setex($cacheKey, 20, (string) $floor);
+        } catch (\Throwable $e) {
+        }
+    }
+
+    return $floor;
+}
+
+function rivetLogsFloorIdSinceUncached(\mysqli $db, int $seconds): int
+{
     try {
         $res = $db->query('SELECT MAX(log_id) AS m FROM logs');
         $row = $res ? $res->fetch_assoc() : null;
