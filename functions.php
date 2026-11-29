@@ -4782,6 +4782,7 @@ function ticketSyncClosingStatus($mysqli, int $ticket_id, int $old_status_id, in
     }
     if (in_array($new_status_id, $closing, true)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW()), ticket_closed_by = IF(ticket_closed_by = 0, " . intval($user_id) . ", ticket_closed_by) WHERE ticket_id = " . intval($ticket_id));
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by status change');   // IT-RT17: withdraw-on-close
 
         return true;
     }

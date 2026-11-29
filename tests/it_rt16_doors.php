@@ -62,7 +62,7 @@ $r = $contact($C, [], $base + ['edit_contact' => 1, 'contact_id' => 102, 'email'
 dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new@r16d.test', 'E3: Client 3 / Support 3 may');
 $seed(false);
 $r = $contact($C, [], $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'new@r16d.test'], 3, 2);
-dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new@r16d.test', 'E4: nothing pending: Client 3 / Support 2 edits as before');
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'oa@r16d.test', 'E4: IT-RT17: nothing pending: Client 3 / Support 2 STILL cannot change a contact\'s e-mail (level 3 always, the lower of the two modules)');
 
 $seed(true);
 $r = $contact($C, ['restore_contact' => 104, 'csrf_token' => 'x'], [], 2, 2);
@@ -120,6 +120,7 @@ $held_on_closed = (string) $val("SELECT contact_email FROM contacts WHERE contac
 $db->query("UPDATE task_approvals SET approval_status = 'pending'");
 dsF_ok($held_on_closed === 'oa@r16d.test', 'L3: the project-only approval of the department still holds the lock (the closed ticket\'s does not)');
 $db->query("DELETE FROM task_approvals WHERE approval_task_id = 50");
-$r = $contact($C, [], $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'new2@r16d.test'], 2, 2);
-dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new2@r16d.test', 'L4: the only pending approval is on a CLOSED ticket: it no longer freezes the department\'s contacts for level 2');
+$r = $contact($C, ['archive_contact' => 102, 'csrf_token' => 'x'], [], 2, 2);
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 10") === 0 && $val("SELECT contact_archived_at FROM contacts WHERE contact_id = 102") !== null, 'L4: IT-RT17: the approval left on the CLOSED ticket is WITHDRAWN when the gate is checked (row gone), so it no longer freezes the department: a level-2 archive then works');
+dsF_ok(str_contains($logs($r), 'withdrawn: ticket #1 is closed'), 'L5: ... and the withdrawal is audited (one Task / Delete row naming the approval and the ticket)');
 dsF_done();

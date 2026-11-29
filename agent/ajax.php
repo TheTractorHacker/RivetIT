@@ -1351,6 +1351,7 @@ if (isset($_POST['update_kanban_ticket'])) {
                 // the slow cron-based auto-close.
                 $final_status = resolveTicketStatusId($status);
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_order = $kanban, ticket_status = $final_status, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed from the kanban board');   // IT-RT17: withdraw-on-close
                 slaStampResponseIfMissing($mysqli, $ticket_id);
                 customAction('ticket_update', $ticket_id);
 

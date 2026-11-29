@@ -24,6 +24,8 @@
  * Phases 2 and 3 (DB 2.6.208 / 2.6.209: checklists, subtasks, comments, several assignees, attachments, reminders, repeating tasks)
  * live in includes/project_task_extras.php, loaded below; projectTaskPhase2Ready() / projectTaskPhase3Ready() are their switches.
  */
+require_once __DIR__ . '/task_approval_guard.php';   // IT-RT17: approvalRotateKey(), approvalRecipientsPurge() (a handler that loads this file alone, like delete_project, needs them)
+
 require_once __DIR__ . '/project_task_extras.php';
 
 /** Lanes of the project Kanban, in order. task_status holds one of these names (or NULL/other = derived). */
@@ -377,6 +379,7 @@ function projectTaskDelete($mysqli, int $task_id): bool
         mysqli_query($mysqli, "DELETE FROM project_task_dependencies WHERE task_id = $task_id OR predecessor_id = $task_id");
     }
     mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $task_id");   // IT-RT4: no approval outlives its task
+    approvalRecipientsPurge($mysqli);   // IT-RT17: nor do its recipient rows (contact e-mails, link keys)
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_id = $task_id");
 
     return mysqli_affected_rows($mysqli) > 0;
@@ -527,6 +530,7 @@ function projectTaskRekeyApprovals($mysqli, array $task_ids, bool $can_withdraw)
         $out['pending']++;
         if ($can_withdraw) {
             mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $id AND approval_status = 'pending'");
+            approvalRecipientsPurge($mysqli);   // IT-RT17
             $out['withdrawn_ids'][] = $id;
         } else {
             $out['kept']++;
@@ -870,6 +874,48 @@ function taskClientApprovalRecipientSet($mysqli, string $type, int $contactsClie
     }
 
     return $out;
+}
+
+/**
+ * IT-RT17: what the level-3 asker is SHOWN (and confirms) before a client approval is asked: the recipient set (taskClientApprovalRecipientSet) plus, per contact, who changed the
+ * contact last and when (the newest Contact Create / Edit / Modify audit row of that contact; contact_updated_at when the log has none). A recipient staged by a level-2 user shows
+ * his name here. No migration: the audit log already carries it.
+ * @param list<array<string,mixed>> $set taskClientApprovalRecipientSet() rows
+ * @return list<array<string,mixed>> the same rows + last_by (string), last_at (string), has_login (bool)
+ */
+function taskApprovalRecipientReview($mysqli, array $set): array
+{
+    $out = [];
+    foreach ($set as $r) {
+        $cid = (int) $r['contact_id'];
+        $lastBy = '';
+        $lastAt = '';
+        $res = mysqli_query($mysqli, "SELECT l.log_created_at, COALESCE(u.user_name, '') FROM logs l LEFT JOIN users u ON u.user_id = l.log_user_id WHERE l.log_type = 'Contact' AND l.log_action IN ('Create', 'Edit', 'Modify') AND l.log_entity_id = $cid ORDER BY l.log_id DESC LIMIT 1");
+        if ($res && ($lr = mysqli_fetch_row($res))) {
+            $lastAt = (string) $lr[0];
+            $lastBy = (string) $lr[1];
+        }
+        $cu = mysqli_query($mysqli, "SELECT contact_updated_at, contact_user_id FROM contacts WHERE contact_id = $cid");
+        $crow = $cu ? mysqli_fetch_row($cu) : null;
+        if ($lastAt === '' && $crow) {
+            $lastAt = (string) $crow[0];
+        }
+        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0];
+    }
+
+    return $out;
+}
+
+/** IT-RT17: a fingerprint of a recipient set (contact, e-mail, flags, mailed): the form carries it, the handler recomputes it, so a list that changed after the asker looked is refused. */
+function taskApprovalRecipientDigest(array $set): string
+{
+    $lines = [];
+    foreach ($set as $r) {
+        $lines[] = (int) $r['contact_id'] . '|' . strtolower(trim((string) $r['contact_email'])) . '|' . (int) $r['primary'] . (int) $r['technical'] . (int) $r['billing'] . '|' . (!empty($r['mail']) ? 1 : 0);
+    }
+    sort($lines);
+
+    return hash('sha256', implode("\n", $lines));
 }
 
 /**

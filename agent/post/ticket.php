@@ -621,6 +621,7 @@ if (isset($_POST['edit_ticket_status'])) {
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $ticket_id");
     if (ticketStatusIsClosedName($mysqli, (int) $new_status_id)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id AND ticket_resolved_at IS NULL");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
         slaStampResponseIfMissing($mysqli, $ticket_id);
     } elseif (ticketSyncClosingStatus($mysqli, $ticket_id, $old_status_id, $new_status_id, (int) $session_user_id)) {
         // A "Counts as closed" status: stamped closed above, silently.
@@ -1280,6 +1281,7 @@ if (isset($_POST['quick_status_ticket'])) {
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $ticket_id");
     if (ticketStatusIsClosedName($mysqli, (int) $new_status_id)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
         slaStampResponseIfMissing($mysqli, $ticket_id);
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
         logAction("Ticket", "Closed", "$session_name closed ticket $ticket_prefix$ticket_number via quick status", $client_id, $ticket_id);
@@ -1390,6 +1392,7 @@ if (isset($_POST['assign_ticket'])) {
     if ($assign_closes_ticket) {
         // stamp resolved/closed like the close handlers do (a "Counts as closed" status included)
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW()), ticket_closed_by = IF(ticket_closed_by = 0, " . intval($session_user_id) . ", ticket_closed_by) WHERE ticket_id = $ticket_id");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
     }
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$ticket_reply', ticket_reply_type = 'Internal', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
@@ -1833,6 +1836,7 @@ if (isset($_POST['bulk_merge_tickets'])) {
                 }
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number bulk merged into <a href=\"ticket.php?ticket_id=$merge_into_ticket_id\">$ticket_prefix$merge_into_ticket_number</a>. Comment: $merge_comment', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
 
                 // Update new parent ticket
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number was bulk merged into this ticket with comment: $merge_comment.<br><br><b>$ticket_subject</b><br>$ticket_details', ticket_reply_time_worked = '00:00:00', ticket_reply_type = 'System', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $merge_into_ticket_id");
@@ -1921,6 +1925,7 @@ if (isset($_POST['bulk_resolve_tickets'])) {
 
                 // Update ticket & insert reply
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
 
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$details', ticket_reply_type = '$ticket_reply_type', ticket_reply_time_worked = '$ticket_reply_time_worked', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id, ticket_reply_emailed = " . ($private_note == 0 && (!empty($config_smtp_host) || !empty($config_smtp_provider)) ? 1 : 0));
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
@@ -2106,6 +2111,7 @@ if (isset($_POST['bulk_ticket_reply'])) {
             // Resolve the ticket, if set
             if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
                 logAction("Ticket", "Resolved", "$session_name resolved Ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
@@ -2505,6 +2511,7 @@ if (isset($_POST['add_ticket_reply'])) {
     // Resolve the ticket, if set
     if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
         // Belt-and-suspenders alongside the Public-reply-gated stamp further down
         // this handler (idempotent - a no-op if that one already fired): an
         // Internal-only reply (or no reply text at all) submitted together with
@@ -2883,6 +2890,7 @@ if (isset($_POST['merge_ticket'])) {
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number merged into <a href=\"ticket.php?ticket_id=$merge_into_ticket_id\">$ticket_prefix$merge_into_ticket_number</a>. Comment: $merge_comment', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
 
     //Update new parent ticket
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number was merged into this ticket with comment: $merge_comment.<br><br><b>$ticket_subject</b><br>$ticket_details', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $merge_into_ticket_id");
@@ -3005,6 +3013,7 @@ if (isset($_POST['change_client_ticket'])) {
                 if ($client_id < 1 || !taskClientApprovalReachable($mysqli, (string) $pa['approval_type'], $client_id, $contact_id, true, true)) {
                     if ($can_withdraw && $client_id > 0) {
                         mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = " . intval($pa['approval_id']));
+                        approvalRecipientsPurge($mysqli);   // IT-RT17
                         $withdrawn_ids[] = intval($pa['approval_id']);
                     } else {
                         $kept_unanswerable++;
@@ -3136,6 +3145,7 @@ if (isset($_GET['resolve_ticket'])) {
 
     // Resolve and immediately close
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+    approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
     logAction("Ticket", "Resolved", "$session_name resolved ticket $ticket_prefix$ticket_number (ID: $ticket_id)", $client_id, $ticket_id);
@@ -3266,6 +3276,7 @@ if (isset($_GET['close_ticket'])) {
     }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
     slaStampResponseIfMissing($mysqli, $ticket_id);
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");

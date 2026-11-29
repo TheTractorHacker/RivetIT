@@ -69,11 +69,95 @@ if (!function_exists('taskApproverEligible')) {
  *   'project' => project id     any project-only task of that project (a task with no ticket)
  *   'client'  => client id      any task of any ticket of that department, and any task of any project of that department (the department-wide question)
  *   'tasks'   => list<int>      these task ids
- * "Pending" = approval_scope 'client' AND approval_status 'pending' on a task whose ticket is not closed (an answered approval, or one left on a closed ticket, no longer gates anything).
+ * "Pending" = approval_scope 'client' AND approval_status 'pending'. IT-RT17: closing a ticket WITHDRAWS its pending client approvals (approvalsWithdrawForClosedTickets: audited, the approval and
+ * its recipient rows are deleted, reopening does not resurrect them), so a closed ticket never freezes a department; until a closer has withdrawn them (a path that does not call the
+ * helper) they still COUNT as pending, and approvalGatePending() withdraws them itself before it answers, so "close, re-address, reopen, answer" is not a way round the gate.
  *
  * approvalGateLockedFor(mysqli, scope, module = 'module_support'): true when the acting user's $module level is below 3 AND approvalGatePending(scope). The caller refuses (and
  * audits) when it returns true. $module is the permission that governs the handler (module_client for the contact handlers). Fails closed: a database error counts as pending.
  */
+if (!function_exists('approvalsWithdrawForClosedTickets')) {
+    /**
+     * IT-RT17: WITHDRAW-ON-CLOSE. Deletes every pending CLIENT approval (and its recipient rows) on a task of a CLOSED ticket (ticket_closed_at set) and writes one audit row per approval.
+     * $scope is the approvalGatePending() scope (empty = every closed ticket). Called by every closer this lane owns (agent/post/ticket.php, ticketSyncClosingStatus) and, as the
+     * backstop for the closers it does not own (API, portal, cron, automation, MCP, chat), by approvalGatePending(), by the answer rule (clientApprovalAnswerReason) and by cron.
+     * Never throws; returns the number of approvals withdrawn.
+     */
+    function approvalsWithdrawForClosedTickets(\mysqli $mysqli, array $scope = [], string $why = 'the ticket was closed'): int
+    {
+        try {
+            $parts = [];
+            if (($t = intval($scope['ticket'] ?? 0)) > 0) {
+                $parts[] = "tasks.task_ticket_id = $t";
+            }
+            if (($c = intval($scope['client'] ?? 0)) > 0) {
+                $parts[] = "tasks.task_ticket_id IN (SELECT ticket_id FROM tickets WHERE ticket_client_id = $c)";
+            }
+            $ids = array_values(array_filter(array_map('intval', (array) ($scope['tasks'] ?? []))));
+            if ($ids) {
+                $parts[] = 'tasks.task_id IN (' . implode(',', $ids) . ')';
+            }
+            if ($scope !== [] && !$parts) {
+                return 0;   // a scope with only project keys: project-only tasks have no ticket to close
+            }
+            $res = mysqli_query($mysqli, "SELECT approval_id, tasks.task_id, tasks.task_ticket_id, tickets.ticket_client_id FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+                WHERE approval_scope = 'client' AND approval_status = 'pending' AND tickets.ticket_closed_at IS NOT NULL" . ($parts ? ' AND (' . implode(' OR ', $parts) . ')' : '') . ' LIMIT 200');
+            if (!$res) {
+                return 0;
+            }
+            $rows = [];
+            while ($r = mysqli_fetch_row($res)) {
+                $rows[] = $r;
+            }
+            $n = 0;
+            foreach ($rows as [$aid, $tid, $ticketId, $clientId]) {
+                $aid = (int) $aid;
+                mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $aid AND approval_status = 'pending' AND approval_scope = 'client'");
+                if (mysqli_affected_rows($mysqli) < 1) {
+                    continue;
+                }
+                try {
+                    mysqli_query($mysqli, "DELETE FROM task_approval_recipients WHERE recipient_approval_id = $aid");
+                } catch (\Throwable $e) { /* DB 2.6.239 not applied yet: no recipient rows */ }
+                $n++;
+                if (function_exists('logAction')) {
+                    logAction('Task', 'Delete', "Client approval #$aid of task #" . (int) $tid . " withdrawn: ticket #" . (int) $ticketId . " is closed ($why); a closed ticket's sign-off is not answerable and reopening does not bring it back", (int) $clientId, (int) $ticketId);
+                }
+            }
+
+            return $n;
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+}
+
+if (!function_exists('approvalRecipientsPurge')) {
+    /**
+     * IT-RT17: delete the recipient rows (contact e-mail addresses and live link keys) whose approval no longer exists. Every path that deletes an approval (withdraw, delete, ask again,
+     * task / ticket delete, department move) calls this so no row outlives its approval. Never throws (DB 2.6.239 may not be applied yet).
+     */
+    function approvalRecipientsPurge(\mysqli $mysqli): void
+    {
+        try {
+            mysqli_query($mysqli, "DELETE r FROM task_approval_recipients r LEFT JOIN task_approvals a ON a.approval_id = r.recipient_approval_id WHERE a.approval_id IS NULL");
+        } catch (\Throwable $e) { /* DB 2.6.239 not applied yet */ }
+    }
+}
+
+if (!function_exists('approvalContactEditsLocked')) {
+    /**
+     * IT-RT17: who may change WHO is asked to sign off for a department, ALWAYS (not only while an approval is pending): a contact's e-mail address, its primary / technical / billing
+     * role, adding a contact WITH such a role, and moving a flagged or portal-login contact between departments. Locked below level 3: the LOWER of module_client and module_support
+     * governs (a user with Client 3 but Support 2 re-addressed and answered a gate himself). Level 2 keeps name / phone / title / notes / location and adding UNFLAGGED contacts. Pure
+     * permission question; callers audit what they hold back.
+     */
+    function approvalContactEditsLocked(): bool
+    {
+        return min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) < 3;
+    }
+}
+
 if (!function_exists('approvalGatePending')) {
     function approvalGatePending(\mysqli $mysqli, array $scope): bool
     {
@@ -95,7 +179,8 @@ if (!function_exists('approvalGatePending')) {
         if (!$parts) {
             return false;
         }
-        $res = mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id WHERE approval_scope = 'client' AND approval_status = 'pending' AND (" . implode(' OR ', $parts) . ") AND NOT EXISTS (SELECT 1 FROM tickets ctk WHERE ctk.ticket_id = tasks.task_ticket_id AND ctk.ticket_closed_at IS NOT NULL) LIMIT 1");   // IT-RT16: an approval left on a CLOSED ticket no longer freezes the department's contacts for level 2
+        approvalsWithdrawForClosedTickets($mysqli, $scope, 'the sign-off gate was checked');   // IT-RT17: a closed ticket's approvals are withdrawn, not counted
+        $res = mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id WHERE approval_scope = 'client' AND approval_status = 'pending' AND (" . implode(' OR ', $parts) . ") LIMIT 1");
         if ($res === false) {
             return true;
         }
@@ -168,11 +253,12 @@ if (!function_exists('approvalRotateKey')) {
      * IT-RT16: replace the shared key of a client approval AND retire the per-recipient e-mailed links (task_approval_recipients.recipient_key). A department or contact change
      * used to re-key only approval_url_key; the recorded recipient links would have kept working. The recipient rows themselves stay (the portal answer is bound to them).
      */
-    function approvalRotateKey(\mysqli $mysqli, int $approval_id): void
+    function approvalRotateKey(\mysqli $mysqli, int $approval_id, ?int $onlyContactId = null): void
     {
         mysqli_query($mysqli, "UPDATE task_approvals SET approval_url_key = '" . mysqli_real_escape_string($mysqli, randomString(32)) . "' WHERE approval_id = $approval_id");
         try {
-            mysqli_query($mysqli, "UPDATE task_approval_recipients SET recipient_key = NULL WHERE recipient_approval_id = $approval_id");
+            // IT-RT17: $onlyContactId = ONE person left (a contact moved to another department): only HIS e-mailed link is retired, the other recipients' links keep working
+            mysqli_query($mysqli, "UPDATE task_approval_recipients SET recipient_key = NULL WHERE recipient_approval_id = $approval_id" . ($onlyContactId !== null ? ' AND recipient_contact_id = ' . $onlyContactId : ''));
         } catch (\Throwable $e) { /* DB 2.6.239 not applied yet: there are no recipient links */ }
     }
 }
