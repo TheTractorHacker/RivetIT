@@ -88,7 +88,9 @@ if ($_SERVER['REQUEST_METHOD'] == "POST") {
             }
             // IT-RT16: and at most THREE reset mails per account per 15 minutes in the database, whatever the sources and whether Redis answers: the per-account counter above is per source with
             // Redis down (N addresses sent 3N mails and kept the real owner's link dead). The count is keyed on the account's own stored address, not on how the caller typed it.
-            if ($row && rivetLogRowCount($mysqli, 'Contact', 'Modify', 'Sent a portal password reset e-mail for ' . (string) $row['user_email'] . '.', 900) >= 3) {
+            // IT-RT17: the count runs for EVERY request (an unknown address is counted on the text as typed): it ran only for a real account, a mail-free timing oracle for account existence
+            $reset_sent_for = $row ? (string) $row['user_email'] : $email_raw;
+            if (rivetLogRowCount($mysqli, 'Contact', 'Modify', 'Sent a portal password reset e-mail for ' . $reset_sent_for . '.', 900) >= 3 && $row) {
                 $row = null;
             }
         }
