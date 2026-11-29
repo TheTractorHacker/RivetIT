@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IT-RT13: the launch gate. Runs the red-team regression tests (it_rt10_* .. it_rt17_*, or the test files given as arguments) through run_tests.sh --fail-on-skip: a skipped test
+# IT-RT13: the launch gate. Runs the red-team regression tests (every tests/it_rt<N>_* file, or the test files given as arguments) through run_tests.sh --fail-on-skip: a skipped test
 # is a test that did not run, so it fails the gate. Needs the scratch environment the tests need (DSC_SOCK / DSC_DB of a PRIVATE MariaDB with db.sql loaded, a scratch config.php;
 # RIVETIT_REDIS_PORT of a private redis or an unreachable port; RIVETIT_TEST_MYSQL_ROOT for the migration tests), so run it where those exist (CI job or the release box), not on the live host.
 set -u
@@ -20,7 +20,7 @@ for a in "$@"; do
   args+=("tests/$(basename -- "$rp")")
 done
 if [[ "$given" -eq 1 && ${#args[@]} -eq 0 ]]; then echo "launch_gate.sh: arguments were given but no test file among them (use no arguments for the default set)" >&2; exit 2; fi
-if [[ ${#args[@]} -gt 0 ]]; then files=("${args[@]}"); else shopt -s nullglob; files=(tests/it_rt1[0-7]_*.php tests/it_rt1[0-7]_*.sh); shopt -u nullglob; fi
+if [[ ${#args[@]} -gt 0 ]]; then files=("${args[@]}"); else shopt -s nullglob; files=(tests/it_rt[0-9]*_*.php tests/it_rt[0-9]*_*.sh); shopt -u nullglob; fi
 # the tests need a PRIVATE scratch DB: without it every one of them would skip, so say so up front (RT_GATE_ALLOW_NO_DB=1 is for the gate's own self-test)
 if [[ "${RT_GATE_ALLOW_NO_DB:-0}" != "1" && ( -z "${DSC_DB:-}" || -z "${DSC_SOCK:-}" ) ]]; then
   echo "launch_gate.sh: DSC_DB / DSC_SOCK are not set (a private scratch MariaDB is required, see the header)" >&2; exit 2
