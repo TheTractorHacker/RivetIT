@@ -259,6 +259,11 @@ cleanup_old_backups() {
     else
         info "No backups older than ${RETENTION_DAYS} day(s) to delete."
     fi
+    # IT-RT17: a safety backup's <archive>.passphrase sidecar (restore_admin_zip.sh) ages out with its archive; one whose archive is gone is removed too
+    # (best effort, plain files only: never through a symlink)
+    while IFS= read -r -d '' f; do
+        if [[ ! -e "${f%.passphrase}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.passphrase' -print0)
     # markers whose archive is gone
     while IFS= read -r -d '' f; do
         if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
@@ -450,7 +455,13 @@ EOF
     # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
     rivetit_publish "${staged_enc}" "${encrypted}"
     # IT-RT16: tell a caller which archive THIS run published (it must not find it by scanning the web-writable folder)
-    if [[ -n "${RESULT_FILE_ARG}" ]]; then printf '%s\n' "${encrypted}" > "${RESULT_FILE_ARG}"; fi
+    if [[ -n "${RESULT_FILE_ARG}" ]]; then
+        # IT-RT17: root writes this file: never through a name that is a symlink or a directory, and never by truncating something that was already there (a plain
+        # ">" followed a planted symlink and truncated its target). The old name is unlinked (unlink never follows) and the new file is created O_EXCL (noclobber).
+        if [[ -d "${RESULT_FILE_ARG}" ]] || ! rm -f -- "${RESULT_FILE_ARG}" 2>/dev/null || ! ( set -C; umask 077; printf '%s\n' "${encrypted}" > "${RESULT_FILE_ARG}" ) 2>/dev/null; then
+            warn "Could not write --result-file ${RESULT_FILE_ARG} (a directory or a link is in the way, or the folder is not writable); the archive itself is fine."
+        fi
+    fi
 
     # IT-RT15: the marker retention reads (see cleanup_old_backups); written beside the archive, never inside it
     if [[ "${BACKUP_DUMP_CHECK_KIND}" == "refused" ]]; then
