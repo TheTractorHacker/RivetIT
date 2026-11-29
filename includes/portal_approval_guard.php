@@ -38,6 +38,11 @@ function portalApprovalSelfSignoffReason(\mysqli $db, string $contactEmail, int 
             $emails = array_values(array_unique($emails));
             foreach ($emails as $e) {
                 $clauses[] = "LOWER(user_email) = '" . $db->real_escape_string($e) . "'";
+                // IT-RT18: plus-addressing: tech+x@corp.com is tech@corp.com's mailbox. Match the agent's own address with or without a +tag (LIKE metacharacters escaped)
+                if (($v = approvalEmailVariants($e)) !== null) {
+                    $esc = static fn (string $x): string => $db->real_escape_string(addcslashes($x, '%_\\'));
+                    $clauses[] = "(LOWER(user_email) = '" . $db->real_escape_string($v[0] . '@' . $v[1]) . "' OR LOWER(user_email) LIKE '" . $esc($v[0]) . "+%@" . $esc($v[1]) . "')";
+                }
             }
         }
         if ($loginUserId > 0) {
@@ -107,14 +112,15 @@ function portalApprovalRequesterLevel(\mysqli $db, int $requestedBy): int
  */
 function approvalBindingSchemaAvailable(\mysqli $db): bool
 {
-    try {
-        $a = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
-        $b = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
-
-        return $a && $b && (int) $a->fetch_row()[0] === 1 && (int) $b->fetch_row()[0] === 1;
-    } catch (\Throwable $e) {
-        return false;
+    // IT-RT18: "the column / table is not there" (a count of 0) is the pre-migration answer; a FAILED lookup is not: it throws, so the answer rule refuses (fail closed) and the guest key
+    // condition matches nothing, instead of reading a migrated install as unbound for that one request
+    $a = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
+    $b = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
+    if (!$a || !$b) {
+        throw new \RuntimeException('the schema lookup failed');
     }
+
+    return (int) $a->fetch_row()[0] === 1 && (int) $b->fetch_row()[0] === 1;
 }
 
 /**
@@ -242,7 +248,11 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
  */
 function guestApprovalKeyCondition(\mysqli $db, string $keyEscaped): string
 {
-    $avail = approvalBindingSchemaAvailable($db);
+    try {
+        $avail = approvalBindingSchemaAvailable($db);
+    } catch (\Throwable $e) {
+        return '1 = 0';   // IT-RT18: a failed schema lookup opens nothing
+    }
     if (!$avail) {
         return "approval_url_key = '$keyEscaped'";
     }

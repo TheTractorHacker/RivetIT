@@ -304,8 +304,10 @@ if (!function_exists('approvalGateDeny')) {
     {
         global $session_name, $mysqli;
         $blockers = isset($GLOBALS['approval_gate_last_scope']) && $mysqli instanceof \mysqli ? approvalGateBlockers($mysqli, (array) $GLOBALS['approval_gate_last_scope']) : '';   // IT-RT17: which approval holds it
-        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what while a client sign-off approval is pending, without the level-3 permission (refused)" . ($blockers !== '' ? " [pending: $blockers]" : ''), $client_id, $entity_id);
-        flash_alert("You cannot $what while a client sign-off approval is pending" . ($blockers !== '' ? " ($blockers)" : '') . "; ask a level-3 user to do this.", 'error');
+        // IT-RT18: $nothingPending = the always-on rule (a flagged or portal-login contact): the message must not claim an approval is pending
+        $because = $nothingPending ? 'it is a level-3 action for a contact with a role or a portal login' : 'a client sign-off approval is pending';
+        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what" . ($nothingPending ? ' (a contact with a role or a portal login)' : ' while a client sign-off approval is pending') . ", without the level-3 permission (refused)" . (!$nothingPending && $blockers !== '' ? " [pending: $blockers]" : ''), $client_id, $entity_id);
+        flash_alert("You cannot $what: $because" . (!$nothingPending && $blockers !== '' ? " ($blockers)" : '') . "; ask a level-3 user to do this.", 'error');
         redirect();
     }
 }
@@ -373,5 +375,41 @@ if (!function_exists('taskRenameDeny')) {
         logAction("Task", "Modify", ($session_name ?? '') . " tried to rename task " . $storedRaw . " that has a client approval, without the level-3 permission (refused)", $client_id, $task_id);
         flash_alert("This task has a client approval, which was given for its current wording. Only a level-3 user can rename it.", 'error');
         redirect();
+    }
+}
+
+if (!function_exists('agentSelfEmailChangeHeld')) {
+    /**
+     * IT-RT18: the sign-off identity rule (portalApprovalSelfSignoffReason) recognises an agent by his CURRENT users.user_email, and every agent could change his own address in the
+     * profile with no level check (change it, answer a client's sign-off from a contact that carries the old address, change it back). An agent below Support level 3 (and not an
+     * administrator role) therefore keeps his address: name / title / phone / signature still save, a changed address is held and audited; level 3 or an administrator changes it
+     * (here or in the user admin). Pure question; the caller applies and audits it.
+     */
+    function agentSelfEmailChangeHeld(string $oldEmail, string $newEmail, int $supportLevel): bool
+    {
+        return $supportLevel < 3 && strcasecmp(trim($oldEmail), trim($newEmail)) !== 0;
+    }
+}
+
+if (!function_exists('approvalEmailVariants')) {
+    /**
+     * IT-RT18: the SQL-safe-to-LIKE pieces of an address for the agent identity match: [local-part without a +tag, domain]. 'tech+x@Corp.com' and 'tech@corp.com' reach the same mailbox
+     * on every common provider, so both are the same agent. Returns null for something that is not local@domain.
+     * @return array{0:string,1:string}|null
+     */
+    function approvalEmailVariants(string $email): ?array
+    {
+        $email = strtolower(trim($email));
+        $at = strrpos($email, '@');
+        if ($at === false || $at < 1 || $at === strlen($email) - 1) {
+            return null;
+        }
+        $local = substr($email, 0, $at);
+        $plus = strpos($local, '+');
+        if ($plus !== false && $plus > 0) {
+            $local = substr($local, 0, $plus);
+        }
+
+        return [$local, substr($email, $at + 1)];
     }
 }

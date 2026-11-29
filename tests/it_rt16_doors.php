@@ -124,6 +124,6 @@ $db->query("UPDATE task_approvals SET approval_status = 'pending'");
 dsF_ok($held_on_closed === 'oa@r16d.test', 'L3: the project-only approval of the department still holds the lock (the closed ticket\'s does not)');
 $db->query("DELETE FROM task_approvals WHERE approval_task_id = 50");
 $r = $contact($C, ['archive_contact' => 102, 'csrf_token' => 'x'], [], 2, 2);
-dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 10") === 0 && $val("SELECT contact_archived_at FROM contacts WHERE contact_id = 102") !== null, 'L4: IT-RT17: the approval left on the CLOSED ticket is WITHDRAWN when the gate is checked (row gone), so it no longer freezes the department: a level-2 archive then works');
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 10 AND approval_status = 'pending'") === 0 && $val("SELECT contact_archived_at FROM contacts WHERE contact_id = 102") !== null, 'L4: IT-RT17: the approval left on the CLOSED ticket is WITHDRAWN when the gate is checked (row gone), so it no longer freezes the department: a level-2 archive then works');
 dsF_ok(str_contains($logs($r), 'withdrawn: ticket #1 is closed'), 'L5: ... and the withdrawal is audited (one Task / Delete row naming the approval and the ticket)');
 dsF_done();

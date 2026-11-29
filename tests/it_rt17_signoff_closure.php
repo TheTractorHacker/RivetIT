@@ -165,6 +165,17 @@ dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") ==
 $r = $contact($edit + ['auth_method' => ''], 3, 3);
 dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === '' && in_array('revoke:40', $r['extra'] ?? [], true) && str_contains($logs($r), 'sign-in method'), 'N4: a level-3 "No Access" (auth_method posted as \'\') revokes the portal sign-in, ends the API tokens and is audited');
 
+foreach (['oidc', 'odoo'] as $m) {   // IT-RT18: the select only offers local / azure and posts '' for the others
+    $db->query("UPDATE users SET user_auth_method = '$m' WHERE user_id = 40");
+    $r = $contact($edit + ['auth_method' => ''], 3, 3);
+    dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === $m && !in_array('revoke:40', $r['extra'] ?? [], true), "N5 $m: a level-3 save of a contact whose login uses $m (form posts '') keeps the method and ends no API tokens");
+    $r = $contact($edit + ['auth_method' => $m], 3, 3);
+    dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === $m && !in_array('revoke:40', $r['extra'] ?? [], true), "N6 $m: the modal's own value (the method itself) is also a no-op");
+}
+$src = (string) file_get_contents(dirname(__DIR__) . '/agent/modals/contact/contact_edit.php');
+dsF_ok(str_contains($src, "Using <?php echo strtoupper(\$auth_method); ?> sign-in (unchanged)"), 'N7: the edit modal renders a non-local/azure method as the selected option');
+$db->query("UPDATE users SET user_auth_method = '' WHERE user_id = 40");
+
 require_once dirname(__DIR__) . '/includes/project_tasks.php';
 echo "-- (4) the ask: the asker confirms the recipient list\n";
 $seed(); $db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");

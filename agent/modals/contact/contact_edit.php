@@ -289,13 +289,13 @@ ob_start();
                     </div>
                 </div>
 
-                <?php if ($config_client_portal_enable == 1 && lookupUserPermission('module_client') < 3) { ?>
+                <?php if ($config_client_portal_enable == 1 && min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) < 3) { ?>   <?php /* IT-RT18: the server's rule is the LOWER of module_client / module_support */ ?>
                     <?php /* IT-RT14: the portal login (sign-in method, password, e-mail) decides who can answer the client's approvals: a level-3 action; the server ignores these fields below level 3 */ ?>
                     <input type="hidden" name="auth_method" value="<?php echo $auth_method; ?>">
                     <p class="text-muted small"><i class="fa fa-fw fa-lock"></i> The department portal login of a contact (create, sign-in method, password, e-mail) can only be changed by a level-3 user.</p>
                 <?php } ?>
 
-                <?php if ($config_client_portal_enable == 1 && lookupUserPermission('module_client') >= 3) { ?>
+                <?php if ($config_client_portal_enable == 1 && min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) >= 3) { ?>
                     <div class="authForm">
                         <div class="form-group">
                             <label>Department Portal</label>
@@ -307,6 +307,9 @@ ob_start();
                                     <option value="">No Access</option>
                                     <option value="local" <?php if ($auth_method == "local") { echo "selected"; } ?>>Using Set Password</option>
                                     <option value="azure" <?php if ($auth_method == "azure") { echo "selected"; } ?>>Using Azure Credentials</option>
+                                    <?php if ($auth_method !== '' && !in_array(strtolower((string) $auth_method), ['local', 'azure'], true)) { /* IT-RT18: oidc / odoo logins: shown as selected so a save keeps them */ ?>
+                                        <option value="<?php echo $auth_method; ?>" selected>Using <?php echo strtoupper($auth_method); ?> sign-in (unchanged)</option>
+                                    <?php } ?>
                                 </select>
                             </div>
                         </div>

@@ -271,7 +271,9 @@ if (isset($_POST['edit_contact'])) {
             // IT-RT16: a form saved with the portal switched off posts no sign-in method: that is "no change", not "blank the login's method" (it ended its API tokens)
             // IT-RT17: only when the field was NOT posted. The "No Access" option of the Department Portal select posts auth_method='' and means exactly that: the sign-in is revoked (and
             // the employee API tokens end below, as a changed method does); the round-16 rule treated every empty value as "no change" and made No Access silently do nothing.
-            if (!$auth_method_posted) {
+            // IT-RT18: ... but the select only offers local / azure, so a login on another method (oidc, odoo) is posted as '' by a form that merely shows "No Access" for it: '' revokes only
+            // a local / azure login; for any other stored method it is "no change" (the form now also renders that method as the selected option)
+            if (!$auth_method_posted || ((string) $auth_method === '' && !in_array(strtolower((string) ($linked_login['user_auth_method'] ?? '')), ['', 'local', 'azure'], true))) {
                 $auth_method = sanitizeInput((string) ($linked_login['user_auth_method'] ?? ''));
             }
             mysqli_query($mysqli, "UPDATE users SET user_name = '$name', user_email = '$email', user_auth_method = '$auth_method' WHERE user_id = $contact_user_id AND user_type = 2");
@@ -282,6 +284,11 @@ if (isset($_POST['edit_contact'])) {
             }
             if ($login_method_changed) {
                 portalApiRevokeTokens($mysqli, (int) $contact_user_id);   // IT-DS-109: a changed sign-in method ends employee API tokens
+                if ((string) $auth_method === '') {
+                    // IT-RT18: "No Access" also ends the login's live portal sessions (a signed-in session kept answering approvals; compare a password change)
+                    require_once __DIR__ . '/../../includes/security_sessions.php';
+                    secSessionsOnPasswordChange($mysqli, (int) $contact_user_id, null);
+                }
             }
 
             // Set password
@@ -1413,8 +1420,9 @@ if (isset($_GET['restore_contact'])) {
     // IT-RT16: restoring brings back an archived contact's primary role and its portal login (archive keeps contact_primary): while the department has a pending client approval
     // that is the same re-addressing as editing the e-mail or role, so it is a level-3 action then (approvalGateLockedFor)
     // IT-RT17: and ALWAYS (nothing pending needed) for a contact that is flagged or has a portal login: archive keeps the primary flag, and restoring brings the role and the login back
-    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client') || (approvalContactEditsLocked() && approvalContactFlagged($mysqli, $contact_id))) {
-        approvalGateDeny("restore contact $contact_name", $client_id, $contact_id, 'Contact');
+    $restore_pending = approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client');
+    if ($restore_pending || (approvalContactEditsLocked() && approvalContactFlagged($mysqli, $contact_id))) {
+        approvalGateDeny("restore contact $contact_name", $client_id, $contact_id, 'Contact', !$restore_pending);   // IT-RT18: the message says "pending" only when something is
     }
 
     // unArchive Contact User

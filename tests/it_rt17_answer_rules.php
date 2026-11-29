@@ -65,7 +65,7 @@ $guestCases = [
     'gm1' => [false, 702, false, 'rec@dept.example', 'shared', 'approved', 'M2: DB 2.6.238 (no bound column, no recipient table): the e-mailed link of an approval a level-3 user asked is ANSWERED (old code refused every guest answer)'],
     'gm2' => [false, 701, false, 'rec@dept.example', 'shared', 'pending', 'M3: DB 2.6.238: an approval asked by a level-2 technician is still NOT answerable from the e-mailed link (the strict pre-2.6.239 rule)'],
     'gm3' => [true, 702, true, 'rec@dept.example', 'rk', 'approved', 'M4: DB 2.6.239 applied: the same link of a bound approval still works through the recipient key (the fallback ends with the migration)'],
-    'gc1' => [true, 702, true, 'rec@dept.example', 'rk', 'GONE', 'C2: closed ticket: the mailed link of a bound approval answers nothing and the approval is WITHDRAWN (row gone)'],
+    'gc1' => [true, 702, true, 'rec@dept.example', 'rk', 'declined', 'C2: closed ticket: the mailed link of a bound approval answers nothing and the approval is WITHDRAWN (kept as declined + marker, IT-RT18)'],
     'ga1' => [true, 702, true, 'tech2@msp.example', 'rk', 'pending', 'A2: the recipient\'s own address is an ACTIVE level-2 agent account: the link is refused even though a level-3 user asked'],
     'ga2' => [true, 702, true, 'senior@msp.example', 'rk', 'approved', 'A3: ... while a level-3 colleague (administrator role) who is also a recipient answers (legitimate routing)'],
 ];
@@ -97,10 +97,10 @@ rt17_schema(true);
 echo "-- (2) closed ticket, portal\n";
 $a = $mk(702, true); $q("UPDATE tickets SET ticket_closed_at = NOW() WHERE ticket_id = 55");
 $portal($a, "shared$n");
-$okc($status($a) === 'GONE' && (int) $one("SELECT COUNT(*) FROM task_approval_recipients WHERE recipient_approval_id = $a") === 0, 'C1: the approval of a CLOSED ticket cannot be answered in the portal and is withdrawn with its recipient rows');
-$okc(count(array_filter($GLOBALS['T_log'], fn($l) => ($l[1] ?? '') === 'Delete' && str_contains((string) ($l[2] ?? ''), "approval #$a of task #801 withdrawn: ticket #55 is closed"))) === 1, 'C3: the withdrawal is audited (Task / Delete naming the approval and the ticket)');
+$okc($status($a) === 'declined' && (int) $one("SELECT COUNT(*) FROM task_approval_recipients WHERE recipient_approval_id = $a") === 0, 'C1: the approval of a CLOSED ticket cannot be answered in the portal and is withdrawn with its recipient rows');
+$okc(count(array_filter($GLOBALS['T_log'], fn($l) => ($l[1] ?? '') === 'Modify' && str_contains((string) ($l[2] ?? ''), "approval #$a of task #801 withdrawn: ticket #55 is closed"))) === 1, 'C3: the withdrawal is audited (Task / Delete naming the approval and the ticket)');
 $q("UPDATE tickets SET ticket_closed_at = NULL WHERE ticket_id = 55");
-$okc($status($a) === 'GONE', 'C4: reopening the ticket does not bring the approval back');
+$okc($status($a) === 'declined', 'C4: reopening the ticket does not bring the approval back');
 
 echo "-- (3) agent identities, portal\n";
 $a = $mk(702, true, 'tech2@msp.example'); $portal($a, "shared$n", 'tech2@msp.example');
