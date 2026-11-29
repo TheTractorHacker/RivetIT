@@ -14,11 +14,14 @@ $root = dirname(__DIR__);
 $fail = 0; $ok = function (bool $c, string $l) use (&$fail): void { echo ($c ? 'ok    ' : 'FAIL  ') . $l . "\n"; if (!$c) { $fail++; } };
 $a = strpos($src, 'function fwrite_ln('); $b = strpos($src, 'function zip_uploads(');
 eval(substr($src, $a, $b - $a));
-$names = ''; for ($i = 0; $i < 6000; $i++) { $names .= "`c{$i}trim(` AS `x{$i}`, "; }
-$text = 'select ' . $names . ' trim(BOTH \' \' FROM `a`) from t';
-$t0 = microtime(true); $r = backup_rename_extract_trim_from($text); $el = microtime(true) - $t0;
+$mk = function (int $n): string { $names = ''; for ($i = 0; $i < $n; $i++) { $names .= "`c{$i} trim(` AS `x{$i}`, "; } return 'select ' . $names . ' trim(BOTH \' \' FROM `a`) from t'; };
+$text = $mk(2000);
+$r = backup_rename_extract_trim_from($text);
 $ok(str_contains($r, 'kw_from') || str_contains($r, 'KW_FROM') || $r !== $text, 'the real TRIM(... FROM ...) is still renamed');
-$ok($el < 1.0, 'backtick names holding "trim(" are skipped: ' . round($el, 3) . 's');
+// IT-RT17: an absolute time limit cannot tell linear from quadratic at this size; compare how the time GROWS: 8x the input must cost far less than 64x the time (linear ~8x, quadratic ~64x)
+$best = function (string $q): float { $b = INF; for ($k = 0; $k < 3; $k++) { $t0 = microtime(true); backup_rename_extract_trim_from($q); $b = min($b, microtime(true) - $t0); } return max($b, 0.0005); };
+$t1 = $best($mk(1000)); $t8 = $best($mk(8000));
+$ok($t8 / $t1 < 24.0, 'backtick names holding "trim(" are skipped in linear time: 1000 names ' . round($t1, 4) . 's, 8000 names ' . round($t8, 4) . 's (ratio ' . round($t8 / $t1, 1) . ', limit 24)');
 $sock = (string) getenv('DSC_SOCK'); $db = (string) getenv('DSC_DB'); $u = (string) getenv('DSC_USER'); $pw = (string) getenv('DSC_PASS');
 if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "SKIP: part 2 skipped (no private scratch server)\n"; echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1); }
 preg_match('/function backup_dump_restorable\(.*?\n}\n/s', $src, $rm) || exit("FAIL backup_dump_restorable not found\n");
