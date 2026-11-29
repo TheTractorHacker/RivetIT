@@ -4,7 +4,7 @@
 # BEFORE: RIVETIT_RT17_BEFORE=1 uses the 4ec67ecea scripts. No database, no root.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-W="$(mktemp -d /tmp/rt17s.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP
+W="$(mktemp -d /tmp/rt17s.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP; mkdir -p "$W/tmp"; export TMPDIR="$W/tmp"
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 command -v php >/dev/null || { echo "SKIP: needs php"; exit 77; }
 [[ "$(id -u)" != 0 ]] || { echo "SKIP: unprivileged user only"; exit 77; }
