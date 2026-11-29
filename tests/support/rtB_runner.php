@@ -44,6 +44,17 @@ for ($i = 0, $N = count($tok); $i < $N; $i++) {
     eval($code);
 }
 foreach ((array) ($req['preload'] ?? []) as $pre) { require $root . '/' . $pre; }
+// IT-RT18: the ask handler REQUIRES recipients_digest (what the modal carries). A test that posts recipients_confirm and omits the key gets the honest digest
+// of the recipient set as it stands (a test that wants the missing / stale case posts the key: null or a wrong value).
+if (str_ends_with((string) $req['handler'], 'agent/post/task.php') && isset($_POST['add_ticket_task_approver']) && !empty($_POST['recipients_confirm']) && !array_key_exists('recipients_digest', $_POST)
+    && ($_POST['approval_scope'] ?? '') === 'client') {
+    require_once $root . '/includes/project_tasks.php';
+    $rtTid = intval($_POST['task_id'] ?? 0);
+    $rtRow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tasks.task_ticket_id, tasks.task_project_id, tickets.ticket_client_id, tickets.ticket_contact_id, projects.project_client_id FROM tasks LEFT JOIN tickets ON ticket_id = task_ticket_id LEFT JOIN projects ON project_id = task_project_id WHERE task_id = $rtTid")) ?: [];
+    $rtHasT = intval($rtRow['task_ticket_id'] ?? 0) > 0;
+    $rtDept = $rtHasT ? intval($rtRow['ticket_client_id'] ?? 0) : intval($rtRow['project_client_id'] ?? 0);
+    $_POST['recipients_digest'] = taskApprovalRecipientDigest(taskClientApprovalRecipientSet($mysqli, (string) ($_POST['approval_type'] ?? 'any'), $rtDept, $rtHasT ? intval($rtRow['ticket_contact_id'] ?? 0) : 0, $rtHasT));
+}
 register_shutdown_function(function () { if (!defined('RT_DONE')) { echo json_encode(['outcome' => 'fell-through'] + $GLOBALS['rt']) . "\n"; } });
 require $root . '/' . $req['handler'];
 
