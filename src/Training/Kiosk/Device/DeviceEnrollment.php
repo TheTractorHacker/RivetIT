@@ -95,9 +95,13 @@ final class DeviceEnrollment
         $ids = array_map(static fn($r) => (int) $r['asset_id'], $rows);
         $active = [];
         if ($ids !== []) {
-            foreach (Db::all($this->c->db, "SELECT kiosk_id, kiosk_asset_id, kiosk_label FROM training_kiosks WHERE kiosk_status = 'active' AND kiosk_asset_id IN ("
+            foreach (Db::all($this->c->db, "SELECT k.kiosk_id, k.kiosk_asset_id, k.kiosk_label, k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k
+                    JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_status = 'active' AND k.kiosk_asset_id IN ("
                 . implode(',', array_fill(0, count($ids), '?')) . ')', str_repeat('i', count($ids)), $ids) as $k) {
-                $active[(int) $k['kiosk_asset_id']] = ['id' => (int) $k['kiosk_id'], 'label' => (string) $k['kiosk_label']];
+                // IT-RT17: a device of ANOTHER department on an in-scope asset is neither named nor identified here (the 409s of the enroll paths already hide it): only that it is taken
+                $active[(int) $k['kiosk_asset_id']] = $scope === null || self::deptInScope($k, $scope)
+                    ? ['id' => (int) $k['kiosk_id'], 'label' => (string) $k['kiosk_label']]
+                    : ['id' => 0, 'label' => 'a device of another department', 'elsewhere' => true];
             }
         }
         $out = [];
@@ -177,10 +181,9 @@ final class DeviceEnrollment
      * enrolled - same shape as issueSlips' Odoo-source precheck - so a batch fails clean listing the
      * problem rather than half-applying over it (a genuinely reachable case: an asset archived by
      * another admin between page load and submit, not just a tampered request). Beyond that
-     * precheck, a later item's failure (e.g. a duplicate asset_id inside one submission, which the
-     * precheck does not deduplicate) does not roll back earlier items already committed - the same
-     * tolerance issueSlips already accepts; each item's row is its own transaction, exactly like
-     * each person's credential update is.
+     * precheck a later item's failure (a race with another admin) rolls the WHOLE batch back (IT-RT17: one
+     * transaction, the per-item ones nest inside it), and a duplicate asset_id inside one submission is
+     * refused up front.
      *
      * @param list<array{label:string, asset_id?:?int}> $items
      * @return string the Scratch token for agent/training_device_slips.php?t=
@@ -206,6 +209,10 @@ final class DeviceEnrollment
                 $assetIds[] = $assetId;
             }
             $clean[] = ['label' => $label, 'asset_id' => $assetId];
+        }
+        if (count($assetIds) !== count(array_unique($assetIds))) {
+            // IT-RT17: the same asset twice would give the first item's slip a code that the second item had already revoked ('re-enrolled')
+            throw ApiException::validation(['items' => 'The same asset is listed more than once. Keep one line per asset.']);
         }
         if ($assetIds !== []) {
             $ids = array_values(array_unique($assetIds));
@@ -278,12 +285,29 @@ final class DeviceEnrollment
                     [], ['conflicts' => array_map(static fn($r) => ['asset_id' => (int) $r['kiosk_asset_id'], 'label' => (string) $r['kiosk_label']], $existing)]);
             }
         }
-        $batch = [];
-        foreach ($clean as $it) {
-            $r = $this->issueCode($it['asset_id'], $it['label'], $defaultClientId, $replace, $expiresAt);
-            $batch[] = ['kiosk_id' => $r['kiosk_id'], 'label' => $r['label'], 'code' => $r['code'],
-                        'expires_on' => substr($r['expires_at'], 0, 10), 'unlisted' => $r['unlisted']];
-            unset($r);
+        // IT-RT17: the whole batch is ONE transaction (the per-item Db::tx() calls nest inside it): an item that fails after the prechecks (an asset archived or enrolled by someone else
+        // in between) rolls back the earlier items too, so no orphan pending code is left and, with $replace, no earlier asset's live device has been revoked. The audit rows of the items
+        // are written after the commit, so a rolled-back batch leaves no 'issued' audit/log row either.
+        $this->auditQueue = [];
+        try {
+            $batch = Db::tx($db, function () use ($clean, $defaultClientId, $replace, $expiresAt): array {
+                $out = [];
+                foreach ($clean as $it) {
+                    $r = $this->issueCode($it['asset_id'], $it['label'], $defaultClientId, $replace, $expiresAt);
+                    $out[] = ['kiosk_id' => $r['kiosk_id'], 'label' => $r['label'], 'code' => $r['code'],
+                              'expires_on' => substr($r['expires_at'], 0, 10), 'unlisted' => $r['unlisted']];
+                    unset($r);
+                }
+                return $out;
+            });
+        } catch (\Throwable $e) {
+            $this->auditQueue = null;
+            throw $e;
+        }
+        $queued = $this->auditQueue ?? [];
+        $this->auditQueue = null;
+        foreach ($queued as $a) {
+            $this->audit(...$a);
         }
 
         $json = json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -671,8 +695,15 @@ final class DeviceEnrollment
         return ['actor_type' => 'user', 'actor_user_id' => $this->c->userId, 'user_agent' => $this->c->userAgent];
     }
 
+    /** @var list<array>|null IT-RT17: audit calls held back while a batch transaction is open (null = write at once) */
+    private ?array $auditQueue = null;
+
     private function audit(string $event, int $kioskId, string $action, string $summary, array $meta): void
     {
+        if ($this->auditQueue !== null) {
+            $this->auditQueue[] = [$event, $kioskId, $action, $summary, $meta];
+            return;
+        }
         try {
             (new AuditService($this->c->db))->log($event, $this->c->userId, 'training_kiosk', $kioskId, $action, $summary, $meta);
         } catch (\Throwable $e) {

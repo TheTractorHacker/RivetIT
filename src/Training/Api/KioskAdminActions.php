@@ -238,7 +238,7 @@ final class KioskAdminActions
     {
         Access::apiKiosk(3);
         $r = (new DeviceEnrollment($c, self::keys()))->setForcedShared((int) $a->int('kiosk_id', true, 1), (bool) $a->bool('forced_shared', true));
-        return ['label' => $r['label'], 'forced_shared' => $r['forced_shared'], 'personal' => $r['personal']];
+        return ['label' => $r['label'], 'forced_shared' => $r['forced_shared'], 'personal' => self::scrubPersonal($r['personal'])];
     }
 
     /** POST kiosk_revoke {kiosk_id, reason} (kiosk 3). */
@@ -268,8 +268,18 @@ final class KioskAdminActions
     {
         Access::apiKiosk(3);
         $r = (new DeviceEnrollment($c, self::keys()))->reissue((int) $a->int('kiosk_id', true, 1));
-        return ['start_url' => $r['start_url'], 'open_url' => $r['open_url'], 'label' => $r['label'], 'personal' => $r['personal'],
+        return ['start_url' => $r['start_url'], 'open_url' => $r['open_url'], 'label' => $r['label'], 'personal' => self::scrubPersonal($r['personal']),
                 'unlisted' => $r['unlisted'], 'device_expires_at' => self::iso($r['expires_at_utc'])];
+    }
+
+    /** IT-RT17: the device owner's name is Assets data (as in kiosk_list): a role without Assets access gets the contact id only. @param ?array{id:int,name:string} $p */
+    private static function scrubPersonal(?array $p): ?array
+    {
+        if ($p === null || Access::canAssets()) {
+            return $p;
+        }
+
+        return ['id' => (int) ($p['id'] ?? 0), 'name' => ''];
     }
 
     /** POST kiosk_clear_cooldown {kiosk_id, reason} (kiosk >= 2). */
@@ -303,7 +313,16 @@ final class KioskAdminActions
     {
         Access::apiKiosk(3);
         $f = new FleetLinks($c);
-        return ['links' => $f->listLinks(), 'pending' => $f->pending(), 'can_assets' => Access::canAssets()];
+        $pending = $f->pending();
+        if (!Access::canAssets()) {
+            // IT-RT17: the asset a pending fleet device matched is Assets data: a role without Assets access sees the device (label, serial, note), not the asset's name
+            foreach ($pending as $i => $p) {
+                if (is_array($p['asset'] ?? null)) {
+                    $pending[$i]['asset']['name'] = '';
+                }
+            }
+        }
+        return ['links' => $f->listLinks(), 'pending' => $pending, 'can_assets' => Access::canAssets()];
     }
 
     /**
