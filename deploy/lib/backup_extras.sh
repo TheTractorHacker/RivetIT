@@ -89,8 +89,9 @@ backup_write_checksum() {
     hash="$(sha256sum "${enc}" | awk '{print $1}')"
     # A random sibling name (O_EXCL) renamed over the final name: a symlink planted at <enc>.sha256 in the web-writable backup directory
     # is replaced, never written through (IT-DS-twin-R11).
-    local tmp
-    tmp="$(mktemp -p "$(rivetit_stage_root)" .sha.XXXXXXXX)"
+    local tmp sroot
+    sroot="$(rivetit_stage_root)" || return 1   # IT-RT17: not inside the mktemp substitution (a refused stage root made mktemp fall back to /tmp)
+    tmp="$(mktemp -p "${sroot}" .sha.XXXXXXXX)"
     printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${tmp}"
     chmod 600 "${tmp}"
     rivetit_publish "${tmp}" "${enc}.sha256"; rm -f -- "${tmp}"
