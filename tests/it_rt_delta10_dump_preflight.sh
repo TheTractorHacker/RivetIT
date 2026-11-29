@@ -176,12 +176,16 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   [[ "$(run "$T/good.sql")" == 0 ]] && grep -q "scratch instance passed" "$T/out" && ok "test import on an isolated scratch instance passes" || { bad "scratch import"; cat "$T/out"; }
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "the throwaway schema is dropped again" || bad "throwaway schema left behind"
   # IT-RT15: schemas left by a run killed hard on an operator's scratch server are swept: a dead pid (empty or old tables) goes, a live pid and a fresh table stay
-  mariadb -S "$D2/s.sock" -uroot -e "CREATE DATABASE rcheck_999999_1; CREATE TABLE rcheck_999999_1.old (a int); CREATE DATABASE rcheck_$$_2; CREATE DATABASE rcheck_999998_3; CREATE TABLE rcheck_999998_3.fresh (a int); CREATE DATABASE rcheck_999997_4"
+  mariadb -S "$D2/s.sock" -uroot -e "CREATE DATABASE rcheck_999999_1; CREATE TABLE rcheck_999999_1.old (a int); CREATE DATABASE rcheck_$$_2; CREATE DATABASE rcheck_999998_3; CREATE TABLE rcheck_999998_3.fresh (a int); CREATE DATABASE rcheck_999997_4; CREATE DATABASE rcheck_1_5; CREATE TABLE rcheck_1_5.old (a int); CREATE DATABASE rcheck_999995_7; CREATE VIEW rcheck_999995_7.v AS SELECT 1 AS a"
   # (RIVETIT_RCHECK_STALE_DAYS=0 only for the dead-pid schema's table to count as old: a table cannot be back-dated)
   RIVETIT_RCHECK_STALE_DAYS=0 run "$T/good.sql" >/dev/null
   left="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'" | tr '\n' ' ')"
   [[ "$left" != *rcheck_999999_1* ]] && ok "IT-RT15: a stale rcheck_ schema of a dead pid is dropped" || bad "stale rcheck_ schema left: $left"
   [[ "$left" == *rcheck_$$_2* && "$left" == *rcheck_999997_4* ]] && ok "IT-RT15/16: a schema with a live pid and a still-EMPTY schema of another host (no table yet) are kept" || bad "live/empty schema dropped: $left"
+  # IT-RT17: pid 1 is alive but belongs to another user (kill -0 answers EPERM): not dead; a schema with only a VIEW (views have no table timestamp) is not "old"
+  [[ "$left" == *rcheck_1_5* ]] && ok "IT-RT17: a schema whose pid is alive under another user (EPERM) is kept" || bad "EPERM pid schema dropped: $left"
+  [[ "$left" == *rcheck_999995_7* ]] && ok "IT-RT17: a views-only schema is kept" || bad "views-only schema dropped: $left"
+  mariadb -S "$D2/s.sock" -uroot -e "DROP DATABASE IF EXISTS rcheck_1_5; DROP DATABASE IF EXISTS rcheck_999995_7"
   mariadb -S "$D2/s.sock" -uroot -e "DROP DATABASE IF EXISTS rcheck_999997_4; CREATE DATABASE IF NOT EXISTS rcheck_999998_3; CREATE TABLE IF NOT EXISTS rcheck_999998_3.fresh (a int)"
   run "$T/good.sql" >/dev/null
   left="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'" | tr '\n' ' ')"

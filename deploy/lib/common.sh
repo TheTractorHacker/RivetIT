@@ -789,15 +789,18 @@ sql_dump_preflight() {
         fi
     fi
     # IT-RT15: an operator's scratch server never lost the rcheck_<pid>_<n> schemas of runs killed hard (SIGKILL / OOM / power): each holds a full copy of a dump. Dropped here when
-    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables). IT-RT16: a schema with NO table yet is never swept (a concurrent run on another host has just created it, before its first CREATE TABLE).
+    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables). IT-RT16/17: a schema with NO base table yet (empty, or views only) is never swept (a concurrent run on another host has just created it, before its first CREATE TABLE).
     if [[ -z "${_PREFLIGHT_TEMP_PID}" ]]; then
         local stale_days="${RIVETIT_RCHECK_STALE_DAYS:-1}"
         [[ "${stale_days}" =~ ^[0-9]{1,3}$ ]] || stale_days=1
-        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND EXISTS (SELECT 1 FROM information_schema.TABLES t0 WHERE t0.TABLE_SCHEMA = s.SCHEMA_NAME) AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL ${stale_days} DAY)" stale_s stale_pid
+        # IT-RT17: the knob exists for a test (a table cannot be back-dated); a production run never sweeps schemas younger than a day (0 would drop another host's live one)
+        if (( 10#${stale_days} < 1 )) && [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" != "1" ]]; then stale_days=1; fi
+        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND EXISTS (SELECT 1 FROM information_schema.TABLES t0 WHERE t0.TABLE_SCHEMA = s.SCHEMA_NAME AND t0.TABLE_TYPE = 'BASE TABLE') AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL ${stale_days} DAY)" stale_s stale_pid
         while IFS= read -r stale_s; do
             [[ "${stale_s}" =~ ^rcheck_([0-9]+)_[0-9]+$ ]] || continue
             stale_pid="${BASH_REMATCH[1]}"
-            if ! kill -0 "${stale_pid}" 2>/dev/null; then
+            # IT-RT17: "not alive" means kill -0 fails AND /proc/<pid> is gone (a live process of another user answers kill -0 with EPERM, which is also a failure)
+            if ! kill -0 "${stale_pid}" 2>/dev/null && [[ ! -d "/proc/${stale_pid}" ]]; then
                 mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${stale_s}\`" >/dev/null 2>&1 || true
             fi
         done < <(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${stale_q}" 2>/dev/null || true)
