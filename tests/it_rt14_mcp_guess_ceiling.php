@@ -43,8 +43,10 @@ dsF_ok(OAuthHttp::guessCeilingSpent($db, 'cid-A'), '1g: other families\' rows (a
 $db->query("DELETE FROM logs");
 for ($b = 1; $b <= 170; $b++) { $from('10.' . intdiv($b, 250) . '.' . ($b % 250) . '.1'); for ($i = 0; $i < 25; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client', 'cid-A'); } }   // IT-RT16: the oldest rows are removed when full
 dsF_ok($rows() <= OAuthHttp::GUESS_ALL_ROWS, '1h: the install-wide row cap bounds the table (' . $rows() . ' rows from 170 addresses)');
+$from('10.0.1.1');
+dsF_ok(OAuthHttp::guessCeilingSpent($db, 'cid-A') && $rows() === OAuthHttp::GUESS_ALL_ROWS, '1i: IT-RT17: the FIRST address (counted before the cap filled) is still locked: nothing is evicted to make room (rows ' . $rows() . ')');
 $from('10.0.170.1');
-dsF_ok(OAuthHttp::guessCeilingSpent($db, 'cid-A'), '1i: and the address that wrote last (the newest rows are kept; IT-RT16: the oldest are removed when full) is refused');
+dsF_ok(!OAuthHttp::guessCeilingSpent($db, 'cid-A'), '1j: IT-RT17: a bucket that arrives after the install-wide cap is full has no counted rows (the per-minute counters still apply to it): the accepted residual, about 160 buckets at 25 rows');
 // static: the token endpoint uses both
 $t = (string) file_get_contents($root . '/oauth/token.php');
 dsF_ok(str_contains($t, 'guessCeilingSpent($mysqli)') && str_contains($t, 'guessCeilingSpent($mysqli, $clientId)') && str_contains($t, 'recordGuessFailure($mysqli') && str_contains($t, 'countsAsGuess('), '2: oauth/token.php checks the ceiling before any lookup and records failed grants');

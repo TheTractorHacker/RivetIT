@@ -127,7 +127,7 @@ final class OAuthHttp
     public const GUESS_BUCKET_MAX = 20;       // IT-RT16: failures of ONE client_id from one address bucket (a disabled / misconfigured client behind a shared egress locks only itself)
     public const GUESS_BUCKET_ANY_MAX = 60;   // IT-RT16: failures of ANY client_id from one address bucket (a flood of made-up client ids)
     public const GUESS_BUCKET_ROWS = 70;
-    public const GUESS_ALL_ROWS = 4000;       // IT-RT16: when full, the OLDEST rows are removed to make room (it used to stop writing: about 160 buckets switched the DB brake off for every fresh one)
+    public const GUESS_ALL_ROWS = 4000;       // IT-RT17: install-wide cap of counted rows inside the window; when full nothing is deleted and a bucket without rows is not counted (see recordGuessFailure)
     public const GUESS_WINDOW = 600;
 
     /**
@@ -199,8 +199,11 @@ final class OAuthHttp
                 return;
             }
             if ($all >= self::GUESS_ALL_ROWS) {
-                // IT-RT16: make room by removing the oldest counted rows (a flood from many buckets can no longer switch the brake off for every fresh bucket)
-                $db->query("DELETE FROM logs WHERE log_type = 'MCP OAuth' AND log_action = 'Failed' ORDER BY log_id ASC LIMIT 200");
+                // IT-RT17: NOTHING is deleted to make room. The R16 eviction (DELETE ... ORDER BY log_id LIMIT 200) removed audit history of any age and the oldest LIVE rows, which
+                // unlocked buckets that had already hit the ceiling (about 70 rotating /64s never reached it). When the install-wide cap of rows inside the window is full, a
+                // failure of a bucket that has no row yet is simply not counted here (it is also not mirrored to audit_events: the cap bounds both writes); the per-minute counters
+                // (Redis or the local slot file) still apply to it, and every bucket that is already counted keeps its rows and its lock until the window passes.
+                return;
             }
             $tag = self::clientTag($clientId);
             \ITFlow\Integration\IntegrationAuth::audit($db, 'MCP OAuth', 'Failed', 'Token request refused (' . preg_replace('/[^a-z_]/', '', $error) . ')' . ($tag !== '' ? ' [c:' . $tag . ']' : ''), 0, self::clientIp());

@@ -30,11 +30,24 @@ for ($i = 0; $i < 45; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client
 dsF_ok(OAuthHttp::guessCeilingSpent($db), '2: a flood of made-up client ids (60 failures of any ids) refuses the whole bucket before any lookup');
 // install-wide cap: oldest rows are removed, a fresh bucket is still counted
 $db->query("DELETE FROM logs");
-for ($i = 0; $i < OAuthHttp::GUESS_ALL_ROWS; $i++) { $db->query("INSERT INTO logs SET log_type = 'MCP OAuth', log_action = 'Failed', log_description = 'Token request refused (invalid_client)', log_ip = '192.0.2." . ($i % 250) . "'"); }
+$now = rivetGuardNow($db);   // the rows are stamped with the company clock, as every writer does (rivetLogsFloorIdSince reads the window by it)
+for ($i = 0; $i < OAuthHttp::GUESS_ALL_ROWS; $i++) { $db->query("INSERT INTO logs SET log_type = 'MCP OAuth', log_action = 'Failed', log_description = 'Token request refused (invalid_client)', log_ip = '192.0.2." . ($i % 250) . "', log_created_at = $now"); }
 $before = $rows();
 $from('203.0.113.77');
 for ($i = 0; $i < 20; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client', 'x-client'); }
-dsF_ok($before === OAuthHttp::GUESS_ALL_ROWS && $rows() <= OAuthHttp::GUESS_ALL_ROWS + 20 && OAuthHttp::guessCeilingSpent($db, 'x-client'), '3: with the install-wide cap full a FRESH address is still counted (the oldest rows were removed): ' . $rows() . ' rows');
+dsF_ok($before === OAuthHttp::GUESS_ALL_ROWS && $rows() === OAuthHttp::GUESS_ALL_ROWS && !OAuthHttp::guessCeilingSpent($db, 'x-client'), '3: IT-RT17: with the install-wide cap full NOTHING is deleted (no row of any age, no live bucket evicted) and a fresh address is not counted: ' . $rows() . ' rows');
+// IT-RT17: audit history of any age is never removed to make room, and a locked bucket stays locked while others flood
+$db->query("DELETE FROM logs");
+for ($i = 0; $i < 30; $i++) { $db->query("INSERT INTO logs SET log_type = 'MCP OAuth', log_action = 'Failed', log_description = 'old campaign', log_ip = '192.0.2.9', log_created_at = $now - INTERVAL 20 DAY"); }
+$now = rivetGuardNow($db);   // the rows are stamped with the company clock, as every writer does (rivetLogsFloorIdSince reads the window by it)
+for ($i = 0; $i < OAuthHttp::GUESS_ALL_ROWS; $i++) { $db->query("INSERT INTO logs SET log_type = 'MCP OAuth', log_action = 'Failed', log_description = 'Token request refused (invalid_client)', log_ip = '192.0.2." . ($i % 250) . "', log_created_at = $now"); }
+$hist = fn() => (int) $db->query("SELECT COUNT(*) FROM logs WHERE log_description = 'old campaign'")->fetch_row()[0];
+$from('203.0.113.78');
+for ($i = 0; $i < 5; $i++) { OAuthHttp::recordGuessFailure($db, 'invalid_client', 'y-client'); }
+dsF_ok($hist() === 30, '3b: IT-RT17: the 30 historical rows (20 days old) survive a flood at the cap (the R16 eviction deleted them oldest first)');
+$from('203.0.113.79');
+for ($i = 0; $i < 20; $i++) { $db->query("INSERT INTO logs SET log_type = 'MCP OAuth', log_action = 'Failed', log_description = 'Token request refused (invalid_client) [c:" . substr(hash('sha256', 'z-client'), 0, 12) . "]', log_ip = '203.0.113.79', log_created_at = $now"); }
+dsF_ok(OAuthHttp::guessCeilingSpent($db, 'z-client'), '3c: a bucket at its ceiling stays locked: no later write removes its rows');
 $t = (string) file_get_contents($root . '/oauth/token.php');
 dsF_ok(str_contains($t, 'guessCeilingSpent($mysqli, $clientId)') && str_contains($t, 'recordGuessFailure($mysqli, (string) $body[\'error\'], (string) $clientId)'), '4: oauth/token.php passes the client_id to both calls');
 $db->query("DELETE FROM logs");
