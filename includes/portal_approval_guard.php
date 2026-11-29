@@ -216,8 +216,10 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
         if (!$c || $c['contact_archived_at'] !== null) {
             return 'the recipient contact no longer exists or was archived';
         }
+        // IT-RT17: a role GAINED since the ask (or a new e-mail address) re-addresses the sign-off; a role that was only LOST (somebody else became the primary contact and the implicit
+        // reset cleared this one's flag, a flag was removed) changes nothing about who may be asked and no longer locks the recipient out
         if (strtolower(trim((string) $c['contact_email'])) !== strtolower(trim((string) $rec['recipient_email']))
-            || (int) $c['contact_primary'] !== (int) $rec['recipient_primary'] || (int) $c['contact_technical'] !== (int) $rec['recipient_technical'] || (int) $c['contact_billing'] !== (int) $rec['recipient_billing']) {
+            || (int) $c['contact_primary'] > (int) $rec['recipient_primary'] || (int) $c['contact_technical'] > (int) $rec['recipient_technical'] || (int) $c['contact_billing'] > (int) $rec['recipient_billing']) {
             return 'the recipient contact\'s e-mail address or role changed after the approval was asked';
         }
         // the recipient must still belong to the task's department

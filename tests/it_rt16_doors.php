@@ -74,7 +74,10 @@ $r = $contact($C, [], ['bulk_restore_contacts' => 1, 'csrf_token' => 'x', 'conta
 dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 104") !== null && str_contains($flash($r), 'not restored'), 'E7: bulk_restore_contacts skips it below level 3 and says so (' . substr($flash($r), 0, 120) . ')');
 $seed(false);
 $r = $contact($C, ['restore_contact' => 104, 'csrf_token' => 'x'], [], 2, 2);
-dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 104") === null, 'E8: nothing pending: level 2 restores as before');
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 104") !== null, 'E8: IT-RT17: nothing pending, but 104 is archived with contact_primary = 1: level 2 cannot bring the role back by restoring it');
+$db->query("UPDATE contacts SET contact_primary = 0 WHERE contact_id = 104");
+$r = $contact($C, ['restore_contact' => 104, 'csrf_token' => 'x'], [], 2, 2);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 104") === null, 'E8b: a PLAIN archived contact is restored by level 2 when nothing is pending');
 
 echo "-- (d) task rename after a client approval\n";
 foreach (['pending', 'approved', 'declined'] as $st) {

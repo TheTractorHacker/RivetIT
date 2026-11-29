@@ -189,4 +189,58 @@ dsF_ok($n() === 0 && str_contains($flash($r), 'closed'), 'Q5: a closed ticket ca
 $db->query("UPDATE tickets SET ticket_closed_at = NULL WHERE ticket_id = 1");
 $r = $ask(['recipients_confirm' => 1], 2);
 dsF_ok($n() === 0, 'Q6: level 2 still cannot ask a client approval');
+
+echo "-- (5) lows: names, archive scope, restore, rotate, blockers, ask without a department\n";
+// keep the approved wording byte for byte (a non-rename save by level 2)
+$seed(); $db->query("UPDATE tasks SET task_name = 'Reboot <b>now</b>' WHERE task_id = 10"); $db->query("UPDATE task_approvals SET approval_status = 'approved' WHERE approval_id = 501");
+putenv('RT12_LEVEL=2'); $r = rtB_run('agent/post/task.php', [], ['edit_ticket_task' => 1, 'csrf_token' => 'x', 'task_id' => 10, 'name' => 'Reboot <b>now</b>', 'completion_estimate' => 5], 1, true, ['tests/support/rt14_stub_task.php']); putenv('RT12_LEVEL');
+dsF_ok((string) $val("SELECT task_name FROM tasks WHERE task_id = 10") === 'Reboot <b>now</b>' && (int) $val("SELECT task_completion_estimate FROM tasks WHERE task_id = 10") === 5, 'T1: a level-2 save that is NOT a rename leaves the approved wording as stored (no strip_tags rewrite) and still saves the other fields');
+putenv('RT12_LEVEL=2'); $r = rtB_run('agent/post/task.php', [], ['edit_ticket_task' => 1, 'csrf_token' => 'x', 'task_id' => 10, 'name' => 'Something else', 'completion_estimate' => 5], 1, true, ['tests/support/rt14_stub_task.php']); putenv('RT12_LEVEL');
+dsF_ok((string) $val("SELECT task_name FROM tasks WHERE task_id = 10") === 'Reboot <b>now</b>', 'T1b: a real rename is still refused');
+// ask on a ticket with no department
+$seed(); $db->query("DELETE FROM task_approvals"); $db->query("UPDATE tickets SET ticket_client_id = 0 WHERE ticket_id = 1");
+$r = $ask(['recipients_confirm' => 1]);
+dsF_ok($n() === 0 && str_contains($flash($r), 'no department'), 'T2: a client approval on a department-less ticket is refused at the ask (it could never be answered)');
+// archive scope: a plain leaver is not frozen by a pending approval, a flagged contact is, with the blocker named
+$seed(); $db->query("INSERT INTO contacts SET contact_id = 110, contact_name = 'Plain Leaver', contact_email = 'pl@r17d.test', contact_client_id = 1");
+$r = $contact([], 2, 2, ['archive_contact' => 110, 'csrf_token' => 'x']);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 110") !== null, 'T3: a PLAIN contact (no flag, no login, not a recipient) is archived by level 2 although the department has a pending approval');
+$r = $contact([], 2, 2, ['archive_contact' => 105, 'csrf_token' => 'x']);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 105") === null && str_contains($flash($r), "ticket T1, task 'Reboot'"), 'T3b: a flagged contact is held and the refusal NAMES the blocking approval (' . substr($flash($r), 0, 120) . ')');
+$r = $contact([], 2, 2, ['archive_contact' => 101, 'csrf_token' => 'x']);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 101") === null, 'T3c: the ticket contact of the pending approval is held too');
+// restore of a flagged archived contact at level 2 with nothing pending
+$seed(); $db->query("DELETE FROM task_approvals"); $db->query("UPDATE contacts SET contact_archived_at = NOW() WHERE contact_id IN (102, 105)");
+$r = $contact([], 2, 2, ['restore_contact' => 105, 'csrf_token' => 'x']);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 105") !== null, 'T4: level 2 cannot restore an archived FLAGGED contact (nothing pending): the role comes back with it');
+$r = $contact([], 2, 2, ['restore_contact' => 102, 'csrf_token' => 'x']);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 102") === null, 'T4b: a plain archived contact is restored by level 2');
+// bulk archive: a primary contact is skipped AND keeps its login
+$seed(); $db->query("DELETE FROM task_approvals"); $db->query("UPDATE contacts SET contact_primary = 1 WHERE contact_id = 103");
+$r = $contact(['bulk_archive_contacts' => 1, 'csrf_token' => 'x', 'contact_ids' => [103]], 3, 3);
+dsF_ok($val("SELECT contact_archived_at FROM contacts WHERE contact_id = 103") === null && $val("SELECT user_archived_at FROM users WHERE user_id = 40") === null, 'T5: bulk_archive_contacts skips the primary contact AND no longer archives its portal login');
+// key rotation retires the per-recipient links (the claim had no test); a contact move retires only the moved person's own link
+require_once dirname(__DIR__) . '/includes/task_approval_guard.php';
+if (!function_exists('randomString')) { function randomString($n = 32) { return substr(bin2hex(random_bytes($n)), 0, $n); } }
+$seed(); $db->query("INSERT INTO task_approval_recipients SET recipient_approval_id = 501, recipient_contact_id = 105, recipient_email = 'ft@r17d.test', recipient_key = 'rkB'");
+$k0 = (string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 501");
+approvalRotateKey($db, 501, 105);
+dsF_ok((string) $val("SELECT approval_url_key FROM task_approvals WHERE approval_id = 501") !== $k0 && $val("SELECT recipient_key FROM task_approval_recipients WHERE recipient_contact_id = 105") === null && (string) $val("SELECT recipient_key FROM task_approval_recipients WHERE recipient_contact_id = 101") === 'rkA', 'K1: approvalRotateKey($id, $contactId) retires the shared key and ONLY that contact\'s link (the other recipient keeps rkA)');
+approvalRotateKey($db, 501);
+dsF_ok($val("SELECT COUNT(*) FROM task_approval_recipients WHERE recipient_approval_id = 501 AND recipient_key IS NOT NULL") === '0', 'K2: approvalRotateKey($id) retires every recipient link (the department / contact change)');
+// recipient rows do not outlive the approval
+$seed(); approvalsWithdrawForClosedTickets($db, [], 'test');
+$db->query("UPDATE tickets SET ticket_closed_at = NOW() WHERE ticket_id = 1"); $db->query("DELETE FROM task_approvals WHERE approval_id = 502");
+approvalRecipientsPurge($db);
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approval_recipients WHERE recipient_approval_id = 501") === 1, 'K3: approvalRecipientsPurge keeps the rows of a live approval');
+$db->query("DELETE FROM task_approvals WHERE approval_id = 501"); approvalRecipientsPurge($db);
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approval_recipients") === 0, 'K4: ... and removes the rows whose approval is gone');
+// the outtake log text keeps a raw backslash-quote name
+$src = (string) file_get_contents(dirname(__DIR__) . '/functions.php');
+foreach (['logOneLine', 'logDescriptionStored'] as $fn) { if (!function_exists($fn) && preg_match('/^function ' . $fn . '\(.*?^}\n/ms', $src, $m)) { eval($m[0]); } }
+$session_name = 'x'; $GLOBALS['session_name'] = 'x';
+$raw = "Outtake form signed by x\\'y \u{2014} PDF attached (f.pdf)";
+$esc = preg_replace('/([\'"])/', '\\\\$1', $raw);
+dsF_ok(logDescriptionStored($raw, false) !== $raw && logDescriptionStored($esc, false) === $raw && str_contains((string) file_get_contents(dirname(__DIR__) . '/includes/outtake_functions.php'), "logAction(\"Outtake\", \"Sign\", preg_replace('/(["), 'O1: a raw signer name with a backslash-quote is stored as typed once the outtake call escapes every quote (before, logAction un-escaped it)');
+
 dsF_done();

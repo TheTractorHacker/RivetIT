@@ -148,7 +148,9 @@ if (isset($_GET['approve_ticket_task'])) {
 
     $refusal = clientApprovalAnswerReason($mysqli, $approval_row, 'guest', ['recipient_key' => $url_key_raw]);
     if ($refusal !== '') {
-        logAction('Task', 'Blocked', 'Guest approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') refused: ' . $refusal, 0, $task_id);
+        // IT-RT17: the audit row carries the task's department (it was 0 and did not show in the department's own log)
+        $audit_dept = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0) FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = $task_id"));
+        logAction('Task', 'Blocked', 'Guest approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') refused: ' . $refusal, (int) ($audit_dept[0] ?? 0), $task_id);
         flash_alert('This approval cannot be answered from this link. Please contact us.', 'warning');
         redirect();
     }

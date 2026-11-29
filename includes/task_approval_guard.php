@@ -201,8 +201,91 @@ if (!function_exists('approvalGateLockedFor')) {
         if ($level >= 3) {
             return false;
         }
+        $GLOBALS['approval_gate_last_scope'] = $scope;   // IT-RT17: approvalGateDeny() names what blocks
 
         return approvalGatePending($mysqli, $scope);
+    }
+}
+
+if (!function_exists('approvalGateBlockers')) {
+    /**
+     * IT-RT17: which pending client approvals hold a gate, for the refusal message ("ticket T-12 'subject', task 'Reboot'"): up to 3, no ids of other departments (the scope already is the
+     * acting user's own). A short plain string, '' when none or on a database error.
+     */
+    function approvalGateBlockers(\mysqli $mysqli, array $scope): string
+    {
+        try {
+            $parts = [];
+            if (($t = intval($scope['ticket'] ?? 0)) > 0) { $parts[] = "tasks.task_ticket_id = $t"; }
+            if (($p = intval($scope['project'] ?? 0)) > 0) { $parts[] = "(tasks.task_project_id = $p AND (tasks.task_ticket_id IS NULL OR tasks.task_ticket_id = 0))"; }
+            if (($c = intval($scope['client'] ?? 0)) > 0) {
+                $parts[] = "tasks.task_ticket_id IN (SELECT ticket_id FROM tickets WHERE ticket_client_id = $c)";
+                $parts[] = "tasks.task_project_id IN (SELECT project_id FROM projects WHERE project_client_id = $c)";
+            }
+            $ids = array_values(array_filter(array_map('intval', (array) ($scope['tasks'] ?? []))));
+            if ($ids) { $parts[] = 'tasks.task_id IN (' . implode(',', $ids) . ')'; }
+            if (!$parts) { return ''; }
+            $res = mysqli_query($mysqli, "SELECT tasks.task_name, tickets.ticket_prefix, tickets.ticket_number FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+                WHERE approval_scope = 'client' AND approval_status = 'pending' AND (" . implode(' OR ', $parts) . ") ORDER BY approval_id LIMIT 3");
+            $out = [];
+            while ($res && ($r = mysqli_fetch_row($res))) {
+                $out[] = ($r[1] !== null ? 'ticket ' . $r[1] . $r[2] . ', ' : '') . "task '" . mb_strimwidth((string) $r[0], 0, 40, '...', 'UTF-8') . "'";
+            }
+
+            return implode('; ', $out);
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+}
+
+if (!function_exists('approvalContactFlagged')) {
+    /** IT-RT17: is the contact flagged primary / technical / billing or does it have a portal login? (restoring such an archived contact brings the role and the login back: level 3). Fails closed. */
+    function approvalContactFlagged(\mysqli $mysqli, int $contact_id): bool
+    {
+        try {
+            $res = mysqli_query($mysqli, "SELECT contact_primary + contact_technical + contact_billing, contact_user_id FROM contacts WHERE contact_id = $contact_id");
+            $c = $res ? mysqli_fetch_row($res) : null;
+
+            return !$c || (int) $c[0] > 0 || (int) $c[1] > 0;
+        } catch (\Throwable $e) {
+            return true;
+        }
+    }
+}
+
+if (!function_exists('approvalContactInvolved')) {
+    /**
+     * IT-RT17: does this contact have anything to do with a client sign-off? True when it is flagged primary / technical / billing, has a portal login, is a RECORDED recipient of a
+     * pending client approval, or is the contact of a ticket that has one. Archiving a contact that is none of these cannot change who may sign off, so it is not held by a pending
+     * approval of the department (the department-wide freeze used to refuse the archive of a plain leaver). Fails closed: a database error counts as involved.
+     */
+    function approvalContactInvolved(\mysqli $mysqli, int $contact_id): bool
+    {
+        try {
+            $res = mysqli_query($mysqli, "SELECT contact_primary, contact_technical, contact_billing, contact_user_id FROM contacts WHERE contact_id = $contact_id");
+            $c = $res ? mysqli_fetch_row($res) : null;
+            if (!$c) {
+                return true;
+            }
+            if ((int) $c[0] || (int) $c[1] || (int) $c[2] || (int) $c[3] > 0) {
+                return true;
+            }
+            $res = mysqli_query($mysqli, "SELECT 1 FROM tickets JOIN tasks ON tasks.task_ticket_id = tickets.ticket_id JOIN task_approvals ON approval_task_id = tasks.task_id AND approval_scope = 'client' AND approval_status = 'pending' WHERE tickets.ticket_contact_id = $contact_id LIMIT 1");
+            if ($res === false || mysqli_fetch_row($res)) {
+                return true;
+            }
+            try {
+                $res = mysqli_query($mysqli, "SELECT 1 FROM task_approval_recipients JOIN task_approvals ON approval_id = recipient_approval_id AND approval_scope = 'client' AND approval_status = 'pending' WHERE recipient_contact_id = $contact_id LIMIT 1");
+                if ($res === false || mysqli_fetch_row($res)) {
+                    return true;
+                }
+            } catch (\Throwable $e) { /* DB 2.6.239 not applied yet: no recipient rows */ }
+
+            return false;
+        } catch (\Throwable $e) {
+            return true;
+        }
     }
 }
 
@@ -213,9 +296,10 @@ if (!function_exists('approvalGateDeny')) {
      */
     function approvalGateDeny(string $what, int $client_id = 0, int $entity_id = 0, string $log_type = 'Ticket'): void
     {
-        global $session_name;
-        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what while a client sign-off approval is pending, without the level-3 permission (refused)", $client_id, $entity_id);
-        flash_alert("You cannot $what while a client sign-off approval is pending; ask a level-3 user to do this.", 'error');
+        global $session_name, $mysqli;
+        $blockers = isset($GLOBALS['approval_gate_last_scope']) && $mysqli instanceof \mysqli ? approvalGateBlockers($mysqli, (array) $GLOBALS['approval_gate_last_scope']) : '';   // IT-RT17: which approval holds it
+        logAction($log_type, 'Modify', ($session_name ?? '') . " tried to $what while a client sign-off approval is pending, without the level-3 permission (refused)" . ($blockers !== '' ? " [pending: $blockers]" : ''), $client_id, $entity_id);
+        flash_alert("You cannot $what while a client sign-off approval is pending" . ($blockers !== '' ? " ($blockers)" : '') . "; ask a level-3 user to do this.", 'error');
         redirect();
     }
 }

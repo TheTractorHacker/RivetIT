@@ -82,7 +82,7 @@ if (isset($_POST['add_contact'])) {
     mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_phone_country_code = '$phone_country_code', contact_phone = '$phone', contact_extension = '$extension', contact_mobile_country_code = '$mobile_country_code', contact_mobile = '$mobile', contact_email = '$email', contact_pin = '$pin', contact_notes = '$notes', contact_important = $contact_important, contact_billing = $contact_billing, contact_technical = $contact_technical, contact_department = '$department', contact_location_id = $location_id, contact_user_id = $user_id, contact_client_id = $client_id");
 
     $contact_id = mysqli_insert_id($mysqli);
-    queueWebhookEvent('contact.created', ['contact_id' => intval($contact_id), 'contact_name' => $_POST['name'] ?? '', 'contact_email' => $email_raw, 'client_id' => $client_id, 'source' => 'agent', 'created_by_user_id' => intval($session_user_id)]);
+    queueWebhookEvent('contact.created', ['contact_id' => intval($contact_id), 'contact_name' => $_POST['name'] ?? '', 'contact_email' => $email !== '' ? $email_raw : '', 'client_id' => $client_id, 'source' => 'agent', 'created_by_user_id' => intval($session_user_id)]);
 
     // Hire / start date (same supplementary pattern as the edit branch; $start_date is YYYY-MM-DD or '').
     $start_date_ok = $start_date !== '' && ($start_date_dt = DateTime::createFromFormat('!Y-m-d', $start_date)) && $start_date_dt->format('Y-m-d') === $start_date;
@@ -904,21 +904,19 @@ if (isset($_POST['bulk_archive_contacts'])) {
             enforceClientAccess();
 
             // IT-RT15: THE sign-off rule (approvalGateLockedFor): archiving clears the approver roles and ends the portal login: not below level 3 while the department has a pending client sign-off
-            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client') && approvalContactInvolved($mysqli, $contact_id)) {   // IT-RT17: only a contact that has to do with a sign-off is held
                 $gate_skipped = ($gate_skipped ?? 0) + 1;
                 logAction("Contact", "Modify", "$session_name (below level 3) tried to archive $contact_name while a client sign-off approval is pending in this department: refused", $client_id, $contact_id);
                 continue;
             }
 
-            // Archive Contact User
-            $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
-            if ($contact_user_id > 0) {
-                userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
-                mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
-            }
-
-
             if($contact_primary == 0) {
+                // Archive Contact User (IT-RT17: only for a contact that is really archived: the primary contact is skipped below, and used to lose its login anyway)
+                $contact_user_id = contactPlainPortalLogin($mysqli, $contact_user_id);   // IT-DS-93: plain portal logins only
+                if ($contact_user_id > 0) {
+                    userRevokeBearerCredentials($mysqli, $contact_user_id);   // IT-DS-17/109: portal API tokens and grants end with the login
+                    mysqli_query($mysqli,"UPDATE users SET user_archived_at = NOW() WHERE user_id = $contact_user_id");
+                }
                 mysqli_query($mysqli,"UPDATE contacts SET contact_important = 0, contact_billing = 0, contact_technical = 0, contact_archived_at = NOW() WHERE contact_id = $contact_id");
 
                 // Individual Contact logging
@@ -964,7 +962,7 @@ if (isset($_POST['bulk_restore_contacts'])) {
             enforceClientAccess();
 
             // IT-RT16: see restore_contact: held while the department has a pending client approval (level-3 action then)
-            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+            if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client') || (approvalContactEditsLocked() && approvalContactFlagged($mysqli, $contact_id))) {   // IT-RT17: also a flagged / login contact when nothing is pending
                 logAction("Contact", "Modify", "$session_name tried to restore contact $contact_name while a client sign-off approval is pending, without the level-3 permission (refused)", $client_id, $contact_id);
                 $count--;
                 $restore_held = ($restore_held ?? 0) + 1;
@@ -1372,7 +1370,9 @@ if (isset($_GET['archive_contact'])) {
     enforceClientAccess();
 
     // IT-RT15: THE sign-off rule (approvalGateLockedFor): archiving clears the approver roles and ends the portal login
-    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+    // IT-RT17: only a contact that has something to do with a sign-off (flagged, a portal login, a recorded recipient, the contact of a ticket that has one) is held: archiving a plain
+    // leaver cannot change who may sign off
+    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client') && approvalContactInvolved($mysqli, $contact_id)) {
         approvalGateDeny("archive contact $contact_name", $client_id, $contact_id, 'Contact');
     }
 
@@ -1412,7 +1412,8 @@ if (isset($_GET['restore_contact'])) {
 
     // IT-RT16: restoring brings back an archived contact's primary role and its portal login (archive keeps contact_primary): while the department has a pending client approval
     // that is the same re-addressing as editing the e-mail or role, so it is a level-3 action then (approvalGateLockedFor)
-    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client')) {
+    // IT-RT17: and ALWAYS (nothing pending needed) for a contact that is flagged or has a portal login: archive keeps the primary flag, and restoring brings the role and the login back
+    if (approvalGateLockedFor($mysqli, ['client' => $client_id], 'module_client') || (approvalContactEditsLocked() && approvalContactFlagged($mysqli, $contact_id))) {
         approvalGateDeny("restore contact $contact_name", $client_id, $contact_id, 'Contact');
     }
 

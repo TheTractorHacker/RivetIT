@@ -496,7 +496,7 @@ if (isset($_POST['edit_ticket'])) {
 
     logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed after the contact change)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)." : ''));
+    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (asking a client approval is a level-3 action; the new request replaces the old pending one)." : ''));
 
     redirect();
 
@@ -765,7 +765,7 @@ if (isset($_POST['edit_ticket_contact'])) {
 
     logAction("Ticket", "Edit", "$session_name changed the contact from " . logPlain($original_contact_name) . " to " . logPlain($contact_name) . " for ticket " . logPlain($ticket_prefix) . $ticket_number . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)." : ''));
+    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (asking a client approval is a level-3 action; the new request replaces the old pending one)." : ''));
 
     redirect();
 
@@ -3002,7 +3002,7 @@ if (isset($_POST['change_client_ticket'])) {
         ticketRotateGuestKey($mysqli, $ticket_id);
         $pending_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, !$moved_department);   // IT-RT12: a contact-only change re-keys the 'any' approvals only
         if (!$moved_department && $pending_rekeyed > 0) {
-            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending).";
+            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (asking a client approval is a level-3 action; the new request replaces the old pending one).";
         }
         if ($moved_department && $pending_rekeyed > 0) {
             // A pending approval nobody in the new department can answer would block its task. Nothing is re-sent on a move, so "can answer" means a portal login (IT-RT12: the
@@ -3022,10 +3022,10 @@ if (isset($_POST['change_client_ticket'])) {
             }
             $withdrawn = count($withdrawn_ids);
             $move_note .= " $pending_rekeyed pending client approval(s) were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
-                . ($withdrawn > 0 ? ", $withdrawn of them withdrawn because nobody in the new department can answer them in its portal: ask again if needed" : '')
+                . ($withdrawn > 0 ? ", $withdrawn of them withdrawn because nobody in the new department can answer them in its portal: a level-3 user asks again if needed" : '')
                 . ($kept_unanswerable > 0 ? ($client_id < 1
-                    ? ", $kept_unanswerable of them were kept because the ticket has no department to answer them: ask again once it has one (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)"
-                    : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (a level-3 user replaces the old pending request; a level-2 technician can only ask when none is pending)") : '') . '.';
+                    ? ", $kept_unanswerable of them were kept because the ticket has no department to answer them: ask again once it has one (asking a client approval is a level-3 action; the new request replaces the old pending one)"
+                    : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (asking a client approval is a level-3 action; the new request replaces the old pending one)") : '') . '.';
         }
     }
     $internal_stuck = 0;

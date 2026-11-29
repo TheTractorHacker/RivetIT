@@ -112,6 +112,13 @@ $a = $mk(702, true, 'tech2@msp.example'); $portal($a, "shared$n", 'tech2@msp.exa
 $okc($status($a) === 'approved', 'A5: an ARCHIVED agent account is not an agent identity any more');
 $q("UPDATE users SET user_archived_at = NULL WHERE user_id = 701");
 
+echo "-- (4) flags: a LOST role does not lock the recipient out, a GAINED one still does\n";
+$a = $mk(702, true); $q("UPDATE task_approval_recipients SET recipient_primary = 1 WHERE recipient_approval_id = $a"); $q("UPDATE contacts SET contact_primary = 0 WHERE contact_id = 301");
+$portal($a, "shared$n");
+$okc($status($a) === 'approved', 'L1: the recipient was a primary contact at the ask and someone else became primary since (the implicit reset): still answers');
+$a = $mk(702, true); $q("UPDATE contacts SET contact_billing = 1 WHERE contact_id = 301"); $portal($a, "shared$n");
+$okc($status($a) === 'pending', 'L2: a role GAINED since the ask (billing) refuses the answer');
+
 echo "-- guest link (each call in its own process)\n";
 $expect = count($guestCases); $seen = 0;
 foreach (array_keys($guestCases) as $case) {
@@ -125,6 +132,6 @@ foreach (array_keys($guestCases) as $case) {
     }
 }
 if ($seen !== $expect) { echo "FAIL  only $seen of $expect guest sections reported a verdict\n"; $T_fails++; }
-if ($ran !== 8) { echo "FAIL  $ran in-process assertions ran (8 expected): a section was skipped\n"; $T_fails++; }
+if ($ran !== 10) { echo "FAIL  $ran in-process assertions ran (10 expected): a section was skipped\n"; $T_fails++; }
 $finished = true;
 exit($T_fails ? 1 : 0);

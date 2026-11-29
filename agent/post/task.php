@@ -121,10 +121,16 @@ if (isset($_POST['edit_project_task'])) {
     $client_id = $ctx['client_id'];
 
     // IT-RT16: the same rename rule as edit_ticket_task (a project task, or a ticket task opened through this form, can have a client approval too)
+    // IT-RT17: and a save that is NOT a rename leaves the stored name byte for byte as it is (it used to write back the strip_tags / trim form of the posted name, which removed '<...>' text
+    // from the wording the customer approved)
+    $keep_task_name = false;
     if (lookupUserPermission('module_support') < 3) {
         $old_task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id"));
-        if ($old_task && taskRenameRequested((string) $old_task['task_name'], (string) ($_POST['name'] ?? '')) && taskNameLockedByClientApproval($mysqli, $task_id)) {
-            taskRenameDeny((string) $old_task['task_name'], intval($client_id), $task_id);
+        if ($old_task && taskNameLockedByClientApproval($mysqli, $task_id)) {
+            if (taskRenameRequested((string) $old_task['task_name'], (string) ($_POST['name'] ?? ''))) {
+                taskRenameDeny((string) $old_task['task_name'], intval($client_id), $task_id);
+            }
+            $keep_task_name = true;
         }
     }
 
@@ -154,7 +160,7 @@ if (isset($_POST['edit_project_task'])) {
     $task_start_sql = $task_start ? "'$task_start'" : "NULL";
     $task_due_sql = $task_due ? "'$task_due'" : "NULL";
 
-    mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name', task_milestone_id = $milestone_id_sql, task_assigned_to = $assigned_to_sql, task_start = $task_start_sql, task_due = $task_due_sql, task_completion_estimate = $task_completion_estimate, task_progress = $task_progress WHERE task_id = $task_id");
+    mysqli_query($mysqli, "UPDATE tasks SET " . ($keep_task_name ? '' : "task_name = '$task_name', ") . "task_milestone_id = $milestone_id_sql, task_assigned_to = $assigned_to_sql, task_start = $task_start_sql, task_due = $task_due_sql, task_completion_estimate = $task_completion_estimate, task_progress = $task_progress WHERE task_id = $task_id");
 
     // Priority, description, colour, lane, labels, assignees, reminder and repeat (DB 2.6.207 / 2.6.209; a no-op until Update Database has run)
     projectTaskApplyPostedExtras($mysqli, $task_id, $ctx['project_id'], intval($session_user_id), lookupUserPermission('module_support') >= 3, intval($ctx['row']['task_assigned_to'] ?? 0));
@@ -257,7 +263,7 @@ if (isset($_POST['move_project_task'])) {
             logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving task " . logPlain($task_name) . " to another project (nothing re-sends it)", $ctx['client_id'], $task_id);
         }
         $move_note = ". {$rekey['rekeyed']} client approval link(s) of the task were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
-            . (count($rekey['withdrawn_ids']) > 0 ? ", " . count($rekey['withdrawn_ids']) . " pending one(s) withdrawn: ask again if needed" : '')
+            . (count($rekey['withdrawn_ids']) > 0 ? ", " . count($rekey['withdrawn_ids']) . " pending one(s) withdrawn: a level-3 user asks again if needed" : '')
             . ($rekey['kept'] > 0 ? ", {$rekey['kept']} pending one(s) kept: only a level-3 user withdraws approvals" : '') . '.';
     }
 
@@ -290,11 +296,15 @@ if (isset($_POST['edit_ticket_task'])) {
     // IT-RT15: a client approval is an answer to THIS task text: below level 3 the name of a task that has a pending or an answered (approved / declined) client approval is not
     // changed (a level-2 technician could rename the approved task to something else and complete it under the customer's sign-off)
     $old_task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id"));
-    if (lookupUserPermission('module_support') < 3 && $old_task && taskRenameRequested((string) $old_task['task_name'], (string) ($_POST['name'] ?? '')) && taskNameLockedByClientApproval($mysqli, $task_id)) {
-        taskRenameDeny((string) $old_task['task_name'], intval($client_id), $task_id);
+    $keep_task_name = false;   // IT-RT17: a save that is not a rename leaves the approved wording byte for byte as it is (no strip_tags / trim rewrite)
+    if (lookupUserPermission('module_support') < 3 && $old_task && taskNameLockedByClientApproval($mysqli, $task_id)) {
+        if (taskRenameRequested((string) $old_task['task_name'], (string) ($_POST['name'] ?? ''))) {
+            taskRenameDeny((string) $old_task['task_name'], intval($client_id), $task_id);
+        }
+        $keep_task_name = true;
     }
 
-    mysqli_query($mysqli, "UPDATE tasks SET task_name = '$task_name'$task_order_sql, task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
+    mysqli_query($mysqli, "UPDATE tasks SET " . ($keep_task_name ? '' : "task_name = '$task_name', ") . ltrim($task_order_sql, ', ') . ($task_order_sql !== '' ? ', ' : '') . "task_completion_estimate = $task_completion_estimate WHERE task_id = $task_id");
 
     logAction("Task", "Edit", "$session_name edited task " . logPlain($task_name), $client_id, $task_id);
 
@@ -537,6 +547,12 @@ if (isset($_POST['add_ticket_task_approver'])) {
         $reachable = taskClientApprovalReachable($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
         if (!$reachable) {
             flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
+            redirect();
+        }
+        // IT-RT17: a ticket with no department (a global ticket) has nobody a client approval can reach: the answer rule needs the task's department, so an approval asked here
+        // would be accepted, mailed and then never answerable
+        if ($ticket_id > 0 && $contacts_client_id < 1) {
+            flash_alert("This ticket has no department, so a client sign-off could never be answered. Give the ticket a department first, or choose an internal approver.", 'error');
             redirect();
         }
         // IT-RT17: a closed ticket's sign-off is withdrawn at once (and cannot be answered), so asking one there only creates a row that is deleted

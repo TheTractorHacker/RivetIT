@@ -267,7 +267,9 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
     $att_name_esc = mysqli_real_escape_string($mysqli, $pdf_name);
     mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name='$att_name_esc', ticket_attachment_reference_name='$att_ref', ticket_attachment_reply_id=NULL, ticket_attachment_ticket_id=$ticket_id");
 
-    logAction("Outtake", "Sign", "Outtake form signed by $signed_name_raw — PDF attached ($pdf_name)", $client_id, $ticket_id);
+    // IT-RT17: logAction() un-escapes \' and \" when EVERY quote of a description is an escaped one; the typed signer name is RAW, so a name that itself holds a backslash-quote was
+    // rewritten. Escape every quote of this description first (logPlain() semantics: the heuristic then undoes exactly that and nothing typed).
+    logAction("Outtake", "Sign", preg_replace('/([\'"])/', '\\\\$1', "Outtake form signed by $signed_name_raw — PDF attached ($pdf_name)"), $client_id, $ticket_id);
 
     return [
         'ok'          => true,

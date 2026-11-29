@@ -275,7 +275,7 @@ if (isset($_POST['edit_project'])) {
                 logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving project " . logPlain($project_name) . " to another department (nothing re-sends it and the new department cannot answer it)", $client_id, $project_id);
             }
             $move_note = $rekeyed_pending > 0 ? ". $rekeyed_pending pending client approval(s) of its project-only tasks were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
-                . (count($withdrawn_ids) > 0 ? ", " . count($withdrawn_ids) . " of them withdrawn: ask again if needed" : '')
+                . (count($withdrawn_ids) > 0 ? ", " . count($withdrawn_ids) . " of them withdrawn: a level-3 user asks again if needed" : '')
                 . ($kept_pending > 0 ? ", $kept_pending kept: only a level-3 user withdraws approvals" : '') . '.' : '';
         }
     }
