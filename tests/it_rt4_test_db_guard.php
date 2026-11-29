@@ -8,7 +8,7 @@ $f = 0;
 $ok = static function (bool $c, string $m) use (&$f): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };
 $boot = $root . '/tests/support/test_bootstrap.php';
 $probe = static function (array $env, string $extra = '') use ($boot): array {
-    $e = array_merge(['PATH' => (string) getenv('PATH'), 'RIVETIT_REDIS_PORT' => '1'], $env);
+    $e = array_merge(['PATH' => (string) getenv('PATH'), 'RIVETIT_REDIS_PORT' => '1', 'RIVETIT_KEYFILE' => sys_get_temp_dir() . '/rt4guard-scratch-keys.json'], $env);   // IT-RT17: a database test run needs a scratch key path (never opened here)
     $code = 'require ' . var_export($boot, true) . '; echo "default_socket=", ini_get("mysqli.default_socket"), "\n";' . $extra;
     $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=/run/mysqld/mysqld.sock', '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $e);
     $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);

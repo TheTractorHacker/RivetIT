@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# IT-RT17 lane C: launch_gate.sh (a) skips a file marked "gate:helper" (a new stub needs no edit of the gate), (b) refuses a leftover empty/symlink file that the default glob picked up, (c) refuses to run
+# IT-RT17 lane C: launch_gate.sh (a) skips a file that carries the gate's second helper marker (a new stub needs no edit of the gate), (b) refuses a leftover empty/symlink file that the default glob picked up, (c) refuses to run
 # database tests without an explicit scratch key file, (d) selects it_rt17_* tests by default. Uses a stub run_tests.sh in a throwaway copy of the gate, so it runs no real tests.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

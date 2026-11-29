@@ -40,7 +40,7 @@ $round = function (string $role, int $k) use ($db): array {
     $start = microtime(true) + 1.5;   // all children connect first, then fire together
     $procs = [];
     for ($i = 0; $i < $k; $i++) {
-        $env = ['PATH' => (string) getenv('PATH'), 'RR3_CHILD' => $role, 'RR3_START' => sprintf('%.4f', $start), 'DSC_DB' => (string) getenv('DSC_DB'), 'DSC_SOCK' => (string) getenv('DSC_SOCK'), 'DSC_USER' => (string) (getenv('DSC_USER') ?: 'root'), 'DSC_PASS' => (string) getenv('DSC_PASS')];
+        $env = ['PATH' => (string) getenv('PATH'), 'RR3_CHILD' => $role, 'RR3_START' => sprintf('%.4f', $start), 'DSC_DB' => (string) getenv('DSC_DB'), 'DSC_SOCK' => (string) getenv('DSC_SOCK'), 'DSC_USER' => (string) (getenv('DSC_USER') ?: 'root'), 'DSC_PASS' => (string) getenv('DSC_PASS'), 'RIVETIT_KEYFILE' => (string) getenv('RIVETIT_KEYFILE')];   // IT-RT17: the children are database runs: they name the same scratch key file
         $procs[] = [proc_open([PHP_BINARY, __FILE__], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env), $pipes];
     }
     $granted = 0; $denied = 0; $other = '';

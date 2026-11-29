@@ -80,7 +80,7 @@ if (!function_exists('approvalsWithdrawForClosedTickets')) {
     /**
      * IT-RT17: WITHDRAW-ON-CLOSE. Deletes every pending CLIENT approval (and its recipient rows) on a task of a CLOSED ticket (ticket_closed_at set) and writes one audit row per approval.
      * $scope is the approvalGatePending() scope (empty = every closed ticket). Called by every closer this lane owns (agent/post/ticket.php, ticketSyncClosingStatus) and, as the
-     * backstop for the closers it does not own (API, portal, cron, automation, MCP, chat), by approvalGatePending(), by the answer rule (clientApprovalAnswerReason) and by cron.
+     * backstop for the closers it does not own (API, portal, cron, automation, MCP, chat), by approvalGatePending(), by the answer rule (clientApprovalAnswerReason).
      * Never throws; returns the number of approvals withdrawn.
      */
     function approvalsWithdrawForClosedTickets(\mysqli $mysqli, array $scope = [], string $why = 'the ticket was closed'): int

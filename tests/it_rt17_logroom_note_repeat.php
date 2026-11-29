@@ -22,6 +22,6 @@ $before = $stmts();
 for ($i = 0; $i < 8; $i++) { rivetLogRoomNote($m, 'RT17 Note', 'Throttled', '198.18.17.5', 'RT17 note probe', 300); }
 $ran = $stmts() - $before;
 // first call: one SELECT (plus the log-floor lookup, plus the counter); the 7 repeats add nothing that scans logs
-itrtOk($ran <= 30, "R1: 8 repeats of one suppressed row with a counter that cannot count cost no more than the first one ($ran statement executions; before: 168)");
+itrtOk($ran <= 3, "R1: 8 repeats of one suppressed row with a counter that cannot count cost no more than the first one ($ran statement executions; the code before IT-RT17 ran 8 here, one per repeat)");
 @mysqli_query($m, "DELETE FROM logs WHERE log_type = 'RT17 Note'");
 itrtDone();

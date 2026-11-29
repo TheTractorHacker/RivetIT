@@ -15,7 +15,7 @@ file_put_contents($probe, '<?php require ' . var_export($root . '/tests/support/
     . 'echo "\n"; $c = shell_exec(escapeshellarg(PHP_BINARY) . " -r " . escapeshellarg("echo json_encode([ini_get(\"mysqli.default_socket\"), ini_get(\"session.save_path\")]);")); echo $c;');
 $run = function (array $env, array $ini = []) use ($probe): array {
     $cmd = array_merge([PHP_BINARY], $ini, [$probe]);
-    $base = ['PATH' => (string) getenv('PATH'), 'RIVETIT_REDIS_PORT' => '1', 'TMPDIR' => sys_get_temp_dir()];
+    $base = ['PATH' => (string) getenv('PATH'), 'RIVETIT_REDIS_PORT' => '1', 'TMPDIR' => sys_get_temp_dir(), 'RIVETIT_KEYFILE' => sys_get_temp_dir() . '/rt8bg-scratch-keys.json'];   // IT-RT17: DSC_SOCK makes it a database run: a scratch key path (never opened here)
     $p = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env + $base);
     $out = stream_get_contents($pipes[1]); stream_get_contents($pipes[2]); proc_close($p);
     $l = explode("\n", trim($out));

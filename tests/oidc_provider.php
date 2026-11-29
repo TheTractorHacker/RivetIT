@@ -469,8 +469,8 @@ rlReset();
 $r = http('GET', '/oidc/authorize?' . authq(['next' => 'https://evil.example/', 'redirect' => '//evil.example', 'last_visited' => b64u('https://evil.example')]));
 t('no session: login redirect target is fixed; extra redirect-looking params are ignored', $r['status'] === 302 && $r['loc'] === '/login.php');
 // IT-RT15: the table is bounded by EVICTION of the oldest unconsumed rows, never by refusing sign-ins (IT-RT14 refused at 2000 live rows: a pre-auth lockout of every SSO sign-in)
-$mysqli->query("INSERT INTO oidc_pending (opend_hash, opend_client_id, opend_redirect_uri, opend_scope, opend_state, opend_nonce, opend_challenge, opend_force_login, opend_max_age, opend_expires_at)
-    SELECT SHA2(CONCAT('r14fill', seq), 256), 1, 'https://r14.example/cb', 'openid', 's', 'n', 'c', 0, 0, NOW() + INTERVAL 5 MINUTE FROM seq_1_to_5200");
+$mysqli->query("INSERT INTO oidc_pending (opend_hash, opend_client_id, opend_redirect_uri, opend_scope, opend_state, opend_nonce, opend_challenge, opend_force_login, opend_max_age, opend_expires_at, opend_created_at)
+    SELECT SHA2(CONCAT('r14fill', seq), 256), 1, 'https://r14.example/cb', 'openid', 's', 'n', 'c', 0, 0, NOW() + INTERVAL 5 MINUTE, NOW() - INTERVAL 200 SECOND FROM seq_1_to_5200");   // IT-RT17: rows younger than 2 minutes are never evicted (an in-flight sign-in): these are older
 rlReset();
 $r = http('GET', '/oidc/authorize?' . authq());
 t('IT-RT15: with 5200 live pending requests a new authorize request STILL works (login redirect, no 429)', $r['status'] === 302 && $r['loc'] === '/login.php', 'status ' . $r['status']);

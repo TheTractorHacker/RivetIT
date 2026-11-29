@@ -4,6 +4,7 @@
 # BEFORE: RIVETIT_RT17_BEFORE=1 uses the 4ec67ecea scripts. No database, no root.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/tests/support/test_env.sh"   # RR4-9: the isolation env (tests/redis_isolation_scan.php enforces it for every test that runs php)
 W="$(mktemp -d /tmp/rt17s.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP; mkdir -p "$W/tmp"; export TMPDIR="$W/tmp"
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 command -v php >/dev/null || { echo "SKIP: needs php"; exit 77; }

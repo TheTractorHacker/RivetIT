@@ -55,7 +55,7 @@ $round = function (string $variant, int $reveals) use ($db): array {
     $start = microtime(true) + 1.5;
     $procs = [];
     foreach (array_merge(['export'], array_fill(0, $reveals, 'row')) as $mode) {
-        $env = ['PATH' => (string) getenv('PATH'), 'RR4_CHILD' => "$mode:$variant", 'RR4_START' => sprintf('%.4f', $start), 'DSC_DB' => (string) getenv('DSC_DB'), 'DSC_SOCK' => (string) getenv('DSC_SOCK'), 'DSC_USER' => (string) (getenv('DSC_USER') ?: 'root'), 'DSC_PASS' => (string) getenv('DSC_PASS')];
+        $env = ['PATH' => (string) getenv('PATH'), 'RR4_CHILD' => "$mode:$variant", 'RR4_START' => sprintf('%.4f', $start), 'DSC_DB' => (string) getenv('DSC_DB'), 'DSC_SOCK' => (string) getenv('DSC_SOCK'), 'DSC_USER' => (string) (getenv('DSC_USER') ?: 'root'), 'DSC_PASS' => (string) getenv('DSC_PASS'), 'RIVETIT_KEYFILE' => (string) getenv('RIVETIT_KEYFILE')];   // IT-RT17: the children are database runs: they name the same scratch key file
         $procs[] = [$mode, proc_open([PHP_BINARY, __FILE__], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env), $pipes];
     }
     $granted = 0; $other = '';
