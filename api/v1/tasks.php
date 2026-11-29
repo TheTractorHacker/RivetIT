@@ -140,6 +140,11 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
                     $locked = $q === false || (bool) mysqli_fetch_row($q);
                 }
                 if ($locked) {
+                    // IT-RT17: api_error() ends the request and the shutdown hook rolls the open transaction back, the refusal row with it: end the transaction first, then write the row
+                    if (!empty($GLOBALS['api_task_tx_open'])) {
+                        @mysqli_rollback($mysqli);
+                        $GLOBALS['api_task_tx_open'] = false;
+                    }
                     logAction('Task', 'Modify', 'API tried to rename task ' . logPlain((string) $curRow['task_name']) . ' that has a client approval, without Service Desk level 3 (refused)', 0, $task_id);
                     api_error(403, 'This task has a client approval, which was given for its current wording. Only a level 3 user can rename it.');
                 }

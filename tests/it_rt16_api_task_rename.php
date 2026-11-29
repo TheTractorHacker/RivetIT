@@ -19,6 +19,7 @@ mysqli_query($m, "UPDATE settings SET config_timezone = 'UTC' WHERE company_id =
 $GLOBALS['session_user_agent'] = 'x'; $GLOBALS['session_user_id'] = 0;
 foreach ((array) glob(rtrim((string) getenv('RIVETIT_RL_LOCAL_DIR'), '/') . '/*/*') as $f) { @unlink($f); }
 foreach (['task_approvals', 'tasks', 'tickets', 'projects'] as $tb) { mysqli_query($m, "DELETE FROM $tb"); }
+mysqli_query($m, "DELETE FROM logs WHERE log_type = 'Task' AND log_description LIKE 'API tried to rename task %'");
 mysqli_query($m, "INSERT INTO clients SET client_id = 1, client_name = 'R16 Dept A' ON DUPLICATE KEY UPDATE client_name = client_name");
 mysqli_query($m, "INSERT INTO projects SET project_id = 40, project_name = 'A project', project_client_id = 1, project_prefix = 'P', project_number = 1");
 mysqli_query($m, "INSERT INTO tasks SET task_id = 201, task_name = 'Reboot the print server', task_project_id = 40");
@@ -32,6 +33,8 @@ $api = fn(string $meth, string $path, $body = null) => (function ($r) { return [
 $name = fn(int $id) => (string) mysqli_fetch_row(mysqli_query($m, "SELECT task_name FROM tasks WHERE task_id = $id"))[0];
 [$st] = $api('PATCH', 'tasks/201', ['name' => 'Wipe the finance file server']);
 itrtOk($st === 403 && $name(201) === 'Reboot the print server', "T1: renaming a task that has a client approval is refused for a level-2 token (status $st, name '" . $name(201) . "')");
+$refRows = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM logs WHERE log_type = 'Task' AND log_description LIKE 'API tried to rename task %(refused)'"))[0];
+itrtOk($refRows >= 1, "T1b: IT-RT17: the refusal leaves its audit row (it was rolled back with the transaction; $refRows)");
 [$st] = $api('PATCH', 'tasks/201', ['name' => 'Reboot the print server', 'progress' => 10]);
 itrtOk($st === 200, "T2: a PATCH that keeps the same name (a GET object sent back) is accepted ($st)");
 [$st] = $api('PATCH', 'tasks/202', ['name' => 'Renamed plain task']);
