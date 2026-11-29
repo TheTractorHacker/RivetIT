@@ -132,7 +132,9 @@ function api_app_logs_floor_since(\mysqli $db, int $seconds): int {
         }
         $st->close();
 
-        return max(0, min($lo - 1, $max - 3000));
+        // IT-RT17: the search assumes created_at rises with the id; rows stamped in different session zones, or across the fall-back hour, break that and it can converge too high (a floor that
+        // hides recent crashes). The floor is therefore never above the old 20000-row window (a wider range only costs a few more rows of a primary-key range; the count filters by time too).
+        return max(0, min($lo - 1, $max - 3000, $max - 20000));
     } catch (\Throwable $e) {
         return -1;
     }
