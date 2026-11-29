@@ -47,59 +47,68 @@ if (in_array($argv[1] ?? '', ['g4', 'g8'], true)) {
     exit;
 }
 
+// IT-RT17: the guest handler ends some paths with exit(): an exit anywhere in this process used to end the test with status 0 and the launch gate reported PASS while the guest section never
+// ran. The sentinel below turns "the script ended before its last line" into a FAIL, and every assertion is counted so a skipped section is a FAIL too (the two paths that really exit run in
+// children above and print their own verdict).
+$ran = 0; $finished = false;
+$okc = function (bool $c, string $l) use ($ok, &$ran): void { $ran++; $ok($c, $l); };
+register_shutdown_function(function () use (&$finished): void {
+    if (!$finished) { echo "FAIL  the test ended before its last section (a handler called exit): not a pass\n"; exit(1); }
+});
+
 echo "-- portal\n";
 $a = $mk(702); $portal($a, 301, "shared$n");
-$ok($status($a) === 'approved', 'P1: a bound approval is answered by its recorded recipient (portal)');
+$okc($status($a) === 'approved', 'P1: a bound approval is answered by its recorded recipient (portal)');
 $a = $mk(702); $portal($a, 302, "shared$n", 'other@dept.example');
-$ok($status($a) === 'pending' && $blocked() === 1, 'P2: another contact of the department (a primary contact that is NOT a recorded recipient) is refused and audited');
+$okc($status($a) === 'pending' && $blocked() === 1, 'P2: another contact of the department (a primary contact that is NOT a recorded recipient) is refused and audited');
 $a = $mk(702); $q("UPDATE contacts SET contact_email = 'tech.home@evil.example' WHERE contact_id = 301"); $portal($a, 301, "shared$n", 'tech.home@evil.example');
-$ok($status($a) === 'pending' && $blocked() === 1, 'P3: the recipient\'s e-mail changed after the ask: refused, approval stays pending');
+$okc($status($a) === 'pending' && $blocked() === 1, 'P3: the recipient\'s e-mail changed after the ask: refused, approval stays pending');
 $a = $mk(702); $q("UPDATE contacts SET contact_technical = 1 WHERE contact_id = 301"); $portal($a, 301, "shared$n");
-$ok($status($a) === 'pending', 'P4: a role flag changed after the ask: refused');
+$okc($status($a) === 'pending', 'P4: a role flag changed after the ask: refused');
 $a = $mk(702); $q("UPDATE contacts SET contact_archived_at = NOW() WHERE contact_id = 301"); $portal($a, 301, "shared$n");
-$ok($status($a) === 'pending', 'P5: the recipient contact was archived: refused');
+$okc($status($a) === 'pending', 'P5: the recipient contact was archived: refused');
 $a = $mk(702); $q("UPDATE contacts SET contact_client_id = 2 WHERE contact_id = 301"); $portal($a, 301, "shared$n");
-$ok($status($a) === 'pending', 'P6: the recipient contact was moved to another department: refused');
+$okc($status($a) === 'pending', 'P6: the recipient contact was moved to another department: refused');
 $a = $mk(702); $q("UPDATE contacts SET contact_email = 'boss@msp.example' WHERE contact_id = 301"); $q("UPDATE task_approval_recipients SET recipient_email = 'boss@msp.example'"); $portal($a, 301, "shared$n", 'boss@msp.example');
-$ok($status($a) === 'pending', 'P7: the recipient is the agent who asked (same address): refused even though it was recorded');
+$okc($status($a) === 'pending', 'P7: the recipient is the agent who asked (same address): refused even though it was recorded');
 $a = $mk(702); $q("UPDATE contacts SET contact_email = 'REC@Dept.Example ' WHERE contact_id = 301"); $portal($a, 301, "shared$n");
-$ok($status($a) === 'approved', 'P8: only a case / blank difference in the e-mail is not a change');
+$okc($status($a) === 'approved', 'P8: only a case / blank difference in the e-mail is not a change');
 
 $a = $mk(701, false);
 $GLOBALS['contact'] = ['contact_email' => 'someone@deptb.example'];
 sec_run('client/post.php', 'approve_ticket_task', ['__get' => ['approve_ticket_task' => 801, 'approval_id' => $a, 'approval_url_key' => "shared$n", 'csrf_token' => 't']],
     ['session_client_id' => 2, 'session_contact_id' => 399, 'session_user_id' => 710, 'session_contact_email' => 'someone@deptb.example', 'contact' => ['contact_email' => 'someone@deptb.example']]);
-$ok($status($a) === 'pending', 'P9: a portal session of ANOTHER department holding the key cannot answer (department check, bound or not)');
+$okc($status($a) === 'pending', 'P9: a portal session of ANOTHER department holding the key cannot answer (department check, bound or not)');
 
 echo "-- guest link\n";
 $a = $mk(702); $guest($a, "rk$n");
-$ok($status($a) === 'approved' && str_starts_with((string) $one("SELECT approval_approved_by FROM task_approvals WHERE approval_id = $a"), 'Guest link ('), 'G1: the recipient\'s own link key approves a bound approval');
+$okc($status($a) === 'approved' && str_starts_with((string) $one("SELECT approval_approved_by FROM task_approvals WHERE approval_id = $a"), 'Guest link ('), 'G1: the recipient\'s own link key approves a bound approval');
 $a = $mk(702); $q("UPDATE contacts SET contact_email = 'tech.home@evil.example' WHERE contact_id = 301"); $guest($a, "rk$n");
-$ok($status($a) === 'pending' && $blocked() === 1, 'G2: the recipient\'s e-mail changed after the ask: the mailed link is refused, audited, approval pending');
+$okc($status($a) === 'pending' && $blocked() === 1, 'G2: the recipient\'s e-mail changed after the ask: the mailed link is refused, audited, approval pending');
 $a = $mk(702); $q("UPDATE contacts SET contact_technical = 1 WHERE contact_id = 301"); $guest($a, "rk$n");
-$ok($status($a) === 'pending', 'G3: a role flag changed after the ask: refused');
+$okc($status($a) === 'pending', 'G3: a role flag changed after the ask: refused');
 $a = $mk(701, false); $guest($a, "shared$n");
-$ok($status($a) === 'pending' && $blocked() === 1, 'G5: an UNBOUND approval asked by a level-2 technician cannot be answered through the guest link (portal only)');
+$okc($status($a) === 'pending' && $blocked() === 1, 'G5: an UNBOUND approval asked by a level-2 technician cannot be answered through the guest link (portal only)');
 $a = $mk(702, false); $guest($a, "shared$n");
-$ok($status($a) === 'approved', 'G6: an unbound approval asked by a level-3 user still works through the old shared link (compatibility)');
+$okc($status($a) === 'approved', 'G6: an unbound approval asked by a level-3 user still works through the old shared link (compatibility)');
 $a = $mk(702); $q("UPDATE contacts SET contact_user_id = 0 WHERE contact_id = 301"); $q("UPDATE users SET user_email = 'rec@dept.example' WHERE user_id = 701"); $q("UPDATE users SET user_email = 'tech2@msp.example' WHERE user_id = 701");
 $a2 = $mk(701); $q("UPDATE contacts SET contact_email = 'tech2@msp.example' WHERE contact_id = 301"); $q("UPDATE task_approval_recipients SET recipient_email = 'tech2@msp.example'"); $guest($a2, "rk$n");
-$ok($status($a2) === 'pending', 'G7: a bound approval whose recipient is the requesting technician\'s own address (even recorded that way) is refused');
+$okc($status($a2) === 'pending', 'G7: a bound approval whose recipient is the requesting technician\'s own address (even recorded that way) is refused');
 
 echo "-- portal, unbound\n";
 $a = $mk(701, false); $portal($a, 301, "shared$n", 'tech2@msp.example');
-$ok($status($a) === 'pending', 'U1: an unbound approval keeps the IT-RT15 portal identity rule (agent address, level-2 requester)');
+$okc($status($a) === 'pending', 'U1: an unbound approval keeps the IT-RT15 portal identity rule (agent address, level-2 requester)');
 $a = $mk(701, false); $portal($a, 301, "shared$n");
-$ok($status($a) === 'approved', 'U2: an unbound approval is still answered by an ordinary department contact');
+$okc($status($a) === 'approved', 'U2: an unbound approval is still answered by an ordinary department contact');
 
 echo "-- fail closed\n";
 $q("RENAME TABLE users TO users_rt16x");
 require_once SECAUTHZ_ROOT . '/includes/portal_approval_guard.php';
 $reason = portalApprovalSelfSignoffReason($mysqli, 'someone@dept.example', 0, 702);
 $q("RENAME TABLE users_rt16x TO users");
-$ok($reason !== '', 'F1: a failed agent lookup (query returns false) refuses instead of reading as "no agent" (' . $reason . ')');
-$a = $mk(702); $q("RENAME TABLE task_approval_recipients TO tar_rt16x"); $r = clientApprovalAnswerReason($mysqli, ['approval_id' => $a, 'approval_created_by' => 702, 'approval_task_id' => 801], 'guest', ['recipient_key' => "rk$n"]); $q("RENAME TABLE tar_rt16x TO task_approval_recipients");
-$ok($r !== '', 'F2: a failed recipient lookup on a bound approval refuses (' . $r . ')');
+$okc($reason !== '', 'F1: a failed agent lookup (query returns false) refuses instead of reading as "no agent" (' . $reason . ')');
+$a = $mk(702); $q("ALTER TABLE task_approval_recipients CHANGE recipient_key recipient_keyx varchar(64) DEFAULT NULL"); $r = clientApprovalAnswerReason($mysqli, ['approval_id' => $a, 'approval_created_by' => 702, 'approval_task_id' => 801], 'guest', ['recipient_key' => "rk$n"]); $q("ALTER TABLE task_approval_recipients CHANGE recipient_keyx recipient_key varchar(64) DEFAULT NULL");   // IT-RT17: the table is still there (a MISSING table now means "not migrated yet" = unbound), so break the lookup itself
+$okc($r !== '', 'F2: a failed recipient lookup on a bound approval refuses (' . $r . ')');
 
 foreach (['g4', 'g8'] as $mode) {
     $out = (string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' ' . $mode . ' 2>&1');
@@ -107,4 +116,6 @@ foreach (['g4', 'g8'] as $mode) {
     echo ($m[0] ?? "FAIL  $mode: no verdict from the child (" . substr($out, 0, 120) . ')') . "\n";
     if (!isset($m[1]) || $m[1] !== 'PASS') { $T_fails++; }
 }
+if ($ran !== 19) { echo "FAIL  $ran in-process assertions ran (19 expected): a section was skipped\n"; $T_fails++; }
+$finished = true;
 exit($T_fails ? 1 : 0);
