@@ -69,6 +69,19 @@ if (!class_exists('SetupRestoreRefused')) {
 }
 
 if (!function_exists('setupServerHasPublicRole')) {
+    /**
+     * IT-RT17: the version string the dump filter is configured with. The server's own answer to SELECT VERSION(), not the handshake string (mariadbd --version=... and SQL
+     * proxies rewrite that one); a MariaDB whose VERSION() lost the word keeps it via @@version_comment. The handshake string is only the fallback when VERSION() is unreadable.
+     */
+    function setupServerVersionString(string $versionSql, string $handshake, string $versionComment): string {
+        $v = $versionSql !== '' ? $versionSql : $handshake;
+        if (stripos($v, 'mariadb') === false && stripos($versionComment, 'mariadb') !== false) {
+            $v .= '-MariaDB';
+        }
+
+        return $v;
+    }
+
     /** IT-RT12: only MariaDB >= 10.11 has the PUBLIC role; MySQL (any version) and older MariaDB cannot. An unreadable version counts as "has it" (fail closed). */
     function setupServerHasPublicRole(string $serverInfo, string $versionComment = ''): bool {
         if (stripos($serverInfo, 'mariadb') === false) {
@@ -222,7 +235,7 @@ if (!function_exists('setupCheckRestoreSql')) {
             throw new SetupRestoreRefused('the restore account can see other schemas (' . implode(', ', array_slice($extra, 0, 3)) . ')', 'the database account can see other schemas, so it is not limited to the application schema; restore with deploy/restore_admin_zip.sh');
         }
         $cur = (string) $one('SELECT CURRENT_USER()');
-        $version = (string) $mysqli->server_info;
+        $version = setupServerVersionString((string) ($one('SELECT VERSION()') ?? ''), (string) $mysqli->server_info, (string) ($one('SELECT @@version_comment') ?? ''));
         $lb = $all('SELECT @@global.log_bin, @@global.log_bin_trust_function_creators');
         $binlog = $lb !== null && isset($lb[0]) && (string) $lb[0][0] === '1' && (string) ($lb[0][1] ?? '') === '0';
         $packet = (int) $one('SELECT @@max_allowed_packet');
