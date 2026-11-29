@@ -265,6 +265,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     if ($tzRes) { $tzRow = $tzRes->fetch_row(); $prevTz = isset($tzRow[0]) ? (string) $tzRow[0] : null; $tzRes->close(); }
     $mysqli->query("SET SESSION time_zone = '+00:00'");
     $mysqli->query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+    // IT-RT17: a query that throws midway (strict mysqli reporting) used to leave the request session in UTC, inside an open read-only snapshot: the rest of the request then ran in the wrong zone
+    try {
 
     $tables = []; $views = [];
     $res = $mysqli->query("SHOW FULL TABLES");
@@ -409,10 +411,12 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         }
     }
 
-    // Ends the read-only snapshot opened above (nothing to commit).
-    $mysqli->query("COMMIT");
-    if ($prevTz !== null && preg_match('/^(SYSTEM|[+-]\d{1,2}:\d{2}|[A-Za-z0-9_\/+-]{1,64})$/', $prevTz)) {
-        $mysqli->query("SET SESSION time_zone = '" . $mysqli->real_escape_string($prevTz) . "'");   // the rest of the request keeps the company's zone
+    } finally {
+        // Ends the read-only snapshot opened above (nothing to commit), whether the dump finished or threw.
+        try { $mysqli->query("COMMIT"); } catch (\Throwable $e) { /* the connection is gone: nothing to restore */ }
+        if ($prevTz !== null && preg_match('/^(SYSTEM|[+-]\d{1,2}:\d{2}|[A-Za-z0-9_\/+-]{1,64})$/', $prevTz)) {
+            try { $mysqli->query("SET SESSION time_zone = '" . $mysqli->real_escape_string($prevTz) . "'"); } catch (\Throwable $e) { /* see above */ }   // the rest of the request keeps the company's zone
+        }
     }
 
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 1;");

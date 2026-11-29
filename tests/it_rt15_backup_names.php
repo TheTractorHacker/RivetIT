@@ -57,6 +57,15 @@ exec('mariadb -S ' . escapeshellarg($sock) . ' -u' . escapeshellarg($u) . ' -p' 
 $n = $m->query('SELECT COUNT(*) FROM `v``w`') ? (int) $m->query('SELECT COUNT(*) FROM `v``w`')->fetch_row()[0] : -1;
 $ok($rc === 0 && $n === 2, "the dump restores (rc=$rc view rows=$n " . substr(implode(' ', $o), 0, 120) . ')');
 foreach (['DROP VIEW IF EXISTS `v``w`', 'DROP TRIGGER IF EXISTS `tr``g`', 'DROP PROCEDURE IF EXISTS `pr``c`', 'DROP FUNCTION IF EXISTS `fn``c`', 'DROP TABLE IF EXISTS `t15`'] as $q) { $m->query($q); }
+// IT-RT17: a dump that throws midway leaves the request session in the zone it had (it used to stay in UTC, inside the snapshot)
+class RT17ThrowingMysqli extends mysqli { public function query(string $q, int $m = MYSQLI_STORE_RESULT): mysqli_result|bool { if (str_contains($q, 'FROM `t15`') && str_starts_with($q, 'SELECT')) { throw new RuntimeException('simulated'); } return parent::query($q, $m); } }
+$m->query('CREATE TABLE `t15` (`id` int PRIMARY KEY, `a` int) ENGINE=InnoDB');
+$tm = new RT17ThrowingMysqli('localhost', $u, $pw, $db, 0, $sock); $tm->set_charset('utf8mb4'); $tm->query("SET SESSION time_zone = '+05:00'");
+$out3 = sys_get_temp_dir() . '/rt17_tz_' . bin2hex(random_bytes(3)) . '.sql'; register_shutdown_function(static function () use ($out3): void { @unlink($out3); });
+$threw3 = false; try { dump_database_streaming($tm, $out3); } catch (\Throwable $e) { $threw3 = true; }
+$tzNow = $tm->query('SELECT @@session.time_zone')->fetch_row()[0];
+$ok($threw3 && $tzNow === '+05:00', 'a dump that throws midway restores the request session time zone (' . var_export($tzNow, true) . ')');
+$m->query('DROP TABLE IF EXISTS `t15`');
 // stale watcher: a fresh archive with a marker is not a good backup
 $d = sys_get_temp_dir() . '/rt15st_' . bin2hex(random_bytes(4)); mkdir($d, 0700);
 register_shutdown_function(static function () use ($d): void { foreach (glob($d . '/*') ?: [] as $f) { @unlink($f); } @rmdir($d); });
