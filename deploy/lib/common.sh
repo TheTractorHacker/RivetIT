@@ -103,6 +103,8 @@ mysql_require_sandbox() {
     # The dump may only restore these values (the filter allows SET ... = @OLD_x only for a variable saved from the same system variable and
     # refuses a trigger/routine body that touches it) or set one from a short list of harmless modes. MariaDB also gets a per-statement time limit,
     # so a trigger that loops (or a SLEEP-like call) ends in an error instead of hanging the restore.
+    # IT-RT17: character_set_collations too (MariaDB 11.2+): the dump's own SET NAMES utf8mb4 re-reads the SERVER's default collation for utf8mb4 (uca1400_ai_ci on 11.8, general_ci on older) and
+    # undid the collation_connection pin below, so the test import and the target could still differ.
     # IT-RT16: also the other session values a body can read and a target's global config can change (div_precision_increment, lc_time_names, default_week_format, group_concat_max_len, collation_connection).
     # IT-RT15: and a pinned session time zone ('+00:00'): a DEFAULT / CHECK / generated column / trigger that reads NOW() against UTC_TIMESTAMP() (or converts a TIMESTAMP)
     # gave the OS zone of whichever server ran it, so the test import and the target could differ.
@@ -113,9 +115,9 @@ mysql_require_sandbox() {
         # (a hostile looping statement used to hold a restore for up to an hour); RIVETIT_RESTORE_STATEMENT_TIMEOUT raises it for a huge table.
         local stmt_s="${RIVETIT_RESTORE_STATEMENT_TIMEOUT:-900}"
         [[ "${stmt_s}" =~ ^[0-9]+$ && "${stmt_s}" -ge 1 ]] || stmt_s=900
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!100108 , max_statement_time=${stmt_s} */")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!110200 , character_set_collations='utf8mb4=utf8mb4_general_ci' */ /*M!100108 , max_statement_time=${stmt_s} */")
     else
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci'")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!110200 , character_set_collations='utf8mb4=utf8mb4_general_ci' */")
     fi
 }
 
