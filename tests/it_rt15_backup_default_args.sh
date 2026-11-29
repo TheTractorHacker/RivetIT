@@ -58,9 +58,17 @@ m="$W/dest/backup-rt15db-20260101T000000Z.tar.gz.enc.unrestorable"
 [[ "$rc2" == 5 && -f "$m" && ! -L "$m" ]] && ok "refused dump: exit 5 and a plain-file marker replaced the symlink" || bad "marker rc=$rc2 link=$([[ -L "$m" ]] && echo y || echo n) $(tail -2 "$W/out2.log" | tr '\n' ' ')"
 # the static scan: a function or script whose LAST statement is a bare '&&' list returns that list's (false) status
 python3 -I - "$ROOT" <<'P' || fail=1
-import re,subprocess,sys
+import os,re,subprocess,sys
 root=sys.argv[1]
-files=subprocess.check_output(['git','-C',root,'ls-files','deploy','scripts','docker'],text=True).split()
+# IT-RT17: an exported tree (tarball, CI unpack) has no git checkout: walk the directories instead of failing with a traceback
+try:
+    files=subprocess.check_output(['git','-C',root,'ls-files','deploy','scripts','docker'],text=True,stderr=subprocess.DEVNULL).split()
+except Exception:
+    files=[]
+if not files:
+    for d in ('deploy','scripts','docker'):
+        for dp,dn,fn in os.walk(os.path.join(root,d)):
+            files+=[os.path.relpath(os.path.join(dp,x),root) for x in fn]
 bad=[]
 for f in files:
     try: L=open(f"{root}/{f}",errors='replace').read().split('\n')
