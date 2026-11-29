@@ -162,35 +162,48 @@ if (isset($v['client_id'])) {
     // falls back to the oldest rows only when every bucket is light, and leaves ONE audit row per 5 minutes saying how many were dropped.
     try {
         $liveRows = (int) (($mysqli->query('SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()')->fetch_row()[0]) ?? 0);
-        if ($liveRows > 5000 && (int) (($mysqli->query("SELECT GET_LOCK('rivetit_oidc_pending_trim', 0)")->fetch_row()[0]) ?? 0) === 1) {
+        // IT-RT17: the lock is namespaced by database (two installs on one server shared the name)
+        $trimLock = 'rivetit_oidc_trim_' . substr(md5((string) (($mysqli->query('SELECT DATABASE()')->fetch_row()[0]) ?? '')), 0, 16);
+        if ($liveRows > 5000 && (int) (($mysqli->query("SELECT GET_LOCK('" . $mysqli->real_escape_string($trimLock) . "', 0)")->fetch_row()[0]) ?? 0) === 1) {
             try {
                 $liveRows = (int) (($mysqli->query('SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()')->fetch_row()[0]) ?? 0);
                 $over = $liveRows - 4500;   // trim to a margin under the mark so the next requests do not each pay for a trim
                 $dropped = 0;
                 if ($over > 0) {
+                    // IT-RT17: who may be evicted. A row younger than 2 minutes is an in-flight sign-in (somebody is at the portal login) and is never evicted, whatever the pressure (the table
+                    // may stay over the mark for a few minutes: rows expire after 10 and are small). Older rows go heaviest bucket first, WHATEVER the bucket size (the old "more than 50 rows"
+                    // threshold let 100 buckets of 50 stay out of reach and evict everybody else's oldest rows instead), and never below the newest 5 rows of a bucket; only then the oldest
+                    // old rows of any bucket.
                     $keep = $mysqli->real_escape_string(\ITFlow\Oidc\OidcProvider::pendingHash($pendingId));
-                    $heavy = [];
-                    $hr = $mysqli->query("SELECT LEFT(opend_hash, 8) AS t FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() GROUP BY t HAVING COUNT(*) > 50 ORDER BY COUNT(*) DESC LIMIT 200");
+                    $old = "opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' AND opend_created_at < NOW() - INTERVAL 120 SECOND";
+                    $hr = $mysqli->query("SELECT LEFT(opend_hash, 8) AS t, COUNT(*) AS c FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() GROUP BY t HAVING COUNT(*) > 5 ORDER BY COUNT(*) DESC LIMIT 400");
+                    $buckets = [];
                     while ($hr && ($hrow = $hr->fetch_row())) {
                         if (preg_match('/^[0-9a-f]{8}$/', (string) $hrow[0]) === 1) {
-                            $heavy[] = "'" . $hrow[0] . "'";
+                            $buckets[] = [(string) $hrow[0], (int) $hrow[1]];
                         }
                     }
-                    if ($heavy !== []) {
-                        $mysqli->query("DELETE FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' AND LEFT(opend_hash, 8) IN (" . implode(',', $heavy) . ") ORDER BY opend_created_at ASC LIMIT $over");
-                        $dropped += max(0, $mysqli->affected_rows);
+                    foreach ($buckets as [$t, $c]) {
+                        if ($dropped >= $over) {
+                            break;
+                        }
+                        $take = min($over - $dropped, $c - 5);
+                        if ($take > 0) {
+                            $mysqli->query("DELETE FROM oidc_pending WHERE $old AND LEFT(opend_hash, 8) = '$t' ORDER BY opend_created_at ASC LIMIT $take");
+                            $dropped += max(0, $mysqli->affected_rows);
+                        }
                     }
                     if ($dropped < $over) {
                         $rest = $over - $dropped;
-                        $mysqli->query("DELETE FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW() AND opend_hash <> '$keep' ORDER BY opend_created_at ASC LIMIT $rest");
+                        $mysqli->query("DELETE FROM oidc_pending WHERE $old ORDER BY opend_created_at ASC LIMIT $rest");
                         $dropped += max(0, $mysqli->affected_rows);
                     }
                 }
                 if ($dropped > 0 && rivetRateLimit('oidc-pending-evicted', 1, 300, false, true)['allowed']) {
-                    OidcAudit::record($mysqli, 'budget', 'info', 'pending_evicted', (int) $client['client_id'], 0, "$dropped waiting sign-in requests were dropped (more than 5000 were waiting; the heaviest address buckets first)");
+                    OidcAudit::record($mysqli, 'budget', 'info', 'pending_evicted', (int) $client['client_id'], 0, "$dropped waiting sign-in requests were dropped (more than 5000 were waiting; rows younger than 2 minutes are kept; the heaviest address buckets first, never below 5 rows of a bucket, then the oldest)");
                 }
             } finally {
-                @$mysqli->query("SELECT RELEASE_LOCK('rivetit_oidc_pending_trim')");
+                @$mysqli->query("SELECT RELEASE_LOCK('" . $mysqli->real_escape_string($trimLock) . "')");
             }
         }
     } catch (\Throwable $e) { /* the request itself is unaffected */ }
