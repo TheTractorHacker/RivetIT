@@ -28,4 +28,13 @@ rt17_accept('d3 numbers past the cap are still not names (no CONVERT_TZ view inv
     $T . "CREATE VIEW `ov` AS select 1 in ($pad) AS p, `id` from `t`;\n");
 rt17_accept('d4 a long number-only view next to a CONVERT_TZ view that nothing reads',
     $T . "CREATE VIEW `1zv` AS $ctz;\nCREATE VIEW `ov` AS select 1 in ($pad) AS p, `id` from `t`;\n");
+// ---- IT-RT17: CREATE / INSERT names the server refuses (empty, over 64 characters, trailing space)
+rt17_refuse('n1 CREATE TABLE of an empty name', "CREATE TABLE `` (`a` int) ENGINE=InnoDB;\n");
+rt17_refuse('n2 CREATE TABLE of a 65-character name', "CREATE TABLE `" . str_repeat('a', 65) . "` (`a` int) ENGINE=InnoDB;\n");
+rt17_refuse('n3 CREATE TABLE of a name with a trailing space', "CREATE TABLE `a ` (`a` int) ENGINE=InnoDB;\n");
+rt17_refuse('n4 CREATE VIEW of a 65-character name', $T . "CREATE VIEW `" . str_repeat('v', 65) . "` AS select `id` from `t`;\n");
+rt17_refuse('n5 INSERT into a 65-character name', $T . "INSERT INTO `" . str_repeat('a', 65) . "` VALUES (1);\n");
+rt17_refuse('n6 INSERT into an empty name', $T . "INSERT INTO `` VALUES (1);\n");
+rt17_accept('n7 CREATE TABLE and INSERT of a 64-character name', "CREATE TABLE `" . str_repeat('a', 64) . "` (`a` int) ENGINE=InnoDB;\nINSERT INTO `" . str_repeat('a', 64) . "` VALUES (1);\n");
+rt17_accept('n8 ordinary names are untouched', $T . "INSERT INTO `t` VALUES ('2020-01-01',1);\nCREATE VIEW `ov` AS select `id` from `t`;\n");
 exit($fail ? 1 : 0);

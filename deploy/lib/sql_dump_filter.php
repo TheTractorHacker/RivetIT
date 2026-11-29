@@ -1117,6 +1117,22 @@ final class RivetSqlDumpFilter
         return $name !== '' && $len !== false && $len <= 64 && !str_ends_with($name, ' ');
     }
 
+    /**
+     * IT-RT17: a name the server accepts for ANY object (backtick or bare): 1 to 64 characters, no trailing space. CREATE and INSERT names were not given the rule DROP / LOCK got
+     * in round 16, so "CREATE TABLE ``", a 65-character name or "`a `" passed the checker and failed in the server AFTER the wizard's drop-all.
+     *
+     * @param array{0:string,1:string} $t
+     */
+    private static function validObjectName(array $t): bool
+    {
+        if ($t[0] === 'Q') {
+            return self::plainTableName($t);
+        }
+        $len = function_exists('mb_strlen') ? @mb_strlen($t[1], 'UTF-8') : strlen($t[1]);
+
+        return $t[0] === 'W' && $t[1] !== '' && $len !== false && $len <= 64;
+    }
+
     private function isIdent(array $t): bool
     {
         return $t[0] === 'Q' || ($t[0] === 'W' && !preg_match('/^(\d+(E\d*)?|0X[0-9A-F]+)$/', $t[1]));
@@ -1141,6 +1157,9 @@ final class RivetSqlDumpFilter
         $i++;
         if (!in_array($t[$i][0] ?? '', ['Q', 'W'], true)) {
             $this->fail($why . ' (no table name after INTO)');
+        }
+        if (!self::validObjectName($t[$i]) || (($t[$i + 1][1] ?? '') === '.' && isset($t[$i + 2]) && !self::validObjectName($t[$i + 2]))) {
+            $this->fail($why . ' (the table name is not one the server accepts: empty, over 64 characters or ending in a space)');
         }
         $i++;
         if (($t[$i][0] ?? '') === 'P' && ($t[$i][1] ?? '') === '(') {
@@ -1402,6 +1421,13 @@ final class RivetSqlDumpFilter
         if ($first === 'CREATE') {
             $this->tableOverflow = $over;
             $routine = $this->checkCreate($t, $sel, $qual);
+            [$ck, $cat] = self::createHead($t);
+            if (in_array($ck, ['TABLE', 'VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true) && isset($t[$cat])) {
+                // IT-RT17: the object name (and a "db". qualifier) must be one the server accepts
+                if (!self::validObjectName($t[$cat]) || (($t[$cat + 1][1] ?? '') === '.' && isset($t[$cat + 2]) && !self::validObjectName($t[$cat + 2]))) {
+                    $this->fail('CREATE ' . $ck . ' names an object the server refuses (empty, over 64 characters or ending in a space); that would fail AFTER the wizard\'s drop-all');
+                }
+            }
             if ($ovFull && in_array(self::createHead($t)[0], ['VIEW', 'TRIGGER', 'PROCEDURE', 'FUNCTION', 'EVENT'], true)) {
                 $this->fail('a CREATE VIEW / TRIGGER / PROCEDURE / FUNCTION / EVENT with more than 200000 distinct names after its 4096th token is not accepted (the views it reads cannot all be recorded)');
             }
