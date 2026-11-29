@@ -379,7 +379,8 @@ def check(nd, parent, errs):
     elif name == 'fastcgi_hide_header':
         if args != ['X-Frame-Options']: bad('unexpected header')
     elif name == 'limit_req':
-        if not args or args[0] != 'zone=itflow_login' or not all(re.match(r'^(burst=[0-9]+|nodelay)$', x) for x in args[1:]): bad('unexpected limit_req')
+        # IT-RT17: itflow_login (per-address, POST only) and itflow_token (ONE constant key for the whole install: an install-wide ceiling on token / sign-in endpoints, the bcrypt-work bound)
+        if not args or args[0] not in ('zone=itflow_login', 'zone=itflow_token') or not all(re.match(r'^(burst=[0-9]+|nodelay)$', x) for x in args[1:]): bad('unexpected limit_req')
     elif name == 'fastcgi_param':
         if len(args) != 2: bad('unexpected form')
         elif args[0] == 'SCRIPT_FILENAME':
@@ -779,6 +780,14 @@ main() {
                 '}' \
                 'limit_req_zone $itflow_login_key zone=itflow_login:10m rate=5r/m;' > "${STAGE}/zone.new"
             CH_DEST+=("${zone_dest}"); CH_NEW+=("${STAGE}/zone.new")
+        fi
+        # IT-RT17: the constant-key zone is shipped only when the (validated) routes file actually uses it, so nginx never meets a limit_req naming a zone that does not exist.
+        # One key for every request: it caps the install as a whole (bcrypt work at the token endpoints), whoever sends it. Same text as the template comment in rivetit-locations.conf.
+        if grep -qs 'zone=itflow_token' "${STAGE}/routes.in" && ! grep -rEqs --include='*.conf' '^[[:space:]]*limit_req_zone[[:space:]].*zone=itflow_token:' "${NGINX_DIR}" 2>/dev/null; then
+            printf '%s\n' '# Shared across every RivetIT vhost on this box, written by deploy/apply-web-routes.sh when the routes file uses zone=itflow_token.' \
+                '# One constant key: an install-wide ceiling, not a per-client limit. Do not duplicate this zone name in another file under conf.d/.' \
+                'limit_req_zone "itflow-token" zone=itflow_token:1m rate=20r/s;' > "${STAGE}/zone-token.new"
+            CH_DEST+=("${NGINX_DIR%/}/conf.d/itflow-token-limit.conf"); CH_NEW+=("${STAGE}/zone-token.new")
         fi
     else
         warn "No vhost includes the routes file yet (see the manual steps below), so it is not installed."
