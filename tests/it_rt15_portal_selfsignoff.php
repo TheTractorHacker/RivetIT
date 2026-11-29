@@ -48,7 +48,11 @@ $audit = count(array_filter($GLOBALS['T_log'], fn($l) => ($l[1] ?? '') === 'Bloc
 $ok($audit === 1, "F: the last refusal was audited as Task/Blocked ($audit)");
 $e = $mk(702, 'ke');   // level-3 requester routes to a colleague who is also a department contact
 $run($e, 'ke', 'other.agent@msp.example', 710);
-$ok($status($e) === 'approved', 'G: requested by a level-3 requester, a different agent-contact may answer (legitimate colleague routing)');
+$ok($status($e) === 'pending', 'G: IT-RT17: even when a level-3 user asked, a colleague who is a level-2 agent account may NOT answer (agent identities below level 3 never sign off for a customer)');
+$q("INSERT INTO users SET user_id = 704, user_name = 'Senior', user_email = 'senior.agent@msp.example', user_password = 'x', user_type = 1, user_role_id = 771");
+$e2 = $mk(702, 'ke2');
+$run($e2, 'ke2', 'senior.agent@msp.example', 710);
+$ok($status($e2) === 'approved', 'G2: a level-3 colleague (administrator role) who is also a department contact may answer (legitimate colleague routing)');
 $f = $mk(701, 'kf');   // an ordinary client contact
 $run($f, 'kf', 'ordinary@dept.example', 710);
 $ok($status($f) === 'approved', 'H: an ordinary client contact answers a level-2 technician\'s request (control)');

@@ -53,6 +53,7 @@ if (isset($_POST['close_ticket'], $_POST['url_key'])) {
             redirect();
         }
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli) . " WHERE ticket_id = $ticket_id AND ticket_url_key = '$url_key'");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by the department (guest URL)');   // IT-RT17: withdraw-on-close
 
         // Add reply
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed by department (guest URL).', ticket_reply_type = 'Internal', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
@@ -165,7 +166,7 @@ if (isset($_GET['approve_ticket_task'])) {
     $approved_by = sanitizeInput('Guest link (' . getIP() . ')' . ($required_user ? " - requested of user #$required_user" : ''));
 
     // Approve
-    mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = '$approved_by' WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_status = 'pending' AND approval_scope = 'client'");
+    mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = '$approved_by' WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_status = 'pending' AND approval_scope = 'client' AND " . guestApprovalKeyCondition($mysqli, $url_key));   // IT-RT17: the link key is re-checked by the write itself (a rotation between the check and the write wins)
     // IT-RT16: a click that matched no pending row (answered or withdrawn first) must not notify or log 'approved' again
     if (mysqli_affected_rows($mysqli) < 1) {
         flash_alert('That task has already been answered', 'warning');

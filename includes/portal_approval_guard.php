@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/task_approval_guard.php';   // IT-RT17: approvalsWithdrawForClosedTickets()
 /*
  * IT-RT15: approve-time self-sign-off rule for CLIENT approvals answered in the department portal.
  *
@@ -64,6 +65,13 @@ function portalApprovalSelfSignoffReason(\mysqli $db, string $contactEmail, int 
         if ($level < 3) {
             return 'the account answering is an agent account and the approval was requested by a technician below full Support access';
         }
+        // IT-RT17: whoever asked, an ACTIVE agent account below full Support access (level 3 / administrator) never answers a client's sign-off: a level-2 technician who staged his
+        // own address on a department contact before a routine level-3 ask would otherwise approve his own work. The portal and the guest link both run this rule.
+        foreach (array_keys($agents) as $agentId) {
+            if (portalApprovalRequesterLevel($db, (int) $agentId) < 3) {
+                return 'the account answering is an agent account below full Support access';
+            }
+        }
 
         return '';
     } catch (\Throwable $e) {
@@ -93,6 +101,23 @@ function portalApprovalRequesterLevel(\mysqli $db, int $requestedBy): int
 }
 
 /**
+ * IT-RT17 (DB 2.6.239): are the recipient table and the bound column there? Not cached: it is asked once per answer click, and a code-before-migration deployment (Update App runs
+ * before Update Database) must start binding the moment the migration is applied. A failed lookup reads as "not there" (the strictest pre-2.6.239 rule applies, never a refusal of
+ * every answer).
+ */
+function approvalBindingSchemaAvailable(\mysqli $db): bool
+{
+    try {
+        $a = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
+        $b = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
+
+        return $a && $b && (int) $a->fetch_row()[0] === 1 && (int) $b->fetch_row()[0] === 1;
+    } catch (\Throwable $e) {
+        return false;
+    }
+}
+
+/**
  * IT-RT16: THE answer rule for a CLIENT approval, used by the portal (client/post.php) and the e-mailed guest link (guest/guest_post.php) so they cannot drift apart.
  * $approval is the task_approvals row (with the approval_recipient_bound column when DB 2.6.239 is applied).
  *
@@ -118,10 +143,12 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
             return 'the approval could not be identified';
         }
         // the bound flag is read from the database, not from the caller's row (a stale or hand-built row must not read as unbound)
-        $q = $db->prepare('SELECT approval_recipient_bound FROM task_approvals WHERE approval_id = ?');
+        // IT-RT17: the code is deployed (Update App) before the database is (Update Database): until 2.6.239 is applied there is no bound column and no recipient table, and EVERY approval
+        // is unbound (the strictest pre-2.6.239 rule below). The old code ran the SELECT on the missing column outside its try and refused every answer in the portal and the guest link.
+        $hasColumn = approvalBindingSchemaAvailable($db);
         $bound = 0;
-        $hasColumn = true;
-        try {
+        if ($hasColumn) {
+            $q = $db->prepare('SELECT approval_recipient_bound FROM task_approvals WHERE approval_id = ?');
             $q->bind_param('i', $approvalId);
             $q->execute();
             $r = $q->get_result()->fetch_row();
@@ -130,21 +157,25 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
                 return 'the approval could not be identified';
             }
             $bound = (int) $r[0];
-        } catch (\Throwable $e) {
-            if (!str_contains($e->getMessage(), 'approval_recipient_bound')) {
-                throw $e;
-            }
-            $hasColumn = false;   // DB 2.6.239 not applied yet: every approval is unbound
         }
         // the department of the task (a ticket task: the ticket's department; a project-only task: the project's). The portal session must belong to it (the key alone is not a
         // department check: a contact of another department that holds a key, or a moved contact whose old links were not all rotated, could answer)
-        $q = $db->prepare('SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0) FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = ?');
+        $q = $db->prepare('SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0), tk.ticket_closed_at FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = ?');
         $tid = (int) ($approval['approval_task_id'] ?? 0);
         $q->bind_param('i', $tid);
         $q->execute();
         $d = $q->get_result()->fetch_row();
         $q->close();
         $taskDept = $d ? (int) $d[0] : 0;
+        // IT-RT17: a sign-off is for an open ticket: closing a ticket withdraws its pending client approvals (approvalsWithdrawForClosedTickets), and one that is still there (closed by a
+        // path that did not withdraw, or reopened since) is not answerable
+        if ($d && $d[1] !== null) {
+            if (function_exists('approvalsWithdrawForClosedTickets')) {
+                approvalsWithdrawForClosedTickets($db, ['tasks' => [$tid]], 'a client tried to answer it');
+            }
+
+            return 'the ticket of this task is closed (its client approvals were withdrawn)';
+        }
         if ($channel === 'portal' && isset($who['client_id']) && ($taskDept <= 0 || (int) $who['client_id'] !== $taskDept)) {
             return 'the task does not belong to the department of this portal session';
         }
@@ -209,12 +240,7 @@ function clientApprovalAnswerReason(\mysqli $db, array $approval, string $channe
  */
 function guestApprovalKeyCondition(\mysqli $db, string $keyEscaped): string
 {
-    static $avail = null;
-    if ($avail === null) {
-        $a = $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
-        $b = $db->query("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
-        $avail = $a && $b && (int) $a->fetch_row()[0] === 1 && (int) $b->fetch_row()[0] === 1;
-    }
+    $avail = approvalBindingSchemaAvailable($db);
     if (!$avail) {
         return "approval_url_key = '$keyEscaped'";
     }
