@@ -73,6 +73,21 @@ offsite_dropin() {
         echo "WARNING: ${conf} was not accepted by the off-site parser (a value with a space, a % or a bad key): no sandbox drop-in was written for ${u}; an off-site copy outside its backups folder will fail under ProtectSystem=strict." >&2
         paths=""
     fi
+    # IT-RT21: a path that would make the sandbox meaningless is refused like a space: the directory of the rclone config must be at least two components deep and not a
+    # system directory (OFFSITE_RCLONE_CONFIG=/rc.conf would make ReadWritePaths=-/ the whole filesystem, /etc/rclone.conf all of /etc), no "..", no quotes or backslashes.
+    if [[ -n "${paths}" && "${paths}" != '!' ]]; then
+        local pp="${paths#-}"
+        case "${pp}" in
+            /|/etc|/usr|/var|/root|/boot|/bin|/sbin|/lib|/lib64|/sys|/proc|/dev|/run|/home|/opt|/srv|/tmp|/mnt|/media|/etc/|/usr/*|/boot/*|/bin/*|/sbin/*|/lib/*|/lib64/*|/sys/*|/proc/*|/dev/*) bad_path=1 ;;
+            *..*|*\"*|*\'*|*\\*) bad_path=1 ;;
+            /*/*) bad_path=0 ;;
+            *) bad_path=1 ;;
+        esac
+        if [[ "${bad_path:-0}" -eq 1 ]]; then
+            echo "WARNING: the off-site path '${pp}' is too broad or has unsafe characters for the sandbox (/, a system directory, '..', a quote or a backslash); no sandbox drop-in was written for ${u}." >&2
+            paths=""
+        fi
+    fi
     if [[ "${paths}" == *[[:space:]]* || "${paths}" == *%* ]]; then
         echo "WARNING: the off-site path '${paths#-}' contains a space or % and cannot be listed in ReadWritePaths; no sandbox drop-in was written for ${u} (an off-site copy to it will fail under ProtectSystem=strict)." >&2
         paths=""

@@ -47,4 +47,13 @@ printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=/mnt/with space/x\n' > "$T/offsi
 out2="$(RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_UNIT_DIR="$T/units" OFFSITE_CONF="$T/offsite.conf" bash "$ROOT/deploy/install-trusted-tooling.sh" --dest="$T/dest" --units-only 2>&1)"; rc2=$?
 [[ "$rc2" == "0" && "$out2" == *"not accepted by the off-site parser"* ]] && ok "a path with a space exits 0 and says so" || bad "space path: rc=$rc2 $out2"
 grep -q 'refresh_trusted_copy' "$ROOT/deploy/update.sh" && sed -n '/^refresh_trusted_copy()/,/^}/p' "$ROOT/deploy/update.sh" | grep -q -- '--units-only' && ok "update.sh repairs the units with the NEW installer in the same run" || bad "update.sh does not repair in the same run"
+
+# IT-RT21 (round 21 review): a config path that would open the whole filesystem or /etc is refused with a warning, rc 0, no drop-in
+for cfg in /rc.conf /etc/rclone.conf /usr/local/x.conf '/opt/../etc/rc.conf' "/srv/it's/rc.conf"; do
+  rm -rf "$T/units"/*.d; printf 'OFFSITE_METHOD=rclone\nOFFSITE_RCLONE_REMOTE=b2:bkt\nOFFSITE_RCLONE_CONFIG=%s\n' "$cfg" > "$T/offsite.conf"; chmod 600 "$T/offsite.conf"
+  o="$(RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_UNIT_DIR="$T/units" OFFSITE_CONF="$T/offsite.conf" bash "$ROOT/deploy/install-trusted-tooling.sh" --dest="$T/dest" --units-only 2>&1)"; r=$?
+  if [[ "$r" == "0" && ! -e "$d/10-offsite.conf" && ( "$o" == *"too broad"* || "$o" == *"not accepted"* ) ]]; then ok "config path '$cfg' gets no drop-in"; else bad "config path '$cfg': rc=$r drop-in=$(cat "$d/10-offsite.conf" 2>/dev/null) :: $o"; fi
+done
+rm -rf "$T/units"/*.d; printf 'OFFSITE_METHOD=rclone\nOFFSITE_RCLONE_REMOTE=b2:bkt\nOFFSITE_RCLONE_CONFIG=/etc/itflow/rclone.conf\n' > "$T/offsite.conf"; chmod 600 "$T/offsite.conf"; run >/dev/null
+grep -qx 'ReadWritePaths=-/etc/itflow' "$d/10-offsite.conf" 2>/dev/null && ok "/etc/itflow/rclone.conf still allowed (directory /etc/itflow)" || bad "legit rclone dir lost"
 exit $fail

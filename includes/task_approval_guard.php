@@ -479,8 +479,13 @@ if (!function_exists('approvalContactVetStamp')) {
             require_once __DIR__ . '/portal_approval_guard.php';
             // IT-RT21: $saved_sql_email is the (SQL-escaped) address the caller's own INSERT/UPDATE wrote: the vet is stamped only when the stored address still IS that address,
             // so an edit by someone else between the handler's UPDATE and this read can never be vetted by this save. null = read whatever is stored (old behaviour).
-            $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id" . ($saved_sql_email !== null ? " AND contact_email = '$saved_sql_email'" : ''));
+            $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_id = $contact_id");
             $row = $res ? mysqli_fetch_row($res) : null;
+            // IT-RT21: compare in PHP (the caller's escaped string is NEVER interpolated into SQL): the stored address, escaped the same way, must equal what the caller wrote.
+            // A mismatch means another save changed the address in between: do nothing at all (a clear here would wipe a different level-3 user's valid vet).
+            if ($saved_sql_email !== null && (!$row || $mysqli->real_escape_string((string) $row[0]) !== $saved_sql_email)) {
+                return false;
+            }
             $email = $row ? trim((string) $row[0]) : '';
             if (!$row || $email === '' || $user_id < 1 || portalApprovalRequesterLevel($mysqli, $user_id) < 3) {
                 mysqli_query($mysqli, "UPDATE contacts SET contact_vetted_by = NULL, contact_vetted_hash = NULL, contact_vetted_at = NULL WHERE contact_id = $contact_id AND contact_vetted_hash IS NOT NULL" . ($row && $email !== '' ? " AND contact_vetted_hash <> '" . approvalContactEmailHash($email) . "'" : ''));
@@ -576,7 +581,10 @@ if (!function_exists('approvalEmailGmailClause')) {
         if ($at === false || $at < 1 || !in_array(substr($email, $at + 1), ['gmail.com', 'googlemail.com'], true)) {
             return null;
         }
-        $local = str_replace('"', '', substr($email, 0, $at));   // IT-RT21: a quoted local part "a.b"@gmail.com is the mailbox a.b
+        $local = substr($email, 0, $at);
+        if (strlen($local) > 2 && $local[0] === '"' && substr($local, -1) === '"') {
+            $local = substr($local, 1, -1);   // IT-RT21: only a quote pair that wraps the WHOLE local part: "a.b"@gmail.com is the mailbox a.b
+        }
         if (($p = strpos($local, '+')) !== false && $p > 0) {
             $local = substr($local, 0, $p);
         }
@@ -585,7 +593,11 @@ if (!function_exists('approvalEmailGmailClause')) {
             return null;
         }
 
-        return "(LOWER($col) REGEXP '@(gmail|googlemail)\\\\.com\$' AND REPLACE(REPLACE(SUBSTRING_INDEX(SUBSTRING_INDEX(LOWER($col), '@', 1), '+', 1), '\"', ''), '.', '') = '" . $db->real_escape_string($local) . "')";
+        // the local part of the STORED address = everything before its LAST @, minus a quote pair that wraps all of it
+        $l = "SUBSTRING(LOWER($col), 1, CHAR_LENGTH($col) - CHAR_LENGTH(SUBSTRING_INDEX($col, '@', -1)) - 1)";
+        $unq = "IF(CHAR_LENGTH($l) > 2 AND LEFT($l, 1) = '\"' AND RIGHT($l, 1) = '\"', SUBSTRING($l, 2, CHAR_LENGTH($l) - 2), $l)";
+
+        return "(LOWER($col) REGEXP '@(gmail|googlemail)\\\\.com\$' AND REPLACE(SUBSTRING_INDEX($unq, '+', 1), '.', '') = '" . $db->real_escape_string($local) . "')";
     }
 }
 
