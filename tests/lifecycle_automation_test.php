@@ -151,6 +151,7 @@ $base = shell_exec('git show origin/beta:db.sql 2>/dev/null');
 ok(is_string($base) && strlen($base) > 100000, 'base db.sql (origin/beta) is readable');
 $tmp = sys_get_temp_dir() . "/i31_base_$suffix.sql";
 file_put_contents($tmp, $base);
+register_shutdown_function(static function () use ($rootRun, $oldDb, $freshDb): void { $rootRun("DROP DATABASE IF EXISTS `$oldDb`; DROP DATABASE IF EXISTS `$freshDb`;"); });   // IT-RT18: a failed or killed run no longer leaks the scratch databases
 $rootRun("CREATE DATABASE `$oldDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE DATABASE `$freshDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; GRANT ALL ON `$oldDb`.* TO '$dbusername'@'localhost'; GRANT ALL ON `$freshDb`.* TO '$dbusername'@'localhost';");
 shell_exec(escapeshellcmd($ROOTCMD) . " $oldDb < " . escapeshellarg($tmp) . ' 2>/dev/null');
 shell_exec(escapeshellcmd($ROOTCMD) . " $freshDb < " . escapeshellarg($ROOT . '/db.sql') . ' 2>/dev/null');
@@ -183,7 +184,7 @@ ok($cols && (int) $cols[0]['ORDINAL_POSITION'] > 0 && str_contains($posFresh, (s
 $runUpgrade($old);
 ok(q1($old, 'SELECT COUNT(*) FROM workflow_templates') === '1', 'rerunning the upgrade is a no-op that keeps data');
 $old->close();
-$rootRun("DROP DATABASE `$oldDb`; DROP DATABASE `$freshDb`;");
+$rootRun("DROP DATABASE IF EXISTS `$oldDb`; DROP DATABASE IF EXISTS `$freshDb`;");
 }
 
 // ===================================================================================================================================

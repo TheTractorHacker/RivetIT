@@ -36,6 +36,11 @@ $reset = fn() => mysqli_query($m, "DELETE FROM notifications WHERE notification_
 $ins = fn(string $posted, ?string $dismissed) => mysqli_query($m, "INSERT INTO notifications SET notification_type = 'Redis', notification = 'x', notification_user_id = 9101, notification_timestamp = $posted, notification_dismissed_at = " . ($dismissed ?? 'NULL'));
 $reset();
 itrtOk($run() === 1, 'N1: Redis unreachable and nothing recorded: ONE notice for the one administrator');
+// IT-RT18: install-wide, so a notice to the wrong user or a duplicate across administrators is caught (the dedupe is install-wide: ONE row in total per outage).
+$allN = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM notifications WHERE notification_type = 'Redis'"))[0];
+$nonAdm = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM notifications n LEFT JOIN users u ON u.user_id = n.notification_user_id WHERE n.notification_type = 'Redis' AND (u.user_id IS NULL OR u.user_type <> 1 OR u.user_status <> 1)"))[0];
+$maxPerUser = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COALESCE(MAX(c), 0) FROM (SELECT COUNT(*) c FROM notifications WHERE notification_type = 'Redis' GROUP BY notification_user_id) t"))[0];
+itrtOk($nonAdm === 0 && $maxPerUser <= 1 && $allN >= 1, "N1b: IT-RT18: no Redis notice goes to a non-administrator or inactive account and none is duplicated for one user (rows=$allN, non-admin=$nonAdm, max per user=$maxPerUser)");
 itrtOk($run() === 0, 'N2: a second request in the same hour posts nothing');
 $reset(); $ins('UTC_TIMESTAMP() - INTERVAL 8 DAY', 'UTC_TIMESTAMP() - INTERVAL 1 DAY');
 itrtOk($run() === 0, 'N3: posted 8 days ago, dismissed 1 day ago: still silent (the seven days run from the dismissal)');

@@ -41,8 +41,11 @@ if (@symlink('/etc/rivetit/keys.json', $ln)) {
 } else { $ok(false, 'K4 could not create the symlink'); }
 [$rc, $o, $e] = $phpRun($base + ['RIVETIT_KEYFILE' => '']);
 $ok($rc === 2, 'K5 an empty RIVETIT_KEYFILE counts as unset: refused');
-[$rc, $o] = $phpRun($base + ['RIVETIT_KEYFILE' => $scratch]);
+[$rc, $o, $e] = $phpRun($base + ["RIVETIT_KEYFILE" => $scratch]);
 $ok($rc === 0 && str_contains($o, 'BOOT-OK'), 'K6 an explicit scratch key path: the bootstrap starts (the file need not exist, it is never opened)');
+$ok(str_contains($e, 'does not exist yet') && str_contains($e, 'keys_cli.php generate'), 'K6b IT-RT18: a scratch key path that does not exist starts the run but prints a NOTE saying how to create it');
+file_put_contents($scratch, '{}'); [$rc, $o, $e] = $phpRun($base + ['RIVETIT_KEYFILE' => $scratch]); @unlink($scratch);
+$ok($rc === 0 && !str_contains($e, 'does not exist yet'), 'K6c IT-RT18: an existing scratch key file prints no note');
 [$rc, $o] = $phpRun(['RIVETIT_REDIS_PORT' => '1']);
 $ok($rc === 0 && str_contains($o, 'BOOT-OK'), 'K7 a run that names no database is not affected (pure unit tests keep working)');
 // the function itself, for the spellings that need a filesystem

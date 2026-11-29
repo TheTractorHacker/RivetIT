@@ -127,6 +127,11 @@ if (!function_exists('rivetitTestHostDbReason')) {
             fwrite(STDERR, "Refusing: a database test run needs an explicit scratch key file: $why. Export RIVETIT_KEYFILE=<a scratch key file outside /etc/rivetit> (scripts/keys_cli.php generate --path=... makes one).\n");
             exit(2);
         }
+        // IT-RT18: a scratch path that does not exist passes (pure DB tests never need it) but a test that encrypts a setting then dies with 'Refusing to store a secret in cleartext'. Say so up front; the file is only stat'ed, never read or written.
+        $kf = trim((string) getenv('RIVETIT_KEYFILE'));
+        if ($kf !== '' && !file_exists($kf)) {
+            fwrite(STDERR, "NOTE: RIVETIT_KEYFILE=$kf does not exist yet; tests that encrypt settings will stop with 'Refusing to store a secret in cleartext'. Create it first: php scripts/keys_cli.php generate --fresh --path=$kf\n");
+        }
     }
 
     /** A usable vendor/ for tests that run the real application code: this checkout's, or the one named by RIVETIT_TEST_VENDOR (a worktree can carry an incomplete one). '' when none. */

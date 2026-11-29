@@ -278,6 +278,7 @@ $rootRun = function (string $sql, ?string $file = null) use ($ROOTCMD): string {
     $cmd = escapeshellarg($ROOTCMD) . ($file ? ' ' . escapeshellarg($sql) . ' < ' . escapeshellarg($file) : ' -e ' . escapeshellarg($sql)) . ' 2>&1';
     return (string) shell_exec($cmd);
 };
+register_shutdown_function(static function () use ($rootRun, $freshDb): void { $rootRun("DROP DATABASE IF EXISTS `$freshDb`;"); });   // IT-RT18: a failed or killed run no longer leaks the scratch database
 $rootRun("DROP DATABASE IF EXISTS `$freshDb`; CREATE DATABASE `$freshDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;");
 $rootRun($freshDb, $ROOT . '/db.sql');
 // Compare via the root helper (the test user has no rights on the fresh database)
