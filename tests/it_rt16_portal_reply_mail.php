@@ -30,6 +30,8 @@ $ok(!str_contains($body, '<b>x</b>') && !str_contains($body, 'Dept <b>'), 'M3: m
 $ok(str_contains($body, 'Hello Tech O&#039;Neil'), 'M4: the technician name is escaped for HTML, not slash-escaped');
 $ok(($mail['recipient_name'] ?? '') === "Tech O'Neil" && !empty($mail['recipient_name_raw']), 'M5: the recipient name is raw and marked raw (queued once-unescaped)');
 $n = $GLOBALS['T_notify'][0] ?? '';
-$ok(!str_contains($n, "\\") && str_contains($n, "Pat O'Hara replied to Ticket 7001") && str_contains($n, "O'Brien's"), "M6: the in-app notice is raw text, no backslashes ($n)");
+$ok(!str_contains($n, "\\") && str_contains($n, "Pat O'Hara replied to Ticket TCK-7001") && str_contains($n, "O'Brien's"), "M6: the in-app notice is raw text, no backslashes ($n)");
+// IT-RT17: the ticket prefix and base URL reach the handler (the harness did not pass them: the test ran with undefined variables and the prefix-less text it asserted was wrong)
+$ok(str_contains($body, 'Ticket: TCK-7001') && str_contains($body, 'https://rivet.example/agent/ticket.php?ticket_id=77&client_id=3'), 'M7 (IT-RT17): the body names TCK-7001 and links https://rivet.example/agent/ticket.php?ticket_id=77&client_id=3 (no https:/// link)');
 $q("DELETE FROM tickets WHERE ticket_id = 77"); $q("DELETE FROM clients WHERE client_id = 3"); $q("DELETE FROM users WHERE user_id = 20");
 exit($T_fails ? 1 : 0);
