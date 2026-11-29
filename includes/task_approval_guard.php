@@ -7,6 +7,9 @@ declare(strict_types=1);
  * TASK_APPROVAL_BLOCK_SQL.
  */
 
+/** IT-RT18: approval_approved_by of a client approval that was WITHDRAWN when its ticket closed (status 'declined'; see approvalsWithdrawForClosedTickets). */
+const APPROVAL_WITHDRAWN_MARKER = 'withdrawn: ticket closed';
+
 /** SQL fragment: true when the task row aliased/named `tasks` has a pending or declined approval. */
 const TASK_APPROVAL_BLOCK_SQL = "EXISTS (SELECT 1 FROM task_approvals WHERE approval_task_id = tasks.task_id AND approval_status IN ('pending','declined'))";
 
@@ -69,8 +72,8 @@ if (!function_exists('taskApproverEligible')) {
  *   'project' => project id     any project-only task of that project (a task with no ticket)
  *   'client'  => client id      any task of any ticket of that department, and any task of any project of that department (the department-wide question)
  *   'tasks'   => list<int>      these task ids
- * "Pending" = approval_scope 'client' AND approval_status 'pending'. IT-RT17: closing a ticket WITHDRAWS its pending client approvals (approvalsWithdrawForClosedTickets: audited, the approval and
- * its recipient rows are deleted, reopening does not resurrect them), so a closed ticket never freezes a department; until a closer has withdrawn them (a path that does not call the
+ * "Pending" = approval_scope 'client' AND approval_status 'pending'. IT-RT17: closing a ticket WITHDRAWS its pending client approvals (approvalsWithdrawForClosedTickets: audited, the approval is kept as
+ * 'declined' + APPROVAL_WITHDRAWN_MARKER (still blocks the task, IT-RT18) and its recipient rows are deleted, reopening does not resurrect them), so a closed ticket never freezes a department; until a closer has withdrawn them (a path that does not call the
  * helper) they still COUNT as pending, and approvalGatePending() withdraws them itself before it answers, so "close, re-address, reopen, answer" is not a way round the gate.
  *
  * approvalGateLockedFor(mysqli, scope, module = 'module_support'): true when the acting user's $module level is below 3 AND approvalGatePending(scope). The caller refuses (and
@@ -78,7 +81,7 @@ if (!function_exists('taskApproverEligible')) {
  */
 if (!function_exists('approvalsWithdrawForClosedTickets')) {
     /**
-     * IT-RT17: WITHDRAW-ON-CLOSE. Deletes every pending CLIENT approval (and its recipient rows) on a task of a CLOSED ticket (ticket_closed_at set) and writes one audit row per approval.
+     * IT-RT17: WITHDRAW-ON-CLOSE. Withdraws (IT-RT18: marks 'declined', does NOT delete) every pending CLIENT approval, deletes its recipient rows, on a task of a CLOSED ticket (ticket_closed_at set) and writes one audit row per approval.
      * $scope is the approvalGatePending() scope (empty = every closed ticket). Called by every closer this lane owns (agent/post/ticket.php, ticketSyncClosingStatus) and, as the
      * backstop for the closers it does not own (API, portal, cron, automation, MCP, chat), by approvalGatePending(), by the answer rule (clientApprovalAnswerReason).
      * Never throws; returns the number of approvals withdrawn.
@@ -112,7 +115,10 @@ if (!function_exists('approvalsWithdrawForClosedTickets')) {
             $n = 0;
             foreach ($rows as [$aid, $tid, $ticketId, $clientId]) {
                 $aid = (int) $aid;
-                mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $aid AND approval_status = 'pending' AND approval_scope = 'client'");
+                // IT-RT18: the row is KEPT, marked 'declined' + the withdrawn marker (no migration: the status enum has no 'withdrawn'). 'declined' is terminal (not answerable) and is in
+                // TASK_APPROVAL_BLOCK_SQL / taskApprovalBlocks(), so a level-2 technician who closed the ticket still cannot complete the gated task; only a level-3 user clears it
+                // (delete the approval, or ask again: the ask drops the task's withdrawn rows). The old key is retired and the recipient rows (addresses, link keys) are deleted.
+                mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'declined', approval_approved_by = '" . APPROVAL_WITHDRAWN_MARKER . "', approval_url_key = '" . mysqli_real_escape_string($mysqli, bin2hex(random_bytes(16))) . "', approval_recipient_bound = 0 WHERE approval_id = $aid AND approval_status = 'pending' AND approval_scope = 'client'");
                 if (mysqli_affected_rows($mysqli) < 1) {
                     continue;
                 }
@@ -121,7 +127,7 @@ if (!function_exists('approvalsWithdrawForClosedTickets')) {
                 } catch (\Throwable $e) { /* DB 2.6.239 not applied yet: no recipient rows */ }
                 $n++;
                 if (function_exists('logAction')) {
-                    logAction('Task', 'Delete', "Client approval #$aid of task #" . (int) $tid . " withdrawn: ticket #" . (int) $ticketId . " is closed ($why); a closed ticket's sign-off is not answerable and reopening does not bring it back", (int) $clientId, (int) $ticketId);
+                    logAction('Task', 'Modify', "Client approval #$aid of task #" . (int) $tid . " withdrawn: ticket #" . (int) $ticketId . " is closed ($why); a closed ticket's sign-off is not answerable and reopening does not bring it back; the task stays blocked (declined) until a level-3 user deletes the approval or asks again", (int) $clientId, (int) $ticketId);
                 }
             }
 

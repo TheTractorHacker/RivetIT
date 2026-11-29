@@ -90,7 +90,7 @@ ob_start();
                         <tr>
                             <td><?= ucfirst($approval_scope) ?></td>
                             <td><?= ucfirst($approval_type) ?> <?php if (!empty($approval_user_name)) { echo " - $approval_user_name"; } ?></td>
-                            <td><?= ucfirst($approval_status) ?></td>
+                            <td><?= ucfirst($approval_status) ?><?= $approval_status === 'declined' && strpos((string) $row['approval_approved_by'], 'withdrawn') === 0 ? ' (withdrawn: ticket closed)' : '' ?></td>
                             <td>
                                 <?php if ($approval_status !== 'approved') { ?>
                                     <a class="text-danger js-confirm-native"

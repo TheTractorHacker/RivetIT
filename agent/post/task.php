@@ -628,12 +628,17 @@ if (isset($_POST['add_ticket_task_approver'])) {
             $recipient_set = taskClientApprovalRecipientSet($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
             $recipient_keys = taskApprovalRecordRecipients($mysqli, $approval_id, $recipient_set);
         }
+        if ($scope === 'client') {
+            // IT-RT18: a level-3 re-ask clears the approval that closing the ticket withdrew (kept as 'declined' so the task stayed blocked)
+            mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' AND approval_status = 'declined' AND approval_approved_by = '" . APPROVAL_WITHDRAWN_MARKER . "' AND approval_id <> $approval_id");
+        }
         if ($old_pending) {
             mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id IN (" . implode(',', $old_pending) . ") AND approval_task_id = $task_id AND approval_status = 'pending'");
             if (taskApprovalRecipientsAvailable($mysqli)) {
                 mysqli_query($mysqli, "DELETE FROM task_approval_recipients WHERE recipient_approval_id IN (" . implode(',', $old_pending) . ")");
             }
         }
+        approvalRecipientsPurge($mysqli);
         if (mysqli_errno($mysqli) || $approval_id < 1) {
             throw new mysqli_sql_exception(mysqli_error($mysqli) ?: 'approval insert failed', mysqli_errno($mysqli));
         }

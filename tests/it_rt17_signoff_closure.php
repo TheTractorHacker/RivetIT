@@ -12,6 +12,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
  *  (4) the ask: a client approval is confirmed by the asker (recipients_confirm), a stale list (recipients_digest) is refused, the confirmed list with who last changed each contact is in
  *      the audit row, and a closed ticket is refused. */
 require __DIR__ . '/rtB_lib.php';
+require_once dirname(__DIR__) . '/includes/task_approval_guard.php';
 $db = dsF_db();
 foreach (['tasks', 'tickets', 'task_approvals', 'task_approval_recipients', 'ticket_history', 'ticket_replies', 'ticket_statuses', 'user_client_permissions', 'users', 'contacts', 'clients', 'logs', 'ticket_outtake_forms', 'ticket_worksheets'] as $t) { $db->query("DELETE FROM `$t`"); }
 $db->query("INSERT INTO ticket_statuses (ticket_status_id, ticket_status_name, ticket_status_color, ticket_status_active) VALUES (1, 'New', '#000', 1), (4, 'Resolved', '#000', 1), (5, 'Closed', '#000', 1)");
@@ -46,7 +47,8 @@ $close = function (array $get, array $post, string $handler = 'agent/post/ticket
     putenv('RT12_LEVEL');
     return $r;
 };
-$left = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 501");
+$left = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 501 AND approval_status = 'pending'");   // IT-RT18: withdrawn rows are kept as declined, so "left" counts PENDING ones
+$kept = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 501 AND approval_status = 'declined' AND approval_approved_by = 'withdrawn: ticket closed'");
 $recs = fn() => (int) $val("SELECT COUNT(*) FROM task_approval_recipients WHERE recipient_approval_id = 501");
 
 echo "-- (1) withdraw-on-close: every close handler\n";
@@ -62,6 +64,7 @@ foreach ($cases as $name => [$get, $post]) {
     $r = $close($get, $post);
     $closed = $val("SELECT ticket_closed_at FROM tickets WHERE ticket_id = 1") !== null;
     dsF_ok($before === 1 && $closed && $left() === 0 && $recs() === 0, "W1 $name: the ticket is closed and its pending client approval AND recipient rows are gone (closed " . ($closed ? 'yes' : 'NO') . ', outcome ' . ($r['outcome'] ?? '?') . ')');
+    dsF_ok($kept() === 1 && $val("SELECT COUNT(*) FROM tasks WHERE task_id = 10 AND " . TASK_APPROVAL_BLOCK_SQL) === '1', "W4 $name: IT-RT18 the approval row is KEPT (declined + withdrawn marker) and still blocks completing the task");
     dsF_ok(str_contains($logs($r), 'withdrawn: ticket #1 is closed'), "W2 $name: one audit row names the approval and the ticket");
     dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id IN (502, 503)") === 2, "W3 $name: the approval of ANOTHER ticket and the INTERNAL approval are untouched");
 }
@@ -187,6 +190,11 @@ $db->query("UPDATE tickets SET ticket_closed_at = NOW() WHERE ticket_id = 1");
 $r = $ask(['recipients_confirm' => 1]);
 dsF_ok($n() === 0 && str_contains($flash($r), 'closed'), 'Q5: a closed ticket cannot be asked a sign-off (it would be withdrawn at once)');
 $db->query("UPDATE tickets SET ticket_closed_at = NULL WHERE ticket_id = 1");
+// IT-RT18: a withdrawn (declined + marker) approval is cleared by a level-3 re-ask
+$db->query("INSERT INTO task_approvals SET approval_id = 600, approval_scope = 'client', approval_type = 'any', approval_status = 'declined', approval_approved_by = 'withdrawn: ticket closed', approval_created_by = 1, approval_url_key = 'wk', approval_task_id = 10");
+$r = $ask(['recipients_confirm' => 1]);
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 600") === 0 && $n() === 1, 'Q5b: IT-RT18 a level-3 re-ask replaces the withdrawn approval (the task is blocked only by the new pending one)');
+$db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");
 $r = $ask(['recipients_confirm' => 1], 2);
 dsF_ok($n() === 0, 'Q6: level 2 still cannot ask a client approval');
 
