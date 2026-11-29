@@ -881,7 +881,7 @@ function taskClientApprovalRecipientSet($mysqli, string $type, int $contactsClie
  * contact last and when (the newest Contact Create / Edit / Modify audit row of that contact; contact_updated_at when the log has none). A recipient staged by a level-2 user shows
  * his name here. No migration: the audit log already carries it.
  * @param list<array<string,mixed>> $set taskClientApprovalRecipientSet() rows
- * @return list<array<string,mixed>> the same rows + last_by (string), last_at (string), has_login (bool), last_below3 (bool), is_ticket_contact (bool)
+ * @return list<array<string,mixed>> the same rows + last_by (string), last_at (string), has_login (bool), last_below3 (bool), agent_below3 (bool: the address is a low-level agent's), is_ticket_contact (bool)
  */
 function taskApprovalRecipientReview($mysqli, array $set, int $ticketContactId = 0): array
 {
@@ -908,7 +908,7 @@ function taskApprovalRecipientReview($mysqli, array $set, int $ticketContactId =
         if ($lastUid > 0) {
             try { $below3 = portalApprovalRequesterLevel($mysqli, $lastUid) < 3; } catch (\Throwable $e) { $below3 = true; }
         }
-        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0, 'last_below3' => $below3, 'is_ticket_contact' => $ticketContactId > 0 && $cid === $ticketContactId];
+        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0, 'last_below3' => $below3, 'agent_below3' => approvalEmailIsLowAgent($mysqli, (string) $r['contact_email']), 'is_ticket_contact' => $ticketContactId > 0 && $cid === $ticketContactId];
     }
 
     return $out;

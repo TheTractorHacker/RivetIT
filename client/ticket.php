@@ -88,7 +88,7 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
 
         // Get pending task approvals
         $sql_task_approvals = mysqli_query($mysqli,"
-            SELECT task_id, task_name, approval_id, approval_scope, approval_type, approval_required_user_id, approval_status, approval_url_key
+            SELECT task_id, task_name, approval_id, approval_scope, approval_type, approval_required_user_id, approval_status, approval_url_key, approval_created_by
             FROM tasks
             LEFT JOIN task_approvals ON task_id = task_approvals.approval_task_id
             WHERE task_ticket_id = $ticket_id AND task_completed_at IS NULL AND approval_scope = 'client' AND approval_status = 'pending'
@@ -192,12 +192,19 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                                 $contact_can_approve = true;
                             }
 
+                            // IT-RT18: the link is offered only to someone the answer rule would accept (a recorded recipient of a bound approval), not to every department contact
+                            if ($contact_can_approve) {
+                                require_once __DIR__ . '/../includes/portal_approval_guard.php';
+                                $contact_can_approve = clientApprovalAnswerReason($mysqli, ['approval_id' => $approval_id, 'approval_created_by' => intval($approvals['approval_created_by'] ?? 0), 'approval_task_id' => $task_id], 'portal',
+                                    ['contact_id' => (int) ($session_contact_id ?? 0), 'contact_email' => (string) ($session_contact_email ?? ''), 'login_user_id' => (int) $session_user_id, 'client_id' => (int) $session_client_id]) === '';
+                            }
+
                             ?>
 
                             <li>
                                 <?php echo $task_name;
                                 if ($contact_can_approve) { ?> - <a href="post.php?approve_ticket_task=<?= $task_id ?>&approval_id=<?= $approval_id ?>&approval_url_key=<?= $approval_url_key ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>" class="confirm-link">Approve task</a> <?php }
-                                else {?> - Please ask your <?= $approval_type ?> contact to approve this task <?php } ?>
+                                else {?> - Waiting for an authorised <?= $approval_type ?> contact to approve this task <?php } ?>
                             </li>
 
                         <?php } ?>

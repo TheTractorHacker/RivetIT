@@ -215,6 +215,11 @@ $db->query("INSERT INTO task_approvals SET approval_id = 600, approval_scope = '
 $r = $ask(['recipients_confirm' => 1]);
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 600") === 0 && $n() === 1, 'Q5b: IT-RT18 a level-3 re-ask replaces the withdrawn approval (the task is blocked only by the new pending one)');
 $db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");
+// IT-RT18: a recipient whose address is an ACTIVE agent account below level 3 (plus-tag included) is refused at the ask
+$db->query("UPDATE contacts SET contact_email = 'tina+mine@r17d.test' WHERE contact_id = 101");
+$r = $ask(['recipients_confirm' => 1]);
+dsF_ok($n() === 0 && str_contains($logs($r), 'below level 3 (refused)'), 'Q5c: IT-RT18 a client sign-off addressed to a low-level agent\'s mailbox (plus-tag too) is refused at the ask');
+$db->query("UPDATE contacts SET contact_email = 'tc@r17d.test' WHERE contact_id = 101");
 $r = $ask(['recipients_confirm' => 1], 2);
 dsF_ok($n() === 0, 'Q6: level 2 still cannot ask a client approval');
 

@@ -259,3 +259,35 @@ function guestApprovalKeyCondition(\mysqli $db, string $keyEscaped): string
 
     return "((approval_url_key = '$keyEscaped' AND approval_recipient_bound = 0) OR EXISTS (SELECT 1 FROM task_approval_recipients WHERE recipient_approval_id = approval_id AND recipient_key = '$keyEscaped'))";
 }
+
+/**
+ * IT-RT18: does this e-mail address belong to an ACTIVE agent account below full Support access (same match as portalApprovalSelfSignoffReason, plus-tags included)? Such a recipient could
+ * never answer (the answer rule refuses it), so a sign-off addressed to him is dead on arrival and is the shape of a technician staging his own mailbox. Fails closed (true).
+ */
+function approvalEmailIsLowAgent(\mysqli $db, string $email): bool
+{
+    try {
+        $email = strtolower(trim($email));
+        if ($email === '') {
+            return false;
+        }
+        $clauses = ["LOWER(user_email) = '" . $db->real_escape_string($email) . "'"];
+        if (($v = approvalEmailVariants($email)) !== null) {
+            $esc = static fn (string $x): string => $db->real_escape_string(addcslashes($x, '%_\\'));
+            $clauses[] = "(LOWER(user_email) = '" . $db->real_escape_string($v[0] . '@' . $v[1]) . "' OR LOWER(user_email) LIKE '" . $esc($v[0]) . "+%@" . $esc($v[1]) . "')";
+        }
+        $res = $db->query('SELECT user_id FROM users WHERE user_type = 1 AND user_archived_at IS NULL AND (' . implode(' OR ', $clauses) . ')');
+        if ($res === false) {
+            return true;
+        }
+        while ($r = $res->fetch_row()) {
+            if (portalApprovalRequesterLevel($db, (int) $r[0]) < 3) {
+                return true;
+            }
+        }
+
+        return false;
+    } catch (\Throwable $e) {
+        return true;
+    }
+}

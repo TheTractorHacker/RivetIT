@@ -117,6 +117,7 @@ ob_start();
                                 <td><?= $rr['mail'] ? 'e-mail link' : 'portal only' ?><?= !empty($rr['has_login']) ? ' + portal login' : '' ?></td>
                                 <td><?= nullable_htmlentities(($rr['last_by'] !== '' ? $rr['last_by'] . ', ' : '') . $rr['last_at']) ?>
                                     <?php if (!empty($rr['last_below3'])) { ?><br><span class="badge bg-warning text-dark">changed by a user below level 3: check the address</span><?php } ?>
+                                    <?php if (!empty($rr['agent_below3'])) { ?><br><span class="badge bg-danger">this address belongs to an agent below level 3: the sign-off cannot be saved</span><?php } ?>
                                     <?php if (!empty($rr['is_ticket_contact'])) { ?><br><span class="badge bg-secondary">ticket contact (set on the ticket, not vetted here)</span><?php } ?></td>
                             </tr>
                         <?php } ?>

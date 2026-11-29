@@ -318,6 +318,15 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
         if ((int) $row['contact_primary'] === 1) {
             throw new \RuntimeException('the person is the primary contact of their department; archive by hand after choosing a new primary contact');
         }
+        // IT-RT18: archiving clears the contact's technical / billing roles and ends its login, which changes who can answer a client's sign-off: a person involved in a PENDING client approval
+        // is left to a level-3 user, as in agent/post/contact.php (the step fails with this message and is retried by hand)
+        if (is_file(dirname(__DIR__, 2) . '/includes/task_approval_guard.php')) {
+            require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';
+            $cl = (int) (mysqli_fetch_row(mysqli_query($this->mysqli, "SELECT contact_client_id FROM contacts WHERE contact_id = $contactId"))[0] ?? 0);
+            if ($cl > 0 && approvalGatePending($this->mysqli, ['client' => $cl]) && approvalContactInvolved($this->mysqli, $contactId)) {
+                throw new \RuntimeException('a client sign-off approval is pending for the department and the person is involved in it; a level-3 user archives them by hand');
+            }
+        }
         // Same as agent/post/contact.php: the portal login (client logins only) is archived, then the contact.
         if ((int) $row['contact_user_id'] > 0) {
             mysqli_query($this->mysqli, 'UPDATE users SET user_archived_at = NOW(), user_php_session = \'\' WHERE user_type = 2 AND user_id = ' . (int) $row['contact_user_id']);

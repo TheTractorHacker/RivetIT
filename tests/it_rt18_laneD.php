@@ -35,4 +35,10 @@ dsF_ok(approvalBindingSchemaAvailable($db) === true || approvalBindingSchemaAvai
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/post/contact.php');
 dsF_ok(str_contains($src, "secSessionsOnPasswordChange(\$mysqli, (int) \$contact_user_id, null);\n                }") , 'N1: No Access ends the login\'s portal sessions');
 dsF_ok(str_contains((string) file_get_contents(dirname(__DIR__) . '/agent/modals/contact/contact_edit.php'), "min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) >= 3"), 'M1: the contact modal offers the login fields only when the server will honour them (lower of client / support)');
+// deferred doors (source-level: these run inside the portal / Training API / workflow engine, which have no harness here)
+$read = fn(string $f): string => (string) file_get_contents(dirname(__DIR__) . '/' . $f);
+dsF_ok(str_contains($read('client/ticket.php'), "clientApprovalAnswerReason(\$mysqli, ['approval_id' => \$approval_id") && str_contains($read('client/ticket.php'), "Waiting for an authorised"), 'D1: client/ticket.php offers Approve only to an acceptable answerer');
+dsF_ok(str_contains($read('src/Training/Api/PeopleActions.php'), 'approvalContactFlagged($mysqliG, $contactId)') && str_contains($read('src/Training/Api/PeopleActions.php'), 'approvalContactInvolved($mysqliG, $contactId)'), 'D2: roster archive / restore follow the sign-off contact rules');
+dsF_ok(str_contains($read('src/Workflow/LiveActionGateway.php'), 'approvalContactInvolved($this->mysqli, $contactId)'), 'D3: the lifecycle workflow does not archive a person involved in a pending client sign-off');
+dsF_ok(approvalEmailIsLowAgent($db, 'tess+x@corp.test') === true && approvalEmailIsLowAgent($db, 'nobody@corp.test') === false, 'D4: approvalEmailIsLowAgent (plus-tag aware)');
 dsF_done();

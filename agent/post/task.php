@@ -571,8 +571,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
             redirect();
         }
         $review_text = [];
+        $review_agent = [];
         foreach (taskApprovalRecipientReview($mysqli, $review_set, $ticket_id > 0 ? $ticket_contact_id : 0) as $rr) {
+            if (!empty($rr['agent_below3'])) { $review_agent[] = '#' . (int) $rr['contact_id']; }
             $review_text[] = '#' . $rr['contact_id'] . ' ' . logPlain($rr['contact_name']) . ' <' . $rr['contact_email'] . '> [' . implode('/', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : ''])) . ($rr['mail'] ? ' mailed' : ' portal') . '; last changed ' . ($rr['last_by'] !== '' ? 'by ' . logPlain($rr['last_by']) . ' ' : '') . $rr['last_at'] . (!empty($rr['last_below3']) ? ', below level 3' : '') . (!empty($rr['is_ticket_contact']) ? ', ticket contact' : '') . ']';
+        }
+        if ($review_agent) {
+            // IT-RT18: an address that is an agent account below level 3 (a technician's own mailbox on a contact): that recipient could never answer, and a sign-off aimed at it is refused
+            logAction("Task", "Modify", "$session_name tried to ask the client " . $type . " approval of task " . logPlain($task_name) . " but recipient contact(s) " . implode(', ', $review_agent) . " use an address of an agent account below level 3 (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+            flash_alert("A recipient of this sign-off (contact " . implode(', ', $review_agent) . ") has the e-mail address of an agent account below full Support access. Correct the contact first.", 'error');
+            redirect();
         }
         $review_audit = ("$session_name confirmed the recipients of the client " . $type . " approval of task " . logPlain($task_name) . ": " . ($review_text ? implode('; ', $review_text) : 'none'));
     }
