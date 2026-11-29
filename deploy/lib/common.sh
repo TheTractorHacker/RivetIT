@@ -56,6 +56,7 @@ warn() {
 }
 
 error() {
+    RIVETIT_LAST_FAIL="$*"   # IT-RT17: what THIS run last reported as failed (an exit hook reads it; it never greps a shared log that older runs wrote)
     printf '%s %s[FAIL]%s %s\n' "$(_ts)" "${C_RED}" "${C_RESET}" "$*" >&2
 }
 

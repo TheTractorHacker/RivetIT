@@ -185,6 +185,7 @@ setup_logging() {
     # would just add noise against the "log the outcome" ask this script
     # actually has.
     exec > >(tee -a "${LOG_FILE}") 2>&1
+    BACKUP_LOG_ACTIVE=1
 }
 
 # PBKDF2 iterations for the archive passphrase (OpenSSL's own default is 10000).
