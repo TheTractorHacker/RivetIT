@@ -11,6 +11,9 @@ source "${SCRIPT_DIR}/lib/offsite.sh"
 BACKUP_STARTED_TS="$(date +%s)"
 BACKUP_RESULT_FILE=""
 BACKUP_STATUS_SENT=0
+# IT-RT17: where the shared log ended when THIS run started (an early failure never reaches the log, so the last [FAIL] line in it belongs to an older run)
+BACKUP_LOG_OFFSET="$(stat -c '%s' -- "${LOG_FILE:-/nonexistent}" 2>/dev/null || echo 0)"
+BACKUP_LOG_ACTIVE=0   # set by backup.sh's setup_logging
 # IT-RT13: set by backup.sh when the restore check of the dump refused it / could not run; reported ONCE by the final backup_report_status (with the file, size, sha256
 # and off-site result of the run), instead of an early report that latched BACKUP_STATUS_SENT and hid the real outcome of the run
 BACKUP_DUMP_CHECK_ERROR=""
@@ -86,8 +89,9 @@ backup_write_checksum() {
     hash="$(sha256sum "${enc}" | awk '{print $1}')"
     # A random sibling name (O_EXCL) renamed over the final name: a symlink planted at <enc>.sha256 in the web-writable backup directory
     # is replaced, never written through (IT-DS-twin-R11).
-    local tmp
-    tmp="$(mktemp -p "$(rivetit_stage_root)" .sha.XXXXXXXX)"
+    local tmp sroot
+    sroot="$(rivetit_stage_root)" || return 1   # IT-RT17: not inside the mktemp substitution (a refused stage root made mktemp fall back to /tmp)
+    tmp="$(mktemp -p "${sroot}" .sha.XXXXXXXX)"
     printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${tmp}"
     chmod 600 "${tmp}"
     rivetit_publish "${tmp}" "${enc}.sha256"; rm -f -- "${tmp}"
@@ -130,10 +134,22 @@ backup_report_status() {
 
 # backup_exit_hook <exit-code>: registered with register_exit_hook; reports a run that died before backup_post_steps finished.
 backup_exit_hook() {
-    local rc="$1" err=""
+    local rc="$1" err="" size
     [[ "${BACKUP_STATUS_SENT}" -eq 1 ]] && return 0
     [[ "${rc}" -eq 0 ]] && return 0
-    err="$(grep -F '[FAIL]' "${LOG_FILE:-/dev/null}" 2>/dev/null | tail -n1 | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^.*\[FAIL\][[:space:]]*//' | cut -c1-500 || true)"
+    # IT-RT17: the failure of THIS run: the last message error()/die() reported (RIVETIT_LAST_FAIL), else the last [FAIL] line this run wrote to the log
+    # (never an older run's line), else a plain "exited with status".
+    err="${RIVETIT_LAST_FAIL:-}"
+    if [[ -z "${err}" && "${BACKUP_LOG_ACTIVE}" -eq 1 && -f "${LOG_FILE:-}" && ! -L "${LOG_FILE:-}" ]]; then
+        size="$(stat -c '%s' -- "${LOG_FILE}" 2>/dev/null || echo 0)"
+        (( size >= BACKUP_LOG_OFFSET )) || BACKUP_LOG_OFFSET=0
+        err="$(tail -c "+$(( BACKUP_LOG_OFFSET + 1 ))" -- "${LOG_FILE}" 2>/dev/null | grep -F '[FAIL]' | tail -n1 | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^.*\[FAIL\][[:space:]]*//' || true)"
+    fi
+    err="$(printf '%s' "${err}" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\n' | cut -c1-500)"
+    # an early failure (before setup_logging) left no line in the log: write one (the log is root's; never through a symlink)
+    if [[ "${BACKUP_LOG_ACTIVE}" -ne 1 && -n "${LOG_FILE:-}" && "${EUID}" -eq 0 && ! -L "${LOG_FILE}" ]]; then
+        printf '%s [FAIL] backup.sh stopped before logging started (exit %s): %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${rc}" "${err:-no message}" >> "${LOG_FILE}" 2>/dev/null || true
+    fi
     BACKUP_RESULT_FILE=""
     backup_report_status 0 "${err:-backup.sh exited with status ${rc}}"
 }
@@ -178,9 +194,9 @@ backup_post_steps() {
     # IT-RT15: 5 = the filter REFUSED the dump; 6 = the check itself did not complete (timeout, PHP fatal, OOM): the restore tools get a different verdict for each
     if [[ -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then
         error "${BACKUP_DUMP_CHECK_ERROR}"
-        if [[ "${rc}" -eq 0 ]]; then
-            if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
-        fi
+        # IT-RT17: 5/6 are the verdicts about the DUMP and win over 3 (off-site failed) / 4 (no snapshot): update.sh --accept-unverified-backup must not
+        # let a refused dump through just because another problem happened too
+        if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
     fi
     backup_report_status 1
     return "${rc}"

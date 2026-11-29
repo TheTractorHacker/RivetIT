@@ -250,6 +250,9 @@ run_pre_update_backup() {
         elif [[ "${brc}" -eq 6 ]]; then
             # IT-RT15: the archive was written but the dump check could not run (timeout / PHP fatal / OOM): not proven restorable, so the update still stops, with its own message
             die "The pre-update backup was written, but the restore check of its database dump did not complete (deploy/backup.sh exit 6 — see its output above), so it is not proven restorable. Aborting the update entirely; ${APP_DIR} was NOT touched. Run the restore drill, raise the limit (RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT=<seconds>, default 1800) and re-run, pass --accept-unverified-backup to go on with the written archive, or pass --no-backup-confirmed to update without a proven backup."
+        elif [[ "${brc}" -eq 3 || "${brc}" -eq 4 ]]; then
+            # IT-RT17: the local archive is good (its dump was checked: 5/6 would have been reported first); only the off-site copy / the table snapshot is missing
+            die "The pre-update backup was written and its database dump passed the restore check, but deploy/backup.sh exited ${brc} ($([[ "${brc}" -eq 3 ]] && echo 'the off-site copy failed' || echo 'no table snapshot was taken')) — see its output above. Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that and re-run, or pass --accept-unverified-backup to go on with the written local archive (it never accepts a refused dump)."
         elif [[ "${brc}" -ne 0 ]]; then
             die "Pre-update backup failed (deploy/backup.sh exited ${brc} — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
         fi

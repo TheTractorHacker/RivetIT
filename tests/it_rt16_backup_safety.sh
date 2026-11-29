@@ -5,7 +5,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/tests/support/test_env.sh"
-W="$(mktemp -d /tmp/rt16b.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP
+W="$(mktemp -d /tmp/rt16b.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP; mkdir -p "$W/tmp"; export TMPDIR="$W/tmp"   # IT-RT17: mktemp files of the tools under test land in $W and go with it
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 command -v php >/dev/null || { echo "SKIP: needs php"; exit 77; }
 [[ "$(id -u)" != 0 ]] || { echo "SKIP: unprivileged user only"; exit 77; }

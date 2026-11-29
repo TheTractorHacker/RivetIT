@@ -28,7 +28,13 @@ fi
 # IT-RT14: helpers that only do something when another test calls them (they exit 0 when run alone) are not tests: they must not count as a PASS
 helpers=" tests/it_rt13_convert_tz_views.php "
 kept=()
-for f in "${files[@]}"; do [[ "$helpers" == *" $f "* ]] || kept+=("$f"); done
+# IT-RT17: a file in tests/ that is only a helper declares itself with a line "RT-GATE-HELPER" in its first 15 lines (any comment style) and is never counted as a test,
+# whether it was selected by the default glob or named on the command line (it_rt16_stub_contact.php used to count as a PASS).
+for f in "${files[@]}"; do
+  [[ "$helpers" == *" $f "* ]] && continue
+  head -n 15 -- "$f" 2>/dev/null | grep -q 'RT-GATE-HELPER' && continue
+  kept+=("$f")
+done
 files=("${kept[@]}")
 if [[ ${#files[@]} -eq 0 ]]; then echo "launch_gate.sh: no test selected (helpers are not tests)" >&2; exit 2; fi
 # IT-RT14: a record of what the gate ran: commit, Redis reachable or not, counts. Always printed; also written to $RT_GATE_SUMMARY (a file path) when that is set, so it can be attached to the release record.

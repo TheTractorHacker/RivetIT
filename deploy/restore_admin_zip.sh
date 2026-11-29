@@ -224,8 +224,11 @@ Other options:
                               current state before overwriting it. Without
                               this flag a safety backup always runs, using
                               --passphrase-file if given or otherwise a
-                              freshly generated one-off passphrase this
-                              script prints and saves next to that backup.
+                              freshly generated one-off passphrase that
+                              is saved next to that backup (<archive>.passphrase,
+                              600, root-only; it is NOT printed). If it cannot
+                              be saved the safety backup counts as unusable
+                              (--strict-safety-backup then stops the restore).
   --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
                               reports a problem with it (exit 3-6, e.g. 5 = its database dump would
                               be refused). Default: warn loudly and go on (the archive is kept).
@@ -483,8 +486,11 @@ run_pre_restore_backup() {
 
     # IT-RT16: the archive is learned from backup.sh itself (--result-file, written inside a root-only directory) and NEVER by scanning
     # ${APP_DIR}/backups, which the web user can write (a planted decoy archive + a symlink at <decoy>.passphrase made root overwrite any file).
-    local result_dir result_file
-    result_dir="$(mktemp -d -p "$(rivetit_stage_root)" .restore-result.XXXXXXXX)"
+    local result_dir result_file stage_root
+    # IT-RT17: not inside "$(...)": a die() there only ended the substitution subshell and mktemp then fell back to $TMPDIR or /tmp
+    stage_root="$(rivetit_stage_root)" || die "No trusted root-only staging directory is available (see above); refusing to stage the safety backup's result elsewhere."
+    [[ -n "${stage_root}" ]] || die "No trusted root-only staging directory is available; refusing to stage the safety backup's result elsewhere."
+    result_dir="$(mktemp -d -p "${stage_root}" .restore-result.XXXXXXXX)" || die "Could not create a private result directory in ${stage_root}."
     chmod 700 "${result_dir}"
     register_tmpfile "${result_dir}"
     result_file="${result_dir}/published-archive"
@@ -495,6 +501,7 @@ run_pre_restore_backup() {
     verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
     # IT-RT15: whenever an archive was written (anything but a hard failure) its auto-generated passphrase is saved FIRST, before any verdict can end the run:
     # it used to be shredded with the tmpfile when the exit-5 abort fired, leaving a written archive nobody could open
+    local passphrase_unsaved=0
     if [[ "${generated_passphrase}" -eq 1 ]]; then
         local newest="" saved
         if [[ -f "${result_file}" && ! -L "${result_file}" ]]; then newest="$(head -n1 "${result_file}")"; fi
@@ -504,18 +511,27 @@ run_pre_restore_backup() {
             cp -- "${safety_passphrase_file}" "${result_dir}/passphrase.stage"
             chmod 600 "${result_dir}/passphrase.stage"
             ( rivetit_publish "${result_dir}/passphrase.stage" "${saved}" ) || warn "Could not save the safety backup's passphrase next to it (${saved}); it is shredded with this run's temp files."
+            if [[ ! -f "${saved}" || -L "${saved}" ]]; then passphrase_unsaved=1; fi   # IT-RT17: an archive nobody can open is no safety net
             if [[ -f "${saved}" && ! -L "${saved}" ]]; then
                 warn "This safety backup's passphrase was auto-generated (no --passphrase-file was given) and saved to ${saved} (600, root-only) — that file is the ONLY copy. Move it somewhere durable if you want to keep this safety backup usable; it will NOT survive past this script's cleanup otherwise being findable only via that saved copy."
             fi
         elif [[ "${verdict}" != "fail" ]]; then
+            passphrase_unsaved=1
             warn "Could not identify the safety backup's own output file to save its auto-generated passphrase next to. The passphrase itself was only ever held in a tmpfile that has now been shredded — that safety backup is effectively unrestorable. Re-run with --passphrase-file next time to avoid this."
         fi
+    fi
+    if [[ "${passphrase_unsaved}" -eq 1 && "${verdict}" != "fail" ]]; then
+        # IT-RT17: the archive was written but its generated passphrase was not saved anywhere: nobody can open it, so it is NOT a safety net
+        if [[ "${STRICT_SAFETY_BACKUP}" -eq 1 ]]; then
+            die "The pre-restore safety backup was written, but its auto-generated passphrase could not be saved, so nobody can open it (--strict-safety-backup). Aborting the restore entirely; ${APP_DIR} was NOT touched. Re-run with --passphrase-file, or fix what blocks the save."
+        fi
+        warn "The pre-restore safety backup is NOT usable: its auto-generated passphrase could not be saved (see above). Continuing with the restore; there is no way back to the current state. Re-run with --passphrase-file next time."
     fi
     if [[ "${verdict}" == "fail" ]]; then
         die "Pre-restore safety backup failed (deploy/backup.sh exited ${brc}; see its output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
     elif [[ "${verdict}" == "warn" ]]; then
         warn "The pre-restore safety backup was written but deploy/backup.sh exited ${brc} (5 = the restore tools would refuse its database dump, 6 = that check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing with the restore; treat that safety archive as possibly NOT restorable. Re-run with --strict-safety-backup to stop in this case."
-    else
+    elif [[ "${passphrase_unsaved}" -eq 0 ]]; then
         success "Pre-restore safety backup completed successfully."
     fi
 }

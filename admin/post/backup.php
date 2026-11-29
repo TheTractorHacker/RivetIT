@@ -265,6 +265,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     if ($tzRes) { $tzRow = $tzRes->fetch_row(); $prevTz = isset($tzRow[0]) ? (string) $tzRow[0] : null; $tzRes->close(); }
     $mysqli->query("SET SESSION time_zone = '+00:00'");
     $mysqli->query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+    // IT-RT17: a query that throws midway (strict mysqli reporting) used to leave the request session in UTC, inside an open read-only snapshot: the rest of the request then ran in the wrong zone
+    try {
 
     $tables = []; $views = [];
     $res = $mysqli->query("SHOW FULL TABLES");
@@ -409,10 +411,12 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         }
     }
 
-    // Ends the read-only snapshot opened above (nothing to commit).
-    $mysqli->query("COMMIT");
-    if ($prevTz !== null && preg_match('/^(SYSTEM|[+-]\d{1,2}:\d{2}|[A-Za-z0-9_\/+-]{1,64})$/', $prevTz)) {
-        $mysqli->query("SET SESSION time_zone = '" . $mysqli->real_escape_string($prevTz) . "'");   // the rest of the request keeps the company's zone
+    } finally {
+        // Ends the read-only snapshot opened above (nothing to commit), whether the dump finished or threw.
+        try { $mysqli->query("COMMIT"); } catch (\Throwable $e) { /* the connection is gone: nothing to restore */ }
+        if ($prevTz !== null && preg_match('/^(SYSTEM|[+-]\d{1,2}:\d{2}|[A-Za-z0-9_\/+-]{1,64})$/', $prevTz)) {
+            try { $mysqli->query("SET SESSION time_zone = '" . $mysqli->real_escape_string($prevTz) . "'"); } catch (\Throwable $e) { /* see above */ }   // the rest of the request keeps the company's zone
+        }
     }
 
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 1;");
@@ -979,10 +983,12 @@ if (isset($_GET['backup_save'])) {
     logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server");
     $s3_ok = backup_upload_to_s3($result['path'], $result['name']);
     $s3_note = $config_backup_s3_enabled ? ($s3_ok ? ' and uploaded to remote storage' : ' (remote storage upload failed - check Admin > Backup)') : '';
-    flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    if (!empty($result['restorable'])) {   // IT-RT17: a backup the restore tools would refuse is never announced as a plain success first
+        flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    }
     if (empty($result['restorable'])) {
         // IT-RT10: written, but the restore tools would refuse its db.sql: say so instead of a bare success
-        flash_alert('This backup was written, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
+        flash_alert('Backup ' . htmlspecialchars((string) $result['name'], ENT_QUOTES) . $s3_note . ' was written, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
     }
     redirect();
 }
@@ -1013,7 +1019,7 @@ if (isset($_GET['backup_s3_now'])) {
     @unlink($result['path'] . '.unrestorable');   // IT-RT15
     if ($s3_ok) {
         logAction('System', 'Backup S3', "$session_name backed up {$result['name']} to remote storage");
-        flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage");
+        if (!empty($result['restorable'])) { flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage"); }   // IT-RT17
         if (empty($result['restorable'])) {
             // IT-RT13: uploaded, but the restore tools would refuse its db.sql: not a bare success
             flash_alert('This backup was uploaded, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');

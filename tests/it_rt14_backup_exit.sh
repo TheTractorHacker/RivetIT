@@ -27,7 +27,9 @@ rc="$(run "" | tail -1)"; [[ "$rc" == 0 ]] && ok "clean dump: 0" || bad "clean: 
 rc="$( ( set +e; SCRIPT_DIR="$ROOT/deploy"; . "$EXTRAS"; APP_DIR="$W/app"; DEST="$W"; BACKUP_STARTED_TS=1; RETENTION_DAYS=7; BACKUP_PG_INCLUDED=0; OFFSITE_ENABLED=1; OFFSITE_CONFIG=/nonexistent; BACKUP_SNAPSHOT_MISSING=0
   BACKUP_RESULT_FILE="$W/backup-x.tar.gz.enc"; backup_write_checksum(){ :; }; backup_cleanup_checksums(){ :; }; success(){ :; }; warn(){ :; }; error(){ :; }; info(){ :; }; as_app_user(){ :; }
   offsite_load_config(){ return 1; }; BACKUP_DUMP_CHECK_ERROR="refused"; backup_post_steps; echo $? ) | tail -1)"
-[[ "$rc" == 3 ]] && ok "off-site failure + refused dump: 3 (the off-site code wins, both are reported)" || bad "offsite+refused: rc=$rc"
+# IT-RT17: the dump verdict wins (5): update.sh --accept-unverified-backup must not let a refused dump through because the off-site copy failed too
+if [[ "${RIVETIT_RT14_BEFORE:-0}" == 1 ]]; then [[ "$rc" == 3 ]] && ok "off-site failure + refused dump: 3 (old behaviour)" || bad "offsite+refused: rc=$rc"
+else [[ "$rc" == 5 ]] && ok "off-site failure + refused dump: 5 (the dump verdict wins, both are reported)" || bad "offsite+refused: rc=$rc"; fi
 # update.sh: the gate stops on 5 with its own message (function extracted, backup.sh stubbed)
 UPD="$ROOT/deploy/update.sh"; [[ "${RIVETIT_RT14_BEFORE:-0}" == 1 ]] && { git -C "$ROOT" show 02be8df52:deploy/update.sh > "$W/update_old.sh"; UPD="$W/update_old.sh"; }
 body="$(awk '/^run_pre_update_backup\(\) \{/,/^}/' "$UPD")"

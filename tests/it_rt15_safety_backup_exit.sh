@@ -4,7 +4,7 @@
 # (4) CLI retention keeps the newest restorable archive when the newer ones are marked unrestorable. BEFORE: RIVETIT_RT15_BEFORE=1 uses the 7a4c2fd03 scripts. No database.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-W="$(mktemp -d /tmp/rt15s.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP
+W="$(mktemp -d /tmp/rt15s.XXXXXX)"; trap 'rm -rf "$W"' EXIT; trap 'exit 143' INT TERM HUP; mkdir -p "$W/tmp"; export TMPDIR="$W/tmp"   # IT-RT17: mktemp files of the tools under test land in $W and go with it
 fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 BEF="${RIVETIT_RT15_BEFORE:-0}"; src(){ if [[ "$BEF" == 1 ]]; then git -C "$ROOT" show "7a4c2fd03:$1"; else cat "$ROOT/$1"; fi; }
 [[ "$BEF" == 1 ]] && echo "(BEFORE: 7a4c2fd03 scripts)"

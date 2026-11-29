@@ -56,6 +56,7 @@ warn() {
 }
 
 error() {
+    RIVETIT_LAST_FAIL="$*"   # IT-RT17: what THIS run last reported as failed (an exit hook reads it; it never greps a shared log that older runs wrote)
     printf '%s %s[FAIL]%s %s\n' "$(_ts)" "${C_RED}" "${C_RESET}" "$*" >&2
 }
 
@@ -102,6 +103,8 @@ mysql_require_sandbox() {
     # The dump may only restore these values (the filter allows SET ... = @OLD_x only for a variable saved from the same system variable and
     # refuses a trigger/routine body that touches it) or set one from a short list of harmless modes. MariaDB also gets a per-statement time limit,
     # so a trigger that loops (or a SLEEP-like call) ends in an error instead of hanging the restore.
+    # IT-RT17: character_set_collations too (MariaDB 11.2+): the dump's own SET NAMES utf8mb4 re-reads the SERVER's default collation for utf8mb4 (uca1400_ai_ci on 11.8, general_ci on older) and
+    # undid the collation_connection pin below, so the test import and the target could still differ.
     # IT-RT16: also the other session values a body can read and a target's global config can change (div_precision_increment, lc_time_names, default_week_format, group_concat_max_len, collation_connection).
     # IT-RT15: and a pinned session time zone ('+00:00'): a DEFAULT / CHECK / generated column / trigger that reads NOW() against UTC_TIMESTAMP() (or converts a TIMESTAMP)
     # gave the OS zone of whichever server ran it, so the test import and the target could differ.
@@ -112,9 +115,9 @@ mysql_require_sandbox() {
         # (a hostile looping statement used to hold a restore for up to an hour); RIVETIT_RESTORE_STATEMENT_TIMEOUT raises it for a huge table.
         local stmt_s="${RIVETIT_RESTORE_STATEMENT_TIMEOUT:-900}"
         [[ "${stmt_s}" =~ ^[0-9]+$ && "${stmt_s}" -ge 1 ]] || stmt_s=900
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!100108 , max_statement_time=${stmt_s} */")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!110200 , character_set_collations='utf8mb4=utf8mb4_general_ci' */ /*M!100108 , max_statement_time=${stmt_s} */")
     else
-        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci'")
+        MYSQL_SANDBOX_ARGS+=("--init-command=SET SESSION sql_mode='${RIVETIT_PINNED_SQL_MODE}', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!110200 , character_set_collations='utf8mb4=utf8mb4_general_ci' */")
     fi
 }
 
@@ -786,15 +789,18 @@ sql_dump_preflight() {
         fi
     fi
     # IT-RT15: an operator's scratch server never lost the rcheck_<pid>_<n> schemas of runs killed hard (SIGKILL / OOM / power): each holds a full copy of a dump. Dropped here when
-    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables). IT-RT16: a schema with NO table yet is never swept (a concurrent run on another host has just created it, before its first CREATE TABLE).
+    # the schema is exactly that name, none of its tables is younger than a day and its pid is not alive on THIS host (a live run of another host keeps its fresh tables). IT-RT16/17: a schema with NO base table yet (empty, or views only) is never swept (a concurrent run on another host has just created it, before its first CREATE TABLE).
     if [[ -z "${_PREFLIGHT_TEMP_PID}" ]]; then
         local stale_days="${RIVETIT_RCHECK_STALE_DAYS:-1}"
         [[ "${stale_days}" =~ ^[0-9]{1,3}$ ]] || stale_days=1
-        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND EXISTS (SELECT 1 FROM information_schema.TABLES t0 WHERE t0.TABLE_SCHEMA = s.SCHEMA_NAME) AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL ${stale_days} DAY)" stale_s stale_pid
+        # IT-RT17: the knob exists for a test (a table cannot be back-dated); a production run never sweeps schemas younger than a day (0 would drop another host's live one)
+        if (( 10#${stale_days} < 1 )) && [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" != "1" ]]; then stale_days=1; fi
+        local stale_q="SELECT s.SCHEMA_NAME FROM information_schema.SCHEMATA s WHERE s.SCHEMA_NAME REGEXP '^rcheck_[0-9]+_[0-9]+\$' AND EXISTS (SELECT 1 FROM information_schema.TABLES t0 WHERE t0.TABLE_SCHEMA = s.SCHEMA_NAME AND t0.TABLE_TYPE = 'BASE TABLE') AND NOT EXISTS (SELECT 1 FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME AND t.CREATE_TIME > NOW() - INTERVAL ${stale_days} DAY)" stale_s stale_pid
         while IFS= read -r stale_s; do
             [[ "${stale_s}" =~ ^rcheck_([0-9]+)_[0-9]+$ ]] || continue
             stale_pid="${BASH_REMATCH[1]}"
-            if ! kill -0 "${stale_pid}" 2>/dev/null; then
+            # IT-RT17: "not alive" means kill -0 fails AND /proc/<pid> is gone (a live process of another user answers kill -0 with EPERM, which is also a failure)
+            if ! kill -0 "${stale_pid}" 2>/dev/null && [[ ! -d "/proc/${stale_pid}" ]]; then
                 mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -e "DROP DATABASE IF EXISTS \`${stale_s}\`" >/dev/null 2>&1 || true
             fi
         done < <(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${stale_q}" 2>/dev/null || true)
@@ -1689,7 +1695,7 @@ rivetit_stage_root() {
 # a name created and then renamed "by name" can therefore be swapped for a file the web user made. So:
 #   1. the working file is created with O_EXCL|O_CREAT (bash noclobber) and root keeps the OPEN FILE DESCRIPTOR; the content is written through it,
 #      so the inode is provably the one root created, whatever happens to its name afterwards;
-#   2. DEST is removed (unlink never follows a link) and the inode is linked to it with link(2) via /proc/self/fd (ln -L): link fails with
+#   2. DEST is removed (unlink never follows a link) and the inode is linked to it with link(2) via /proc/self/fd (ln -T -L): link fails with
 #      EEXIST instead of replacing anything, so a file the web user races in at DEST makes the publish FAIL, never publish theirs;
 #   3. the working name is unlinked, and DEST is re-checked: same dev:inode as the descriptor, one hard link, the source's size and sha256.
 # Any mismatch removes what was linked and dies. (Test hook, only with RIVETIT_TRUST_TEST_NONROOT=1: the function named by
@@ -1707,6 +1713,8 @@ rivetit_safety_archive_ok() {
 rivetit_publish() {
     local src="$1" dest="$2" tmp fd="" id_fd id_dest want_sha have_sha size_src size_dest nl attempt linked=0 old_umask
     [[ -f "${src}" && ! -L "${src}" ]] || die "rivetit_publish: ${src} is not a plain file."
+    # IT-RT17: DEST must never be (or lead into) a directory: a planted directory, or a symlink to one, would make link(2) create the file INSIDE it.
+    [[ ! -d "${dest}" ]] || die "Could not publish ${dest}: it is a directory (or a link to one); refusing to write into it."
     want_sha="$(sha256sum -- "${src}" | cut -d' ' -f1)"; size_src="$(stat -c %s -- "${src}")"
     # If the working name is renamed/unlinked while we hold it (the web user owns the directory), the inode has no name left and link(2) cannot
     # re-attach it: start again with a fresh working file (a few times), never publish whatever the name points at now.
@@ -1721,8 +1729,9 @@ rivetit_publish() {
         if [[ "$(stat -L -c %h "/proc/self/fd/${fd}" 2>/dev/null)" != 1 ]]; then
             exec {fd}>&-; rm -f -- "${tmp}"; continue   # our inode lost its name (swapped) or gained another: do not publish; retry
         fi
-        rm -f -- "${dest}"
-        if ln -L "/proc/self/fd/${fd}" "${dest}" 2>/dev/null; then linked=1; fi
+        if ! rm -f -- "${dest}"; then exec {fd}>&-; rm -f -- "${tmp}"; die "Could not publish ${dest}: the existing name could not be removed. Nothing was published."; fi
+        # -T: DEST is the link NAME, never a target directory (a directory or symlink-to-directory raced in at DEST fails with EEXIST instead of receiving the file inside it)
+        if ln -T -L "/proc/self/fd/${fd}" "${dest}" 2>/dev/null; then linked=1; fi
         exec {fd}>&-
         rm -f -- "${tmp}"
         [[ "${linked}" -eq 1 ]] && break
