@@ -16,6 +16,10 @@ $db->query("INSERT INTO project_milestones SET milestone_id = 30, milestone_proj
 $db->query("INSERT INTO task_labels SET label_id = 50, label_name = 'ZQB_label_secret', label_project_id = 2");
 $db->query("INSERT INTO contacts SET contact_name = 'zqb tech', contact_email = 'zqb_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 2");
 $db->query("INSERT INTO contacts SET contact_name = 'a tech', contact_email = 'a_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 1");
+// IT-RT19: the ask refuses an unvetted recipient, so the seeded contacts get a Contact/Create audit row written by a level-3 (administrator) user, like contacts made in the UI
+$db->query("INSERT INTO user_roles SET role_id = 91, role_name = 'rt19 seed admin', role_is_admin = 1");
+$db->query("INSERT INTO users SET user_id = 91, user_name = 'rt19 seed admin', user_email = 'rt19admin@example.test', user_role_id = 91");
+$db->query("INSERT INTO logs (log_type, log_action, log_description, log_user_id, log_entity_id) SELECT 'Contact', 'Create', 'seed', 91, contact_id FROM contacts");
 // global ticket (client 0) in Dept B project 2, its checklist task 6; a Dept A ticket 8 (task 9) as the control
 $db->query("INSERT INTO contacts SET contact_name = 'nodept tech', contact_email = 'nodept_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 0"); // IT-RT5: a department-less contact must never be mailed for a global ticket
 $db->query("INSERT INTO tickets SET ticket_id = 3, ticket_client_id = 0, ticket_project_id = 2, ticket_subject = 'global'");

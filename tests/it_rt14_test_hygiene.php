@@ -46,6 +46,6 @@ register_shutdown_function(static function () use ($sum): void { @unlink($sum); 
 $ok($rc === 0 && preg_match('/^launch gate: commit \S+, redis (up|down), passed 1, failed 0, skipped 0, exit 0$/m', $out) === 1 && str_contains($out, 'redis down'), 'H2b: the gate prints commit, Redis state and counts');
 $ok(is_file($sum) && trim((string) file_get_contents($sum)) === trim((string) (preg_match('/^launch gate:.*$/m', $out, $m) ? $m[0] : '?')), 'H3: the same line is written to RT_GATE_SUMMARY');
 $gate = (string) file_get_contents(__DIR__ . '/support/launch_gate.sh');
-$ok(str_contains($gate, 'tests/it_rt1[0-7]_*.php') && str_contains($gate, 'tests/it_rt1[0-7]_*.sh'), 'H4: the default gate set covers it_rt14_* .. it_rt17_*');
+$ok(str_contains($gate, 'tests/it_rt[0-9]*_*.php') && str_contains($gate, 'tests/it_rt[0-9]*_*.sh'), 'H4: the default gate set covers every it_rt<N>_* file (IT-RT19 glob)');
 $ok(!fnmatch('it_rt1[0-7]_*', basename($tiny)), 'H5 (IT-RT17): the self-test file name is outside the default glob, so a leftover of a killed run is never counted as a PASS');
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1);

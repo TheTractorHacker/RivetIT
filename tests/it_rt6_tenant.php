@@ -143,6 +143,10 @@ dsF_ok(str_contains($html, 'name="milestone_id"') && str_contains($html, 'ZQB_se
 
 // ---------------------------------------------------------------- D: approvals nobody can receive (ND-13 / ND-14)
 $db->query("INSERT INTO contacts SET contact_id = 61, contact_name = 'a tech', contact_email = 'a_tech@example.test', contact_technical = 1, contact_billing = 1, contact_client_id = 1");
+// IT-RT19: the ask refuses an unvetted recipient: a Contact/Create audit row by a level-3 (administrator) user vets the seeded contact, like one made in the UI
+$db->query("INSERT INTO user_roles SET role_id = 991, role_name = 'rt19 seed admin', role_is_admin = 1");
+$db->query("INSERT INTO users SET user_id = 991, user_name = 'rt19 seed admin', user_email = 'rt19admin@example.test', user_role_id = 991");
+$db->query("INSERT INTO logs (log_type, log_action, log_description, log_user_id, log_entity_id) VALUES ('Contact', 'Create', 'seed', 991, 61)");
 $db->query("INSERT INTO tickets SET ticket_id = 25, ticket_client_id = 1, ticket_project_id = 0, ticket_contact_id = 61, ticket_subject = 'A ticket'");
 $db->query("INSERT INTO tasks SET task_id = 46, task_name = 'A checklist', task_ticket_id = 25");
 $db->query("INSERT INTO tasks SET task_id = 47, task_name = 'A project task', task_project_id = 11");
@@ -169,6 +173,7 @@ $db->query("INSERT IGNORE INTO clients SET client_id = 1, client_name = 'rt6 dep
 $db->query("INSERT INTO users SET user_id = 70, user_name = 'p70', user_email = 'p70@example.test', user_type = 2, user_status = 1, user_password = 'x'");
 $db->query("INSERT INTO users SET user_id = 71, user_name = 'p71', user_email = 'p71@example.test', user_type = 2, user_status = 1, user_password = 'x'");
 $db->query("INSERT INTO contacts SET contact_id = 62, contact_name = 'billing only', contact_email = 'b62@example.test', contact_billing = 1, contact_client_id = 1, contact_user_id = 71");
+$db->query("INSERT INTO logs (log_type, log_action, log_description, log_user_id, log_entity_id) VALUES ('Contact', 'Create', 'seed', 991, 62)");   // IT-RT19: vetted like contact 61
 // IT-RT13: asking again SUPERSEDES the older pending approval of the same type (the row count does not grow), so "accepted" is a NEW approval id, not one more row
 $nomail = function (string $type, string $label, bool $want) use ($appr, $val) { $b = (int) $val("SELECT COALESCE(MAX(approval_id), 0) FROM task_approvals"); $appr(46, 'client', $type); dsF_ok(((int) $val("SELECT COALESCE(MAX(approval_id), 0) FROM task_approvals") > $b) === $want, "IT-RT10 no mail: $label " . ($want ? 'accepted' : 'refused')); };
 $nomail('technical', 'technical, the technical contact has no portal login:', false);
