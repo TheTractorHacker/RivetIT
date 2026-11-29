@@ -198,6 +198,11 @@ if [[ "${REPOINT}" -eq 1 ]]; then
     changed=0
     for u in "${UNIT_DIR}"/rivetit-backup-*.service "${UNIT_DIR}"/rivetit-restore-drill-*.service "${UNIT_DIR}"/itflow-backup*.service "${UNIT_DIR}"/itflow-restore-drill*.service; do
         [[ -f "${u}" ]] || continue
+        # IT-RT19: units rendered by IT-RT18 sandbox (ProtectSystem=strict) without root's staging directory; a drop-in adds it (ReadWritePaths= accumulates) and creates /var/lib/rivetit.
+        if grep -q '^ProtectSystem=strict' "${u}" && [[ "${u}" == *backup* && "${u}" != *drill* ]] && ! grep -q '/usr/local/lib/rivetit/stage' "${u}"; then
+            install -d -m 755 "${u}.d" && printf '[Service]\nStateDirectory=rivetit\nStateDirectoryMode=0700\nReadWritePaths=-%s/stage\n' "${DEST}" > "${u}.d/10-rt19-stage.conf" \
+                && { echo "Added the staging-directory sandbox drop-in for ${u}"; changed=1; }
+        fi
         if grep -Eq '^ExecStart=.*bash [^ ]*/deploy/(backup|restore_drill)\.sh' "${u}" && ! grep -Eq "^ExecStart=.*bash ${DEST}/deploy/" "${u}"; then
             sed -i -E "s#^(ExecStart=.*bash )[^ ]*/deploy/(backup|restore_drill)\.sh#\1${DEST}/deploy/\2.sh#" "${u}"
             echo "Repointed ${u}"; changed=1
