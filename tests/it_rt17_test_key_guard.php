@@ -61,5 +61,8 @@ $ok($rc === 0 && str_contains($o, 'SH-OK'), 'S4 test_env.sh: a scratch key is ac
 $ok($rc === 0 && str_contains($o, 'SH-OK'), 'S5 test_env.sh: a run that names no database is not affected');
 // this very process passed the guard, so it has a scratch key (or names no database)
 $ok(!rivetitTestIsDbRun() || rivetitTestKeyfileReason((string) getenv('RIVETIT_KEYFILE')) === null, 'K9 this test run itself has an explicit scratch key');
+// a child started with an explicit environment array (itrtStartServer, proc_open) gets the scratch key too: without it php -S falls back to the live key location
+$kenv = rivetitTestRedisEnv();
+$ok(!rivetitTestIsDbRun() || (($kenv['RIVETIT_KEYFILE'] ?? '') !== '' && $kenv['RIVETIT_KEYFILE'] === getenv('RIVETIT_KEYFILE')), 'K10 rivetitTestRedisEnv() passes RIVETIT_KEYFILE on to children');
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

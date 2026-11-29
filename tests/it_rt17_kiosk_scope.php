@@ -103,6 +103,13 @@ $ok($auditRows() === $auditBefore + 2, 'T6: ... and writes one audit/log row per
 $q("DROP TRIGGER IF EXISTS rt17_boom");
 
 // ---- 4. owner / asset names for a role without Assets access (real roles in the scratch DB; module_training_kiosk full for both, Assets only for the first)
+$q("DELETE FROM user_role_permissions WHERE user_role_id IN (9171, 9172)"); $q("DELETE FROM user_roles WHERE role_id IN (9171, 9172)");
+// the modules table is seeded by db.sql but an earlier test of a gate run may have emptied it: make the two rows this test needs exist, and remove the ones it made
+$madeModules = [];
+foreach (['module_training_kiosk', 'module_assets'] as $mn) {
+    if ((int) $one("SELECT COUNT(*) FROM modules WHERE module_name = '$mn'") === 0) { $q("INSERT INTO modules SET module_name = '$mn', module_description = 'rt17'"); $madeModules[] = $mn; }
+}
+register_shutdown_function(function () use ($q, &$madeModules) { foreach ($madeModules as $mn) { $q("DELETE FROM modules WHERE module_name = '$mn'"); } });
 $mod = fn(string $n) => (int) $one("SELECT module_id FROM modules WHERE module_name = '$n'");
 $q("INSERT INTO user_roles SET role_id = 9171, role_name = 'RT17 kiosk+assets', role_is_admin = 0");
 $q("INSERT INTO user_roles SET role_id = 9172, role_name = 'RT17 kiosk only', role_is_admin = 0");

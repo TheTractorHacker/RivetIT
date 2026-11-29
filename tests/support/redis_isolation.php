@@ -130,7 +130,7 @@ if (!function_exists('rivetitTestRedisEnv')) {
         // default socket (chat_teams.php, chat_integration.php: 18 connections to the host server in a decoy sandbox). Every such environment already merges this
         // array, so the pin travels with it.
         // IT-RT9: RIVETIT_RL_LOCAL_DIR too (the run's own folder for the Redis-less counters): without it a php -S child counted in the host's /tmp, shared across runs.
-        foreach (['PHP_INI_SCAN_DIR', 'RIVETIT_RL_LOCAL_DIR', 'RIVETIT_TEST_DB', 'RIVETIT_TEST_DB_SOCK', 'RIVETIT_TEST_DB_HOST', 'RIVETIT_TEST_DB_PORT', 'RIVETIT_TEST_DB_NAME', 'RIVETIT_TEST_DB_USER', 'RIVETIT_TEST_DB_PASS'] as $k) {
+        foreach (['PHP_INI_SCAN_DIR', 'RIVETIT_RL_LOCAL_DIR', 'RIVETIT_TEST_DB', 'RIVETIT_TEST_DB_SOCK', 'RIVETIT_TEST_DB_HOST', 'RIVETIT_TEST_DB_PORT', 'RIVETIT_TEST_DB_NAME', 'RIVETIT_TEST_DB_USER', 'RIVETIT_TEST_DB_PASS', 'RIVETIT_KEYFILE'] as $k) {   // IT-RT17: RIVETIT_KEYFILE too: a child with an explicit environment would otherwise fall back to the host's LIVE key file
             $v = getenv($k);
             if ($v !== false && $v !== '') {
                 $env[$k] = $v;
