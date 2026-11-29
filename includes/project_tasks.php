@@ -881,26 +881,34 @@ function taskClientApprovalRecipientSet($mysqli, string $type, int $contactsClie
  * contact last and when (the newest Contact Create / Edit / Modify audit row of that contact; contact_updated_at when the log has none). A recipient staged by a level-2 user shows
  * his name here. No migration: the audit log already carries it.
  * @param list<array<string,mixed>> $set taskClientApprovalRecipientSet() rows
- * @return list<array<string,mixed>> the same rows + last_by (string), last_at (string), has_login (bool)
+ * @return list<array<string,mixed>> the same rows + last_by (string), last_at (string), has_login (bool), last_below3 (bool), is_ticket_contact (bool)
  */
-function taskApprovalRecipientReview($mysqli, array $set): array
+function taskApprovalRecipientReview($mysqli, array $set, int $ticketContactId = 0): array
 {
+    require_once __DIR__ . '/portal_approval_guard.php';
     $out = [];
     foreach ($set as $r) {
         $cid = (int) $r['contact_id'];
         $lastBy = '';
         $lastAt = '';
-        $res = mysqli_query($mysqli, "SELECT l.log_created_at, COALESCE(u.user_name, '') FROM logs l LEFT JOIN users u ON u.user_id = l.log_user_id WHERE l.log_type = 'Contact' AND l.log_action IN ('Create', 'Edit', 'Modify') AND l.log_entity_id = $cid ORDER BY l.log_id DESC LIMIT 1");
+        $lastUid = 0;
+        $res = mysqli_query($mysqli, "SELECT l.log_created_at, COALESCE(u.user_name, ''), l.log_user_id FROM logs l LEFT JOIN users u ON u.user_id = l.log_user_id WHERE l.log_type = 'Contact' AND l.log_action IN ('Create', 'Edit', 'Modify') AND l.log_entity_id = $cid ORDER BY l.log_id DESC LIMIT 1");
         if ($res && ($lr = mysqli_fetch_row($res))) {
             $lastAt = (string) $lr[0];
             $lastBy = (string) $lr[1];
+            $lastUid = (int) $lr[2];
         }
         $cu = mysqli_query($mysqli, "SELECT contact_updated_at, contact_user_id FROM contacts WHERE contact_id = $cid");
         $crow = $cu ? mysqli_fetch_row($cu) : null;
         if ($lastAt === '' && $crow) {
             $lastAt = (string) $crow[0];
         }
-        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0];
+        // IT-RT18: the asker is told when the last change came from a user BELOW level 3 (who may have staged the address) and that the ticket contact is set on the ticket, not vetted here
+        $below3 = false;
+        if ($lastUid > 0) {
+            try { $below3 = portalApprovalRequesterLevel($mysqli, $lastUid) < 3; } catch (\Throwable $e) { $below3 = true; }
+        }
+        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0, 'last_below3' => $below3, 'is_ticket_contact' => $ticketContactId > 0 && $cid === $ticketContactId];
     }
 
     return $out;

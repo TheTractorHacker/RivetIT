@@ -38,7 +38,7 @@ $ap_review = [];
 if ($ap_level3) {
     foreach (['any', 'technical', 'billing'] as $ap_t) {
         $ap_set = taskClientApprovalRecipientSet($mysqli, $ap_t, $ap_contacts_client, $ap_cid, $ap_ticket_id > 0);
-        $ap_review[$ap_t] = ['rows' => taskApprovalRecipientReview($mysqli, $ap_set), 'digest' => taskApprovalRecipientDigest($ap_set)];
+        $ap_review[$ap_t] = ['rows' => taskApprovalRecipientReview($mysqli, $ap_set, $ap_cid), 'digest' => taskApprovalRecipientDigest($ap_set)];
     }
 }
 $ap_type_label = ['any' => 'Ticket contact', 'technical' => 'Technical contacts', 'billing' => 'Billing contacts'];
@@ -115,7 +115,9 @@ ob_start();
                                 <td><?= nullable_htmlentities($rr['contact_email']) ?></td>
                                 <td><?= nullable_htmlentities(implode(' / ', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : '']))) ?: '-' ?></td>
                                 <td><?= $rr['mail'] ? 'e-mail link' : 'portal only' ?><?= !empty($rr['has_login']) ? ' + portal login' : '' ?></td>
-                                <td><?= nullable_htmlentities(($rr['last_by'] !== '' ? $rr['last_by'] . ', ' : '') . $rr['last_at']) ?></td>
+                                <td><?= nullable_htmlentities(($rr['last_by'] !== '' ? $rr['last_by'] . ', ' : '') . $rr['last_at']) ?>
+                                    <?php if (!empty($rr['last_below3'])) { ?><br><span class="badge bg-warning text-dark">changed by a user below level 3: check the address</span><?php } ?>
+                                    <?php if (!empty($rr['is_ticket_contact'])) { ?><br><span class="badge bg-secondary">ticket contact (set on the ticket, not vetted here)</span><?php } ?></td>
                             </tr>
                         <?php } ?>
                         </tbody>

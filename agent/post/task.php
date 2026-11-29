@@ -565,16 +565,16 @@ if (isset($_POST['add_ticket_task_approver'])) {
         // changed between the modal and this save (recipients_digest) is refused.
         $review_set = taskClientApprovalRecipientSet($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
         $review_digest = taskApprovalRecipientDigest($review_set);
-        if (empty($_POST['recipients_confirm']) || (isset($_POST['recipients_digest']) && !hash_equals($review_digest, (string) $_POST['recipients_digest']))) {
+        if (empty($_POST['recipients_confirm']) || (!isset($_POST['recipients_digest']) || !hash_equals($review_digest, (string) $_POST['recipients_digest']))   /* IT-RT18: the digest is REQUIRED */) {
             logAction("Task", "Modify", "$session_name did not confirm the recipients of the client " . $type . " approval of task " . logPlain($task_name) . " (" . (empty($_POST['recipients_confirm']) ? 'no confirmation' : 'the recipient list changed since it was shown') . "): refused", $client_id, $ticket_id > 0 ? $ticket_id : 0);
             flash_alert(empty($_POST['recipients_confirm']) ? "Review the recipients of this sign-off and tick the confirmation." : "The recipients of this sign-off changed while the form was open. Open it again and review the list.", 'error');
             redirect();
         }
         $review_text = [];
-        foreach (taskApprovalRecipientReview($mysqli, $review_set) as $rr) {
-            $review_text[] = '#' . $rr['contact_id'] . ' ' . logPlain($rr['contact_name']) . ' <' . $rr['contact_email'] . '> [' . implode('/', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : ''])) . ($rr['mail'] ? ' mailed' : ' portal') . '; last changed ' . ($rr['last_by'] !== '' ? 'by ' . logPlain($rr['last_by']) . ' ' : '') . $rr['last_at'] . ']';
+        foreach (taskApprovalRecipientReview($mysqli, $review_set, $ticket_id > 0 ? $ticket_contact_id : 0) as $rr) {
+            $review_text[] = '#' . $rr['contact_id'] . ' ' . logPlain($rr['contact_name']) . ' <' . $rr['contact_email'] . '> [' . implode('/', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : ''])) . ($rr['mail'] ? ' mailed' : ' portal') . '; last changed ' . ($rr['last_by'] !== '' ? 'by ' . logPlain($rr['last_by']) . ' ' : '') . $rr['last_at'] . (!empty($rr['last_below3']) ? ', below level 3' : '') . (!empty($rr['is_ticket_contact']) ? ', ticket contact' : '') . ']';
         }
-        $review_audit = mb_strcut("$session_name confirmed the recipients of the client " . $type . " approval of task " . logPlain($task_name) . ": " . ($review_text ? implode('; ', $review_text) : 'none'), 0, 950, 'UTF-8');
+        $review_audit = ("$session_name confirmed the recipients of the client " . $type . " approval of task " . logPlain($task_name) . ": " . ($review_text ? implode('; ', $review_text) : 'none'));
     }
 
     // IT-RT10: an internal approval of a project-only task would be announced (notification, mail) with a link to a page that has no approve action: refuse it
@@ -650,7 +650,13 @@ if (isset($_POST['add_ticket_task_approver'])) {
         redirect();
     }
     if ($scope === 'client') {
-        logAction("Task", "Modify", mb_strcut($review_audit, 0, 900, 'UTF-8') . " (approval #$approval_id)", $client_id, $ticket_id > 0 ? $ticket_id : 0);   // IT-RT17: the confirmed recipient list
+        // IT-RT17: the confirmed recipient list; IT-RT18: the WHOLE list, in rows of at most 900 bytes (log_description is varchar(1000); it used to be cut, hiding the later recipients)
+        $review_rest = $review_audit . " (approval #$approval_id)";
+        for ($review_part = 1; $review_rest !== '' && $review_part <= 12; $review_part++) {
+            $review_chunk = mb_strcut($review_rest, 0, 900, 'UTF-8');
+            $review_rest = (string) substr($review_rest, strlen($review_chunk));
+            logAction("Task", "Modify", ($review_part > 1 ? "(part $review_part) " : '') . $review_chunk, $client_id, $ticket_id > 0 ? $ticket_id : 0);
+        }
     }
     if ($old_pending) {
         logAction("Task", "Modify", "$session_name superseded pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($task_name) . " with new approval #$approval_id", $client_id, $ticket_id > 0 ? $ticket_id : 0);

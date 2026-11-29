@@ -165,11 +165,18 @@ dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") ==
 $r = $contact($edit + ['auth_method' => ''], 3, 3);
 dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === '' && in_array('revoke:40', $r['extra'] ?? [], true) && str_contains($logs($r), 'sign-in method'), 'N4: a level-3 "No Access" (auth_method posted as \'\') revokes the portal sign-in, ends the API tokens and is audited');
 
+require_once dirname(__DIR__) . '/includes/project_tasks.php';
 echo "-- (4) the ask: the asker confirms the recipient list\n";
 $seed(); $db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");
 $db->query("INSERT INTO users SET user_id = 2, user_name = 'Tina Tech', user_email = 'tina@r17d.test', user_type = 1, user_status = 1");
 $db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'Tina Tech edited contact Ticket Contact', log_user_id = 2, log_entity_id = 101, log_client_id = 1, log_created_at = NOW()");
-$ask = function (array $extra, int $level = 3, int $task = 10) {
+$digest = function (string $type = 'any') use ($db): string {   // IT-RT18: the digest is required: what the modal would carry
+    $GLOBALS['mysqli'] = $db;
+    $set = taskClientApprovalRecipientSet($db, $type, 1, 101, true);
+    return taskApprovalRecipientDigest($set);
+};
+$ask = function (array $extra, int $level = 3, int $task = 10) use ($digest) {
+    if (!empty($extra['recipients_confirm']) && !array_key_exists('recipients_digest', $extra)) { $extra['recipients_digest'] = $digest(); }
     putenv("RT12_LEVEL=$level"); putenv('RT13_EMAIL=tester@r17d.test');
     $r = rtB_run('agent/post/task.php', [], ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => $task, 'approval_scope' => 'client', 'approval_type' => 'any'] + $extra, 1, true, ['tests/support/rt14_stub_task.php']);
     putenv('RT12_LEVEL'); putenv('RT13_EMAIL');
@@ -180,6 +187,8 @@ $r = $ask([]);
 dsF_ok($n() === 0 && str_contains($logs($r), 'did not confirm'), 'Q1: no confirmation: nothing is asked, refused and audited');
 $r = $ask(['recipients_confirm' => 1, 'recipients_digest' => 'stale']);
 dsF_ok($n() === 0 && str_contains($logs($r), 'changed since it was shown'), 'Q2: a stale / forged recipient digest is refused');
+$r = $ask(['recipients_confirm' => 1, 'recipients_digest' => null]);
+dsF_ok($n() === 0 && str_contains($logs($r), 'did not confirm'), 'Q2b: IT-RT18 a confirmed ask WITHOUT the digest field is refused (the list-changed check is not optional)');
 $r = $ask(['recipients_confirm' => 1]);
 dsF_ok($n() === 1 && (int) $val("SELECT approval_recipient_bound FROM task_approvals WHERE approval_scope = 'client'") === 1, 'Q3: confirmed: the approval is asked and bound');
 $audit = (string) $val("SELECT log_description FROM logs WHERE log_description LIKE '%confirmed the recipients%' ORDER BY log_id DESC LIMIT 1");
