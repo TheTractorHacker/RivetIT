@@ -41,7 +41,7 @@ function cometKnownSenderGet(\mysqli $db, string $ip): ?array
     }
 }
 
-/** IT-RT17: a correct secret arrived from this exact address: (re)write its row (keeping the failure counter), and keep the store small (rows older than 8 days go, at most 400 rows). */
+/** IT-RT17: a correct secret arrived from this exact address: (re)write its row (IT-RT18: the failure counter is RESET to 0 by a correct-secret refresh, at most once a day; wrong guesses never reach this function), and keep the store small (rows older than 8 days go, at most 400 rows). */
 function cometKnownSenderTouch(\mysqli $db, string $ip): void
 {
     try {
