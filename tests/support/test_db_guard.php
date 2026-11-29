@@ -110,8 +110,10 @@ if (!function_exists('rivetitTestHostDbReason')) {
     {
         $a = getenv('RIVETIT_TEST_DB');
         $b = getenv('DSC_SOCK');
+        $c = getenv('RIVETIT_TEST_DB_HOST');   // IT-RT18: naming a test database host or socket is a database run too (the bootstrap's own DB guard keys on these)
+        $d = getenv('RIVETIT_TEST_DB_SOCK');
 
-        return ($a !== false && $a !== '' && $a !== '0') || ($b !== false && $b !== '');
+        return ($a !== false && $a !== '' && $a !== '0') || ($b !== false && $b !== '') || ($c !== false && $c !== '') || ($d !== false && $d !== '');
     }
 
     /** Exits 2 when a database test run has no explicit scratch key file. RIVETIT_TEST_ALLOW_LIVE_KEY is deliberately not a thing: use a scratch key. */

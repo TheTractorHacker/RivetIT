@@ -15,6 +15,13 @@ Wants=mariadb.service
 [Service]
 Type=oneshot
 User=root
+# IT-RT18: the web user owns the app tree (and can rename backups/ to a symlink), so root's writes are confined to the paths below; a redirected
+# write outside them fails instead of landing in /etc. If you pass --dest=<elsewhere>, add that directory here. The "-" prefix ignores a missing path.
+ProtectSystem=strict
+ReadWritePaths=${APP_DIR}/backups ${APP_DIR}/uploads /var/log /var/lib/rivetit -/root/.config/rclone -/root/.cache
+PrivateTmp=yes
+ProtectHome=read-only
+NoNewPrivileges=yes
 # IT-DS-twin-RR3: a stuck read must fail the unit instead of leaving it activating forever (later timer runs do nothing while it is active).
 TimeoutStartSec=1h
 ExecStart=/usr/bin/env bash /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=${APP_DIR} --passphrase-file=/etc/itflow/backup-passphrase

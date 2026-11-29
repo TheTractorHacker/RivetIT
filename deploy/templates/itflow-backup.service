@@ -52,6 +52,13 @@ Wants=mariadb.service
 [Service]
 Type=oneshot
 User=root
+# IT-RT18: the web user owns the app tree (and can rename backups/ to a symlink), so root's writes are confined to the paths below; a redirected
+# write outside them fails instead of landing in /etc. If you pass --dest=<elsewhere>, add that directory here. The "-" prefix ignores a missing path.
+ProtectSystem=strict
+ReadWritePaths=${APP_DIR}/backups /var/log /var/lib/rivetit -/root/.config/rclone -/root/.cache
+PrivateTmp=yes
+ProtectHome=read-only
+NoNewPrivileges=yes
 # IT-DS-twin-RR3: a stuck read (a FIFO planted in backups/, a hung dump) must fail the unit instead of leaving it activating forever.
 TimeoutStartSec=2h
 # backup.sh itself enforces EUID 0 and dies with a clear message otherwise

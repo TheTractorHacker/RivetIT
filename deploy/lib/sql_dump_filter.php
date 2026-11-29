@@ -1135,7 +1135,7 @@ final class RivetSqlDumpFilter
 
     private function isIdent(array $t): bool
     {
-        return $t[0] === 'Q' || ($t[0] === 'W' && !preg_match('/^(\d+(E\d*)?|0X[0-9A-F]+)$/', $t[1]));
+        return $t[0] === 'Q' || ($t[0] === 'W' && !preg_match('/^(\d+(E\d+)?|0X[0-9A-F]+)$/i', $t[1]));   // IT-RT18: 12e / 1e are names (1e5 is a number)
     }
 
     /**

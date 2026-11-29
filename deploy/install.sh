@@ -693,6 +693,15 @@ setup_upload_dirs() {
     mkdir -p "${APP_DIR}/backups"
 }
 
+# IT-RT18: config.php is made 640 by the web user itself (setup_cli.php already created it www-data-owned): root never chmod/chowns a name the web
+# user can swap for a symlink to another file.
+install_fix_config_perms() {
+    local c="${APP_DIR}/config.php"
+    [[ -f "${c}" && ! -L "${c}" ]] || return 0
+    if command -v runuser >/dev/null 2>&1; then runuser -u www-data -- chmod 640 "${c}" || warn "Could not set 640 on ${c}."
+    else chmod 640 "${c}"; fi
+}
+
 set_file_permissions() {
     info "Setting ownership (www-data:www-data) and permissions under ${APP_DIR}..."
     chown -R www-data:www-data "${APP_DIR}"
@@ -700,7 +709,12 @@ set_file_permissions() {
     find "${APP_DIR}" -type f -exec chmod 640 {} +
 
     # Re-widen exactly what the app needs to write to or execute directly.
-    chmod -R u+rwX,g+rwX "${APP_DIR}/uploads" "${APP_DIR}/backups"
+    # IT-RT18: never through a symlink the web user planted (chmod -R follows a command-line symlink): refuse it, and walk with find -P -xdev.
+    local _d
+    for _d in uploads backups; do
+        if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
+        [[ -d "${APP_DIR}/${_d}" ]] && find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} +
+    done
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
     # top of the 640 these files already have from the chmod above — a
@@ -1373,10 +1387,7 @@ run_app_setup() {
         die "scripts/setup_cli.php exited with status ${setup_status}. See its output above (no secret from this run was written to ${LOG_FILE}). If it stopped over the key file, pass --keyfile=<abs path> for a file of this instance's own."
     fi
 
-    if [[ -f "${APP_DIR}/config.php" ]]; then
-        chmod 640 "${APP_DIR}/config.php"
-        chown www-data:www-data "${APP_DIR}/config.php"
-    fi
+    install_fix_config_perms
     success "Application setup complete."
 }
 
@@ -1429,10 +1440,7 @@ run_app_restore() {
         die "scripts/setup_cli.php --config-only failed. See its output above."
     fi
     set -x
-    if [[ -f "${APP_DIR}/config.php" ]]; then
-        chmod 640 "${APP_DIR}/config.php"
-        chown www-data:www-data "${APP_DIR}/config.php"
-    fi
+    install_fix_config_perms
 
     # --no-pre-restore-backup-confirmed on both branches below: config.php
     # was just written above against a database provision_database() created
