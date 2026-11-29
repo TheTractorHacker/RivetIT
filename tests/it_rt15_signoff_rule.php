@@ -98,7 +98,7 @@ echo "-- 2: contacts of the department (module_client)\n";
 $seed(true);
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'attacker@r15d.test'], 2);
 dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'oa@r15d.test' && (string) $val("SELECT contact_title FROM contacts WHERE contact_id = 102") === 'new title', '2a: edit_contact: the e-mail of a contact WITHOUT a login is held, the other fields (title) still save');
-dsF_ok(str_contains($flash($r), 'ignored') && str_contains($logs($r), 'sign-off approval is pending'), '2b: and it is flashed once and audited (' . substr($flash($r), 0, 200) . ')');
+dsF_ok(str_contains($flash($r), 'ignored') && str_contains($logs($r), 'level 3 changes who signs off'), '2b: and it is flashed once and audited (' . substr($flash($r), 0, 200) . ')');
 $seed(true);
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'pat@r15d.test', 'auth_method' => 'local', 'contact_technical' => 1, 'contact_primary' => 1, 'contact_billing' => 1], 2);
 dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 103") === 0 && (int) $val("SELECT contact_primary FROM contacts WHERE contact_id = 103") === 0 && (int) $val("SELECT contact_billing FROM contacts WHERE contact_id = 103") === 0, '2c: edit_contact: the technical / primary / billing flags of a contact WITH a portal login are held');
@@ -110,7 +110,7 @@ $r = $run('agent/post/contact.php', ['name' => 'Fresh'] + $base + ['add_contact'
 dsF_ok((int) $val("SELECT COUNT(*) FROM contacts WHERE contact_name = 'Fresh' AND contact_email = '' AND contact_technical = 0 AND contact_billing = 0") === 1 && (int) $val("SELECT COUNT(*) FROM users WHERE user_email = 'evil-tech@r15d.test'") === 0, '2e: add_contact: created WITHOUT the e-mail, roles and portal login (the "flagged contact with my own mailbox" door)');
 $seed(true);
 $r = $run('agent/post/contact.php', ['bulk_edit_contact_role' => 1, 'csrf_token' => 'x', 'bulk_contact_important' => 0, 'bulk_contact_billing' => 1, 'bulk_contact_technical' => 1, 'contact_ids' => [102, 201]], 2);
-dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 0 && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 201") === 1, '2f: bulk_edit_contact_role: the gated department\'s contact is skipped, the other department\'s is changed');
+dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 0 && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 201") === 0, '2f: bulk_edit_contact_role below level 3: neither the gated department\'s contact nor the other department\'s is changed (IT-RT17: roles are level 3 always)');
 $seed(true);
 $r = $run('agent/post/contact.php', [], 2, [], 'tests/support/rt13_stub_contact.php', ['archive_contact' => 102, 'csrf_token' => 'x']);
 dsF_ok((string) $val("SELECT contact_archived_at FROM contacts WHERE contact_id = 102") === '' && str_contains($logs($r), 'archive'), '2g: archive_contact is refused and audited');
@@ -128,13 +128,13 @@ $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' =
 dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new-oa@r15d.test' && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 1, '2k: level 3 changes the e-mail and the flag');
 $seed(false);
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'new-oa@r15d.test', 'contact_technical' => 1], 2);
-dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new-oa@r15d.test' && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 1, '2l: no pending approval: level 2 edits as before');
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'oa@r15d.test' && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 0 && (string) $val("SELECT contact_title FROM contacts WHERE contact_id = 102") === 'new title', '2l: IT-RT17: no pending approval: level 2 still does NOT change the e-mail or a role (level 3 always), the other fields save');
 $seed(true); $db->query("UPDATE contacts SET contact_client_id = 2 WHERE contact_id = 102");
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 102, 'email' => 'new-oa@r15d.test', 'contact_technical' => 1], 2);
-dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new-oa@r15d.test', '2m: another department (no pending approval there) is unaffected by the first department\'s sign-off');
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'oa@r15d.test', '2m: IT-RT17: the rule does not depend on a pending approval in the department: held here too');
 
 echo "-- 3: asking a NEW client approval (task.php)\n";
-$ask = ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'approval_scope' => 'client', 'approval_type' => 'technical'];
+$ask = ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'approval_scope' => 'client', 'approval_type' => 'technical', 'recipients_confirm' => 1];   // IT-RT17: the asker confirms the recipient list
 $A = 'agent/post/task.php'; $S = 'tests/support/rt14_stub_task.php';
 $seed(true); $db->query("INSERT INTO contacts SET contact_id = 301, contact_name = 'Flagged', contact_email = 'flag@r15d.test', contact_client_id = 1, contact_technical = 1");
 $r = $run($A, $ask + ['task_id' => 11], 2, [], $S);

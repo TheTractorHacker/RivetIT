@@ -33,6 +33,16 @@ $ap_can_dept = $ap_can_tech || $ap_can_bill;
 // IT-RT16: asking a customer's sign-off is a level-3 action (agent/post/task.php refuses it below that): the option is not offered to a level-2 user
 $ap_level3 = lookupUserPermission('module_support') >= 3;
 
+// IT-RT17: the asker is SHOWN who a department sign-off would reach (name, e-mail, roles, how it arrives, who last changed the contact and when) before it is asked, and confirms the list
+$ap_review = [];
+if ($ap_level3) {
+    foreach (['any', 'technical', 'billing'] as $ap_t) {
+        $ap_set = taskClientApprovalRecipientSet($mysqli, $ap_t, $ap_contacts_client, $ap_cid, $ap_ticket_id > 0);
+        $ap_review[$ap_t] = ['rows' => taskApprovalRecipientReview($mysqli, $ap_set), 'digest' => taskApprovalRecipientDigest($ap_set)];
+    }
+}
+$ap_type_label = ['any' => 'Ticket contact', 'technical' => 'Technical contacts', 'billing' => 'Billing contacts'];
+
 // Generate the HTML form content using output buffering.
 ob_start();
 
@@ -91,6 +101,34 @@ ob_start();
             </div>
 
 
+            <?php foreach ($ap_review as $ap_t => $ap_r) { ?>
+                <input type="hidden" name="recipients_digest_<?= $ap_t ?>" value="<?= htmlspecialchars($ap_r['digest']) ?>" disabled>
+                <div class="d-none ap-review" data-type="<?= $ap_t ?>">
+                    <p class="mb-1"><strong>This sign-off (<?= htmlspecialchars($ap_type_label[$ap_t]) ?>) reaches:</strong></p>
+                    <?php if (!$ap_r['rows']) { ?><p class="text-muted">Nobody.</p><?php } else { ?>
+                    <div class="table-responsive"><table class="table table-sm table-bordered mb-2">
+                        <thead><tr><th>Contact</th><th>E-mail</th><th>Roles</th><th>Arrives</th><th>Last changed</th></tr></thead>
+                        <tbody>
+                        <?php foreach ($ap_r['rows'] as $rr) { ?>
+                            <tr>
+                                <td><?= nullable_htmlentities($rr['contact_name']) ?></td>
+                                <td><?= nullable_htmlentities($rr['contact_email']) ?></td>
+                                <td><?= nullable_htmlentities(implode(' / ', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : '']))) ?: '-' ?></td>
+                                <td><?= $rr['mail'] ? 'e-mail link' : 'portal only' ?><?= !empty($rr['has_login']) ? ' + portal login' : '' ?></td>
+                                <td><?= nullable_htmlentities(($rr['last_by'] !== '' ? $rr['last_by'] . ', ' : '') . $rr['last_at']) ?></td>
+                            </tr>
+                        <?php } ?>
+                        </tbody>
+                    </table></div>
+                    <?php } ?>
+                </div>
+            <?php } ?>
+            <div class="form-check d-none" id="recipients_confirm_wrapper">
+                <input class="form-check-input" type="checkbox" name="recipients_confirm" id="recipients_confirm" value="1">
+                <label class="form-check-label" for="recipients_confirm">I have checked this list: these people may sign this off for the customer.</label>
+            </div>
+            <input type="hidden" name="recipients_digest" id="recipients_digest" value="">
+
         </div>
 
         <div class="modal-footer">
@@ -131,6 +169,25 @@ ob_start();
             <?php if ($ap_can_bill) { ?>typeSelect.append('<option value="billing">Billing contacts</option>');<?php } ?>
         }
     });
+
+    // IT-RT17: the recipient list of the chosen department type, and the confirmation (required by the server)
+    function showRecipients() {
+        const type = $('#approval_type').val();
+        const scope = $('#approval_scope').val();
+        $('.ap-review').addClass('d-none');
+        const box = $('#recipients_confirm_wrapper');
+        if (scope === 'client' && type) {
+            $('.ap-review[data-type="' + type + '"]').removeClass('d-none');
+            $('#recipients_digest').val($('input[name="recipients_digest_' + type + '"]').val());
+            box.removeClass('d-none');
+            $('#recipients_confirm').prop('required', true);
+        } else {
+            box.addClass('d-none');
+            $('#recipients_confirm').prop({required: false, checked: false});
+            $('#recipients_digest').val('');
+        }
+    }
+    $('#approval_scope, #approval_type').on('change', showRecipients);
 
     // Specific user (internal only for now)
     $('#approval_type').on('change', function() {

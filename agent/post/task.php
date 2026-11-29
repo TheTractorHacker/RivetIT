@@ -539,6 +539,26 @@ if (isset($_POST['add_ticket_task_approver'])) {
             flash_alert("Nobody can receive that approval (this ticket has no department or contact for it). Choose an internal approver instead.", 'error');
             redirect();
         }
+        // IT-RT17: a closed ticket's sign-off is withdrawn at once (and cannot be answered), so asking one there only creates a row that is deleted
+        if ($ticket_id > 0 && !empty($tt_row['ticket_closed_at'])) {
+            flash_alert("This ticket is closed: a closed ticket's client approvals are withdrawn. Reopen the ticket before asking for a sign-off.", 'error');
+            redirect();
+        }
+        // IT-RT17: the asker is not blind. The recipients (who gets mailed and who can answer in the portal) are SHOWN in the ask modal with who last changed each contact, and the asker
+        // confirms them. A contact a level-2 user staged (e-mail / role / login moved to a mailbox of his) is visible there; the confirmed list is in the audit row, and a list that
+        // changed between the modal and this save (recipients_digest) is refused.
+        $review_set = taskClientApprovalRecipientSet($mysqli, $type, $contacts_client_id, $ticket_id > 0 ? $ticket_contact_id : 0, $ticket_id > 0);
+        $review_digest = taskApprovalRecipientDigest($review_set);
+        if (empty($_POST['recipients_confirm']) || (isset($_POST['recipients_digest']) && !hash_equals($review_digest, (string) $_POST['recipients_digest']))) {
+            logAction("Task", "Modify", "$session_name did not confirm the recipients of the client " . $type . " approval of task " . logPlain($task_name) . " (" . (empty($_POST['recipients_confirm']) ? 'no confirmation' : 'the recipient list changed since it was shown') . "): refused", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+            flash_alert(empty($_POST['recipients_confirm']) ? "Review the recipients of this sign-off and tick the confirmation." : "The recipients of this sign-off changed while the form was open. Open it again and review the list.", 'error');
+            redirect();
+        }
+        $review_text = [];
+        foreach (taskApprovalRecipientReview($mysqli, $review_set) as $rr) {
+            $review_text[] = '#' . $rr['contact_id'] . ' ' . logPlain($rr['contact_name']) . ' <' . $rr['contact_email'] . '> [' . implode('/', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : ''])) . ($rr['mail'] ? ' mailed' : ' portal') . '; last changed ' . ($rr['last_by'] !== '' ? 'by ' . logPlain($rr['last_by']) . ' ' : '') . $rr['last_at'] . ']';
+        }
+        $review_audit = mb_strcut("$session_name confirmed the recipients of the client " . $type . " approval of task " . logPlain($task_name) . ": " . ($review_text ? implode('; ', $review_text) : 'none'), 0, 950, 'UTF-8');
     }
 
     // IT-RT10: an internal approval of a project-only task would be announced (notification, mail) with a link to a page that has no approve action: refuse it
@@ -607,6 +627,9 @@ if (isset($_POST['add_ticket_task_approver'])) {
         error_log('add_ticket_task_approver: rolled back: ' . $e->getMessage());
         flash_alert("The approval could not be saved and nothing was changed. Try again.", 'error');
         redirect();
+    }
+    if ($scope === 'client') {
+        logAction("Task", "Modify", mb_strcut($review_audit, 0, 900, 'UTF-8') . " (approval #$approval_id)", $client_id, $ticket_id > 0 ? $ticket_id : 0);   // IT-RT17: the confirmed recipient list
     }
     if ($old_pending) {
         logAction("Task", "Modify", "$session_name superseded pending client approval(s) #" . implode(', #', $old_pending) . " of task " . logPlain($task_name) . " with new approval #$approval_id", $client_id, $ticket_id > 0 ? $ticket_id : 0);
@@ -810,6 +833,7 @@ if (isset($_GET['delete_ticket_task_approver'])) {
     $client_id = $ctx['client_id'];
 
     mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $approval_id");
+    approvalRecipientsPurge($mysqli);   // IT-RT17: no recipient row (contact e-mail, live link key) outlives its approval
 
     logAction("Task", "Delete", "$session_name deleted task approval request ($approval_id)", $client_id, intval($approval_row['approval_task_id']));
 

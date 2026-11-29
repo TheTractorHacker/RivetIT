@@ -1,0 +1,192 @@
+<?php
+declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';
+/* IT-RT17 lane D, REAL handlers (child processes, scratch DB): the sign-off closure.
+ *  (1) WITHDRAW-ON-CLOSE: closing a ticket withdraws its pending CLIENT approvals (row + recipient rows deleted, one audit row each) in the close handlers of agent/post/ticket.php
+ *      (close_ticket, resolve_ticket, quick_status_ticket, bulk_resolve_tickets, edit_ticket_status), ticketSyncClosingStatus() (functions.php) and, as the backstop for closers this
+ *      lane does not own, approvalGatePending() itself; reopening does not bring them back; approvals on OTHER tickets and INTERNAL approvals are untouched.
+ *  (2) FLAGGED CONTACTS ARE ALWAYS LEVEL 3 (nothing pending needed): e-mail change, primary / technical / billing flags (edit_contact, add_contact, bulk_edit_contact_role), moving a
+ *      flagged or portal-login contact (move_contact_department); level 2 keeps name / phone / title and adding UNFLAGGED contacts; the LOWER of module_client / module_support governs.
+ *  (3) edit_contact: the select's "No Access" (auth_method posted as '') revokes the portal sign-in and ends the API tokens; a form WITHOUT the field (portal switched off) changes nothing;
+ *      a level-2 user posting '' is held.
+ *  (4) the ask: a client approval is confirmed by the asker (recipients_confirm), a stale list (recipients_digest) is refused, the confirmed list with who last changed each contact is in
+ *      the audit row, and a closed ticket is refused. */
+require __DIR__ . '/rtB_lib.php';
+$db = dsF_db();
+foreach (['tasks', 'tickets', 'task_approvals', 'task_approval_recipients', 'ticket_history', 'ticket_replies', 'ticket_statuses', 'user_client_permissions', 'users', 'contacts', 'clients', 'logs', 'ticket_outtake_forms', 'ticket_worksheets'] as $t) { $db->query("DELETE FROM `$t`"); }
+$db->query("INSERT INTO ticket_statuses (ticket_status_id, ticket_status_name, ticket_status_color, ticket_status_active) VALUES (1, 'New', '#000', 1), (4, 'Resolved', '#000', 1), (5, 'Closed', '#000', 1)");
+$db->query("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'");
+$db->query("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.239' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
+$db->query("UPDATE settings SET config_smtp_host = 'smtp.r17d.test', config_smtp_provider = '', config_client_portal_enable = 1 WHERE company_id = 1");
+$val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
+$flash = fn(array $r) => json_encode($r['flashes'] ?? []);
+$logs = fn(array $r) => json_encode($r['logs'] ?? []);
+$seed = function () use ($db): void {
+    foreach (['tasks', 'tickets', 'task_approvals', 'task_approval_recipients', 'contacts', 'logs', 'users'] as $t) { $db->query("DELETE FROM `$t`"); }
+    $db->query("INSERT INTO users SET user_id = 1, user_name = 'adm', user_email = 'adm@r17d.test', user_type = 1, user_status = 1");
+    $db->query("INSERT INTO users SET user_id = 40, user_name = 'Portal Pat', user_email = 'pat@r17d.test', user_type = 2, user_status = 1, user_auth_method = 'local'");
+    $db->query("INSERT INTO contacts SET contact_id = 101, contact_name = 'Ticket Contact', contact_email = 'tc@r17d.test', contact_client_id = 1");
+    $db->query("INSERT INTO contacts SET contact_id = 102, contact_name = 'Other A', contact_email = 'oa@r17d.test', contact_client_id = 1");
+    $db->query("INSERT INTO contacts SET contact_id = 103, contact_name = 'Login A', contact_email = 'pat@r17d.test', contact_client_id = 1, contact_user_id = 40");
+    $db->query("INSERT INTO contacts SET contact_id = 105, contact_name = 'Flagged T', contact_email = 'ft@r17d.test', contact_client_id = 1, contact_technical = 1");
+    $db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B' ON DUPLICATE KEY UPDATE client_name = 'Dept B'");
+    $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_contact_id = 101, ticket_prefix = 'T', ticket_number = 1, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1, ticket_url_key = 'gk1'");
+    $db->query("INSERT INTO tickets SET ticket_id = 2, ticket_client_id = 1, ticket_contact_id = 101, ticket_prefix = 'T', ticket_number = 2, ticket_subject = 'S2', ticket_details = 'd', ticket_status = 1, ticket_url_key = 'gk2'");
+    $db->query("INSERT INTO tasks SET task_id = 10, task_name = 'Reboot', task_ticket_id = 1, task_completed_at = NOW()");
+    $db->query("INSERT INTO tasks SET task_id = 20, task_name = 'Other ticket task', task_ticket_id = 2, task_completed_at = NOW()");
+    $db->query("INSERT INTO task_approvals SET approval_id = 501, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'ak1', approval_task_id = 10, approval_recipient_bound = 1");
+    $db->query("INSERT INTO task_approval_recipients SET recipient_approval_id = 501, recipient_contact_id = 101, recipient_email = 'tc@r17d.test', recipient_key = 'rkA'");
+    $db->query("INSERT INTO task_approvals SET approval_id = 502, approval_scope = 'client', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'ak2', approval_task_id = 20");
+    $db->query("INSERT INTO task_approvals SET approval_id = 503, approval_scope = 'internal', approval_type = 'any', approval_status = 'pending', approval_created_by = 1, approval_url_key = 'ak3', approval_task_id = 10");
+};
+$T = 'agent/post/ticket.php';
+$close = function (array $get, array $post, string $handler = 'agent/post/ticket.php') {
+    putenv('RT12_LEVEL=3');
+    $r = rtB_run($handler, $get, $post, 1, true, ['tests/support/rt17_stub_close.php']);
+    putenv('RT12_LEVEL');
+    return $r;
+};
+$left = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 501");
+$recs = fn() => (int) $val("SELECT COUNT(*) FROM task_approval_recipients WHERE recipient_approval_id = 501");
+
+echo "-- (1) withdraw-on-close: every close handler\n";
+$cases = [
+    'close_ticket' => [['close_ticket' => 1, 'csrf_token' => 'x'], []],
+    'resolve_ticket' => [['resolve_ticket' => 1, 'csrf_token' => 'x'], []],
+    'quick_status_ticket (Closed)' => [[], ['quick_status_ticket' => 1, 'csrf_token' => 'x', 'ticket_id' => 1, 'ticket_status_id' => 5]],
+    'edit_ticket_status (Closed)' => [[], ['edit_ticket_status' => 1, 'csrf_token' => 'x', 'ticket_id' => 1, 'ticket_status_id' => 5, 'client_id' => 1]],
+];
+foreach ($cases as $name => [$get, $post]) {
+    $seed();
+    $before = $left();
+    $r = $close($get, $post);
+    $closed = $val("SELECT ticket_closed_at FROM tickets WHERE ticket_id = 1") !== null;
+    dsF_ok($before === 1 && $closed && $left() === 0 && $recs() === 0, "W1 $name: the ticket is closed and its pending client approval AND recipient rows are gone (closed " . ($closed ? 'yes' : 'NO') . ', outcome ' . ($r['outcome'] ?? '?') . ')');
+    dsF_ok(str_contains($logs($r), 'withdrawn: ticket #1 is closed'), "W2 $name: one audit row names the approval and the ticket");
+    dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id IN (502, 503)") === 2, "W3 $name: the approval of ANOTHER ticket and the INTERNAL approval are untouched");
+}
+$seed();
+$r = $close([], ['bulk_resolve_tickets' => 1, 'csrf_token' => 'x', 'ticket_ids' => [1], 'bulk_details' => 'done', 'time' => '', 'ticket_reply_type' => 'Internal']);
+dsF_ok($val("SELECT ticket_closed_at FROM tickets WHERE ticket_id = 1") !== null && $left() === 0 && $recs() === 0, 'W1 bulk_resolve_tickets: closed, approval and recipient rows gone (outcome ' . ($r['outcome'] ?? '?') . ')');
+
+echo "-- (1b) the backstop: a closer this lane does not own (API / portal / cron / automation) only stamps ticket_closed_at\n";
+$seed();
+$db->query("UPDATE tickets SET ticket_closed_at = NOW(), ticket_status = 5 WHERE ticket_id = 1");
+require_once dirname(__DIR__) . '/includes/task_approval_guard.php';
+function lookupUserPermission($m) { return (int) getenv('RT17_LEVEL'); }
+function logAction(...$a) { $GLOBALS['rt17logs'][] = $a; }
+putenv('RT17_LEVEL=2');
+dsF_ok($left() === 1, 'B0: precondition: nothing has withdrawn it yet (a foreign closer set ticket_closed_at only)');
+$locked = approvalGateLockedFor($db, ['client' => 1], 'module_support');
+dsF_ok($left() === 0 && $recs() === 0, 'B1: the gate check withdraws the closed ticket\'s approval before it answers (so close, re-address, reopen, answer is not a way round)');
+dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_id = 502") === 1 && $locked === true, 'B2: the OTHER ticket\'s pending approval still holds the department gate for level 2 (' . var_export($locked, true) . ')');
+$db->query("UPDATE tickets SET ticket_closed_at = NULL, ticket_status = 1 WHERE ticket_id = 1");
+dsF_ok($left() === 0, 'B3: reopening does not resurrect it');
+
+echo "-- (1c) ticketSyncClosingStatus (functions.php): a status change into a 'Counts as closed' status\n";
+$seed();
+$tok = token_get_all((string) file_get_contents(dirname(__DIR__) . '/functions.php'));
+foreach (['ticketSyncClosingStatus', 'ticketClosingStatusIds', 'ticketReopenSql', 'ticketResolutionColumnExists', 'ticketStatusClosesColumnExists'] as $want) {
+    foreach ($tok as $i => $t) {
+        if (!is_array($t) || $t[0] !== T_FUNCTION) { continue; }
+        $j = $i + 1; while (is_array($tok[$j]) && $tok[$j][0] === T_WHITESPACE) { $j++; }
+        if (!is_array($tok[$j]) || $tok[$j][1] !== $want || function_exists($want)) { continue; }
+        $code = ''; $d = 0; $started = false;
+        for ($k = $i, $N = count($tok); $k < $N; $k++) {
+            $x = $tok[$k]; $txt = is_array($x) ? $x[1] : $x; $code .= $txt;
+            if ($txt === '{' || (is_array($x) && in_array($x[0], [T_CURLY_OPEN, T_DOLLAR_OPEN_CURLY_BRACES], true))) { $d++; $started = true; }
+            elseif ($txt === '}') { $d--; if ($started && $d === 0) { break; } }
+        }
+        eval($code);
+    }
+}
+if (function_exists('ticketSyncClosingStatus')) {
+    $db->query("UPDATE ticket_statuses SET ticket_status_name = 'Parked', ticket_status_closes_ticket = 1 WHERE ticket_status_id = 4");
+    $had = (int) $db->query("SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'ticket_statuses' AND COLUMN_NAME = 'ticket_status_closes_ticket'")->fetch_row()[0];
+    if ($had) {
+        $GLOBALS['mysqli'] = $db;
+        $res = ticketSyncClosingStatus($db, 1, 1, 4, 1);
+        dsF_ok($res === true && $left() === 0 && $recs() === 0, 'S1: ticketSyncClosingStatus into a closing status withdraws the ticket\'s client approval (' . var_export($res, true) . ')');
+    } else {
+        echo "SKIP  S1: this schema has no ticket_statuses.ticket_status_closes_ticket column\n";
+    }
+} else { echo "FAIL  S1: ticketSyncClosingStatus could not be loaded\n"; dsF_ok(false, 'S1 load'); }
+
+echo "-- (2) flagged contacts are level 3 ALWAYS (nothing pending)\n";
+$contact = function (array $post, int $client, int $support, array $get = []) {
+    putenv("RT16_CLIENT=$client"); putenv("RT16_SUPPORT=$support"); putenv('RT13_EMAIL=tester@r17d.test');
+    $r = rtB_run('agent/post/contact.php', $get, $post, 1, true, ['tests/support/rt17_stub_contact.php']);
+    putenv('RT16_CLIENT'); putenv('RT16_SUPPORT'); putenv('RT13_EMAIL');
+    return $r;
+};
+$base = ['csrf_token' => 'x', 'name' => 'X', 'title' => 'new title', 'department' => '', 'phone_country_code' => '', 'phone' => '', 'extension' => '', 'mobile_country_code' => '', 'mobile' => '', 'notes' => '', 'pin' => ''];
+$seed(); $db->query("DELETE FROM task_approvals");
+$r = $contact($base + ['edit_contact' => 1, 'contact_id' => 102, 'name' => 'Other A', 'email' => 'private@evil.test', 'contact_technical' => 1], 2, 2);
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'oa@r17d.test' && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 0 && (string) $val("SELECT contact_title FROM contacts WHERE contact_id = 102") === 'new title', 'C1: level 2, NOTHING pending: e-mail and technical flag held, the title still saves');
+dsF_ok(str_contains($flash($r), 'ignored') && str_contains($logs($r), 'level 3 changes who signs off'), 'C2: ... flashed once and audited');
+$r = $contact($base + ['edit_contact' => 1, 'contact_id' => 102, 'name' => 'Other A', 'email' => 'oa@r17d.test', 'contact_primary' => 1, 'contact_billing' => 1], 2, 2);
+dsF_ok((int) $val("SELECT contact_primary + contact_billing FROM contacts WHERE contact_id = 102") === 0, 'C3: primary / billing held too');
+$r = $contact($base + ['edit_contact' => 1, 'contact_id' => 102, 'name' => 'Other A', 'email' => 'oa@r17d.test'], 2, 2);
+dsF_ok(!str_contains($flash($r), 'ignored'), 'C4: a save that changes neither e-mail nor roles is not "held" (name / phone / title edits stay level 2)');
+$r = $contact($base + ['edit_contact' => 1, 'contact_id' => 102, 'name' => 'Other A', 'email' => 'private@evil.test'], 3, 2);
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'oa@r17d.test', 'C5: Client 3 / Support 2: the LOWER of the two governs: held');
+$r = $contact($base + ['edit_contact' => 1, 'contact_id' => 102, 'name' => 'Other A', 'email' => 'new@r17d.test', 'contact_technical' => 1], 3, 3);
+dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 102") === 'new@r17d.test' && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 102") === 1, 'C6: level 3 may');
+$r = $contact(['name' => 'Fresh Flagged'] + $base + ['add_contact' => 1, 'client_id' => 1, 'email' => 'ff@r17d.test', 'contact_technical' => 1, 'contact_billing' => 1], 2, 2);
+dsF_ok((int) $val("SELECT COUNT(*) FROM contacts WHERE contact_name = 'Fresh Flagged' AND contact_technical = 0 AND contact_billing = 0 AND contact_email = 'ff@r17d.test'") === 1 && str_contains($flash($r), 'ignored'), 'C7: add_contact WITH a role at level 2: created WITHOUT the role (the e-mail of an unflagged contact stays), and told');
+$r = $contact(['name' => 'Fresh Plain'] + $base + ['add_contact' => 1, 'client_id' => 1, 'email' => 'fp@r17d.test'], 2, 2);
+dsF_ok((int) $val("SELECT COUNT(*) FROM contacts WHERE contact_name = 'Fresh Plain' AND contact_email = 'fp@r17d.test'") === 1 && !str_contains($flash($r), 'ignored'), 'C8: level 2 still adds an UNFLAGGED contact');
+$r = $contact(['name' => 'Fresh L3'] + $base + ['add_contact' => 1, 'client_id' => 1, 'email' => 'f3@r17d.test', 'contact_technical' => 1], 3, 3);
+dsF_ok((int) $val("SELECT COUNT(*) FROM contacts WHERE contact_name = 'Fresh L3' AND contact_technical = 1") === 1, 'C9: level 3 adds a flagged contact');
+$r = $contact(['bulk_edit_contact_role' => 1, 'csrf_token' => 'x', 'bulk_contact_important' => 0, 'bulk_contact_billing' => 1, 'bulk_contact_technical' => 1, 'contact_ids' => [101]], 2, 2);
+dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 101") === 0, 'C10: bulk_edit_contact_role at level 2 changes nothing');
+// moving
+$r = $contact(['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 105, 'new_client_id' => 2], 2, 2);
+dsF_ok((int) $val("SELECT contact_client_id FROM contacts WHERE contact_id = 105") === 1 && str_contains($logs($r), 'tried to move'), 'M1: level 2 cannot move a FLAGGED (technical) contact to another department (nothing pending), audited');
+$r = $contact(['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 103, 'new_client_id' => 2], 2, 2);
+dsF_ok((int) $val("SELECT contact_client_id FROM contacts WHERE contact_id = 103") === 1, 'M2: ... nor a contact with a portal login');
+$r = $contact(['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 101, 'new_client_id' => 2], 2, 2);
+dsF_ok((int) $val("SELECT contact_client_id FROM contacts WHERE contact_id = 101") === 2, 'M3: an ordinary contact (no flag, no login) still moves at level 2');
+$r = $contact(['move_contact_department' => 1, 'csrf_token' => 'x', 'contact_id' => 105, 'new_client_id' => 2], 3, 3);
+dsF_ok((int) $val("SELECT contact_client_id FROM contacts WHERE contact_id = 105") === 2, 'M4: level 3 moves the flagged contact');
+
+echo "-- (3) No Access\n";
+$seed(); $db->query("DELETE FROM task_approvals");
+$edit = $base + ['edit_contact' => 1, 'contact_id' => 103, 'name' => 'Login A', 'email' => 'pat@r17d.test'];
+$r = $contact($edit, 3, 3);
+dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === 'local' && !in_array('revoke:40', $r['extra'] ?? [], true), 'N1: a form WITHOUT the sign-in field (portal switched off) changes nothing and ends no tokens');
+$r = $contact($edit + ['auth_method' => 'local'], 3, 3);
+dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === 'local' && !in_array('revoke:40', $r['extra'] ?? [], true), 'N2: an unchanged method changes nothing');
+$r = $contact($edit + ['auth_method' => ''], 2, 2);
+dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === 'local' && str_contains($flash($r), 'sign-in method'), 'N3: a level-2 user posting "No Access" is held (the method stays), and told');
+$r = $contact($edit + ['auth_method' => ''], 3, 3);
+dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === '' && in_array('revoke:40', $r['extra'] ?? [], true) && str_contains($logs($r), 'sign-in method'), 'N4: a level-3 "No Access" (auth_method posted as \'\') revokes the portal sign-in, ends the API tokens and is audited');
+
+echo "-- (4) the ask: the asker confirms the recipient list\n";
+$seed(); $db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");
+$db->query("INSERT INTO users SET user_id = 2, user_name = 'Tina Tech', user_email = 'tina@r17d.test', user_type = 1, user_status = 1");
+$db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'Tina Tech edited contact Ticket Contact', log_user_id = 2, log_entity_id = 101, log_client_id = 1, log_created_at = NOW()");
+$ask = function (array $extra, int $level = 3, int $task = 10) {
+    putenv("RT12_LEVEL=$level"); putenv('RT13_EMAIL=tester@r17d.test');
+    $r = rtB_run('agent/post/task.php', [], ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => $task, 'approval_scope' => 'client', 'approval_type' => 'any'] + $extra, 1, true, ['tests/support/rt14_stub_task.php']);
+    putenv('RT12_LEVEL'); putenv('RT13_EMAIL');
+    return $r;
+};
+$n = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals WHERE approval_scope = 'client'");
+$r = $ask([]);
+dsF_ok($n() === 0 && str_contains($logs($r), 'did not confirm'), 'Q1: no confirmation: nothing is asked, refused and audited');
+$r = $ask(['recipients_confirm' => 1, 'recipients_digest' => 'stale']);
+dsF_ok($n() === 0 && str_contains($logs($r), 'changed since it was shown'), 'Q2: a stale / forged recipient digest is refused');
+$r = $ask(['recipients_confirm' => 1]);
+dsF_ok($n() === 1 && (int) $val("SELECT approval_recipient_bound FROM task_approvals WHERE approval_scope = 'client'") === 1, 'Q3: confirmed: the approval is asked and bound');
+$audit = (string) $val("SELECT log_description FROM logs WHERE log_description LIKE '%confirmed the recipients%' ORDER BY log_id DESC LIMIT 1");
+$auditStub = json_encode($r['logs'] ?? []);
+dsF_ok(str_contains($auditStub, 'confirmed the recipients') && str_contains($auditStub, 'tc@r17d.test') && str_contains($auditStub, 'last changed by Tina Tech'), 'Q4: the audit row lists the recipient (name, e-mail, roles, mailed / portal) and who changed the contact last (' . substr($auditStub, 0, 40) . '...)');
+$db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");
+$db->query("UPDATE tickets SET ticket_closed_at = NOW() WHERE ticket_id = 1");
+$r = $ask(['recipients_confirm' => 1]);
+dsF_ok($n() === 0 && str_contains($flash($r), 'closed'), 'Q5: a closed ticket cannot be asked a sign-off (it would be withdrawn at once)');
+$db->query("UPDATE tickets SET ticket_closed_at = NULL WHERE ticket_id = 1");
+$r = $ask(['recipients_confirm' => 1], 2);
+dsF_ok($n() === 0, 'Q6: level 2 still cannot ask a client approval');
+dsF_done();

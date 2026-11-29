@@ -22,7 +22,7 @@ $db->query("INSERT INTO contacts SET contact_id = 103, contact_name = 'Prim', co
 $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_contact_id = 101, ticket_prefix = 'T', ticket_number = 7, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1, ticket_url_key = 'guestkey1'");
 $db->query("INSERT INTO tasks SET task_id = 1, task_name = 'Reboot the print server', task_ticket_id = 1");
 $val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
-$ask = fn(string $type, int $level) => (function () use ($type, $level) { putenv("RT12_LEVEL=$level"); $r = rtB_run('agent/post/task.php', [], ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 1, 'approval_scope' => 'client', 'approval_type' => $type], 1, true, ['tests/support/rt14_stub_task.php']); putenv('RT12_LEVEL'); return $r; })();
+$ask = fn(string $type, int $level) => (function () use ($type, $level) { putenv("RT12_LEVEL=$level"); $r = rtB_run('agent/post/task.php', [], ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 1, 'approval_scope' => 'client', 'recipients_confirm' => 1, 'approval_type' => $type], 1, true, ['tests/support/rt14_stub_task.php']); putenv('RT12_LEVEL'); return $r; })();
 
 $r = $ask('any', 2);
 dsF_ok((int) $val("SELECT COUNT(*) FROM task_approvals") === 0, '1: a level-2 technician cannot ask a client approval (no row) even when nothing is pending');

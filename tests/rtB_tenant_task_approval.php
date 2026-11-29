@@ -50,7 +50,7 @@ $r = $run(['approve_ticket_task' => 11, 'approval_id' => $sa, 'csrf_token' => 'x
 dsF_ok($st($sa) === 'pending' && ($r['flashes'][0][1] ?? '') === 'You cannot approve your own task', 'T10: creator cannot approve their own internal "technical" approval');
 $r = $run(['approve_ticket_task' => 11, 'approval_id' => $ss, 'csrf_token' => 'x']);
 dsF_ok($st($ss) === 'pending', 'T10: creator cannot approve a "specific" approval that names themselves');
-$post = fn(string $scope, string $type, array $x = []) => ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 11, 'approval_scope' => $scope, 'approval_type' => $type] + $x;
+$post = fn(string $scope, string $type, array $x = []) => ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 11, 'approval_scope' => $scope, 'approval_type' => $type, 'recipients_confirm' => 1] + $x;
 $cnt = fn() => (int) $db->query("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 11")->fetch_row()[0];
 $n0 = $cnt();
 $run([], $post('internal', 'technical')); $run([], $post('internal', 'billing')); $run([], $post('bogus', 'any')); $run([], $post('client', 'specific', ['approval_required_user_id' => 6]));

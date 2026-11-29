@@ -19,7 +19,7 @@ $db->query("INSERT INTO contacts SET contact_id = 101, contact_name = 'Pat', con
 $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_contact_id = 101, ticket_prefix = 'T', ticket_number = 7, ticket_subject = 'S', ticket_details = 'd', ticket_status = 1, ticket_url_key = 'guestkey1'");
 $db->query("INSERT INTO tasks SET task_id = 1, task_name = 'Copy C:\\\\new share', task_ticket_id = 1");
 $val = fn(string $sql) => $db->query($sql)->fetch_row()[0] ?? null;
-$post = ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 1, 'approval_scope' => 'client', 'approval_type' => 'any'];
+$post = ['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 1, 'approval_scope' => 'client', 'approval_type' => 'any', 'recipients_confirm' => 1];
 $run = function (array $p, int $level, string $handler = 'agent/post/task.php'): array {
     putenv("RT12_LEVEL=$level");
     $r = rtB_run($handler, [], $p, 1, true, ['tests/support/rt14_stub_task.php']);

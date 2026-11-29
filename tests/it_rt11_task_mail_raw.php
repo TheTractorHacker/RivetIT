@@ -19,7 +19,7 @@ $db->query("INSERT INTO contacts SET contact_id = 102, contact_name = \"Tec O'Ne
 $db->query("INSERT INTO tickets SET ticket_id = 1, ticket_client_id = 1, ticket_contact_id = 101, ticket_prefix = 'T', ticket_number = 7, ticket_subject = \"O'Neil's <printer>\", ticket_details = 'd', ticket_status = 1, ticket_url_key = 'guestkey1'");
 $db->query("INSERT INTO tasks SET task_id = 1, task_name = \"Fix O'Neil's <b>laptop</b>\", task_ticket_id = 1");
 $run = fn(array $post) => rtB_run('agent/post/task.php', [], $post, 1, true, ['tests/support/rt11_stub_task_mail.php']);
-$r = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 1, 'approval_scope' => 'client', 'approval_type' => 'any']);
+$r = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 1, 'approval_scope' => 'client', 'approval_type' => 'any', 'recipients_confirm' => 1]);
 $m = $r['mails'][0] ?? null;
 dsF_ok($m !== null && ($r['outcome'] ?? '') === 'redirect', '1a: the approval mail is queued for the ticket contact (' . ($r['outcome'] ?? '?') . ', ' . count($r['mails'] ?? []) . ' mail)');
 $all = json_encode($m);
@@ -32,18 +32,18 @@ dsF_ok($m !== null && $m['from_name'] === "O'Neil Support" && $m['from'] === "o'
 dsF_ok($m !== null && str_contains($m['body'], 'O&#039;Neil &amp; Sons - Support'), '1h: the company name in the signature is escaped for HTML only');
 // technical approval: the flagged contact
 $db->query("INSERT INTO tasks SET task_id = 2, task_name = 'second', task_ticket_id = 1");
-$r2 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 2, 'approval_scope' => 'client', 'approval_type' => 'technical']);
+$r2 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 2, 'approval_scope' => 'client', 'approval_type' => 'technical', 'recipients_confirm' => 1]);
 $m2 = $r2['mails'][0] ?? null;
 dsF_ok($m2 !== null && $m2['recipient_name'] === "Tec O'Neil" && $m2['recipient'] === 'tech@r11t.test' && !str_contains(json_encode($m2), "\\\\'"), '2: the technical contact\'s name reaches the mail raw');
 // host '' + provider (OAuth mail) counts as mail on: the approval is accepted and mailed
 $db->query("UPDATE settings SET config_smtp_host = '', config_smtp_provider = 'microsoft_oauth' WHERE company_id = 1");
 $db->query("INSERT INTO tasks SET task_id = 3, task_name = 'third', task_ticket_id = 1");
-$r3 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 3, 'approval_scope' => 'client', 'approval_type' => 'any']);
+$r3 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 3, 'approval_scope' => 'client', 'approval_type' => 'any', 'recipients_confirm' => 1]);
 dsF_ok(count($r3['mails'] ?? []) === 1, '3: host empty + provider microsoft_oauth: the approval is accepted and mailed (OAuth-provider mail counts)');
 // no mail, no portal login: refused (the no-mail portal rule)
 $db->query("UPDATE settings SET config_smtp_host = '', config_smtp_provider = '' WHERE company_id = 1");
 $db->query("INSERT INTO tasks SET task_id = 4, task_name = 'fourth', task_ticket_id = 1");
-$r4 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 4, 'approval_scope' => 'client', 'approval_type' => 'any']);
+$r4 = $run(['add_ticket_task_approver' => 1, 'csrf_token' => 'x', 'task_id' => 4, 'approval_scope' => 'client', 'approval_type' => 'any', 'recipients_confirm' => 1]);
 dsF_ok((int) $db->query("SELECT COUNT(*) FROM task_approvals WHERE approval_task_id = 4")->fetch_row()[0] === 0 && str_contains(json_encode($r4['flashes'] ?? []), 'Nobody can receive'), '4: mail off and the contact has no portal login: the approval is refused ("Nobody can receive")');
 // ---- 5: the same class elsewhere (static): the security e-mails of login.php undo the SQL escape of the subject, body and sender name; the bulk priority reply names the old priority;
 // cron/mail_queue.php sends for a host-only (provider NULL) install

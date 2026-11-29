@@ -34,15 +34,18 @@ echo "-- 1: roles of a contact with a portal login, no pending approval\n";
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'pat@r15l.test', 'auth_method' => 'local', 'contact_technical' => 1, 'contact_primary' => 1], 2);
 dsF_ok((int) $val("SELECT contact_technical + contact_primary FROM contacts WHERE contact_id = 103") === 0 && str_contains($flash($r), 'role change'), '1a: level 2 cannot flag a contact that has a portal login (technical / primary), and is told (' . substr($flash($r), 0, 150) . ')');
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 105, 'name' => 'No login', 'email' => 'nl@r15l.test', 'contact_technical' => 1], 2);
-dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 105") === 1, '1b: a contact WITHOUT a login can still be flagged at level 2 when nothing is pending');
+dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 105") === 0, '1b: IT-RT17: the technical / primary / billing role of ANY contact is level 3 even when nothing is pending (was: a contact without a login could be flagged at level 2)');
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'pat@r15l.test', 'auth_method' => 'local', 'contact_technical' => 1], 3);
 dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 103") === 1, '1c: level 3 may');
 $db->query("UPDATE contacts SET contact_technical = 0 WHERE contact_id = 103");
 $r = $run('agent/post/contact.php', ['bulk_edit_contact_role' => 1, 'csrf_token' => 'x', 'bulk_contact_important' => 0, 'bulk_contact_billing' => 1, 'bulk_contact_technical' => 1, 'contact_ids' => [103, 105]], 2);
-dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 103") === 0 && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 105") === 1, '1d: bulk_edit_contact_role skips the login contact and updates the other');
+dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 103") === 0 && (int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 105") === 0, '1d: IT-RT17: bulk_edit_contact_role at level 2 changes neither the login contact nor the other (roles are level 3)');
+$r = $run('agent/post/contact.php', ['bulk_edit_contact_role' => 1, 'csrf_token' => 'x', 'bulk_contact_important' => 0, 'bulk_contact_billing' => 1, 'bulk_contact_technical' => 1, 'contact_ids' => [103, 105]], 3);
+dsF_ok((int) $val("SELECT contact_technical FROM contacts WHERE contact_id = 105") === 1, '1e: level 3 bulk-sets the roles');
+$db->query("UPDATE contacts SET contact_technical = 0, contact_billing = 0 WHERE contact_id IN (103, 105)");
 
 echo "-- 2/3: sign-in field absent; agent-role login\n";
-$r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'pat@r15l.test', 'auth_method' => ''], 2);
+$r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'pat@r15l.test'], 2);   // IT-RT17: portal switched off = the field is NOT posted (an empty posted value is the select's "No Access")
 dsF_ok(!str_contains($flash($r), 'sign-in') && !str_contains($logs($r), 'sign-in'), '2: an empty sign-in field (portal switched off) is not a "held sign-in method change" and writes no false audit row (' . $flash($r) . ')');
 $r = $run('agent/post/contact.php', $base + ['edit_contact' => 1, 'contact_id' => 104, 'name' => 'Agent contact', 'email' => 'redirect@r15l.test', 'auth_method' => 'local'], 2);
 dsF_ok((string) $val("SELECT contact_email FROM contacts WHERE contact_id = 104") === 'alex@r15l.test', '3a: the e-mail of a contact whose login is an AGENT role is held at level 2');

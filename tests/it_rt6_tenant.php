@@ -148,7 +148,7 @@ $db->query("INSERT INTO tasks SET task_id = 46, task_name = 'A checklist', task_
 $db->query("INSERT INTO tasks SET task_id = 47, task_name = 'A project task', task_project_id = 11");
 $db->query("INSERT INTO projects SET project_id = 13, project_name = 'global project', project_client_id = 0");
 $db->query("INSERT INTO tasks SET task_id = 48, task_name = 'global project task', task_project_id = 13");
-$appr = fn(int $task, string $scope, string $type, int $u = 1, bool $admin = true) => $run(['add_ticket_task_approver' => 1, 'task_id' => $task, 'approval_scope' => $scope, 'approval_type' => $type], $u, $admin);
+$appr = fn(int $task, string $scope, string $type, int $u = 1, bool $admin = true) => $run(['add_ticket_task_approver' => 1, 'task_id' => $task, 'approval_scope' => $scope, 'approval_type' => $type, 'recipients_confirm' => 1], $u, $admin);
 $n = fn() => (int) $val("SELECT COUNT(*) FROM task_approvals");
 mysqli_query($db, "UPDATE settings SET config_smtp_host = 'smtp.example.test' WHERE company_id = 1");   // IT-RT10: the whole section runs with mail on (the no-mail rules have their own block below)
 $cases = [[45, 'client', 'technical', 'global ticket, technical'], [45, 'client', 'billing', 'global ticket, billing'], [45, 'client', 'any', 'global ticket, ticket contact (none)'],

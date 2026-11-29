@@ -52,7 +52,7 @@ $r = $ct($base + ['edit_contact' => 1, 'contact_id' => 103, 'phone' => '555-0100
 dsF_ok(!str_contains($flash($r), 'agent role') && str_contains($flash($r), 'updated'), 'S5: a phone-only save of a contact whose login has an agent role: no warning about the login (' . substr($flash($r), 0, 120) . ')');
 $r = $ct($base + ['edit_contact' => 1, 'contact_id' => 103, 'email' => 'new-r@r16l.test'], 2, 2);
 dsF_ok(str_contains($flash($r), 'agent role') || str_contains($flash($r), 'ignored'), 'S5b: ... while a changed login field still says so (' . substr($flash($r), 0, 120) . ')');
-$r = $ct($base + ['edit_contact' => 1, 'contact_id' => 101, 'email' => 'a@r16l.test', 'auth_method' => ''], 3, 3);
+$r = $ct($base + ['edit_contact' => 1, 'contact_id' => 101, 'email' => 'a@r16l.test'], 3, 3);   // IT-RT17: portal off = no auth_method field at all
 dsF_ok((string) $val("SELECT user_auth_method FROM users WHERE user_id = 40") === 'local', 'S6: a level-3 save with the portal switched off (no sign-in method posted) keeps the login\'s sign-in method');
 // -- anonymise: a one-word name is redacted in the Ticket log rows of tickets HE raised (and only those), and in the history of his ticket that moved to another department
 $db->query("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'");

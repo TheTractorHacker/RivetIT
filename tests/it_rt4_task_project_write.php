@@ -59,7 +59,7 @@ dsF_ok($val("SELECT COALESCE(task_project_id, 0) FROM tasks WHERE task_id = 6") 
 
 // ---- approver mail: contacts come from the ticket, never from the project the ticket sits in
 $mails = function (int $task, string $type, array $pre) use ($run) {
-    $r = $run(['add_ticket_task_approver' => 1, 'task_id' => $task, 'approval_scope' => 'client', 'approval_type' => $type], 5, false, $pre);
+    $r = $run(['add_ticket_task_approver' => 1, 'task_id' => $task, 'approval_scope' => 'client', 'approval_type' => $type, 'recipients_confirm' => 1], 5, false, $pre);
     return count(array_filter($r['extra'] ?? [], fn($x) => $x === 'mail'));
 };
 $smtp = ['tests/support/rtB_stub_task.php', 'tests/support/rtC_stub_smtp.php'];
