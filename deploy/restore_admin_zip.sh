@@ -224,8 +224,11 @@ Other options:
                               current state before overwriting it. Without
                               this flag a safety backup always runs, using
                               --passphrase-file if given or otherwise a
-                              freshly generated one-off passphrase this
-                              script prints and saves next to that backup.
+                              freshly generated one-off passphrase that
+                              is saved next to that backup (<archive>.passphrase,
+                              600, root-only; it is NOT printed). If it cannot
+                              be saved the safety backup counts as unusable
+                              (--strict-safety-backup then stops the restore).
   --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
                               reports a problem with it (exit 3-6, e.g. 5 = its database dump would
                               be refused). Default: warn loudly and go on (the archive is kept).
