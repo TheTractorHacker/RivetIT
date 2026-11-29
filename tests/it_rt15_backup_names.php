@@ -50,7 +50,10 @@ $why = backup_dump_restorable($m, $out);
 $ok($why === null, 'the restore check passes the dump' . ($why !== null ? ' (' . substr($why, 0, 160) . ')' : ''));
 foreach (['DROP VIEW `v``w`', 'DROP TRIGGER `tr``g`', 'DROP PROCEDURE `pr``c`', 'DROP FUNCTION `fn``c`', 'DROP TABLE `t15`'] as $q) { $m->query($q); }
 $rc = 0; $o = [];
-exec('mariadb -S ' . escapeshellarg($sock) . ' -u' . escapeshellarg($u) . ' -p' . escapeshellarg($pw) . ' ' . escapeshellarg($db) . ' < ' . escapeshellarg($out) . ' 2>&1', $o, $rc);
+// IT-RT17: the DEFINER clauses name the account that took the dump; this restore runs as the scratch user without SUPER, so they are stripped from a COPY (as the restore drill does), which also makes the test independent of the account / run order
+$out2 = $out . '.nodef'; register_shutdown_function(static function () use ($out2): void { @unlink($out2); });
+file_put_contents($out2, preg_replace('/\\sDEFINER\\s*=\\s*(`(?:[^`]|``)*`|\\S+?)@(`(?:[^`]|``)*`|\\S+?)(?=\\s)/', '', $sql));
+exec('mariadb -S ' . escapeshellarg($sock) . ' -u' . escapeshellarg($u) . ' -p' . escapeshellarg($pw) . ' ' . escapeshellarg($db) . ' < ' . escapeshellarg($out2) . ' 2>&1', $o, $rc);
 $n = $m->query('SELECT COUNT(*) FROM `v``w`') ? (int) $m->query('SELECT COUNT(*) FROM `v``w`')->fetch_row()[0] : -1;
 $ok($rc === 0 && $n === 2, "the dump restores (rc=$rc view rows=$n " . substr(implode(' ', $o), 0, 120) . ')');
 foreach (['DROP VIEW IF EXISTS `v``w`', 'DROP TRIGGER IF EXISTS `tr``g`', 'DROP PROCEDURE IF EXISTS `pr``c`', 'DROP FUNCTION IF EXISTS `fn``c`', 'DROP TABLE IF EXISTS `t15`'] as $q) { $m->query($q); }
