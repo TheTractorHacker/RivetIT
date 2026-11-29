@@ -391,6 +391,96 @@ if (!function_exists('agentSelfEmailChangeHeld')) {
     }
 }
 
+if (!function_exists('userSelfEmailChange')) {
+    /**
+     * IT-RT19: THE self-service e-mail rule, one function for every door that lets an agent change his OWN users.user_email (agent profile, PUT /api/v1/me; the user admin is
+     * administrator-only and not a self-service door). Returns ['ok' => true] or ['ok' => false, 'code' => 'held'|'clash', 'message' => ...]. 'held': below Support level 3 the address
+     * stays (agentSelfEmailChangeHeld). 'clash': the new address (plus-tag / quoted local part / case folded) equals an ACTIVE customer contact's address or a portal login's, at any level
+     * (an agent who adopts a recipient's address would be refused every ask to that contact and every answer from it, which denies the sign-off). Staff-vs-staff clashes stay in
+     * accountIdentifierClash(). The caller audits and answers (403 / flash); an unchanged address is always ok.
+     * @return array{ok:bool,code?:string,message?:string}
+     */
+    function userSelfEmailChange(\mysqli $db, string $oldEmail, string $newEmail, int $supportLevel): array
+    {
+        if (strcasecmp(trim($oldEmail), trim($newEmail)) === 0) {
+            return ['ok' => true];
+        }
+        if (agentSelfEmailChangeHeld($oldEmail, $newEmail, $supportLevel)) {
+            return ['ok' => false, 'code' => 'held', 'message' => 'below full Support access an administrator or a level-3 user changes your e-mail address'];
+        }
+        $e = strtolower(trim($newEmail));
+        $eq = ["LOWER({c}) = '" . $db->real_escape_string($e) . "'"];
+        if (($v = approvalEmailVariants($e)) !== null) {
+            $esc = static fn (string $x): string => $db->real_escape_string(addcslashes($x, '%_\\'));
+            $eq[] = "LOWER({c}) = '" . $db->real_escape_string($v[0] . '@' . $v[1]) . "'";
+            $eq[] = "LOWER({c}) = '" . $db->real_escape_string('"' . $v[0] . '"@' . $v[1]) . "'";
+            $eq[] = "LOWER({c}) LIKE '" . $esc($v[0]) . "+%@" . $esc($v[1]) . "'";
+        }
+        $where = static fn (string $col): string => '(' . implode(' OR ', array_map(static fn (string $c): string => str_replace('{c}', $col, $c), $eq)) . ')';
+        $clash = false;
+        try {
+            $r1 = $db->query('SELECT 1 FROM contacts WHERE contact_archived_at IS NULL AND ' . $where('contact_email') . ' LIMIT 1');
+            $r2 = $db->query('SELECT 1 FROM users WHERE user_type = 2 AND user_archived_at IS NULL AND ' . $where('user_email') . ' LIMIT 1');
+            $clash = $r1 === false || $r2 === false || (bool) $r1->fetch_row() || (bool) $r2->fetch_row();   // fails closed
+        } catch (\Throwable $x) {
+            $clash = true;
+        }
+        if ($clash) {
+            return ['ok' => false, 'code' => 'clash', 'message' => 'that address belongs to a customer contact or portal login'];
+        }
+
+        return ['ok' => true];
+    }
+}
+
+if (!function_exists('approvalContactVetting')) {
+    /**
+     * IT-RT19: was this contact last changed by someone trusted with who signs off for the customer? Vetted = its newest Contact Create / Edit / Modify audit row exists and was
+     * written by a user with module_support level 3 (or an administrator role). UNVETTED (reason given) = no per-contact audit row at all (an import, a sync, a direct write) or the
+     * newest row is by a user below level 3 or by nobody. A level-3 user vets a contact by saving it (the Edit row). The ask refuses unvetted recipients. Fails closed.
+     * @return array{vetted:bool,reason:string,by:string,at:string}
+     */
+    function approvalContactVetting(\mysqli $mysqli, int $contact_id): array
+    {
+        try {
+            require_once __DIR__ . '/portal_approval_guard.php';
+            $res = mysqli_query($mysqli, "SELECT l.log_created_at, COALESCE(u.user_name, ''), l.log_user_id FROM logs l LEFT JOIN users u ON u.user_id = l.log_user_id WHERE l.log_type = 'Contact' AND l.log_action IN ('Create', 'Edit', 'Modify') AND l.log_entity_id = $contact_id ORDER BY l.log_id DESC LIMIT 1");
+            $row = $res ? mysqli_fetch_row($res) : null;
+            if (!$row) {
+                return ['vetted' => false, 'reason' => 'no audit record of who created or changed this contact', 'by' => '', 'at' => ''];
+            }
+            if ((int) $row[2] < 1 || portalApprovalRequesterLevel($mysqli, (int) $row[2]) < 3) {
+                return ['vetted' => false, 'reason' => 'last changed by a user below level 3', 'by' => (string) $row[1], 'at' => (string) $row[0]];
+            }
+
+            return ['vetted' => true, 'reason' => '', 'by' => (string) $row[1], 'at' => (string) $row[0]];
+        } catch (\Throwable $e) {
+            return ['vetted' => false, 'reason' => 'the audit record could not be read', 'by' => '', 'at' => ''];
+        }
+    }
+}
+
+if (!function_exists('approvalTicketContactSetDenied')) {
+    /**
+     * IT-RT19: below Support level 3, pointing a ticket that has (or had) a client approval at a contact that is not vetted (approvalContactVetting) is a level-3 action: the 'any'
+     * recipient IS the ticket contact. True = refuse. Level 3 / administrator, no contact, an unchanged contact, or a ticket with no client approval: false.
+     */
+    function approvalTicketContactSetDenied(\mysqli $mysqli, int $ticket_id, int $previous_contact_id, int $contact_id, int $supportLevel): bool
+    {
+        if ($supportLevel >= 3 || $contact_id < 1 || $contact_id === $previous_contact_id) {
+            return false;
+        }
+        try {
+            $res = mysqli_query($mysqli, "SELECT 1 FROM task_approvals JOIN tasks ON tasks.task_id = approval_task_id WHERE approval_scope = 'client' AND tasks.task_ticket_id = " . (int) $ticket_id . " LIMIT 1");
+            if ($res !== false && !mysqli_fetch_row($res)) {
+                return false;
+            }
+        } catch (\Throwable $e) { /* fail closed: treat as having an approval */ }
+
+        return !approvalContactVetting($mysqli, $contact_id)['vetted'];
+    }
+}
+
 if (!function_exists('approvalEmailVariants')) {
     /**
      * IT-RT18: the SQL-safe-to-LIKE pieces of an address for the agent identity match: [local-part without a +tag, domain]. 'tech+x@Corp.com' and 'tech@corp.com' reach the same mailbox
@@ -405,6 +495,9 @@ if (!function_exists('approvalEmailVariants')) {
             return null;
         }
         $local = substr($email, 0, $at);
+        if (strlen($local) > 2 && $local[0] === '"' && substr($local, -1) === '"') {   // IT-RT19: "tech_all"@x.test is the mailbox tech_all@x.test (a quoted local part)
+            $local = stripslashes(substr($local, 1, -1));
+        }
         $plus = strpos($local, '+');
         if ($plus !== false && $plus > 0) {
             $local = substr($local, 0, $plus);

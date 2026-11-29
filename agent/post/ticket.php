@@ -396,6 +396,10 @@ if (isset($_POST['edit_ticket'])) {
     if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
         approvalGateDeny("change the contact of ticket #$ticket_id", intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $ticket_id);
     }
+    // IT-RT19: below level 3, pointing a ticket that has a client approval at a contact no level-3 user vetted (the 'any' recipient) is a level-3 action
+    if (approvalTicketContactSetDenied($mysqli, $ticket_id, $previous_contact_id, $contact_id, lookupUserPermission('module_support'))) {
+        approvalGateDeny("set the contact of ticket #$ticket_id to a contact no level-3 user has vetted", intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $ticket_id);
+    }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
@@ -703,6 +707,9 @@ if (isset($_POST['edit_ticket_contact'])) {
     // IT-RT15: THE sign-off rule (approvalGateLockedFor), as in edit_ticket
     if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
         approvalGateDeny("change the contact of ticket #$ticket_id", $client_id, $ticket_id);
+    }
+    if (approvalTicketContactSetDenied($mysqli, $ticket_id, $previous_contact_id, $contact_id, lookupUserPermission('module_support'))) {   // IT-RT19
+        approvalGateDeny("set the contact of ticket #$ticket_id to a contact no level-3 user has vetted", $client_id, $ticket_id);
     }
     if ($previous_contact_id !== $contact_id) {
         $url_key = ticketRotateGuestKey($mysqli, $ticket_id);
@@ -2967,6 +2974,9 @@ if (isset($_POST['change_client_ticket'])) {
     // change walked around): below level 3 neither the department nor the contact of a ticket with a pending client approval changes, whoever the contact is.
     if (($current_client_id !== $client_id || $previous_contact_id_for_guard !== $contact_id) && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
         approvalGateDeny("move ticket #$ticket_id to another department or change its contact", $current_client_id, $ticket_id);
+    }
+    if (approvalTicketContactSetDenied($mysqli, $ticket_id, $previous_contact_id_for_guard, $contact_id, lookupUserPermission('module_support'))) {   // IT-RT19
+        approvalGateDeny("move ticket #$ticket_id to a contact no level-3 user has vetted", $current_client_id, $ticket_id);
     }
     if ($current_client_id === $client_id && $previous_contact_id_for_guard === $contact_id) {
         // IT-RT15: nothing to change (it used to turn every reply internal, rotate the guest key and write a "changed ticket client contact" audit row)

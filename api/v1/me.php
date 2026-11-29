@@ -202,6 +202,16 @@ if ($method === 'PUT' || $method === 'POST') {
             }
         }
     }
+    // IT-RT19: the same self-service e-mail rule as the web profile (userSelfEmailChange), after the password / MFA proof so the answer is not an oracle for contact addresses: below Support level 3 the address stays; an address of a customer contact / portal login is refused
+    if ($email_changed) {
+        require_once __DIR__ . '/../../includes/task_approval_guard.php';
+        $self_email = userSelfEmailChange($mysqli, (string) ($me_row['user_email'] ?? ''), $email_raw, itflow_profile_level(itflow_user_access_profile(intval($api_user_id)), 'module_support'));
+        if (!$self_email['ok']) {
+            \ITFlow\Audit\AuditService::record('auth.email_change_refused', (int) $api_user_id, 'user', (int) $api_user_id, 'denied', ($session_name ?? 'User') . ' tried to change their own e-mail address (' . ($self_email['message'] ?? '') . '): refused (mobile API)', ['via' => 'api', 'code' => $self_email['code'] ?? '']);
+            api_error(403, $self_email['code'] === 'held' ? 'Your e-mail address is changed by an administrator or a level-3 user' : 'That e-mail address belongs to a customer contact or portal login');
+        }
+    }
+
     if ($new_pass) {
         // Staff password policy (length from Admin > Settings > Security, not the name or email, optional breach check)
         $policy_error = secPasswordPolicyError($new_pass, ['name' => $name_raw, 'email' => $email_raw, 'username' => $email_raw], $mysqli);

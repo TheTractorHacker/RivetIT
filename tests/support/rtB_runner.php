@@ -55,6 +55,11 @@ if (str_ends_with((string) $req['handler'], 'agent/post/task.php') && isset($_PO
     $rtDept = $rtHasT ? intval($rtRow['ticket_client_id'] ?? 0) : intval($rtRow['project_client_id'] ?? 0);
     $_POST['recipients_digest'] = taskApprovalRecipientDigest(taskClientApprovalRecipientSet($mysqli, (string) ($_POST['approval_type'] ?? 'any'), $rtDept, $rtHasT ? intval($rtRow['ticket_contact_id'] ?? 0) : 0, $rtHasT));
 }
+// IT-RT19: the ask REFUSES recipients no level-3 user vetted (no Contact audit row, or the last row is by a user below level 3). The older ask tests seed contacts by plain INSERT: by default
+// give every contact that has NO Contact audit row a level-3 'Edit' row (as if a level-3 user had saved it). A test of the vetting rule itself sets RT19_NOVET=1 and seeds its own rows.
+if (str_ends_with((string) $req['handler'], 'agent/post/task.php') && isset($_POST['add_ticket_task_approver']) && getenv('RT19_NOVET') !== '1') {
+    $mysqli->query("INSERT INTO logs (log_type, log_action, log_description, log_user_id, log_entity_id) SELECT 'Contact', 'Edit', 'test: vetted by level 3', 1, contact_id FROM contacts WHERE contact_id NOT IN (SELECT log_entity_id FROM logs WHERE log_type = 'Contact')");
+}
 register_shutdown_function(function () { if (!defined('RT_DONE')) { echo json_encode(['outcome' => 'fell-through'] + $GLOBALS['rt']) . "\n"; } });
 require $root . '/' . $req['handler'];
 

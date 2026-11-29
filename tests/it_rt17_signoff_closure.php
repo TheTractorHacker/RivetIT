@@ -201,10 +201,14 @@ dsF_ok($n() === 0 && str_contains($logs($r), 'changed since it was shown'), 'Q2:
 $r = $ask(['recipients_confirm' => 1, 'recipients_digest' => null]);
 dsF_ok($n() === 0 && str_contains($logs($r), 'did not confirm'), 'Q2b: IT-RT18 a confirmed ask WITHOUT the digest field is refused (the list-changed check is not optional)');
 $r = $ask(['recipients_confirm' => 1]);
+dsF_ok($n() === 0 && str_contains($logs($r), 'not vetted by a level-3 user'), 'Q2c: IT-RT19 a recipient last changed by a user below level 3 is REFUSED at the ask (not only flagged)');
+$db->query("INSERT INTO user_roles SET role_id = 91, role_name = 'adm19', role_is_admin = 1"); $db->query("UPDATE users SET user_role_id = 91 WHERE user_id = 1");
+$db->query("INSERT INTO logs SET log_type = 'Contact', log_action = 'Edit', log_description = 'Adm edited contact Ticket Contact', log_user_id = 1, log_entity_id = 101, log_client_id = 1, log_created_at = NOW()");   // a level-3 (administrator role) user vets it
+$r = $ask(['recipients_confirm' => 1]);
 dsF_ok($n() === 1 && (int) $val("SELECT approval_recipient_bound FROM task_approvals WHERE approval_scope = 'client'") === 1, 'Q3: confirmed: the approval is asked and bound');
 $audit = (string) $val("SELECT log_description FROM logs WHERE log_description LIKE '%confirmed the recipients%' ORDER BY log_id DESC LIMIT 1");
 $auditStub = json_encode($r['logs'] ?? []);
-dsF_ok(str_contains($auditStub, 'confirmed the recipients') && str_contains($auditStub, 'tc@r17d.test') && str_contains($auditStub, 'last changed by Tina Tech'), 'Q4: the audit row lists the recipient (name, e-mail, roles, mailed / portal) and who changed the contact last (' . substr($auditStub, 0, 40) . '...)');
+dsF_ok(str_contains($auditStub, 'confirmed the recipients') && str_contains($auditStub, 'tc@r17d.test') && str_contains($auditStub, 'last changed by '), 'Q4: the audit row lists the recipient (name, e-mail, roles, mailed / portal) and who changed the contact last (' . substr($auditStub, 0, 40) . '...)');
 $db->query("DELETE FROM task_approvals"); $db->query("DELETE FROM task_approval_recipients");
 $db->query("UPDATE tickets SET ticket_closed_at = NOW() WHERE ticket_id = 1");
 $r = $ask(['recipients_confirm' => 1]);

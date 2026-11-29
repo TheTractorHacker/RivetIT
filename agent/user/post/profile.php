@@ -49,9 +49,10 @@ if (isset($_POST['edit_your_user_details'])) {
 
     // IT-RT18: below Support level 3 an agent keeps his e-mail address (the client sign-off identity rule matches agents by it)
     require_once __DIR__ . '/../../../includes/task_approval_guard.php';
-    if (agentSelfEmailChangeHeld((string) ($profile_old['user_email'] ?? ''), (string) $_POST['email'], lookupUserPermission('module_support'))) {
-        logAction("User Account", "Edit", "$session_name tried to change their own e-mail address without the level-3 Support permission (held: the rest was saved)");
-        flash_alert('Your e-mail address was not changed: below full Support access an administrator or a level-3 user changes it. The other details were saved.', 'error');
+    $self_email = userSelfEmailChange($mysqli, (string) ($profile_old['user_email'] ?? ''), (string) $_POST['email'], lookupUserPermission('module_support'));   // IT-RT19: the one self-service rule (profile + mobile API)
+    if (!$self_email['ok']) {
+        logAction("User Account", "Edit", "$session_name tried to change their own e-mail address (" . ($self_email['message'] ?? '') . "): " . ($self_email['code'] === 'held' ? 'held, the rest was saved' : 'refused'));
+        flash_alert('Your e-mail address was not changed: ' . ($self_email['code'] === 'held' ? 'below full Support access an administrator or a level-3 user changes it.' : 'that address belongs to a customer contact or portal login.') . ' The other details were saved.', 'error');
         $email = sanitizeInput((string) ($profile_old['user_email'] ?? ''));
     }
 

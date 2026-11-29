@@ -1914,8 +1914,12 @@ if (isset($_POST["import_contacts_csv"])) {
         fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
+        $email_held = 0;
+        $import_locked = approvalContactEditsLocked();   // IT-RT19: below level 3 an imported contact carries NO e-mail address (who is mailed a sign-off is a level-3 decision, as in add_contact)
         while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false) {
             $duplicate_detect = 0;
+            $name = $title = $department = $email = $phone = $ext = $mobile = '';
+            $location_id = 0;
             if (isset($column[0])) {
                 $name = sanitizeInput($column[0]);
                 if (mysqli_num_rows(mysqli_query($mysqli,"SELECT * FROM contacts WHERE contact_name = '$name' AND contact_client_id = $client_id")) > 0) {
@@ -1944,7 +1948,7 @@ if (isset($_POST["import_contacts_csv"])) {
                 $location = sanitizeInput($column[7]);
                 $sql_location = mysqli_query($mysqli,"SELECT * FROM locations WHERE location_name = '$location' AND location_client_id = $client_id");
                 $row = mysqli_fetch_assoc($sql_location);
-                $location_id = intval($row['location_id']);
+                $location_id = intval($row['location_id'] ?? 0);
             }
             // Potentially import the rest in the future?
 
@@ -1952,7 +1956,10 @@ if (isset($_POST["import_contacts_csv"])) {
             // Check if duplicate was detected
             if ($duplicate_detect == 0) {
                 //Add
+                if ($import_locked && $email !== '') { $email = ''; $email_held++; }
                 mysqli_query($mysqli,"INSERT INTO contacts SET contact_name = '$name', contact_title = '$title', contact_department = '$department', contact_email = '$email', contact_phone = '$phone', contact_extension = '$ext', contact_mobile = '$mobile', contact_location_id = $location_id, contact_client_id = $client_id");
+                $imported_contact_id = mysqli_insert_id($mysqli);
+                logAction("Contact", "Create", "$session_name imported contact $name via CSV file", $client_id, $imported_contact_id);   // IT-RT19: one audit row per imported contact (the recipient review and the ask's vetting read it)
                 $row_count = $row_count + 1;
             }else{
                 $duplicate_count = $duplicate_count + 1;
@@ -1961,6 +1968,9 @@ if (isset($_POST["import_contacts_csv"])) {
         fclose($file);
 
         logAction("Contact", "Import", "$session_name imported $row_count contact(s) via CSV file", $client_id);
+        if ($email_held > 0) {
+            logAction("Contact", "Modify", "$session_name (below level 3) imported $email_held contact(s) with an e-mail address: the addresses were ignored (a level-3 user sets who is mailed a sign-off)", $client_id);
+        }
 
         flash_alert("$row_count Contact(s) added, $duplicate_count duplicate(s) detected", 'warning');
 

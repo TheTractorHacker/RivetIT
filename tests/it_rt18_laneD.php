@@ -15,7 +15,7 @@ dsF_ok(agentSelfEmailChangeHeld('a@x.test', 'b@x.test', 2) === true, 'E1: level 
 dsF_ok(agentSelfEmailChangeHeld('a@x.test', 'A@x.test ', 2) === false, 'E2: a case / whitespace-only difference is not a change');
 dsF_ok(agentSelfEmailChangeHeld('a@x.test', 'b@x.test', 3) === false, 'E3: level 3 may change it');
 $src = (string) file_get_contents(dirname(__DIR__) . '/agent/user/post/profile.php');
-dsF_ok(str_contains($src, 'agentSelfEmailChangeHeld(') && strpos($src, 'agentSelfEmailChangeHeld(') < strpos($src, 'UPDATE users SET user_name'), 'E4: profile.php consults the hold before the UPDATE');
+dsF_ok(str_contains($src, 'userSelfEmailChange(') && strpos($src, 'userSelfEmailChange(') < strpos($src, 'UPDATE users SET user_name'), 'E4: profile.php consults the hold before the UPDATE');
 
 // plus-addressing: a contact carrying tess+x@corp.test is the agent Tess
 foreach (['tess+portal@corp.test' => true, 'TESS@corp.test' => true, 'tess@corp.test' => true, 'tessa@corp.test' => false, 'tess+a%@corp.test' => true, 'tess@other.test' => false, 'te_s@corp.test' => false] as $mail => $agent) {

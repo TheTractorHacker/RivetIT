@@ -572,14 +572,22 @@ if (isset($_POST['add_ticket_task_approver'])) {
         }
         $review_text = [];
         $review_agent = [];
+        $review_unvetted = [];
         foreach (taskApprovalRecipientReview($mysqli, $review_set, $ticket_id > 0 ? $ticket_contact_id : 0) as $rr) {
             if (!empty($rr['agent_below3'])) { $review_agent[] = '#' . (int) $rr['contact_id']; }
+            if (!empty($rr['unvetted'])) { $review_unvetted[] = '#' . (int) $rr['contact_id'] . ' (' . $rr['unvetted_reason'] . ')'; }   // IT-RT19
             $review_text[] = '#' . $rr['contact_id'] . ' ' . logPlain($rr['contact_name']) . ' <' . $rr['contact_email'] . '> [' . implode('/', array_filter([$rr['primary'] ? 'primary' : '', $rr['technical'] ? 'technical' : '', $rr['billing'] ? 'billing' : ''])) . ($rr['mail'] ? ' mailed' : ' portal') . '; last changed ' . ($rr['last_by'] !== '' ? 'by ' . logPlain($rr['last_by']) . ' ' : '') . $rr['last_at'] . (!empty($rr['last_below3']) ? ', below level 3' : '') . (!empty($rr['is_ticket_contact']) ? ', ticket contact' : '') . ']';
         }
         if ($review_agent) {
             // IT-RT18: an address that is an agent account below level 3 (a technician's own mailbox on a contact): that recipient could never answer, and a sign-off aimed at it is refused
             logAction("Task", "Modify", "$session_name tried to ask the client " . $type . " approval of task " . logPlain($task_name) . " but recipient contact(s) " . implode(', ', $review_agent) . " use an address of an agent account below level 3 (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
             flash_alert("A recipient of this sign-off (contact " . implode(', ', $review_agent) . ") has the e-mail address of an agent account below full Support access. Correct the contact first.", 'error');
+            redirect();
+        }
+        if ($review_unvetted) {
+            // IT-RT19: a recipient nobody at level 3 has vetted (created / re-addressed by a user below level 3, an import, or no audit record) is REFUSED, not just flagged: open the contact as a level-3 user and save it
+            logAction("Task", "Modify", "$session_name tried to ask the client " . $type . " approval of task " . logPlain($task_name) . " but recipient contact(s) " . implode(', ', $review_unvetted) . " are not vetted by a level-3 user (refused)", $client_id, $ticket_id > 0 ? $ticket_id : 0);
+            flash_alert("A recipient of this sign-off (contact " . implode(', ', $review_unvetted) . ") was never checked by a level-3 user. Open the contact, check its e-mail address and save it, then ask again.", 'error');
             redirect();
         }
         $review_audit = ("$session_name confirmed the recipients of the client " . $type . " approval of task " . logPlain($task_name) . ": " . ($review_text ? implode('; ', $review_text) : 'none'));
