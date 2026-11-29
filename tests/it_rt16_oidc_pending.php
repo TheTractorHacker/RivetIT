@@ -48,6 +48,32 @@ itrtOk($left <= 4501 && $left >= 4450, "P2: trimmed to the margin under the mark
 itrtOk($victimLeft === 1, 'P3: the OLDEST row, which belongs to another (light) address bucket, survives: the flood evicts its own rows first');
 $ev = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM oidc_events WHERE oev_reason = 'pending_evicted'"))[0];
 itrtOk($ev === 1, "P4: one audit row says rows were dropped ($ev)");
+// IT-RT17: 110 buckets of 50 rows each (every bucket "light" by the old 50-row rule) plus ONE in-flight victim row (the oldest row of the table, a bucket of its own) and a young one:
+// the trim evicts from the buckets, never the victim, and never any row younger than 2 minutes
+mysqli_query($m, "DELETE FROM oidc_pending");
+$fillAge = function (string $ip, int $n, int $ageSeconds) use ($m, $cid): void {
+    $tag = \ITFlow\Oidc\OidcProvider::bucketTag(rivetAddressBucket($ip));
+    mysqli_query($m, "INSERT INTO oidc_pending (opend_hash, opend_client_id, opend_redirect_uri, opend_scope, opend_state, opend_nonce, opend_challenge, opend_expires_at, opend_created_at)
+        SELECT CONCAT('$tag', SUBSTRING(SHA2(CONCAT('$ip', seq, '$ageSeconds'), 256), 1, 56)), $cid, 'https://rt16.example/cb', 'openid', 's', 'n', 'c', NOW() + INTERVAL 8 MINUTE, NOW() - INTERVAL $ageSeconds SECOND FROM seq_1_to_$n");
+};
+for ($b = 0; $b < 110; $b++) { $fillAge('198.19.' . intdiv($b, 200) . '.' . ($b % 200 + 1), 50, 200 + ($b % 100)); }
+$vIp = '198.18.16.50'; $vTag = $tagOf($vIp);
+mysqli_query($m, "INSERT INTO oidc_pending (opend_hash, opend_client_id, opend_redirect_uri, opend_scope, opend_state, opend_nonce, opend_challenge, opend_expires_at, opend_created_at)
+    VALUES (CONCAT('$vTag', SUBSTRING(SHA2('victim', 256), 1, 56)), $cid, 'https://rt16.example/cb', 'openid', 's', 'n', 'c', NOW() + INTERVAL 8 MINUTE, NOW() - INTERVAL 9 MINUTE)");
+$fillAge('198.18.16.51', 2, 30);   // a young in-flight sign-in
+$r = $hit('198.18.16.99');
+$victimLeft = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM oidc_pending WHERE opend_hash = CONCAT('$vTag', SUBSTRING(SHA2('victim', 256), 1, 56))"))[0];
+$young = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM oidc_pending WHERE opend_created_at > NOW() - INTERVAL 100 SECOND AND opend_hash LIKE '" . $tagOf('198.18.16.51') . "%'"))[0];
+$left = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()"))[0];
+itrtOk($r['code'] === 302 && $left <= 4501, "P11: 110 buckets x 50 rows: still 302, trimmed to the margin (live rows $left)");
+itrtOk($victimLeft === 1, 'P11b: the oldest row of a light bucket (an in-flight sign-in) survives 110 buckets of 50 (before: evicted oldest-first)');
+itrtOk($young === 2, "P11c: rows younger than 2 minutes were not evicted ($young of 2)");
+// every row young: nothing may be evicted (the table stays over the mark for a few minutes), the sign-in still works
+mysqli_query($m, "DELETE FROM oidc_pending");
+for ($b = 0; $b < 60; $b++) { $fillAge('198.20.0.' . ($b + 1), 100, 20); }
+$r = $hit('198.18.16.98');
+$left = (int) mysqli_fetch_row(mysqli_query($m, "SELECT COUNT(*) FROM oidc_pending WHERE opend_consumed_at IS NULL AND opend_expires_at > NOW()"))[0];
+itrtOk($r['code'] === 302 && $left >= 6000, "P12: 6000 young rows are all kept and the sign-in still works (302, live rows $left)");
 // per bucket cap
 mysqli_query($m, "DELETE FROM oidc_pending");
 $fill('198.18.16.88', 600);
