@@ -200,7 +200,7 @@ write_settings_key_file() {
         warn "config.php has no \$config_settings_enc_key; no settings-key file written."
         return 0
     fi
-    if [[ ! "${SETTINGS_ENC_KEY}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then   # IT-RT18: never write attacker-shaped text as root
+    if [[ ! "${SETTINGS_ENC_KEY}" =~ ^[[:xdigit:]]{32,128}$ ]]; then   # IT-RT18: never write attacker-shaped text as root
         warn "The settings-encryption key is not a 32-128 character hex string; no settings-key file written."
         return 0
     fi

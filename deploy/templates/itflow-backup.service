@@ -29,7 +29,7 @@
 # --app-dir baked into its ExecStart.
 #
 # Off-site copy: create /etc/itflow/offsite.conf (template: deploy/etc/offsite.conf.example) and the next run copies each archive
-# and its .sha256 file there and applies retention at the destination. No change to this unit is needed.
+# and its .sha256 file there and applies retention at the destination. With the rclone method the unit already allows /root/.config/rclone and /root/.cache; for OFFSITE_METHOD=local add OFFSITE_LOCAL_DIR (and for any method a custom --dest) to ReadWritePaths in a drop-in, e.g. /etc/systemd/system/<unit>.service.d/10-offsite.conf.
 #
 # The encryption passphrase lives in /etc/itflow/backup-passphrase (root-
 # only, 600) — NOT baked into this unit file — because unit files under
@@ -55,7 +55,12 @@ User=root
 # IT-RT18: the web user owns the app tree (and can rename backups/ to a symlink), so root's writes are confined to the paths below; a redirected
 # write outside them fails instead of landing in /etc. If you pass --dest=<elsewhere>, add that directory here. The "-" prefix ignores a missing path.
 ProtectSystem=strict
-ReadWritePaths=${APP_DIR}/backups /var/log /var/lib/rivetit -/root/.config/rclone -/root/.cache
+# IT-RT19: IT-RT18 left out root's staging directory (<tooling root>/stage), so every timer-run backup died at mktemp. StateDirectory=rivetit creates /var/lib/rivetit
+# (0700, also the fallback stage root) before the sandbox is built, so a host that never had it still starts. Optional paths carry "-" so a renamed or missing one
+# cannot stop the unit before backup.sh can report. install.sh writes a drop-in for OFFSITE_LOCAL_DIR; a custom --dest needs one too.
+StateDirectory=rivetit
+StateDirectoryMode=0700
+ReadWritePaths=-${APP_DIR}/backups /var/log -/var/lib/rivetit -/usr/local/lib/rivetit/stage -/root/.config/rclone -/root/.cache
 PrivateTmp=yes
 ProtectHome=read-only
 NoNewPrivileges=yes

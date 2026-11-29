@@ -1506,7 +1506,7 @@ read_app_config() {
     INSTALLATION_ID="${cfg_lines[4]:-}"
     SETTINGS_ENC_KEY="${cfg_lines[5]:-}"
     # IT-RT18: config.php is written by the web user, and root later writes this value into a file: only a hex key may pass (no newline/text smuggling).
-    if [[ -n "${SETTINGS_ENC_KEY}" && ! "${SETTINGS_ENC_KEY}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then
+    if [[ -n "${SETTINGS_ENC_KEY}" && ! "${SETTINGS_ENC_KEY}" =~ ^[[:xdigit:]]{32,128}$ ]]; then
         warn "config.php's settings-encryption key is not a 32-128 character hex string; ignoring it."
         SETTINGS_ENC_KEY=""
     fi
@@ -1630,7 +1630,7 @@ read_manifest_dir() {
     fi
 
     # The key is later written into config.php (PHP code): refuse anything that is not plain hex. IT-WEB-4.
-    if [[ -n "${MANIFEST_SETTINGS_ENC_KEY}" && ! "${MANIFEST_SETTINGS_ENC_KEY}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then
+    if [[ -n "${MANIFEST_SETTINGS_ENC_KEY}" && ! "${MANIFEST_SETTINGS_ENC_KEY}" =~ ^[[:xdigit:]]{32,128}$ ]]; then
         warn "${manifest_file##*/} has a settings_enc_key that is not a hex string (tampered or corrupt manifest); ignoring it. config_settings_enc_key will be left as-is."
         MANIFEST_SETTINGS_ENC_KEY=""
     fi
@@ -1826,7 +1826,7 @@ load_settings_key_file() {
     local key
     key="$(rivetit_safe_read_file "${path}" 65536 | grep -v '^[[:space:]]*#' | grep -v '^[[:space:]]*$' | tail -n 1 | tr -d '[:space:]')" \
         || die "${path} could not be read safely (it must stay a plain regular file while it is read)."
-    [[ "${key}" =~ ^[0-9a-fA-F]{32,128}$ ]] || die "${path} does not contain a hex settings-encryption key."
+    [[ "${key}" =~ ^[[:xdigit:]]{32,128}$ ]] || die "${path} does not contain a hex settings-encryption key."
     if [[ -n "${want_fp}" ]]; then
         local got_fp
         got_fp="$(RIVETIT_KEY_IN="${key}" php -r 'echo substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . getenv("RIVETIT_KEY_IN")), 0, 16);')"
@@ -1905,7 +1905,7 @@ apply_settings_enc_key() {
     fi
 
     # Defence in depth (callers validate too): the key becomes PHP source, so it must be plain hex. IT-WEB-4.
-    if [[ ! "${key}" =~ ^[0-9a-fA-F]{32,128}$ ]]; then
+    if [[ ! "${key}" =~ ^[[:xdigit:]]{32,128}$ ]]; then
         warn "Refusing to write a settings-encryption key that is not a hex string into ${config_file}; leaving it untouched."
         return 0
     fi

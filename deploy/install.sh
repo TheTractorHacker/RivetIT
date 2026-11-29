@@ -688,7 +688,10 @@ setup_upload_dirs() {
         # Placeholder that denies directory listing — already tracked in
         # git for every directory except uploads/contracts (see
         # .gitignore), so only create it when actually missing.
-        [[ -f "${APP_DIR}/uploads/${d}/index.php" ]] || : > "${APP_DIR}/uploads/${d}/index.php"
+        # IT-RT19: created by the web user (runuser), never by root by name inside a tree the web user owns (a planted symlink would be followed).
+        if [[ ! -e "${APP_DIR}/uploads/${d}/index.php" && ! -L "${APP_DIR}/uploads/${d}/index.php" ]]; then
+            runuser -u www-data -- touch "${APP_DIR}/uploads/${d}/index.php" || warn "Could not create ${APP_DIR}/uploads/${d}/index.php."
+        fi
     done
     mkdir -p "${APP_DIR}/backups"
 }
@@ -698,8 +701,8 @@ setup_upload_dirs() {
 install_fix_config_perms() {
     local c="${APP_DIR}/config.php"
     [[ -f "${c}" && ! -L "${c}" ]] || return 0
-    if command -v runuser >/dev/null 2>&1; then runuser -u www-data -- chmod 640 "${c}" || warn "Could not set 640 on ${c}."
-    else chmod 640 "${c}"; fi
+    command -v runuser >/dev/null 2>&1 || die "runuser is required to set permissions on ${c} without following a web-planted link."
+    runuser -u "$(detect_web_user)" -- chmod 640 "${c}" || warn "Could not set 640 on ${c}."
 }
 
 set_file_permissions() {
@@ -713,7 +716,8 @@ set_file_permissions() {
     local _d
     for _d in uploads backups; do
         if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
-        [[ -d "${APP_DIR}/${_d}" ]] && find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} +
+        # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
+        [[ -d "${APP_DIR}/${_d}" ]] && { runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
@@ -1257,6 +1261,13 @@ install_backup_timers() {
         chmod 644 "${unit_dir}/rivetit-${unit}-${safe_name}.service" "${unit_dir}/rivetit-${unit}-${safe_name}.timer"
         # A timer fires the service of the same name.
     done
+    # IT-RT19: an off-site "local" copy writes outside the sandbox's paths: allow exactly that directory in a drop-in.
+    local _loc; _loc="$(sed -n 's/^OFFSITE_LOCAL_DIR=["'"'"']\{0,1\}\(\/[^"'"'"' ]*\)["'"'"']\{0,1\}[[:space:]]*$/\1/p' /etc/itflow/offsite.conf 2>/dev/null | head -n1)"
+    if [[ -n "${_loc}" ]]; then
+        install -d -m 755 "${unit_dir}/rivetit-backup-${safe_name}.service.d"
+        printf '[Service]\nReadWritePaths=%s\n' "${_loc}" > "${unit_dir}/rivetit-backup-${safe_name}.service.d/10-offsite.conf"
+        info "Allowed the off-site local directory ${_loc} in the backup unit's sandbox."
+    fi
     systemctl daemon-reload
     systemctl enable --now "rivetit-backup-${safe_name}.timer" "rivetit-restore-drill-${safe_name}.timer"
     success "Installed backup timers: rivetit-backup-${safe_name}.timer (02:30) and rivetit-restore-drill-${safe_name}.timer (03:30)."
