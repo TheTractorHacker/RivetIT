@@ -35,7 +35,7 @@ rt16_accept('DROP TABLE of a 64-character name', "DROP TABLE IF EXISTS `" . str_
 $U = "CREATE TABLE `u` (`uid` uuid NOT NULL DEFAULT uuid_v7(), `n` int) ENGINE=InnoDB;\n";
 $trU = "DELIMITER ;;\nCREATE TRIGGER `tu` BEFORE INSERT ON `u` FOR EACH ROW BEGIN SET @a = NEW.`%s`; END;;\nDELIMITER ;\n";
 rt16_accept('uuid default alone', $U);
-rt16_accept('uuid default + a trigger that does not name the column', $U . sprintf($trU, 'n'));
+rt16_refuse('uuid default + a trigger that does not name the column (IT-RT17: refused whatever the body names)', $U . sprintf($trU, 'n'));
 rt16_refuse('uuid default column named by a trigger body', $U . sprintf($trU, 'uid'));
 rt16_refuse('uuid default column behind a WITH CHECK OPTION view', $U . "CREATE VIEW `uv` AS select `uid`, `n` from `u` where `uid` > '0' WITH CHECK OPTION;\n");
 rt16_accept('uuid default column in a plain view', $U . "CREATE VIEW `uv` AS select `uid`, `n` from `u`;\n");

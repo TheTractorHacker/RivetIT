@@ -1358,6 +1358,11 @@ final class RivetSqlDumpFilter
                     $this->fail('the WITH CHECK OPTION view `' . substr((string) $v, 0, 40) . '` names the column `' . substr((string) $hit[0], 0, 40) . '`, which has a DEFAULT uuid_v4()/uuid_v7() (an INSERT through the view evaluates it against a random value)');
                 }
             }
+            // IT-RT17: matching by column NAME misses an alias, a positional read or SELECT * / NEW.* of the uuid table: a random DEFAULT uuid_v4()/uuid_v7() and any trigger, routine,
+            // event or WITH CHECK OPTION view in the same dump cannot be told apart from "the body reads the random value", so that combination is refused outright
+            if ($this->bodyNames !== [] || $this->checkViews !== []) {
+                $this->fail('a dump with a column DEFAULT uuid_v4()/uuid_v7() may not also hold a trigger, routine, event or WITH CHECK OPTION view (they could read the random value, and the test import and the real one differ)');
+            }
         }
         if ($this->ctzViews === []) {
             return;
