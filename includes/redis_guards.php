@@ -317,12 +317,12 @@ function rivetRedisDownNote(): void
         // without Redis"; it also silences a NEW outage for the rest of the seven days (documented in docs/REDIS.md and the CHANGELOG).
         $db = $GLOBALS['mysqli'];
         $res = @$db->query("SELECT 1 FROM notifications WHERE notification_id > (SELECT COALESCE(MAX(notification_id), 0) - 20000 FROM notifications) AND notification_type = 'Redis'"
-            . " AND (notification_timestamp > CURRENT_TIMESTAMP - INTERVAL 1 HOUR OR notification_dismissed_at > CURRENT_TIMESTAMP - INTERVAL 7 DAY) LIMIT 1");
+            . " AND (UNIX_TIMESTAMP(notification_timestamp) > UNIX_TIMESTAMP() - 3600 OR UNIX_TIMESTAMP(notification_dismissed_at) > UNIX_TIMESTAMP() - 604800) LIMIT 1");
         if ($res && $res->num_rows > 0) {
             return;
         }
         if (rivetRateLimitLocal('redis-down-alert:all', 1, 3600, false, 'none')['allowed']) {
-            appNotify('Redis', 'Redis (live updates and rate limits) is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open). Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
+            appNotify('Redis', 'Redis (live updates and rate limits) is not reachable. Sign-in and token-endpoint throttling is running on its database-counted ceilings only (the local counter that stands in for Redis is a small burst brake that fails open), and employee-API (mobile department portal) sign-ins are refused until Redis is back. Check the Redis service and its settings in Admin.', '/admin/settings_redis.php', 0, 0, false, true);
         }
     } catch (\Throwable $e) { /* a notice must never break a request */ }
 }
@@ -1274,6 +1274,18 @@ function rivetLogRoomNote(\mysqli $db, string $type, string $action, string $buc
         $n = max(1, 1000000 - (int) rivetRateLimit($nk, 1000000, max(1, $window), false, true)['remaining']);   // IT-RT13: as above
         // IT-RT7: the row is rewritten at the 1st, 2nd, 4th, 8th... refusal (so the number it shows is never more than half of the true one, however short the burst)
         // and otherwise at most every 30 s. It used to be only every 30 s: after a burst of 500 the row said 27.
+        // IT-RT17: n stays 1 when the counter cannot count (its slice is full or the store is down): every suppressed repeat then ran the LIKE select below. A "first" refusal is not repeated within
+        // 30 s whatever the store says: once per request (static) and once per 30 s per host when APCu is available (a counting store would have said n >= 2 for a repeat anyway)
+        if ($n === 1) {
+            static $seen = [];
+            if (isset($seen[$nk])) {
+                return;
+            }
+            $seen[$nk] = true;
+            if (function_exists('apcu_add') && PHP_SAPI !== 'cli' && @ini_get('apc.enabled') && !@apcu_add('rivetit:lrn:' . $nk, 1, 30)) {
+                return;
+            }
+        }
         $pow2 = $n > 0 && ($n & ($n - 1)) === 0;
         if (!$pow2 && $n > 50 && !rivetRateLimit('logroom-upd:' . sha1($nk), 1, 30, false, true)['allowed']) {   // IT-RT9: every refusal up to 50 rewrites the row, then powers of two and every 30 s
             return;

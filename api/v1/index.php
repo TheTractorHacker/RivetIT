@@ -167,7 +167,8 @@ if ($resource === 'panel_enroll' || $resource === 'panel_me' || $resource === 'p
 // (includes/portal_api.php): to the token's own contact and department.
 if (in_array($resource, ['portal_auth', 'portal_home', 'portal_devices', 'portal_checklist', 'portal_announcements', 'portal_notifications'], true)) {
     if ($resource === 'portal_auth' && $method !== 'DELETE') {
-        // Same posture as /auth: a tight per-IP limit that fails closed if Redis is down, so the throttle cannot be lifted by taking Redis away.
+        // IT-RT17: NOT the same posture as /auth any more (/auth counts in a local file when Redis is down, IT-RT14). The employee sign-in keeps the tight per-bucket limit FAIL CLOSED:
+        // with Redis down or off every employee-API sign-in is refused (429) until it is back, so the throttle cannot be lifted by taking Redis away (the admin notice says so).
         if (!api_rate_limit('portal_auth_ip:' . rivetAddressBucket((string) getIP()), 30, 60, true)) {
             header('Retry-After: ' . api_rate_limit_retry_after());
             api_error(429, 'Rate limit exceeded');
