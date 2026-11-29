@@ -850,7 +850,7 @@ if (isset($_POST['request_onboarding'])) {
     // No onboarding template chosen (or it is gone): open a ticket with the details instead, once.
     if ($ob_result['needs_ticket']) {
         $ob_subject = sanitizeInput('Onboarding: ' . $ob['clean']['name'] . ' starts ' . $ob['clean']['start_date']);
-        $ob_manager_name = sanitizeInput(getFieldById('contacts', intval($ob['clean']['manager_id']), 'contact_name'));
+        $ob_manager_name = (string) getFieldById('contacts', intval($ob['clean']['manager_id']), 'contact_name', 'raw');   // IT-RT17: raw (it was SQL-escaped twice: 'Mary O\\\'Brien'); htmlspecialchars below is the only encoding
         $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars(mailTemplateUndoSqlEscape((string) $session_contact_name)) . '.</p><ul>'
             . '<li>New hire: ' . htmlspecialchars($ob['clean']['name']) . '</li>'
             . '<li>Email: ' . htmlspecialchars($ob['clean']['email']) . '</li>'
