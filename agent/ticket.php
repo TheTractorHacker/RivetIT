@@ -719,7 +719,10 @@ if (isset($_GET['ticket_id'])) {
 
                     <!-- Category -->
                     <div class="text-muted">
-                        <i class="fas fa-fw fa-folder me-1"></i><?= $ticket_category_display ?: "No category" ?>
+                        <?php
+                        require_once __DIR__ . '/includes/ticket_quickset_detail.php';
+                        echo ticketDetailCategoryMenu(ticketDetailQuickData($mysqli), (int) $ticket_id, (int) $ticket_category, (string) $ticket_category_display, lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at));
+                        ?>
                     </div>
 
                     <!-- Appointment schedule (Remote / Onsite, start, end, notes) - the only place ticket_onsite is set -->
@@ -2497,6 +2500,7 @@ document.addEventListener('click', function (e) {
 });
 </script>
 <?php
+echo ticketDetailQuickSetScript($csp_nonce ?? '');
 require_once "../includes/footer.php";
 
 ?>
