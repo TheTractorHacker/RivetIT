@@ -31,12 +31,12 @@ function backup_build_throttle_wait(int $userId): int {
     return $r['allowed'] ? 0 : max(1, (int) $r['retry_after']);
 }
 
-/** Tables whose structure is backed up but whose rows are not: raw, rebuildable telemetry. */
-const BACKUP_SKIP_DATA_TABLES = ['device_metric_samples'];
-
 function fwrite_ln($fh, string $s): void {
     fwrite($fh, $s . PHP_EOL);
 }
+
+/** Tables whose structure is backed up but whose rows are not: raw, rebuildable telemetry. */
+const BACKUP_SKIP_DATA_TABLES = ['device_metric_samples'];
 
 /**
  * IT-RT6: the bit literal (b'101') for the decimal text mysqli returns for a BIT column. (int) caps at PHP_INT_MAX, so a BIT(64) value of 2^63 or more came
