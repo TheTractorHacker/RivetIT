@@ -16,13 +16,9 @@ if (!$config_comet_enabled) {
     exit;
 }
 
-// Load all Comet users and build a client-name lookup from mappings
-$comet_users = comet_get_users();
-$maps_sql    = mysqli_query($mysqli, "SELECT m.map_comet_username, c.client_id, c.client_name FROM comet_client_map m JOIN clients c ON m.map_client_id = c.client_id");
-$client_for  = []; // comet_username => ['id'=>, 'name'=>]
-while ($m = mysqli_fetch_assoc($maps_sql)) {
-    $client_for[$m['map_comet_username']] = ['id' => intval($m['client_id']), 'name' => nullable_htmlentities($m['client_name'])];
-}
+require_once "../includes/comet_reports_ui.php";
+
+$tab = in_array($_GET['tab'] ?? '', ['jobs', 'storage', 'devices', 'verification'], true) ? $_GET['tab'] : 'overview';
 
 // Open backup alerts per device, so the table can flag a device that's
 // already been escalated (and the dashboard can link straight into the
@@ -36,12 +32,22 @@ while ($oa = mysqli_fetch_assoc($open_alerts_sql)) {
 }
 $open_alert_count = count($open_alert_for);
 
-$filter_client_id = intval($_GET['client_id'] ?? 0);
-$filter_search     = trim((string) ($_GET['q'] ?? ''));
-
 // Client-scope restriction, matching agent/alerts.php's pattern: a tech restricted via
 // user_client_permissions must only see backup devices for their permitted clients.
 $access_client_ids = ($client_access_string && !$session_is_admin) ? array_map('intval', explode(',', $client_access_string)) : null;
+
+if ($tab === 'overview') {
+// Load all Comet users and build a client-name lookup from mappings
+$comet_users = comet_get_users();
+$maps_sql    = mysqli_query($mysqli, "SELECT m.map_comet_username, c.client_id, c.client_name FROM comet_client_map m JOIN clients c ON m.map_client_id = c.client_id");
+$client_for  = []; // comet_username => ['id'=>, 'name'=>]
+while ($m = mysqli_fetch_assoc($maps_sql)) {
+    $client_for[$m['map_comet_username']] = ['id' => intval($m['client_id']), 'name' => nullable_htmlentities($m['client_name'])];
+}
+
+$filter_client_id = intval($_GET['client_id'] ?? 0);
+$filter_search     = trim((string) ($_GET['q'] ?? ''));
+
 
 // Counts for summary bar
 $total_devices = 0; $ok = 0; $warn = 0; $fail = 0; $unknown = 0;
@@ -107,6 +113,7 @@ if ($comet_users) {
 }
 
 $sql_clients = mysqli_query($mysqli, "SELECT DISTINCT client_id, client_name FROM clients WHERE client_archived_at IS NULL ORDER BY client_name");
+}
 ?>
 
 <div class="d-flex align-items-center mb-3">
@@ -118,6 +125,10 @@ $sql_clients = mysqli_query($mysqli, "SELECT DISTINCT client_id, client_name FRO
     <?php } ?>
 </div>
 
+
+<?= comet_ui_tabs($tab) ?>
+
+<?php if ($tab === 'overview') { ?>
 <!-- Summary row -->
 <div class="row g-2 mb-3">
     <?php foreach ([
@@ -237,5 +248,7 @@ $sql_clients = mysqli_query($mysqli, "SELECT DISTINCT client_id, client_name FRO
         <?php endif; ?>
     </div>
 </div>
+
+<?php } else { include __DIR__ . '/../includes/comet_backups_tabs.php'; } ?>
 
 <?php require_once "../includes/footer.php"; ?>
