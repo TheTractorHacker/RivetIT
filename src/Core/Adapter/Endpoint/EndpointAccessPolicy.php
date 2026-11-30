@@ -91,8 +91,9 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
             return true;   // an administrator approves and uses the remote tools without needing the module grant of the technician roles
         }
         if ($ability === RmmAbility::SCRIPT_APPROVE_FINAL || $ability === RmmAbility::EXEC_SUSPEND || $ability === RmmAbility::AUDIT_READ) {
-            // Separate grants (modules), not tied to the technician's RMM levels: an approver or an auditor need not run anything. Never a module-only login.
-            if (itflow_profile_is_limited($p)) {
+            // Separate grants (modules), not tied to the technician's RMM levels: an approver or an auditor need not run anything. Approving and suspending are never
+            // for a module-only login; reading the audit trail may be (Core still scopes it to the clients the user may see).
+            if ($ability !== RmmAbility::AUDIT_READ && itflow_profile_is_limited($p)) {
                 return false;
             }
             return match ($ability) {
