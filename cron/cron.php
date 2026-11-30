@@ -15,6 +15,12 @@ require_once "../includes/inc_set_timezone.php";
 require_once "../functions.php";
 // Only one copy at a time (Redis lock through RivetCore; skipped if Redis is down).
 require_once dirname(__DIR__) . '/includes/redis_guards.php';
+// Section isolation helpers: one failing section or row must never stop the rest of this script (IT-DS-7/11/12/13/31).
+require_once dirname(__DIR__) . '/includes/cron_guard.php';
+// CLI has no DOCUMENT_ROOT; includes/comet.php builds $_SERVER['DOCUMENT_ROOT'] . '/plugins/totp/totp.php', and a failed require_once there is an uncatchable fatal (IT-DS-12).
+if (empty($_SERVER['DOCUMENT_ROOT'])) {
+    $_SERVER['DOCUMENT_ROOT'] = dirname(__DIR__);
+}
 rivetCronGuard('cron', 1800);
 
 require_once "../includes/backup_cron_settings.php";
@@ -123,6 +129,10 @@ mysqli_query($mysqli, "DELETE FROM notifications WHERE notification_dismissed_at
 // Clean-up mail queue
 mysqli_query($mysqli, "DELETE FROM email_queue WHERE email_queued_at < CURDATE() - INTERVAL 90 DAY");
 
+// IT-DS-84: strip the share-link decryption key (#ek=...) from mail that was already sent (or failed for good). Idempotent: rows
+// that are already scrubbed no longer match, so after the first run this is a no-op.
+mailQueueScrubStoredShareKeys($mysqli);
+
 // Mail intake housekeeping: failure counters for messages that were never seen again, and old alert-dedupe rows.
 // Quarantined entries stay until an admin dismisses them.
 mysqli_query($mysqli, "DELETE FROM mail_intake_state WHERE intake_state = 'pending' AND COALESCE(intake_last_attempt_at, intake_first_seen_at) < NOW() - INTERVAL 30 DAY");
@@ -169,14 +179,31 @@ $has_retention_policy = class_exists(\RivetCore\Compliance\RetentionPolicy::clas
 $log_retention_days = $has_retention_policy ? \RivetCore\Compliance\RetentionPolicy::effectiveDays($compliance_profile, $config_log_retention) : max(0, $config_log_retention);
 $audit_retention_days = $has_retention_policy ? \RivetCore\Compliance\RetentionPolicy::effectiveDays($compliance_profile, $audit_retention_stored) : max(0, $audit_retention_stored);
 
+// IT-RT12: login_recognition (DB 2.6.238) only answers "signed in from this address in the last 30 days" (rivetRecognisedTable), so older rows are dead weight and personal
+// data (a user's address history); they also go with a deleted account. Independent of the log-retention setting. Never fatal: the table does not exist before the update (or after a
+// failed one) and '@' does not stop the mysqli_sql_exception that PHP 8.1+ throws, which used to end every cron run here (the later sections and the inline auto-backup never ran).
+try {
+    $__rr_t = mysqli_query($mysqli, "SHOW TABLES LIKE 'login_recognition'");
+    if ($__rr_t && mysqli_num_rows($__rr_t) > 0) {
+        mysqli_query($mysqli, "DELETE FROM login_recognition WHERE last_seen < (NOW() - INTERVAL 31 DAY)");
+        mysqli_query($mysqli, "DELETE r FROM login_recognition r LEFT JOIN users u ON u.user_id = r.user_id WHERE u.user_id IS NULL");
+    }
+} catch (\Throwable $e) {
+    error_log('login_recognition prune skipped: ' . $e->getMessage());
+}
+
 // Cleanup old audit, app/debug and auth logs.
 if ($log_retention_days >= 1) {
     mysqli_query($mysqli, "DELETE FROM logs WHERE log_created_at < CURDATE() - INTERVAL $log_retention_days DAY");
     mysqli_query($mysqli, "DELETE FROM app_logs WHERE app_log_created_at < CURDATE() - INTERVAL $log_retention_days DAY");
     mysqli_query($mysqli, "DELETE FROM auth_logs WHERE auth_log_created_at < CURDATE() - INTERVAL $log_retention_days DAY");
     // Event-rule run log (Administration > Automation) follows the same horizon; the once-only SLA markers are kept twice as long.
-    @mysqli_query($mysqli, "DELETE FROM automation_rule_runs WHERE created_at < CURDATE() - INTERVAL $log_retention_days DAY");
-    @mysqli_query($mysqli, "DELETE FROM automation_sla_marks WHERE created_at < CURDATE() - INTERVAL " . (2 * $log_retention_days) . " DAY");
+    try {
+        mysqli_query($mysqli, "DELETE FROM automation_rule_runs WHERE created_at < CURDATE() - INTERVAL $log_retention_days DAY");
+        mysqli_query($mysqli, "DELETE FROM automation_sla_marks WHERE created_at < CURDATE() - INTERVAL " . (2 * $log_retention_days) . " DAY");
+    } catch (\Throwable $e) {
+        error_log('automation log prune skipped: ' . $e->getMessage());
+    }
 }
 
 // RivetCore's own log tables: the audit trail has its own horizon; the webhook delivery log and finished integration jobs
@@ -239,6 +266,7 @@ while ($row = mysqli_fetch_assoc($sql)) {
 
 // GET NOTIFICATIONS
 
+try {
 // DOMAINS EXPIRING
 
 if ($config_enable_alert_domain_expire == 1) {
@@ -363,6 +391,9 @@ if ($tickets_pending_assignment > 0) {
     // Logging
     logApp("Cron", "info", "Cron created notifications for new tickets that are pending assignment");
 }
+} catch (\Throwable $e) {
+    cronSectionFailed('expiry and pending-ticket alerts', $e);
+}
 
 // Recurring tickets
 
@@ -371,6 +402,7 @@ $sql_recurring_tickets = mysqli_query($mysqli, "SELECT * FROM recurring_tickets 
 
 if (mysqli_num_rows($sql_recurring_tickets) > 0) {
     while ($row = mysqli_fetch_assoc($sql_recurring_tickets)) {
+      try {
 
         $recurring_ticket_id = intval($row['recurring_ticket_id']);
         $subject = sanitizeInput($row['recurring_ticket_subject']);
@@ -384,6 +416,23 @@ if (mysqli_num_rows($sql_recurring_tickets) > 0) {
         $contact_id = intval($row['recurring_ticket_contact_id']);
         $asset_id = intval($row['recurring_ticket_asset_id']);
         $category = resolveTicketCategory(intval($row['recurring_ticket_category']));
+
+        // The frequency is free text in the database. An unknown value must never reach the ticket INSERT: it used to fatal after the
+        // ticket and e-mail were created, so every run repeated them and stopped the rest of this script (IT-DS-7). Skip and log the row.
+        $next_run = cronRecurringNextRun($frequency);
+        if ($next_run === null) {
+            logApp("Cron", "error", "Recurring ticket #$recurring_ticket_id skipped: unknown frequency '" . substr($frequency, 0, 40) . "'");
+            continue;
+        }
+
+        // A contact moved to another department (or archived) since the schedule was saved must not receive this department's ticket (IT-DS-168).
+        if ($contact_id) {
+            $contact_ok = mysqli_query($mysqli, "SELECT contact_id FROM contacts WHERE contact_id = $contact_id AND contact_client_id = $client_id AND contact_archived_at IS NULL");
+            if (!$contact_ok || mysqli_num_rows($contact_ok) === 0) {
+                logApp("Cron", "warning", "Recurring ticket #$recurring_ticket_id: contact $contact_id no longer belongs to the department; ticket raised without a contact");
+                $contact_id = 0;
+            }
+        }
 
         $ticket_status = resolveTicketCreationStatus($assigned_id);
 
@@ -407,6 +456,9 @@ if (mysqli_num_rows($sql_recurring_tickets) > 0) {
         // Raise the ticket
         mysqli_query($mysqli, "INSERT INTO tickets SET ticket_prefix = '$config_ticket_prefix', ticket_number = $ticket_number, ticket_source = 'Recurring', ticket_subject = '$subject', ticket_details = '$details', ticket_priority = '$priority', ticket_status = '$ticket_status', ticket_billable = $billable, ticket_created_by = $created_id, ticket_assigned_to = $assigned_id, ticket_contact_id = $contact_id, ticket_client_id = $client_id, ticket_asset_id = $asset_id, ticket_category = $category, ticket_recurring_ticket_id = $recurring_ticket_id");
         $id = mysqli_insert_id($mysqli);
+
+        // Advance the schedule straight after the ticket exists, so nothing below (mail, hooks) can make the next run raise a duplicate.
+        mysqli_query($mysqli, "UPDATE recurring_tickets SET recurring_ticket_next_run = '$next_run' WHERE recurring_ticket_id = $recurring_ticket_id");
         require_once __DIR__ . '/../includes/ticket_category_rules.php';
         ticketCategoryApplyOnCreate($mysqli, $id, intval($category)); // Per-category SLA-exempt / Non-billable (DB 2.6.205)
 
@@ -488,34 +540,9 @@ if (mysqli_num_rows($sql_recurring_tickets) > 0) {
         // Add to the mail queue
         addToMailQueue($data);
 
-        // Set the next run date
-        if ($frequency == "three days") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('3 days'));
-        } elseif ($frequency == "weekly") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('1 week'));
-        } elseif ($frequency == "biweekly") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('2 weeks'));
-        } elseif ($frequency == "monthly") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('1 month'));
-        } elseif ($frequency == "quarterly") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('3 months'));
-        } elseif ($frequency == "biannually") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('6 months'));
-        } elseif ($frequency == "annually") {
-            $now = new DateTime();
-            $next_run = date_add($now, date_interval_create_from_date_string('12 months'));
-        }
-
-        // Update the run date
-        $next_run = $next_run->format('Y-m-d');
-        $a = mysqli_query($mysqli, "UPDATE recurring_tickets SET recurring_ticket_next_run = '$next_run' WHERE recurring_ticket_id = $recurring_ticket_id");
-
+      } catch (\Throwable $e) {
+        cronSectionFailed('recurring ticket #' . intval($recurring_ticket_id ?? 0), $e);
+      }
     }
 }
 
@@ -530,13 +557,20 @@ while ($row = mysqli_fetch_assoc($sql_invalid_recurring_tickets)) {
 // logAction("Cron", "Task", "Cron created sent out recurring tickets");
 
 
+try {
 // TICKET RESOLUTION/CLOSURE PROCESS
 // Changes tickets status from 'Resolved' >> 'Closed' after a defined interval
 
+// RR4-3: "Resolved" / "Closed" are found by status NAME (the ids are per install), and a ticket whose outtake form is unsigned or whose
+// outtake worksheet is not finalized is never auto-closed: it is logged and left open with a visible internal note.
+require_once dirname(__DIR__) . '/includes/ticket_outtake_gate.php';
+$cron_resolved_ids = ticketResolvedStatusIds($mysqli);
+$cron_closed_status_id = ticketClosedStatusId($mysqli);
+$cron_resolved_in = $cron_resolved_ids ? implode(',', array_map('intval', $cron_resolved_ids)) : '0';
 $sql_resolved_tickets_to_close = mysqli_query(
     $mysqli,
     "SELECT * FROM tickets
-    WHERE ticket_status = 4
+    WHERE ticket_status IN ($cron_resolved_in)
     AND ticket_updated_at < NOW() - INTERVAL $config_ticket_autoclose_hours HOUR"
 );
 
@@ -547,10 +581,14 @@ while ($row = mysqli_fetch_assoc($sql_resolved_tickets_to_close)) {
     $ticket_number = intval($row['ticket_number']);
     $ticket_subject = sanitizeInput($row['ticket_subject']);
     $ticket_status = sanitizeInput($row['ticket_status']);
-    $ticket_assigned_to = sanitizeInput($row['ticket_assigned_to']);
+    $ticket_assigned_to = intval($row['ticket_assigned_to']);
     $client_id = intval($row['ticket_client_id']);
 
-    mysqli_query($mysqli,"UPDATE tickets SET ticket_status = 5, ticket_closed_at = NOW(), ticket_closed_by = $ticket_assigned_to WHERE ticket_id = $ticket_id");
+    if (ticketSystemCloseBlocked($mysqli, intval($ticket_id))) {
+        continue;
+    }
+
+    mysqli_query($mysqli,"UPDATE tickets SET " . ticketCloseSetSql($mysqli, $ticket_assigned_to, $cron_closed_status_id) . " WHERE ticket_id = $ticket_id");
 
     //Logging
     logAction("Ticket", "Closed", "$ticket_prefix$ticket_number auto closed", $client_id, $ticket_id);
@@ -591,7 +629,11 @@ while ($row = mysqli_fetch_assoc($sql_resolved_tickets_to_close)) {
         }
     }
 }
+} catch (\Throwable $e) {
+    cronSectionFailed('auto-close resolved tickets', $e);
+}
 
+try {
 // CSAT REMINDER
 // One nudge email for a closed ticket that's sat unrated past the configured delay.
 // ticket_csat_reminded_at is the dedupe column - set immediately after queueing so
@@ -602,7 +644,7 @@ if ($config_ticket_csat_enable == 1 && (!empty($config_smtp_host) || !empty($con
         $mysqli,
         "SELECT tickets.*, contact_name, contact_email FROM tickets
         LEFT JOIN contacts ON ticket_contact_id = contact_id
-        WHERE ticket_status = 5
+        WHERE ticket_status = $cron_closed_status_id
         AND ticket_csat_rating IS NULL
         AND ticket_csat_reminded_at IS NULL
         AND ticket_archived_at IS NULL
@@ -644,12 +686,16 @@ if ($config_ticket_csat_enable == 1 && (!empty($config_smtp_host) || !empty($con
         mysqli_query($mysqli, "UPDATE tickets SET ticket_csat_reminded_at = NOW() WHERE ticket_id = $ticket_id");
     }
 }
+} catch (\Throwable $e) {
+    cronSectionFailed('csat reminder', $e);
+}
 
 // Telemetry was removed: this used to POST installation/company details and usage counts to the
 // upstream ITFlow project's telemetry.itflow.org whenever config_telemetry was enabled in Admin >
 // Settings > Telemetry. RivetIT sends nothing anywhere; config_telemetry keeps its schema default (0).
 
 
+try {
 // Fetch Updates
 $updates = fetchUpdates();
 
@@ -672,8 +718,9 @@ if ($updates->current_version !== $updates->latest_version) {
         mysqli_query($mysqli, "UPDATE settings SET config_update_notify_last_version = '$update_notify_version_esc', config_update_notify_last_at = NOW() WHERE company_id = 1");
     }
 }
-
-
+} catch (\Throwable $e) {
+    cronSectionFailed('update check', $e);
+}
 
 /*
  * ###############################################################################################################
@@ -685,6 +732,7 @@ $config_backup_auto_enabled = intval($settings_row['config_backup_auto_enabled']
 $config_backup_frequency    = $settings_row['config_backup_frequency'] ?? 'daily';
 $config_backup_retain_count = max(1, intval($settings_row['config_backup_retain_count'] ?? 7));
 
+try {
 if ($config_backup_auto_enabled) {
     $backup_dir   = dirname(__DIR__) . '/backups';
     $should_run   = false;
@@ -727,14 +775,23 @@ if ($config_backup_auto_enabled) {
         }
         if ($result !== null) {
         prune_backups($backup_dir, $config_backup_retain_count);
-        logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
-        appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
+        if (empty($result['restorable'])) {
+            // IT-RT14: written, but the restore tools would refuse its db.sql (BackupStatus already recorded the run as failed): never announce it as a plain success (same branch as cron/backup_cron.php)
+            logApp('Backup', 'error', "Auto-backup {$result['name']} would be refused by the restore tools: " . (string) ($result['restorable_reason'] ?? ''));
+            appNotify('Backup', "Auto-backup {$result['name']} was written, but its database dump would be refused when you restore it. See Admin > Backup.", '/admin/backup.php');
+        } else {
+            logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
+            appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
+        }
         // Mirrors cron/backup_cron.php's own heartbeat line - see its comment for why an
         // otherwise-silent cron block is worth a one-liner in the log on the run(s) that
         // actually do something, even on this straight-line, mostly-silent script.
-        echo gmdate('Y-m-d\TH:i:s\Z') . " cron: auto-backup built {$result['name']}\n";
+        echo gmdate('Y-m-d\TH:i:s\Z') . " cron: auto-backup built {$result['name']}" . (empty($result['restorable']) ? ' (WOULD BE REFUSED BY THE RESTORE TOOLS)' : '') . "\n";
         }
     }
+}
+} catch (\Throwable $e) {
+    cronSectionFailed('auto-backup', $e);
 }
 
 /*
@@ -780,22 +837,30 @@ try {
 // it actually reaching us. Cron also refreshes the session key and polls
 // recent jobs as a fallback, so a failed backup always raises an alert even
 // if the webhook was never set up or didn't fire.
-$config_comet_enabled    = intval($row['config_comet_enabled'] ?? 0);
-$config_comet_auto_ticket = intval($row['config_comet_auto_ticket'] ?? 0);   // read by comet_auto_ticket_enabled()
-$config_comet_totp_secret = decryptSetting($row['config_comet_totp_secret'] ?? '');
-$config_comet_server_url  = $row['config_comet_server_url'] ?? '';
-$config_comet_admin_user  = $row['config_comet_admin_user'] ?? '';
-$config_comet_admin_pass  = decryptSetting($row['config_comet_admin_pass'] ?? '');
+try {
+// IR40 / IT-DS-136: $row is null here (the loops above leave it that way); the stable copy of the settings row holds these. This turns the
+// Comet polling fallback (and the TLS-off warning, IT-DS-12/31) on for installs that have Comet enabled.
+$config_comet_enabled    = intval($settings_row['config_comet_enabled'] ?? 0);
+$config_comet_auto_ticket = intval($settings_row['config_comet_auto_ticket'] ?? 0);   // read by comet_auto_ticket_enabled()
+$config_comet_totp_secret = decryptSetting($settings_row['config_comet_totp_secret'] ?? '');
+$config_comet_server_url  = $settings_row['config_comet_server_url'] ?? '';
+$config_comet_admin_user  = $settings_row['config_comet_admin_user'] ?? '';
+$config_comet_admin_pass  = decryptSetting($settings_row['config_comet_admin_pass'] ?? '');
 
 if ($config_comet_enabled && !empty($config_comet_server_url)) {
     require_once dirname(__DIR__) . '/includes/comet.php';
+    // IT-DS-136: a warning on every run until an administrator turns certificate verification on (Admin > Integrations > Comet)
+    if (!comet_verify_tls_enabled()) {
+        logApp('Comet', 'warning', 'Comet Backup TLS certificate verification is OFF: the admin password, TOTP code and session key can be read by anyone on the network path. Turn it on in Admin > Integrations > Comet.');
+    }
     // Refresh the session key if it's missing or about to expire
     if (!comet_get_session_key()) {
         comet_start_session();
     }
 
     // Fallback failure/recovery detection via polling
-    $recent_jobs = comet_get_jobs_recent() ?: [];
+    // Only the newest job per device: replaying the whole 24 h list opens and closes a ticket on every run for a device whose failure is followed by a success (IT-DS-31).
+    $recent_jobs = cronNewestJobPerDevice(comet_get_jobs_recent() ?: []);
     foreach ($recent_jobs as $job) {
         $result = comet_process_job($job);
         if ($result['action'] === 'ticket_created') {
@@ -812,6 +877,9 @@ if ($config_comet_enabled && !empty($config_comet_server_url)) {
         logApp('Comet', 'info', "Cron poll: flagged {$missed['flagged']} device(s) with no backup activity in 48+ hours");
     }
 }
+} catch (\Throwable $e) {
+    cronSectionFailed('comet poll', $e);
+}
 
 /*
  * ###############################################################################################################
@@ -819,6 +887,7 @@ if ($config_comet_enabled && !empty($config_comet_server_url)) {
  * ###############################################################################################################
  */
 
+try {
 $sql_wq = mysqli_query($mysqli,
     "SELECT wq.queue_id, wq.queue_event, wq.queue_payload, wq.queue_attempts,
             w.*
@@ -831,9 +900,10 @@ $sql_wq = mysqli_query($mysqli,
 );
 
 while ($wq = mysqli_fetch_assoc($sql_wq)) {
+  $wq_id = intval($wq['queue_id']);
+  try {
     $wq_id       = intval($wq['queue_id']);
     $wq_payload  = $wq['queue_payload'];
-    $wq_secret   = decryptSetting($wq['webhook_secret']);
     $wq_url      = $wq['webhook_url'];
     $wq_attempts = intval($wq['queue_attempts']) + 1;
     $wq_event    = $wq['queue_event'];
@@ -848,44 +918,19 @@ while ($wq = mysqli_fetch_assoc($sql_wq)) {
         $wq_chat_code = $wq_res['skipped'] ? 204 : intval($wq_res['http_status'] ?? 0);
     }
 
-    $signature = 'sha256=' . hash_hmac('sha256', $wq_payload, $wq_secret);
-
-    // X-ITFlow-* are the header names existing receivers verify: keep them. X-RivetIT-* carry the same
-    // values so new receivers can use the product's name; either pair is enough (same as WebhookDispatcher).
-    $ctx = stream_context_create(['http' => [
-        'method'        => 'POST',
-        'header'        => "Content-Type: application/json
-X-ITFlow-Signature: $signature
-X-ITFlow-Event: $wq_event
-X-RivetIT-Signature: $signature
-X-RivetIT-Event: $wq_event
-",
-        'content'       => $wq_payload,
-        'timeout'       => 10,
-        'ignore_errors' => true,
-    ]]);
-
     $resp_code = 0;
     if ($wq_chat) {
         $resp_code = $wq_chat_code;
-    } elseif (($wq['webhook_destination'] ?? '') !== '') {
-        // Preset webhook (n8n, ntfy, Discord, ...): its URL is stored encrypted and it has its own body format, method and
-        // auth headers, so it goes through the same dispatcher as the job queue instead of the plain POST below.
+    } else {
+        // Every non-chat webhook (preset destinations and the plain signed POST) goes through the same dispatcher: the URL is vetted and the
+        // connection pinned to a public address (UrlPolicy), redirects are not followed, plain http:// is refused unless the destination allows it,
+        // and the status comes from this one request (the old plain-POST branch reused the previous row's response status and followed redirects: IT-DS-46, IT-DS-128).
         require_once __DIR__ . '/../includes/event_bus.php';
         $wq_decoded = json_decode($wq_payload, true);
         $wq_data = is_array($wq_decoded) ? (array) ($wq_decoded['data'] ?? []) : [];
         $wq_opts = \ITFlow\Webhooks\DestinationConfig::options($wq, $wq_event, $wq_data);
         $wq_res = rivetWebhookDispatcher($mysqli)->deliverTo(intval($wq['webhook_id']), $wq_event, $wq_data, $wq_attempts, is_array($wq_decoded) ? ($wq_decoded['timestamp'] ?? null) : null, time(), $wq_opts === [] ? null : $wq_opts);
         $resp_code = intval($wq_res['http_status'] ?? 0);
-    } elseif (\RivetCore\Webhooks\UrlPolicy::isPlainHttp($wq_url) && (\ITFlow\Webhooks\DestinationConfig::extra($wq)['allow_http'] ?? false) !== true) {
-        // RivetCore 1.0.0-rc.53: the plain POST below used to send to http:// without question. Same rule as WebhookDispatcher: only a destination
-        // whose administrator allowed plain http (Settings > Webhooks) is contacted; the attempt fails and follows the normal retry/give-up path.
-        $resp_code = 0;
-    } else {
-        @file_get_contents($wq_url, false, $ctx);
-        if (isset($http_response_header) && preg_match('/HTTP\/\S+ (\d+)/', $http_response_header[0], $m)) {
-            $resp_code = intval($m[1]);
-        }
     }
 
     $success = ($resp_code >= 200 && $resp_code < 300);
@@ -902,10 +947,22 @@ X-RivetIT-Event: $wq_event
             mysqli_query($mysqli, "UPDATE webhook_queue SET queue_attempts = $wq_attempts, queue_response_code = $resp_code, queue_next_attempt_at = DATE_ADD(NOW(), INTERVAL $delay MINUTE) WHERE queue_id = $wq_id");
         }
     }
+  } catch (\Throwable $e) {
+    // One delivery that throws is counted as a failed attempt (backed off, then given up) and the queue carries on.
+    cronSectionFailed("webhook delivery $wq_id", $e);
+    try {
+        mysqli_query($mysqli, "UPDATE webhook_queue SET queue_attempts = queue_attempts + 1, queue_status = IF(queue_attempts >= 5, 'failed', queue_status), queue_next_attempt_at = DATE_ADD(NOW(), INTERVAL 30 MINUTE) WHERE queue_id = $wq_id");
+    } catch (\Throwable $e2) {
+        cronSectionFailed("webhook delivery $wq_id bookkeeping", $e2);
+    }
+  }
 }
 
 // Prune old delivered/failed webhook entries after 30 days
 mysqli_query($mysqli, "DELETE FROM webhook_queue WHERE queue_status IN ('delivered','failed') AND queue_created_at < NOW() - INTERVAL 30 DAY");
+} catch (\Throwable $e) {
+    cronSectionFailed('webhook delivery', $e);
+}
 
 /*
  * ###############################################################################################################
@@ -919,6 +976,7 @@ mysqli_query($mysqli, "DELETE FROM webhook_queue WHERE queue_status IN ('deliver
  * ###############################################################################################################
  */
 
+try {
 $sql_due_reopens = mysqli_query($mysqli,
     "SELECT ticket_id, ticket_prefix, ticket_number, ticket_client_id, ticket_reopen_at
      FROM tickets
@@ -942,6 +1000,9 @@ while ($due_reopen = mysqli_fetch_assoc($sql_due_reopens)) {
 }
 if ($reopen_count > 0) {
     logApp("Cron", "info", "Scheduled reopen: $reopen_count ticket(s) automatically reopened");
+}
+} catch (\Throwable $e) {
+    cronSectionFailed('scheduled reopen', $e);
 }
 
 // SLA clocks as events (ticket.sla_warning / ticket.sla_breached) for event rules and webhooks. Never fatal.
@@ -967,6 +1028,7 @@ try {
  * ###############################################################################################################
  */
 
+try {
 require_once dirname(__DIR__) . '/includes/automation_functions.php';
 require_once dirname(__DIR__) . '/includes/sla_functions.php'; // slaStatus() for SLA %-consumed escalation conditions
 require_once dirname(__DIR__) . '/includes/ticket_parked.php'; // parked statuses stay out of the schedule-rule (overdue / escalation) pass
@@ -1030,7 +1092,7 @@ if (!empty($automation_rules)) {
 
                 $summaries = [];
                 foreach (automationGetActions($rule) as $action) {
-                    $summary = automationExecuteAction($mysqli, $action, $context, $rule);
+                    $summary = cronSafeAutomationAction($mysqli, $action, $context, $rule);
                     if ($summary !== null) $summaries[] = $summary;
                 }
                 if ($summaries) {
@@ -1119,7 +1181,7 @@ if (!empty($automation_rules)) {
                     if ($already_ran && in_array($action['action'] ?? '', ['add_note', 'ai_triage'], true)) {
                         continue;
                     }
-                    $summary = automationExecuteAction($mysqli, $action, $context, $rule);
+                    $summary = cronSafeAutomationAction($mysqli, $action, $context, $rule);
                     if ($summary !== null) $summaries[] = $summary;
                 }
                 if (!empty($summaries)) {
@@ -1157,7 +1219,7 @@ if (!empty($automation_rules)) {
 
                 $summaries = [];
                 foreach (automationGetActions($rule) as $action) {
-                    $summary = automationExecuteAction($mysqli, $action, $context, $rule);
+                    $summary = cronSafeAutomationAction($mysqli, $action, $context, $rule);
                     if ($summary !== null) $summaries[] = $summary;
                 }
                 // This trigger only ever fires once per alert (gated by
@@ -1207,7 +1269,7 @@ if (!empty($automation_rules)) {
 
                     $summaries = [];
                     foreach (automationGetActions($rule) as $action) {
-                        $summary = automationExecuteAction($mysqli, $action, $context, $rule);
+                        $summary = cronSafeAutomationAction($mysqli, $action, $context, $rule);
                         if ($summary !== null) $summaries[] = $summary;
                     }
                     // This trigger only ever fires once per status change (gated by
@@ -1225,6 +1287,9 @@ if (!empty($automation_rules)) {
 
     logApp("Cron", "info", "Ticket automation rules processed (" . count($automation_rules) . " rules)");
 }
+} catch (\Throwable $e) {
+    cronSectionFailed('ticket automation rules', $e);
+}
 
 /*
  * ###############################################################################################################
@@ -1232,6 +1297,7 @@ if (!empty($automation_rules)) {
  * ###############################################################################################################
  */
 
+try {
 $config_module_enable_rmm = intval($settings_row['config_module_enable_rmm'] ?? 0);
 
 if ($config_module_enable_rmm) {
@@ -1263,13 +1329,16 @@ if ($config_module_enable_rmm) {
                 "RMM sync for '{$rmm_intg['name']}': assets {$asset_stats['created']} created, {$asset_stats['updated']} updated, {$asset_stats['matched']} matched, {$asset_stats['skipped']} skipped" .
                 "; alerts {$alert_stats['created']} new, {$alert_stats['resolved']} resolved"
             );
-        } catch (RuntimeException $e) {
+        } catch (\Throwable $e) {
             logApp("Cron", "error", "RMM sync failed for '{$rmm_intg['name']}': " . $e->getMessage());
             if ($rmm_log_id > 0) {
                 $rmm_mapper->finishSyncLog($rmm_log_id, ['created' => 0, 'updated' => 0, 'matched' => 0, 'skipped' => 0, 'errors' => [$e->getMessage()]]);
             }
         }
     }
+}
+} catch (\Throwable $e) {
+    cronSectionFailed('rmm alert sync', $e);
 }
 
 /*
@@ -1298,6 +1367,7 @@ try {
  * ###############################################################################################################
  */
 
+try {
 $sql_ms_integration = mysqli_query($mysqli, "SELECT * FROM microsoft_integrations WHERE enabled=1 AND intune_sync_enabled=1 ORDER BY microsoft_integration_id DESC LIMIT 1");
 $ms_integration_row = $sql_ms_integration ? mysqli_fetch_assoc($sql_ms_integration) : null;
 
@@ -1321,6 +1391,9 @@ if ($ms_integration_row) {
             logApp("Cron", "error", "Intune sync failed" . ($intune_run['error_code'] ? " [{$intune_run['error_code']}]" : "") . ": " . $intune_run['message']);
         }
     }
+}
+} catch (\Throwable $e) {
+    cronSectionFailed('intune sync', $e);
 }
 
 /*
@@ -1377,6 +1450,7 @@ try {
  * ###############################################################################################################
  */
 
+try {
 $sql_odoo_integration = mysqli_query($mysqli, "SELECT * FROM odoo_integrations WHERE enabled=1 ORDER BY odoo_integration_id DESC LIMIT 1");
 $odoo_integration_row = $sql_odoo_integration ? mysqli_fetch_assoc($sql_odoo_integration) : null;
 
@@ -1409,12 +1483,15 @@ if ($odoo_integration_row) {
                 "Odoo directory sync: departments {$odoo_dept_stats['created']} created/{$odoo_dept_stats['updated']} updated/{$odoo_dept_stats['matched']} matched/{$odoo_dept_stats['skipped']} skipped" .
                 "; employees {$odoo_emp_stats['created']} created/{$odoo_emp_stats['updated']} updated/{$odoo_emp_stats['matched']} matched/{$odoo_emp_stats['skipped']} skipped"
             );
-        } catch (RuntimeException $e) {
+        } catch (\Throwable $e) {
             mysqli_query($mysqli, "UPDATE odoo_sync_log SET finished_at=NOW(), status='failed', errors='" .
                 mysqli_real_escape_string($mysqli, $e->getMessage()) . "' WHERE id=$odoo_log_id");
             logApp("Cron", "error", "Odoo directory sync failed: " . $e->getMessage());
         }
     }
+}
+} catch (\Throwable $e) {
+    cronSectionFailed('odoo directory sync', $e);
 }
 
 /*
@@ -1423,6 +1500,7 @@ if ($odoo_integration_row) {
  * ###############################################################################################################
  */
 
+try {
 $config_rmm_auto_ticket_severities = sanitizeInput($settings_row['config_rmm_auto_ticket_severities'] ?? '');
 
 if ($config_module_enable_rmm && !empty($config_rmm_auto_ticket_severities)) {
@@ -1442,14 +1520,33 @@ if ($config_module_enable_rmm && !empty($config_rmm_auto_ticket_severities)) {
 
         $auto_ticket_count = 0;
         while ($alert = mysqli_fetch_assoc($sql_new_alerts)) {
-            createTicketFromRmmAlert($mysqli, $alert, 0, 'RMM Automation');
-            $auto_ticket_count++;
+            try {
+                createTicketFromRmmAlert($mysqli, $alert, 0, 'RMM Automation');
+                $auto_ticket_count++;
+            } catch (\Throwable $e) {
+                // One alert that cannot be ticketed must not stop the other alerts or the jobs after this section (IT-DS-13).
+                cronSectionFailed('rmm auto-ticket for alert ' . intval($alert['id'] ?? 0), $e);
+                // Mark it so the same alert is not retried (and failed) on every run for ever. IR42: 'ticket_failed' is treated as an open, new alert
+                // everywhere alerts are listed and counted (alerts page, dashboards, asset and department panels) and carries an "Auto-ticket failed"
+                // marker; the Ticket button on the alerts page is the retry path.
+                try {
+                    mysqli_query($mysqli, "UPDATE rmm_alerts SET status = 'ticket_failed' WHERE id = " . intval($alert['id'] ?? 0) . " AND ticket_id IS NULL AND status = 'new'");
+                    if (mysqli_affected_rows($mysqli) === 1) {
+                        appNotify('RMM Alert', 'Automatic ticket creation failed for an alert; it needs a manual ticket (alerts page, Ticket button): ' . mb_substr((string) ($alert['message'] ?? ''), 0, 200), '/agent/alerts.php', intval($alert['client_id'] ?? 0), intval($alert['id'] ?? 0));
+                    }
+                } catch (\Throwable $e2) {
+                    cronSectionFailed('rmm auto-ticket bookkeeping', $e2);
+                }
+            }
         }
 
         if ($auto_ticket_count > 0) {
             logApp("Cron", "info", "RMM auto-ticketing created $auto_ticket_count ticket(s) from new alerts");
         }
     }
+}
+} catch (\Throwable $e) {
+    cronSectionFailed('rmm auto-ticketing', $e);
 }
 
 /*
@@ -1459,19 +1556,39 @@ if ($config_module_enable_rmm && !empty($config_rmm_auto_ticket_severities)) {
  */
 
 // Upsert yesterday's + today's ticket-flow snapshot into ticket_metrics_daily.
-require_once dirname(__DIR__) . '/cron/metrics_rollup.php';
+try {
+    require_once dirname(__DIR__) . '/cron/metrics_rollup.php';
+} catch (\Throwable $e) {
+    cronSectionFailed('metrics_rollup', $e);
+}
 
 // Render + enqueue any report_schedules that are due.
-require_once dirname(__DIR__) . '/cron/report_scheduler.php';
+try {
+    require_once dirname(__DIR__) . '/cron/report_scheduler.php';
+} catch (\Throwable $e) {
+    cronSectionFailed('report_scheduler', $e);
+}
 
 // Fire due CRM follow-up reminders (activity_reminder_at) to the activity owner.
-require_once dirname(__DIR__) . '/cron/crm_reminders.php';
+try {
+    require_once dirname(__DIR__) . '/cron/crm_reminders.php';
+} catch (\Throwable $e) {
+    cronSectionFailed('crm_reminders', $e);
+}
 
 // Deliver due project task reminders (tasks.task_reminder_at) to everyone on the task.
-require_once dirname(__DIR__) . '/cron/task_reminders.php';
+try {
+    require_once dirname(__DIR__) . '/cron/task_reminders.php';
+} catch (\Throwable $e) {
+    cronSectionFailed('task_reminders', $e);
+}
 
 // Service catalog approvals: delegation re-routing, reminders, escalation and timeouts (off until switched on in Administration > Service Catalog).
-require_once dirname(__DIR__) . '/cron/catalog_approvals.php';
+try {
+    require_once dirname(__DIR__) . '/cron/catalog_approvals.php';
+} catch (\Throwable $e) {
+    cronSectionFailed('catalog_approvals', $e);
+}
 
 // Logging
 logApp("Cron", "info", "Cron executed successfully");

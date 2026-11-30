@@ -39,18 +39,217 @@ function fwrite_ln($fh, string $s): void {
 }
 
 /**
+ * IT-RT6: the bit literal (b'101') for the decimal text mysqli returns for a BIT column. (int) caps at PHP_INT_MAX, so a BIT(64) value of 2^63 or more came
+ * out as 63 ones; above 18 digits the decimal string is halved by hand instead (no bcmath / GMP needed).
+ */
+function backup_bit_literal(string $dec): string {
+    if (strlen($dec) <= 18) {
+        return "b'" . decbin((int) $dec) . "'";
+    }
+    $bits = '';
+    $dec = ltrim($dec, '0');
+    while ($dec !== '') {
+        $carry = 0;
+        $q = '';
+        for ($i = 0, $n = strlen($dec); $i < $n; $i++) {
+            $cur = $carry * 10 + (int) $dec[$i];
+            $q .= (string) intdiv($cur, 2);
+            $carry = $cur % 2;
+        }
+        $bits = (string) $carry . $bits;
+        $dec = ltrim($q, '0');
+    }
+
+    return "b'" . ($bits === '' ? '0' : $bits) . "'";
+}
+
+/**
+ * IT-RT9: SHOW CREATE VIEW text with every string literal emptied ('...' / "..." with backslash escapes and doubled quotes) and every comment removed,
+ * `quoted names` kept verbatim. The dependency scan below used to run over the raw text, so a literal such as ',`v_beta`' inside a view looked like a table reference.
+ */
+function backup_view_sql_skeleton(string $sql): string {
+    $out = '';
+    $n = strlen($sql);
+    for ($i = 0; $i < $n; ) {
+        $c = $sql[$i];
+        if ($c === '`') {
+            $j = $i + 1;
+            while ($j < $n) {
+                if ($sql[$j] === '`') {
+                    if (($sql[$j + 1] ?? '') === '`') { $j += 2; continue; }
+                    break;
+                }
+                $j++;
+            }
+            $out .= substr($sql, $i, $j - $i + 1);
+            $i = $j + 1;
+        } elseif ($c === "'" || $c === '"') {
+            $j = $i + 1;
+            while ($j < $n) {
+                if ($sql[$j] === '\\') { $j += 2; continue; }
+                if ($sql[$j] === $c) {
+                    if (($sql[$j + 1] ?? '') === $c) { $j += 2; continue; }
+                    break;
+                }
+                $j++;
+            }
+            $out .= $c . $c;
+            $i = $j + 1;
+        } elseif ($c === '/' && ($sql[$i + 1] ?? '') === '*') {
+            $e = strpos($sql, '*/', $i + 2);
+            $out .= ' ';
+            $i = $e === false ? $n : $e + 2;
+        } elseif ($c === '-' && ($sql[$i + 1] ?? '') === '-' && in_array($sql[$i + 2] ?? "\n", [' ', "\t", "\n", "\r"], true)) {
+            $e = strpos($sql, "\n", $i);
+            $out .= ' ';
+            $i = $e === false ? $n : $e;
+        } else {
+            $out .= $c;
+            $i++;
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * IT-RT14: renames the keyword FROM of EXTRACT(unit FROM x) / TRIM([BOTH|LEADING|TRAILING] [x] FROM y) to kw_from, so it is not read as a table list. A linear scan
+ * with a depth counter (`names` skipped), no regular-expression recursion: a TRIM / EXTRACT argument of any size is handled and nothing can fail into an empty text.
+ */
+function backup_rename_extract_trim_from(string $t): string {
+    if (!preg_match_all('/\b(?:extract|trim)\s*\(/i', $t, $m, PREG_OFFSET_CAPTURE)) {
+        return $t;
+    }
+    $n = strlen($t);
+    $at = [];   // offsets of the FROM words to rename
+    // IT-RT15: a match INSIDE a `backtick name` (a column called `trim(`) is no call: it used to scan to the end of the text for every such name (quadratic)
+    $spans = [];
+    if (preg_match_all('/`(?:[^`]|``)*`/', $t, $sp, PREG_OFFSET_CAPTURE)) {
+        foreach ($sp[0] as [$stx, $soff]) {
+            $spans[] = [$soff, $soff + strlen($stx)];
+        }
+    }
+    $si = 0;
+    foreach ($m[0] as [$txt, $off]) {
+        while (isset($spans[$si]) && $spans[$si][1] <= $off) {
+            $si++;
+        }
+        if (isset($spans[$si]) && $spans[$si][0] <= $off) {
+            continue;
+        }
+        $i = $off + strlen($txt);
+        $depth = 1;
+        while ($i < $n) {
+            $c = $t[$i];
+            if ($c === '`') {
+                $e = strpos($t, '`', $i + 1);
+                $i = $e === false ? $n : $e + 1;
+                continue;
+            }
+            if ($c === '(') {
+                $depth++;
+            } elseif ($c === ')') {
+                if (--$depth === 0) {
+                    break;
+                }
+            } elseif ($depth === 1 && ($c === 'f' || $c === 'F') && strncasecmp(substr($t, $i, 4), 'from', 4) === 0
+                && ($i === 0 || !preg_match('/[A-Za-z0-9_$]/', $t[$i - 1])) && !preg_match('/[A-Za-z0-9_$]/', $t[$i + 4] ?? ' ')) {
+                $at[$i] = true;
+                break;
+            }
+            $i++;
+        }
+    }
+    if ($at === []) {
+        return $t;
+    }
+    ksort($at);
+    $out = '';
+    $prev = 0;
+    foreach (array_keys($at) as $o) {
+        $out .= substr($t, $prev, $o - $prev) . 'kw_from';
+        $prev = $o + 4;
+    }
+
+    return $out . substr($t, $prev);
+}
+
+/**
+ * IT-RT7: view names in the order they can be created: a view comes after every other view that its definition reads FROM / JOINs.
+ * Depth-first; a cycle (only possible through a false text match) is cut at the point it closes. Stable for views that do not depend on each other.
+ *
+ * @param array<string,string> $viewSql view name => its SHOW CREATE VIEW text
+ * @return list<string>
+ */
+function backup_order_views(array $viewSql): array {
+    $out = [];
+    $state = [];   // 1 visiting, 2 done
+    $skel = array_map('backup_view_sql_skeleton', $viewSql);   // IT-RT9: no string literal or comment can look like a table reference
+    // IT-RT13: EXTRACT(unit FROM col) and TRIM([BOTH|LEADING|TRAILING] x FROM col) use the word FROM for something that is not a table list: with a column that has the name
+    // of another view it made a false edge, which cut the real dependency as a "cycle". Their FROM is renamed (balanced parentheses allowed before it).
+    $skel = array_map('backup_rename_extract_trim_from', $skel);   // IT-RT14: a linear scan (the recursive regex ran out of PCRE JIT stack at about 8 KB of argument and its NULL became an empty skeleton)
+    $cte = [];   // IT-RT10: view => [name defined by its own WITH clause => true]
+    foreach ($skel as $vn => $text) {
+        if (preg_match_all('/(?:\bwith\s+(?:recursive\s+)?|,\s*)(?:`((?:[^`]|``)+)`|([A-Za-z0-9_$]+))\s*(?:\([^()]*\))?\s*as\s*\(/i', $text, $mm)) {
+            // IT-RT12: MariaDB prints a CTE name UNQUOTED in SHOW CREATE VIEW (MySQL quotes it): read both spellings
+            foreach ($mm[1] as $ix => $nm0) {
+                $nm0 = $nm0 !== '' ? str_replace('``', '`', $nm0) : (string) $mm[2][$ix];
+                $cte[(string) $vn][$nm0] = true;
+            }
+        }
+    }
+    $visit = function (string $v) use (&$visit, &$out, &$state, $viewSql, $skel, $cte): void {
+        if (isset($state[$v])) { return; }
+        $state[$v] = 1;
+        foreach ($viewSql as $other => $_) {
+            // IT-RT8: a view is a dependency only where its name is a TABLE reference: after FROM, JOIN or a comma of the FROM list (optionally
+            // `db`.-qualified, inside parentheses), never as a column alias (AS `x`) or a qualifier (`x`.`col`); a plain text match let a column
+            // alias equal to another view's name reverse a real dependency
+            $nm = preg_quote('`' . str_replace('`', '``', (string) $other) . '`', '/');
+            // IT-RT10: SHOW CREATE VIEW prints a comma join as "join", so a "," never introduces a table: the old comma alternative read an ORDER BY / GROUP BY
+            // alias (",`u_beta`") as a table and cut the real dependency in the wrong place. A name a view defines itself in a WITH clause is not another view.
+            if ((string) $other !== $v && !isset($state[$other]) && !isset($cte[$v][(string) $other])
+                // IT-RT9: STRAIGHT_JOIN is a join too (\bjoin has no word boundary inside it)
+                && preg_match('/\b(?:from|straight_join|join)[\s(]*(?:`(?:[^`]|``)+`\.)?' . $nm . '(?![.(])/i', $skel[$v]) === 1) {
+                $visit((string) $other);
+            }
+        }
+        $state[$v] = 2;
+        $out[] = $v;
+    };
+    foreach (array_keys($viewSql) as $v) { $visit((string) $v); }
+    return $out;
+}
+
+/**
  * $ledgerHead (by reference) receives the Training ledger head read INSIDE the dump's
  * consistent snapshot - ['seq' => int, 'hash' => string] - or stays null when the install has
  * no training_ledger_head table (pre-2.6.91) or the read fails. Callers write it into
  * version.txt, which anchors the hash chain outside the database (plan A8): a restored or
  * tampered database whose chain no longer reaches that head is detectable.
  */
+/**
+ * IT-RT13: true for a column whose value the server computes (cannot be written by INSERT). information_schema.COLUMNS.EXTRA: MariaDB 'VIRTUAL GENERATED' /
+ * 'STORED GENERATED' / (old) 'PERSISTENT' / 'VIRTUAL' / 'STORED'; MySQL 8 'VIRTUAL GENERATED' / 'STORED GENERATED'. MySQL 8 also writes 'DEFAULT_GENERATED' (and
+ * 'DEFAULT_GENERATED on update CURRENT_TIMESTAMP') for an ordinary DEFAULT expression: that column IS written. GENERATION_EXPRESSION is non-empty only for real ones.
+ */
+function backup_column_is_generated(string $extra, ?string $generationExpression = null): bool {
+    if (trim((string) $generationExpression) !== '') {
+        return true;
+    }
+
+    return preg_match('/(?<![A-Za-z0-9_])(VIRTUAL|STORED|PERSISTENT)(?![A-Za-z0-9_])/i', $extra) === 1;
+}
+
 function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledgerHead = null): void {
     $fh = fopen($sqlFile, 'wb');
     if (!$fh) { http_response_code(500); exit("Cannot open dump file"); }
 
     fwrite_ln($fh, "-- " . APP_NAME . " DB Dump | Generated: " . date('Y-m-d H:i:s'));
     fwrite_ln($fh, "SET NAMES 'utf8mb4';");
+    // IT-RT16: TIMESTAMP columns are dumped as text in the SESSION's zone; the web session runs in the company's zone, and the CLI import is pinned to UTC, so the same
+    // dump restored through two tools gave different instants. The dump is read in UTC and says so (the restore tools pin '+00:00' as well).
+    fwrite_ln($fh, "SET TIME_ZONE = '+00:00';");
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 0;");
     fwrite_ln($fh, "SET UNIQUE_CHECKS = 0;");
     fwrite_ln($fh, "SET AUTOCOMMIT = 0;");
@@ -64,7 +263,13 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     // InnoDB, and a consistent-snapshot read takes no locks, so writers are
     // never blocked by a backup.
     $mysqli->query("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ");
+    $prevTz = null;
+    $tzRes = $mysqli->query("SELECT @@session.time_zone");
+    if ($tzRes) { $tzRow = $tzRes->fetch_row(); $prevTz = isset($tzRow[0]) ? (string) $tzRow[0] : null; $tzRes->close(); }
+    $mysqli->query("SET SESSION time_zone = '+00:00'");
     $mysqli->query("START TRANSACTION WITH CONSISTENT SNAPSHOT, READ ONLY");
+    // IT-RT17: a query that throws midway (strict mysqli reporting) used to leave the request session in UTC, inside an open read-only snapshot: the rest of the request then ran in the wrong zone
+    try {
 
     $tables = []; $views = [];
     $res = $mysqli->query("SHOW FULL TABLES");
@@ -74,11 +279,12 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     $res->close();
 
     foreach ($tables as $table) {
-        $cr = $mysqli->query("SHOW CREATE TABLE `{$mysqli->real_escape_string($table)}`");
+        $qt = '`' . str_replace('`', '``', (string) $table) . '`';   // IT-RT14: a backtick in a table name is doubled everywhere it is quoted
+        $cr = $mysqli->query("SHOW CREATE TABLE {$qt}");
         if (!$cr) continue;
         $createSQL = array_values($cr->fetch_assoc())[1] ?? '';
         $cr->close();
-        fwrite_ln($fh, "DROP TABLE IF EXISTS `{$table}`;");
+        fwrite_ln($fh, "DROP TABLE IF EXISTS {$qt};");
         fwrite_ln($fh, $createSQL . ";");
         fwrite_ln($fh, "");
         // Raw telemetry is rebuildable and huge (device_metric_samples: ~11M rows / ~1 GB on a busy install). Reading it
@@ -89,26 +295,35 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
             fwrite_ln($fh, "");
             continue;
         }
-        $dr = $mysqli->query("SELECT * FROM `{$mysqli->real_escape_string($table)}`", MYSQLI_USE_RESULT);
+                // IT-RT12: a generated column (VIRTUAL / STORED / PERSISTENT) cannot be given a value by INSERT, so a table that has one could never be restored: leave those columns out.
+        // IT-RT13: judged by backup_column_is_generated() (the exact EXTRA words, never a LIKE '%GENERATED%': MySQL 8 says DEFAULT_GENERATED for DEFAULT CURRENT_TIMESTAMP),
+        // and the SELECT / INSERT use an explicit column list so INVISIBLE columns are dumped too ("SELECT *" leaves them out)
+        $dumpCols = [];
+        $gr = $mysqli->query("SELECT COLUMN_NAME, EXTRA, GENERATION_EXPRESSION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '" . $mysqli->real_escape_string($table)
+            . "' ORDER BY ORDINAL_POSITION");
+        if ($gr) {
+            while ($g = $gr->fetch_row()) {
+                if (!backup_column_is_generated((string) $g[1], $g[2] === null ? null : (string) $g[2])) { $dumpCols[] = '`' . str_replace('`', '``', (string) $g[0]) . '`'; }
+            }
+            $gr->close();
+        }
+        $selList = $dumpCols ? implode(', ', $dumpCols) : '*';
+        $dr = $mysqli->query("SELECT {$selList} FROM {$qt}", MYSQLI_USE_RESULT);
         if ($dr) {
+            // IT-RT5: a BIT column comes back as decimal text ('21'), which does not load into a bit(5); it is written as a bit literal (b'10101')
+            $bitCols = [];
+            foreach ($dr->fetch_fields() as $fld) {
+                if ($fld->type === MYSQLI_TYPE_BIT) { $bitCols[$fld->name] = true; }
+            }
             while ($row = $dr->fetch_assoc()) {
-                $cols = array_map(fn($c) => '`' . $mysqli->real_escape_string($c) . '`', array_keys($row));
-                $vals = array_map(fn($v) => is_null($v) ? 'NULL' : "'" . $mysqli->real_escape_string($v) . "'", array_values($row));
-                fwrite_ln($fh, "INSERT INTO `{$table}` (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ");");
+                $cols = array_map(fn($c) => '`' . str_replace('`', '``', (string) $c) . '`', array_keys($row));   // IT-RT14: a backtick is doubled (real_escape_string does not)
+                $vals = [];
+                foreach ($row as $cn => $v) {
+                    $vals[] = is_null($v) ? 'NULL' : (isset($bitCols[$cn]) && ctype_digit((string) $v) ? backup_bit_literal((string) $v) : "'" . $mysqli->real_escape_string($v) . "'");
+                }
+                fwrite_ln($fh, "INSERT INTO {$qt} (" . implode(', ', $cols) . ") VALUES (" . implode(', ', $vals) . ");");
             }
             $dr->close();
-            fwrite_ln($fh, "");
-        }
-    }
-
-    foreach ($views as $view) {
-        $vr = $mysqli->query("SHOW CREATE VIEW `{$mysqli->real_escape_string($view)}`");
-        if ($vr) {
-            $row = $vr->fetch_assoc();
-            $sql = $row['Create View'] ?? '';
-            $vr->close();
-            fwrite_ln($fh, "DROP VIEW IF EXISTS `{$view}`;");
-            fwrite_ln($fh, $sql . ";");
             fwrite_ln($fh, "");
         }
     }
@@ -116,13 +331,18 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     $tr = $mysqli->query("SHOW TRIGGERS");
     if ($tr) {
         while ($t = $tr->fetch_assoc()) {
-            $cr2 = $mysqli->query("SHOW CREATE TRIGGER `{$mysqli->real_escape_string($t['Trigger'])}`");
+            $qtr = '`' . str_replace('`', '``', (string) $t['Trigger']) . '`';   // IT-RT15: a backtick in an object name is doubled everywhere it is quoted
+            $cr2 = $mysqli->query("SHOW CREATE TRIGGER {$qtr}");
             if ($cr2) {
                 $row = $cr2->fetch_assoc();
                 $sql = $row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? '');
                 $cr2->close();
-                fwrite_ln($fh, "DROP TRIGGER IF EXISTS `{$t['Trigger']}`;");
-                fwrite_ln($fh, $sql . ";");
+                // IT-RT4: a BEGIN ... END body has bare ";" inside, so it needs its own delimiter (like the routines below)
+                fwrite_ln($fh, "DROP TRIGGER IF EXISTS {$qtr};");
+                fwrite_ln($fh, "DELIMITER $$");
+                fwrite_ln($fh, $sql);
+                fwrite_ln($fh, '$$');   // IT-RT5: on its own line - a body ending in a "-- comment" would swallow a "$$" glued to it
+                fwrite_ln($fh, "DELIMITER ;");
                 fwrite_ln($fh, "");
             }
         }
@@ -144,7 +364,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
             if (!$rr) continue;
             while ($routine = $rr->fetch_assoc()) {
                 $rName = $routine['Name'];
-                $cr3 = $mysqli->query("SHOW CREATE {$routineType} `{$mysqli->real_escape_string($rName)}`");
+                $qrn = '`' . str_replace('`', '``', (string) $rName) . '`';
+                $cr3 = $mysqli->query("SHOW CREATE {$routineType} {$qrn}");
                 if (!$cr3) continue;
                 $row = $cr3->fetch_assoc();
                 // MySQL/MariaDB names this column "Create Function"/"Create Procedure" (title case),
@@ -157,14 +378,33 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 $sql = $row['Create ' . ucfirst(strtolower($routineType))] ?? '';
                 $cr3->close();
                 if ($sql === '') continue;
-                fwrite_ln($fh, "DROP {$routineType} IF EXISTS `{$rName}`;");
+                fwrite_ln($fh, "DROP {$routineType} IF EXISTS {$qrn};");
                 fwrite_ln($fh, "DELIMITER $$");
-                fwrite_ln($fh, $sql . "$$");
+                fwrite_ln($fh, $sql);
+                fwrite_ln($fh, '$$');   // IT-RT5: own line (see the trigger loop)
                 fwrite_ln($fh, "DELIMITER ;");
                 fwrite_ln($fh, "");
             }
             $rr->close();
         }
+    }
+
+    // IT-RT5: views come AFTER the triggers and routines: a view may call a stored function, which must exist when the view is created.
+    // IT-RT7: and after the views they select from (a view over another view failed to restore when its name sorted first): read every definition,
+    // then write each view after the views its text names (a name inside backticks; a false match only adds an ordering, a cycle is cut where it closes).
+    $viewSql = [];
+    foreach ($views as $view) {
+        $vr = $mysqli->query("SHOW CREATE VIEW `" . str_replace('`', '``', (string) $view) . "`");
+        if ($vr) {
+            $row = $vr->fetch_assoc();
+            $viewSql[$view] = (string) ($row['Create View'] ?? '');
+            $vr->close();
+        }
+    }
+    foreach (backup_order_views($viewSql) as $view) {
+        fwrite_ln($fh, "DROP VIEW IF EXISTS `" . str_replace('`', '``', (string) $view) . "`;");
+        fwrite_ln($fh, $viewSql[$view] . ";");
+        fwrite_ln($fh, "");
     }
 
     // Training ledger head, from the same snapshot as the rows dumped above.
@@ -182,8 +422,13 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         }
     }
 
-    // Ends the read-only snapshot opened above (nothing to commit).
-    $mysqli->query("COMMIT");
+    } finally {
+        // Ends the read-only snapshot opened above (nothing to commit), whether the dump finished or threw.
+        try { $mysqli->query("COMMIT"); } catch (\Throwable $e) { /* the connection is gone: nothing to restore */ }
+        if ($prevTz !== null && preg_match('/^(SYSTEM|[+-]\d{1,2}:\d{2}|[A-Za-z0-9_\/+-]{1,64})$/', $prevTz)) {
+            try { $mysqli->query("SET SESSION time_zone = '" . $mysqli->real_escape_string($prevTz) . "'"); } catch (\Throwable $e) { /* see above */ }   // the rest of the request keeps the company's zone
+        }
+    }
 
     fwrite_ln($fh, "SET FOREIGN_KEY_CHECKS = 1;");
     fwrite_ln($fh, "SET UNIQUE_CHECKS = 1;");
@@ -417,6 +662,7 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
 
     $ledgerHead = null;
     dump_database_streaming($mysqli, $sqlFile, $ledgerHead);
+    $restorable = backup_dump_restorable($mysqli, $sqlFile);
     zip_uploads(dirname(__DIR__, 2) . '/uploads', $uploadsZip);
 
     $commitHash = trim(@shell_exec('git log -1 --format=%H 2>/dev/null') ?: 'N/A');
@@ -472,6 +718,17 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     if ($snapshotFile !== null) {
         $final->addFile($snapshotFile, \ITFlow\Recovery\TableSnapshot::ENTRY);
     }
+    // IT-DS-8: sign every entry (name + SHA-256) with an HMAC keyed from the settings key, in its own clear-text entry, so deploy/restore_admin_zip.sh
+    // can refuse a zip whose db.sql / uploads.zip / manifest / file list was altered after this point. Written last: it covers everything above.
+    $signed = ['db.sql' => $sqlFile, 'uploads.zip' => $uploadsZip, 'version.txt' => $versionFile, $manifest['name'] => $manifest['path']];
+    if ($pgFile !== null && $pgDump === true) { $signed['rmm-postgres.dump'] = $pgFile; }
+    if ($snapshotFile !== null) { $signed[\ITFlow\Recovery\TableSnapshot::ENTRY] = $snapshotFile; }
+    $integrityJson = \ITFlow\Recovery\BackupIntegrity::build($signed, (string) ($GLOBALS['config_settings_enc_key'] ?? ''));
+    if ($integrityJson !== null) {
+        $final->addFromString(\ITFlow\Recovery\BackupIntegrity::ENTRY, $integrityJson);
+    } else {
+        error_log('Backup: no settings key available, the zip is not signed (restore_admin_zip.sh will need --allow-unsigned).');
+    }
     $zipClosed = $final->close();
     @chmod($finalZip, 0640);
 
@@ -480,23 +737,110 @@ function build_backup(mysqli $mysqli, string $type, string $backupDir): array {
     if ($snapshotFile !== null) { @unlink($snapshotFile); }
 
     $zipOk = $zipClosed && is_file($finalZip) && filesize($finalZip) > 0;
+    if ($zipOk && $restorable === null) {
+        @unlink($finalZip . '.unrestorable');   // IT-RT16: a stale marker of an earlier, refused run of the same name must not make a good zip look refused
+    }
+    if ($zipOk && $restorable !== null) {
+        @touch($finalZip . '.unrestorable');   // IT-RT14: prune_backups() and the pre-update "recent backup" reuse must not count this zip as a safety net
+        @chmod($finalZip . '.unrestorable', 0640);
+    }
     \ITFlow\Recovery\BackupStatus::finish($mysqli, $statusId, [
-        'ok'     => $zipOk,
+        'ok'     => $zipOk && $restorable === null,   // IT-RT9: a dump the restore tools would refuse is a failed backup, found today and not on the day of the restore
         'file'   => $finalZip,
         'size'   => $zipOk ? filesize($finalZip) : null,
         'sha256' => $zipOk ? (hash_file('sha256', $finalZip) ?: null) : null,
         'stores' => $stores,
-        'error'  => $zipOk ? null : 'the backup zip could not be finalized (disk full or permissions on the backups folder)',
+        'error'  => !$zipOk ? 'the backup zip could not be finalized (disk full or permissions on the backups folder)' : $restorable,
     ]);
 
-    return ['path' => $finalZip, 'name' => basename($finalZip)];
+    return ['path' => $finalZip, 'name' => basename($finalZip), 'restorable' => $restorable === null, 'restorable_reason' => $restorable];   // IT-RT10: callers can tell the admin
+}
+
+/**
+ * IT-RT9: the restore tools (deploy/restore_admin_zip.sh, the setup wizard, the restore drill) read db.sql through deploy/lib/sql_dump_filter.php and refuse what
+ * it does not accept (for example a /* comment *\/ inside a trigger or routine body); that used to show only on the day of the restore. The fresh dump is run
+ * through the same checker now. Returns null when it passes (or the checker is not installed), else the reason, which names the line and the statement type.
+ */
+function backup_dump_restorable(mysqli $mysqli, string $sqlFile): ?string {
+    $filter = dirname(__DIR__, 2) . '/deploy/lib/sql_dump_filter.php';
+    if (!is_file($filter)) {
+        return null;
+    }
+    require_once $filter;
+    $fh = @fopen($sqlFile, 'rb');
+    if (!$fh) {
+        return null;
+    }
+    try {
+        // IT-RT14: the schemas on the server (other than this one) and this schema's own name go to the checker, as the restore tools give them. The DEFINER / privilege checks
+        // (which need the account the restore will use, unknown here) are NOT part of this check: it passes what the statement allowlist accepts, and those two run at restore time.
+        $deny = [];
+        $own = '';
+        $ci = false;
+        try {
+            $own = (string) ($mysqli->query('SELECT DATABASE()')->fetch_row()[0] ?? '');
+            foreach ($mysqli->query('SHOW DATABASES') as $r) {
+                $deny[] = (string) reset($r);
+            }
+            $ci = in_array((string) ($mysqli->query('SELECT @@lower_case_table_names')->fetch_row()[0] ?? '0'), ['1', '2'], true);
+        } catch (\Throwable $e) {
+            $deny = [];
+        }
+        $f = new RivetSqlDumpFilter($deny, (string) $mysqli->server_info);
+        if ($own !== '' && method_exists($f, 'setOwnSchema')) {
+            $f->setOwnSchema($own, $ci);
+        }
+        $t0 = microtime(true);
+        $f->run($fh);
+        // IT-RT15: the DEFINER check needs the account the restore will use (unknown here), so it cannot refuse; a definer that is not this connection's account is logged,
+        // because the restore tools will refuse it unless they run as that account (or with RIVETIT_RESTORE_ALLOW_PRIVILEGED=1)
+        try {
+            $cu = strtolower((string) ($mysqli->query('SELECT CURRENT_USER()')->fetch_row()[0] ?? ''));
+            foreach ($f->definers() as $d) {
+                if ($cu !== '' && strtolower((string) $d) !== $cu) {
+                    error_log('Backup: db.sql has an object with DEFINER ' . substr((string) $d, 0, 80) . ' (this account is ' . substr($cu, 0, 80) . '): the restore tools refuse it unless run as that account');
+                    break;
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+        $ms = (int) round((microtime(true) - $t0) * 1000);
+        if ($ms > 5000) {
+            error_log('Backup: restore check of db.sql took ' . $ms . ' ms (' . (int) @filesize($sqlFile) . ' bytes)');   // IT-RT14: the check re-reads the whole dump (about 9 MB/s)
+        }
+
+        return null;
+    } catch (RuntimeException $e) {
+        $why = 'the backup was written, but its db.sql would be refused by the restore tools: ' . substr($e->getMessage(), 0, 300) . ' (open db.sql at that line, fix the object it names and back up again)';
+        error_log('Backup: ' . $why);
+
+        return $why;
+    } finally {
+        fclose($fh);
+    }
 }
 
 function prune_backups(string $backupDir, int $retainCount): void {
     $files = glob($backupDir . '/itflow_*.zip') ?: [];
     usort($files, fn($a, $b) => filemtime($b) - filemtime($a)); // newest first
-    foreach (array_slice($files, $retainCount) as $old) {
-        @unlink($old);
+    // IT-RT14: a zip the restore tools would refuse (marker "<zip>.unrestorable", written by build_backup) does not take a retention slot: a run of refused nightly dumps used to
+    // push every restorable backup out. Restorable zips are counted among themselves; a refused one is kept only while it is among the newest $retainCount files overall.
+    // IT-RT16: and at most half the retention count (at least one) of them, so a run of refused backups holds at most 1.5x the retention on a disk-tight host
+    $restorableSeen = 0;
+    $refusedKept = 0;
+    $refusedMax = max(1, intdiv($retainCount, 2));
+    foreach ($files as $i => $f) {
+        $marked = is_file($f . '.unrestorable');
+        if ($marked ? ($i < $retainCount && ++$refusedKept <= $refusedMax) : ++$restorableSeen <= $retainCount) {
+            continue;
+        }
+        @unlink($f);
+        @unlink($f . '.unrestorable');
+    }
+    foreach (glob($backupDir . '/itflow_*.zip.unrestorable') ?: [] as $m) {
+        if (!is_file(substr($m, 0, -strlen('.unrestorable')))) {
+            @unlink($m);   // the zip is gone (deleted by hand or by an older prune)
+        }
     }
 }
 
@@ -614,8 +958,13 @@ if (isset($_GET['backup_download_fresh'])) {
         flash_alert(htmlspecialchars($e->getMessage(), ENT_QUOTES), 'error');
         redirect();
     }
-    register_shutdown_function(function() use ($result) { @unlink($result['path']); });
+    register_shutdown_function(function() use ($result) { @unlink($result['path']); @unlink($result['path'] . '.unrestorable'); });   // IT-RT15: the marker too (it was left behind in the temp directory)
 
+    if (empty($result['restorable'])) {
+        // IT-RT13: a download cannot carry a flash message: say it in the header and the audit log
+        header('X-Backup-Restorable: no');
+        logAction('System', 'Backup Download', "$session_name downloaded a manual backup that the restore tools would REFUSE (" . substr((string) ($result['restorable_reason'] ?? ''), 0, 200) . ')');
+    }
     header('Content-Type: application/zip');
     header('Content-Disposition: attachment; filename="' . $result['name'] . '"');
     header('Content-Length: ' . filesize($result['path']));
@@ -645,7 +994,13 @@ if (isset($_GET['backup_save'])) {
     logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server");
     $s3_ok = backup_upload_to_s3($result['path'], $result['name']);
     $s3_note = $config_backup_s3_enabled ? ($s3_ok ? ' and uploaded to remote storage' : ' (remote storage upload failed - check Admin > Backup)') : '';
-    flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    if (!empty($result['restorable'])) {   // IT-RT17: a backup the restore tools would refuse is never announced as a plain success first
+        flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
+    }
+    if (empty($result['restorable'])) {
+        // IT-RT10: written, but the restore tools would refuse its db.sql: say so instead of a bare success
+        flash_alert('Backup ' . htmlspecialchars((string) $result['name'], ENT_QUOTES) . $s3_note . ' was written, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
+    }
     redirect();
 }
 
@@ -672,9 +1027,14 @@ if (isset($_GET['backup_s3_now'])) {
     }
     $s3_ok = backup_upload_to_s3($result['path'], $result['name'], true);
     @unlink($result['path']);
+    @unlink($result['path'] . '.unrestorable');   // IT-RT15
     if ($s3_ok) {
         logAction('System', 'Backup S3', "$session_name backed up {$result['name']} to remote storage");
-        flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage");
+        if (!empty($result['restorable'])) { flash_alert("Backup <strong>{$result['name']}</strong> uploaded to remote storage"); }   // IT-RT17
+        if (empty($result['restorable'])) {
+            // IT-RT13: uploaded, but the restore tools would refuse its db.sql: not a bare success
+            flash_alert('This backup was uploaded, but the restore tools would refuse its database dump: ' . htmlspecialchars((string) ($result['restorable_reason'] ?? ''), ENT_QUOTES), 'error');
+        }
     } else {
         flash_alert('Remote storage upload failed: ' . htmlspecialchars($GLOBALS['backup_s3_last_error'] ?: 'unknown error', ENT_QUOTES), 'error');
     }
@@ -723,6 +1083,7 @@ if (isset($_GET['backup_delete'])) {
     $path = $BACKUP_DIR . '/' . $safe;
     if (is_file($path)) {
         @unlink($path);
+        @unlink($path . '.unrestorable');   // IT-RT16: the marker goes with its zip
         logAction('System', 'Backup Delete', "$session_name deleted backup $safe");
         flash_alert("Backup <strong>$safe</strong> deleted", 'error');
     }
@@ -752,6 +1113,13 @@ if (isset($_POST['save_backup_settings'])) {
     redirect();
 }
 
+// IT-DS-35: where the S3 secret key would be sent: the custom endpoint, else the regional AWS host.
+function backupS3Retargeted(string $oldEndpoint, string $oldRegion, string $newEndpoint, string $newRegion): bool {
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $dest = static fn (string $e, string $r): string => trim($e) !== '' ? $e : 's3.' . strtolower(trim($r) ?: 'us-east-1') . '.amazonaws.com';
+    return integrationRetargeted($dest($oldEndpoint, $oldRegion), $dest($newEndpoint, $newRegion));
+}
+
 // ── Save Remote Storage (S3) settings ──────────────────────────────────────────
 if (isset($_POST['save_backup_s3_settings'])) {
     validateCSRFToken($_POST['csrf_token']);
@@ -768,14 +1136,20 @@ if (isset($_POST['save_backup_s3_settings'])) {
 
     // Blank = keep whatever's already saved (same "don't overwrite a secret
     // with nothing" convention as Comet's admin password).
+    $s3_secret_dropped = false;
     if (trim($_POST['config_backup_s3_secret_key'] ?? '') !== '') {
         $s3_secret = mysqli_real_escape_string($mysqli, encryptSetting(trim($_POST['config_backup_s3_secret_key'])));
         $set .= ", config_backup_s3_secret_key = '$s3_secret'";
+    } elseif ($config_backup_s3_secret_key !== '' && backupS3Retargeted((string) $config_backup_s3_endpoint, (string) $config_backup_s3_region, sanitizeInput($_POST['config_backup_s3_endpoint'] ?? ''), sanitizeInput($_POST['config_backup_s3_region'] ?? '') ?: 'us-east-1')) {
+        // IT-DS-35: the stored secret key belongs to the storage service it was entered for. A different endpoint (or region, for AWS) never receives it:
+        // it is removed, offsite copies are switched off, and the key is typed again.
+        $set .= ", config_backup_s3_secret_key = NULL, config_backup_s3_enabled = 0";
+        $s3_secret_dropped = true;
     }
 
     mysqli_query($mysqli, "UPDATE settings SET $set WHERE company_id = 1");
-    logAction('Settings', 'Edit', "$session_name updated backup remote storage (S3) settings");
-    flash_alert('Remote storage settings saved');
+    logAction('Settings', 'Edit', "$session_name updated backup remote storage (S3) settings" . ($s3_secret_dropped ? ' (storage address changed: stored secret key removed, offsite copies switched off)' : ''));
+    flash_alert($s3_secret_dropped ? 'Remote storage settings saved. The storage address changed, so the stored secret key was removed and offsite copies switched off: enter the secret key again.' : 'Remote storage settings saved', $s3_secret_dropped ? 'warning' : 'success');
     redirect();
 }
 
@@ -795,6 +1169,11 @@ if (isset($_POST['backup_s3_test'])) {
     // save handler above.
     $test_secret = trim($_POST['config_backup_s3_secret_key'] ?? '');
     if ($test_secret === '') {
+        // IT-DS-35: the saved key is only ever used against the address it was saved for.
+        if (backupS3Retargeted((string) $config_backup_s3_endpoint, (string) $config_backup_s3_region, sanitizeInput($_POST['config_backup_s3_endpoint'] ?? ''), sanitizeInput($_POST['config_backup_s3_region'] ?? '') ?: 'us-east-1')) {
+            flash_alert('The storage address is different from the saved one, so the saved secret key is not used for this test. Enter the secret key to test it.', 'warning');
+            redirect();
+        }
         $test_secret = $config_backup_s3_secret_key;
     }
 
@@ -820,14 +1199,27 @@ require_once __DIR__ . '/backup_recovery.php';
 // ── Master key reveal ─────────────────────────────────────────────────────────
 if (isset($_POST['backup_master_key'])) {
     validateCSRFToken($_POST['csrf_token']);
-    $password = $_POST['password'];
-    $sql = mysqli_query($mysqli, "SELECT * FROM users WHERE user_id = $session_user_id");
+    $password = (string) ($_POST['password'] ?? '');
+    $uid = intval($session_user_id);
+    // Password-guessing lock (IT-DS-74): five wrong passwords in 15 minutes stop this form for that account.
+    $recent_fail = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM logs WHERE log_type = 'Master Key' AND log_user_id = $uid AND log_description LIKE '%failed to retrieve%' AND log_created_at > (NOW() - INTERVAL 15 MINUTE)"));
+    if (intval($recent_fail[0] ?? 0) >= 5) {
+        flash_alert('Too many incorrect passwords. Try again in 15 minutes.', 'error');
+        redirect();
+    }
+    $sql = mysqli_query($mysqli, "SELECT * FROM users WHERE user_id = $uid");
     $row = mysqli_fetch_assoc($sql);
     if (password_verify($password, $row['user_password'])) {
         $site_encryption_master_key = decryptUserSpecificKey($row['user_specific_encryption_ciphertext'], $password);
+        if (!is_string($site_encryption_master_key) || $site_encryption_master_key === '') {
+            // Vault v3 wraps cannot be opened by this legacy path: never print an empty key and never log it as retrieved (IT-DS-75).
+            flash_alert('This account uses the newer credential vault key format, which cannot be exported here. Nothing was revealed. Use the key-file tooling (docs/KEY_MANAGEMENT.md) for disaster-recovery escrow.', 'error');
+            redirect();
+        }
         logAction('Master Key', 'Download', "$session_name retrieved the master encryption key");
         appNotify('Master Key', "$session_name retrieved the master encryption key");
-        echo "<div class='alert alert-warning mt-2'><strong>Master Encryption Key:</strong><br><code>$site_encryption_master_key</code></div>";
+        echo "<div class='alert alert-warning mt-2'><strong>Master Encryption Key:</strong><br><code>" . htmlspecialchars($site_encryption_master_key, ENT_QUOTES) . "</code></div>";
+        exit;
     } else {
         logAction('Master Key', 'Download', "$session_name failed to retrieve the master encryption key");
         flash_alert('Incorrect password.', 'error');
@@ -846,6 +1238,12 @@ if (isset($_GET['cron_backup']) && php_sapi_name() === 'cli') {
         exit(1);
     }
     prune_backups($BACKUP_DIR, $config_backup_retain_count);
+    if (empty($result['restorable'])) {
+        // IT-RT14: never log "completed" and print "saved" for a dump the restore tools would refuse (BackupStatus recorded the run as failed)
+        logApp('Backup', 'error', 'Auto-backup ' . $result['name'] . ' was written but would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
+        fwrite(STDERR, "Auto-backup written but NOT restorable: {$result['name']}\n");
+        exit(1);
+    }
     logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
     echo "Auto-backup saved: {$result['name']}\n";
     exit;

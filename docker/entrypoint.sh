@@ -124,9 +124,19 @@ restore_from_backup() {
     # `docker compose logs` IS the operator's window into what's happening,
     # and that logfile isn't even on a persisted volume here. Plain stdout
     # keeps restore progress visible where an operator will actually look.
+    #
+    # IT-RT4: the default restore test-imports the dump on a private temporary database SERVER. This image carries only the client
+    # (default-mysql-client), so without a server binary, and without RIVETIT_RESTORE_SCRATCH_DEFAULTS pointing at an isolated server, the
+    # test import is skipped (the statement allowlist and the sandboxed client still run). Set RIVETIT_RESTORE_SCRATCH_DEFAULTS in the
+    # container's environment to a root-owned defaults file for such a server to keep it.
+    restore_extra=()
+    if [ -z "${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" ] && ! command -v mariadbd >/dev/null 2>&1 && ! command -v mysqld >/dev/null 2>&1; then
+        echo "entrypoint: no database server binary in this image and no RIVETIT_RESTORE_SCRATCH_DEFAULTS: restoring without the test import (--skip-test-import); the dump is still checked by the statement allowlist." >&2
+        restore_extra=(--skip-test-import)
+    fi
     if ! "${APP_DIR}/deploy/restore.sh" --app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" \
         --passphrase-file="${RESTORE_PASSPHRASE_FILE}" --confirm-restore \
-        --no-pre-restore-backup-confirmed; then
+        --no-pre-restore-backup-confirmed "${restore_extra[@]}"; then
         echo "entrypoint: deploy/restore.sh failed (see /var/log/itflow-restore.log inside the container). config.php exists but config_enable_setup was left enabled, so /setup is still reachable to retry or fall back to a fresh install." >&2
         return 0
     fi

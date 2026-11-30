@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Shared setup for tests/secauthz_*.php (pre-launch authorization fixes). Runs the REAL handler blocks out of the
  * source files against a THROWAWAY schema-only database: the block `if (isset($_POST['x'])) {...}` is cut out with
@@ -36,6 +37,7 @@ function validateCSRFToken($t = null) {}
 function flash_alert($m, $t = 'success') { $GLOBALS['T_flash'][] = [(string) $m, $t]; }
 function redirect($u = '') { throw new SecRedirect((string) $u); }
 function logAction(...$a) { $GLOBALS['T_log'][] = $a; }
+function logPlain($v) { return (string) $v; }
 function customAction(...$a) {}
 function enforceUserPermission($module, $level = 1) {
     if (($GLOBALS['T_perm'][$module] ?? 0) < $level) { throw new SecDenied("$module>=$level"); }
@@ -53,6 +55,9 @@ function sec_fn(array $names, string $file = SECAUTHZ_ROOT . '/functions.php'): 
     }
 }
 sec_fn(['sanitizeInput', 'enforceClientAccess', 'getFieldById', 'cleanInput', 'randomString']);
+require_once SECAUTHZ_ROOT . '/includes/security_policy.php';   // client/post.php handlers call secPasswordHash() (IT-RT-IT-AUTH-6)
+require_once SECAUTHZ_ROOT . '/includes/ticket_outtake_gate.php';   // functions.php calls ticketClosedStatusId() (RR3-5)
+require_once SECAUTHZ_ROOT . '/includes/access_guard.php';   // IT-RT6: agent/post/project.php calls ticketProjectOutsideClient() (functions.php loads it in production)
 
 /** Source of the top-level `if (isset($_POST|$_GET['key'])) {...}` block. */
 function sec_block(string $relFile, string $key): string {
@@ -89,9 +94,11 @@ function sec_run(string $relFile, string $key, array $post, array $globals = [])
     foreach ($globals as $k => $v) { $GLOBALS[$k] = $v; }
     $block = sec_block($relFile, $key);
     $block = preg_replace("/require_once '([a-z_]+_model\\.php)'/", "require '\$1'", $block);   // re-run the model per call
+    // IT-RT13: a handler block that requires an include relative to ITS OWN folder (require_once __DIR__ . '/../../includes/x.php') is eval'd here, where __DIR__ is tests/: point it at the repo
+    $block = str_replace("__DIR__ . '/../../includes/", var_export(dirname(__DIR__), true) . " . '/includes/", $block);
     $names = ['mysqli', 'client_id', 'session_user_id', 'session_name', 'session_is_admin', 'session_client_id', 'session_contact_id', 'session_contact_primary',
         'session_contact_name', 'session_contact_is_technical_contact', 'config_mail_from_email', 'config_mail_from_name', 'config_invoice_from_email',
-        'config_invoice_from_name', 'config_quote_from_email', 'config_quote_from_name', 'config_ticket_from_email', 'config_ticket_from_name'];
+        'config_invoice_from_name', 'config_quote_from_email', 'config_quote_from_name', 'config_ticket_from_email', 'config_ticket_from_name', 'session_ip', 'session_email', 'session_contact_email', 'session_company_name', 'config_app_name', 'config_smtp_host', 'config_smtp_provider', 'config_ticket_prefix', 'config_base_url'];   // IT-RT14; IT-RT17: the ticket prefix and base URL the handlers read: the own-password-change handlers read these
     $fn = function () use ($block, $names) {
         eval('global $' . implode(',$', $names) . '; ' . $block);
     };

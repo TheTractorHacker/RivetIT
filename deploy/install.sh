@@ -17,6 +17,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/cron_manager.sh
+source "${SCRIPT_DIR}/lib/cron_manager.sh"
+# shellcheck source=./lib/nginx_login_limit.sh
+source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -87,7 +91,11 @@ UPLOAD_SUBDIRS=(contracts clients custom documents document_templates expenses k
 DOMAIN=""
 APP_DIR=""
 DB_NAME=""
+USE_EXISTING_KEYFILE_ARG=0   # IT-RT4: --use-existing-keyfile: with --keyfile, accept a key file that already exists (a re-run, or one placed first)
+KEYFILE_ARG=""   # IT-RT3: --keyfile=<abs path>: a key file of this instance's own; unset = the host key ring (/etc/rivetit/keys.json), shared by its instances
 PROXY_MODE=0
+REAL_IP_WRITTEN=0
+PROXY_CIDR=""   # IT-DS-29: address range(s) of the reverse proxy(ies) that connect to this box in --proxy-mode (set_real_ip_from)
 SKIP_FIREWALL=0
 SKIP_FAIL2BAN=0
 SKIP_TLS=0
@@ -111,6 +119,9 @@ COMPANY_EMAIL=""
 WEBSITE=""
 RESTORE_FROM=""
 RESTORE_PASSPHRASE_FILE=""
+RESTORE_ALLOW_UNSIGNED=0
+RESTORE_SETTINGS_KEY_FILE=""
+RESTORE_ALLOW_UNAUTH=0
 INSTALL_BACKUP_TIMERS=0
 # RMM Agent Builder (deploy/setup-build-host.sh): "" = not decided (asked interactively, defaults to no unattended), 1 = install, 0 = skip.
 # The unattended switch is the environment variable RIVETIT_WITH_BUILD_HOST=1|0 (the flags --with-build-host / --no-build-host win over it).
@@ -148,12 +159,34 @@ Deployment options:
   --app-dir=<path>          Webroot for this instance (default: /var/www/<domain>)
   --db-name=<name>          MariaDB database + username (default: derived
                             from --domain, sanitized to [a-z0-9_])
+  --keyfile=<abs path>      Key file of its own for this instance. The installer
+                            creates it as root (root:www-data 0640, its folder
+                            0750 if it has to create that) before the app
+                            setup runs. A file that already exists is refused
+                            unless --use-existing-keyfile is also given.
+                            Not combinable with --restore-from (a restore puts
+                            the backup's key file back; see restore.sh
+                            --key-file-dest). Default (no --keyfile): the host's
+                            key ring /etc/rivetit/keys.json, which the app
+                            setup creates on the first install (as root: only
+                            if /etc/rivetit already exists and is writable by
+                            www-data; otherwise it warns and the install runs
+                            on the config.php key until you create it with
+                            keys_cli.php generate) and every later instance on
+                            the box shares.
+  --use-existing-keyfile    With --keyfile: use that file although it already
+                            exists.
   --proxy-mode              This box sits behind an existing external reverse
                             proxy that already terminates public TLS
                             elsewhere. Skips certbot; generates a self-signed
                             backend cert instead, and configures the vhost so
                             nginx's own redirects stay relative (no internal
                             hostname/port ever leaks to an end user).
+  --proxy-cidr=<list>       With --proxy-mode: comma-separated address(es) or CIDR range(s) of the reverse
+                            proxy(ies) that connect to this box, e.g. 10.0.0.5 or 10.0.0.0/24. Used
+                            for nginx set_real_ip_from so the login rate limit and fail2ban see the
+                            real client address, not the proxy. Without it (or with --local-proxies=0)
+                            no real_ip rules are written, and X-Forwarded-For is never trusted.
   --skip-tls                 Skip certbot AND proxy-mode's redirect tweaks —
                             serve a self-signed cert directly and leave real
                             TLS for you to configure later (e.g. no public
@@ -253,6 +286,19 @@ not prompted for — the restored backup already has all of that):
                             cannot know that ahead of time from the file
                             alone, so it never requires this flag for a
                             .zip, only passes it through when given.
+  --allow-unsigned          (.zip only) Pass --allow-unsigned to restore_admin_zip.sh:
+                            restore a zip whose HMAC signature is missing or does
+                            not verify (zips made before signing existed, or an
+                            install whose settings key was empty). Never the
+                            default; only after verifying where the zip came from.
+  --settings-key-file=<path>  Pass --settings-key-file to restore.sh /
+                            restore_admin_zip.sh: the file holding the original
+                            config_settings_enc_key (the .settings-key sidecar
+                            next to a backup.sh archive is found automatically;
+                            a zip signed under a key you must supply needs this).
+  --allow-unauthenticated   (backup-*.tar.gz.enc only) Pass --allow-unauthenticated
+                            to restore.sh: accept an archive in the old,
+                            unauthenticated format written before IT-DS-8.
 
   --help                           Show this help and exit.
 
@@ -270,6 +316,8 @@ parse_args() {
             --domain=*)          DOMAIN="${arg#*=}" ;;
             --app-dir=*)         APP_DIR="${arg#*=}" ;;
             --db-name=*)         DB_NAME="${arg#*=}" ;;
+            --keyfile=*)         KEYFILE_ARG="${arg#*=}" ;;
+            --use-existing-keyfile) USE_EXISTING_KEYFILE_ARG=1 ;;
             --proxy-mode)        PROXY_MODE=1 ;;
             --skip-firewall)     SKIP_FIREWALL=1 ;;
             --skip-fail2ban)     SKIP_FAIL2BAN=1 ;;
@@ -296,9 +344,13 @@ parse_args() {
             --company-email=*)   COMPANY_EMAIL="${arg#*=}" ;;
             --website=*)          WEBSITE="${arg#*=}" ;;
             --local-proxies=*)   LOCAL_PROXIES="${arg#*=}" ;;
+            --proxy-cidr=*)      PROXY_CIDR="${arg#*=}" ;;
             --cloudflare=*)      BEHIND_CLOUDFLARE="${arg#*=}" ;;
             --restore-from=*)              RESTORE_FROM="${arg#*=}" ;;
             --restore-passphrase-file=*)   RESTORE_PASSPHRASE_FILE="${arg#*=}" ;;
+            --allow-unsigned)              RESTORE_ALLOW_UNSIGNED=1 ;;
+            --settings-key-file=*)         RESTORE_SETTINGS_KEY_FILE="${arg#*=}" ;;
+            --allow-unauthenticated)       RESTORE_ALLOW_UNAUTH=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -359,6 +411,16 @@ default_db_name() {
 }
 
 validate_restore_args() {
+    # IT-RT4: --keyfile is checked here, at argument time (it used to fail at step 8, after the system was already changed)
+    if [[ -n "${KEYFILE_ARG}" ]]; then
+        [[ "${KEYFILE_ARG}" == /* ]] || die "--keyfile must be an absolute path (got '${KEYFILE_ARG}')."
+        [[ -z "${RESTORE_FROM}" ]] || die "--keyfile cannot be combined with --restore-from: a restore puts the backup's own key file back (deploy/restore.sh --key-file-dest sets where)."
+    elif [[ "${USE_EXISTING_KEYFILE_ARG}" -eq 1 ]]; then
+        die "--use-existing-keyfile only applies together with --keyfile=<abs path>."
+    fi
+    if [[ -z "${RESTORE_FROM}" ]] && { [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 || "${RESTORE_ALLOW_UNAUTH}" -eq 1 || -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; }; then
+        die "--allow-unsigned / --allow-unauthenticated / --settings-key-file only apply together with --restore-from."
+    fi
     if [[ -n "${RESTORE_FROM}" || -n "${RESTORE_PASSPHRASE_FILE}" ]]; then
         [[ -n "${RESTORE_FROM}" ]] || die "--restore-passphrase-file was given without --restore-from — both are required together."
         [[ -f "${RESTORE_FROM}" ]] || die "--restore-from '${RESTORE_FROM}' does not exist."
@@ -373,6 +435,15 @@ validate_restore_args() {
         # for .zip either way.
         if [[ "${RESTORE_FROM}" != *.zip && -z "${RESTORE_PASSPHRASE_FILE}" ]]; then
             die "--restore-from was given without --restore-passphrase-file — both are required together (unless --restore-from ends in .zip, which only sometimes needs one - see --help)."
+        fi
+        if [[ "${RESTORE_FROM}" == *.zip && "${RESTORE_ALLOW_UNAUTH}" -eq 1 ]]; then
+            die "--allow-unauthenticated applies to a backup-*.tar.gz.enc (restore.sh); an in-app .zip uses --allow-unsigned."
+        fi
+        if [[ "${RESTORE_FROM}" != *.zip && "${RESTORE_ALLOW_UNSIGNED}" -eq 1 ]]; then
+            die "--allow-unsigned applies to an in-app .zip (restore_admin_zip.sh); a backup-*.tar.gz.enc uses --allow-unauthenticated."
+        fi
+        if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" && ! -f "${RESTORE_SETTINGS_KEY_FILE}" ]]; then
+            die "--settings-key-file '${RESTORE_SETTINGS_KEY_FILE}' does not exist."
         fi
         if [[ -n "${RESTORE_PASSPHRASE_FILE}" ]]; then
             [[ -f "${RESTORE_PASSPHRASE_FILE}" ]] || die "--restore-passphrase-file '${RESTORE_PASSPHRASE_FILE}' does not exist."
@@ -417,6 +488,10 @@ normalize_yes_no() {
 }
 
 validate_network_args() {
+    if [[ -n "${PROXY_CIDR}" ]]; then
+        [[ "${PROXY_MODE}" -eq 1 ]] || die "--proxy-cidr only makes sense with --proxy-mode."
+        rivetit_valid_proxy_list "${PROXY_CIDR}" || die "--proxy-cidr must be a comma-separated list of IP addresses or CIDR ranges (IPv4 prefix /8 or longer; never 0.0.0.0/0): got '${PROXY_CIDR}'."
+    fi
     if [[ -n "${LOCAL_PROXIES}" ]]; then
         [[ "${LOCAL_PROXIES}" =~ ^[0-9]+$ && "${LOCAL_PROXIES}" -le 10 ]] || die "--local-proxies must be a whole number from 0 to 10 (got: ${LOCAL_PROXIES})."
     fi
@@ -584,6 +659,27 @@ provision_app_code() {
     fi
 }
 
+# detect_web_user(): the account the PHP-FPM pool this installer set up runs as (the account that owns the application tree and that
+# application code must be dropped to), from the pool file, defaulting to the Debian/Ubuntu www-data. Never from file ownership.
+detect_web_user() {
+    local pool="/etc/php/${PHP_VERSION}/fpm/pool.d/www.conf" u=""
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_PHP_POOL_FILE:-}" ]] && pool="${RIVETIT_PHP_POOL_FILE}"   # test hook
+    [[ -r "${pool}" ]] && u="$(sed -n -E 's/^[[:space:]]*user[[:space:]]*=[[:space:]]*([A-Za-z_][A-Za-z0-9_-]*)[[:space:]]*$/\1/p' "${pool}" | head -n 1)"
+    [[ -n "${u}" ]] || u="www-data"
+    [[ "${u}" == "www-data" ]] || warn "The PHP-FPM pool runs as '${u}', but this installer owns the application tree as www-data; recording '${u}' as the web user."
+    printf '%s' "${u}"
+}
+
+# record_web_user(): write the root-owned web-user record that backup.sh / restore*.sh / the drill read (deploy/install-trusted-tooling.sh
+# --web-user), as soon as the account exists. Without it every root-run tool refuses to run application code (review IR15).
+record_web_user() {
+    local u; u="$(detect_web_user)"
+    id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist (is php-fpm installed?); cannot record it for the backup/restore tooling."
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user-only --web-user="${u}" \
+        || die "Could not record '${u}' as the web user (see above); the backup and restore tools would refuse to run."
+    success "Recorded '${u}' as the application account for the root-run tooling."
+}
+
 setup_upload_dirs() {
     info "Ensuring uploads/ and backups/ directories exist..."
     local d
@@ -592,19 +688,45 @@ setup_upload_dirs() {
         # Placeholder that denies directory listing — already tracked in
         # git for every directory except uploads/contracts (see
         # .gitignore), so only create it when actually missing.
-        [[ -f "${APP_DIR}/uploads/${d}/index.php" ]] || : > "${APP_DIR}/uploads/${d}/index.php"
+        # IT-RT19: created by the web user (runuser), never by root by name inside a tree the web user owns (a planted symlink would be followed).
+        if [[ ! -e "${APP_DIR}/uploads/${d}/index.php" && ! -L "${APP_DIR}/uploads/${d}/index.php" ]]; then
+            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${d}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${d}/index.php."
+        fi
     done
     mkdir -p "${APP_DIR}/backups"
+}
+
+# IT-RT18: config.php is made 640 by the web user itself (setup_cli.php already created it www-data-owned): root never chmod/chowns a name the web
+# user can swap for a symlink to another file.
+install_fix_config_perms() {
+    local c="${APP_DIR}/config.php"
+    [[ -f "${c}" && ! -L "${c}" ]] || return 0
+    command -v runuser >/dev/null 2>&1 || die "runuser is required to set permissions on ${c} without following a web-planted link."
+    ( cd / && runuser -u www-data -- chmod 640 "${c}" ) || warn "Could not set 640 on ${c}."  # IT-RT20: www-data owns it (set_file_permissions chowns the literal www-data)
 }
 
 set_file_permissions() {
     info "Setting ownership (www-data:www-data) and permissions under ${APP_DIR}..."
     chown -R www-data:www-data "${APP_DIR}"
-    find "${APP_DIR}" -type d -exec chmod 750 {} +
-    find "${APP_DIR}" -type f -exec chmod 640 {} +
+    # IT-RT20: on a fresh install setup_upload_dirs runs BEFORE this chown (the dirs were still root-owned, so the placeholder could not be created): create it now, as the web user.
+    local _pd
+    for _pd in "${UPLOAD_SUBDIRS[@]}"; do
+        if [[ -d "${APP_DIR}/uploads/${_pd}" && ! -L "${APP_DIR}/uploads/${_pd}" && ! -e "${APP_DIR}/uploads/${_pd}/index.php" && ! -L "${APP_DIR}/uploads/${_pd}/index.php" ]]; then
+            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${_pd}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${_pd}/index.php."
+        fi
+    done
+    # IT-RT20: as the web user from /: it owns the tree after the chown, so a link it plants is never followed by root.
+    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type d -exec chmod 750 {} + ) || warn "Could not normalise directory modes under ${APP_DIR}."
+    ( cd / && runuser -u www-data -- find -P "${APP_DIR}" -xdev ! -type l -type f -exec chmod 640 {} + ) || warn "Could not normalise file modes under ${APP_DIR}."
 
     # Re-widen exactly what the app needs to write to or execute directly.
-    chmod -R u+rwX,g+rwX "${APP_DIR}/uploads" "${APP_DIR}/backups"
+    # IT-RT18: never through a symlink the web user planted (chmod -R follows a command-line symlink): refuse it, and walk with find -P -xdev.
+    local _d
+    for _d in uploads backups; do
+        if [[ -L "${APP_DIR}/${_d}" ]]; then die "${APP_DIR}/${_d} is a symlink; refusing to widen permissions through it. Remove it and re-run."; fi
+        # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
+        [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
+    done
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
     # top of the 640 these files already have from the chmod above — a
@@ -612,16 +734,16 @@ set_file_permissions() {
     # practice here since "other" still can't read it to run it, but it's
     # unintended and easy to avoid).
     if [[ -f "${APP_DIR}/scripts/setup_cli.php" ]]; then
-        chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php"
+        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/setup_cli.php" )
     fi
     if [[ -f "${APP_DIR}/scripts/update_cli.php" ]]; then
-        chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php"
+        ( cd / && runuser -u www-data -- chmod u+x,g+x "${APP_DIR}/scripts/update_cli.php" )
     fi
     if [[ -d "${APP_DIR}/deploy" ]]; then
-        find "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' -exec chmod u+x,g+x {} +
+        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
     if [[ -d "${APP_DIR}/cron" ]]; then
-        find "${APP_DIR}/cron" -maxdepth 1 -name '*.php' -exec chmod u+x,g+x {} +
+        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
     fi
     success "Ownership and permissions set."
 }
@@ -727,14 +849,13 @@ render_nginx_vhost() {
     # to start if the same zone name is defined in two included files).
     if [[ ! -f "${rate_limit_conf}" ]]; then
         info "Writing shared rate-limit zone: ${rate_limit_conf}"
-        # Deployed text: kept as it was before the RivetIT rename so boxes
-        # built before and after it get the same file (see REBRANDING.md).
-        cat > "${rate_limit_conf}" <<'EOF'
-# Shared across every ITFlow-Internal-IT vhost on this box, written once by
-# deploy/install.sh. Do not duplicate this zone name in another file under
-# conf.d/ — nginx refuses to start if the same zone is defined twice.
-limit_req_zone $binary_remote_addr zone=itflow_login:10m rate=5r/m;
-EOF
+        rivetit_login_limit_conf > "${rate_limit_conf}"
+    elif rivetit_login_limit_is_legacy "${rate_limit_conf}"; then
+        # IT-DS-29: written by an earlier installer: keyed on the connecting address for every method, so behind a proxy it was one
+        # bucket for everybody. Replace it (a hand-edited file is not recognised and is left alone).
+        info "Upgrading the shared rate-limit zone at ${rate_limit_conf} (POST only, per client address)."
+        backup_if_exists "${rate_limit_conf}"
+        rivetit_login_limit_conf > "${rate_limit_conf}"
     else
         info "Shared rate-limit zone already present at ${rate_limit_conf}; leaving as-is."
     fi
@@ -777,8 +898,17 @@ EOF
 
     # PROXY MODE vs DIRECT-TLS MODE — the template documents this exact
     # sed contract in its own header comment; kept in sync with it here.
+    REAL_IP_WRITTEN=0
     if [[ "${PROXY_MODE}" -eq 1 ]]; then
         sed -i '/# BEGIN DIRECT-TLS ONLY/,/# END DIRECT-TLS ONLY/d; /# __PROXY_MODE_BLOCK__/d; /# BEGIN PROXY-MODE ONLY/d; /# END PROXY-MODE ONLY/d' "${vhost_available}"
+        # IT-DS-29: real client address behind the proxy - only with a configured proxy range AND at least one local proxy.
+        if [[ "${LOCAL_PROXIES:-0}" -ge 1 ]] && rivetit_render_real_ip "${vhost_available}" "${PROXY_CIDR}"; then
+            REAL_IP_WRITTEN=1
+            info "Proxy mode: nginx takes the client address from X-Forwarded-For for connections from ${PROXY_CIDR}."
+        else
+            rivetit_render_real_ip "${vhost_available}" "" || true
+            warn "Proxy mode without --proxy-cidr (or with 0 local proxies): no real_ip rules written, so nginx sees the proxy's address for every user. The login limit now counts only POSTs, but is still one bucket for everybody; re-run with --proxy-cidr=<proxy address or range> to fix that."
+        fi
     else
         sed -i '/# BEGIN PROXY-MODE ONLY/,/# END PROXY-MODE ONLY/d; /# __PROXY_MODE_BLOCK__/d; /# BEGIN DIRECT-TLS ONLY/d; /# END DIRECT-TLS ONLY/d' "${vhost_available}"
     fi
@@ -941,13 +1071,19 @@ configure_fail2ban() {
     # Same reasoning as the PHP/MariaDB hardening steps: don't restart
     # fail2ban (and drop its current ban-state tracking) for a no-op
     # re-application of an already-identical jail on a multi-instance box.
-    if [[ -f "${dst}" ]] && cmp -s "${src}" "${dst}" && [[ -f "${filter_dst}" ]]; then
+    # IT-DS-29: in proxy mode with real_ip rules the jail also watches the backend port (8443); see rivetit_fail2ban_port.
+    local jail_rendered
+    jail_rendered="$(mktemp)"
+    rivetit_render_jail "${src}" "${jail_rendered}" "$(rivetit_fail2ban_port "${PROXY_MODE}" "${REAL_IP_WRITTEN:-0}")"
+    if [[ -f "${dst}" ]] && cmp -s "${jail_rendered}" "${dst}" && [[ -f "${filter_dst}" ]]; then
         info "fail2ban jail already up to date at ${dst}; not restarting fail2ban."
+        rm -f "${jail_rendered}"
         return 0
     fi
 
     backup_if_exists "${dst}"
-    cp "${src}" "${dst}"
+    cp "${jail_rendered}" "${dst}"
+    rm -f "${jail_rendered}"
     chmod 644 "${dst}"
     chown root:root "${dst}"
 
@@ -1123,6 +1259,9 @@ install_backup_timers() {
         warn "Created ${pass_file}. COPY IT TO AN OFFLINE PLACE NOW (password manager vault + a printed sealed copy): every encrypted backup is unreadable without it."
     fi
 
+    # The timers run as root: they execute a root-owned copy, never the web-user-writable app tree (IT-DS-28).
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user="$(detect_web_user)" --app-dir="${APP_DIR}"
+
     local unit
     for unit in backup restore-drill; do
         sed "s|\${APP_DIR}|${APP_DIR}|g" "${tpl}/itflow-${unit}.service" > "${unit_dir}/rivetit-${unit}-${safe_name}.service"
@@ -1130,6 +1269,8 @@ install_backup_timers() {
         chmod 644 "${unit_dir}/rivetit-${unit}-${safe_name}.service" "${unit_dir}/rivetit-${unit}-${safe_name}.timer"
         # A timer fires the service of the same name.
     done
+    # IT-RT20: the off-site drop-in is rendered by write_offsite_dropin (same parser as deploy/lib/offsite.sh); update.sh re-renders it on every run.
+    RIVETIT_UNIT_DIR="${unit_dir}" bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --units-only --dest=/usr/local/lib/rivetit  # renders the sandbox + off-site drop-ins
     systemctl daemon-reload
     systemctl enable --now "rivetit-backup-${safe_name}.timer" "rivetit-restore-drill-${safe_name}.timer"
     success "Installed backup timers: rivetit-backup-${safe_name}.timer (02:30) and rivetit-restore-drill-${safe_name}.timer (03:30)."
@@ -1137,35 +1278,56 @@ install_backup_timers() {
 }
 
 install_cron_manager_helper() {
-    local safe_name config_file config_temp sudoers_file sudoers_temp
-    safe_name="$(printf '%s' "${DOMAIN}" | tr -c 'a-zA-Z0-9' '-')"
-    config_file="/etc/rivetit/cron-manager-${safe_name}.json"
-    sudoers_file="/etc/sudoers.d/rivetit-cron-${safe_name}"
-
-    install -o root -g root -m 0755 "${APP_DIR}/deploy/cron_schedule.py" /usr/local/sbin/rivetit-cron-schedule
-    install -d -o root -g root -m 0755 /etc/rivetit
-    config_temp="$(mktemp)"
-    python3 - "${APP_DIR}" > "${config_temp}" <<'PY'
-import json
-import os
-import sys
-print(json.dumps({'app_root': os.path.realpath(sys.argv[1])}))
-PY
-    install -o root -g root -m 0644 "${config_temp}" "${config_file}"
-    rm -f "${config_temp}"
-
-    sudoers_temp="$(mktemp)"
-    printf 'www-data ALL=(root) NOPASSWD: /usr/local/sbin/rivetit-cron-schedule --set %s *, /usr/local/sbin/rivetit-cron-schedule --check %s *\n' "${safe_name}" "${safe_name}" > "${sudoers_temp}"
-    chmod 0440 "${sudoers_temp}"
-    visudo -cf "${sudoers_temp}" || die "Invalid Cron Manager sudoers rule"
-    install -o root -g root -m 0440 "${sudoers_temp}" "${sudoers_file}"
-    rm -f "${sudoers_temp}"
-    success "Cron Manager can edit schedules for ${DOMAIN}."
+    # Shared with deploy/install-cron-manager.sh (the narrow step for existing hosts): see deploy/lib/cron_manager.sh.
+    rivetit_install_cron_manager "${DOMAIN}" "${APP_DIR}" "${SCRIPT_DIR}"
+    info "Existing hosts can apply just this step: sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=${DOMAIN} --app-dir=${APP_DIR}"
 }
 
 # ---------------------------------------------------------------------------
 # Step 8: application-level setup (scripts/setup_cli.php)
 # ---------------------------------------------------------------------------
+# create_instance_keyfile (IT-RT4): make the --keyfile file as root. scripts/setup_cli.php runs as www-data and cannot create a file under /etc (or
+# /etc/rivetit itself), and a root-made file used to be refused afterwards ("a key file already exists"). The ring is generated by the app's own key code
+# as www-data into a private temp folder (root never runs the web user's PHP), then installed root:www-data 0640 in a root:www-data 0750 folder.
+_KEYFILE_TMP=""
+_keyfile_tmp_cleanup() {
+    [[ -n "${_KEYFILE_TMP}" && -d "${_KEYFILE_TMP}" && ! -L "${_KEYFILE_TMP}" ]] && rm -rf -- "${_KEYFILE_TMP}"
+    _KEYFILE_TMP=""
+}
+create_instance_keyfile() {
+    local kf="${KEYFILE_ARG}" kdir areal kreal parent work www_uid f
+    if [[ -e "${kf}" || -L "${kf}" ]]; then
+        [[ "${USE_EXISTING_KEYFILE_ARG}" -eq 1 ]] || die "The key file ${kf} already exists. Pass --use-existing-keyfile to install on it on purpose, or choose another --keyfile path."
+        [[ -f "${kf}" ]] || die "${kf} exists but is not a regular file."
+        info "Using the existing key file ${kf} (--use-existing-keyfile)."
+        return 0
+    fi
+    kdir="$(dirname -- "${kf}")"
+    # IT-RT5: compare REAL paths. "--keyfile=/srv/link/keys.json" with /srv/link -> the app folder passed a plain string-prefix test and the ring was
+    # installed in the web root before setup_cli refused it. realpath -m resolves the existing part of the path (symlinks included).
+    areal="$(realpath -- "${APP_DIR}" 2>/dev/null || echo "${APP_DIR}")"
+    kreal="$(realpath -m -- "${kdir}" 2>/dev/null || echo "${kdir}")"
+    case "${kreal%/}/" in "${areal%/}/"*) die "--keyfile ${kf} is inside the application folder ${APP_DIR} (it resolves to ${kreal}); keep it outside the web root." ;; esac
+    [[ -d "${kdir}" ]] || install -d -o root -g www-data -m 0750 -- "${kdir}" || die "Cannot create ${kdir} for the key file."
+    # IT-RT5: root never reads a file out of a folder the web user controls. The ring is made by www-data in a folder INSIDE a root-owned private
+    # parent (so www-data cannot rename or replace that folder), then the folder is taken back by root before anything is read, and the file must be a
+    # plain single-link file owned by www-data (no symlink to a root-only file, no hard link).
+    parent="$(mktemp -d)"; _KEYFILE_TMP="${parent}"; register_exit_hook _keyfile_tmp_cleanup
+    chmod 711 "${parent}"
+    work="${parent}/w"
+    install -d -o www-data -m 0700 -- "${work}"
+    ( cd "${APP_DIR}" && sudo -u www-data php -r 'require $argv[1] . "/vendor/autoload.php"; $r = \ITFlow\Crypto\KeyAdmin::generate($argv[2], true, ""); echo "Key file made (kid " . $r["kid"] . ", fingerprint " . $r["fingerprint"] . ")\n";' "${APP_DIR}" "${work}/keys.json" ) \
+        || die "Could not generate the key ring for ${kf}."
+    chown root:root "${work}"; chmod 700 "${work}"
+    f="${work}/keys.json"
+    www_uid="$(id -u www-data)"
+    [[ -f "${f}" && ! -L "${f}" && "$(stat -c '%h %u' -- "${f}")" == "1 ${www_uid}" ]] \
+        || die "The generated key ring ${f} is not a plain single-link file owned by www-data; refusing to copy it."
+    install -o root -g www-data -m 0640 -- "${f}" "${kf}" || die "Could not install the key file at ${kf}."
+    _keyfile_tmp_cleanup
+    success "Key file created at ${kf} (root:www-data 0640). Back it up OFFLINE, apart from the database dump."
+}
+
 run_app_setup() {
     if [[ -f "${APP_DIR}/config.php" ]]; then
         info "config.php already exists in ${APP_DIR}; scripts/setup_cli.php refuses to run again. Skipping app-level setup (already completed by a previous run)."
@@ -1180,6 +1342,15 @@ run_app_setup() {
         --database="${DB_NAME}"
         --base-url="${DOMAIN}"
     )
+    # IT-RT3: setup_cli.php refuses to adopt a key file that already exists unless told to. A production install on a box that already has the host key
+    # ring means exactly that (every instance on the box shares it); --keyfile gives this instance a file of its own instead.
+    if [[ -n "${KEYFILE_ARG}" ]]; then
+        [[ "${KEYFILE_ARG}" == /* ]] || die "--keyfile must be an absolute path."
+        create_instance_keyfile
+        setup_args+=("--keyfile=${KEYFILE_ARG}" --use-existing-keyfile)   # it exists now (made above, or the operator's with --use-existing-keyfile)
+    else
+        setup_args+=(--use-existing-keyfile)
+    fi
     add_opt_arg setup_args locale "${LOCALE}"
     add_opt_arg setup_args timezone "${TIMEZONE}"
     add_opt_arg setup_args currency "${CURRENCY}"
@@ -1227,13 +1398,10 @@ run_app_setup() {
     set -x
 
     if [[ "${setup_status}" -ne 0 ]]; then
-        die "scripts/setup_cli.php exited with status ${setup_status}. See its output above (no secret from this run was written to ${LOG_FILE})."
+        die "scripts/setup_cli.php exited with status ${setup_status}. See its output above (no secret from this run was written to ${LOG_FILE}). If it stopped over the key file, pass --keyfile=<abs path> for a file of this instance's own."
     fi
 
-    if [[ -f "${APP_DIR}/config.php" ]]; then
-        chmod 640 "${APP_DIR}/config.php"
-        chown www-data:www-data "${APP_DIR}/config.php"
-    fi
+    install_fix_config_perms
     success "Application setup complete."
 }
 
@@ -1252,6 +1420,21 @@ run_app_setup() {
 # setup_cli.php --config-only
 # deliberately does not set it, so a restore that fails partway still leaves
 # the box bouncing to /setup for a retry instead of claiming to be ready.
+# Argument lists for the two restore scripts (functions so tests/deploy_restore_passthrough.sh can check them with the real parsing).
+build_zip_restore_args() {
+    local -n out_ref="$1"
+    out_ref=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --confirm-restore --no-pre-restore-backup-confirmed)
+    if [[ -n "${RESTORE_PASSPHRASE_FILE}" ]]; then out_ref+=(--passphrase-file="${RESTORE_PASSPHRASE_FILE}"); fi
+    if [[ "${RESTORE_ALLOW_UNSIGNED}" -eq 1 ]]; then out_ref+=(--allow-unsigned); fi
+    if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; then out_ref+=(--settings-key-file="${RESTORE_SETTINGS_KEY_FILE}"); fi
+}
+build_tar_restore_args() {
+    local -n out_ref="$1"
+    out_ref=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --passphrase-file="${RESTORE_PASSPHRASE_FILE}" --confirm-restore --no-pre-restore-backup-confirmed)
+    if [[ "${RESTORE_ALLOW_UNAUTH}" -eq 1 ]]; then out_ref+=(--allow-unauthenticated); fi
+    if [[ -n "${RESTORE_SETTINGS_KEY_FILE}" ]]; then out_ref+=(--settings-key-file="${RESTORE_SETTINGS_KEY_FILE}"); fi
+}
+
 run_app_restore() {
     if [[ -f "${APP_DIR}/config.php" ]]; then
         info "config.php already exists in ${APP_DIR}; skipping restore (already completed by a previous run)."
@@ -1271,10 +1454,7 @@ run_app_restore() {
         die "scripts/setup_cli.php --config-only failed. See its output above."
     fi
     set -x
-    if [[ -f "${APP_DIR}/config.php" ]]; then
-        chmod 640 "${APP_DIR}/config.php"
-        chown www-data:www-data "${APP_DIR}/config.php"
-    fi
+    install_fix_config_perms
 
     # --no-pre-restore-backup-confirmed on both branches below: config.php
     # was just written above against a database provision_database() created
@@ -1282,17 +1462,17 @@ run_app_restore() {
     # safety backup of.
     if [[ "${RESTORE_FROM}" == *.zip ]]; then
         announce "Restoring ${RESTORE_FROM} into ${APP_DIR} (deploy/restore_admin_zip.sh)..."
-        local -a zip_restore_args=(--app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" --confirm-restore --no-pre-restore-backup-confirmed)
-        [[ -n "${RESTORE_PASSPHRASE_FILE}" ]] && zip_restore_args+=(--passphrase-file="${RESTORE_PASSPHRASE_FILE}")
+        local -a zip_restore_args=()
+        build_zip_restore_args zip_restore_args
         if ! "${SCRIPT_DIR}/restore_admin_zip.sh" "${zip_restore_args[@]}"; then
-            die "deploy/restore_admin_zip.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore_admin_zip.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused for lacking a passphrase, that specific backup had one set when it was taken - re-run with --restore-passphrase-file=<path>."
+            die "deploy/restore_admin_zip.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore_admin_zip.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused for lacking a passphrase, that specific backup had one set when it was taken - re-run with --restore-passphrase-file=<path>. If it refused over the zip signature (older zip, or an install with an empty settings key), re-run restore_admin_zip.sh with --allow-unsigned (only after verifying where the zip came from) or --settings-key-file=<path>."
         fi
     else
         announce "Restoring ${RESTORE_FROM} into ${APP_DIR} (deploy/restore.sh)..."
-        if ! "${SCRIPT_DIR}/restore.sh" --app-dir="${APP_DIR}" --backup="${RESTORE_FROM}" \
-            --passphrase-file="${RESTORE_PASSPHRASE_FILE}" --confirm-restore \
-            --no-pre-restore-backup-confirmed; then
-            die "deploy/restore.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore.sh directly (this installer refuses to re-run app-level setup once config.php exists)."
+        local -a tar_restore_args=()
+        build_tar_restore_args tar_restore_args
+        if ! "${SCRIPT_DIR}/restore.sh" "${tar_restore_args[@]}"; then
+            die "deploy/restore.sh failed. See its output above; ${APP_DIR}/config.php exists but config_enable_setup was NOT disabled, so it still bounces to /setup — fix the failure and re-run restore.sh directly (this installer refuses to re-run app-level setup once config.php exists). If it refused because the archive is in the old unauthenticated format, re-run restore.sh with --allow-unauthenticated."
         fi
     fi
 
@@ -1435,7 +1615,10 @@ main() {
     fi
     validate_domain "${DOMAIN}"
 
-    require_root "$@"
+    # Bootstrap from a reviewed clone: validate it, copy deploy/ to the root-owned tooling dir and continue from that copy (review IR14/IR15).
+    rivetit_bootstrap_root "${BASH_SOURCE[0]}" www-data 0 "$@"
+    # The clone the operator started from (validated above) is still the SOURCE of the application code (not a fresh GitHub clone).
+    [[ -n "${RIVETIT_BOOTSTRAP_CLONE:-}" ]] && REPO_ROOT="${RIVETIT_BOOTSTRAP_CLONE}"
     detect_os
 
     if [[ -z "${APP_DIR}" ]]; then
@@ -1494,6 +1677,7 @@ main() {
     setup_upload_dirs
     set_file_permissions
     ignore_git_filemode "${APP_DIR}" www-data
+    record_web_user
 
     # set -x is already active here (setup_logging above) — disable tracing
     # for exactly this assignment so the secret never lands in the terminal

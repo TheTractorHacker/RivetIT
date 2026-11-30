@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Wave 1 security, item 4: TOTP seeds, recovery codes, MFA enforcement policy.
  *   - ten single-use recovery codes: format, only hashes stored, single use (also under a replay), regenerate cancels the old set,

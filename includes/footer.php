@@ -64,15 +64,15 @@ if (basename(dirname($_SERVER['REQUEST_URI'])) === 'guest') { ?>
 
 <!-- Set the browser window title to the clients name -->
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-document.title = <?php echo json_encode("$tab_title - $page_title"); ?>;
+document.title = <?php echo json_encode("$tab_title - $page_title", JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 // Exposes this request's CSP nonce so AJAX-injected modal content (whose
 // <script> tags arrive via innerHTML and are otherwise inert) can carry a
 // valid nonce when re-executed - see executeInjectedScripts() in ajax_modal.js.
 // Standard practice for CSP + dynamic script injection (cf. webpack's
 // __webpack_nonce__); does not weaken CSP, since a script already needs the
 // nonce ATTRIBUTE on its own tag to run at all, independent of this value.
-window.CSP_NONCE = <?php echo json_encode($csp_nonce ?? ''); ?>;
-window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload_max_filesize'), 'request' => ini_get('post_max_size')]); ?>;
+window.CSP_NONCE = <?php echo json_encode($csp_nonce ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload_max_filesize'), 'request' => ini_get('post_max_size')], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 </script>
 
 <!-- REQUIRED SCRIPTS -->
@@ -118,7 +118,7 @@ window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload
      called the adminlte.* JS API; only PushMenu (sidebar toggle) and Treeview
      (submenu expand) were ever exercised, and both are reimplemented in
      js/shell.js, which is loaded by the versioned first-party loop below. -->
-<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.csrfToken = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;window.PHONE_FORMAT_DEFAULT_COUNTRY_CODE = <?= json_encode($config_phone_default_country_code ?? '1') ?>;</script>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.csrfToken = <?= json_encode($_SESSION['csrf_token'] ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;window.PHONE_FORMAT_DEFAULT_COUNTRY_CODE = <?= json_encode($config_phone_default_country_code ?? '1', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
 <?php
 // Cache-bust first-party JS on every edit (falls back to the request time if the
 // file is somehow missing) so a stale Cloudflare/browser cache can't keep serving
@@ -132,7 +132,7 @@ window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload
 // [data-asset-metrics] element, which only agent/asset_details.php emits. It is last
 // because it reads the Chart.defaults that chart_theme.js sets, and it must also land
 // after plugins/chart.js above - both hold with defer, which preserves document order.
-foreach (['rivet_dialog.js', 'shell.js', 'chart_theme.js', 'app.js', 'a11y.js', 'file_upload.js', 'ajax_modal.js', 'confirm_modal.js', 'asset_metrics.js', 'phone_format.js', 'icon_picker.js', 'date_range_picker.js', 'event_picker.js', 'webhook_form.js'] as $__asset) {
+foreach (['rivet_dialog.js', 'shell.js', 'chart_theme.js', 'app.js', 'a11y.js', 'file_upload.js', 'ajax_modal.js', 'confirm_modal.js', 'asset_metrics.js', 'phone_format.js', 'icon_picker.js', 'date_range_picker.js', 'event_picker.js', 'webhook_form.js', 'credential_reveal_inline.js'] as $__asset) {
     $__asset_path = __DIR__ . '/../js/' . $__asset;
     $__asset_version = file_exists($__asset_path) ? filemtime($__asset_path) : time();
     echo '<script src="/js/' . $__asset . '?v=' . $__asset_version . '" defer></script>' . "\n";

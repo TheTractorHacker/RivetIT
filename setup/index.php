@@ -6,15 +6,55 @@ if (file_exists("../config.php")) {
 }
 
 include "../functions.php"; // Global Functions
-include "../includes/database_version.php";
 
-if (!isset($config_enable_setup)) {
+/**
+ * IT-RT3: config.php was just appended to ($config_enable_setup = 0). A PHP-FPM pool keeps a cached (opcache) copy and the CLI has its own cache, so the very
+ * next request could still run the old file and show the wizard (or the "finished" 403) again. Drop the stat cache and this process's cached copy.
+ */
+function setupConfigChanged(string $path): void
+{
+    clearstatcache(true);
+    if (function_exists('opcache_invalidate')) {
+        @opcache_invalidate($path, true);
+    }
+}
+include "../includes/database_version.php";
+require_once __DIR__ . "/../includes/setup_guard.php";
+// The wizard needs a real session for its CSRF token and the first-user marker (it had none before: its flash messages were lost).
+// A fresh install has no database yet, so session_init.php runs with $mysqli unset.
+require_once __DIR__ . "/../includes/session_init.php";
+
+$setup_flag_was_unset = !isset($config_enable_setup);
+if ($setup_flag_was_unset) {
     $config_enable_setup = 1;
 }
 
 if ($config_enable_setup == 0) {
     header("Location: /login.php");
     exit;
+}
+
+// IT-RT-IT-DELTA-11: an install with no explicit flag (an install left mid-wizard, or one whose config.php never got the final-step line) that already
+// has staff users is a finished one: only the session that just created the first user may continue the wizard (company / localisation / final step).
+if ($setup_flag_was_unset && isset($mysqli) && $mysqli instanceof mysqli && empty($_SESSION['setup_user_created']) && setupInstallHasUsers($mysqli)) {
+    // (not a redirect to /login.php: login.php sends an install without the flag to /setup, which would loop)
+    http_response_code(403);
+    // IT-RT2: say the truth on an install whose wizard never finished (no company row: the installing session was lost after the first user)
+    $setup_has_company = false;
+    if ($r_co = @mysqli_query($mysqli, 'SELECT 1 FROM companies LIMIT 1')) { $setup_has_company = mysqli_num_rows($r_co) > 0; }
+    if (!$setup_has_company) {
+        exit('Setup was started on this installation (a user exists) but not finished: the company step is missing, and only the browser session that created the first user can continue it. '
+            . 'To start over, delete the user from the database and reload this page, or finish from the command line (scripts/setup_cli.php), then run the database update. '
+            . 'Do not add  $config_enable_setup = 0;  to config.php until the company exists.');
+    }
+    exit('Setup is finished for this installation. If you have just completed it, wait a few seconds and open the login page (a cached copy of config.php can lag behind for a moment). '
+        . 'To close this page for good, add  $config_enable_setup = 0;  to config.php.');
+}
+
+// Every setup POST needs the wizard's own CSRF token (there is no login to hang one on yet). IT-DS-151
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && !setupCsrfValid($_POST['setup_csrf'] ?? null)) {
+    http_response_code(403);
+    exit('Invalid or missing setup token. Reload the setup page and try again.');
 }
 
 $mysqli_available = isset($mysqli) && $mysqli instanceof mysqli;
@@ -50,11 +90,14 @@ if (isset($_POST['add_database'])) {
         exit;
     }
 
-    $host = filter_var(trim($_POST['host']), FILTER_SANITIZE_STRING);
-    $database = filter_var(trim($_POST['database']), FILTER_SANITIZE_STRING);
-    $username = filter_var(trim($_POST['username']), FILTER_SANITIZE_STRING);
-    $password = filter_var(trim($_POST['password']), FILTER_SANITIZE_STRING);
-    $config_base_url = $_SERVER['HTTP_HOST'];
+    $host = trim((string) ($_POST['host'] ?? ''));
+    $database = trim((string) ($_POST['database'] ?? ''));
+    $username = trim((string) ($_POST['username'] ?? ''));
+    $password = trim((string) ($_POST['password'] ?? ''));
+    $config_base_url = (string) $_SERVER['HTTP_HOST'];
+    if (!preg_match('/^(\[[0-9A-Fa-f:]+\]|[A-Za-z0-9.\-]+)(:[0-9]{1,5})?$/', $config_base_url)) {
+        die('Invalid host name in the request.');
+    }
 
     $installation_id = randomString(32);
 
@@ -64,6 +107,15 @@ if (isset($_POST['add_database'])) {
     // Ensure variables meet specific criteria (very basic examples)
     if (!preg_match('/^[a-zA-Z0-9.-]+$/', $host)) {
         die('Invalid host format.');
+    }
+
+    // IT-RT3: a new install never silently adopts a key file that already exists (the host's live key ring): the operator ticks a box to say so.
+    require_once __DIR__ . '/../includes/setup_keyfile_guard.php';
+    if (rivetSetupKeyfileGuard($database, (string) (getenv('RIVETIT_KEYFILE') ?: ''), isset($_POST['use_existing_keyfile'])) !== null) {
+        $kf_existing = (string) (getenv('RIVETIT_KEYFILE') ?: '/etc/rivetit/keys.json');
+        $_SESSION['alert_message'] = "A key file already exists at $kf_existing. This install would encrypt its settings under that existing key ring. Tick \"Use the existing key file\" below to do that on purpose, or set RIVETIT_KEYFILE to a file of its own for this instance.";
+        header("Location: ?database");
+        exit;
     }
 
     // Test database connection before writing it to config.php
@@ -82,7 +134,7 @@ if (isset($_POST['add_database'])) {
     // Empty = the product name (APP_NAME, includes/branding.php) at runtime: appDisplayName() in functions.php.
     // Writing the name itself would pin it, so a later rename or RIVETIT_APP_NAME would not reach the e-mails.
     $new_config .= "\$config_app_name = ''; // empty: use the product name (APP_NAME)\n";
-    $new_config .= sprintf("\$config_base_url = '%s';\n", addslashes($config_base_url));
+    $new_config .= "\$config_base_url = " . var_export($config_base_url, true) . ";\n";
     $new_config .= "\$config_https_only = TRUE;\n";
     $new_config .= "\$repo_branch = 'master';\n";
     $new_config .= "\$installation_id = '$installation_id';\n";
@@ -144,6 +196,13 @@ if (isset($_POST['add_database'])) {
 
 if (isset($_POST['restore'])) {
 
+    // An install that already has users is a finished (or taken-over) install: never wipe it from this unauthenticated page.
+    // A restore into an empty database is the legitimate first-boot case. (IT-DS-151)
+    if (setupInstallHasUsers($mysqli ?? null)) {
+        http_response_code(403);
+        exit('Users already exist in this database, so setup will not restore over it. Restore with deploy/restore_admin_zip.sh instead, or clear the users first.');
+    }
+
     // ---------- Long-running guards ----------
     @set_time_limit(0);
     if (function_exists('ini_set')) { @ini_set('memory_limit', '1024M'); }
@@ -165,52 +224,6 @@ if (isset($_POST['restore'])) {
                 $item->isDir() ? @rmdir($item->getPathname()) : @unlink($item->getPathname());
             }
             @rmdir($dir);
-        }
-    }
-
-    if (!function_exists('importSqlFile')) {
-        /**
-         * Import a SQL file via mysqli, supports DELIMITER and multi statements.
-         */
-        function importSqlFile(mysqli $mysqli, string $path): void {
-            if (!is_file($path) || !is_readable($path)) {
-                throw new RuntimeException("SQL file not found or unreadable: $path");
-            }
-            $fh = fopen($path, 'r');
-            if (!$fh) throw new RuntimeException("Failed to open SQL file");
-
-            $delimiter = ';';
-            $statement = '';
-
-            while (($line = fgets($fh)) !== false) {
-                $trim = trim($line);
-
-                // Skip comments/empty
-                if ($trim === '' || str_starts_with($trim, '--') || str_starts_with($trim, '#')) {
-                    continue;
-                }
-
-                // Handle DELIMITER changes
-                if (preg_match('/^DELIMITER\s+(.+)$/i', $trim, $m)) {
-                    $delimiter = $m[1];
-                    continue;
-                }
-
-                $statement .= $line;
-
-                // End of statement?
-                if (substr(rtrim($statement), -strlen($delimiter)) === $delimiter) {
-                    $sql = substr($statement, 0, -strlen($delimiter));
-                    if ($mysqli->multi_query($sql) === false) {
-                        fclose($fh);
-                        throw new RuntimeException("SQL error: " . $mysqli->error);
-                    }
-                    // Flush any result sets
-                    while ($mysqli->more_results() && $mysqli->next_result()) { /* discard */ }
-                    $statement = '';
-                }
-            }
-            fclose($fh);
         }
     }
 
@@ -246,6 +259,16 @@ if (isset($_POST['restore'])) {
         die("Failed to create temp directory.");
     }
 
+    // IT-RT10: whatever ends this request (a fatal, an out-of-memory) must not leave the extracted files in the shared temp dir
+    register_shutdown_function(static function () use ($tempDir, $tempZip): void { deleteDir($tempDir); @unlink($tempZip); });   // IT-RT11: the uploaded copy too
+    $budget = setupZipBudgetReason($zip, (int) @filesize($tempZip), sys_get_temp_dir());
+    if ($budget !== null) {
+        $zip->close();
+        @unlink($tempZip);
+        deleteDir($tempDir);
+        die('The backup was refused: ' . $budget . '.');
+    }
+
     // Zip-slip guard (outer)
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $name = $zip->getNameIndex($i);
@@ -258,19 +281,69 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    if (!$zip->extractTo($tempDir)) {
+    // IT-RT11: stream ONLY the entries the restore reads (db.sql, uploads.zip, version.txt, the manifest) and count the bytes really written: the sizes the
+    // zip declares (checked above, as an early refusal) are attacker-controlled, so extractTo() could still write a 1000:1 expansion. The budget is shared
+    // with the uploads.zip staging below and reserved across concurrent requests.
+    $tempFilesize = (int) @filesize($tempZip);
+    $diskBudget = new SetupDiskBudget(sys_get_temp_dir(), min(6 * 1024 * 1024 * 1024, 64 * $tempFilesize + 64 * 1024 * 1024));
+    register_shutdown_function(static function () use ($diskBudget): void { $diskBudget->release(); });
+    $extractWhy = setupExtractOuterZip($zip, $tempDir, $tempFilesize, $diskBudget);
+    if ($extractWhy !== null) {
         $zip->close();
         @unlink($tempZip);
         deleteDir($tempDir);
-        die("Failed to extract backup contents.");
+        $diskBudget->release();
+        error_log('RivetIT setup restore refused while unpacking: ' . $extractWhy);
+        die('The backup was refused: ' . htmlspecialchars($extractWhy, ENT_QUOTES, 'UTF-8') . '.');
     }
 
     $zip->close();
     @unlink($tempZip);
 
+    // ---------- 3b) Validate uploads.zip into a staging directory BEFORE touching the database or uploads/ (IT-DS-152) ----------
+    // Only types the web server could execute are refused (the Files module legitimately stores .ps1/.bat); a failure here
+    // leaves the existing install untouched.
+    $uploadsZipPath = "$tempDir/uploads.zip";
+    if (!file_exists($uploadsZipPath)) {
+        deleteDir($tempDir);
+        die("Missing uploads.zip in the backup archive.");
+    }
+    $stageZip = new ZipArchive;
+    if ($stageZip->open($uploadsZipPath) !== TRUE) {
+        deleteDir($tempDir);
+        die("Failed to open uploads.zip in backup.");
+    }
+    $stageDir = "$tempDir/uploads_stage";
+    $diskBudget->startPhase(min(6 * 1024 * 1024 * 1024, 64 * $tempFilesize + 64 * 1024 * 1024));   // IT-RT12: the staged contents get their own allowance (uploads were counted twice)
+    $stageResult = extractUploadsZipWithValidationReport($stageZip, $stageDir, [
+        'blocked_exts' => ['php','php3','php4','php5','php7','php8','phps','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess','user.ini'],
+        'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir
+        'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore; server-executable types are refused by extension
+    ]);
+    $stageZip->close();
+    if (!$stageResult['ok']) {
+        deleteDir($tempDir);
+        $reasons = array_map(function ($issue) {
+            return htmlspecialchars($issue['path'], ENT_QUOTES, 'UTF-8') . ': ' . htmlspecialchars($issue['reason'], ENT_QUOTES, 'UTF-8');
+        }, $stageResult['issues'] ?? []);
+        die("uploads.zip failed validation; nothing was changed:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
+    }
+
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
     $sqlPath = "$tempDir/db.sql";
     if (file_exists($sqlPath)) {
+        // IT-RT8: BEFORE anything is dropped: the account must be confined to the application schema and the dump must pass the exact-allowlist filter
+        // (the same gates as deploy/restore_admin_zip.sh and the restore drill); a refusal leaves the install untouched
+        $restoreCtx = null;
+        try {
+            $restoreCtx = setupCheckRestoreSql($mysqli, $sqlPath);
+        } catch (Throwable $e) {
+            deleteDir($tempDir);
+            // IT-RT9: this page is open to any visitor while no user exists: the reason (schema names, grant text, text from the server) goes to the log, not the page
+            error_log('RivetIT setup restore refused: ' . $e->getMessage());
+            $shown = $e instanceof SetupRestoreRefused ? $e->publicMessage() : 'the database could not be checked before the restore';
+            die("Restore refused; nothing was changed: " . htmlspecialchars($shown, ENT_QUOTES, 'UTF-8'));
+        }
         // Drop-all first (foreign key safe). SHOW TABLES lists views too, but
         // `DROP TABLE IF EXISTS` on a VIEW's name is a silent no-op in
         // MySQL/MariaDB - a leftover view on the TARGET that isn't in the
@@ -308,10 +381,11 @@ if (isset($_POST['restore'])) {
         mysqli_query($mysqli, "SET FOREIGN_KEY_CHECKS = 1");
 
         try {
-            importSqlFile($mysqli, $sqlPath);
+            importSqlFile($mysqli, $sqlPath, $restoreCtx);
         } catch (Throwable $e) {
             deleteDir($tempDir);
-            die("SQL import failed: " . htmlspecialchars($e->getMessage(), ENT_QUOTES, 'UTF-8'));
+            error_log('RivetIT setup restore import failed: ' . $e->getMessage());
+            die("SQL import failed; the reason is in the server's error log.");
         }
     } else {
         deleteDir($tempDir);
@@ -327,16 +401,9 @@ if (isset($_POST['restore'])) {
         die("Missing uploads.zip in the backup archive.");
     }
 
-    $uploads = new ZipArchive;
-    if ($uploads->open($uploadsZip) !== TRUE) {
-        deleteDir($tempDir);
-        die("Failed to open uploads.zip in backup.");
-    }
-
     // Ensure uploads dir exists then clean it
     if (!is_dir($uploadDir)) {
         if (!mkdir($uploadDir, 0750, true)) {
-            $uploads->close();
             deleteDir($tempDir);
             die("Failed to create uploads directory.");
         }
@@ -349,20 +416,26 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    // Extract uploads.zip into /uploads with full validation - boundary/zip-slip,
-    // dangerous file extensions, and executable/script content are all checked before
-    // anything is written (see setup/setup_functions.php). Replaces the old inline
-    // check that only caught zip-slip and let any file type through.
-    $extractResult = extractUploadsZipWithValidationReport($uploads, $uploadDir);
-    $uploads->close();
-
-    if (!$extractResult['ok']) {
-        deleteDir($tempDir);
-        $reasons = array_map(function ($issue) {
-            return htmlspecialchars($issue['path'], ENT_QUOTES, 'UTF-8') . ': ' . htmlspecialchars($issue['reason'], ENT_QUOTES, 'UTF-8');
-        }, $extractResult['issues'] ?? []);
-        die("uploads.zip failed validation and was not restored:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
+    // Copy the already validated staging tree into uploads/.
+    $stageReal = realpath($stageDir);
+    if ($stageReal !== false) {
+        foreach (new RecursiveIteratorIterator(
+            new RecursiveDirectoryIterator($stageReal, FilesystemIterator::SKIP_DOTS),
+            RecursiveIteratorIterator::SELF_FIRST
+        ) as $node) {
+            $rel = substr($node->getPathname(), strlen($stageReal) + 1);
+            $dest = $uploadDir . $rel;
+            if ($node->isLink()) { continue; }
+            if ($node->isDir()) { @mkdir($dest, 0750, true); uploadFolderGuard($dest); continue; }   // IT-RT2 (IT-DELTA-13): an old backup has no index.php guards
+            @mkdir(dirname($dest), 0750, true);
+            if (!copy($node->getPathname(), $dest)) {
+                deleteDir($tempDir);
+                die("Failed to place a restored upload file.");
+            }
+            @chmod($dest, 0640);
+        }
     }
+    uploadFolderGuard(rtrim($uploadDir, '/\\'));
 
     // Verify uploads isn’t empty
     $hasFiles = false;
@@ -412,6 +485,7 @@ if (isset($_POST['restore'])) {
     if (!@file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX)) {
         $_SESSION['alert_message'] = "Backup restored ($fileCount files, $dirCount folders), but couldn't update setup flag — please set \$config_enable_setup = 0 in config.php.";
     } else {
+        setupConfigChanged($configPath);
         $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
     }
     // Manifest outcome is appended as its own sentence regardless of which branch above ran,
@@ -465,6 +539,9 @@ if (isset($_POST['add_user'])) {
     // still in scope - the ?company step (a separate request) has no way to
     // recover it otherwise. Must happen here, not later.
     setCanonicalVaultKey($mysqli, $site_encryption_master_key);
+
+    session_regenerate_id(true);   // IT-RT2: the marker below must not ride on a session id the visitor chose earlier
+    $_SESSION['setup_user_created'] = true;   // company / localisation steps are only for the session that created the first user (IT-DS-151)
 
     mkdirMissing("../uploads/users/$first_user_id");
 
@@ -523,6 +600,11 @@ if (isset($_POST['add_user'])) {
 }
 
 if (isset($_POST['add_company_settings'])) {
+
+    if (empty($_SESSION['setup_user_created'])) {
+        http_response_code(403);
+        exit('Company setup is only available to the session that just created the first user.');
+    }
 
     $name = sanitizeInput($_POST['name']);
     $country = sanitizeInput($_POST['country']);
@@ -729,6 +811,11 @@ if (isset($_POST['add_company_settings'])) {
 
 if (isset($_POST['add_localization_settings'])) {
 
+    if (empty($_SESSION['setup_user_created'])) {
+        http_response_code(403);
+        exit('Localization setup is only available to the session that just created the first user.');
+    }
+
     $locale = sanitizeInput($_POST['locale']);
     $currency_code = sanitizeInput($_POST['currency_code']);
     $timezone = sanitizeInput($_POST['timezone']);
@@ -745,6 +832,12 @@ if (isset($_POST['add_localization_settings'])) {
 
 if (isset($_POST['add_telemetry'])) {
 
+    // IT-RT2: closing the wizard is only for the session that created the first user (it used to close setup for any visitor, even with no user yet)
+    if (empty($_SESSION['setup_user_created'])) {
+        http_response_code(403);
+        exit('Only the browser session that created the first user can finish the setup. If that session is gone, add  $config_enable_setup = 0;  to config.php by hand once the company and user exist.');
+    }
+
     // Telemetry was removed: this step used to POST installation/company details to the upstream
     // ITFlow project's telemetry.itflow.org, opt-in, if 'share_data' was checked. RivetIT sends
     // nothing anywhere. config_telemetry keeps its schema default (0); no migration needed.
@@ -757,6 +850,9 @@ if (isset($_POST['add_telemetry'])) {
     fwrite($myfile, $txt);
 
     fclose($myfile);
+    setupConfigChanged(realpath("../config.php") ?: "../config.php");
+
+    unset($_SESSION['setup_user_created']);   // IT-RT2: the marker is single use
 
     header("Location: ../login.php");
     exit;
@@ -1229,6 +1325,7 @@ if (isset($_POST['add_telemetry'])) {
                             } else {
                             ?>
                                 <form method="post" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
 
                                     <h5>Database Connection Details</h5>
 
@@ -1241,6 +1338,13 @@ if (isset($_POST['add_telemetry'])) {
                                             <input type="text" class="form-control" name="database" placeholder="Database name" autofocus required>
                                         </div>
                                     </div>
+
+                                    <?php $kf_form_path = (string) (getenv('RIVETIT_KEYFILE') ?: '/etc/rivetit/keys.json'); if (file_exists($kf_form_path)) { ?>
+                                    <div class="form-check mb-3">
+                                        <input class="form-check-input" type="checkbox" name="use_existing_keyfile" value="1" id="use_existing_keyfile">
+                                        <label class="form-check-label" for="use_existing_keyfile">Use the existing key file (<?= htmlspecialchars($kf_form_path, ENT_QUOTES) ?>) for this install</label>
+                                    </div>
+                                    <?php } ?>
 
                                     <div class="form-group">
                                         <label>Database Host <strong class="text-danger">*</strong></label>
@@ -1314,6 +1418,7 @@ if (isset($_POST['add_telemetry'])) {
                                 scheduled timer) is a separate, command-line operation — see
                                 <code>deploy/restore.sh</code> in <code>deploy/README.md</code>, not this form.</small></p>
                                 <form method="post" enctype="multipart/form-data" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
                                     <label>Restore <?= htmlspecialchars(APP_NAME) ?> Backup (.zip)</label>
                                     <input type="file" class="form-control" name="backup_zip" accept=".zip" required>
                                     <div class="form-group mt-3">
@@ -1352,6 +1457,7 @@ if (isset($_POST['add_telemetry'])) {
                         <div class="card-body">
 
                             <form method="post" enctype="multipart/form-data" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
                                 <div class="form-group">
                                     <label>Name <strong class="text-danger">*</strong></label>
                                     <div class="input-group">
@@ -1405,6 +1511,7 @@ if (isset($_POST['add_telemetry'])) {
                         </div>
                         <div class="card-body">
                             <form method="post" enctype="multipart/form-data" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
 
                                 <div class="form-group">
                                     <label>Company Name <strong class="text-danger">*</strong></label>
@@ -1534,6 +1641,7 @@ if (isset($_POST['add_telemetry'])) {
                         </div>
                         <div class="card-body">
                             <form method="post" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
 
                                 <div class="form-group">
                                     <label>Language <strong class="text-danger">*</strong></label>
@@ -1599,6 +1707,7 @@ if (isset($_POST['add_telemetry'])) {
                         </div>
                         <div class="card-body">
                             <form method="post" autocomplete="off">
+                                <input type="hidden" name="setup_csrf" value="<?= htmlspecialchars(setupCsrfToken(), ENT_QUOTES) ?>">
                                 <p class="text-muted mb-0"><small><?= htmlspecialchars(APP_NAME) ?> does not collect or send telemetry. Nothing about this installation is ever sent anywhere.</small></p>
 
                                 <hr>

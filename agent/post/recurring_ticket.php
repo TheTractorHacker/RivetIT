@@ -24,7 +24,11 @@ if (isset($_POST['add_recurring_ticket'])) {
         redirect();
     }
 
-    $start_date = sanitizeInput($_POST['start_date']);
+    $start_date = recurringTicketDateValid($_POST['start_date'] ?? '');   // IT-DS-7
+    if ($start_date === null) {
+        flash_alert("Enter a valid start date (YYYY-MM-DD).", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli, "INSERT INTO recurring_tickets SET recurring_ticket_subject = '$subject', recurring_ticket_details = '$details', recurring_ticket_priority = '$priority', recurring_ticket_frequency = '$frequency', recurring_ticket_billable = $billable, recurring_ticket_start_date = '$start_date', recurring_ticket_next_run = '$start_date', recurring_ticket_assigned_to = $assigned_to, recurring_ticket_created_by = $session_user_id, recurring_ticket_client_id = $client_id, recurring_ticket_contact_id = $contact_id, recurring_ticket_asset_id = $asset_id, recurring_ticket_category = $category_id");
 
@@ -55,7 +59,11 @@ if (isset($_POST['edit_recurring_ticket'])) {
     require_once 'recurring_ticket_model.php';
 
     $recurring_ticket_id = intval($_POST['recurring_ticket_id']);
-    $next_run_date = sanitizeInput($_POST['next_date']);
+    $next_run_date = recurringTicketDateValid($_POST['next_date'] ?? '');   // IT-DS-7
+    if ($next_run_date === null) {
+        flash_alert("Enter a valid next run date (YYYY-MM-DD).", 'error');
+        redirect();
+    }
 
     $client_id = intval(getFieldById('recurring_tickets', $recurring_ticket_id, 'recurring_ticket_client_id'));
 
@@ -108,6 +116,11 @@ if (isset($_POST['bulk_force_recurring_tickets'])) {
                 $frequency = sanitizeInput(strtolower($row['recurring_ticket_frequency']));
                 $billable = intval($row['recurring_ticket_billable']);
                 $old_next_recurring_date = sanitizeInput($row['recurring_ticket_next_run']);
+                // IT-DS-7: a legacy row whose frequency or run date cron cannot read is skipped before any ticket is raised (the next-run
+                // arithmetic below would otherwise fail after the ticket and e-mail already exist)
+                if (recurringTicketFrequencyCanonical($frequency) === null || recurringTicketDateValid($old_next_recurring_date) === null) {
+                    continue;
+                }
                 $created_id = intval($row['recurring_ticket_created_by']);
                 $assigned_id = resolveTicketAssignee(intval($row['recurring_ticket_assigned_to']));
                 $contact_id = intval($row['recurring_ticket_contact_id']);
@@ -253,6 +266,13 @@ if (isset($_GET['force_recurring_ticket'])) {
         $frequency = sanitizeInput(strtolower($row['recurring_ticket_frequency']));
         $billable = intval($row['recurring_ticket_billable']);
         $old_next_recurring_date = sanitizeInput($row['recurring_ticket_next_run']);
+        // IR25 / IR41 (IT-DS-7): the same guard as the bulk handler, BEFORE the ticket number is reserved, the ticket raised or any mail
+        // queued: a legacy row whose frequency or run date cannot be read would otherwise raise the ticket and e-mail the customer
+        // and then fail on the next-run arithmetic, so every retry raised another one.
+        if (recurringTicketFrequencyCanonical($frequency) === null || recurringTicketDateValid($old_next_recurring_date) === null) {
+            flash_alert("Recurring Ticket Force failed - its frequency or next run date is not readable. Edit the recurring ticket and save it first.", 'error');
+            redirect();
+        }
         $created_id = intval($row['recurring_ticket_created_by']);
         $assigned_id = resolveTicketAssignee(intval($row['recurring_ticket_assigned_to']));
         $contact_id = intval($row['recurring_ticket_contact_id']);
@@ -467,7 +487,6 @@ if (isset($_POST['bulk_assign_recurring_ticket'])) {
             $sql = mysqli_query($mysqli, "SELECT * FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
 
-            $recurring_ticket_name = sanitizeInput($row['recurring_ticket_name']);
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
             $client_id = intval($row['recurring_ticket_client_id']);
 
@@ -558,17 +577,21 @@ if (isset($_POST['bulk_edit_recurring_ticket_priority'])) {
 
             $sql = mysqli_query($mysqli, "SELECT * FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
+            if (!$row) {
+                continue;
+            }
 
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
             $original_recurring_ticket_priority = sanitizeInput($row['recurring_ticket_priority']);
-            $client_id = intval($row['ticket_client_id']);
+            // IT-RT-IT-TENANT-3: the column is recurring_ticket_client_id (ticket_client_id does not exist here, so the check always saw "global")
+            $client_id = intval($row['recurring_ticket_client_id']);
 
             enforceClientAccess();
 
             // Update recurring ticket
             mysqli_query($mysqli, "UPDATE recurring_tickets SET recurring_ticket_priority = '$priority' WHERE recurring_ticket_id = $recurring_ticket_id");
 
-            logAction("Ticket", "Edit", "$session_name updated the priority on recurring ticket $ticket_subject from $original_recurring_ticket_priority to $priority", $client_id, $recurring_ticket_id);
+            logAction("Ticket", "Edit", "$session_name updated the priority on recurring ticket $recurring_ticket_subject from $original_recurring_ticket_priority to $priority", $client_id, $recurring_ticket_id);
 
             customAction('recurring_ticket_update', $recurring_ticket_id);
         } // End For Each Recurring Ticket ID Loop
@@ -645,7 +668,7 @@ if (isset($_POST['bulk_edit_recurring_ticket_billable'])) {
         foreach ($_POST['recurring_ticket_ids'] as $recurring_ticket_id) {
             $recurring_ticket_id = intval($recurring_ticket_id);
 
-            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
+            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id, recurring_ticket_billable, recurring_ticket_next_run FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
 
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);
@@ -690,7 +713,7 @@ if (isset($_POST['bulk_edit_recurring_ticket_next_run_date'])) {
         foreach ($_POST['recurring_ticket_ids'] as $recurring_ticket_id) {
             $recurring_ticket_id = intval($recurring_ticket_id);
 
-            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
+            $sql = mysqli_query($mysqli, "SELECT recurring_ticket_subject, recurring_ticket_client_id, recurring_ticket_billable, recurring_ticket_next_run FROM recurring_tickets WHERE recurring_ticket_id = $recurring_ticket_id");
             $row = mysqli_fetch_assoc($sql);
 
             $recurring_ticket_subject = sanitizeInput($row['recurring_ticket_subject']);

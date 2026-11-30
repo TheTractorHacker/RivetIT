@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-INJ-11: add_category fails closed for unlisted category types. */
 require __DIR__ . '/secauthz_bootstrap.php';
 chdir(SECAUTHZ_ROOT . '/agent/post'); set_include_path('.');

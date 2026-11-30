@@ -7,6 +7,7 @@
  *   'project_id' => int,            // project the task is (or will be) in; scopes the milestone and label lists
  *   'task'       => array|null,     // the tasks row when editing, null for a new task
  *   'milestone_preset' => int,      // new task only: milestone to preselect
+ *   'project_hidden' => bool,       // editing: the task's project is another department's (callers pass a project_id already replaced by 0, so they say it here)
  * ]
  * Before DB 2.6.207 only the original fields render; the assignee list, reminder and repeat fields need 2.6.209, with a one-line notice instead of the new ones.
  */
@@ -16,6 +17,10 @@ function projectTaskRenderFields($mysqli, array $tf): void
     $t = $tf['task'] ?? null;
     $ready = projectTaskPhase1Ready($mysqli);
     $ready3 = projectTaskPhase3Ready($mysqli);
+    // IT-RT6: a task on a global ticket linked into ANOTHER department's project: that department's milestones and labels are not offered (and would be ignored
+    // on save, with a success message: agent/post/task.php); a note stands in for the two fields.
+    global $session_user_id, $session_is_admin;
+    $project_hidden = array_key_exists('project_hidden', $tf) ? (bool) $tf['project_hidden'] : ($t !== null && projectTaskProjectHidden($mysqli, intval($session_user_id ?? 0), !empty($session_is_admin), ['project_id' => $project_id]));
 
     $name = nullable_htmlentities($t['task_name'] ?? '');
     $description = nullable_htmlentities($t['task_description'] ?? '');
@@ -99,6 +104,9 @@ function projectTaskRenderFields($mysqli, array $tf): void
             </div>
         </div>
 
+        <?php if ($project_hidden) { ?>
+            <div class="alert alert-secondary py-2 small">Labels are managed by the department that owns this task's project; they are not shown or changed here.</div>
+        <?php } else { ?>
         <div class="form-group">
             <label>Labels</label>
             <input type="hidden" name="labels_present" value="1">
@@ -123,10 +131,14 @@ function projectTaskRenderFields($mysqli, array $tf): void
                 </div>
             <?php } ?>
         </div>
+        <?php } ?>
     <?php } else { ?>
         <div class="alert alert-info py-2 small">Priority, description, labels and colour turn on after an administrator runs Update Database.</div>
     <?php } ?>
 
+    <?php if ($project_hidden) { ?>
+        <div class="alert alert-secondary py-2 small">The milestone is managed by the department that owns this task's project; it is not shown or changed here.</div>
+    <?php } else { ?>
     <div class="form-group">
         <label>Milestone</label>
         <div class="input-group">
@@ -145,6 +157,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
             </select>
         </div>
     </div>
+    <?php } ?>
     <?php
     $active_users = [];
     $sql_users = mysqli_query($mysqli, "SELECT user_id, user_name FROM users WHERE user_status = 1 AND user_archived_at IS NULL ORDER BY user_name ASC");

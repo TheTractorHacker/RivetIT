@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Seeds a THROWAWAY install for tests/browser/life33_smoke.mjs (HR portal requests, Okta settings card, legacy rules in the unified list).
  * Refuses any database whose name does not contain "scratch". WIPES the tables it fills. Fictional data only.

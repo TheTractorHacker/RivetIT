@@ -12,9 +12,9 @@
 define('FROM_API_V2', true);
 
 header('Content-Type: application/json');
-header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Methods: GET, OPTIONS');
-header('Access-Control-Allow-Headers: Authorization, Content-Type');
+// IT-RT2 (IT-DATA-3): no wildcard CORS; same-origin plus the RIVETIT_API_CORS_ORIGINS allow-list only, read-only methods.
+require_once __DIR__ . '/../../includes/api_cors.php';
+rivetApiSendCorsHeaders('GET, OPTIONS');
 
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
     http_response_code(204);
@@ -70,6 +70,13 @@ if (preg_match('/^Bearer\s+(\S+)$/i', $authHeader, $m)) {
          LIMIT 1"
     ));
     if ($row) {
+        // IT-RT3: the same MFA confinement as api/v1/index.php: a token from the grace period (or from before 'require MFA' was switched on) stops working
+        // once the account is blocked from the web for the same reason, here too (it returned the Departments workflow runs to a blocked user).
+        require_once __DIR__ . '/../../includes/security_policy.php';
+        if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
+            // IT-RT4: the same body as api/v1 ({error, code:'mfa_required'}) so the app can tell it from a permission 403
+            api_v2_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can use this app.', 'code' => 'mfa_required']);
+        }
         $api_user_id = intval($row['user_id']);
         mysqli_query($mysqli, "UPDATE api_tokens SET token_last_used_at = NOW() WHERE token_hash = '$esc'");
     }

@@ -12,6 +12,7 @@
  */
 
 require_once __DIR__ . '/event_bus.php';   // rivetCoreDb(), rivetWebhookUrlPolicy()
+require_once __DIR__ . '/rmm_longpoll_guard.php';   // rivetRmmRawAuthorization()
 
 use ITFlow\Core\Adapter\Endpoint\EndpointAccessPolicy;
 use ITFlow\Core\Adapter\Endpoint\EndpointAssets;
@@ -336,6 +337,25 @@ function rivetRmmHousekeeping($mysqli): array
     return rivetRmmModule($mysqli)->housekeeping()->run();
 }
 
+/** IT-RMM-4 interim guard (see ScriptLibraryPolicy::blocksRestrictedWrite()): true when this request would create a fleet-wide library script as a client-restricted user. @param list<string|int> $segments */
+function rivetRmmScriptCreateBlocked(\mysqli $mysqli, int $userId, string $method, array $segments): bool
+{
+    if (strtoupper($method) !== 'POST' || count($segments) !== 1 || (string) $segments[0] !== 'scripts') {
+        return false;
+    }
+    $visible = (new \ITFlow\Core\Adapter\Endpoint\EndpointTenancy(rivetCoreDb($mysqli)))->visibleClientIds($userId);
+
+    return \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::blocksRestrictedWrite($method, $segments, $visible);
+}
+
+/** IT-RT2 (IT-RMM-4): true when this user is restricted to some clients and so may not write to the shared scripts (legacy page, its import and the sync). */
+function rivetRmmLegacyScriptWriteBlocked(\mysqli $mysqli, int $userId): bool
+{
+    $visible = (new \ITFlow\Core\Adapter\Endpoint\EndpointTenancy(rivetCoreDb($mysqli)))->visibleClientIds($userId);
+
+    return \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::blocksRestrictedLegacyWrite($visible);
+}
+
 /** The authenticated technician for the REST API and the web handlers. */
 function rivetRmmPrincipal(int $userId, string $userName): RmmPrincipal
 {
@@ -359,11 +379,7 @@ function rivetRmmRequest(string $endpoint, array $pathSegments = []): RmmRequest
     if (isset($_SERVER['CONTENT_TYPE'])) {
         $headers['content-type'] = (string) $_SERVER['CONTENT_TYPE'];
     }
-    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if ($auth === '' && function_exists('getallheaders')) {
-        $all = getallheaders();
-        $auth = $all['Authorization'] ?? $all['authorization'] ?? '';
-    }
+    $auth = rivetRmmRawAuthorization();
     if ($auth !== '') {
         $headers['authorization'] = (string) $auth;
     }

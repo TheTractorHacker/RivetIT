@@ -135,7 +135,7 @@ render_page_header('Compare versions · ' . $trc_course['name'], null,
     </section>
 </div>
 
-<script type="application/json" id="tr-page-data"><?= json_encode([
+<script type="application/json" id="tr-page-data"><?= jsonForScript([
     'user_id' => $trc_ctx->userId,
     'course_id' => $trc_course['id'],
     'course_name' => $trc_course['name'],

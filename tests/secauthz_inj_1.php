@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /* IT-INJ-1: a non-primary portal contact must not rewrite a peer login's email / auth method (reset-flow takeover). */
 require __DIR__ . '/secauthz_bootstrap.php';
 sec_reset_fixture();

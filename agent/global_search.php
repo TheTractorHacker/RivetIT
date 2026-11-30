@@ -1,6 +1,7 @@
 <?php
 
 require_once "includes/inc_all.php";
+require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
 
 // Initialize the HTML Purifier to prevent XSS
 require "../plugins/htmlpurifier/HTMLPurifier.standalone.php";
@@ -150,9 +151,13 @@ if (isset($_GET['query'])) {
     // matching agent/kb_articles.php's own central-list query.
     $sql_kb_articles = null;
     if (!empty($config_module_enable_kb) && lookupUserPermission('module_kb') >= 1) {
+        // IT-DS-18: department scope + literal wildcards
+        require_once __DIR__ . '/../includes/kb_search_scope.php';
+        $kb_like = kbLikeTerm($mysqli, (string) $_GET['query']);
+        $kb_scope = kbArticleScopeSql('kb_articles.kb_article_client_id');
         $sql_kb_articles = mysqli_query($mysqli, "SELECT kb_article_id, kb_article_title FROM kb_articles
-            WHERE kb_article_archived_at IS NULL
-                AND (kb_article_title LIKE '%$query%' OR kb_article_content_raw LIKE '%$query%')
+            WHERE kb_article_archived_at IS NULL $kb_scope
+                AND (kb_article_title LIKE '%$query%' OR kb_article_content_raw LIKE '%$kb_like%')
             ORDER BY kb_article_updated_at DESC LIMIT 5"
         );
     }
@@ -602,8 +607,7 @@ if (isset($_GET['query'])) {
                                 $credential_name = nullable_htmlentities($row['credential_name']);
                                 $credential_description = nullable_htmlentities($row['credential_description']);
                                 $credential_client_id = intval($row['credential_client_id']);
-                                $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
-                                $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
+                                $credential_id = (int) $row['credential_id'];
                                 $client_id = intval($row['client_id']);
                                 $client_name = nullable_htmlentities($row['client_name']);
 
@@ -611,9 +615,8 @@ if (isset($_GET['query'])) {
                                 <tr>
                                     <td><a href="credentials.php?client_id=<?php echo $credential_client_id ?>&q=<?php echo $q ?>"><?php echo $credential_name; ?></a></td>
                                     <td><?php echo $credential_description; ?></td>
-                                    <td><?php echo $credential_username; ?></td>
-                                    <td><a tabindex="0" class="btn btn-sm" data-bs-toggle="popover" data-trigger="focus" data-placement="left" data-content="<?php echo $credential_password; ?>"><i class="far fa-eye text-secondary"></i></a><button class="btn btn-sm clipboardjs" data-clipboard-text="<?php echo $credential_password; ?>"><i class="far fa-copy text-secondary"></i></button>
-                                    </td>
+                                    <td><?php echo credentialRevealControl($credential_id, 'username'); ?></td>
+                                    <td><?php echo credentialRevealControl($credential_id, 'password'); ?></td>
                                     <td><a href="credentials.php?client_id=<?php echo $client_id; ?>"><?php echo $client_name; ?></a></td>
                                 </tr>
 

@@ -47,6 +47,10 @@ $sql = mysqli_query($mysqli, "SELECT mr.*, m.mailbox_name, m.mailbox_email,
                     </td>
                     <td><?= $mr_subject !== '' ? $mr_subject : '<span class="text-muted">No Subject</span>' ?>
                         <?php if (($row['mail_request_reason'] ?? '') === 'rate_limited') { ?><span class="badge text-bg-danger ms-1" title="The sender exceeded the hourly message cap">Rate limited</span>
+                        <?php } elseif (in_array(($row['mail_request_reason'] ?? ''), ['auth_failed', 'unauthenticated'], true)) { ?><span class="badge text-bg-danger ms-1" title="The sender could not be authenticated (DKIM / SPF / DMARC). Possibly spoofed: do not trust the From address."><?= ($row['mail_request_reason'] ?? '') === 'auth_failed' ? 'Failed authentication' : 'Unauthenticated' ?></span>
+                        <?php } elseif (($row['mail_request_reason'] ?? '') === 'dns_error') { ?><span class="badge text-bg-warning ms-1" title="The sender's DMARC policy could not be looked up (DNS error). It is re-checked automatically when DNS recovers; you can also release it yourself.">DNS error</span>
+                        <?php } elseif (($row['mail_request_reason'] ?? '') === 'dns_error_expired') { ?><span class="badge text-bg-secondary ms-1" title="The sender could not be verified because DNS kept failing for 7 days, so automatic re-checks stopped. Treat the From address as unverified; you can still release or convert it.">DNS error (gave up)</span>
+                        <?php } elseif (($row['mail_request_reason'] ?? '') === 'unverified') { ?><span class="badge text-bg-warning ms-1" title="Processed, but the sender's DKIM/SPF check failed on a domain without an enforcing DMARC policy. The From address is not verified.">Sender not verified</span>
                         <?php } elseif (($row['mail_request_reason'] ?? '') === 'sender_mismatch') { ?><span class="badge text-bg-warning ms-1" title="Reply to a ticket by someone who is not its contact">Not the ticket contact</span><?php } ?>
                     </td>
                     <td><?= $mr_mailbox_name ?: '<span class="text-muted">Unknown</span>' ?></td>

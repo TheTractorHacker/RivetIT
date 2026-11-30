@@ -207,7 +207,8 @@ class EmployeeHome
         }
 
         $email = trim((string) ($in['email'] ?? ''));
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 200) {
+        // IT-DS-160: FILTER_VALIDATE_EMAIL accepts quoted local parts that carry markup; only plain addresses are stored.
+        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || mb_strlen($email) > 200 || preg_match('/^[A-Za-z0-9._%+\'-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/D', $email) !== 1) {
             $errors[] = 'Enter a valid email address (personal or work).';
         }
 

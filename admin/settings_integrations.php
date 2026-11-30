@@ -561,7 +561,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                             <i class="fas fa-sync me-1"></i>Sync Now
                         </button>
                         <button class="btn btn-xs btn-secondary js-rmm-edit"
-                                data-intg='<?= json_encode([
+                                data-intg='<?= jsonForScript([
                                     "id"              => $intg_id,
                                     "name"            => $intg['name'],
                                     "type"            => $intg_type,
@@ -888,6 +888,13 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
             <form action="post.php" method="post">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
 
+                <?php $comet_tls_on = comet_verify_tls_enabled(); $comet_ca_bundle = \ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_ca_bundle', ''); ?>
+                <?php if (!$comet_tls_on): ?>
+                <div class="alert alert-warning small" role="alert">
+                    <i class="fas fa-exclamation-triangle me-1"></i>
+                    <strong>TLS certificate verification is OFF.</strong> The admin password, TOTP code and session key sent to the Comet server can be read or altered by anyone on the network path. Tick "Verify the Comet server's TLS certificate" below and save (if the server uses a private CA or a self-signed certificate, enter its CA bundle path first). A warning is logged on every cron run until this is on.
+                </div>
+                <?php endif; ?>
                 <div class="form-group">
                     <div class="form-check form-check form-switch">
                         <input type="checkbox" class="form-check-input" id="comet_enabled"
@@ -942,6 +949,18 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                     </div>
                 </div>
 
+                <div class="form-group">
+                    <div class="form-check form-switch">
+                        <input type="checkbox" class="form-check-input" id="comet_verify_tls" name="comet_verify_tls" value="1" <?= $comet_tls_on ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="comet_verify_tls">Verify the Comet server's TLS certificate (recommended)</label>
+                    </div>
+                    <small class="text-muted">Applies to https:// server URLs.</small>
+                </div>
+                <div class="form-group">
+                    <label for="comet_ca_bundle" class="small">CA bundle path (optional)</label>
+                    <input type="text" class="form-control form-control-sm" id="comet_ca_bundle" name="comet_ca_bundle" value="<?= nullable_htmlentities($comet_ca_bundle) ?>" placeholder="/etc/ssl/certs/comet-ca.pem" autocomplete="off">
+                    <small class="text-muted">PEM file with the CA (or the self-signed certificate) that signed the Comet server's certificate. Leave empty to use the system trust store.</small>
+                </div>
                 <div class="form-group">
                     <div class="form-check form-check form-switch">
                         <input type="checkbox" class="form-check-input" id="comet_auto_ticket"
@@ -1093,7 +1112,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                             <i class="fas fa-sync me-1"></i>Sync Now
                         </button>
                         <button class="btn btn-xs btn-secondary js-fw-edit"
-                                data-intg='<?= json_encode([
+                                data-intg='<?= jsonForScript([
                                     "id"               => $intg_id,
                                     "name"             => $intg['name'],
                                     "api_url"          => $intg['api_url'] ?? 'https://api.central.sophos.com',
@@ -1422,7 +1441,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                         </button>
                         <?php endif; ?>
                         <button class="btn btn-xs btn-secondary js-unifi-edit"
-                                data-intg='<?= json_encode([
+                                data-intg='<?= jsonForScript([
                                     "id"         => $intg_id,
                                     "name"       => $intg['name'],
                                     "type"       => $intg_type,
@@ -2654,7 +2673,7 @@ function fwSyncNow(integrationId) {
    UNIFI
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const UNIFI_ALL_CLIENTS = <?= json_encode($all_unifi_clients) ?>;
+const UNIFI_ALL_CLIENTS = <?= jsonForScript($all_unifi_clients) ?>;
 let unifiSiteMappingIntegrationId = null;
 
 function unifiSelectType(type) {
@@ -2848,7 +2867,7 @@ function unifiRefreshSites(integrationId, btn) {
 
 // Refresh ALL controllers in sequence then reload
 function unifiRefreshAllSites(btn) {
-    const ids = <?= json_encode(array_keys($unifi_site_maps_by_integration) ?: []) ?>;
+    const ids = <?= jsonForScript(array_keys($unifi_site_maps_by_integration) ?: []) ?>;
 
     // Also pick up integrations that have no sites yet
     <?php
@@ -2857,7 +2876,7 @@ function unifiRefreshAllSites(btn) {
     while ($r = mysqli_fetch_assoc($sql_unifi_integrations)) $all_intg_ids[] = intval($r['id']);
     mysqli_data_seek($sql_unifi_integrations, 0);
     ?>
-    const allIds = <?= json_encode($all_intg_ids) ?>;
+    const allIds = <?= jsonForScript($all_intg_ids) ?>;
     const toRefresh = [...new Set([...allIds, ...ids])];
 
     if (!toRefresh.length) { location.reload(); return; }

@@ -31,6 +31,16 @@ if (strpos($_SERVER['SCRIPT_NAME'] ?? '', '/admin/modals/') !== false && (!isset
 require_once __DIR__ . '/modal_permissions.php';
 itflow_modal_check($_SERVER['SCRIPT_NAME'] ?? '');
 
+// IT-DS-21: a pop-up addressed to a department (?client_id=N) is only served to an agent who may open that department.
+require_once __DIR__ . '/modal_client_guard.php';
+if (modalIsAgentPopup((string) ($_SERVER['SCRIPT_NAME'] ?? '')) && isset($_GET['client_id'])
+    && !modalClientAccessAllowed($mysqli, (int) ($session_user_id ?? 0), !empty($session_is_admin), (int) $_GET['client_id'])) {
+    http_response_code(403);
+    header('Content-Type: application/json');
+    echo json_encode(['ok' => false, 'error' => 'Access Denied.']);
+    exit;
+}
+
 header('Content-Type: application/json');
 header('X-Content-Type-Options: nosniff');
 
@@ -42,4 +52,4 @@ header('X-Content-Type-Options: nosniff');
 $GLOBALS['rivet_modal_script_token'] = bin2hex(random_bytes(16));
 header('X-Rivet-Modal-Token: ' . $GLOBALS['rivet_modal_script_token']);
 require_once __DIR__ . '/modal_script_token.php';
-ob_start(static fn (string $out): string => rivet_modal_stamp_scripts($out, $GLOBALS['rivet_modal_script_token']));
+ob_start(static fn (string $out): string => rivet_modal_stamp_scripts($out, $GLOBALS["rivet_modal_script_token"], (string) ($_SERVER["SCRIPT_NAME"] ?? "")));

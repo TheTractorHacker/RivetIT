@@ -1,0 +1,1 @@
+SET COLLATION_CONNECTION = gbk_chinese_ci;

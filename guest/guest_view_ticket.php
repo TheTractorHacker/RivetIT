@@ -211,7 +211,8 @@ if ($ticket_row) {
     <br>
 
     <?php
-    $sql = mysqli_query($mysqli, "SELECT * FROM ticket_replies LEFT JOIN users ON ticket_reply_by = user_id LEFT JOIN contacts ON ticket_reply_by = contact_id WHERE ticket_reply_ticket_id = $ticket_id AND ticket_reply_archived_at IS NULL AND ticket_reply_type != 'Internal' ORDER BY ticket_reply_id DESC");
+    // IT-DS-135: only customer-visible replies (the portal rule) - System, Labor, Automation and Internal notes never reach a guest link
+    $sql = mysqli_query($mysqli, "SELECT * FROM ticket_replies LEFT JOIN users ON ticket_reply_by = user_id LEFT JOIN contacts ON ticket_reply_by = contact_id WHERE ticket_reply_ticket_id = $ticket_id AND ticket_reply_archived_at IS NULL AND ticket_reply_type IN ('Public', 'Client') ORDER BY ticket_reply_id DESC");
 
     while ($row = mysqli_fetch_assoc($sql)) {
         $ticket_reply_id = intval($row['ticket_reply_id']);

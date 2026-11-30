@@ -40,6 +40,8 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TEMPLATES_DIR="${SCRIPT_DIR}/templates"
+# shellcheck source=./lib/nginx_login_limit.sh
+source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 
 # shellcheck source=lib/common.sh
 if [[ -f "${SCRIPT_DIR}/lib/common.sh" ]]; then
@@ -113,6 +115,7 @@ PHP_SOCK_ARG=""
 SSL_CERT_PATH=""
 SSL_CERT_KEY_PATH=""
 PROXY_MODE=false
+PROXY_CIDR=""      # IT-DS-29: reverse proxy address(es)/range(s) for set_real_ip_from (proxy mode only)
 EXTRA_PORTS=()
 SKIP_PHP=false
 SKIP_MARIADB=false
@@ -137,6 +140,13 @@ Usage: harden.sh [options]
   --proxy-mode                 Render the vhost for the reverse-proxy-backend
                                pattern (adds :8443, strips HSTS) instead of
                                direct-TLS mode.
+  --proxy-cidr LIST            With --proxy-mode: address(es) or CIDR range(s) of the
+                               reverse proxy(ies) that connect to this box, comma
+                               separated (e.g. 10.0.0.5 or 10.0.0.0/24). Written as
+                               nginx set_real_ip_from so the login rate limit and
+                               fail2ban see the real client, not the proxy. Without it
+                               NO real_ip rules are written (X-Forwarded-For is never
+                               trusted from an unknown source).
   --allow-port PORT[/PROTO]     Extra ufw rule to add (repeatable).
   --skip-php                   Don't touch php-fpm hardening.
   --skip-mariadb                 Don't touch MariaDB hardening.
@@ -149,6 +159,7 @@ Usage: harden.sh [options]
 EOF
 }
 
+ORIG_ARGS=("$@")   # the argument parser below shifts; a bootstrap re-exec needs the original command line
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --dry-run) DRY_RUN=true; shift ;;
@@ -158,6 +169,8 @@ while [[ $# -gt 0 ]]; do
         --ssl-cert) SSL_CERT_PATH="${2:?--ssl-cert requires a value}"; shift 2 ;;
         --ssl-cert-key) SSL_CERT_KEY_PATH="${2:?--ssl-cert-key requires a value}"; shift 2 ;;
         --proxy-mode) PROXY_MODE=true; shift ;;
+        --proxy-cidr) PROXY_CIDR="${2:?--proxy-cidr requires a value}"; shift 2 ;;
+        --proxy-cidr=*) PROXY_CIDR="${1#*=}"; shift ;;
         --allow-port) EXTRA_PORTS+=("${2:?--allow-port requires a value}"); shift 2 ;;
         --skip-php) SKIP_PHP=true; shift ;;
         --skip-mariadb) SKIP_MARIADB=true; shift ;;
@@ -175,6 +188,14 @@ if [[ -n "$DOMAIN" ]]; then
     [[ -n "$APP_ROOT" ]] || die "--domain requires --app-root"
     [[ -n "$SSL_CERT_PATH" ]] || die "--domain requires --ssl-cert"
     [[ -n "$SSL_CERT_KEY_PATH" ]] || die "--domain requires --ssl-cert-key"
+fi
+
+# IT-DS-29: real_ip rules are written only for a proxy-mode vhost with a valid proxy range; the fail2ban jail (step 4) needs to know.
+REAL_IP_WRITTEN=0
+if [[ -n "$PROXY_CIDR" ]]; then
+    $PROXY_MODE || die "--proxy-cidr only makes sense with --proxy-mode."
+    rivetit_valid_proxy_list "$PROXY_CIDR" || die "--proxy-cidr must be a comma-separated list of IP addresses or CIDR ranges (IPv4 prefix /8 or longer; never 0.0.0.0/0): got '$PROXY_CIDR'."
+    [[ -n "$DOMAIN" ]] && REAL_IP_WRITTEN=1
 fi
 
 $DRY_RUN && log "DRY RUN: no changes will be made, every action below is a preview."
@@ -234,7 +255,12 @@ require_service_installed() {
 # ---------------------------------------------------------------------------
 # Preflight
 # ---------------------------------------------------------------------------
-require_root
+if declare -F rivetit_bootstrap_root >/dev/null 2>&1; then
+    # First run from a clone: validate it, install the root-owned copy and continue from there (review IR14). A dry run only validates.
+    rivetit_bootstrap_root "${BASH_SOURCE[0]}" "" "$($DRY_RUN && echo 1 || echo 0)" "${ORIG_ARGS[@]}"
+else
+    require_root
+fi
 detect_os
 
 PHP_VER="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
@@ -428,7 +454,11 @@ EOF
     JAIL_DEST="/etc/fail2ban/jail.d/itflow.local"
     JAIL_BEFORE=""
     [[ -f "$JAIL_DEST" ]] && JAIL_BEFORE="$(cat "$JAIL_DEST")"
-    deploy_file "${TEMPLATES_DIR}/jail-itflow.local" "$JAIL_DEST" 0644
+    JAIL_TMP="$(mktemp)"
+    register_tmpfile "$JAIL_TMP"
+    rivetit_render_jail "${TEMPLATES_DIR}/jail-itflow.local" "$JAIL_TMP" "$(rivetit_fail2ban_port "$($PROXY_MODE && echo 1 || echo 0)" "$REAL_IP_WRITTEN")"
+    deploy_file "$JAIL_TMP" "$JAIL_DEST" 0644
+    rm -f "$JAIL_TMP"
 
     if $DRY_RUN; then
         log "[dry-run] would test with 'fail2ban-client -t' and restart fail2ban on success"
@@ -566,17 +596,19 @@ if ! $SKIP_NGINX; then
     RATE_LIMIT_DEST="/etc/nginx/conf.d/itflow-rate-limit.conf"
     RATE_LIMIT_TMP="$(mktemp)"
     register_tmpfile "$RATE_LIMIT_TMP"
-    cat > "$RATE_LIMIT_TMP" <<'EOF'
-# ITFlow-Internal-IT: shared brute-force rate limit zone for /login.php and
-# /setup.php across every ITFlow vhost on this box. See the "Rate limiting"
-# section of deploy/templates/nginx-vhost.conf.template's header comment.
-limit_req_zone $binary_remote_addr zone=itflow_login:10m rate=5r/m;
-EOF
+    rivetit_login_limit_conf > "$RATE_LIMIT_TMP"
     NGINX_CHANGED=false
     if [[ -f "$RATE_LIMIT_DEST" ]] && ! cmp -s "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST"; then
-        die "Existing ${RATE_LIMIT_DEST} defines a different zone than expected - refusing to overwrite a hand-edited file blindly. Compare and merge manually, or remove it and re-run."
-    fi
-    if [[ ! -f "$RATE_LIMIT_DEST" ]]; then
+        # IT-DS-29: a file an earlier run wrote (the single $binary_remote_addr zone, every method) is upgraded in place; anything else
+        # (a hand-edited file) is still refused rather than overwritten blindly.
+        if rivetit_login_limit_is_legacy "$RATE_LIMIT_DEST"; then
+            log "Upgrading ${RATE_LIMIT_DEST}: the login limit now counts POST requests only."
+            deploy_file "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST" 0644
+            NGINX_CHANGED=true
+        else
+            die "Existing ${RATE_LIMIT_DEST} defines a different zone than expected - refusing to overwrite a hand-edited file blindly. Compare and merge manually, or remove it and re-run."
+        fi
+    elif [[ ! -f "$RATE_LIMIT_DEST" ]]; then
         deploy_file "$RATE_LIMIT_TMP" "$RATE_LIMIT_DEST" 0644
         NGINX_CHANGED=true
     else
@@ -624,6 +656,11 @@ EOF
 
         if $PROXY_MODE; then
             sed -i '/# BEGIN DIRECT-TLS ONLY/,/# END DIRECT-TLS ONLY/d; /# __PROXY_MODE_BLOCK__/d; /# BEGIN PROXY-MODE ONLY/d; /# END PROXY-MODE ONLY/d' "$VHOST_TMP"
+            if rivetit_render_real_ip "$VHOST_TMP" "$PROXY_CIDR"; then
+                log "Proxy mode: nginx takes the client address from X-Forwarded-For for connections from ${PROXY_CIDR}."
+            else
+                warn "Proxy mode without --proxy-cidr: no real_ip rules written, so nginx sees the proxy's address for every user (the login limit counts POSTs only, but is still one bucket for everybody). Re-run with --proxy-cidr <proxy address or range>."
+            fi
         else
             sed -i '/# BEGIN PROXY-MODE ONLY/,/# END PROXY-MODE ONLY/d; /# __PROXY_MODE_BLOCK__/d; /# BEGIN DIRECT-TLS ONLY/d; /# END DIRECT-TLS ONLY/d' "$VHOST_TMP"
         fi
@@ -679,4 +716,4 @@ else
 fi
 
 success "Hardening pass complete."
-$DRY_RUN && log "This was a dry run - nothing was actually changed. Re-run without --dry-run to apply."
+if $DRY_RUN; then log "This was a dry run - nothing was actually changed. Re-run without --dry-run to apply."; fi

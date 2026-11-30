@@ -6,6 +6,8 @@
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
+require_once __DIR__ . '/../../includes/service_link_scope.php';
+
 if (isset($_POST['add_service'])) {
 
     validateCSRFToken($_POST['csrf_token']);
@@ -25,6 +27,11 @@ if (isset($_POST['add_service'])) {
 
     // Tenant isolation: the department's own vendors and shared central vendors only (includes/vendor_sharing.php), checked before anything is written
     enforceVendorListAssignable($_POST['vendors'] ?? [], $client_id);
+    // IT-DS-98: every linked record must belong to this service's department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, serviceLinkRefs($_POST))) !== null) {
+        flash_alert("A linked $foreign does not belong to this department", 'error');
+        redirect();
+    }
 
     // Create Service
     mysqli_query($mysqli, "INSERT INTO services SET service_name = '$service_name', service_description = '$service_description', service_category = '$service_category', service_importance = '$service_importance', service_backup = '$service_backup', service_notes = '$service_notes', service_client_id = $client_id");
@@ -34,49 +41,49 @@ if (isset($_POST['add_service'])) {
     $service_id = mysqli_insert_id($mysqli);
 
     if (isset($_POST['contacts'])) {
-        foreach($_POST['contacts'] as $contact_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'contacts', $_POST['contacts'], $client_id) as $contact_id) {
             $contact_id = intval($contact_id);
             mysqli_query($mysqli, "INSERT INTO service_contacts SET service_id = $service_id, contact_id = $contact_id");
         }
     }
 
     if (isset($_POST['vendors'])) {
-        foreach($_POST['vendors'] as $vendor_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'vendors', $_POST['vendors'], $client_id) as $vendor_id) {
             $vendor_id = intval($vendor_id);
             mysqli_query($mysqli, "INSERT INTO service_vendors SET service_id = $service_id, vendor_id = $vendor_id");
         }
     }
 
     if (isset($_POST['documents'])) {
-        foreach($_POST['documents'] as $document_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'documents', $_POST['documents'], $client_id) as $document_id) {
             $document_id = intval($document_id);
             mysqli_query($mysqli, "INSERT INTO service_documents SET service_id = $service_id, document_id = $document_id");
         }
     }
 
     if (isset($_POST['assets'])) {
-        foreach($_POST['assets'] as $asset_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'assets', $_POST['assets'], $client_id) as $asset_id) {
             $asset_id = intval($asset_id);
             mysqli_query($mysqli, "INSERT INTO service_assets SET service_id = $service_id, asset_id = $asset_id");
         }
     }
 
     if (isset($_POST['credentials'])) {
-        foreach($_POST['credentials'] as $credential_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'credentials', $_POST['credentials'], $client_id) as $credential_id) {
             $credential_id = intval($credential_id);
             mysqli_query($mysqli, "INSERT INTO service_credentials SET service_id = $service_id, credential_id = $credential_id");
         }
     }
 
     if (isset($_POST['domains'])) {
-        foreach($_POST['domains'] as $domain_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'domains', $_POST['domains'], $client_id) as $domain_id) {
             $domain_id = intval($domain_id);
             mysqli_query($mysqli, "INSERT INTO service_domains SET service_id = $service_id, domain_id = $domain_id");
         }
     }
 
     if (isset($_POST['certificates'])) {
-        foreach($_POST['certificates'] as $cert_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'certificates', $_POST['certificates'], $client_id) as $cert_id) {
             $cert_id = intval($cert_id);
             mysqli_query($mysqli, "INSERT INTO service_certificates SET service_id = $service_id, certificate_id = $cert_id");
         }
@@ -115,6 +122,11 @@ if (isset($_POST['edit_service'])) {
     $esv = mysqli_query($mysqli, "SELECT vendor_id FROM service_vendors WHERE service_id = $service_id");
     while ($esv && ($esv_row = mysqli_fetch_assoc($esv))) { $existing_service_vendors[] = (int) $esv_row['vendor_id']; }
     enforceVendorListAssignable($_POST['vendors'] ?? [], $client_id, $existing_service_vendors);
+    // IT-DS-98: every linked record must belong to this service's department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, serviceLinkRefs($_POST))) !== null) {
+        flash_alert("A linked $foreign does not belong to this department", 'error');
+        redirect();
+    }
 
     // Update main service details
     mysqli_query($mysqli, "UPDATE services SET service_name = '$service_name', service_description = '$service_description', service_category = '$service_category', service_importance = '$service_importance', service_backup = '$service_backup', service_notes = '$service_notes' WHERE service_id = $service_id");
@@ -130,50 +142,50 @@ if (isset($_POST['edit_service'])) {
 
     // Relink
     if (isset($_POST['contacts'])) {
-        foreach($_POST['contacts'] as $contact_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'contacts', $_POST['contacts'], $client_id) as $contact_id) {
             $contact_id = intval($contact_id);
             mysqli_query($mysqli, "INSERT INTO service_contacts SET service_id = $service_id, contact_id = $contact_id");
         }
     }
 
     if (isset($_POST['vendors'])) {
-        foreach($_POST['vendors'] as $vendor_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'vendors', $_POST['vendors'], $client_id) as $vendor_id) {
             $vendor_id = intval($vendor_id);
             mysqli_query($mysqli, "INSERT INTO service_vendors SET service_id = $service_id, vendor_id = $vendor_id");
         }
     }
 
     if (isset($_POST['documents'])) {
-        foreach($_POST['documents'] as $document_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'documents', $_POST['documents'], $client_id) as $document_id) {
             $document_id = intval($document_id);
             mysqli_query($mysqli, "INSERT INTO service_documents SET service_id = $service_id, document_id = $document_id");
         }
     }
 
     if (isset($_POST['assets'])) {
-        foreach($_POST['assets'] as $asset_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'assets', $_POST['assets'], $client_id) as $asset_id) {
             $asset_id = intval($asset_id);
             mysqli_query($mysqli, "INSERT INTO service_assets SET service_id = $service_id, asset_id = $asset_id");
         }
     }
 
     if (isset($_POST['credentials'])) {
-        foreach($_POST['credentials'] as $credential_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'credentials', $_POST['credentials'], $client_id) as $credential_id) {
             $credential_id = intval($credential_id);
             mysqli_query($mysqli, "INSERT INTO service_credentials SET service_id = $service_id, credential_id = $credential_id");
         }
     }
 
     if (isset($_POST['domains'])) {
-        foreach($_POST['domains'] as $domain_id) {
+        foreach(serviceLinkIdsInDepartment($mysqli, 'domains', $_POST['domains'], $client_id) as $domain_id) {
             $domain_id = intval($domain_id);
             mysqli_query($mysqli, "INSERT INTO service_domains SET service_id = $service_id, domain_id = $domain_id");
         }
     }
 
     if (isset($_POST['certificates'])) {
-        foreach($_POST['certificates'] as $cert_id) {
-        $cert_id = intval($cert_id);
+        foreach(serviceLinkIdsInDepartment($mysqli, 'certificates', $_POST['certificates'], $client_id) as $cert_id) {
+            $cert_id = intval($cert_id);
             mysqli_query($mysqli, "INSERT INTO service_certificates SET service_id = $service_id, certificate_id = $cert_id");
         }
     }

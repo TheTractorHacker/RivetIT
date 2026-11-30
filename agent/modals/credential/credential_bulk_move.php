@@ -96,7 +96,7 @@ ob_start();
 
                         $selected = ($folder['folder_id'] === $current_folder_id) ? 'selected' : '';
 
-                        echo "<option value=\"{$folder['folder_id']}\" $selected>$indentation" . nullable_htmlentities($folder['folder_name']) . "</option>";
+                        echo "<option value=\"{$folder['folder_id']}\" $selected>$indentation" . $folder['folder_name'] . "</option>"; // IT-DS-90: already escaped when the array was built;
 
                         if (!empty($folder['children'])) {
                             foreach (array_reverse($folder['children']) as $child) {

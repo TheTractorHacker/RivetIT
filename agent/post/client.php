@@ -99,8 +99,7 @@ if (isset($_POST['add_client'])) {
     // Create client folder
     $client_folder = $_SERVER['DOCUMENT_ROOT'] . "/uploads/clients/$client_id";
     if (!file_exists($client_folder)) {
-        mkdir($client_folder);
-        file_put_contents("$client_folder/index.php", "");
+        mkdirMissing($client_folder);   // also writes the index.php guard
     }
 
     // Create referral category if it doesn't exist
@@ -534,6 +533,8 @@ if (isset($_GET['delete_client'])) {
     $sql = mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_client_id = $client_id");
     while($row = mysqli_fetch_assoc($sql)) {
         $ticket_id = $row['ticket_id'];
+        require_once __DIR__ . '/../../includes/project_tasks.php';
+        ticketTasksPurge($mysqli, (int) $ticket_id);   // IT-RT3-TICKET-TASKS
         mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id = $ticket_id");
         mysqli_query($mysqli, "DELETE FROM ticket_views WHERE view_ticket_id = $ticket_id");
     }
@@ -732,7 +733,7 @@ if (isset($_POST['export_clients_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($session_company_name . "-Departments-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -745,7 +746,7 @@ if (isset($_POST['export_clients_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while($row = $sql->fetch_assoc()) {
             $lineData = array($row['client_name'], $row['client_type'], $row['client_referral'], $row['client_website'], $row['location_name'], formatPhoneNumber($row['location_phone']), $row['location_address'], $row['location_city'], $row['location_state'], $row['location_zip'], $row['location_country'], $row['contact_name'], $row['contact_title'], formatPhoneNumber($row['contact_phone']), $row['contact_extension'], formatPhoneNumber($row['contact_mobile']), $row['contact_email'], $row['client_rate'], $row['client_currency_code'], $row['client_net_terms'], $row['client_tax_id_number'], $row['client_abbreviation']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file
@@ -796,7 +797,7 @@ if (isset($_POST["import_clients_csv"])) {
 
     //(Else)Check column count
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 22) {
         $error = true;
         flash_alert("Bad column count.", 'error');
@@ -805,10 +806,10 @@ if (isset($_POST["import_clients_csv"])) {
     //Else, parse the file
     if (!$error) {
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false) {
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false) {
             $duplicate_detect = 0;
             if (isset($column[0])) {
                 $name = sanitizeInput($column[0]);
@@ -931,7 +932,7 @@ if (isset($_POST["import_clients_csv"])) {
                 $client_id = mysqli_insert_id($mysqli);
 
                 if (!file_exists("../uploads/clients/$client_id")) {
-                    mkdir("../uploads/clients/$client_id");
+                    mkdirMissing("../uploads/clients/$client_id");
                     file_put_contents("../uploads/clients/$client_id/index.php", "");
                 }
 
@@ -984,7 +985,7 @@ if (isset($_GET['download_clients_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';   // backsla
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = "Departments-Template.csv";
 
     //create a file pointer
@@ -1529,7 +1530,7 @@ if (isset($_POST["export_client_pdf"])) {
     $export_assets = intval($_POST["export_assets"]);
     $export_software = intval($_POST["export_software"]);
     $export_credentials = 0;
-    if (lookupUserPermission("module_credential") >= 1) {
+    if (lookupUserPermission("module_credential") >= 3) {   // RR2-1: same level as the credential CSV export (plaintext secrets in bulk)
         $export_credentials = intval($_POST["export_credentials"] ?? 0);
     }
     $export_networks = intval($_POST["export_networks"]);
@@ -1539,6 +1540,21 @@ if (isset($_POST["export_client_pdf"])) {
     $export_recurring_tickets = intval($_POST["export_recurring_tickets"]);
     $export_vendors = intval($_POST["export_vendors"]);
     $export_logs = intval($_POST["export_logs"]);
+
+    // IR2: gate the credentials section ONCE before anything is built; a refused export stops here with a message rather than
+    // printing '[withheld]' for every credential past the reveal cap (and locking the exporter out of the vault).
+    if ($export_credentials == 1) {
+        $pdf_cred_rows = [];
+        $pdf_cred_res = mysqli_query($mysqli, "SELECT credential_id, credential_client_id FROM credentials WHERE credential_client_id = $client_id");
+        while ($pdf_cred_res && ($pdf_cred_row = mysqli_fetch_assoc($pdf_cred_res))) {
+            $pdf_cred_rows[] = ['id' => intval($pdf_cred_row['credential_id']), 'client_id' => intval($pdf_cred_row['credential_client_id'])];
+        }
+        $pdf_gate_error = vaultBulkExportGate($mysqli, $pdf_cred_rows, 'client_pdf_export');
+        if ($pdf_gate_error !== null) {
+            flash_alert($pdf_gate_error, 'error');
+            redirect();
+        }
+    }
 
     logAction("Department", "Export", "$session_name exported department data to a PDF file", $client_id, $client_id);
 
@@ -1879,9 +1895,10 @@ if (isset($_POST["export_client_pdf"])) {
         while ($row = mysqli_fetch_assoc($sql_credentials)) {
             $credential_name = nullable_htmlentities($row["credential_name"]);
             $credential_description = getFallback(nullable_htmlentities($row["credential_description"]));
+            // IT-DS-92: the TOTP seed is decrypted, not printed as ciphertext. The reveal gate already ran once for the whole section (IR2).
             $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
             $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password'));
-            $credential_totp_secret = getFallback(nullable_htmlentities($row['credential_otp_secret']));
+            $credential_totp_secret = getFallback(nullable_htmlentities(decryptOtpSecret((string) ($row['credential_otp_secret'] ?? ''), $row['credential_id'] ?? null)));
             $credential_uri = getFallback(nullable_htmlentities($row["credential_uri"]));
             $html .= "
             <tr>

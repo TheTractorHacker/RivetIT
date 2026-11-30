@@ -81,6 +81,38 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
         return 'portal login disabled (archived)';
     }
 
+    // ----- Person binding (IR9) -----------------------------------------------------------------------------------------------
+
+    /** The contact the action being run is for (0 = none). Set by the workflow runner and the rule action just before they run an action. */
+    private int $boundContactId = 0;
+
+    /**
+     * IT-DS-14 / IT-DS-164 (review IR9): a department NAME is not an identity (clients.client_name can be renamed by a department-restricted
+     * agent), so the Entra and Odoo actions that change someone else's account also require the directory identity link of the contact
+     * the run is for: the Entra object must be the microsoft_directory_users row linked to this contact; the Odoo employee is the one in
+     * contact_odoo_links for this contact. No link, no change.
+     */
+    public function bindContact(int $contactId): void
+    {
+        $this->boundContactId = max(0, $contactId);
+    }
+
+    private function entraTargetVerifier(): callable
+    {
+        $cid = $this->boundContactId;
+
+        return function (\ITFlow\Integrations\ExternalUser $user, string $email) use ($cid): void {
+            if ($cid <= 0) {
+                throw new \RuntimeException("the Entra account for $email cannot be tied to a person in this run; nothing was changed");
+            }
+            $entra = mysqli_real_escape_string($this->mysqli, (string) $user->externalId);
+            $res = mysqli_query($this->mysqli, "SELECT contact_id FROM microsoft_directory_users WHERE entra_id = '$entra' AND contact_id = $cid AND removed_at IS NULL LIMIT 1");
+            if (!$res || !mysqli_fetch_row($res)) {
+                throw new \RuntimeException("the Entra account for $email is not the directory account linked to this person (run Entra sync, or link them); nothing was changed");
+            }
+        };
+    }
+
     // ----- Entra account actions (DirectoryActionGateway) --------------------------------------------------------------
 
     public function entraWritesAllowed(): bool
@@ -99,11 +131,14 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
         }
         $graph = \ITFlow\Integrations\Microsoft\GraphClientFactory::forRow($this->mysqli, $row, time() + 90, $this->graphOptions);
 
-        return new \ITFlow\Integrations\Microsoft\EntraAccountService(
+        $svc = new \ITFlow\Integrations\Microsoft\EntraAccountService(
             $graph,
             fn (string $event, string $action, string $summary, array $meta) => $this->audit($event, null, 'integration', (int) $row['microsoft_integration_id'], $action, $summary, $meta + ['run_task_id' => $runTaskId]),
             fn (string $secret): bool => $this->storeTaskSecret($runTaskId, $secret)
         );
+        $svc->setTargetVerifier($this->entraTargetVerifier());
+
+        return $svc;
     }
 
     public function entraDisableAccount(string $email, bool $revokeSessions, int $runTaskId, string $expectedDepartment = ''): string
@@ -283,6 +318,15 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
         if ((int) $row['contact_primary'] === 1) {
             throw new \RuntimeException('the person is the primary contact of their department; archive by hand after choosing a new primary contact');
         }
+        // IT-RT18: archiving clears the contact's technical / billing roles and ends its login, which changes who can answer a client's sign-off: a person involved in a PENDING client approval
+        // is left to a level-3 user, as in agent/post/contact.php (the step fails with this message and is retried by hand)
+        if (is_file(dirname(__DIR__, 2) . '/includes/task_approval_guard.php')) {
+            require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';
+            $cl = (int) (mysqli_fetch_row(mysqli_query($this->mysqli, "SELECT contact_client_id FROM contacts WHERE contact_id = $contactId"))[0] ?? 0);
+            if ($cl > 0 && approvalGatePending($this->mysqli, ['client' => $cl]) && approvalContactInvolved($this->mysqli, $contactId)) {
+                throw new \RuntimeException('a client sign-off approval is pending for the department and the person is involved in it; a level-3 user archives them by hand');
+            }
+        }
         // Same as agent/post/contact.php: the portal login (client logins only) is archived, then the contact.
         if ((int) $row['contact_user_id'] > 0) {
             mysqli_query($this->mysqli, 'UPDATE users SET user_archived_at = NOW(), user_php_session = \'\' WHERE user_type = 2 AND user_id = ' . (int) $row['contact_user_id']);
@@ -320,7 +364,7 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
     public function odooProvisionEmployee(array $spec, int $runTaskId): string
     {
         $odoo = $this->odooConnector();
-        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', $spec['email']], ['active', 'in', [true, false]]], 'fields' => ['id', 'active'], 'limit' => 2]);
+        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', self::odooLikeLiteral($spec['email'])], ['active', 'in', [true, false]]], 'fields' => ['id', 'active'], 'limit' => 2]);
         if (is_array($found) && count($found) > 0) {
             return $spec['email'] . ' already exists in Odoo (hr.employee #' . (int) $found[0]['id'] . '); nothing created';
         }
@@ -331,15 +375,44 @@ class LiveActionGateway implements ActionGateway, DirectoryActionGateway, Lifecy
         return $spec['email'] . ' created in Odoo (hr.employee #' . (int) $id . ')';
     }
 
-    public function odooDisableEmployee(string $email, int $runTaskId): string
+    /** '=ilike' treats % and _ as wildcards: escape them (and the escape character) so an email matches only itself (IT-DS-164). */
+    private static function odooLikeLiteral(string $value): string
+    {
+        return str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $value);
+    }
+
+    public function odooDisableEmployee(string $email, int $runTaskId, string $expectedDepartment = ''): string
     {
         $odoo = $this->odooConnector();
-        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['work_email', '=ilike', $email]], 'fields' => ['id', 'active'], 'limit' => 3]);
-        if (!is_array($found) || count($found) === 0) {
-            throw new \RuntimeException("no Odoo employee with work email $email; nothing was archived");
+        $expected = trim($expectedDepartment);
+        if ($expected === '') {
+            throw new \RuntimeException('the person has no department, so the Odoo employee cannot be checked against it; nothing was archived');
         }
-        if (count($found) > 1) {
-            throw new \RuntimeException("more than one Odoo employee has work email $email; nothing was archived");
+        // IR9: the employee is the one linked to the person this run is for (contact_odoo_links), found by its Odoo id, never by an e-mail
+        // anyone who can edit a contact can type. No bound person or no link: nothing is archived.
+        $cid = $this->boundContactId;
+        if ($cid <= 0) {
+            throw new \RuntimeException("the Odoo employee for $email cannot be tied to a person in this run; nothing was archived");
+        }
+        $lk = mysqli_query($this->mysqli, "SELECT odoo_employee_id FROM contact_odoo_links WHERE contact_id = $cid ORDER BY id DESC LIMIT 2");
+        $linked = [];
+        while ($lk && ($lr = mysqli_fetch_row($lk))) {
+            $linked[] = (int) $lr[0];
+        }
+        if (count($linked) !== 1 || $linked[0] <= 0) {
+            throw new \RuntimeException("this person is not linked to exactly one Odoo employee (Odoo sync / link checks); nothing was archived");
+        }
+        $found = $odoo->call('hr.employee', 'search_read', [], ['domain' => [['id', '=', $linked[0]]], 'fields' => ['id', 'active', 'department_id', 'work_email'], 'limit' => 2]);
+        if (!is_array($found) || count($found) === 0) {
+            throw new \RuntimeException("the linked Odoo employee #{$linked[0]} was not found; nothing was archived");
+        }
+        // IT-DS-164: like Entra (assertSameDepartment) and Okta: the Odoo department must be the contact's department. Odoo shows nested
+        // departments as "Parent / Child", so the last segment is compared too.
+        $dept = $found[0]['department_id'] ?? false;
+        $deptName = is_array($dept) ? trim((string) ($dept[1] ?? '')) : '';
+        $last = trim((string) (array_slice(explode(' / ', $deptName), -1)[0] ?? ''));
+        if ($deptName === '' || (strcasecmp($deptName, $expected) !== 0 && strcasecmp($last, $expected) !== 0)) {
+            throw new \RuntimeException("the Odoo employee for $email is not in this person's department; nothing was archived");
         }
         $id = (int) $found[0]['id'];
         if (empty($found[0]['active'])) {

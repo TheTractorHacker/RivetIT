@@ -24,7 +24,7 @@ if(isset($_POST['add_location'])){
     }
 
     if(!file_exists("../uploads/clients/$client_id")) {
-        mkdir("../uploads/clients/$client_id");
+        mkdirMissing("../uploads/clients/$client_id");
     }
 
     // Geocoded once here at save time and cached, not looked up again on
@@ -150,7 +150,7 @@ if(isset($_POST['edit_location'])){
     }
 
     if(!file_exists("../uploads/clients/$client_id")) {
-        mkdir("../uploads/clients/$client_id");
+        mkdirMissing("../uploads/clients/$client_id");
     }
 
     // Re-geocode when the address CHANGED, and also when it did not change but we
@@ -508,7 +508,7 @@ if(isset($_POST['export_locations_csv'])){
     if($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Locations-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -521,7 +521,7 @@ if(isset($_POST['export_locations_csv'])){
         //output each row of the data, format line as csv and write to file pointer
         while($row = $sql->fetch_assoc()){
             $lineData = array($row['location_name'], $row['location_description'], $row['location_address'], $row['location_city'], $row['location_state'], $row['location_zip'], $row['location_phone'], $row['location_hours']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file
@@ -576,7 +576,7 @@ if (isset($_POST["import_locations_csv"])) {
 
     //(Else)Check column count
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if(!$error & count($f_columns) != 8) {
         $error = true;
         flash_alert("Bad column count.", 'error');
@@ -585,10 +585,10 @@ if (isset($_POST["import_locations_csv"])) {
     //Else, parse the file
     if(!$error){
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false){
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false){
             $duplicate_detect = 0;
             if(isset($column[0])){
                 $name = sanitizeInput($column[0]);
@@ -646,7 +646,7 @@ if(isset($_GET['download_locations_csv_template'])){
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = "Locations-Template.csv";
 
     //create a file pointer

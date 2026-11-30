@@ -251,6 +251,9 @@ if (isset($_GET['ticket_id'])) {
         $location_phone = formatPhoneNumber($row['location_phone']);
 
         $project_id = intval($row['project_id']);
+        // IT-RT5: a project of a department this agent cannot open (a global ticket linked into it) is not shown: no name, link or manager
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        $project_id = projectTaskVisibleProjectId($mysqli, intval($session_user_id), !empty($session_is_admin), $project_id);
         $project_prefix = nullable_htmlentities($row['project_prefix']);
         $project_number = intval($row['project_number']);
         $project_name = nullable_htmlentities($row['project_name']);
@@ -358,6 +361,14 @@ if (isset($_GET['ticket_id'])) {
         // Lazy-backfill: store the ticket's original description as a real
         // "Initial Issue" reply so it appears in the reply history below.
         if ($ticket_initial_issue_reply_id === null && trim($ticket_details) !== '') {
+            // IT-DS-183: two simultaneous first views must not both insert it - take a per-ticket lock and re-read the pointer under it
+            // IT-RT3: GET_LOCK names are server-wide (one MariaDB serves beta, prod and the demos): prefix a digest of the database name
+            $ii_lock_name = substr(sha1((string) (mysqli_fetch_row(mysqli_query($mysqli, 'SELECT DATABASE()'))[0] ?? '')), 0, 12) . ':rivet_initial_issue_' . intval($ticket_id);
+            $ii_lock = mysqli_fetch_row(mysqli_query($mysqli, "SELECT GET_LOCK('$ii_lock_name', 5)"));
+            $ii_fresh = mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_initial_issue_reply_id FROM tickets WHERE ticket_id = " . intval($ticket_id)));
+            if ($ii_fresh && $ii_fresh[0] !== null) {
+                $ticket_initial_issue_reply_id = intval($ii_fresh[0]);
+            } else {
             $initial_issue_reply = mysqli_real_escape_string($mysqli, '<strong>Initial Issue</strong><br>' . $ticket_details);
             // No specific staff member actually created this ticket (ticket_created_by
             // is 0 for tickets that came in via API/portal/email rather than an agent
@@ -385,6 +396,10 @@ if (isset($_GET['ticket_id'])) {
                 ticket_reply_ticket_id = $ticket_id");
             $ticket_initial_issue_reply_id = mysqli_insert_id($mysqli);
             mysqli_query($mysqli, "UPDATE tickets SET ticket_initial_issue_reply_id = $ticket_initial_issue_reply_id WHERE ticket_id = $ticket_id");
+            }
+            if ($ii_lock && (int) $ii_lock[0] === 1) {
+                mysqli_query($mysqli, "SELECT RELEASE_LOCK('$ii_lock_name')");
+            }
         }
 
         // Get ticket replies
@@ -613,7 +628,7 @@ if (isset($_GET['ticket_id'])) {
                                     $si_id = intval($row_si['ticket_status_id']);
                                     $si_name = nullable_htmlentities($row_si['ticket_status_name']);
                                     $si_color = nullable_htmlentities($row_si['ticket_status_color']);
-                                    $si_closes = ($si_id === 4 || $si_id === 5) ? '1' : '0';
+                                    $si_closes = ticketSelectionClosesTicket($mysqli, $si_id) ? '1' : '0';
                                     $si_active = ($si_id === $ticket_status_id) ? ' active' : '';
                                     echo "<button type=\"button\" class=\"dropdown-item ticket-status-set$si_active\" data-status-id=\"$si_id\" data-status-name=\"$si_name\" data-status-color=\"$si_color\" data-closes=\"$si_closes\">"
                                        . "<span class=\"d-inline-block rounded-circle me-2\" style=\"width:10px;height:10px;background:$si_color;vertical-align:middle;\"></span>$si_name"
@@ -968,9 +983,9 @@ if (isset($_GET['ticket_id'])) {
                                                 <?php
                                                 $status_snippet_reply = '';
                                                 if ($task_count !== $completed_task_count) {
-                                                    $status_snippet_reply = "AND ticket_status_id != 4";
+                                                    $status_snippet_reply = "AND ticket_status_id NOT IN (" . ticketResolvedIdsCsv($mysqli) . ")";
                                                 }
-                                                $sql_ticket_status_reply = mysqli_query($mysqli, "SELECT ticket_status_id, ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_id != 1 AND ticket_status_id != 5 AND ticket_status_active = 1 $status_snippet_reply ORDER BY ticket_status_order");
+                                                $sql_ticket_status_reply = mysqli_query($mysqli, "SELECT ticket_status_id, ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_id != 1 AND ticket_status_id != " . ticketClosedStatusId($mysqli) . " AND ticket_status_active = 1 $status_snippet_reply ORDER BY ticket_status_order");
                                                 while ($row_ts = mysqli_fetch_assoc($sql_ticket_status_reply)) {
                                                     $sid   = intval($row_ts['ticket_status_id']);
                                                     $sname = nullable_htmlentities($row_ts['ticket_status_name']);
@@ -1734,6 +1749,31 @@ if (isset($_GET['ticket_id'])) {
                 </div>
                 <!-- End details card -->
 
+                <?php /* IT-RT14: ticket_history (priority / status / contact / department-move rows) was selected and never shown */ ?>
+                <?php if (!empty($sql_ticket_events) && mysqli_num_rows($sql_ticket_events) > 0) { ?>
+                <div class="card ticket-sidebar-compact" style="order:13;">
+                    <div class="card-header px-3 py-2">
+                        <h5 class="card-title mt-1" data-bs-toggle="collapse" data-bs-target="#sidebarBody-ticketHistory" aria-expanded="false" style="cursor:pointer;"><i class="fas fa-fw fa-clock-rotate-left me-2"></i>Ticket History</h5>
+                        <div class="card-tools">
+                            <button type="button" class="btn btn-tool" data-bs-toggle="collapse" data-bs-target="#sidebarBody-ticketHistory" aria-expanded="false">
+                                <i class="fas fa-chevron-down"></i>
+                            </button>
+                        </div>
+                    </div>
+                    <div class="collapse" id="sidebarBody-ticketHistory">
+                        <div class="card-body p-3">
+                            <?php while ($hist_row = mysqli_fetch_assoc($sql_ticket_events)) { ?>
+                                <div class="small mb-2">
+                                    <span class="text-muted"><?= nullable_htmlentities($hist_row['ticket_history_created_at']) ?></span>
+                                    <?php if ($hist_row['ticket_history_status'] !== '') { ?><span class="badge text-bg-secondary ms-1"><?= nullable_htmlentities($hist_row['ticket_history_status']) ?></span><?php } ?>
+                                    <div><?= nullable_htmlentities($hist_row['ticket_history_description']) ?></div>
+                                </div>
+                            <?php } ?>
+                        </div>
+                    </div>
+                </div>
+                <?php } ?>
+
                 <!-- Tasks Card -->
                 <?php if (empty($ticket_resolved_at) || (!empty($ticket_resolved_at) && $task_count > 0)) { ?>
                 <div class="card" style="order:2;">
@@ -2470,7 +2510,7 @@ require_once "../includes/footer.php";
 <?php if (empty($ticket_closed_at)) { ?>
     <!-- create js variable related to ticket timer setting -->
     <script type="text/javascript" nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-        var ticketAutoStart = <?php echo json_encode($config_ticket_timer_autostart); ?>;
+        var ticketAutoStart = <?php echo jsonForScript($config_ticket_timer_autostart); ?>;
     </script>
 
     <!-- Ticket Time Tracking JS -->

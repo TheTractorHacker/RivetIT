@@ -1,8 +1,12 @@
 # Prevent access to .git, .github, and config.php
-RedirectMatch 404 ^/(\.git|\.github|config\.php)
+RedirectMatch 404 ^/(\.git|\.github|config\.php|config/)
 
 # Remote MCP entry and OAuth protected-resource discovery.
 RewriteEngine On
 RewriteRule ^mcp$ mcp_server/index.php [END]
 RewriteRule ^\.well-known/oauth-protected-resource$ mcp_server/index.php [END]
 RewriteRule ^\.well-known/oauth-authorization-server$ mcp_server/index.php [END]
+
+# Quality SSO (OIDC provider): oidc/index.php is a front controller that reads REQUEST_URI.
+RewriteRule ^\.well-known/openid-configuration$ oidc/index.php [END]
+RewriteRule ^oidc/ oidc/index.php [END]

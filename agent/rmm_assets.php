@@ -39,11 +39,17 @@ $page      = max(1, intval($_GET['page'] ?? 1));
 $esc  = static fn ($v): string => mysqli_real_escape_string($mysqli, (string) $v);
 $like = static fn ($v): string => "'%" . $esc(strtr((string) $v, ['\\' => '\\\\', '%' => '\\%', '_' => '\\_'])) . "%'";
 
+// IT-RT3 (rows vs tiles): $where_base decides WHICH links an asset can be shown through (department scope, integration, asset-level filters);
+// one link per asset is chosen from that set (the tiles' rule), and only then does $where (status, health, search, OS, remote ...) narrow the
+// chosen links. Filtering first and collapsing afterwards listed an asset with an online and an offline link under BOTH statuses, so a
+// tile's count and the list behind it disagreed.
+// ROWS-BEGIN
+$where_base = '1=1';
 $where = '1=1';
 if ($f_status)  { $where .= " AND arl.rmm_status='" . $esc($f_status) . "'"; }
-if ($f_client > 0) { $where .= " AND a.asset_client_id=$f_client"; }
-if ($f_client === -1) { $where .= " AND (a.asset_client_id IS NULL OR a.asset_client_id=0)"; }
-if ($f_intg)    { $where .= " AND arl.integration_id=$f_intg"; }
+if ($f_client > 0) { $where_base .= " AND a.asset_client_id=$f_client"; }
+if ($f_client === -1) { $where_base .= " AND (a.asset_client_id IS NULL OR a.asset_client_id=0)"; }
+if ($f_intg)    { $where_base .= " AND arl.integration_id=$f_intg"; }
 if ($f_q !== '') {
     $lq = $like($f_q);
     $where .= " AND (arl.hostname LIKE $lq OR arl.logged_in_user LIKE $lq OR arl.os_name LIKE $lq OR arl.manufacturer LIKE $lq OR arl.model LIKE $lq OR c.client_name LIKE $lq)";
@@ -72,15 +78,36 @@ switch ($f_os) {
 if ($f_remote === 'tactical') { $where .= " AND arl.tactical_agent_id IS NOT NULL AND arl.tactical_agent_id <> ''"; }
 if ($f_remote === 'mesh')     { $where .= " AND arl.mesh_node_id IS NOT NULL AND arl.mesh_node_id <> ''"; }
 if ($f_remote === 'none')     { $where .= " AND (arl.tactical_agent_id IS NULL OR arl.tactical_agent_id = '') AND (arl.mesh_node_id IS NULL OR arl.mesh_node_id = '')"; }
-if ($f_arch === 'no')   { $where .= " AND a.asset_archived_at IS NULL"; }
-if ($f_arch === 'only') { $where .= " AND a.asset_archived_at IS NOT NULL"; }
+if ($f_arch === 'no')   { $where_base .= " AND a.asset_archived_at IS NULL"; }
+if ($f_arch === 'only') { $where_base .= " AND a.asset_archived_at IS NOT NULL"; }
 foreach ($f_health as $h) {
     $where .= ['reboot' => " AND arl.rmm_needs_reboot=1", 'patches' => " AND arl.rmm_patches_pending=1", 'maintenance' => " AND arl.rmm_maintenance_mode=1",
         'disk' => " AND arl.rmm_disk_percent>=85", 'cpu' => " AND arl.rmm_cpu_percent>=85", 'ram' => " AND arl.rmm_ram_percent>=85"][$h];
 }
 // Client-restricted techs should only see assets for clients they have access to
-if ($client_access_string && !$session_is_admin) { $where .= " AND a.asset_client_id IN ($client_access_string)"; }
+if ($client_access_string && !$session_is_admin) { $where_base .= " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))"; }
 
+// Stage 1: which link represents each asset (the Tactical one when config_rmm_prefer_tactical is on, else the first).
+$chosen_link_ids = [];
+$chosen_type = [];
+$sql_pick = mysqli_query($mysqli,
+    "SELECT arl.id, arl.asset_id, i.type AS integration_type
+     FROM asset_rmm_links arl
+     JOIN assets a ON a.asset_id = arl.asset_id
+     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
+     WHERE $where_base
+     ORDER BY arl.id"
+);
+while ($pk = mysqli_fetch_assoc($sql_pick)) {
+    $paid = intval($pk['asset_id']);
+    if (!isset($chosen_link_ids[$paid]) || ($config_rmm_prefer_tactical && $pk['integration_type'] === 'tactical_rmm' && $chosen_type[$paid] !== 'tactical_rmm')) {
+        $chosen_link_ids[$paid] = intval($pk['id']);
+        $chosen_type[$paid] = $pk['integration_type'];
+    }
+}
+$chosen_in = $chosen_link_ids ? implode(',', $chosen_link_ids) : '0';
+
+// Stage 2: the chosen links, narrowed by the status / health / search filters.
 $sql_links = mysqli_query($mysqli,
     "SELECT arl.*, a.asset_id, a.asset_name, a.asset_type, a.asset_client_id, a.asset_archived_at,
             c.client_name, i.type AS integration_type
@@ -88,7 +115,7 @@ $sql_links = mysqli_query($mysqli,
      JOIN assets a ON a.asset_id = arl.asset_id
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
      LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
-     WHERE $where"
+     WHERE arl.id IN ($chosen_in) AND $where"
 );
 
 // A single physical asset can be linked to more than one RMM integration at
@@ -130,17 +157,36 @@ $pages = max(1, (int) ceil($total_rows / $per_page));
 $page = min($page, $pages);
 $page_rows = array_slice($rmm_link_rows, ($page - 1) * $per_page, $per_page);
 
-// Counts for the stat tiles (the integration choice narrows them; the other filters do not, so the tiles stay a map of the whole fleet)
-$cnt = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT
-       COALESCE(SUM(rmm_status='online'),0) as online,
-       COALESCE(SUM(rmm_status='offline'),0) as offline,
-       COALESCE(SUM(rmm_status='unknown'),0) as unknown,
-       COALESCE(SUM(rmm_needs_reboot=1),0) as reboot,
-       COALESCE(SUM(rmm_patches_pending=1),0) as patches,
-       COUNT(*) as total
-     FROM asset_rmm_links WHERE integration_id=" . ($f_intg ?: 'integration_id')
-));
+// ROWS-END
+
+// TILES-BEGIN
+// Counts for the stat tiles (the integration choice narrows them; the other filters do not, so the tiles stay a map of the whole fleet).
+// IT-RT2: counted per ASSET with the same one-link-per-asset rule as the rows above (an asset linked to two integrations is one tile count,
+// not two), so the tiles always match the visible rows.
+$cnt = ['online' => 0, 'offline' => 0, 'unknown' => 0, 'reboot' => 0, 'patches' => 0, 'total' => 0];
+$tile_links = [];
+$sql_tiles = mysqli_query($mysqli,
+    "SELECT arl.asset_id, arl.rmm_status, arl.rmm_needs_reboot, arl.rmm_patches_pending, i.type AS integration_type
+     FROM asset_rmm_links arl JOIN assets a ON a.asset_id = arl.asset_id
+     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
+     WHERE arl.integration_id=" . ($f_intg ?: 'arl.integration_id')
+     // IT-RT-IT-DELTA-14: the same department scoping as the row list above, so a restricted agent's tiles count only what they can see
+     . ($client_access_string && !$session_is_admin ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '')
+     . " ORDER BY arl.id"   // the same first-link-wins order as the row list above
+);
+while ($tl = mysqli_fetch_assoc($sql_tiles)) {
+    $taid = intval($tl['asset_id']);
+    if (!isset($tile_links[$taid]) || ($config_rmm_prefer_tactical && $tl['integration_type'] === 'tactical_rmm' && $tile_links[$taid]['integration_type'] !== 'tactical_rmm')) {
+        $tile_links[$taid] = $tl;
+    }
+}
+foreach ($tile_links as $tl) {
+    $cnt['total']++;
+    if (isset($cnt[(string) $tl['rmm_status']]) && in_array($tl['rmm_status'], ['online', 'offline', 'unknown'], true)) { $cnt[(string) $tl['rmm_status']]++; }
+    if ((int) $tl['rmm_needs_reboot'] === 1) { $cnt['reboot']++; }
+    if ((int) $tl['rmm_patches_pending'] === 1) { $cnt['patches']++; }
+}
+// TILES-END
 
 $sql_integrations = mysqli_query($mysqli, "SELECT id, name FROM rmm_integrations WHERE enabled=1 ORDER BY name");
 $integrations = [];

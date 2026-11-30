@@ -42,7 +42,8 @@ services:
     depends_on:
       - db
     ports:
-      - "${APP_PORT:-8080}:80"
+      # Loopback by default (put a TLS reverse proxy in front); set APP_BIND=0.0.0.0 to publish on every interface. (IT-DS-132)
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8080}:80"
     environment:
       DB_HOST: db
       DB_PORT: "3306"

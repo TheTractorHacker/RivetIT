@@ -4,7 +4,7 @@
 isset($mysqli) || die("Direct file access is not allowed");
 
 // Fetch statuses
-$status_sql = mysqli_query($mysqli, "SELECT * FROM ticket_statuses WHERE ticket_status_active = 1 AND ticket_status_id != 5 ORDER BY ticket_status_order");
+$status_sql = mysqli_query($mysqli, "SELECT * FROM ticket_statuses WHERE ticket_status_active = 1 AND ticket_status_id != " . ticketClosedStatusId($mysqli) . " ORDER BY ticket_status_order");
 
 $statuses = array();
 
@@ -186,9 +186,9 @@ $kanban = array_values($statuses);
 
 <?php
 echo "<script nonce=\"" . htmlspecialchars($csp_nonce ?? '') . "\">";
-echo "const CONFIG_TICKET_MOVING_COLUMNS = " . json_encode($config_ticket_moving_columns) . ";";
-echo "const CONFIG_TICKET_ORDERING = " . json_encode($config_ticket_ordering) . ";";
-echo "const KANBAN_CSRF_TOKEN = " . json_encode($_SESSION['csrf_token']) . ";";
+echo "const CONFIG_TICKET_MOVING_COLUMNS = " . jsonForScript($config_ticket_moving_columns) . ";";
+echo "const CONFIG_TICKET_ORDERING = " . jsonForScript($config_ticket_ordering) . ";";
+echo "const KANBAN_CSRF_TOKEN = " . jsonForScript($_SESSION['csrf_token']) . ";";
 echo "</script>";
 ?>
 

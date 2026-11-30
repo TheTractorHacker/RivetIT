@@ -101,6 +101,35 @@ function automationLogRun($mysqli, array $rule, string $trigger_type, array $con
  * Returns a short human-readable summary string, or null if the action
  * was skipped/no-op.
  */
+/**
+ * IT-DS-155: may this technician open tickets of this ticket's department? Same rule as AbstractAction::agentMayWorkClient (the new engine):
+ * no user_client_permissions rows = unrestricted, otherwise only the listed departments. Ticket department 0 is open. An unknown or inactive user is refused.
+ */
+function automationAssigneeMayWorkTicket($mysqli, int $userId, int $ticketId): bool {
+    if ($userId <= 0) return false;
+    $stmt = mysqli_prepare($mysqli, "SELECT user_id FROM users WHERE user_id = ? AND user_type = 1 AND user_status = 1 AND user_archived_at IS NULL");
+    mysqli_stmt_bind_param($stmt, 'i', $userId);
+    mysqli_stmt_execute($stmt);
+    $active = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+    if (!$active) return false;
+    $stmt = mysqli_prepare($mysqli, "SELECT ticket_client_id FROM tickets WHERE ticket_id = ?");
+    mysqli_stmt_bind_param($stmt, 'i', $ticketId);
+    mysqli_stmt_execute($stmt);
+    $t = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+    if (!$t) return false;
+    $clientId = (int) $t[0];
+    if ($clientId <= 0) return true;
+    $stmt = mysqli_prepare($mysqli, "SELECT COUNT(*), SUM(client_id = ?) FROM user_client_permissions WHERE user_id = ?");
+    mysqli_stmt_bind_param($stmt, 'ii', $clientId, $userId);
+    mysqli_stmt_execute($stmt);
+    $r = mysqli_fetch_row(mysqli_stmt_get_result($stmt));
+    mysqli_stmt_close($stmt);
+
+    return (int) ($r[0] ?? 0) === 0 || (int) ($r[1] ?? 0) > 0;
+}
+
 function automationExecuteAction($mysqli, array $action, array &$context, array $rule): ?string {
     $act       = $action['action'] ?? '';
     $aval      = (string) ($action['value'] ?? '');
@@ -119,6 +148,10 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
         case 'assign_to':
             if (!$tid) return null;
             $uid = intval($aval);
+            if (!automationAssigneeMayWorkTicket($mysqli, $uid, $tid)) {
+                logAction("Automation", "Refused", "Rule '$rule_name': did not assign ticket $tid to user $uid (not an active technician or restricted to other departments)", $client_id, $tid);
+                return "refused: user $uid cannot work ticket #$tid's department; not assigned";
+            }
             mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $uid WHERE ticket_id = $tid");
             logAction("Automation", "Update", "Rule '$rule_name': assigned ticket $tid to user $uid", $client_id, $tid);
             return "assigned ticket #$tid to user $uid";
@@ -133,6 +166,11 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             $esc_pri = strtolower(trim($parts[1] ?? ''));
             $sets = [];
             $bits = [];
+            if ($esc_uid > 0 && !automationAssigneeMayWorkTicket($mysqli, $esc_uid, $tid)) {
+                logAction("Automation", "Refused", "Rule '$rule_name': did not escalate ticket $tid to user $esc_uid (not an active technician or restricted to other departments)", $client_id, $tid);
+                $esc_uid = 0; // the priority part of the escalation still applies
+                $bits[] = "assignee refused";
+            }
             if ($esc_uid > 0) {
                 $sets[] = "ticket_assigned_to = $esc_uid";
                 $bits[] = "assigned to user $esc_uid";
@@ -155,9 +193,11 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             // Resolved is an immediate alias for Closed everywhere else in this
             // app - match that here too instead of leaving the ticket stuck at
             // status 4 relying on the slow cron-based auto-close.
-            $sid = resolveTicketStatusId(intval($aval));
-            if ($sid == 5) {
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW() WHERE ticket_id = $tid");
+            require_once __DIR__ . '/ticket_outtake_gate.php';
+            $sid = ticketCloseTargetStatusId($mysqli, intval($aval));   // RR4-1: by NAME (Resolved -> the install's Closed), not the literal ids 4/5
+            if (ticketStatusClosesTicket($mysqli, $sid)) {
+                if (ticketSystemCloseBlocked($mysqli, (int) $tid)) return null;   // RR4-2b
+                mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $sid) . " WHERE ticket_id = $tid");
                 slaStampResponseIfMissing($mysqli, $tid);
             } else {
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $sid WHERE ticket_id = $tid");
@@ -170,8 +210,8 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             if (!$tid) return null;
             $note = mysqli_real_escape_string($mysqli, "🤖 Automation: $aval");
             mysqli_query($mysqli,
-                "INSERT INTO ticket_replies (ticket_reply, ticket_reply_type, ticket_reply_ticket_id, ticket_reply_created_at)
-                 VALUES ('$note', 'Automation', $tid, NOW())"
+                "INSERT INTO ticket_replies (ticket_reply, ticket_reply_type, ticket_reply_by, ticket_reply_ticket_id, ticket_reply_created_at)
+                 VALUES ('$note', 'Automation', 0, $tid, NOW())"
             );
             return "added note to ticket #$tid";
 
@@ -299,8 +339,10 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
 
         case 'close_ticket':
             if (!$tid) return null;
+            require_once __DIR__ . '/ticket_outtake_gate.php';
             $assigned_to = intval($context['assigned_to'] ?? 0);
             $closer = $assigned_to > 0 ? $assigned_to : 1;
+            if (ticketSystemCloseBlocked($mysqli, (int) $tid)) return null;   // RR4-2b
             // ticket_resolved_at was missing from this SET list - every other close
             // path in the app sets it alongside ticket_closed_at (the web "is this
             // open" queries key off ticket_resolved_at, not ticket_status), so a
@@ -308,7 +350,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             // in any view/report that filters on it, and its Resolution SLA would
             // never resolve to met/breached either.
             mysqli_query($mysqli,
-                "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $closer
+                "UPDATE tickets SET " . ticketCloseSetSql($mysqli, $closer) . "
                  WHERE ticket_id = $tid AND ticket_resolved_at IS NULL"
             );
             slaStampResponseIfMissing($mysqli, $tid);
@@ -364,7 +406,7 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             if (empty($context['alert_id'])) return null;
             $aid = intval($context['alert_id']);
             mysqli_query($mysqli,
-                "UPDATE rmm_alerts SET status = 'acknowledged', acknowledged_at = NOW() WHERE id = $aid AND status = 'new'"
+                "UPDATE rmm_alerts SET status = 'acknowledged', acknowledged_at = NOW() WHERE id = $aid AND status IN ('new','ticket_failed')"
             );
             return "acknowledged alert #$aid";
 

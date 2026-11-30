@@ -60,7 +60,7 @@ $parked_hidden = !$parked_in_client_tab && !$show_parked && trim((string) $q) ==
 // Which statuses mean "done" on this install. The built-in ids are 4 (Resolved) and 5 (Closed), but status ids differ per install and a ticket can sit in a
 // Resolved status without ticket_resolved_at set (a status changed by an API client, a kanban move, an older version); such a ticket must not be counted
 // or listed as unresolved, so the open/closed split also looks at the status NAME.
-$tk_done_ids = array_merge([4, 5], ticketClosingStatusIds($mysqli));   // plus the statuses flagged "Counts as closed"
+$tk_done_ids = ticketClosingStatusIds($mysqli);   // the statuses flagged "Counts as closed"; Resolved/Closed come from their NAMES below.
 $_done_res = mysqli_query($mysqli, "SELECT ticket_status_id FROM ticket_statuses WHERE ticket_status_name IN ('Resolved', 'Closed')");
 while ($_done_res && ($_done_row = mysqli_fetch_row($_done_res))) { $tk_done_ids[] = (int) $_done_row[0]; }
 $tk_done_list = implode(',', array_values(array_unique($tk_done_ids)));
@@ -875,7 +875,7 @@ $sql_ticket_tags_filter = mysqli_query($mysqli, "SELECT * FROM tags WHERE tag_ty
                                     <option value="" <?php if ($ticket_project_filter_id == "") { echo "selected"; } ?>>Project: any</option>
 
                                     <?php
-                                    $sql_projects = mysqli_query($mysqli, "SELECT * FROM projects WHERE project_completed_at IS NULL and project_archived_at IS NULL ORDER BY project_name ASC");
+                                    $sql_projects = mysqli_query($mysqli, "SELECT * FROM projects WHERE project_completed_at IS NULL and project_archived_at IS NULL" . clientAccessScopeSql('project_client_id') . " ORDER BY project_name ASC");
                                     while ($row = mysqli_fetch_assoc($sql_projects)) {
                                         $project_id = intval($row['project_id']);
                                         $project_prefix = nullable_htmlentities($row['project_prefix']);

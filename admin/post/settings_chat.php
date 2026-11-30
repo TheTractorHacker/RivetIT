@@ -41,6 +41,14 @@ if (isset($_POST['save_chat_settings'])) {
         $teams_tenant = '';
     }
 
+    // IT-DS-35: the Azure Bot client secret was issued for one app id in one tenant. When either changes it is not reused: it is removed unless a new one is typed.
+    $teams_secret_dropped = false;
+    $old_teams = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_teams_app_id AS a, config_teams_tenant_id AS t, config_teams_app_secret AS s FROM settings WHERE company_id = 1"));
+    if ($old_teams && (string) $old_teams['s'] !== '' && trim((string) ($_POST['config_teams_app_secret'] ?? '')) === ''
+        && (strcasecmp((string) $old_teams['a'], $teams_app_id) !== 0 || strcasecmp((string) $old_teams['t'], $teams_tenant) !== 0)) {
+        $teams_secret_dropped = true;
+    }
+
     $two_way = $flag('config_chat_two_way_enabled');
     $commands = $flag('config_chat_commands_enabled');
     $actions = $flag('config_chat_actions_enabled');
@@ -80,6 +88,10 @@ if (isset($_POST['save_chat_settings'])) {
         }
     }
 
+    if ($teams_secret_dropped) {
+        mysqli_query($mysqli, "UPDATE settings SET config_teams_app_secret = '', config_teams_bot_enabled = 0 WHERE company_id = 1");
+        $errors[] = 'The Microsoft App ID or tenant changed, so the stored Teams client secret was removed and the Teams bot switched off. Enter the client secret again.';
+    }
     logAction("Settings", "Edit", "$session_name saved the Slack/Teams chat settings (two-way " . ($two_way ? 'on' : 'off') . ", commands " . ($commands ? 'on' : 'off') . ", actions " . ($actions ? 'on' : 'off') . ", virtual agent " . ($virtual ? 'on' : 'off') . ", Teams bot " . ($teams_bot ? 'on' : 'off') . ")");
 
     flash_alert($errors ? 'Saved, with problems: ' . implode(' ', array_map('htmlspecialchars', $errors)) : 'Chat settings saved', $errors ? 'warning' : 'success');

@@ -15,6 +15,20 @@ Wants=mariadb.service
 [Service]
 Type=oneshot
 User=root
-ExecStart=/usr/bin/env bash ${APP_DIR}/deploy/restore_drill.sh --app-dir=${APP_DIR} --passphrase-file=/etc/itflow/backup-passphrase
+# IT-RT18: the web user owns the app tree (and can rename backups/ to a symlink), so root's writes are confined to the paths below; a redirected
+# write outside them fails instead of landing in /etc. If you pass --dest=<elsewhere>, add that directory here. The "-" prefix ignores a missing path.
+ProtectSystem=strict
+# IT-RT19: the drill stages in its private /tmp, so no stage directory is listed. StateDirectory=rivetit/stage creates only /var/lib/rivetit/stage
+# (0711, the fallback stage root; IT-RT20: not the shared parent) before the sandbox is built, so a host that never had it still starts. Optional paths carry "-" so a renamed or missing one
+# cannot stop the unit before backup.sh can report. A custom --dest needs a drop-in.
+StateDirectory=rivetit/stage
+StateDirectoryMode=0711
+ReadWritePaths=-${APP_DIR}/backups -${APP_DIR}/uploads /var/log -/root/.config/rclone -/root/.cache
+PrivateTmp=yes
+ProtectHome=read-only
+NoNewPrivileges=yes
+# IT-DS-twin-RR3: a stuck read must fail the unit instead of leaving it activating forever (later timer runs do nothing while it is active).
+TimeoutStartSec=1h
+ExecStart=/usr/bin/env bash /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=${APP_DIR} --passphrase-file=/etc/itflow/backup-passphrase
 # Exit 2 = drill account not set up yet; 1 = the restore failed. Both are meant to show as a failed unit.
 SuccessExitStatus=0

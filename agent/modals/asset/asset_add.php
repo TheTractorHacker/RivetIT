@@ -24,7 +24,7 @@ if ($os_sql && mysqli_num_rows($os_sql) > 0) {
         $label = $row['label'];
         $os_arr[] = ['label' => $label, 'value' => $label];
     }
-    $json_os = json_encode($os_arr);
+    $json_os = json_encode($os_arr, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);   // IT-DS-58: asset_os is stored text inside an inline <script>
 }
 
 $sql_tags_select = mysqli_query($mysqli, "SELECT tag_id, tag_name FROM tags WHERE tag_type = 5 ORDER BY tag_name ASC");

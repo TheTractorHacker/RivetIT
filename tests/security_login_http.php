@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Wave 1 security end to end over HTTP (php -S, scratch database, real cookies): the sign-in page, the MFA step with a recovery code,
  * session cookies and the Active sessions row, idle expiry, revocation, remember-me for an admin, the MFA enforcement gate,
@@ -63,7 +65,7 @@ $login = function (Browser $b, string $tag, string $pw = null) use ($PW) {
 };
 $mfaToken = fn(string $body) => preg_match('/name="pending_mfa_token"\s+value="([0-9a-f]+)"/', $body, $m) ? $m[1] : '';
 // A TOTP code is single use (replay file per secret). Each sign-in here needs a fresh one, so clear the replay record first.
-$code = function (string $seed) { @unlink(sys_get_temp_dir() . '/rivetit_totp_replay/' . hash('sha256', $seed)); return TokenAuth6238::getTokenCode($seed); };
+$code = function (string $seed) use ($q) { @unlink(sys_get_temp_dir() . '/rivetit_totp_replay/' . hash('sha256', $seed)); $q('DELETE FROM totp_replay_steps'); /* IT-DS-150: the replay store is the DB table now */ return TokenAuth6238::getTokenCode($seed); };
 
 // ============================================================ password sign-in, MFA step, recovery code
 $b = new Browser($base);
@@ -232,7 +234,7 @@ preg_match('/mfa_token\|s:\d+:"([A-Z2-7]+)"/', (string) file_get_contents($sf), 
 $newSeed = $ms[1] ?? '';
 $ok($newSeed !== '', 'the enrolment page created a secret in the session');
 preg_match('/name="csrf_token" value="([^"]+)"/', $body, $mc);
-$bg->go('POST', '/agent/user/post.php', ['csrf_token' => $mc[1], 'enable_mfa' => '1', 'verify_code' => (string) $code($newSeed)], ['Referer: ' . $base . '/agent/user/mfa_enforcement.php']);
+$bg->go('POST', '/agent/user/post.php', ['csrf_token' => $mc[1], 'enable_mfa' => '1', 'current_password' => $PW, 'verify_code' => (string) $code($newSeed)], ['Referer: ' . $base . '/agent/user/mfa_enforcement.php']);
 $stored = $one("SELECT user_token FROM users WHERE user_id=$plain");
 $ok((str_starts_with($stored, 'ENC2:') || str_starts_with($stored, 'v3:')) && secUserTotpSecret($stored, $plain) === $newSeed, 'enrolling stores the TOTP seed wrapped, never in plaintext');
 $ok(secRecoveryCodesRemaining($db, $plain) === 10, 'and creates ten recovery codes');

@@ -4,7 +4,12 @@ defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 $subject = sanitizeInput($_POST['subject']);
 $priority = sanitizeInput($_POST['priority']);
 $details = mysqli_real_escape_string($mysqli, $_POST['details']);
-$frequency = sanitizeInput($_POST['frequency']);
+// IT-DS-7: only the frequencies cron.php understands may be stored (a crafted value used to stop the recurring-ticket cron step)
+$frequency = recurringTicketFrequencyCanonical($_POST['frequency'] ?? '');
+if ($frequency === null) {
+    flash_alert("Choose a valid frequency.", 'error');
+    redirect();
+}
 $billable = intval($_POST['billable'] ?? 0);
 $asset_id = intval($_POST['asset_id'] ?? 0);
 $contact_id = intval($_POST['contact_id'] ?? 0);

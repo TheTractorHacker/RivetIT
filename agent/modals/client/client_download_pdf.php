@@ -1,3 +1,4 @@
+<?php if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(403); exit; }   // IT-RT-IT-TENANT-11: a template included by a page, never a request target ?>
 <div class="modal" id="exportClientPDFModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -51,6 +52,7 @@
                                     </div>
                                 </li>
 
+                                <?php if (lookupUserPermission("module_credential") >= 3) { ?>
                                 <li class="list-group-item">
                                     <div class="form-check form-check">
                                         <input class="form-check-input" type="checkbox" id="credentials" name="export_credentials" value="1">
@@ -59,6 +61,7 @@
                                         </label>
                                     </div>
                                 </li>
+                                <?php } ?>
 
                                 <li class="list-group-item">
                                     <div class="form-check form-check">

@@ -127,16 +127,17 @@ if (isset($_POST['upload_contract_document'])) {
     $finfo = finfo_open(FILEINFO_MIME_TYPE);
     $mime  = finfo_file($finfo, $file['tmp_name']);
     finfo_close($finfo);
-    if (!in_array($mime, $allowed_mime)) {
+    $ext = is_string($mime) ? contractDocumentExtension($mime) : null;   // IT-DS-94: fixed extension from the detected type
+    if (!is_string($mime) || $ext === null || !in_array($mime, $allowed_mime, true)) {
         flash_alert('File type not allowed.', 'error'); redirect();
     }
 
     $upload_dir = $_SERVER['DOCUMENT_ROOT'] . "/uploads/contracts/$contract_id";
     if (!is_dir($upload_dir)) mkdir($upload_dir, 0750, true);
+    uploadFolderGuard($upload_dir);
 
     // Safe stored filename: doc_id will come from insert, use timestamp for now
-    $ext      = pathinfo($file['name'], PATHINFO_EXTENSION);
-    $stored   = time() . '_' . bin2hex(random_bytes(8)) . '.' . preg_replace('/[^a-z0-9]/i', '', $ext);
+    $stored   = time() . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
     $dest     = "$upload_dir/$stored";
 
     if (!move_uploaded_file($file['tmp_name'], $dest)) {

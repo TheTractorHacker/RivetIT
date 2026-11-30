@@ -11,15 +11,46 @@ source "${SCRIPT_DIR}/lib/offsite.sh"
 BACKUP_STARTED_TS="$(date +%s)"
 BACKUP_RESULT_FILE=""
 BACKUP_STATUS_SENT=0
+# IT-RT17: where the shared log ended when THIS run started (an early failure never reaches the log, so the last [FAIL] line in it belongs to an older run)
+BACKUP_LOG_OFFSET="$(stat -c '%s' -- "${LOG_FILE:-/nonexistent}" 2>/dev/null || echo 0)"
+BACKUP_LOG_ACTIVE=0   # set by backup.sh's setup_logging
+# IT-RT13: set by backup.sh when the restore check of the dump refused it / could not run; reported ONCE by the final backup_report_status (with the file, size, sha256
+# and off-site result of the run), instead of an early report that latched BACKUP_STATUS_SENT and hid the real outcome of the run
+BACKUP_DUMP_CHECK_ERROR=""
+# IT-RT15: "refused" (the filter said no: exit 5) or "incomplete" (the check could not run: timeout / PHP fatal / OOM: exit 6); empty when the error above is empty
+BACKUP_DUMP_CHECK_KIND=""
 BACKUP_OFFSITE_RESULT=""
 BACKUP_PG_INCLUDED=0
 
-# backup_make_snapshot <dest-file>: table snapshot (names + counts, no data) for the restore drill; silently absent on failure.
+# backup_make_snapshot <dest-file>: table snapshot (names + counts, no data) for the restore drill. App code runs as the web user (IT-DS-28),
+# so the file it writes is a fresh root-created temp file handed to the application's owner with mode 0600 (not world-writable: nobody
+# else can alter what ends up in the archive); root copies the content into <dest-file> (root-only, in the staging directory) and removes it.
+# Returns 1 when no snapshot could be made. That is LOUD (IT-DS-twin-R11): a warning in the log now, and backup_post_steps turns it into a
+# failed unit (exit 4) after the otherwise good archive is recorded - the drill's row-count check silently vanishing is what this prevents.
+BACKUP_SNAPSHOT_MISSING=0
 backup_make_snapshot() {
-    local out="$1"
+    local out="$1" tmp owner snapdir root
+    # The app writes the snapshot as the web user, so the file lives in a per-run directory that root creates INSIDE the root-owned staging root,
+    # hands to the web user (0700), and checks with lstat before reading. Root reads it through rivetit_safe_read_file (lstat first, O_NOFOLLOW,
+    # O_NONBLOCK, timeout, same-inode re-check), never with a plain cat of a path the web user controls.
+    root="$(rivetit_stage_root)"
+    snapdir="$(mktemp -d -p "${root}" .snap.XXXXXXXXXX)"; register_tmpfile "${snapdir}"
+    if _rivetit_is_root; then
+        owner="$(rivetit_web_user "${APP_DIR}")" || return 1
+        chown -h "${owner}" "${snapdir}" || { warn "Cannot hand ${snapdir} to ${owner}."; return 1; }
+    fi
+    chmod 700 "${snapdir}"
+    tmp="${snapdir}/snapshot.json"
+    as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/table_snapshot.php" "${APP_DIR}" "${tmp}" || true
     : > "${out}"; chmod 600 "${out}"
-    php "${SCRIPT_DIR}/lib/table_snapshot.php" "${APP_DIR}" "${out}" || true
-    [[ -s "${out}" ]]
+    if [[ -d "${snapdir}" && ! -L "${snapdir}" ]]; then rivetit_safe_read_file "${tmp}" 16777216 > "${out}" 2>/dev/null || : > "${out}"; fi
+    rm -rf -- "${snapdir}"
+    if [[ ! -s "${out}" ]]; then
+        BACKUP_SNAPSHOT_MISSING=1
+        warn "TABLE SNAPSHOT MISSING: lib/table_snapshot.php produced no file. This archive has no table-snapshot.json, so restore drills cannot check row counts for it."
+        return 1
+    fi
+    return 0
 }
 
 # backup_postgres_dump <dest-file>: RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8. Only when the RMM data store
@@ -30,23 +61,19 @@ backup_make_snapshot() {
 # Connection details come ONLY from the stored data store setting (pg_dump_env.php), never from a command-line argument; the password
 # reaches pg_dump only via PGPASSFILE (0600, shredded in the same subshell it is used in). Returns 1 (skip, not a failure) on MariaDB.
 backup_postgres_dump() {
-    local out="$1" env_lines pgpassfile=""
-    if ! env_lines="$(php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
+    local out="$1" env_lines
+    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
         error "Could not read the RMM PostgreSQL connection (pg_dump_env.php failed); see its stderr above. No PostgreSQL dump was produced this run."
         return 2
     fi
     [[ -n "${env_lines}" ]] || return 1   # data store is 'mariadb': nothing to dump here
     : > "${out}"; chmod 600 "${out}"
-    # register_tmpfile() appends to an array in THIS shell; a subshell's copy of that array is discarded when it exits, so the
-    # PGPASSFILE is shredded explicitly inside the subshell instead, before it exits either way.
-    (
-        eval "${env_lines}"
-        # Peer auth (same-server, no stored password): pg_dump_env.php exports no PGPASSFILE at all in that mode, so there is
-        # nothing here to shred.
-        trap '[[ -n "${PGPASSFILE:-}" ]] && { shred -u "${PGPASSFILE}" 2>/dev/null || rm -f "${PGPASSFILE}"; }' EXIT
-        info "Dumping the RMM PostgreSQL store (${RIVETCORE_PG_DATABASE})..."
-        "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-postgres-backup.sh" > "${out}"
-    )
+    # Everything in env_lines came from app code running as the web user: common.sh's rivetit_pg_with_env treats it as VALUES only (strict
+    # allow-list, root creates the pgpass file itself) and the dump script is the root-owned copy, never the one under vendor/ (IT-DS-28).
+    local pgscript
+    pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || return 2
+    info "Dumping the RMM PostgreSQL store..."
+    rivetit_pg_with_env "${env_lines}" "${pgscript}" > "${out}"
     local rc=$?
     if [[ ${rc} -ne 0 || ! -s "${out}" ]]; then
         error "rmm-postgres-backup.sh failed (exit ${rc}). No usable backup was produced this run; nothing sensitive was left on disk."
@@ -60,8 +87,14 @@ backup_postgres_dump() {
 backup_write_checksum() {
     local enc="$1" hash
     hash="$(sha256sum "${enc}" | awk '{print $1}')"
-    printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${enc}.sha256"
-    chmod 600 "${enc}.sha256"; chown root:root "${enc}.sha256" 2>/dev/null || true
+    # A random sibling name (O_EXCL) renamed over the final name: a symlink planted at <enc>.sha256 in the web-writable backup directory
+    # is replaced, never written through (IT-DS-twin-R11).
+    local tmp sroot
+    sroot="$(rivetit_stage_root)" || return 1   # IT-RT17: not inside the mktemp substitution (a refused stage root made mktemp fall back to /tmp)
+    tmp="$(mktemp -p "${sroot}" .sha.XXXXXXXX)"
+    printf '%s  %s\n' "${hash}" "$(basename "${enc}")" > "${tmp}"
+    chmod 600 "${tmp}"
+    rivetit_publish "${tmp}" "${enc}.sha256"; rm -f -- "${tmp}"
     printf '%s' "${hash}"
 }
 
@@ -79,8 +112,12 @@ backup_report_status() {
     [[ "${BACKUP_STATUS_SENT}" -eq 1 ]] && return 0
     BACKUP_STATUS_SENT=1
     [[ -f "${APP_DIR}/config.php" && -f "${SCRIPT_DIR}/lib/backup_status.php" ]] || return 0
+    # IT-RT13: a run whose dump the restore tools would refuse is a FAILED run, but it still has a file: record the file / size / sha256 / off-site result with it
+    local withfile=0
+    [[ "${ok}" == "1" ]] && withfile=1
+    if [[ "${ok}" == "1" && -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then ok=0; err="${BACKUP_DUMP_CHECK_ERROR}"; fi
     local -a args=(--app-dir="${APP_DIR}" --ok="${ok}" --started="${BACKUP_STARTED_TS}")
-    if [[ "${ok}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
+    if [[ "${withfile}" == "1" && -n "${BACKUP_RESULT_FILE}" && -f "${BACKUP_RESULT_FILE}" ]]; then
         size="$(stat -c '%s' "${BACKUP_RESULT_FILE}")"
         sha="$(awk '{print $1}' "${BACKUP_RESULT_FILE}.sha256" 2>/dev/null || true)"
         args+=(--file="$(basename "${BACKUP_RESULT_FILE}")" --size="${size}" --sha256="${sha}")
@@ -92,15 +129,27 @@ backup_report_status() {
     fi
     [[ -n "${err}" ]] && args+=(--error="${err}")
     [[ -n "${BACKUP_OFFSITE_RESULT}" ]] && args+=(--offsite="${BACKUP_OFFSITE_RESULT}")
-    php "${SCRIPT_DIR}/lib/backup_status.php" "${args[@]}" >/dev/null 2>&1 || true
+    as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/backup_status.php" "${args[@]}" >/dev/null 2>&1 || true
 }
 
 # backup_exit_hook <exit-code>: registered with register_exit_hook; reports a run that died before backup_post_steps finished.
 backup_exit_hook() {
-    local rc="$1" err=""
+    local rc="$1" err="" size
     [[ "${BACKUP_STATUS_SENT}" -eq 1 ]] && return 0
     [[ "${rc}" -eq 0 ]] && return 0
-    err="$(grep -F '[FAIL]' "${LOG_FILE:-/dev/null}" 2>/dev/null | tail -n1 | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^.*\[FAIL\][[:space:]]*//' | cut -c1-500 || true)"
+    # IT-RT17: the failure of THIS run: the last message error()/die() reported (RIVETIT_LAST_FAIL), else the last [FAIL] line this run wrote to the log
+    # (never an older run's line), else a plain "exited with status".
+    err="${RIVETIT_LAST_FAIL:-}"
+    if [[ -z "${err}" && "${BACKUP_LOG_ACTIVE}" -eq 1 && -f "${LOG_FILE:-}" && ! -L "${LOG_FILE:-}" ]]; then
+        size="$(stat -c '%s' -- "${LOG_FILE}" 2>/dev/null || echo 0)"
+        (( size >= BACKUP_LOG_OFFSET )) || BACKUP_LOG_OFFSET=0
+        err="$(tail -c "+$(( BACKUP_LOG_OFFSET + 1 ))" -- "${LOG_FILE}" 2>/dev/null | grep -F '[FAIL]' | tail -n1 | sed 's/\x1b\[[0-9;]*m//g' | sed 's/^.*\[FAIL\][[:space:]]*//' || true)"
+    fi
+    err="$(printf '%s' "${err}" | sed 's/\x1b\[[0-9;]*m//g' | tr -d '\n' | cut -c1-500)"
+    # an early failure (before setup_logging) left no line in the log: write one (the log is root's; never through a symlink)
+    if [[ "${BACKUP_LOG_ACTIVE}" -ne 1 && -n "${LOG_FILE:-}" && "${EUID}" -eq 0 && ! -L "${LOG_FILE}" ]]; then
+        printf '%s [FAIL] backup.sh stopped before logging started (exit %s): %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "${rc}" "${err:-no message}" >> "${LOG_FILE}" 2>/dev/null || true
+    fi
     BACKUP_RESULT_FILE=""
     backup_report_status 0 "${err:-backup.sh exited with status ${rc}}"
 }
@@ -135,6 +184,19 @@ backup_post_steps() {
     else
         BACKUP_OFFSITE_RESULT="not configured"
         warn "No off-site copy (create ${OFFSITE_CONFIG} from deploy/etc/offsite.conf.example, or pass --offsite=<config>). Copies on this disk share its fate."
+    fi
+    if [[ "${BACKUP_SNAPSHOT_MISSING}" -eq 1 ]]; then
+        error "This backup has NO table snapshot (see the TABLE SNAPSHOT MISSING warning above): the archive is usable but restore drills will skip the row-count check."
+        [[ "${rc}" -eq 0 ]] && rc=4
+    fi
+    # IT-RT14: a run whose database dump the restore tools would refuse is not a good backup: exit 5 (the archive is written and reported), so deploy/update.sh's
+    # mandatory pre-update backup stops instead of printing "completed successfully", and the systemd unit shows the run as failed
+    # IT-RT15: 5 = the filter REFUSED the dump; 6 = the check itself did not complete (timeout, PHP fatal, OOM): the restore tools get a different verdict for each
+    if [[ -n "${BACKUP_DUMP_CHECK_ERROR}" ]]; then
+        error "${BACKUP_DUMP_CHECK_ERROR}"
+        # IT-RT17: 5/6 are the verdicts about the DUMP and win over 3 (off-site failed) / 4 (no snapshot): update.sh --accept-unverified-backup must not
+        # let a refused dump through just because another problem happened too
+        if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
     fi
     backup_report_status 1
     return "${rc}"

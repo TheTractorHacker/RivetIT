@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . "/../../includes/security_policy.php";
+
 /*
  * RivetIT - POST/GET handler for department (portal) logins of supervisors and managers.
  * Every statement is scoped to user_type = 2 accounts that are linked to a contact; agent (user_type 1)
@@ -71,7 +73,7 @@ if (isset($_POST['add_portal_user'])) {
         }
     }
 
-    $password_hash = password_hash($password, PASSWORD_DEFAULT);
+    $password_hash = secPasswordHash($password);
     mysqli_query($mysqli, "INSERT INTO users SET user_name = '$name', user_email = '$email', user_password = '$password_hash', user_auth_method = 'local', user_type = 2, user_role_id = $agent_role_id");
     $user_id = mysqli_insert_id($mysqli);
     portalSetForceMfa($mysqli, $user_id, isset($_POST['force_mfa']) ? 1 : 0);
@@ -212,12 +214,16 @@ if (isset($_POST['edit_portal_user'])) {
 
     // Local password only; an SSO login has no password to set (the form does not offer the field either).
     if ($new_password !== '' && $auth_method === 'local') {
-        $password_hash = password_hash($new_password, PASSWORD_DEFAULT);
-        mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $user_id AND user_type = 2");
-        mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $user_id");
+        $password_hash = secPasswordHash($new_password);
+        mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $user_id AND user_type = 2");
+        // An administrator-set password ends every portal session, remember-me cookie and API token of that login (IT-DS-17)
+        require_once __DIR__ . '/../../includes/security_sessions.php';
+        secSessionsOnPasswordChange($mysqli, $user_id, null);
+        userRevokeBearerCredentials($mysqli, $user_id);
     }
     if ($t['user_auth_method'] !== $auth_method) {
         mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $user_id");
+        userRevokeBearerCredentials($mysqli, $user_id);
     }
 
     logAction("Department Login", "Edit", "$session_name edited department login $name (role $role, agent role id $agent_role_id)", intval($t['contact_client_id']), $user_id);
@@ -271,7 +277,8 @@ if (isset($_GET['disable_portal_2fa'])) {
     $name = sanitizeInput($t['user_name']);
 
     mysqli_query($mysqli, "UPDATE users SET user_token = NULL WHERE user_id = $user_id AND user_type = 2");
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $user_id");
+    require_once __DIR__ . '/../../includes/security_sessions.php';
+    userRevokeOtherLogins($mysqli, $user_id, null, 'mfa_disabled');   // IT-DS-17
 
     logAction("Department Login", "Edit", "$session_name disabled 2FA for department login $name", intval($t['contact_client_id']), $user_id);
 

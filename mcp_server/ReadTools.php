@@ -54,13 +54,21 @@ final class RivetITMcpReadTools
 
     private ?\RivetCore\Mcp\ToolPipeline $pipeline = null;
 
+    /** IT-RT6: the per-install Redis namespace (rivetRedisKeyPrefix); installs sharing one Redis server must not share the per-user read limits. */
+    private static function redisPrefix(): string
+    {
+        require_once __DIR__ . '/../includes/redis_guards.php';
+
+        return rivetRedisKeyPrefix();
+    }
+
     /** The shared pipeline (rate limit -> permission -> scoped read -> audit -> envelope) lives in RivetCore. */
     private function pipeline(): \RivetCore\Mcp\ToolPipeline
     {
         $request = new \ITFlow\Core\Adapter\Http\ServerRequestContext();
 
         return $this->pipeline ??= new \RivetCore\Mcp\ToolPipeline(
-            new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), 'rivetit:'),
+            new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), self::redisPrefix()),
             new \RivetCore\Audit\AuditService(new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($this->db), $request),
             $request,
             self::RATE_LIMIT,

@@ -26,6 +26,15 @@ if (isset($_POST['add_asset'])) {
 
     // Tenant isolation: the department's own vendors and shared central vendors only (includes/vendor_sharing.php)
     enforceVendorAssignable($vendor, $client_id);
+    // IT-DS-98: contact, location, vendor (central vendors are checked below) and network ids come straight from the form: they must be in this department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
+        'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
+        'network'  => ['networks', 'network_id', 'network_client_id', [$network], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
 
     $alert_extended = "";
 
@@ -53,7 +62,7 @@ if (isset($_POST['add_asset'])) {
 
             // directory in which the uploaded file will be moved
             if (!file_exists("../uploads/clients/$client_id")) {
-                mkdir("../uploads/clients/$client_id");
+                mkdirMissing("../uploads/clients/$client_id");
             }
             $upload_file_dir = "../uploads/clients/$client_id/";
             $dest_path = $upload_file_dir . $new_file_name;
@@ -68,7 +77,10 @@ if (isset($_POST['add_asset'])) {
 
     // The optional login becomes a Credentials record: only with Credentials edit access (an Assets-only
     // role cannot create one this way - roles audit P4).
-    if (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2) {
+    if (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2 && !vaultIsUnlocked()) {
+        // IT-DS-9: with the vault locked there is no key to seal the login with; save the asset, skip the login, say so.
+        $alert_extended = " (the login was not saved because the credential vault is locked; sign in again with your password and add it from the asset)";
+    } elseif (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2) {
         $username = trim(mysqli_real_escape_string($mysqli, encryptCredentialEntry($_POST['username'])));
         $password = trim(mysqli_real_escape_string($mysqli, encryptCredentialEntry($_POST['password'])));
 
@@ -133,6 +145,25 @@ if (isset($_POST['edit_asset'])) {
             enforceClientAccess($resolved_client_id);
             $client_id = $resolved_client_id;
         }
+    }
+
+    // IR1: when the asset moves department, the location / network / vendor posted still belong to the OLD department:
+    // clear the ones the new department cannot use instead of refusing the move (the contact is the reason for the move and stays checked).
+    if ($client_id !== $original_client_id) {
+        $location = assetMoveClearForeign($mysqli, $client_id, 'locations', 'location_id', 'location_client_id', intval($location), false);
+        $network  = assetMoveClearForeign($mysqli, $client_id, 'networks', 'network_id', 'network_client_id', intval($network), false);
+        $vendor   = assetMoveClearForeign($mysqli, $client_id, 'vendors', 'vendor_id', 'vendor_client_id', intval($vendor), true);
+    }
+
+    // IT-DS-98: contact, location (own, company-wide or shared site), vendor (global allowed) and network ids come straight from the form: they must be in this department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
+        'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
+        'vendor'   => ['vendors', 'vendor_id', 'vendor_client_id', [$vendor], true],
+        'network'  => ['networks', 'network_id', 'network_client_id', [$network], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
     }
 
     $old_primary_vendor = intval(getFieldById('assets', $asset_id, 'asset_vendor_id'));
@@ -1189,7 +1220,7 @@ if (isset($_POST["import_assets_csv"])) {
 
     //(Else)Check column count (name, desc, type, make, model, serial, asset tag, pin, os, purchase date, assigned to, location, physical location, notes)
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 14) {
         $error = true;
         flash_alert("Invalid column count.", 'error');
@@ -1198,10 +1229,10 @@ if (isset($_POST["import_assets_csv"])) {
     //Else, parse the file
     if (!$error) {
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false) {
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false) {
 
             // Default variables (if undefined)
             $description = $type = $make = $model = $serial = $asset_tag = $pin = $os = '';
@@ -1374,7 +1405,7 @@ if (isset($_GET['download_assets_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = strtoAZaz09($client_name) . "-Assets-Template.csv";
 
     //create a file pointer
@@ -1423,7 +1454,7 @@ if (isset($_POST['export_assets_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Assets-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -1436,7 +1467,7 @@ if (isset($_POST['export_assets_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while ($row = mysqli_fetch_assoc($sql)) {
             $lineData = array($row['asset_name'], $row['asset_description'], $row['asset_type'], $row['asset_make'], $row['asset_model'], $row['asset_serial'], $row['asset_tag'], $row['asset_pin'], $row['asset_os'], $row['asset_purchase_date'], $row['asset_warranty_expire'], $row['asset_install_date'], $row['contact_name'], $row['location_name'], $row['asset_physical_location'], $row['asset_notes']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file
@@ -1933,7 +1964,7 @@ if (isset($_POST["import_client_asset_interfaces_csv"])) {
 
     //(Else)Check column count (Name, Description, Type, MAC, IP, NAT IP, IPv6, Network)
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 8) {
         $error = true;
         flash_alert("Bad column count.", 'error');
@@ -1942,10 +1973,10 @@ if (isset($_POST["import_client_asset_interfaces_csv"])) {
     //Else, parse the file
     if (!$error) {
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false) {
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false) {
 
             // Default variables (if undefined)
             $description = $type = $mac = $ip = $nat_ip = $ipv6 = $network = '';
@@ -2023,7 +2054,7 @@ if (isset($_GET['download_client_asset_interfaces_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = strtoAZaz09($asset_name) . "-Asset-Interfaces-Template.csv";
 
     //create a file pointer
@@ -2069,7 +2100,7 @@ if (isset($_POST['export_client_asset_interfaces_csv'])) {
 
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = strtoAZaz09($asset_name) . "-Interfaces-" . date('Y-m-d') . ".csv";
 
         //create a file pointer
@@ -2082,7 +2113,7 @@ if (isset($_POST['export_client_asset_interfaces_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while($row = mysqli_fetch_assoc($sql)) {
             $lineData = array($row['interface_name'], $row['interface_description'], $row['interface_type'], $row['interface_mac'], $row['interface_ip'], $row['interface_nat_ip'], $row['interface_ipv6'], $row['network_name']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file

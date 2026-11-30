@@ -985,6 +985,9 @@ CREATE TABLE `contacts` (
   `contact_department` varchar(200) DEFAULT NULL,
   `contact_client_id` int(11) NOT NULL DEFAULT 0,
   `contact_portal_role` enum('none','supervisor','manager') NOT NULL DEFAULT 'none',
+  `contact_vetted_by` int(11) DEFAULT NULL,
+  `contact_vetted_hash` char(64) DEFAULT NULL,
+  `contact_vetted_at` datetime DEFAULT NULL,
   PRIMARY KEY (`contact_id`),
   KEY `idx_contacts_client_archived` (`contact_client_id`,`contact_archived_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
@@ -5020,7 +5023,7 @@ CREATE TABLE `settings` (
   `config_whitelabel_key` text DEFAULT NULL,
   `config_ticket_default_view` tinyint(1) NOT NULL DEFAULT 0,
   `config_ticket_ordering` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 1,
+  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 0,
   `config_comet_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `config_comet_server_url` varchar(500) NOT NULL DEFAULT 'http://10.1.0.35:8060',
   `config_comet_admin_user` varchar(200) NOT NULL DEFAULT '',
@@ -5445,6 +5448,7 @@ CREATE TABLE `task_approvals` (
   `approval_approved_by` varchar(255) DEFAULT NULL,
   `approval_url_key` varchar(200) NOT NULL,
   `approval_task_id` int(11) NOT NULL,
+  `approval_recipient_bound` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`approval_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -10444,6 +10448,7 @@ CREATE TABLE `contact_odoo_links` (
   `updated_at` datetime DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `contact_integration` (`contact_id`,`odoo_integration_id`),
+  UNIQUE KEY `integration_employee` (`odoo_integration_id`,`odoo_employee_id`),
   KEY `odoo_employee_id` (`odoo_employee_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -11209,6 +11214,55 @@ CREATE TABLE IF NOT EXISTS `platform_settings` (
   `setting_value` text DEFAULT NULL,
   `setting_updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `user_calendar_tokens` (
+  `user_id` int(11) NOT NULL,
+  `token` char(64) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`user_id`),
+  UNIQUE KEY `token` (`token`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `totp_replay_steps` (
+  `secret_hash` char(64) NOT NULL,
+  `last_step` bigint(20) NOT NULL DEFAULT 0,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`secret_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
+  `routing_id` int(11) NOT NULL AUTO_INCREMENT,
+  `routing_client_id` int(11) NOT NULL,
+  `routing_domain` varchar(190) NOT NULL,
+  `routing_created_by` int(11) NOT NULL DEFAULT 0,
+  `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`routing_id`),
+  UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `task_approval_recipients` (
+  `recipient_id` int(11) NOT NULL AUTO_INCREMENT,
+  `recipient_approval_id` int(11) NOT NULL,
+  `recipient_contact_id` int(11) NOT NULL,
+  `recipient_email` varchar(255) NOT NULL DEFAULT '',
+  `recipient_primary` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_technical` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_billing` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_key` varchar(64) DEFAULT NULL,
+  `recipient_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`recipient_id`),
+  UNIQUE KEY `approval_contact` (`recipient_approval_id`,`recipient_contact_id`),
+  UNIQUE KEY `recipient_key` (`recipient_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `login_recognition` (
+  `user_id` int(11) NOT NULL,
+  `bucket` varchar(64) NOT NULL,
+  `last_seen` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`user_id`,`bucket`),
+  KEY `bucket` (`bucket`),
+  KEY `last_seen` (`last_seen`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE IF NOT EXISTS `asset_sync_state` (

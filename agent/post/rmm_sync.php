@@ -117,7 +117,12 @@ if ($action === 'assign_client') {
         exit;
     }
 
-    enforceClientAccess($target_client_id);
+    // IT-DS-2: check the asset's CURRENT department as well as the target one, and only touch RMM-managed assets.
+    $decision = rmmAssignClientDecision($mysqli, (int) $session_user_id, (bool) $session_is_admin, (int) lookupUserPermission('module_rmm_sync'), $asset_id, $target_client_id);
+    if (!$decision['ok']) {
+        echo json_encode(['success' => false, 'error' => $decision['error']]);
+        exit;
+    }
 
     $asset_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_name FROM assets WHERE asset_id=$asset_id"));
     if (!$asset_row) {
@@ -132,6 +137,12 @@ if ($action === 'assign_client') {
     }
 
     mysqli_query($mysqli, "UPDATE assets SET asset_client_id=$target_client_id WHERE asset_id=$asset_id");
+    // Like the other move paths (asset.php, ajax.php): carry a built-in agent device row along with the asset.
+    if ($decision['current'] !== $target_client_id) {
+        require_once dirname(__DIR__, 2) . '/includes/event_bus.php';
+        require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
+        rivetRmmAssetMoved($mysqli, $asset_id, $target_client_id, (int) $session_user_id);
+    }
 
     logAction('RMM', 'Asset Assigned',
         "$session_name assigned RMM asset {$asset_row['asset_name']} to client {$client_row['client_name']}",
@@ -176,6 +187,11 @@ if ($action === 'sync_scripts') {
     // IT-10: the sync writes script bodies that endpoints later run as SYSTEM.
     if (!\ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts'))) {
         echo json_encode(['success' => false, 'error' => 'Importing scripts needs RMM scripts level 3']);
+        exit;
+    }
+    require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
+    if (rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id)) {   // IT-RT2 (IT-RMM-4): the scripts are shared by everyone
+        echo json_encode(['success' => false, 'error' => 'A technician restricted to some clients cannot import scripts']);
         exit;
     }
     try {

@@ -309,7 +309,7 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'line',
             data: {
-                labels: <?php echo json_encode($report['volume']['labels']); ?>,
+                labels: <?php echo jsonForScript($report['volume']['labels']); ?>,
                 datasets: [
                     {
                         label: 'Opened',
@@ -318,7 +318,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         pointBackgroundColor: '#dc3545',
                         fill: true,
                         tension: 0.3,
-                        data: <?php echo json_encode($report['volume']['opened']); ?>
+                        data: <?php echo jsonForScript($report['volume']['opened']); ?>
                     },
                     {
                         label: 'Resolved',
@@ -327,7 +327,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         pointBackgroundColor: '#28a745',
                         fill: true,
                         tension: 0.3,
-                        data: <?php echo json_encode($report['volume']['resolved']); ?>
+                        data: <?php echo jsonForScript($report['volume']['resolved']); ?>
                     },
                     {
                         label: 'Backlog (cumulative net)',
@@ -337,7 +337,7 @@ document.addEventListener('DOMContentLoaded', function () {
                         borderDash: [5, 4],
                         fill: false,
                         tension: 0.3,
-                        data: <?php echo json_encode($report['volume']['backlog']); ?>
+                        data: <?php echo jsonForScript($report['volume']['backlog']); ?>
                     }
                 ]
             },
@@ -360,10 +360,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode(array_column($report['aging'], 'label')); ?>,
+                labels: <?php echo jsonForScript(array_column($report['aging'], 'label')); ?>,
                 datasets: [{
                     label: 'Open tickets',
-                    data: <?php echo json_encode(array_column($report['aging'], 'count')); ?>,
+                    data: <?php echo jsonForScript(array_column($report['aging'], 'count')); ?>,
                     backgroundColor: ['#28a745', '#a3c644', '#ffc107', '#fd7e14', '#dc3545']
                 }]
             },

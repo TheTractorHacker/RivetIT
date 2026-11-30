@@ -1,5 +1,7 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * IT-INJ-6 regression: the credential-reveal step-up key cannot be (re)enrolled with a bearer token alone, and API credential
  * reveals are audited and rate limited. Real HTTP against a php -S instance, on a SCRATCH database (full schema + setup_cli rows).
@@ -10,6 +12,11 @@ declare(strict_types=1);
  * config.php in the repo root must point at the same scratch database. Never prints a key, token or password.
  */
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
+// IT-RT2: these tests drive the REAL mobile / employee sign-in over HTTP, which FAILS CLOSED when Redis is unreachable (IT-RT-IT-AUTH-5), so they need a
+// Redis of their own: a throwaway redis-server on a free port (never the live one). Without redis-server on PATH they skip, loudly, instead of failing.
+if (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1') {
+    if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
+}
 if (!preg_match('/scratch/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain 'scratch'\n"); exit(2); }
 $root = dirname(__DIR__);
 $cfg = (string) @file_get_contents("$root/config.php");

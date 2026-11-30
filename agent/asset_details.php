@@ -5,6 +5,7 @@
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/credential_reveal_markup.php'; // IT-DS-20
 if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0 && lookupUserPermission('module_client') < 1 && itflow_can_assets(1)) {
     unset($_GET['client_id']);
 }
@@ -263,11 +264,13 @@ if (isset($_GET['asset_id'])) {
                 credentials.credential_note,
                 credentials.credential_favorite,
                 credentials.credential_contact_id,
-                credentials.credential_asset_id
+                credentials.credential_asset_id,
+                credentials.credential_client_id
             FROM credentials
             LEFT JOIN credential_tags ON credential_tags.credential_id = credentials.credential_id
             LEFT JOIN tags ON tags.tag_id = credential_tags.tag_id
             WHERE credential_asset_id = $asset_id
+              AND credential_client_id = $client_id
               AND credential_archived_at IS NULL
             GROUP BY credentials.credential_id
             ORDER BY credential_name DESC
@@ -345,7 +348,7 @@ if (isset($_GET['asset_id'])) {
                 if ($rmm_link['rmm_status'] === 'online')       { $rmm_badge = 'text-bg-success'; $rmm_border = '#28a745'; }
                 elseif ($rmm_link['rmm_status'] === 'offline')  { $rmm_badge = 'text-bg-danger';  $rmm_border = '#dc3545'; }
                 $rmm_alerts_count = intval((mysqli_fetch_assoc(mysqli_query($mysqli,
-                    "SELECT COUNT(*) as c FROM rmm_alerts WHERE asset_id=$asset_id AND status='new'"
+                    "SELECT COUNT(*) as c FROM rmm_alerts WHERE asset_id=$asset_id AND status IN ('new','ticket_failed')"
                 )) ?: ['c'=>0])['c']);
             }
         }
@@ -1232,7 +1235,7 @@ if (isset($_GET['asset_id'])) {
                                     <td><span class="badge <?= $ral_status_badge ?>"><?= nullable_htmlentities($ral['status']) ?></span></td>
                                     <td class="text-muted small"><?= nullable_htmlentities(substr($ral['created_at'], 0, 16)) ?></td>
                                     <td class="text-end pe-2">
-                                        <?php if ($ral['status'] === 'new' && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
+                                        <?php if (in_array($ral['status'], ['new', 'ticket_failed'], true) && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
                                         <button class="btn btn-xs btn-warning" data-rmm-action="alert" data-alert-id="<?= $ral_id ?>" data-alert-action="acknowledge">Ack</button>
                                         <?php endif; ?>
                                         <?php if ($ral['status'] !== 'resolved' && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
@@ -1559,15 +1562,8 @@ if (isset($_GET['asset_id'])) {
                                     } else {
                                         $credential_uri_display = "$credential_uri<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_uri'><i class='far fa-copy text-secondary'></i></button><a href='$credential_uri' target='_blank'><i class='fa fa-external-link-alt text-secondary'></i></a>";
                                     }
-                                    $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'username'));
-                                    if (empty($credential_username)) {
-                                        $credential_username_display = "-";
-                                    } else {
-                                        $credential_username_display = "$credential_username<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                                    }
-                                    $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'password'));
-                                    $credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null)));
-                                    $credential_id_with_secret = '"' . $row['credential_id'] . '","' . $row['credential_otp_secret'] . '"';
+                                    $credential_username_display = credentialRevealControl($credential_id, 'username');
+                                    $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                                     if (empty($credential_otp_secret)) {
                                         $otp_display = "-";
                                     } else {
@@ -1611,9 +1607,7 @@ if (isset($_GET['asset_id'])) {
                                         </td>
                                         <td><?= $credential_description; ?></td>
                                         <td><?= $credential_username_display; ?></td>
-                                        <td>
-                                            <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?= $credential_password; ?>"><i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i></button><button class="btn btn-sm clipboardjs" data-clipboard-text="<?= $credential_password; ?>"><i class="far fa-copy text-secondary"></i></button>
-                                        </td>
+                                        <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                                         <td><?= $otp_display; ?></td>
                                         <td><?= $credential_uri_display; ?></td>
                                         <td>
@@ -2035,7 +2029,7 @@ if (isset($_GET['asset_id'])) {
                                     }
                                     $ticket_assigned_to = intval($row['ticket_assigned_to']);
                                     if (empty($ticket_assigned_to)) {
-                                        if ($ticket_status_id == 5) {
+                                        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status_id)) {
                                             $ticket_assigned_to_display = "<p>Not Assigned</p>";
                                         } else {
                                             $ticket_assigned_to_display = "<p class='text-danger'>Not Assigned</p>";

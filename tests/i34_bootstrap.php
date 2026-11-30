@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Shared setup for the reporting tests (tests/reports_*.php). Connects to a THROWAWAY database (name must contain
  * scratch/test), loads the Composer autoloader and pulls the real helper functions out of functions.php (as the other
@@ -8,7 +9,13 @@
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
 if (!preg_match('/scratch|test/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain scratch/test\n"); exit(2); }
 mysqli_report(MYSQLI_REPORT_OFF);
-$mysqli = new mysqli('localhost', getenv('RIVETIT_TEST_DB_USER'), getenv('RIVETIT_TEST_DB_PASS'), getenv('RIVETIT_TEST_DB_NAME'));
+// IT-RT3: a private server (RIVETIT_TEST_DB_SOCK / RIVETIT_TEST_DB_HOST+_PORT), never the host's own
+$i34_host = (string) getenv('RIVETIT_TEST_DB_HOST');
+$i34_sock = (string) getenv('RIVETIT_TEST_DB_SOCK');
+rivetitTestRequirePrivateDb($i34_host, $i34_sock, $i34_host !== '' ? (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306) : null);
+$mysqli = $i34_host !== ''
+    ? new mysqli($i34_host, getenv('RIVETIT_TEST_DB_USER'), getenv('RIVETIT_TEST_DB_PASS'), getenv('RIVETIT_TEST_DB_NAME'), (int) (getenv('RIVETIT_TEST_DB_PORT') ?: 3306))
+    : new mysqli('localhost', getenv('RIVETIT_TEST_DB_USER'), getenv('RIVETIT_TEST_DB_PASS'), getenv('RIVETIT_TEST_DB_NAME'), 0, $i34_sock !== '' ? $i34_sock : null);
 if ($mysqli->connect_errno) { fwrite(STDERR, "DB connect failed\n"); exit(2); }
 $GLOBALS['mysqli'] = $mysqli;
 date_default_timezone_set('UTC');
@@ -29,3 +36,6 @@ function rpt_extract_functions(array $names, string $file = __DIR__ . '/../funct
         eval($m[0]);
     }
 }
+// functions.php calls these two (RR3-5 / mail templates); they live in includes/, not functions.php
+require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+rpt_extract_functions(['mailTemplateUndoSqlEscape'], __DIR__ . '/../includes/mail_templates.php');

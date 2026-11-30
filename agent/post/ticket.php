@@ -11,6 +11,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_category_rules.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/redis_functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ai_functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_automation_dispatch.php';
+require_once __DIR__ . '/../../includes/project_tasks.php';   // IT-RT3-TICKET-TASKS: ticketTasksPurge()
 
 if (isset($_POST['add_ticket'])) {
 
@@ -50,8 +51,13 @@ if (isset($_POST['add_ticket'])) {
     enforceClientAccess();
 
     // The contact / asset / location / vendor must belong to this ticket's department
-    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, 0)) {
+    // IR18: the additional assets and the project are department-scoped too
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, $vendor_id, array_map('intval', (array) ($_POST['additional_assets'] ?? [])))) {
         flash_alert("That $bad_ref does not belong to this department", 'error');
+        redirect();
+    }
+    if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+        flash_alert("That project does not belong to this department", 'error');
         redirect();
     }
     // Tenant isolation: the department's own vendors and shared central vendors only (includes/vendor_sharing.php)
@@ -311,6 +317,28 @@ if (isset($_POST['edit_ticket'])) {
     enforceUserPermission('module_support', 2);
 
     $ticket_id = intval($_POST['ticket_id']);
+    // IT-RT8: a field the form did not send keeps its value (the form of a global ticket has no contact, vendor, asset, location or assignment fields: saving it
+    // wiped them all, and the additional assets with them). The full form always sends contact_id.
+    $full_ticket_form = array_key_exists('contact_id', $_POST);
+    $cur_t = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_contact_id, ticket_assigned_to, ticket_category, ticket_vendor_id, ticket_vendor_ticket_number, ticket_asset_id, ticket_location_id FROM tickets WHERE ticket_id = $ticket_id LIMIT 1")) ?: [];
+    // IT-RT9: remember which references the form really SENT; only those are judged against the department below (a kept value the form never showed can be stale:
+    // a deleted vendor, an asset an RMM sync moved into a department, a location that moved, and the user could not see or fix it)
+    $sent_ref = ['contact' => array_key_exists('contact_id', $_POST), 'asset' => array_key_exists('asset_id', $_POST), 'location' => array_key_exists('location_id', $_POST), 'vendor' => array_key_exists('vendor_id', $_POST)];
+    $_POST['contact_id'] ??= intval($cur_t['ticket_contact_id'] ?? 0);
+    $_POST['assigned_to'] ??= intval($cur_t['ticket_assigned_to'] ?? 0);
+    $_POST['category_id'] ??= intval($cur_t['ticket_category'] ?? 0);
+    // IT-RT12: the Edit form offers a linked location / vendor of another department only as the sentinel "keep" (its name is not shown); an id equal to the current link is the
+    // same thing and is not judged again (the ticket already had it). Only a CHANGED value is checked against the department.
+    foreach (['vendor_id' => 'ticket_vendor_id', 'location_id' => 'ticket_location_id'] as $post_key => $cur_col) {
+        if (array_key_exists($post_key, $_POST) && ($_POST[$post_key] === 'keep' || (intval($_POST[$post_key]) > 0 && intval($_POST[$post_key]) === intval($cur_t[$cur_col] ?? 0)))) {
+            $_POST[$post_key] = intval($cur_t[$cur_col] ?? 0);
+            $sent_ref[$post_key === 'vendor_id' ? 'vendor' : 'location'] = false;
+        }
+    }
+    $_POST['vendor_id'] ??= intval($cur_t['ticket_vendor_id'] ?? 0);
+    $_POST['vendor_ticket_number'] ??= (string) ($cur_t['ticket_vendor_ticket_number'] ?? '');
+    $_POST['asset_id'] ??= intval($cur_t['ticket_asset_id'] ?? 0);
+    $_POST['location_id'] ??= intval($cur_t['ticket_location_id'] ?? 0);
     $contact_id = intval($_POST['contact_id']);
     $assigned_to = intval($_POST['assigned_to']);
     $notify = intval($_POST['contact_notify'] ?? 0);
@@ -322,7 +350,11 @@ if (isset($_POST['edit_ticket'])) {
     $vendor_id = intval($_POST['vendor_id']);
     $asset_id = intval($_POST['asset_id']);
     $location_id = intval($_POST['location_id']);
-    $project_id = intval($_POST['project_id']);
+    // IT-RT6: the project link is kept unless the form says otherwise (a global ticket's form has no project field, and a ticket linked into another department's
+    // project used to lose the link on every save: the posted 0 was read as "none")
+    $current_project_id = intval(getFieldById('tickets', $ticket_id, 'ticket_project_id'));
+    // IT-RT10: the edit form posts the sentinel "keep" for a linked project the user may not name (its id is not put in the page): the current link stays
+    $project_id = array_key_exists('project_id', $_POST) && $_POST['project_id'] !== 'keep' ? intval($_POST['project_id']) : $current_project_id;
     // Validate/clean due field
     $dueInput = $_POST['due'] ?? null;
     if ($dueInput === null || trim($dueInput) === '') {
@@ -344,8 +376,17 @@ if (isset($_POST['edit_ticket'])) {
     }
 
     // The contact / asset / location / vendor must belong to this ticket's department
-    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id, $asset_id, $location_id, 0)) {
+    // IR18: the additional assets and the project are department-scoped too
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $sent_ref['contact'] ? $contact_id : 0, $sent_ref['asset'] ? $asset_id : 0, $sent_ref['location'] ? $location_id : 0, $sent_ref['vendor'] ? $vendor_id : 0, array_map('intval', (array) ($_POST['additional_assets'] ?? [])))) {
         flash_alert("That $bad_ref does not belong to this ticket's department", 'error');
+        redirect();
+    }
+    if ($project_id !== $current_project_id && ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {   // IT-RT6: an unchanged link is not re-judged
+        flash_alert("That project does not belong to this ticket's department", 'error');
+        redirect();
+    }
+    if ($project_id !== $current_project_id && ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: not out of a project of a department this user cannot reach
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
         redirect();
     }
     // A vendor already on the ticket keeps saving (history, a vendor since un-shared); a changed one must be assignable to the ticket's department.
@@ -357,7 +398,32 @@ if (isset($_POST['edit_ticket'])) {
     $old_billable = intval($old_ticket_row['ticket_billable'] ?? 0);
     $old_billable_overridden = intval($old_ticket_row['ticket_billable_overridden'] ?? 0);
 
+    // IT-DS-twin-R14: a different contact must not keep the previous contact's emailed guest link
+    $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT16: the edit form lists only ACTIVE contacts, so a ticket whose contact was archived re-posts contact 0: that is "no change", not a contact change (every level-2 save of
+    // the ticket was refused as a re-addressing while an approval was pending). The archived contact stays linked.
+    if ($contact_id === 0 && $previous_contact_id > 0 && mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM contacts WHERE contact_id = $previous_contact_id AND contact_archived_at IS NOT NULL LIMIT 1"))) {
+        $contact_id = $previous_contact_id;
+    }
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 the ticket's contact does not change while the ticket has a pending client approval
+    if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
+        approvalGateDeny("change the contact of ticket #$ticket_id", intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $ticket_id);
+    }
+    // IT-RT19: below level 3, pointing a ticket that has a client approval at a contact no level-3 user vetted (the 'any' recipient) is a level-3 action
+    if (approvalTicketContactSetDenied($mysqli, $ticket_id, $previous_contact_id, $contact_id, lookupUserPermission('module_support'))) {
+        approvalGateDeny("set the contact of ticket #$ticket_id to a contact no level-3 user has vetted", intval(getFieldById('tickets', $ticket_id, 'ticket_client_id')), $ticket_id, 'Ticket', false, 'that contact\'s e-mail address was never checked by a level-3 user');
+    }
+
     mysqli_query($mysqli, "UPDATE tickets SET ticket_category = $category_id, ticket_subject = '$ticket_subject', ticket_priority = '$ticket_priority', ticket_details = '$details', ticket_due_at = $due, ticket_vendor_ticket_number = '$vendor_ticket_number', ticket_contact_id = $contact_id, ticket_assigned_to = $assigned_to, ticket_vendor_id = $vendor_id, ticket_location_id = $location_id, ticket_asset_id = $asset_id, ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+
+    if ($project_id !== $current_project_id) {
+        ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13: the old project's milestone and project labels do not follow the ticket's tasks
+    }
+
+    if ($previous_contact_id !== $contact_id) {
+        ticketRotateGuestKey($mysqli, $ticket_id);   // the notification below reads the key back, so the new contact gets the new link
+        $contact_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, true);   // IT-RT11: and the previous contact's e-mailed approval links stop working too (IT-RT12: only the 'any' ones: technical/billing links went to other people)
+    }
 
     // Category actually changed: apply the new category's SLA-exempt / Non-billable rules (this form does not edit billable itself).
     ticketCategoryApplyOnCategoryChange($mysqli, $ticket_id, $old_category_id, $category_id, $old_billable, $old_billable, $old_billable_overridden);
@@ -365,8 +431,10 @@ if (isset($_POST['edit_ticket'])) {
     recalculateTicketSla($mysqli, $ticket_id);
     queueWebhookEvent('ticket.updated', getWebhookTicketPayload($ticket_id) + ['changed' => 'details', 'changed_by_user_id' => intval($session_user_id)]);
 
-    // Add Additional Assets
-    if (isset($_POST['additional_assets'])) {
+    // Add Additional Assets (IT-RT8: only when the form carried them: a form without the asset fields leaves them alone)
+    if (!$full_ticket_form) {
+        // nothing to do
+    } elseif (isset($_POST['additional_assets'])) {
         mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id");
         foreach ($_POST['additional_assets'] as $additional_asset) {
             $additional_asset_id = intval($additional_asset);
@@ -438,9 +506,14 @@ if (isset($_POST['edit_ticket'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
-    logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+    if ($previous_contact_id !== $contact_id) {
+        // IT-RT14: a contact change through the edit form leaves a history row too (only edit_ticket_contact did)
+        ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("contact #$previous_contact_id to #$contact_id by $session_name"));
+    }
 
-    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated");
+    logAction("Ticket", "Edit", "$session_name edited ticket $ticket_prefix$ticket_number" . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed after the contact change)" : ''), $client_id, $ticket_id);
+
+    flash_alert("Ticket <strong>$ticket_prefix$ticket_number</strong> updated" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (asking a client approval is a level-3 action; the new request replaces the old pending one)." : ''));
 
     redirect();
 
@@ -536,8 +609,8 @@ if (isset($_POST['edit_ticket_status'])) {
     $ticket_id = intval($_POST['ticket_id']);
     $new_status_id = intval($_POST['ticket_status_id']);
     $client_id = intval($_POST['client_id']);
-    $is_resolving = ($new_status_id == 4);
-    if ($is_resolving) { $new_status_id = 5; }
+    $is_resolving = ticketStatusIsResolvedAlias($mysqli, $new_status_id);   // by name (RR3-5), not the literal id 4
+    if ($is_resolving) { $new_status_id = ticketClosedStatusId($mysqli); }
 
     $sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_status, ticket_status_name, ticket_client_id FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id");
     $row = mysqli_fetch_assoc($sql);
@@ -551,14 +624,21 @@ if (isset($_POST['edit_ticket_status'])) {
         enforceClientAccess();
     }
 
+    // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
+    if (ticketSelectionClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+        flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first.", "error");
+        redirect();
+    }
+
     $sql_new_status = mysqli_query($mysqli, "SELECT ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_id = $new_status_id LIMIT 1");
     $new_status_row = mysqli_fetch_assoc($sql_new_status);
     $new_status_name = sanitizeInput($new_status_row['ticket_status_name']);
     $new_status_color = sanitizeInput($new_status_row['ticket_status_color']);
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $ticket_id");
-    if ($new_status_id == 5) {
+    if (ticketStatusIsClosedName($mysqli, (int) $new_status_id)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id AND ticket_resolved_at IS NULL");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
         slaStampResponseIfMissing($mysqli, $ticket_id);
     } elseif (ticketSyncClosingStatus($mysqli, $ticket_id, $old_status_id, $new_status_id, (int) $session_user_id)) {
         // A "Counts as closed" status: stamped closed above, silently.
@@ -635,6 +715,20 @@ if (isset($_POST['edit_ticket_contact'])) {
         redirect();
     }
 
+    // IT-DS-100: the previous contact's emailed guest link must stop working when the contact changes
+    $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor), as in edit_ticket
+    if ($previous_contact_id !== $contact_id && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
+        approvalGateDeny("change the contact of ticket #$ticket_id", $client_id, $ticket_id);
+    }
+    if (approvalTicketContactSetDenied($mysqli, $ticket_id, $previous_contact_id, $contact_id, lookupUserPermission('module_support'))) {   // IT-RT19
+        approvalGateDeny("set the contact of ticket #$ticket_id to a contact no level-3 user has vetted", $client_id, $ticket_id, 'Ticket', false, 'that contact\'s e-mail address was never checked by a level-3 user');
+    }
+    if ($previous_contact_id !== $contact_id) {
+        $url_key = ticketRotateGuestKey($mysqli, $ticket_id);
+        $contact_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, true);   // IT-RT11: the previous contact's e-mailed approval links stop working too (IT-RT12: only the 'any' ones)
+    }
+
     // Update the contact
     mysqli_query($mysqli, "UPDATE tickets SET ticket_contact_id = $contact_id WHERE ticket_id = $ticket_id");
 
@@ -686,12 +780,12 @@ if (isset($_POST['edit_ticket_contact'])) {
     // Custom action/notif handler
     customAction('ticket_update', $ticket_id);
 
-    // Update Ticket History
-    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status', ticket_history_description = '$session_name changed the contact from $original_contact_name to $contact_name', ticket_history_ticket_id = $ticket_id");
+    // Update Ticket History (IT-RT14: the count comes first and the names are cut to fit, so a long name cannot push it out of the 255 bytes)
+    ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . (!empty($contact_rekeyed) ? " ($contact_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("$original_contact_name to $contact_name by $session_name"));
 
-    logAction("Ticket", "Edit", "$session_name changed the contact from $original_contact_name to $contact_name for ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+    logAction("Ticket", "Edit", "$session_name changed the contact from " . logPlain($original_contact_name) . " to " . logPlain($contact_name) . " for ticket " . logPlain($ticket_prefix) . $ticket_number . (!empty($contact_rekeyed) ? " ($contact_rekeyed pending client approval(s) re-keyed)" : ''), $client_id, $ticket_id);
 
-    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>");
+    flash_alert("Contact changed from <strong>$original_contact_name</strong> to <strong>$contact_name</strong>" . (!empty($contact_rekeyed) ? ". $contact_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (asking a client approval is a level-3 action; the new request replaces the old pending one)." : ''));
 
     redirect();
 
@@ -716,11 +810,22 @@ if (isset($_POST['edit_ticket_project'])) {
         enforceClientAccess();
     }
 
+    // IT-DS-101: the project must be global or in the ticket's department (checked before its name is echoed)
+    if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+        flash_alert("That project does not belong to this ticket's department", 'error');
+        redirect();
+    }
+    if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+    ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13: the old project's milestone and labels do not follow
 
-    logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to $project_name", $client_id, $ticket_id);
+    logAction("Ticket", "Edit", "$session_name set ticket $ticket_prefix$ticket_number project to " . logPlain((string) getFieldById('projects', $project_id, 'project_name')), $client_id, $ticket_id);   // IT-RT9: getFieldById() is already escaped once; $project_name was escaped twice
 
-    flash_alert("Project changed to <strong>$project_name</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
+    flash_alert("Project changed to <strong>" . getFieldById('projects', $project_id, 'project_name', 'html') . "</strong> for Ticket <strong>$ticket_prefix$ticket_number</strong>");
 
     redirect();
 
@@ -874,6 +979,9 @@ if (isset($_GET['delete_ticket_watcher'])) {
 
     mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_id = $watcher_id");
 
+    // IT-DS-100: the removed watcher received the ticket's guest link by email: rotate the key so it stops working
+    ticketRotateGuestKey($mysqli, $ticket_id);
+
     // History
     mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed ticket $watcher_email as a watcher', ticket_history_ticket_id = $ticket_id");
 
@@ -894,33 +1002,42 @@ if (isset($_GET['delete_ticket_additional_asset'])) {
     $asset_id = intval($_GET['delete_ticket_additional_asset']);
     $ticket_id = intval($_GET['ticket_id']);
 
-    // Get ticket / asset details for logging
-    $sql = mysqli_query($mysqli, "SELECT asset_name, ticket_prefix, ticket_number, ticket_status_name, ticket_client_id FROM assets
-        JOIN tickets ON ticket_id = $ticket_id
+    // IT-RT-IT-TENANT-9: the ticket (and so its department) is looked up directly, not through the asset id - a nonexistent asset
+    // used to give client 0 and skip the department check while still writing history on the POSTed ticket
+    $sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_status_name, ticket_client_id FROM tickets
         JOIN ticket_statuses ON ticket_status = ticket_status_id
-        WHERE asset_id = $asset_id"
+        WHERE ticket_id = $ticket_id"
     );
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Ticket not found.', 'error');
+        redirect();
+    }
 
     $ticket_prefix = sanitizeInput($row['ticket_prefix']);
     $ticket_number = intval($row['ticket_number']);
     $ticket_status_name = sanitizeInput($row['ticket_status_name']);
-    $asset_name = sanitizeInput($row['asset_name']);
     $client_id = intval($row['ticket_client_id']);
 
     // Don't Enforce Client Access if Ticket doesn't have an assigned client
     if ($client_id) {
-        enforceClientAccess();
+        enforceClientAccess($client_id);
     }
+
+    // IT-RT3: logAction() escapes its description itself; hand it the raw name, and keep the sanitized copy for the history INSERT only
+    $asset_name_raw = trim(strip_tags((string) getFieldById('assets', $asset_id, 'asset_name', 'raw')));
+    $asset_name = sanitizeInput($asset_name_raw);
 
     mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $asset_id");
 
-    // History
-    mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed additional asset $asset_name', ticket_history_ticket_id = $ticket_id");
+    // History and log only when a link was actually removed (no forged history lines for a ticket/asset pair that was never linked)
+    if (mysqli_affected_rows($mysqli) > 0) {
+        mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '$ticket_status_name', ticket_history_description = '$session_name removed additional asset $asset_name', ticket_history_ticket_id = $ticket_id");
 
-    logAction("Ticket", "Edit", "$session_name removed asset $asset_name from ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
+        logAction("Ticket", "Edit", "$session_name removed asset $asset_name_raw from ticket " . $row['ticket_prefix'] . intval($row['ticket_number']), $client_id, $ticket_id);
 
-    flash_alert("Removed asset <strong>$asset_name</strong> from ticket.", 'error');
+        flash_alert("Removed asset <strong>$asset_name</strong> from ticket.", 'error');
+    }
 
     redirect();
 
@@ -1001,6 +1118,11 @@ if (isset($_POST['edit_ticket_vendor'])) {
     }
 
     enforceVendorAssignable($vendor_id, $client_id, intval(getFieldById('tickets', $ticket_id, 'ticket_vendor_id')));
+    // IT-DS-101: the vendor must be global or in the ticket's department
+    if (ticketReferenceOutsideClient($client_id, 0, 0, 0, $vendor_id)) {
+        flash_alert("That vendor does not belong to this ticket's department", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_vendor_id = $vendor_id WHERE ticket_id = $ticket_id");
 
@@ -1160,7 +1282,13 @@ if (isset($_POST['quick_status_ticket'])) {
     $ns = mysqli_fetch_assoc($sql_ns);
     if (!$ns) { echo json_encode(['ok' => false]); exit; }
 
-    if ($new_status_id == 4) { $new_status_id = 5; }
+    $new_status_id = ticketCloseTargetStatusId($mysqli, (int) $new_status_id);   // Resolved -> Closed by name (RR3-5)
+
+    // IT-DS-85: same outtake rule as resolve_ticket / close_ticket
+    if (ticketStatusClosesTicket($mysqli, (int) $new_status_id) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+        echo json_encode(['ok' => false, 'error' => "Cannot resolve ticket - $outtake_block."]);
+        exit;
+    }
 
     // Re-fetch for the FINAL status id (a "Resolved" selection immediately
     // becomes "Closed" above) - using the pre-remap name/color here previously
@@ -1172,8 +1300,9 @@ if (isset($_POST['quick_status_ticket'])) {
     $new_status_color = sanitizeInput($ns_final['ticket_status_color']);
 
     mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $ticket_id");
-    if ($new_status_id == 5) {
+    if (ticketStatusIsClosedName($mysqli, (int) $new_status_id)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
         slaStampResponseIfMissing($mysqli, $ticket_id);
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
         logAction("Ticket", "Closed", "$session_name closed ticket $ticket_prefix$ticket_number via quick status", $client_id, $ticket_id);
@@ -1217,6 +1346,23 @@ if (isset($_POST['assign_ticket'])) {
         $ticket_status = 2;
     }
 
+    // RR4-3: the posted status must be a real, active status, and one that closes the ticket (Resolved, Closed or "Counts as closed",
+    // as chosen or after the Resolved->Closed alias) obeys the same outtake gate as resolve_ticket / close_ticket.
+    require_once __DIR__ . '/../../includes/ticket_outtake_gate.php';
+    if (!ticketStatusIdIsActive($mysqli, $ticket_status)) {
+        flash_alert("Invalid ticket status!", 'error');
+        redirect();
+    }
+    $assign_closes_ticket = ticketSelectionClosesTicket($mysqli, $ticket_status);
+    if ($assign_closes_ticket) {
+        $assign_block = ticketOuttakeBlockReason($mysqli, $ticket_id);
+        if ($assign_block !== null) {
+            flash_alert("Cannot resolve or close this ticket while " . htmlspecialchars($assign_block, ENT_QUOTES, 'UTF-8') . ".", 'error');
+            redirect();
+        }
+        $ticket_status = ticketCloseTargetStatusId($mysqli, $ticket_status);
+    }
+
     // Allow for un-assigning tickets
     if ($assigned_to == 0) {
         $ticket_reply = "Ticket unassigned.";
@@ -1237,7 +1383,7 @@ if (isset($_POST['assign_ticket'])) {
     }
 
     // Get & verify ticket details
-    $ticket_details_sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_subject, ticket_client_id, client_name FROM tickets LEFT JOIN clients ON ticket_client_id = client_id WHERE ticket_id = '$ticket_id' AND ticket_status != 5");
+    $ticket_details_sql = mysqli_query($mysqli, "SELECT ticket_prefix, ticket_number, ticket_subject, ticket_client_id, client_name FROM tickets LEFT JOIN clients ON ticket_client_id = client_id WHERE ticket_id = '$ticket_id' AND ticket_status != " . ticketClosedStatusId($mysqli));
     $ticket_details = mysqli_fetch_assoc($ticket_details_sql);
 
     $ticket_prefix = sanitizeInput($ticket_details['ticket_prefix']);
@@ -1263,7 +1409,12 @@ if (isset($_POST['assign_ticket'])) {
     }
 
     // Update ticket & insert reply
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $assigned_to, ticket_status = '$ticket_status' WHERE ticket_id = $ticket_id");
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_assigned_to = $assigned_to, ticket_status = $ticket_status WHERE ticket_id = $ticket_id");
+    if ($assign_closes_ticket) {
+        // stamp resolved/closed like the close handlers do (a "Counts as closed" status included)
+        mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW()), ticket_closed_by = IF(ticket_closed_by = 0, " . intval($session_user_id) . ", ticket_closed_by) WHERE ticket_id = $ticket_id");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
+    }
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$ticket_reply', ticket_reply_type = 'Internal', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
@@ -1343,6 +1494,9 @@ if (isset($_GET['delete_ticket'])) {
     if (empty($ticket_closed_at)) {
         mysqli_query($mysqli, "DELETE FROM tickets WHERE ticket_id = $ticket_id");
 
+        // Delete the ticket's tasks, their approvals and attachments (IT-RT3-TICKET-TASKS)
+        ticketTasksPurge($mysqli, $ticket_id);
+
         // Delete all ticket replies
         mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id = $ticket_id");
 
@@ -1395,6 +1549,9 @@ if (isset($_POST['bulk_delete_tickets'])) {
             }
 
             mysqli_query($mysqli, "DELETE FROM tickets WHERE ticket_id = $ticket_id");
+
+            // Delete the ticket's tasks, their approvals and attachments (IT-RT3-TICKET-TASKS)
+            ticketTasksPurge($mysqli, $ticket_id);
 
             // Delete all ticket replies
             mysqli_query($mysqli, "DELETE FROM ticket_replies WHERE ticket_reply_ticket_id = $ticket_id");
@@ -1571,7 +1728,7 @@ if (isset($_POST['bulk_edit_ticket_priority'])) {
 
             recalculateTicketSla($mysqli, $ticket_id);
 
-            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$session_name updated the priority from $current_ticket_priority to $priority', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
+            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$session_name updated the priority from $original_ticket_priority to $priority', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
             logAction("Ticket", "Edit", "$session_name updated the priority on ticket $ticket_prefix$ticket_number - $ticket_subject from $original_ticket_priority to $priority", $client_id, $ticket_id);
 
@@ -1699,7 +1856,8 @@ if (isset($_POST['bulk_merge_tickets'])) {
                     mysqli_query($mysqli, "UPDATE tickets SET ticket_first_response_at = NOW() WHERE ticket_id = $ticket_id");
                 }
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number bulk merged into <a href=\"ticket.php?ticket_id=$merge_into_ticket_id\">$ticket_prefix$merge_into_ticket_number</a>. Comment: $merge_comment', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = '5', ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
 
                 // Update new parent ticket
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number was bulk merged into this ticket with comment: $merge_comment.<br><br><b>$ticket_subject</b><br>$ticket_details', ticket_reply_time_worked = '00:00:00', ticket_reply_type = 'System', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $merge_into_ticket_id");
@@ -1730,7 +1888,11 @@ if (isset($_POST['bulk_resolve_tickets'])) {
 
     // POST variables
     $details = mysqli_escape_string($mysqli, $_POST['bulk_details']);
-    $ticket_reply_time_worked = sanitizeInput($_POST['time']);
+    $ticket_reply_time_worked = timeWorkedNormalize($_POST['time'] ?? '');   // IT-DS-41
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
     $private_note = intval($_POST['bulk_private_note']);
     if ($private_note == 1) {
         $ticket_reply_type = 'Internal';
@@ -1751,6 +1913,11 @@ if (isset($_POST['bulk_resolve_tickets'])) {
             // Check to make sure Tasks are complete before resolving
             $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT('task_id') AS num FROM tasks WHERE task_completed_at IS NULL AND task_ticket_id = $ticket_id"));
             $num_of_open_tasks = $row['num'];
+
+            // IT-DS-85: an unsigned outtake form or unfinalized outtake worksheet blocks the bulk resolve as it blocks the single one
+            if ($num_of_open_tasks == 0 && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+                $num_of_open_tasks = 1;
+            }
 
             if ($num_of_open_tasks == 0) {
                 // Count the Ticket Loop
@@ -1778,7 +1945,8 @@ if (isset($_POST['bulk_resolve_tickets'])) {
                 }
 
                 // Update ticket & insert reply
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
 
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$details', ticket_reply_type = '$ticket_reply_type', ticket_reply_time_worked = '$ticket_reply_time_worked', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id, ticket_reply_emailed = " . ($private_note == 0 && (!empty($config_smtp_host) || !empty($config_smtp_provider)) ? 1 : 0));
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
@@ -1873,7 +2041,7 @@ if (isset($_POST['bulk_resolve_tickets'])) {
     flash_alert("Resolved <strong>$ticket_count</strong> Tickets");
 
     if ($skipped_count > 0) {
-        flash_alert("Resolved <strong>$ticket_count</strong> Tickets <strong>$skipped_count</strong> ticket(s) could not be resolved because they have open tasks.", 'info');
+        flash_alert("Resolved <strong>$ticket_count</strong> Tickets <strong>$skipped_count</strong> ticket(s) could not be resolved because they have open tasks or an unsigned outtake form or unfinalized outtake worksheet.", 'info');
     }
 
     redirect();
@@ -1889,7 +2057,11 @@ if (isset($_POST['bulk_ticket_reply'])) {
     // POST variables
     $ticket_reply = mysqli_escape_string($mysqli, $_POST['bulk_reply_details']);
     $ticket_status = intval($_POST['bulk_status']);
-    $ticket_reply_time_worked = sanitizeInput($_POST['time']);
+    $ticket_reply_time_worked = timeWorkedNormalize($_POST['time'] ?? '');   // IT-DS-41
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
     $private_note = intval($_POST['bulk_private_reply']);
     if ($private_note == 1) {
         $ticket_reply_type = 'Internal';
@@ -1903,6 +2075,8 @@ if (isset($_POST['bulk_ticket_reply'])) {
         // Get a Ticket Count
         $ticket_count = count($_POST['ticket_ids']);
 
+        $skip_other_dept = 0;
+        $skip_foreign_project = [];
         foreach ($_POST['ticket_ids'] as $ticket_id) {
             $ticket_id = intval($ticket_id);
 
@@ -1928,6 +2102,11 @@ if (isset($_POST['bulk_ticket_reply'])) {
                 $client_uri = '';
             }
 
+            // IT-DS-85: a reply that resolves the ticket follows the outtake rule; this ticket is skipped, the rest go on
+            if (ticketSelectionClosesTicket($mysqli, (int) $ticket_status) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+                continue;
+            }
+
             // Mark FR time if required
             if (empty($ticket_first_response_at)) {
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_first_response_at = NOW() WHERE ticket_id = $ticket_id");
@@ -1951,8 +2130,9 @@ if (isset($_POST['bulk_ticket_reply'])) {
             }
 
             // Resolve the ticket, if set
-            if ($ticket_status == 4) {
-                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+            if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
+                mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
                 mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
                 logAction("Ticket", "Resolved", "$session_name resolved Ticket $ticket_prefix$ticket_number", $client_id, $ticket_id);
@@ -2072,16 +2252,17 @@ if (isset($_POST['bulk_add_ticket_project'])) {
     // POST variables
     $project_id = intval($_POST['project_id']);
 
-    // Get Project Name
-    $sql = mysqli_query($mysqli, "SELECT project_name FROM projects WHERE project_id = $project_id");
-    $row = mysqli_fetch_assoc($sql);
-    $project_name = sanitizeInput($row['project_name']);
+    // Project name: read only once a ticket passed the department check below (IR18: a skipped foreign project must not be a name oracle)
+    $project_name = '';
 
     // Assign Project to Selected Tickets
     if (isset($_POST['ticket_ids'])) {
 
         // Get a Ticket Count
         $ticket_count = count($_POST['ticket_ids']);
+        $skip_other_dept = 0;           // IT-RT10: initialised here (they were set up in the bulk_ticket_reply handler: undefined-variable warnings on every bulk project assignment)
+        $skip_foreign_project = [];
+        $skip_other_list = [];
 
         foreach ($_POST['ticket_ids'] as $ticket_id) {
             $ticket_id = intval($ticket_id);
@@ -2100,15 +2281,40 @@ if (isset($_POST['bulk_add_ticket_project'])) {
                 enforceClientAccess();
             }
 
+            // IT-DS-101: skip tickets whose department does not match the project's
+            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+                $ticket_count--;
+                $skip_other_dept++;
+                $skip_other_list[] = $ticket_prefix . $ticket_number;   // IT-RT12: named in the message, like the foreign-project ones
+                continue;
+            }
+            if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {   // IT-RT8: and not out of a project this user cannot reach
+                $ticket_count--;
+                $skip_foreign_project[] = $ticket_prefix . $ticket_number;
+                continue;
+            }
+
+            if ($project_name === '') {
+                $project_name = (string) getFieldById('projects', $project_id, 'project_name');   // already SQL-escaped by getFieldById()
+            }
+
             // Update ticket & insert reply
             mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
+            ticketDetachTasksFromProject($mysqli, $ticket_id, $project_id);   // IT-RT13
 
-            logAction("Ticket", "Reply", "$session_name added ticket $ticket_prefix$ticket_number - $ticket_subject to project $project_name", $client_id, $ticket_id);
+            logAction("Ticket", "Reply", "$session_name added ticket $ticket_prefix$ticket_number - " . logPlain($ticket_subject) . " to project " . logPlain($project_name), $client_id, $ticket_id);
 
 
         } // End For Each Ticket ID Loop
 
-        flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>$project_name</strong>");
+        // IT-RT10: ONE message (flash_alert keeps one): the result, and which tickets were left out and why
+        $skip_note = $skip_foreign_project ? ' ' . count($skip_foreign_project) . ' ticket(s) skipped because they are in a project of a department you cannot access: ' . htmlspecialchars(implode(', ', array_slice($skip_foreign_project, 0, 10)), ENT_QUOTES) . '.' : '';
+        $skip_note .= $skip_other_list ? ' ' . count($skip_other_list) . ' ticket(s) skipped because the project does not belong to their department: ' . htmlspecialchars(implode(', ', array_slice($skip_other_list, 0, 10)), ENT_QUOTES) . '.' : '';   // IT-RT12
+        if ($ticket_count > 0) {
+            flash_alert("<strong>$ticket_count</strong> Tickets added to Project <strong>" . htmlspecialchars(stripslashes((string) $project_name), ENT_QUOTES) . "</strong>." . $skip_note, $skip_note !== '' || $skip_other_dept > 0 ? 'warning' : 'success');
+        } else {
+            flash_alert("No tickets were added: " . ($skip_foreign_project ? 'the tickets are in a project of a department you cannot access' : 'the project does not belong to their department'), 'error');
+        }
 
     }
 
@@ -2166,6 +2372,12 @@ if (isset($_POST['bulk_add_asset_ticket'])) {
             // Don't Enforce Client Access if Ticket doesn't have an assigned client
             if ($client_id) {
                 enforceClientAccess();
+            }
+
+            // IR18: the project must be company-wide or in this asset's department; otherwise no ticket is made for this asset
+            if (ticketProjectOutsideClient($mysqli, $client_id, $project_id)) {
+                $asset_count--;
+                continue;
             }
 
             $subject_asset_prepended = "$asset_name - $subject";
@@ -2254,7 +2466,13 @@ if (isset($_POST['add_ticket_reply'])) {
     $hours = intval($_POST['hours']);
     $minutes = intval($_POST['minutes']);
     $seconds = intval($_POST['seconds']);
-    $ticket_reply_time_worked = sanitizeInput(sprintf("%02d:%02d:%02d", $hours, $minutes, $seconds));
+    // IT-DS-41: negative or oversized parts are refused (they used to be stored as e.g. '-100:00:00')
+    $ticket_reply_time_worked = timeWorkedFromParts($_POST['hours'] ?? 0, $_POST['minutes'] ?? 0, $_POST['seconds'] ?? 0);
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
+
     $reply_labor_type_id = intval($_POST['reply_labor_type_id'] ?? 0);
 
     // Derive onsite from the labor type name (matches "onsite" or "on-site")
@@ -2292,6 +2510,12 @@ if (isset($_POST['add_ticket_reply'])) {
 
     $ticket_reply = mysqli_escape_string($mysqli, $ticket_reply); // SQL Escape Ticket Reply
 
+    // IT-DS-85: "Submit & Resolved" follows the same outtake rule as resolve_ticket; nothing is saved when it is blocked.
+    if (ticketSelectionClosesTicket($mysqli, (int) $ticket_status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $ticket_id)) !== null) {
+        flash_alert("Cannot resolve ticket - $outtake_block. Complete the outtake first (nothing was saved).", "error");
+        redirect();
+    }
+
     // Capture prior status for SLA pause accounting before it is overwritten.
     $sla_old_status_id = intval(getFieldById('tickets', $ticket_id, 'ticket_status'));
 
@@ -2306,8 +2530,9 @@ if (isset($_POST['add_ticket_reply'])) {
     ticketSyncClosingStatus($mysqli, $ticket_id, $sla_old_status_id, (int) $ticket_status, (int) $session_user_id);   // "Counts as closed" statuses
 
     // Resolve the ticket, if set
-    if ($ticket_status == 4) {
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+    if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
+        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
         // Belt-and-suspenders alongside the Public-reply-gated stamp further down
         // this handler (idempotent - a no-op if that one already fired): an
         // Internal-only reply (or no reply text at all) submitted together with
@@ -2326,7 +2551,7 @@ if (isset($_POST['add_ticket_reply'])) {
     // Broadcast the FINAL status (a "Resolved" selection immediately becomes
     // "Closed" above - broadcasting before that remap told other live viewers
     // the wrong status name/color).
-    $final_ticket_status_id = ($ticket_status == 4) ? 5 : $ticket_status;
+    $final_ticket_status_id = ticketCloseTargetStatusId($mysqli, (int) $ticket_status);
     $reply_status_info = getTicketStatusInfo($mysqli, $final_ticket_status_id);
     publishTicketEvent($ticket_id, 'status', ['status_id' => $reply_status_info['id'], 'status_name' => $reply_status_info['name'], 'status_color' => $reply_status_info['color'], 'by' => $session_name]);
 
@@ -2409,7 +2634,7 @@ if (isset($_POST['add_ticket_reply'])) {
                 'company_name' => $company_name, 'company_phone' => $company_phone, 'from_email' => $config_ticket_from_email,
                 'ticket_reply' => $ticket_reply,
             ];
-            if ($ticket_status == 4) {
+            if (ticketStatusIsResolvedAlias($mysqli, (int) $ticket_status)) {
                 // Resolved and closed
                 $mt_vars['csat_rating_html'] = ($config_ticket_csat_enable == 1) ? csatEmailRatingLinksHtml($config_base_url, $ticket_id, $url_key) : '';
                 $mt = renderMailTemplate($mysqli, 'ticket_resolved', $mt_vars);
@@ -2517,7 +2742,11 @@ if (isset($_POST['edit_ticket_reply'])) {
     $ticket_reply_id = intval($_POST['ticket_reply_id']);
     $ticket_reply = mysqli_real_escape_string($mysqli, $_POST['ticket_reply']);
     $ticket_reply_type = sanitizeInput($_POST['ticket_reply_type']);
-    $ticket_reply_time_worked = sanitizeInput($_POST['time']);
+    $ticket_reply_time_worked = timeWorkedNormalize($_POST['time'] ?? '');   // IT-DS-41
+    if ($ticket_reply_time_worked === null) {
+        flash_alert("Time worked must be between 00:00:00 and 23:59:59 for one entry.", 'error');
+        redirect();
+    }
 
     // Derive client_id from the reply's ticket (not from POST) to prevent IDOR bypass
     $reply_ticket_id = intval(getFieldById('ticket_replies', $ticket_reply_id, 'ticket_reply_ticket_id'));
@@ -2681,7 +2910,8 @@ if (isset($_POST['merge_ticket'])) {
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number merged into <a href=\"ticket.php?ticket_id=$merge_into_ticket_id\">$ticket_prefix$merge_into_ticket_number</a>. Comment: $merge_comment', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = '5', ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id, ticket_merged_into_id = $merge_into_ticket_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
 
     //Update new parent ticket
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket $ticket_prefix$ticket_number was merged into this ticket with comment: $merge_comment.<br><br><b>$ticket_subject</b><br>$ticket_details', ticket_reply_time_worked = '00:00:00', ticket_reply_type = '$ticket_reply_type', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $merge_into_ticket_id");
@@ -2726,17 +2956,173 @@ if (isset($_POST['change_client_ticket'])) {
         enforceClientAccess();
     }
 
+    // IR18: the new contact must belong to the new department (otherwise another department's contact PII and notifications attach to the ticket)
+    if ($bad_ref = ticketReferenceOutsideClient($client_id, $contact_id)) {
+        flash_alert("That $bad_ref does not belong to the selected department", 'error');
+        redirect();
+    }
+
+    // IT-RT9: moving the ticket to another department must not carry its other references along. A project that does not belong to the new department is let go
+    // (and only by somebody who may reach that project's department: the ticket is then leaving it, ticketMoveOutOfProjectBlocked); an asset, location or vendor that
+    // does not belong there is cleared, and so are the additional assets. They stayed, and made the ticket's Edit form unsavable.
+    $cur_ref = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_project_id, ticket_asset_id, ticket_location_id, ticket_vendor_id FROM tickets WHERE ticket_id = $ticket_id")) ?: [];
+    $drop_project = intval($cur_ref['ticket_project_id'] ?? 0) > 0 && ticketProjectOutsideClient($mysqli, $client_id, intval($cur_ref['ticket_project_id']));
+    if ($drop_project && ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, 0)) {
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
+        redirect();
+    }
+    $keep_asset = intval($cur_ref['ticket_asset_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, intval($cur_ref['ticket_asset_id']));
+    $keep_location = intval($cur_ref['ticket_location_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, 0, intval($cur_ref['ticket_location_id']));
+    $keep_vendor = intval($cur_ref['ticket_vendor_id'] ?? 0) > 0 && !ticketReferenceOutsideClient($client_id, 0, 0, 0, intval($cur_ref['ticket_vendor_id']));
+    $ref_sql = ($drop_project ? ', ticket_project_id = 0' : '') . ($keep_asset ? '' : ', ticket_asset_id = 0') . ($keep_location ? '' : ', ticket_location_id = 0') . ($keep_vendor ? '' : ', ticket_vendor_id = 0') . (intval($cur_ref['ticket_vendor_id'] ?? 0) > 0 && !$keep_vendor ? ', ticket_vendor_ticket_number = NULL' : '');   // IT-RT10: the vendor ticket number goes only with a vendor that is let go
+    $extra_ids = [];
+    $extra_res = mysqli_query($mysqli, "SELECT asset_id FROM ticket_assets WHERE ticket_id = $ticket_id");
+    while ($extra_res && ($er = mysqli_fetch_row($extra_res))) {
+        $extra_ids[] = intval($er[0]);
+    }
+    // IT-RT12: the whole move (replies, ticket row, key rotation, withdrawals, watchers, history) is ONE transaction: a failure part-way (an overlong history row used to throw after the
+    // approvals were already deleted and the keys rotated) rolls everything back and the agent really is told nothing was saved
+    $can_withdraw = lookupUserPermission('module_support') >= 3;   // deleting an approval is a level-3 action (delete_ticket_task_approver): a level-2 move never does it
+    $previous_contact_id_for_guard = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor) replaces the R13/R14 "self contact" guard (which a named second contact, another e-mail or a same-department contact
+    // change walked around): below level 3 neither the department nor the contact of a ticket with a pending client approval changes, whoever the contact is.
+    if (($current_client_id !== $client_id || $previous_contact_id_for_guard !== $contact_id) && approvalGateLockedFor($mysqli, ['ticket' => $ticket_id])) {
+        approvalGateDeny("move ticket #$ticket_id to another department or change its contact", $current_client_id, $ticket_id);
+    }
+    if (approvalTicketContactSetDenied($mysqli, $ticket_id, $previous_contact_id_for_guard, $contact_id, lookupUserPermission('module_support'))) {   // IT-RT19
+        approvalGateDeny("move ticket #$ticket_id to a contact no level-3 user has vetted", $current_client_id, $ticket_id, 'Ticket', false, 'that contact\'s e-mail address was never checked by a level-3 user');
+    }
+    if ($current_client_id === $client_id && $previous_contact_id_for_guard === $contact_id) {
+        // IT-RT15: nothing to change (it used to turn every reply internal, rotate the guest key and write a "changed ticket client contact" audit row)
+        flash_alert("The ticket already has that department and contact. Nothing was changed.");
+        redirect();
+    }
+    $withdrawn_ids = [];
+    $kept_unanswerable = 0;
+    mysqli_begin_transaction($mysqli);
+    try {
+
+    // IT-RT13: the additional assets of another department are let go INSIDE the transaction (a rolled-back move used to keep losing them)
+    foreach ($extra_ids as $extra_id) {
+        if (ticketReferenceOutsideClient($client_id, 0, $extra_id)) {
+            mysqli_query($mysqli, "DELETE FROM ticket_assets WHERE ticket_id = $ticket_id AND asset_id = $extra_id");
+        }
+    }
+
     // Set any/all existing replies to internal
     mysqli_query($mysqli, "UPDATE ticket_replies SET ticket_reply_type = 'Internal' WHERE ticket_reply_ticket_id = $ticket_id");
 
-    // Update ticket client & contact
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id WHERE ticket_id = $ticket_id LIMIT 1");
+    // Update ticket client & contact (IT-DS-twin-R14: the previous contact's emailed guest link stops working)
+    $previous_contact_id = intval(getFieldById('tickets', $ticket_id, 'ticket_contact_id'));
+    // IR35 / IT-DS-117: the ticket keeps its contract only when that contract belongs to the new department (or to none); otherwise it is detached
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_client_id = $client_id, ticket_contact_id = $contact_id, ticket_contract_id = IF(ticket_contract_id IN (SELECT contract_id FROM contracts WHERE contract_client_id IS NULL OR contract_client_id = 0 OR contract_client_id = $client_id), ticket_contract_id, NULL)$ref_sql WHERE ticket_id = $ticket_id LIMIT 1");
+    $moved_department = $current_client_id !== $client_id;
+    $move_note = '';
+    $pending_rekeyed = 0;
+    $dropped_watchers = 0;
+    if ($previous_contact_id !== $contact_id || $moved_department) {
+        // IT-RT11: a moved ticket (watchers are dropped below) or a changed contact: the guest-view link and EVERY client approval link (also the answered ones, which still
+        // show the ticket's subject and details) get new keys, whatever the old contact was and whether the contact id changed or stayed 0
+        ticketRotateGuestKey($mysqli, $ticket_id);
+        $pending_rekeyed = ticketRotateClientApprovalKeys($mysqli, $ticket_id, !$moved_department);   // IT-RT12: a contact-only change re-keys the 'any' approvals only
+        if (!$moved_department && $pending_rekeyed > 0) {
+            $move_note .= " $pending_rekeyed pending client approval(s) addressed to the previous contact were re-keyed (the old e-mailed link stopped working): ask again if the new contact needs one (asking a client approval is a level-3 action; the new request replaces the old pending one).";
+        }
+        if ($moved_department && $pending_rekeyed > 0) {
+            // A pending approval nobody in the new department can answer would block its task. Nothing is re-sent on a move, so "can answer" means a portal login (IT-RT12: the
+            // e-mail rule counted an address nobody will mail). Only a level-3 user withdraws them (IT-RT12: a level-2 technician bounced the ticket through "no department"
+            // and back to delete a client sign-off gate); a level-2 move leaves them pending (re-keyed) for a level-3 user to clear, and never withdraws on a move to no department.
+            $pend = mysqli_query($mysqli, "SELECT approval_id, approval_type FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client' AND approval_status = 'pending'");
+            while ($pend && ($pa = mysqli_fetch_assoc($pend))) {
+                if ($client_id < 1 || !taskClientApprovalReachable($mysqli, (string) $pa['approval_type'], $client_id, $contact_id, true, true)) {
+                    if ($can_withdraw && $client_id > 0) {
+                        mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = " . intval($pa['approval_id']));
+                        approvalRecipientsPurge($mysqli);   // IT-RT17
+                        $withdrawn_ids[] = intval($pa['approval_id']);
+                    } else {
+                        $kept_unanswerable++;
+                    }
+                }
+            }
+            $withdrawn = count($withdrawn_ids);
+            $move_note .= " $pending_rekeyed pending client approval(s) were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
+                . ($withdrawn > 0 ? ", $withdrawn of them withdrawn because nobody in the new department can answer them in its portal: a level-3 user asks again if needed" : '')
+                . ($kept_unanswerable > 0 ? ($client_id < 1
+                    ? ", $kept_unanswerable of them were kept because the ticket has no department to answer them: ask again once it has one (asking a client approval is a level-3 action; the new request replaces the old pending one)"
+                    : ", $kept_unanswerable of them cannot be answered by the new department and were kept (only a level-3 user withdraws approvals): ask again (asking a client approval is a level-3 action; the new request replaces the old pending one)") : '') . '.';
+        }
+    }
+    $internal_stuck = 0;
+    if ($moved_department) {
+        // IT-RT13: a pending internal approval of a NAMED approver who cannot open the new department can never be answered (approve_ticket_task refuses them there). It stays
+        // (an approval gate is never dropped by a move, whoever moves), is counted in the flash, the history row and the audit log, and a level-3 user clears or re-assigns it.
+        require_once __DIR__ . '/../../includes/task_approval_guard.php';
+        $ires = mysqli_query($mysqli, "SELECT approval_id, approval_required_user_id FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'internal' AND approval_type = 'specific' AND approval_status = 'pending'");
+        while ($ires && ($ia = mysqli_fetch_assoc($ires))) {
+            if (!taskApproverEligible($mysqli, intval($ia['approval_required_user_id']), $client_id)) {
+                $internal_stuck++;
+            }
+        }
+        if ($internal_stuck > 0) {
+            $move_note .= " $internal_stuck pending internal approval(s) name an agent who cannot open the new department and were kept: a level-3 user has to delete them and choose another approver.";
+        }
+    }
+    if ($moved_department) {
+        // IT-RT10: the ticket has left its department: its external watchers no longer follow the ticket, and a dropped project takes its milestone and project labels off the
+        // ticket's tasks (they were still shown to the new department)
+        $dropped_watchers = intval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM ticket_watchers WHERE watcher_ticket_id = $ticket_id"))[0] ?? 0);
+        mysqli_query($mysqli, "DELETE FROM ticket_watchers WHERE watcher_ticket_id = $ticket_id");
+        if ($dropped_watchers > 0) {
+            $move_note .= " $dropped_watchers watcher(s) were removed.";
+        }
+        if ($drop_project) {
+            mysqli_query($mysqli, "UPDATE tasks SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id");
+            mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL");
+        }
+        {   // IT-RT13: every department move leaves a history row (a plain move used to leave none)
+            // a SHORT summary (the long text is the flash): ticket_history_description is varchar(255); the agent name goes in raw and is escaped once
+            $hist_status = (string) (mysqli_fetch_row(mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id"))[0] ?? '');
+            // IT-RT13: the counts come FIRST and the agent name is cut, so a long name can never push them out of the 255 bytes
+            $hist_text = "Department changed: $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed" . ($internal_stuck > 0 ? ", $internal_stuck internal approval(s) stuck" : '') . ", by " . mb_strcut(logPlain($session_name), 0, 60);
+            mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, mb_strcut($hist_status, 0, 200)) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, mb_strcut($hist_text, 0, 255)) . "', ticket_history_ticket_id = $ticket_id");
+        }
+    }
+    if (mysqli_errno($mysqli)) {
+        throw new mysqli_sql_exception(mysqli_error($mysqli), mysqli_errno($mysqli));   // exception mode is off in some runners: a failed statement still rolls the move back
+    }
+    mysqli_commit($mysqli);
 
-    logAction("Ticket", "Change", "$session_name changed ticket client", $client_id, $ticket_id);
+    } catch (Throwable $e) {
+        mysqli_rollback($mysqli);
+        // IT-RT13: the known "value too long / out of range" codes still go to the shared post guard; any other database failure (deadlock, lock wait, a trigger) used to be a blank HTTP 500
+        if ($e instanceof mysqli_sql_exception && !in_array((int) $e->getCode(), [1406, 1264, 1265, 1366, 1292], true)) {
+            error_log('change_client_ticket: move rolled back: ' . $e->getMessage());
+            flash_alert('The department move failed and nothing was changed. Try again.', 'error');
+            redirect();
+        }
+        throw $e;
+    }
+
+    if (!$moved_department && $previous_contact_id !== $contact_id) {
+        // IT-RT14: a contact-only change leaves a history row (the move branch above writes its own)
+        ticketHistoryNote($mysqli, $ticket_id, "Contact changed" . ($pending_rekeyed > 0 ? " ($pending_rekeyed approval(s) re-keyed)" : '') . ": ", logPlain("contact #$previous_contact_id to #$contact_id by $session_name"));
+    }
+    // IT-RT14: the audit row names the old and the new department and the counts (it said only "changed ticket client", logged under the NEW department)
+    logAction("Ticket", "Change", "$session_name changed ticket client" . ($moved_department ? " from department #$current_client_id to #$client_id" : " contact (department #$client_id)") . ": $pending_rekeyed approval(s) re-keyed, " . count($withdrawn_ids) . " withdrawn, $kept_unanswerable kept, $dropped_watchers watcher(s) removed", $client_id, $ticket_id);
+    // IT-RT12: every withdrawal is audited by itself (as delete_ticket_task_approver does), and so is a pending approval a level-2 move could not withdraw
+    foreach ($withdrawn_ids as $wid) {
+        logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving ticket #$ticket_id to another department (nobody there can answer it)", $client_id, $ticket_id);
+    }
+    if ($internal_stuck > 0) {
+        logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $internal_stuck pending internal approval(s) name an agent who cannot open the new department and were kept", $client_id, $ticket_id);
+    }
+    if ($kept_unanswerable > 0) {
+        logAction("Task", "Modify", "$session_name moved ticket #$ticket_id to another department: $kept_unanswerable pending client approval(s) nobody there can answer were kept (" . ($client_id < 1 ? "the ticket has no department to answer them" : "only a level-3 user withdraws approvals") . ")", $client_id, $ticket_id);
+    }
 
     customAction('ticket_update', $ticket_id);
 
-    flash_alert("Ticket department updated");
+    flash_alert("Ticket department updated." . $move_note);
 
     redirect();
 
@@ -2782,7 +3168,8 @@ if (isset($_GET['resolve_ticket'])) {
     }
 
     // Resolve and immediately close
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+    approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
 
     logAction("Ticket", "Resolved", "$session_name resolved ticket $ticket_prefix$ticket_number (ID: $ticket_id)", $client_id, $ticket_id);
@@ -2912,7 +3299,8 @@ if (isset($_GET['close_ticket'])) {
         redirect();
     }
 
-    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_status = " . ticketClosedStatusId($mysqli) . ", ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id") or die(mysqli_error($mysqli));
+    approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by ' . ($session_name ?? 'an agent'));   // IT-RT17: withdraw-on-close
     slaStampResponseIfMissing($mysqli, $ticket_id);
 
     mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed.', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = $session_user_id, ticket_reply_ticket_id = $ticket_id");
@@ -3125,7 +3513,7 @@ if (isset($_POST['export_tickets_csv'])) {
     if ($sql->num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Tickets-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -3138,7 +3526,7 @@ if (isset($_POST['export_tickets_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while ($row = $sql->fetch_assoc()) {
             $lineData = array($config_ticket_prefix . $row['ticket_number'], $row['ticket_priority'], $row['ticket_status_name'], $row['ticket_subject'], $row['ticket_created_at'], $row['ticket_resolved_at'], $row['ticket_closed_at']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file

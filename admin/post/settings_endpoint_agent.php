@@ -202,14 +202,14 @@ if (isset($_POST['agent_feed'])) {
 
         case 'step':
             $asset = is_string($_POST['asset'] ?? null) ? trim($_POST['asset']) : '';
-            $lk = mysqli_query($mysqli, "SELECT GET_LOCK('" . RIVET_AGENT_FEED_LOCK . "', 0)");
+            $lk = mysqli_query($mysqli, "SELECT GET_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ", 0)");
             if (!$lk || (int) mysqli_fetch_row($lk)[0] !== 1) {
                 $af_reply(false, 'Another publish is running. Wait for it to finish.', ['status' => 'refused', 'asset' => $asset], 409);
             }
             try {
                 $sr = rivetAgentFeedStep($mysqli, $rmm, $ea_who, $af_tag, $asset, $af_opt);
             } finally {
-                mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . RIVET_AGENT_FEED_LOCK . "')");
+                mysqli_query($mysqli, "SELECT RELEASE_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ")");
             }
             $af_reply($sr['ok'], $sr['message'], ['status' => $sr['status'], 'asset' => $sr['asset']], $sr['ok'] ? 200 : ($sr['status'] === 'failed' ? 502 : 422));
 
@@ -1018,6 +1018,15 @@ if (isset($_POST['save_mesh_settings']) || isset($_POST['test_mesh']) || isset($
     }
     if ($probing) {
         $in['mesh_probe_pin'] = true;
+    }
+    // IT-DS-35: a stored MeshCentral login key was entered for the old address; it is never sent to a new one (also by "Test"). Type it again.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $ea_mesh_cur = $rmm->readModel()->settingsSummary();
+    if (isset($in['mesh_url']) && trim((string) ($in['mesh_login_key'] ?? '')) === '' && !empty($ea_mesh_cur['mesh_login_key_set'])
+        && integrationRetargeted((string) ($ea_mesh_cur['mesh_url'] ?? ''), (string) $in['mesh_url'])) {
+        $_SESSION['ea_mesh_keep'] = $keep + ['mesh_url' => $in['mesh_url']];
+        flash_alert('The MeshCentral address changed, so the stored login key cannot be reused: enter the login key again. Nothing was saved.', 'warning');
+        ea_scale_back('mesh');
     }
     $r = $ea_admin->saveMesh($ea_who, $in, isset($_POST['test_mesh']));
     $rmm->syncState();   // the remote sub-switch follows mesh_enabled

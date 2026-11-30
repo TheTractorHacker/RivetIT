@@ -31,7 +31,8 @@ if ($method !== 'POST') {
     bh_reply(405, ['error' => 'POST only.', 'code' => 'method']);
 }
 // per address first (cheap, before any database work), so guessing tokens is slow
-if (!api_rate_limit('bh_ip:' . $session_ip, 600, 60)) {
+if (!api_rate_limit('bh_ip:' . rivetAddressBucket((string) $session_ip), 600, 60, false, true)   // IT-RT8: the address BUCKET (an IPv6 /64), a local counter without Redis
+    ) {
     header('Retry-After: ' . api_rate_limit_retry_after());
     bh_reply(429, ['error' => 'Rate limit exceeded.', 'code' => 'rate_limited']);
 }
@@ -41,12 +42,15 @@ if (!rivetBuildHostReady($mysqli)) {
 $bh_auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
 $bh_host = rivetBuildHostAuth($mysqli, (string) $bh_auth, $bh_why);
 if ($bh_host === null) {
-    if (!api_rate_limit('bh_fail:' . $session_ip, 20, 60, true)) {
+    if (!api_rate_limit('bh_fail:' . rivetAddressBucket((string) $session_ip), 20, 60, true)) {
         header('Retry-After: ' . api_rate_limit_retry_after());
         bh_reply(429, ['error' => 'Rate limit exceeded.', 'code' => 'rate_limited']);
     }
     if ($bh_why !== 'malformed') {
-        logAction('Endpoint Agent', 'Agent Build Host Auth Refused', 'A build host request was refused (' . $bh_why . ') from ' . $session_ip);
+        // IT-RT8: room-limited like the other refusal rows (per address bucket, and a ceiling across all of them)
+        if (rivetLogRoom($mysqli, 'Endpoint Agent', 'Agent Build Host Auth Refused', (string) $session_ip, 10, 300, null, 300)) {
+            logAction('Endpoint Agent', 'Agent Build Host Auth Refused', 'A build host request was refused (' . $bh_why . ') from ' . $session_ip);
+        }
     }
     bh_reply(401, ['error' => 'Invalid or revoked token.', 'code' => 'invalid_token']);
 }

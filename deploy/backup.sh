@@ -69,6 +69,8 @@ OFFSITE_ENABLED=0
 OFFSITE_DISABLED=0
 OFFSITE_CONFIG="/etc/itflow/offsite.conf"
 OFFSITE_RETENTION_OVERRIDE=""
+RESULT_FILE_ARG=""
+SKIP_RETENTION=0
 
 print_help() {
     cat <<'EOF'
@@ -99,7 +101,15 @@ Options:
                               presence turns the off-site copy on).
   --offsite-retention-days=<N>  Retention for the off-site copies (default: the
                               config's OFFSITE_RETENTION_DAYS, else --retention-days).
+  --result-file=<path>        Write the path of the published archive to this file (for
+                              callers that must not scan the web-writable --dest).
+  --no-retention              Skip the age-based clean-up of old archives in --dest
+                              (used by the restore tools' safety backup).
   --help                      Show this help and exit.
+
+Exit codes: 0 ok; 3 off-site copy failed; 4 no table snapshot; 5 the restore tools would refuse the
+database dump; 6 the dump check did not complete (its limit is RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT
+seconds, default 1800); anything else is a failed backup.
 
 Must be run as root. Every run's outcome (success + file size + duration,
 or the specific failure) is logged to /var/log/itflow-backup.log.
@@ -118,6 +128,8 @@ parse_args() {
             --no-offsite)         OFFSITE_DISABLED=1 ;;
             --offsite=*)          OFFSITE_ENABLED=1; OFFSITE_CONFIG="${arg#*=}" ;;
             --offsite-retention-days=*) OFFSITE_RETENTION_OVERRIDE="${arg#*=}" ;;
+            --result-file=*)      RESULT_FILE_ARG="${arg#*=}" ;;
+            --no-retention)       SKIP_RETENTION=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -155,7 +167,9 @@ validate_args() {
     if [[ "${OFFSITE_ENABLED}" -eq 0 && "${OFFSITE_DISABLED}" -eq 0 && -f "${OFFSITE_CONFIG}" ]]; then
         OFFSITE_ENABLED=1
     fi
-    [[ "${OFFSITE_DISABLED}" -eq 1 ]] && OFFSITE_ENABLED=0
+    # an if, not "[[ ]] && ...": as the LAST statement a false test made validate_args return 1 and set -e ended every run without --no-offsite before it dumped anything
+    if [[ "${OFFSITE_DISABLED}" -eq 1 ]]; then OFFSITE_ENABLED=0; fi
+    return 0
 }
 
 setup_logging() {
@@ -171,6 +185,7 @@ setup_logging() {
     # would just add noise against the "log the outcome" ask this script
     # actually has.
     exec > >(tee -a "${LOG_FILE}") 2>&1
+    BACKUP_LOG_ACTIVE=1
 }
 
 # PBKDF2 iterations for the archive passphrase (OpenSSL's own default is 10000).
@@ -185,18 +200,24 @@ write_settings_key_file() {
         warn "config.php has no \$config_settings_enc_key; no settings-key file written."
         return 0
     fi
+    if [[ ! "${SETTINGS_ENC_KEY}" =~ ^[[:xdigit:]]{32,128}$ ]]; then   # IT-RT18: never write attacker-shaped text as root
+        warn "The settings-encryption key is not a 32-128 character hex string; no settings-key file written."
+        return 0
+    fi
     ( umask 077; : > "${path}" )
     chmod 600 "${path}"
     # backup.sh itself always runs as root (require_root); the guard only lets tests source and exercise this function.
     if [[ "${EUID}" -eq 0 ]]; then chown root:root "${path}"; fi
-    php -r '
-        $fp = substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $argv[1]), 0, 16);
-        file_put_contents($argv[3],
-            "# RivetIT settings-encryption key for " . $argv[2] . "\n" .
+    # The key travels in the environment, never on argv (visible in /proc/<pid>/cmdline): IT-DS-131.
+    RIVETIT_KEY_IN="${SETTINGS_ENC_KEY}" php -r '
+        $key = (string) getenv("RIVETIT_KEY_IN");
+        $fp = substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $key), 0, 16);
+        file_put_contents($argv[2],
+            "# RivetIT settings-encryption key for " . $argv[1] . "\n" .
             "# fingerprint: " . $fp . "\n" .
             "# Keep this file OFF the server, apart from the archive and from the backup passphrase.\n" .
-            $argv[1] . "\n");
-    ' -- "${SETTINGS_ENC_KEY}" "$(basename "${path}" .settings-key).tar.gz.enc" "${path}"
+            $key . "\n");
+    ' -- "$(basename "${path}" .settings-key).tar.gz.enc" "${path}"
     success "Settings-encryption key written to ${path} (0600). Move it off this server; it is deliberately NOT inside the archive."
 }
 
@@ -210,18 +231,58 @@ write_settings_key_file() {
 cleanup_old_backups() {
     info "Enforcing retention: removing backup-*.enc older than ${RETENTION_DAYS} day(s) from ${DEST}..."
     local -a deleted=()
+    # IT-RT15: a run of refused nightly dumps used to age out every restorable archive (retention counted age only). The newest archive that is NOT marked
+    # <archive>.unrestorable is kept whatever its age; refused archives age out normally.
+    # IT-RT16: one newest-restorable archive PER INSTANCE (the name before the timestamp): a shared --dest holding several instances' archives kept only the one newest of all
+    local f k
+    local -A keep=()
     while IFS= read -r -d '' f; do
+        # a marker counts only as a plain file (never through a symlink)
+        if [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]]; then continue; fi
+        k="$(basename -- "${f}")"
+        if [[ "${k}" == *-[0-9]*T[0-9]*Z.tar.gz.enc ]]; then k="${k%-[0-9]*T[0-9]*Z.tar.gz.enc}"; else k="-"; fi
+        if [[ -z "${keep[${k}]:-}" || "${f}" -nt "${keep[${k}]}" ]]; then keep["${k}"]="${f}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -print0)
+    local is_kept
+    while IFS= read -r -d '' f; do
+        is_kept=0
+        for k in "${!keep[@]}"; do if [[ "${keep[${k}]}" == "${f}" ]]; then is_kept=1; fi; done
+        if [[ "${is_kept}" -eq 1 ]]; then
+            info "Keeping ${f##*/} past the retention window: it is the newest backup of its instance whose database dump the restore tools accept."
+            continue
+        fi
         deleted+=("$(basename "${f}")")
+        # IT-RT16: retention runs after the archive is published and must never end the run (a directory the web user planted at <archive>.unrestorable made
+        # "rm -f" fail and set -e stop the run before the checksum / off-site copy): every removal here is best effort.
+        rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"
+        if [[ -e "${f}.unrestorable" || -L "${f}.unrestorable" ]]; then rm -f -- "${f}.unrestorable" 2>/dev/null || warn "retention: could not remove ${f##*/}.unrestorable"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -mtime "+${RETENTION_DAYS}" -print0)
 
     if [[ "${#deleted[@]}" -gt 0 ]]; then
-        find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc' -mtime "+${RETENTION_DAYS}" -delete
         info "Deleted ${#deleted[@]} backup(s) older than ${RETENTION_DAYS}d: ${deleted[*]}"
     else
         info "No backups older than ${RETENTION_DAYS} day(s) to delete."
     fi
+    # IT-RT17: a safety backup's <archive>.passphrase sidecar (restore_admin_zip.sh) ages out with its archive; one whose archive is gone is removed too
+    # (best effort, plain files only: never through a symlink)
+    while IFS= read -r -d '' f; do
+        if [[ ! -e "${f%.passphrase}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.passphrase' -print0)
+    # markers whose archive is gone
+    while IFS= read -r -d '' f; do
+        if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
     # The settings-key files that belong to those archives age out with them.
-    find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -delete
+    # (never the one that belongs to a kept archive: the key is what makes that archive's settings recoverable)
+    while IFS= read -r -d '' f; do
+        is_kept=0
+        for k in "${!keep[@]}"; do if [[ "${keep[${k}]%.tar.gz.enc}.settings-key" == "${f}" ]]; then is_kept=1; fi; done
+        if [[ "${is_kept}" -eq 0 ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.settings-key' -mtime "+${RETENTION_DAYS}" -print0)
+    # Staging directories left behind by a run that was killed (only root-owned ones; a SIGKILL skips the EXIT trap).
+    # (the stage root is root-owned and web-unwritable; the old location inside ${DEST} is swept too, root-owned entries only)
+    find "$(rivetit_stage_root)" -maxdepth 1 -type d -user root \( -name '.stage.*' -o -name '.snap.*' \) -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
+    find "${DEST}" -maxdepth 1 -type d -user root -name '.stage.*' -mtime +1 -exec rm -rf -- {} + 2>/dev/null || true
 }
 
 do_backup() {
@@ -230,11 +291,25 @@ do_backup() {
 
     mkdir -p "${DEST}"
 
+    # Everything root writes while the backup runs goes into a fresh, root-only staging directory INSIDE ${DEST} (same filesystem, so the
+    # final names are published with an atomic rename). ${DEST} is normally writable by the web user, and the intermediate names are
+    # predictable (timestamp to the second): writing them straight into ${DEST} let that user plant symlinks that root's `: >`, chmod,
+    # mysqldump, table snapshot and shred would then follow (IT-DS-twin-R11, the MSP-DS-19 pattern). mktemp -d creates the directory with
+    # O_EXCL semantics, mode 0700, owned by root: the web user cannot enter it, and it also cannot hold a snapshot written as the web user
+    # (backup_make_snapshot hands the app a temp file of its own for that instead).
+    local stage
+    STAGE_ROOT="$(rivetit_stage_root)"
+    stage="$(mktemp -d -p "${STAGE_ROOT}" .stage.XXXXXXXXXX)"
+    chmod 700 "${stage}"
+    register_tmpfile "${stage}"
+
     local timestamp
     timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-    local sql_file="${DEST}/backup-${DB_NAME}-${timestamp}.sql"
-    local combined="${DEST}/backup-${DB_NAME}-${timestamp}.tar.gz"
-    local encrypted="${combined}.enc"
+    local sql_file="${stage}/backup-${DB_NAME}-${timestamp}.sql"
+    local combined="${stage}/backup-${DB_NAME}-${timestamp}.tar.gz"
+    local staged_enc="${combined}.enc"
+    local encrypted="${DEST}/backup-${DB_NAME}-${timestamp}.tar.gz.enc"
+    local staged_key="${stage}/backup-${DB_NAME}-${timestamp}.settings-key"
     local keyfile="${DEST}/backup-${DB_NAME}-${timestamp}.settings-key"
 
     # Pre-create both intermediates chmod 600 BEFORE anything writes to
@@ -272,6 +347,33 @@ EOF
     fi
     success "Database dump complete ($(du -h "${sql_file}" | awk '{print $1}'))."
 
+    # IT-RT10: the restore tools read db.sql through deploy/lib/sql_dump_filter.php and refuse what it does not accept (a /* comment */ inside a trigger or
+    # routine body, a DEFINER of another account ...). Only the in-app backup ran that check at backup time, so a CLI backup showed the problem on the day of
+    # the restore. Run it now; the verdict is a warning (the backup is still written: it is the only copy of the data), not a failure.
+    if command_exists "${PHP_BIN:-php}" && [[ -f "${SCRIPT_DIR}/lib/sql_dump_filter.php" ]]; then
+        local filter_ver filter_out filter_rc=0
+        filter_ver="$(mysql --defaults-extra-file="${defaults_file}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        # IT-RT13: with the restore's own context (schemas, DEFINER / privileges of the account, binary-log gate), not a bare run of the filter; when that helper cannot
+        # get its context (the server is unreachable for it) it exits 71 / 72 and the bare run below is the fallback, so the check never gets weaker than before
+        filter_out="$(rivetit_backup_dump_check "${defaults_file}" "${sql_file}" "${DB_NAME}" "${PHP_BIN:-php}")" || filter_rc=$?
+        if [[ ${filter_rc} -ge 70 && ${filter_rc} -le 72 ]]; then
+            filter_rc=0
+            filter_out="$(timeout "${RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT:-1800}" "${PHP_BIN:-php}" -d memory_limit=512M "${SCRIPT_DIR}/lib/sql_dump_filter.php" --server-version="${filter_ver}" "${sql_file}" 2>&1)" || filter_rc=$?
+        fi
+        if [[ ${filter_rc} -eq 3 ]]; then
+            warn "This backup was written, but the restore tools would REFUSE its database dump: ${filter_out:0:400}. Open the dump at the line it names, fix that object (or restore with the in-app tools) and back up again."
+            # IT-RT12: record it where the application shows backup status (like the in-app backup does) instead of only a log line; the backup itself is still written.
+            # IT-RT13: kept in BACKUP_DUMP_CHECK_ERROR and sent by the run's final report (an early report latched the one-report guard and hid the real outcome)
+            BACKUP_DUMP_CHECK_ERROR="the backup was written, but its database dump would be refused by the restore tools: ${filter_out:0:300}"
+            BACKUP_DUMP_CHECK_KIND="refused"
+        elif [[ ${filter_rc} -ne 0 ]]; then
+            # IT-RT12: a checker that could not run (usage error, PHP fatal, out of memory) is not a pass: it used to fall through silently
+            warn "The restore check of this database dump did not complete (exit ${filter_rc}): ${filter_out:0:300}. Test the backup with the restore drill."
+            BACKUP_DUMP_CHECK_ERROR="the restore check of the database dump did not complete (exit ${filter_rc})"
+            BACKUP_DUMP_CHECK_KIND="incomplete"
+        fi
+    fi
+
     # backup-manifest.json travels inside the encrypted archive alongside the
     # dump. It carries a FINGERPRINT of config_settings_enc_key, not the key:
     # that key lives only in config.php (which this script does not back up)
@@ -282,23 +384,24 @@ EOF
     # file OFF this server, apart from the archive and from the passphrase.
     # deploy/restore.sh takes it back with --settings-key-file (or finds it
     # next to the archive) and checks it against the manifest fingerprint.
-    local manifest_file="${DEST}/backup-manifest.json"
+    local manifest_file="${stage}/backup-manifest.json"
     : > "${manifest_file}"
     chmod 600 "${manifest_file}"
     register_tmpfile "${manifest_file}"
-    php -r '
+    RIVETIT_KEY_IN="${SETTINGS_ENC_KEY}" php -r '
+        $key = (string) getenv("RIVETIT_KEY_IN");
         $data = [
             "schema_version"               => 2,
             "db_name"                      => $argv[1],
             "installation_id"              => $argv[2],
-            "settings_enc_key_fingerprint" => $argv[3] === "" ? "" : substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $argv[3]), 0, 16),
-            "backup_timestamp"             => $argv[4],
+            "settings_enc_key_fingerprint" => $key === "" ? "" : substr(hash("sha256", "rivetit-settings-key-fingerprint|v1|" . $key), 0, 16),
+            "backup_timestamp"             => $argv[3],
         ];
-        file_put_contents($argv[5], json_encode($data, JSON_PRETTY_PRINT));
-    ' -- "${DB_NAME}" "${INSTALLATION_ID}" "${SETTINGS_ENC_KEY}" "${timestamp}" "${manifest_file}"
+        file_put_contents($argv[4], json_encode($data, JSON_PRETTY_PRINT));
+    ' -- "${DB_NAME}" "${INSTALLATION_ID}" "${timestamp}" "${manifest_file}"
 
     # Table snapshot for the restore drill (names + counts only); the backup is complete without it.
-    local snapshot_file="${DEST}/table-snapshot.json"
+    local snapshot_file="${stage}/table-snapshot.json"
     register_tmpfile "${snapshot_file}"
     local -a snapshot_member=()
     if backup_make_snapshot "${snapshot_file}"; then snapshot_member=("$(basename "${snapshot_file}")"); fi
@@ -306,7 +409,7 @@ EOF
     # RivetCore 1.0.0-rc.41 (issue #89 phase 4): the RMM hot tables, ONLY when the data store setting says 'postgres' (docs/rmm/POSTGRES.md
     # section 8). Travels inside this SAME encrypted archive (as rmm-postgres.dump) rather than a second file, so the existing retention,
     # checksum and off-site copy already cover it with no change to them.
-    local pg_file="${DEST}/rmm-postgres-${timestamp}.dump"
+    local pg_file="${stage}/rmm-postgres-${timestamp}.dump"
     register_tmpfile "${pg_file}"
     local -a pg_member=()
     local pg_rc=0
@@ -340,24 +443,43 @@ EOF
     success "Archive bundled ($(du -h "${combined}" | awk '{print $1}'))."
 
     info "Encrypting archive..."
-    # -iter 600000: PBKDF2 work factor for the passphrase (the OpenSSL default is
-    # 10000). deploy/restore.sh tries this count first and falls back to the old
-    # default, so archives written by earlier versions still restore.
-    if ! openssl enc -aes-256-cbc -pbkdf2 -iter "${BACKUP_PBKDF2_ITER}" -salt \
-        -in "${combined}" -out "${encrypted}" \
-        -pass file:"${PASSPHRASE_FILE}"; then
-        rm -f "${encrypted}"
-        die "openssl encryption failed. No usable backup was produced this run; the unencrypted intermediates will be shredded on exit, nothing sensitive was left on disk."
+    # Encrypt-then-MAC (IT-DS-8): AES-256-CBC + HMAC-SHA256 over the ciphertext, keys derived separately from the passphrase
+    # (PBKDF2, ${BACKUP_PBKDF2_ITER} iterations, then HKDF). restore.sh / restore_drill.sh verify the tag before decrypting anything.
+    if ! "${PHP_BIN:-php}" "${SCRIPT_DIR}/lib/backup_ae.php" encrypt "${PASSPHRASE_FILE}" "${combined}" "${staged_enc}" "${BACKUP_PBKDF2_ITER}"; then
+        rm -f "${staged_enc}"
+        die "Encryption failed. No usable backup was produced this run; the unencrypted intermediates will be shredded on exit, nothing sensitive was left on disk."
     fi
 
     # The unencrypted sql_file/combined are shredded by common.sh's shared
     # EXIT trap (they were register_tmpfile'd above) — no separate cleanup
     # needed here, and it fires whether this function returns normally or
     # the script dies partway through a later step.
-    chmod 600 "${encrypted}"
-    chown root:root "${encrypted}"
+    chmod 600 "${staged_enc}"
+    chown root:root "${staged_enc}"
+    # Publish with rename(2): a symlink the web user planted at the final name is replaced, never followed.
+    rivetit_publish "${staged_enc}" "${encrypted}"
+    # IT-RT16: tell a caller which archive THIS run published (it must not find it by scanning the web-writable folder)
+    if [[ -n "${RESULT_FILE_ARG}" ]]; then
+        # IT-RT17: root writes this file: never through a name that is a symlink or a directory, and never by truncating something that was already there (a plain
+        # ">" followed a planted symlink and truncated its target). The old name is unlinked (unlink never follows) and the new file is created O_EXCL (noclobber).
+        if [[ -d "${RESULT_FILE_ARG}" ]] || ! rm -f -- "${RESULT_FILE_ARG}" 2>/dev/null || ! ( set -C; umask 077; printf '%s\n' "${encrypted}" > "${RESULT_FILE_ARG}" ) 2>/dev/null; then
+            warn "Could not write --result-file ${RESULT_FILE_ARG} (a directory or a link is in the way, or the folder is not writable); the archive itself is fine."
+        fi
+    fi
 
-    write_settings_key_file "${keyfile}"
+    # IT-RT15: the marker retention reads (see cleanup_old_backups); written beside the archive, never inside it
+    if [[ "${BACKUP_DUMP_CHECK_KIND}" == "refused" ]]; then
+        # written in the root-only staging directory and published with rivetit_publish (rename/link, never a write THROUGH a name the web user may have planted a symlink at)
+        local staged_marker="${stage}/marker.unrestorable"
+        printf 'the restore tools refuse this archive'"'"'s database dump\n' > "${staged_marker}"
+        # rivetit_publish die()s (exit 1) on failure, which "|| true" cannot catch: a subshell turns that into a warning
+        ( rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" ) || warn "Could not publish the .unrestorable marker next to ${encrypted##*/} (something is in the way); the archive itself is fine."
+    fi
+
+    write_settings_key_file "${staged_key}"
+    if [[ -f "${staged_key}" ]]; then
+        rivetit_publish "${staged_key}" "${keyfile}"
+    fi
 
     end_ts="$(date +%s)"
     duration=$(( end_ts - start_ts ))
@@ -368,10 +490,17 @@ EOF
     success "Backup complete: ${encrypted} (${size_human}, ${duration}s)"
     log "BACKUP OK database=${DB_NAME} file=${encrypted} size=${size_human} duration=${duration}s"
 
-    cleanup_old_backups
+    if [[ "${SKIP_RETENTION}" -eq 1 ]]; then
+        info "Retention skipped (--no-retention)."
+    else
+        cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
+    fi
 }
 
 main() {
+    # IT-RT16: registered FIRST, so a run that dies in require_root / validate_args / setup_logging / read_app_config is recorded as a failed run too (it used to leave no trace
+    # in the log or in the app's backup_runs; the hook does nothing until APP_DIR names a real instance)
+    register_exit_hook backup_exit_hook
     parse_args "$@"
     require_root "$@"
     validate_args
@@ -389,7 +518,6 @@ main() {
     # keeps normal `set -e` propagation intact for the whole function, and
     # do_backup's own die() calls already log a specific, actionable message
     # for every failure that matters before this script exits non-zero.
-    register_exit_hook backup_exit_hook
     do_backup
     backup_post_steps
 }

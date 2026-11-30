@@ -216,7 +216,13 @@ ob_start();
                         <input type="text" class="form-control" name="pin" placeholder="Security code or pin" maxlength="255">
                     </div>
                 </div>
-                <?php if ($config_client_portal_enable == 1) { ?>
+                <?php if ($config_client_portal_enable == 1 && min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) < 3) { ?>
+                    <?php /* IT-RT14: the portal login (sign-in method, password, e-mail) decides who can answer the client's approvals: a level-3 action; the server ignores these fields below level 3 */ ?>
+                    <input type="hidden" name="auth_method" value="">
+                    <p class="text-muted small"><i class="fa fa-fw fa-lock"></i> The department portal login of a contact (create, sign-in method, password, e-mail) can only be changed by a level-3 user.</p>
+                <?php } ?>
+
+                <?php if ($config_client_portal_enable == 1 && min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) >= 3) { ?>
                     <div class="authForm">
                         <div class="form-group">
                             <label>Department Portal</label>
@@ -338,7 +344,7 @@ function generatePassword() {
             get_readable_pass: 'true'
         },
         function(data) {
-            const password = JSON.parse(data);
+            const password = data; // jQuery already parsed the application/json response (IT-DS-3)
             document.getElementById("password").value = password;
         }
     );
@@ -370,7 +376,7 @@ $(document).ready(function() {
             {contact_email_check: 'true', email: email},
             function(data) {
                 //If we get a response from ajax.php, parse it as JSON
-                const contact_check_data = JSON.parse(data);
+                const contact_check_data = (typeof data === "string") ? JSON.parse(data) : data;
                 document.getElementById("contact_check_info").innerHTML = contact_check_data.message;
             }
         );

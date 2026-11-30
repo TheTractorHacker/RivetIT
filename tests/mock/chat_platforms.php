@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Local stand-in for the Slack Web API calls RivetIT makes with the bot token, and for the Microsoft Bot Framework (token endpoint, connector, OpenID keys).
  *   MOCK_LOG=/path/log.jsonl MOCK_JWKS=/path/jwks.json php -S 127.0.0.1:PORT tests/mock/chat_platforms.php
@@ -14,6 +15,7 @@
  *   GET  /teams/openid-evil     -> a metadata document whose jwks_uri points at a foreign host (must be refused)
  * Never talks to anything outside this machine.
  */
+if (!in_array(PHP_SAPI, ['cli', 'cli-server'], true)) { http_response_code(404); exit; }   // never run through a web server's PHP (IT-DS-72)
 $log = getenv('MOCK_LOG') ?: sys_get_temp_dir() . '/chat_platforms.jsonl';
 $path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $raw = file_get_contents('php://input');

@@ -106,7 +106,7 @@ $page_title = $row['project_name'];
 <script src="/js/frappe-gantt.js?v=<?= file_exists(__DIR__ . '/../js/frappe-gantt.js') ? filemtime(__DIR__ . '/../js/frappe-gantt.js') : time() ?>"></script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 (function () {
-    var CSRF = <?= json_encode($_SESSION['csrf_token']) ?>;
+    var CSRF = <?= jsonForScript($_SESSION['csrf_token']) ?>;
     var PROJECT_ID = <?= $project_id ?>;
     var target = document.getElementById('project-gantt');
     var empty = document.getElementById('gantt-empty');

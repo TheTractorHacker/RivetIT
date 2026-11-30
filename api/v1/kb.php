@@ -32,9 +32,20 @@ if ($sub === 'categories') {
         "SELECT kb_category_id, kb_category_name, kb_category_parent_id, kb_category_client_id
          FROM kb_categories
          WHERE kb_category_archived_at IS NULL
+           AND (kb_category_client_id = 0 OR " . api_client_scope_sql('kb_category_client_id') . ")
          ORDER BY kb_category_order ASC, kb_category_name ASC"
     );
+    // IT-RT-IT-TENANT-6: same department rule as the articles below; a parent the caller cannot see is reported as top level
+    $visible_category_ids = [];
+    $category_rows = [];
     while ($row = mysqli_fetch_assoc($sql)) {
+        $category_rows[] = $row;
+        $visible_category_ids[intval($row['kb_category_id'])] = true;
+    }
+    foreach ($category_rows as $row) {
+        if (intval($row['kb_category_parent_id']) && !isset($visible_category_ids[intval($row['kb_category_parent_id'])])) {
+            $row['kb_category_parent_id'] = 0;
+        }
         $categories[] = [
             'id'        => intval($row['kb_category_id']),
             'name'      => $row['kb_category_name'],
@@ -51,7 +62,7 @@ if ($sub === 'articles') {
             "SELECT kb_articles.*, clients.client_name, kb_categories.kb_category_name
              FROM kb_articles
              LEFT JOIN clients ON clients.client_id = kb_articles.kb_article_client_id
-             LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id
+             LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id AND (kb_categories.kb_category_client_id = 0 OR " . api_client_scope_sql('kb_categories.kb_category_client_id') . ")
              WHERE kb_articles.kb_article_id = $id AND kb_article_archived_at IS NULL AND $kb_client_scope_clause LIMIT 1"
         ));
         if (!$row) api_error(404, 'Article not found');
@@ -443,7 +454,7 @@ if ($sub === 'articles') {
                 clients.client_name, kb_categories.kb_category_name
          FROM kb_articles
          LEFT JOIN clients ON clients.client_id = kb_articles.kb_article_client_id
-         LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id
+         LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id AND (kb_categories.kb_category_client_id = 0 OR " . api_client_scope_sql('kb_categories.kb_category_client_id') . ")
          WHERE $w
          ORDER BY kb_articles.kb_article_title ASC
          LIMIT $limit OFFSET $offset"

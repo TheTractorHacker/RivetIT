@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Issue #34 report queries on seeded fixture data (scratch database): SLA breach and aging, ticket backlog, asset lifecycle and the hub KPIs,
  * with and without the universal filters and the department restriction. "Now" is fixed (2026-10-15 12:00:00) so the numbers are exact.

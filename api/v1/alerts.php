@@ -19,7 +19,9 @@ if ($method === 'GET') {
     // users (no rows) see everything, matching enforceClientAccess()'s model.
     // Alerts with no client_id at all aren't tied to any specific client, so
     // they stay visible to everyone rather than being hidden by the scoping.
-    $client_scope_for = fn(string $col) => "($col IS NULL OR " . api_client_scope_sql($col) . ")";
+    $client_scope_for = fn(string $col) => api_internal_records_ok()
+        ? "($col IS NULL OR " . api_client_scope_sql($col) . ")"
+        : api_client_scope_sql($col);   // IT-DS-115: a department-limited integration client does not see department-less alerts
 
     $alerts = [];
 
@@ -116,29 +118,37 @@ if ($method === 'POST') {
         api_error(400, 'Unknown action');
     }
 
+    // IT-DS-105: acknowledging or resolving needs the separate "alert acknowledgement" permission, as on the web (agent/post/rmm_alert.php,
+    // comet_alert.php); view access to the alert list is not enough. An integration client acts on its write scope for alerts.
+    if (!empty($integration_client)) {
+        api_require_module_permission($mysqli, intval($api_user_id), 'module_rmm_alerts', 2);
+    } else {
+        api_require_module_permission($mysqli, intval($api_user_id), 'module_rmm_alerts_ack', 1);
+    }
+
     if ($source === 'rmm') {
-        $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT id, client_id, asset_id FROM rmm_alerts WHERE id=$alert_id"));
+        $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM rmm_alerts WHERE id=$alert_id"));
         if (!$alert) api_error(404, 'Alert not found');
 
         // Enforce per-client access
         $alert_client = intval($alert['client_id']);
-        if ($alert_client && !api_client_scope_ok($alert_client)) {
+        if (!api_client_scope_or_internal_ok($alert_client)) {
             api_error(403, 'Access denied');
         }
 
-        if ($action === 'acknowledge') {
-            mysqli_query($mysqli, "UPDATE rmm_alerts SET status='acknowledged', acknowledged_by=$api_user_id, acknowledged_at=NOW() WHERE id=$alert_id");
-        } else {
-            mysqli_query($mysqli, "UPDATE rmm_alerts SET status='resolved', resolved_at=NOW() WHERE id=$alert_id");
+        // IT-DS-105: the same function the web handler uses (row, audit line, RivetCore sync, vendor write-back)
+        require_once $DOCUMENT_ROOT . '/includes/rmm_alert_actions.php';
+        $vendor_warning = rivetRmmAlertApply($mysqli, $alert, $action, intval($api_user_id), (string) $session_name, ' (mobile)');
+        if ($vendor_warning) {
+            api_response(200, ['ok' => true, 'vendor_warning' => $vendor_warning]);
         }
-        logAction('RMM', $action === 'acknowledge' ? 'Alert Acknowledged' : 'Alert Resolved', "$session_name {$action}d RMM alert ID $alert_id (mobile)", intval($alert['client_id']), intval($alert['asset_id']));
     } else {
         $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT alert_id, alert_client_id FROM comet_backup_alerts WHERE alert_id=$alert_id"));
         if (!$alert) api_error(404, 'Alert not found');
 
         // Enforce per-client access
         $alert_client = intval($alert['alert_client_id']);
-        if ($alert_client && !api_client_scope_ok($alert_client)) {
+        if (!api_client_scope_or_internal_ok($alert_client)) {
             api_error(403, 'Access denied');
         }
 

@@ -137,6 +137,30 @@ if (!function_exists('secSetting')) {
         return password_hash($password, PASSWORD_DEFAULT);
     }
 
+    /**
+     * IR31 / IT-DS-146: a fixed hash to verify against when there is no real account (or the hidden-login key is missing), so an unknown
+     * e-mail costs one verify, the same as a known account - not a fresh hash PLUS a verify (about twice as slow, an inverted oracle). The
+     * literal uses the same Argon2id parameters as secPasswordHashOptions(); without Argon2id (bcrypt platforms) one hash is made at first
+     * use and reused for the life of the process. Never hash on the request path.
+     */
+    function secDummyPasswordHash(): string
+    {
+        static $fallback = null;
+        if (defined('PASSWORD_ARGON2ID')) {
+            return '$argon2id$v=19$m=65536,t=3,p=1$1uPzHiqSLjwfRVs1LXotLQ$gP3IXFevk2MR3j/07usc3gELMwAlbVab99CvJjR1SJg';
+        }
+
+        return $fallback ??= password_hash('rivetit-timing-equaliser-not-a-credential', PASSWORD_DEFAULT);
+    }
+
+    /** Spend one password verification against the fixed dummy hash. Always returns false. */
+    function secDummyPasswordVerify(string $password): bool
+    {
+        password_verify($password, secDummyPasswordHash());
+
+        return false;
+    }
+
     /** True when a stored hash should be replaced at the next successful login (older algorithm or weaker parameters). */
     function secPasswordNeedsRehash(string $hash): bool
     {
@@ -342,8 +366,26 @@ if (!function_exists('secSetting')) {
         }
         $graceEnds = null;
         if (!$byFlag) {
-            $since = (int) strtotime((string) secSetting('mfa_policy_since', $mysqli));
-            $start = max($since, (int) strtotime((string) $u['user_created_at']));
+            // IT-RT4: both stamps are DATETIMEs written in the COMPANY zone; read them in that zone whatever date.timezone PHP runs with (the web and
+            // the mobile sign-in set the company zone, api/v1/index.php, api/v2, KB media and push did not, so the grace end moved by hours between them)
+            $tzRow = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_timezone FROM settings WHERE company_id = 1'));
+            try {
+                $zone = new DateTimeZone((string) ($tzRow['config_timezone'] ?? '') !== '' ? (string) $tzRow['config_timezone'] : 'UTC');
+            } catch (Throwable $e) {
+                $zone = new DateTimeZone('UTC');
+            }
+            $parse = static function (string $v) use ($zone): int {
+                if ($v === '' || str_starts_with($v, '0000')) {
+                    return 0;
+                }
+                try {
+                    return (new DateTimeImmutable($v, $zone))->getTimestamp();
+                } catch (Throwable $e) {
+                    return 0;
+                }
+            };
+            $since = $parse((string) secSetting('mfa_policy_since', $mysqli));
+            $start = max($since, $parse((string) $u['user_created_at']));
             $graceEnds = $start + secSettingInt('mfa_grace_days', $mysqli) * 86400;
         }
         $inGrace = !$enrolled && $graceEnds !== null && $now < $graceEnds;
@@ -481,5 +523,108 @@ if (!function_exists('secSetting')) {
         }
 
         return false;
+    }
+
+    /**
+     * IT-DS-147: the "login key" (Settings > Security, config_login_key_required) hides the sign-in page. Every other way to sign in as an agent must
+     * honour it too, or it protects nothing: this is the single check. True when no key is required, or the provided key equals the stored secret
+     * (a required key with an empty stored secret never matches: fail closed). Needs load_global_settings.php to have run.
+     */
+    function secLoginKeyAllows(?string $provided, bool $allowPassCookie = false): bool
+    {
+        if (!isset($GLOBALS['config_login_key_required'])) {   // never loaded, or loaded from a missing settings row (null)
+            // The global settings were never loaded in this request: do NOT read that as "not required". Read the setting from the database;
+            // if that is impossible, fail closed.
+            $db = $GLOBALS['mysqli'] ?? null;
+            $res = $db instanceof mysqli ? @mysqli_query($db, 'SELECT config_login_key_required, config_login_key_secret FROM settings WHERE company_id = 1') : false;
+            $row = $res ? mysqli_fetch_assoc($res) : null;
+            if (!$row) {
+                return false;
+            }
+            $required = (int) $row['config_login_key_required'];
+            $secret = $required ? (function_exists('decryptSetting') ? (string) decryptSetting((string) ($row['config_login_key_secret'] ?? '')) : '') : '';
+        } else {
+            $required = (int) $GLOBALS['config_login_key_required'];
+            $secret = (string) ($GLOBALS['config_login_key_secret'] ?? '');
+        }
+        if (!$required) {
+            return true;
+        }
+
+        // IT-RT3: the post-sign-out pass cookie (rivet_lk) counts only where the caller asks for it (the two web passkey endpoints, through
+        // secLoginKeyAllowsWeb()); the mobile / API sign-in wants the key itself, as it did before the pass existed.
+        return $secret !== '' && (($provided !== null && $provided !== '' && hash_equals($secret, $provided)) || ($allowPassCookie && secLoginKeyPassCookieAllows($secret)));
+    }
+
+    /** IT-RT3: secLoginKeyAllows() for a browser: the key, or the short-lived pass cookie post/logout.php hands back (web passkey sign-in only). */
+    function secLoginKeyAllowsWeb(?string $provided): bool
+    {
+        return secLoginKeyAllows($provided, true);
+    }
+
+    /**
+     * IT-RT-IT-AUTH-8: after a sign-out the person lands on a sign-in page that is hidden behind the login key. The key used to be put in the
+     * redirect URL (history, referrer, proxy logs, and readable by a session that never presented it). Now a short-lived HttpOnly cookie carries
+     * a MAC of an expiry time and login.php treats a valid cookie as "the key was presented". The key itself is never echoed.
+     * IT-RT2-AUTH-8: the MAC is keyed with a SERVER-ONLY secret (derived from the settings key in config.php) and covers a digest of the login key, so
+     * the low-entropy key cannot be recovered from the cookie offline, and changing the key invalidates every pass. The lifetime is fixed (15 minutes
+     * from sign-out): nothing re-issues or slides it. Where the server secret is unavailable no pass can be made or accepted.
+     */
+    function secLoginKeyPassServerSecret(): string
+    {
+        $k = (string) ($GLOBALS['config_settings_enc_key'] ?? '');
+
+        return $k === '' ? '' : hash('sha256', 'rivetit-login-key-pass-server-secret|' . $k, true);
+    }
+
+    function secLoginKeyPassValue(string $secret, ?int $expires = null): string
+    {
+        $expires ??= time() + 900;
+        $server = secLoginKeyPassServerSecret();
+        if ($server === '' || $secret === '') {
+            return '';
+        }
+
+        return $expires . '.' . hash_hmac('sha256', 'rivetit-login-key-pass:' . $expires . ':' . hash('sha256', $secret), $server);
+    }
+
+    function secLoginKeyPassValid(string $secret, string $value): bool
+    {
+        if ($secret === '' || !preg_match('/^(\d{9,12})\.([0-9a-f]{64})$/', $value, $m) || (int) $m[1] < time() || (int) $m[1] > time() + 900) {
+            return false;
+        }
+        $expected = secLoginKeyPassValue($secret, (int) $m[1]);
+
+        return $expected !== '' && hash_equals($expected, $value);
+    }
+
+    function secLoginKeyPassSet(string $secret): void
+    {
+        $value = secLoginKeyPassValue($secret);
+        if ($value === '') {
+            return;
+        }
+        $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') || !empty($GLOBALS['config_https_only']);
+        setcookie('rivet_lk', $value, ['expires' => time() + 900, 'path' => '/', 'secure' => $https, 'httponly' => true, 'samesite' => 'Lax']);
+    }
+
+    /** True when the request carries a valid post-sign-out pass cookie for the stored login key (so passkey sign-in works on that page too). */
+    function secLoginKeyPassCookieAllows(string $secret): bool
+    {
+        return $secret !== '' && !empty($_COOKIE['rivet_lk']) && is_string($_COOKIE['rivet_lk']) && secLoginKeyPassValid($secret, $_COOKIE['rivet_lk']);
+    }
+
+    /** The login key a non-browser client sent: the X-Login-Key header, else `login_key` in the (already parsed) JSON body, else ?key= (what the web page uses). */
+    function secLoginKeyFromRequest(array $body = []): ?string
+    {
+        $h = $_SERVER['HTTP_X_LOGIN_KEY'] ?? null;
+        if (is_string($h) && $h !== '') {
+            return $h;
+        }
+        if (isset($body['login_key']) && is_string($body['login_key'])) {
+            return $body['login_key'];
+        }
+
+        return isset($_GET['key']) && is_string($_GET['key']) ? $_GET['key'] : null;
     }
 }

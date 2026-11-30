@@ -4,6 +4,7 @@ require_once '../../../includes/modal_header.php';
 
 $asset_id = intval($_GET['asset_id'] ?? 0);
 $client_id = intval(getFieldById('assets', $asset_id, 'asset_client_id') ?? 0);
+enforceClientAccess($client_id); // IT-DS-21: the department comes from the asset, so check it here
 
 ob_start();
 

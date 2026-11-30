@@ -1,5 +1,17 @@
 <?php
 
+require_once __DIR__ . '/includes/vault_reveal_guard.php';   // IT-DS-20: the one guard every plaintext credential disclosure calls
+require_once __DIR__ . '/includes/task_approval_guard.php';   // IT-DS-99
+require_once __DIR__ . '/includes/upload_extension.php';   // IT-DS-94
+require_once __DIR__ . '/includes/campaign_claim.php';   // IT-DS-91
+require_once __DIR__ . '/includes/recurring_validation.php';   // IT-DS-7
+require_once __DIR__ . '/includes/time_worked.php';   // IT-DS-41
+require_once __DIR__ . '/includes/worksheet_guard.php';   // IT-DS-22
+require_once __DIR__ . '/includes/access_guard.php';   // JSON-friendly department access checks (IT-DS-2 and others)
+require_once __DIR__ . '/includes/vault_key_guard.php';   // IT-DS-9: never encrypt with a missing vault key
+require_once __DIR__ . '/includes/ticket_outtake_gate.php';   // IT-DS-85: ticketOuttakeBlockReason()
+require_once __DIR__ . '/includes/user_credentials_revoke.php';   // IT-DS-17: userRevokeBearerCredentials()
+require_once __DIR__ . '/includes/portal_api_tokens.php';   // IT-DS-109: portalApiRevokeTokens()
 require_once __DIR__ . '/includes/branding.php';   // RivetIT product name and links (APP_NAME etc.)
 require_once __DIR__ . '/includes/redis_functions.php';
 require_once __DIR__ . '/includes/firebase.php';
@@ -151,6 +163,7 @@ function copyDirectory($src, $dst) {
 
     if (!is_dir($dst)) {
         mkdir($dst, 0775, true);
+        uploadFolderGuard($dst);
     }
 
     $items = scandir($src);
@@ -264,18 +277,28 @@ function resolveClientIP(array $server, $proxy_hops, $cloudflare) {
         return [$peer, 'REMOTE_ADDR'];
     }
 
+    $parts = array_values(array_filter(array_map('trim', explode(',', $server['HTTP_X_FORWARDED_FOR'] ?? '')), 'strlen'));
+
     if ($cloudflare) {
         $cf = trim($server['HTTP_CF_CONNECTING_IP'] ?? '');
+        // IT-DS-51: with local proxies in front of this server, CF-Connecting-IP is only believed when the hop that
+        // connected to the outermost proxy (Nth entry from the right of X-Forwarded-For) really is a Cloudflare edge address;
+        // otherwise anyone reaching the origin directly could forge it.
+        if ($hops > 0) {
+            $edge = $parts ? $parts[max(0, count($parts) - $hops)] : '';
+            if (!filter_var($edge, FILTER_VALIDATE_IP)) {
+                return [$peer, 'REMOTE_ADDR'];
+            }
+            if (!isCloudflareIP($edge)) {
+                return [$edge, 'X-Forwarded-For'];
+            }
+        }
         if ($cf !== '' && filter_var($cf, FILTER_VALIDATE_IP)) {
             return [$cf, 'CF-Connecting-IP'];
         }
         return [$peer, 'REMOTE_ADDR'];
     }
 
-    $parts = array_values(array_filter(array_map('trim', explode(',', $server['HTTP_X_FORWARDED_FOR'] ?? '')), 'strlen'));
-    if (!$parts) {
-        return [$peer, 'REMOTE_ADDR'];
-    }
     // With N proxies, REMOTE_ADDR is proxy N and the honest list is client, proxy 1 .. proxy N-1, so the
     // client is the Nth entry from the right; anything a caller prepended sits to its left and is ignored.
     $idx = max(0, count($parts) - $hops);
@@ -284,6 +307,28 @@ function resolveClientIP(array $server, $proxy_hops, $cloudflare) {
         return [$candidate, 'X-Forwarded-For'];
     }
     return [$peer, 'REMOTE_ADDR'];
+}
+
+/**
+ * Client address in the legacy (network path not configured) mode. IT-DS-133: a forwarded header is only believed when the direct
+ * peer is a private or loopback address (a local proxy), and X-Forwarded-For is read from the right (the entry the nearest proxy
+ * added), so a client-supplied leftmost value is never used. Anyone else gets REMOTE_ADDR.
+ */
+function legacyClientIP(array $server, $method) {
+    $peer = $server['REMOTE_ADDR'] ?? '';
+    if (!isPrivateOrLoopbackIP($peer)) {
+        return $peer;
+    }
+    if ($method === "HTTP_X_FORWARDED_FOR") {
+        $parts = array_values(array_filter(array_map('trim', explode(',', (string) ($server['HTTP_X_FORWARDED_FOR'] ?? ''))), 'strlen'));
+        $last = $parts ? $parts[count($parts) - 1] : '';
+        return filter_var($last, FILTER_VALIDATE_IP) ? $last : $peer;
+    }
+    if ($method === "HTTP_CF_CONNECTING_IP") {
+        $cf = trim((string) ($server['HTTP_CF_CONNECTING_IP'] ?? ''));
+        return filter_var($cf, FILTER_VALIDATE_IP) ? $cf : $peer;
+    }
+    return $peer;
 }
 
 function getIP() {
@@ -299,15 +344,8 @@ function getIP() {
         exit("Potential Security Violation");
     }
 
-    // Not configured: legacy behaviour. Default way to get IP
-    $ip = $_SERVER['REMOTE_ADDR'];
-
-    // Allow overrides via config.php in-case we use a proxy - upstream ITFlow docs: https://docs.itflow.org/config_php
-    if (defined("CONST_GET_IP_METHOD") && CONST_GET_IP_METHOD == "HTTP_X_FORWARDED_FOR") {
-        $ip = explode(',', getenv('HTTP_X_FORWARDED_FOR'))[0] ?? $_SERVER['REMOTE_ADDR'];
-    } elseif (defined("CONST_GET_IP_METHOD") && CONST_GET_IP_METHOD == "HTTP_CF_CONNECTING_IP") {
-        $ip = $_SERVER["HTTP_CF_CONNECTING_IP"] ?? $_SERVER['REMOTE_ADDR'];
-    }
+    // Not configured: legacy behaviour (config.php CONST_GET_IP_METHOD). IT-DS-133: see legacyClientIP().
+    $ip = legacyClientIP($_SERVER, defined("CONST_GET_IP_METHOD") ? CONST_GET_IP_METHOD : null);
 
     // Abort if something isn't right
     if (!filter_var($ip, FILTER_VALIDATE_IP)) {
@@ -579,10 +617,53 @@ function formatPhoneNumber($phoneNumber, $country_code = '', $show_country_code 
     return $show_country_code && $country_code ? "+$country_code $formatted" : $formatted;
 }
 
+/**
+ * IT-RT2 (IT-RMM-5): json_encode() for a value printed inside a <script> block or a quoted HTML attribute. The HEX flags turn < > & ' " into
+ * \u003C \u003E \u0026 \u0027 \u0022, so a device or user supplied string such as "<!--<script>" or "</script>" can neither end the script
+ * block nor open an HTML comment, and cannot break out of an attribute. Use it for every inline-script value; plain json_encode() stays for
+ * API responses.
+ */
+function jsonForScript($value, int $extra_flags = 0): string {
+    // IT-RT3: invalid UTF-8 becomes U+FFFD instead of dropping the whole value to null; $extra_flags (e.g. JSON_UNESCAPED_UNICODE) are added
+    // to, never replace, the HEX flags - the second argument used to be silently ignored by callers that passed one.
+    $json = json_encode($value, $extra_flags | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+    return $json === false ? 'null' : $json;
+}
+
 function mkdirMissing($dir) {
     if (!is_dir($dir)) {
         mkdir($dir);
     }
+    uploadFolderGuard($dir);
+}
+
+/**
+ * IT-DS-34: every folder the app creates under uploads/ gets an empty index.php, so a web server that has directory listing on
+ * (Apache's stock "Options Indexes" on /var/www) shows a blank page instead of every file name in it. The folders nginx never serves
+ * directly (uploads/kb, uploads/training, uploads/task_attachments) also get a "Require all denied" .htaccess: they are gitignored,
+ * created at runtime, and their files are only ever delivered by a PHP script after an access check.
+ * Best effort and silent: a read-only folder just stays as it was. Folders outside uploads/ are never touched. Returns true when
+ * the folder is under uploads/ and is now guarded.
+ */
+function uploadFolderGuard($dir): bool {
+    $d = str_replace('\\', '/', (string) $dir);
+    if (!is_dir($dir) || !preg_match('#(^|/)uploads(/|$)#', $d)) {
+        return false;
+    }
+    $dir = rtrim((string) $dir, '/\\');
+    $ok = true;
+    if (!is_file($dir . '/index.php')) {
+        $ok = @file_put_contents($dir . '/index.php', '') !== false;
+    }
+    if (preg_match('#(^|/)uploads/(kb|training|task_attachments)(/|$)#', $d) && !is_file($dir . '/.htaccess')) {
+        $ok = (@file_put_contents($dir . '/.htaccess', "# IT-DS-34: never served directly; files are delivered by a PHP script after an access check.\nRequire all denied\n") !== false) && $ok;
+    }
+    // IT-RT2 (IT-DELTA-13): a recursive mkdir() creates the parents too; guard every folder between uploads/ and this one.
+    $parent = str_replace('\\', '/', dirname($dir));
+    if (basename($dir) !== 'uploads' && preg_match('#(^|/)uploads(/|$)#', $parent) && is_dir($parent) && $parent !== $dir) {
+        $ok = uploadFolderGuard($parent) && $ok;
+    }
+    return $ok;
 }
 
 // Called during initial setup
@@ -790,11 +871,8 @@ function storePasskeyEncKey($mysqli, int $user_id, string $master_key, bool $htt
     $esc_iv = mysqli_real_escape_string($mysqli, base64_encode($iv));
     mysqli_query($mysqli, "UPDATE users SET user_passkey_enc_ciphertext='$esc_ct', user_passkey_enc_iv='$esc_iv', user_passkey_bootstrap_key=NULL WHERE user_id=$user_id");
     $expires = time() + $lifetime;
-    if ($https_only) {
-        setcookie('user_passkey_enc_key', $enc_key, ['expires' => $expires, 'path' => '/', 'secure' => true, 'httponly' => true, 'samesite' => 'None']);
-    } else {
-        setcookie('user_passkey_enc_key', $enc_key, $expires, '/');
-    }
+    // IT-DS-176: server-side only; HttpOnly and SameSite=Lax on HTTP and HTTPS installs alike (Secure when HTTPS)
+    setcookie('user_passkey_enc_key', $enc_key, ['expires' => $expires, 'path' => '/', 'secure' => (bool) $https_only, 'httponly' => true, 'samesite' => 'Lax']);
 }
 
 // Attempts to recover the real site master key from the passkey-wrapped copy
@@ -873,17 +951,13 @@ function decryptCredentialEntry($credential_password_ciphertext, $credential_id 
 }
 
 // Encrypts a website/asset credential password
+// IT-DS-9: throws VaultLockedException when the vault key is unavailable instead of encrypting under an all-zero key.
 function encryptCredentialEntry($credential_password_cleartext)
 {
     $iv = randomString();
 
-    // Get the user session info.
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
-    $user_encryption_session_iv =  $_SESSION['user_encryption_session_iv'];
-    $user_encryption_session_key = $_COOKIE['user_encryption_session_key'];
-
-    //Decrypt the session key to get the master key
-    $site_encryption_master_key = openssl_decrypt($user_encryption_session_ciphertext, 'aes-128-cbc', $user_encryption_session_key, 0, $user_encryption_session_iv);
+    // The master key is unwrapped from the session + the browser cookie; never proceed without it.
+    $site_encryption_master_key = vaultMasterKeyOrFail();
 
     //Encrypt the website/asset credential using the master key
     $ciphertext = openssl_encrypt($credential_password_cleartext, 'aes-128-cbc', $site_encryption_master_key, 0, $iv);
@@ -950,10 +1024,7 @@ function apiEncryptCredentialEntry(#[\SensitiveParameter]$credential_cleartext, 
 function encryptOtpSecret(string $otp_plain): string {
     if (empty($otp_plain)) return '';
     $iv = randomString();
-    $user_encryption_session_ciphertext = $_SESSION['user_encryption_session_ciphertext'];
-    $user_encryption_session_iv = $_SESSION['user_encryption_session_iv'];
-    $user_encryption_session_key = $_COOKIE['user_encryption_session_key'];
-    $master_key = openssl_decrypt($user_encryption_session_ciphertext, 'aes-128-cbc', $user_encryption_session_key, 0, $user_encryption_session_iv);
+    $master_key = vaultMasterKeyOrFail();   // IT-DS-9: no zero-key fallback
     $ct = openssl_encrypt($otp_plain, 'aes-128-cbc', $master_key, 0, $iv);
     return 'enc:' . $iv . $ct;
 }
@@ -1286,6 +1357,39 @@ function getDomainDnssec($whois)
     return null;
 }
 
+// IT-DS-177: ranges FILTER_FLAG_NO_RES_RANGE does not cover that still reach internal hosts or are not real public space:
+// NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 6to4 (2002::/16), Teredo (2001::/32), benchmarking (198.18.0.0/15, 2001:2::/48),
+// documentation / IETF protocol assignments (192.0.0.0/24, 2001:db8::/32).
+function ipIsTranslationOrNonPublic($ip)
+{
+    static $ranges = ['64:ff9b::/96', '64:ff9b:1::/48', '2002::/16', '2001::/32', '2001:2::/48', '2001:db8::/32', '198.18.0.0/15', '192.0.0.0/24'];
+    $bin = @inet_pton((string) $ip);
+    if ($bin === false) {
+        return true;
+    }
+    foreach ($ranges as $cidr) {
+        [$net, $bits] = explode('/', $cidr);
+        $netBin = inet_pton($net);
+        if (strlen($netBin) !== strlen($bin)) {
+            continue;
+        }
+        $bits = (int) $bits;
+        $full = intdiv($bits, 8);
+        if ($full > 0 && substr($bin, 0, $full) !== substr($netBin, 0, $full)) {
+            continue;
+        }
+        $rem = $bits % 8;
+        if ($rem > 0) {
+            $mask = (0xFF << (8 - $rem)) & 0xFF;
+            if ((ord($bin[$full]) & $mask) !== (ord($netBin[$full]) & $mask)) {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
 // SSRF guard for getSSL(): resolve the hostname and refuse loopback, link-local (cloud metadata), unspecified, multicast and
 // reserved addresses outright. Private space (RFC1918, CGNAT, IPv6 ULA) is refused too unless it sits inside a network the
 // administrator listed under Administration > Webhooks > Allowed internal networks (the same "internal network access" list the
@@ -1320,6 +1424,9 @@ function sslTargetIp($name, $allowed_networks = null)
         }
         if (!filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_RES_RANGE)) {
             return null; // 0.0.0.0/8, 127/8, 240/4, ::1, ::, ...
+        }
+        if (ipIsTranslationOrNonPublic($ip)) {
+            return null; // NAT64 / 6to4 / Teredo / benchmarking / documentation ranges (IT-DS-177)
         }
         if (preg_match('/^169\.254\./', $ip) || preg_match('/^fe[89ab][0-9a-f]:/i', $ip) || preg_match('/^(22[4-9]|23\d)\./', $ip) || preg_match('/^ff/i', $ip)) {
             return null; // link-local (incl. 169.254.169.254) and multicast
@@ -1443,6 +1550,76 @@ function validateCSRFToken($token)
     }
 }
 
+/**
+ * IT-RT2-AUTH-8: is this sign-out request really the user's? True for a request that carries the session's CSRF token (POST field or GET
+ * parameter: the Sign out links add it) or one a server-side redirect of this session asked for (logoutAuthorise(), consumed once). A bare
+ * GET ?logout from another page fails, so it cannot sign anyone out.
+ */
+function logoutRequestAuthorised(): bool
+{
+    if (isset($_SESSION['logout_authorised'])) {
+        // IT-RT3: the mark is a timestamp and is good for 30 seconds: a redirect that was never followed (a fetch with redirect:'manual', an aborted
+        // navigation) used to leave it behind, so a later bare GET ?logout from another site would have ended the session.
+        $at = (int) $_SESSION['logout_authorised'];
+        unset($_SESSION['logout_authorised']);
+        if ($at > 0 && (time() - $at) >= 0 && (time() - $at) < 30) {
+            return true;
+        }
+    }
+    $t = $_POST['csrf_token'] ?? $_GET['csrf_token'] ?? null;
+
+    return is_string($t) && !empty($_SESSION['csrf_token']) && hash_equals((string) $_SESSION['csrf_token'], $t);
+}
+
+/** Mark the next ?logout request of THIS session as the app's own (used where a handler redirects the user to sign out). */
+function logoutAuthorise(): void
+{
+    $_SESSION['logout_authorised'] = time();
+}
+
+/** URL of a Sign out link for the current session (the token dies with the session, so a leaked URL is harmless). */
+function logoutUrl(string $base): string
+{
+    return $base . (str_contains($base, '?') ? '&' : '?') . 'logout&csrf_token=' . rawurlencode((string) ($_SESSION['csrf_token'] ?? ''));
+}
+
+/** A one-button page that POSTs the sign-out with the CSRF token. With no session to end it just goes to the sign-in page. Never returns. */
+function logoutConfirmPage(): never
+{
+    if (empty($_SESSION['csrf_token'])) {
+        header('Location: /login.php');
+        exit;
+    }
+    // IT-RT3: the form posts to THIS script, named from its file under the document root, never from the request URI (a //evil.example/x%2F..%2F..%2Fagent/post.php
+    // request reached this page and put the session's CSRF token in a form that posted to evil.example).
+    // IT-RT4: when the script is not under DOCUMENT_ROOT (an Apache Alias such as /rivetit -> /opt/rivetit) this used to fall back to /login.php, which has
+    // no sign-out handler: the button did nothing. SCRIPT_NAME is set by the server from its own mapping (never from the request URI text), so it is the
+    // second choice, and the last resort is a fixed handler for the area the signed-in user belongs to.
+    $action = ((int) ($GLOBALS['session_user_type'] ?? 1) === 2) ? '/client/post.php' : '/agent/post.php';
+    $shape = '#^/[A-Za-z0-9_][A-Za-z0-9_./-]*\.php$#';
+    $sf = realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''));
+    $dr = realpath((string) ($_SERVER['DOCUMENT_ROOT'] ?? ''));
+    $sn = (string) ($_SERVER['SCRIPT_NAME'] ?? '');
+    if ($sf !== false && $dr !== false && str_starts_with($sf, $dr . DIRECTORY_SEPARATOR)) {
+        $rel = '/' . str_replace(DIRECTORY_SEPARATOR, '/', substr($sf, strlen($dr) + 1));
+        if (preg_match($shape, $rel) && !str_contains($rel, '..')) {
+            $action = $rel;
+        }
+    } elseif (preg_match($shape, $sn) && !str_contains($sn, '..') && !str_starts_with($sn, '//')) {
+        $action = $sn;
+    }
+    $action = htmlspecialchars($action, ENT_QUOTES);
+    $tok = htmlspecialchars((string) $_SESSION['csrf_token'], ENT_QUOTES);
+    header('Content-Type: text/html; charset=utf-8');
+    header('X-Frame-Options: DENY');
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'");
+    echo "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Sign out</title>"
+        . "<body style='font-family:sans-serif;max-width:24rem;margin:15vh auto;padding:0 1rem;text-align:center'>"
+        . "<h2>Sign out?</h2><form method=post action=\"$action\"><input type=hidden name=csrf_token value=\"$tok\"><input type=hidden name=logout value=1>"
+        . "<button type=submit style='padding:.6rem 1.4rem;font-size:1rem'>Sign out</button> <a href='/' style='margin-left:1rem'>Cancel</a></form></body>";
+    exit;
+}
+
 /*
  * LEGACY Role validation
  * Admin - 3
@@ -1451,11 +1628,12 @@ function validateCSRFToken($token)
  */
 
 function validateAdminRole() {
-    global $session_user_role;
-    if (!isset($session_user_role) || $session_user_role != 3) {
+    // IT-DS-52: "administrator" is user_roles.role_is_admin (what admin/post.php and the admin area use), not the literal role id 3
+    // of the built-in Administrator role: custom admin roles were wrongly refused.
+    if (empty($GLOBALS['session_is_admin'])) {
         $_SESSION['alert_type'] = "danger";
         $_SESSION['alert_message'] = WORDING_ROLECHECK_FAILED;
-        header("Location: " . $_SERVER["HTTP_REFERER"]);
+        header("Location: " . ($_SERVER["HTTP_REFERER"] ?? '/agent/'));
         exit();
     }
 }
@@ -1551,16 +1729,15 @@ function report_send_csv(string $filename, array $header, array $rows)
     // One escaping rule for every report export (src/Reports/ReportExport.php); marks the request as already exported
     // so the generic table-to-CSV fallback in agent/reports/includes/inc_all_reports.php stands down.
     $GLOBALS['report_csv_sent'] = true;
-    $sanitize = [\ITFlow\Reports\ReportExport::class, 'cell'];
 
     $out = fopen('php://output', 'w');
     // UTF-8 BOM so Excel opens accented characters correctly.
     fwrite($out, "\xEF\xBB\xBF");
     if (!empty($header)) {
-        fputcsv($out, array_map($sanitize, $header));
+        \ITFlow\Reports\ReportExport::putRow($out, $header);
     }
     foreach ($rows as $row) {
-        fputcsv($out, array_map($sanitize, (array) $row));
+        \ITFlow\Reports\ReportExport::putRow($out, (array) $row);
     }
     fclose($out);
     exit;
@@ -2303,7 +2480,7 @@ function getCsatReport(mysqli $mysqli, $date_from, $date_to, $client_id = null, 
     $followup_row = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT COUNT(ticket_id) AS c FROM tickets
          WHERE ticket_csat_rating IS NOT NULL AND ticket_csat_rating <= " . intval($low_rating_threshold) . "
-           AND ticket_status != 5 AND ticket_archived_at IS NULL$client_clause"));
+           AND ticket_status != " . ticketClosedStatusId($mysqli) . " AND ticket_archived_at IS NULL$client_clause"));
 
     $summary = [
         'total_closed'          => $total_closed,
@@ -2480,13 +2657,15 @@ function getContractIncludedIssuesUsage(mysqli $mysqli, int $contract_id, ?int $
     $included_onsite = ($contract_row && $contract_row['contract_support_hours_included_onsite'] !== null)
         ? floatval($contract_row['contract_support_hours_included_onsite']) : null;
 
+    // IR35 / IT-DS-117: only tickets still in the contract's own department count (a ticket moved to another department no longer draws on it)
     $counts_row = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT
             SUM(CASE WHEN ticket_delivery_method = 'Remote' THEN 1 ELSE 0 END) AS remote_count,
             SUM(CASE WHEN ticket_delivery_method = 'Onsite' THEN 1 ELSE 0 END) AS onsite_count
          FROM tickets
          WHERE ticket_contract_id = " . intval($contract_id) . "
-           AND ticket_created_at BETWEEN '$from_dt' AND '$to_dt'"));
+           AND ticket_created_at BETWEEN '$from_dt' AND '$to_dt'
+           AND EXISTS (SELECT 1 FROM contracts c WHERE c.contract_id = tickets.ticket_contract_id AND (c.contract_client_id IS NULL OR c.contract_client_id = 0 OR c.contract_client_id = tickets.ticket_client_id))"));
     $used_remote = intval($counts_row['remote_count'] ?? 0) * INCLUDED_HOURS_PER_TICKET_REMOTE;
     $used_onsite = intval($counts_row['onsite_count'] ?? 0) * INCLUDED_HOURS_PER_TICKET_ONSITE;
 
@@ -2781,20 +2960,10 @@ function checkFileUpload($file, $allowed_extensions)
         return "File size exceeds the limit.";
     }
 
-    // Read the file content
-    /* md5_file() streams the file in fixed-size chunks. This used to be
-       file_get_contents() + hash('md5', ...), which pulled the ENTIRE upload into
-       memory purely to name it - so with memory_limit 128M and the 500 MB ceiling
-       enforced just above, any large upload died with an allocation fatal before
-       the caller ever saw the file. Same digest, constant memory. All 31
-       checkFileUpload() call sites benefit, not just the KB importer that exposed
-       it. */
-
-    // Hash the file content using SHA-256
-    $hashedContent = md5_file($tmp);
-
-    // Generate a secure filename using the hashed content
-    $secureFilename = $hashedContent . randomString(2) . '.' . $extension;
+    // IT-DATA-1: the name is 128 random bits, NOT derived from the content. It used to be md5(content) + 12 random bits, so anyone holding the
+    // file's exact bytes could compute the name and probe at most 4096 URLs on the statically served upload directories. Nothing reads the
+    // old md5 prefix (no dedup, no content lookup); files already on disk keep their names, which isUploadReferenceName() still accepts.
+    $secureFilename = bin2hex(random_bytes(16)) . '.' . $extension;
 
     return $secureFilename;
 }
@@ -2804,8 +2973,9 @@ function checkFileUpload($file, $allowed_extensions)
  *
  * Call sites re-validate the name before building a path from it, which is right -
  * but five of them had hand-rolled `/^[a-zA-Z0-9]+\.[a-zA-Z0-9]+$/`, and that
- * REJECTED VALID UPLOADS. checkFileUpload() above names files
- * md5_file() . randomString(2) . '.' . $extension, and randomString() (line 12) is
+ * REJECTED VALID UPLOADS. checkFileUpload() used to name files
+ * md5_file() . randomString(2) . '.' . $extension (files uploaded before IT-DATA-1 still carry such names; new ones are 32 hex
+ * characters from random_bytes), and randomString() (line 12) is
  * base64url - its alphabet includes '-' and '_'. So any upload whose two random
  * characters happened to include either was refused.
  *
@@ -3031,16 +3201,16 @@ function generateReadablePassword($security_level)
     $adverbs = ['Quickly', 'Slowly', 'Gracefully', 'Wildly', 'Loudly', 'Silently', 'Cheerfully', 'Eagerly', 'Gently', 'Happily', 'Jovially', 'Kindly', 'Lazily', 'Merrily', 'Neatly', 'Politely', 'Quietly', 'Rapidly', 'Smoothly', 'Tightly', 'Swiftly', 'Securely', 'Efficiently', 'Rapidly', 'Smoothly', 'Reliably', 'Safely', 'Wirelessly', 'Instantly', 'Silently', 'Automatically', 'Seamlessly', 'Digitally', 'Virtually', 'Continuously', 'Regularly', 'Intelligently', 'Logically'];
 
     // Randomly select words from arrays
-    $adj = $adjectives[array_rand($adjectives)];
-    $noun = $nouns[array_rand($nouns)];
-    $verb = $verbs[array_rand($verbs)];
-    $adv = $adverbs[array_rand($adverbs)];
+    $adj = $adjectives[random_int(0, count($adjectives) - 1)];
+    $noun = $nouns[random_int(0, count($nouns) - 1)];
+    $verb = $verbs[random_int(0, count($verbs) - 1)];
+    $adv = $adverbs[random_int(0, count($adverbs) - 1)];
 
     // Combine to create a base password
     $password = $adj . $noun . $verb . $adv;
 
     // Select an article randomly
-    $article = $articles[array_rand($articles)];
+    $article = $articles[random_int(0, count($articles) - 1)];
 
     // Determine if we should use 'An' instead of 'A'
     if ($article == 'A' && preg_match('/^[aeiouAEIOU]/', $adj)) {
@@ -3064,7 +3234,11 @@ function generateReadablePassword($security_level)
     // Generate an array of indices based on the password length
     $indices = range(0, strlen($password) - 1);
     // Randomly shuffle the indices
-    shuffle($indices);
+    // IT-DS-53: CSPRNG Fisher-Yates (the Mersenne Twister helpers PHP offers for this are seedable and predictable)
+    for ($j = count($indices) - 1; $j > 0; $j--) {
+        $k = random_int(0, $j);
+        [$indices[$j], $indices[$k]] = [$indices[$k], $indices[$j]];
+    }
 
     // Iterate through the shuffled indices and replace characters based on the security level
     for ($i = 0; $i < min($security_level, strlen($password)); $i++) {
@@ -3077,7 +3251,14 @@ function generateReadablePassword($security_level)
     }
 
     // Add as many random numbers as the security level
-    $password .= rand(pow(10, $security_level - 1), pow(10, $security_level) - 1);
+    $security_level = max(1, $security_level);
+    $password .= random_int(pow(10, $security_level - 1), pow(10, $security_level) - 1);
+
+    // IT-DS-53: the word list alone is only ~28 bits and enumerable from this file; add 8 random characters (about 46 more bits)
+    $tail_alphabet = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    for ($t = 0; $t < 8; $t++) {
+        $password .= $tail_alphabet[random_int(0, strlen($tail_alphabet) - 1)];
+    }
 
     return $password;
 }
@@ -3112,6 +3293,56 @@ function resolveBulkMailSender($requested_email = ''): array {
     return ['email' => $identities[0][0], 'name' => $identities[0][1]];
 }
 
+/**
+ * IT-DS-84: a credential share email carries the AES key in the link fragment (#ek=...). The mail has to be sent with the real
+ * link, but the key must not stay in email_queue.email_content afterwards (90 days of retention, shown in the admin mail queue).
+ * Replaces the key value with a fixed placeholder; everything else in the body is untouched. Idempotent.
+ */
+function mailQueueScrubShareKey(string $content): string
+{
+    return preg_replace('/#ek=(?!REDACTED\b)[A-Za-z0-9_\-+\/=%.]+/', '#ek=REDACTED', $content) ?? $content;
+}
+
+/** Scrub the key from one queued message after it was sent successfully. Returns true when a row was changed. */
+function mailQueueScrubSentShareKey(mysqli $db, int $email_id, string $content): bool
+{
+    if (!str_contains($content, '#ek=')) {
+        return false;
+    }
+    $clean = mailQueueScrubShareKey($content);
+    if ($clean === $content) {
+        return false;
+    }
+    $stmt = mysqli_prepare($db, "UPDATE email_queue SET email_content = ? WHERE email_id = ?");
+    if (!$stmt) {
+        return false;
+    }
+    mysqli_stmt_bind_param($stmt, 'si', $clean, $email_id);
+    mysqli_stmt_execute($stmt);
+    mysqli_stmt_close($stmt);
+    return true;
+}
+
+/**
+ * One-time (and harmless to repeat) clean-up run from cron/cron.php: scrubs the key from every message that is no longer waiting to be
+ * sent (status 3), or that failed for good (status 2 with no retries left). Queued (0), in-flight (1) and retrying (2) rows keep the real link because they still have to go out.
+ * Returns the number of rows changed.
+ */
+function mailQueueScrubStoredShareKeys(mysqli $db): int
+{
+    $changed = 0;
+    $res = mysqli_query($db, "SELECT email_id, email_content FROM email_queue WHERE (email_status = 3 OR (email_status = 2 AND email_attempts >= " . \ITFlow\Mail\MailQueuePolicy::MAX_ATTEMPTS . ")) AND email_content LIKE '%#ek=%' AND email_content NOT LIKE '%#ek=REDACTED%' LIMIT 5000");
+    if (!$res) {
+        return 0;
+    }
+    while ($r = mysqli_fetch_assoc($res)) {
+        if (mailQueueScrubSentShareKey($db, (int) $r['email_id'], (string) $r['email_content'])) {
+            $changed++;
+        }
+    }
+    return $changed;
+}
+
 function addToMailQueue($data) {
 
     global $mysqli;
@@ -3120,7 +3351,9 @@ function addToMailQueue($data) {
         $from = strval($email['from']);
         $from_name = strval($email['from_name']);
         $recipient = strval($email['recipient']);
-        $recipient_name = strval($email['recipient_name']);
+        // IT-DS-10/54: callers hand over display names that went through sanitizeInput() (O\'Brien); undo it once here, as the template engine does for its values.
+        // IT-RT12: a caller that builds its mail from RAW values says so with 'recipient_name_raw' => true: a raw name such as DOMAIN\user is stored as typed
+        $recipient_name = !empty($email['recipient_name_raw']) ? strval($email['recipient_name']) : mailTemplateUndoSqlEscape(strval($email['recipient_name']));
         $subject = strval($email['subject']);
         $body = strval($email['body']);
         $cal_str = isset($email['cal_str']) ? strval($email['cal_str']) : '';
@@ -3622,9 +3855,11 @@ function fetchUpdates() {
     // "origin" (public HTTPS, no credentials needed) unless an install changes it.
     $update_remote = RELEASE_REMOTE;
     $update_ref    = escapeshellarg("$update_remote/$repo_branch");
-    exec("timeout 15 git fetch " . escapeshellarg($update_remote) . " 2>&1", $output, $result);
-    $latest_version  = exec("git rev-parse $update_ref");
-    $current_version = exec("git rev-parse HEAD");
+    if (releaseGitRepoGuard(__DIR__) === null) {
+        exec("timeout 15 " . releaseGitCmdIn(__DIR__) . " " . releaseGitFetchArgs() . " 2>&1", $output, $result);
+    }
+    $latest_version  = exec(releaseGitCmdIn(__DIR__) . " rev-parse $update_ref");
+    $current_version = exec(releaseGitCmdIn(__DIR__) . " rev-parse HEAD");
 
     // Human-readable tag-based versions (e.g. v2.6.0)
     // (app release tags only: see releaseDescribeTag(); the agent's agent-v* tags must never show up here)
@@ -3814,6 +4049,11 @@ function lookupUserPermission($module) {
 // relying on the slow cron-based auto-close instead - route every status
 // write through this instead of hand-rolling the check again.
 function resolveTicketStatusId(int $status_id): int {
+    // RR3-5: by NAME (the status called Resolved becomes the status called Closed), not by the literal ids 4/5, which differ per install
+    $db = $GLOBALS['mysqli'] ?? null;
+    if ($db instanceof mysqli && function_exists('ticketCloseTargetStatusId')) {
+        return ticketCloseTargetStatusId($db, $status_id);
+    }
     return $status_id == 4 ? 5 : $status_id;
 }
 
@@ -3947,13 +4187,13 @@ function customAction($trigger, $entity) {
     chdir($original_dir); // Restore original working directory
 }
 
-function appNotify($type, $details, $action = null, $client_id = 0, $entity_id = 0, $push = true) {
+function appNotify($type, $details, $action = null, $client_id = 0, $entity_id = 0, $push = true, $admins_only = false) {   // IT-RT9: $admins_only keeps a security notice to administrators
     global $mysqli;
 
     $push_action = $action;
 
-    $type    = substr($type, 0, 200);
-    $details = substr($details, 0, 1000);
+    $type    = mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8');
+    $details = mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 1000, 'UTF-8');   // IT-DS-55: cut on a character boundary (varchar(1000) is utf8mb4)
     $type_esc    = mysqli_real_escape_string($mysqli, $type);
     $details_esc = mysqli_real_escape_string($mysqli, $details);
     $client_id = intval($client_id);
@@ -3961,14 +4201,25 @@ function appNotify($type, $details, $action = null, $client_id = 0, $entity_id =
 
     $action_sql = is_null($action)
         ? "NULL"
-        : "'" . mysqli_real_escape_string($mysqli, substr($action, 0, 250)) . "'";
+        : "'" . mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 250, 'UTF-8')) . "'";
 
-    $sql = mysqli_query($mysqli, "SELECT user_id FROM users
+    $sql = mysqli_query($mysqli, "SELECT user_id, COALESCE(role_is_admin, 0) AS is_admin FROM users
+        LEFT JOIN user_roles ON user_roles.role_id = users.user_role_id
         WHERE user_type = 1 AND user_status = 1 AND user_archived_at IS NULL
     ");
 
     while ($row = mysqli_fetch_assoc($sql)) {
         $user_id = intval($row['user_id']);
+
+        if ($admins_only && (int) $row['is_admin'] !== 1) {
+            continue;
+        }
+
+        // IT-DS-30: a department-scoped notice (ticket subject, sender, asset/domain name) goes only to agents who may reach that
+        // department: the same rule as enforceClientAccess() (administrators and unrestricted agents still get everything).
+        if ($client_id > 0 && !userMayAccessClient($mysqli, $user_id, (int) $row['is_admin'] === 1, $client_id)) {
+            continue;
+        }
 
         // Roles audit P0/F7: a module-only (limited) login only gets the notification types of modules its
         // role holds; any other role skips the categories whose module it lacks, e.g. an Assets role gets no
@@ -4021,9 +4272,9 @@ function notifyUser($user_id, $type, $details, $action = null, $client_id = 0, $
     $client_id = intval($client_id);
     $entity_id = intval($entity_id);
 
-    $action_sql = is_null($action) ? "NULL" : "'" . mysqli_real_escape_string($mysqli, substr($action, 0, 250)) . "'";
-    $type_esc = mysqli_real_escape_string($mysqli, substr($type, 0, 200));
-    $details_esc = mysqli_real_escape_string($mysqli, substr($details, 0, 1000));
+    $action_sql = is_null($action) ? "NULL" : "'" . mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 250, 'UTF-8')) . "'";
+    $type_esc = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
+    $details_esc = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 1000, 'UTF-8'));   // IT-DS-55: never split a multi-byte character
 
     mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = '$type_esc', notification = '$details_esc', notification_action = $action_sql, notification_client_id = $client_id, notification_entity_id = $entity_id, notification_user_id = $user_id");
 
@@ -4068,8 +4319,98 @@ function approvalRouteFromAction($action): ?array {
     return null;
 }
 
+/**
+ * IT-RT4: every log row is stamped on ONE clock, the company zone, whatever zone the writing connection happens to have. log_created_at is a
+ * DATETIME stamped by the connection's own session zone; the web (inc_set_timezone.php) and the sign-in endpoints pin theirs to the company zone, but
+ * most api/v1 resources, the SSO callbacks, ingest endpoints and cron jobs run in the database server's zone. The sign-in counters search the log by time
+ * (rivetLogsFloorIdSince), and rows on a second clock made that search jump past real failures. Returns ", log_created_at = ..." for the INSERT, or ''
+ * when the zone cannot be resolved (the column default then applies, as before).
+ */
+function rivetLogClockSql($db): string
+{
+    // IT-RT11: the zone offset is re-read once a minute, not once per process: a cron job or worker that stays up across a daylight-saving change kept the old offset
+    // (and stamped / compared every guard window an hour off) until it exited.
+    static $sql = null, $at = 0;
+    if ($sql !== null && time() - $at < 60) {
+        return $sql;
+    }
+    $at = time();
+    $sql = '';
+    try {
+        $res = $db->query('SELECT config_timezone FROM settings WHERE company_id = 1');
+        $row = $res instanceof mysqli_result ? $res->fetch_assoc() : null;
+        $tz = (string) ($row['config_timezone'] ?? '');
+        try {
+            $zone = new DateTimeZone($tz !== '' ? $tz : 'UTC');
+        } catch (Throwable $e) {
+            $zone = new DateTimeZone('UTC');
+        }
+        $off = (new DateTime('now', $zone))->getOffset();
+        $sql = ', log_created_at = (UTC_TIMESTAMP() + INTERVAL ' . (int) $off . ' SECOND)';
+    } catch (Throwable $e) {
+        $sql = '';
+    }
+
+    return $sql;
+}
+
+/**
+ * IT-RT8: undo sanitizeInput()'s mysqli_real_escape_string for ONE value that a handler is about to put in a logAction() description. logAction escapes the
+ * description itself, so an already-escaped name (Bob\'s task) came out with a literal backslash. Handlers wrap exactly the values they got from
+ * sanitizeInput(); never wrap a raw value (a real backslash would be read as an escape) and never apply this to a whole description.
+ */
+function logPlain($escaped): string
+{
+    return strtr((string) $escaped, ['\\0' => "\0", '\\n' => "\n", '\\r' => "\r", '\\Z' => "\x1a", "\\'" => "'", '\\"' => '"', '\\\\' => '\\']);
+}
+
+/**
+ * IT-RT13: a log line is ONE line of text. Control characters (CR / LF / NUL / ESC ...) AND the Unicode line breaks (U+2028, U+2029, U+0085: viewers and exports that
+ * honour them showed a forged second line) become spaces; tab stays. logAction() stores exactly this text, so anything that compares against a stored row (the log-room
+ * de-duplication) must normalise its text with this helper first.
+ */
+function logOneLine($text): string
+{
+    $text = mb_scrub((string) $text, 'UTF-8');
+    $text = preg_replace('/[\x00-\x08\x0a-\x1f\x7f]/', ' ', $text) ?? $text;
+
+    return preg_replace('/[\x{2028}\x{2029}\x{0085}]/u', ' ', $text) ?? $text;
+}
+
+/**
+ * IT-RT15: the text logAction() STORES for a description (before SQL escaping): the plain-session-name restore, the "every quote escaped" unescape and the one-line rule; with
+ * the 1000-byte cut of the log_description column ($cut, IT-RT16: now the DEFAULT: the dedupe callers in includes/redis_guards.php call it without the argument and an over-long
+ * description made their equality compare miss the stored, cut row). ONE function, so anything that compares against a stored log row (the log-room de-duplication in
+ * includes/redis_guards.php) can normalise its text the same way instead of comparing the raw text with the stored text (a control character, an escaped apostrophe or an
+ * over-long description made them differ, so the dedupe missed and a repeated refusal wrote rows up to the per-bucket cap instead of one).
+ */
+function logDescriptionStored($description, bool $cut = true): string
+{
+    global $session_name;
+    // IT-RT6: $session_name is sanitizeInput()'d (SQL-escaped, includes/load_user_session.php) and ~900 call sites interpolate it, so "Tech O'All" arrived here as
+    // Tech O\'All and the escape below doubled the backslash into the log row. Put the plain name back for exactly that escaped text.
+    // IT-RT13: "every quote in the description is an escaped one" is judged on the text as it arrived: restoring an apostrophe name first put a bare quote in, which switched the
+    // rule off for every other escaped value in the same description.
+    $all_quotes_escaped = is_string($description) && (str_contains($description, "\\'") || str_contains($description, '\\"')) && !preg_match('/(?<!\\\\)[\'"]/', $description);
+    if (!empty($session_name) && is_string($session_name) && str_contains($session_name, '\\') && str_contains((string) $description, $session_name)) {
+        $description = str_replace($session_name, str_replace(["\\'", '\\"', '\\\\'], ["'", '"', '\\'], $session_name), (string) $description);
+    }
+    // IT-RT10/11: the same for every OTHER sanitizeInput()'d value interpolated into a description (ticket / task / project / contact / asset names): O'Neil arrived as
+    // O\'Neil and was escaped a second time below. IT-RT11: no guessing per description. The text is put back only when EVERY quote in it is an escaped one
+    // (mysqli_real_escape_string escapes all of them), and then only \' and \" are undone: never \n \r \0 \Z (typed text such as x\'\nForged became a real line feed,
+    // NUL or CR) and never \\ (a raw UNC path next to an escaped name kept its backslashes). A description that also holds a bare quote is mixed raw / escaped text and is
+    // stored as it is; a call site that needs exact control wraps its own sanitizeInput() values in logPlain().
+    if ($all_quotes_escaped) {
+        $description = strtr($description, ["\\'" => "'", '\\"' => '"']);
+    }
+    // IT-RT12: a log line is ONE line of text: control characters (CR / LF / NUL / ESC ...) typed by anybody, including an unauthenticated user whose input is logged, become
+    // spaces (they forged extra lines in the log page and its exports); tab stays
+    $description = logOneLine($description);
+    return $cut ? mb_strcut(mb_scrub((string) $description, 'UTF-8'), 0, 1000, 'UTF-8') : (string) $description;
+}
+
 function logAction($type, $action, $description, $client_id = 0, $entity_id = 0) {
-    global $mysqli, $session_user_agent, $session_ip, $session_user_id;
+    global $mysqli, $session_user_agent, $session_ip, $session_user_id, $session_name;
 
     $client_id = intval($client_id);
     $entity_id = intval($entity_id);
@@ -4087,14 +4428,25 @@ function logAction($type, $action, $description, $client_id = 0, $entity_id = 0)
     // remember to do it themselves.
     $raw_log_type = (string) $type;
     $raw_log_action = (string) $action;
+    $type = logOneLine($type);
+    $action = logOneLine($action);
+    $description = logDescriptionStored($description, false);   // IT-RT16: the audit trail keeps the uncut text; the INSERT below cuts
     $raw_log_description = (string) $description;
-    $type = mysqli_real_escape_string($mysqli, substr($type, 0, 200));
-    $action = mysqli_real_escape_string($mysqli, substr($action, 0, 255));
-    $description = mysqli_real_escape_string($mysqli, substr($description, 0, 1000));
+    $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));
+    $action = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $action, 'UTF-8'), 0, 255, 'UTF-8'));
+    $description = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $description, 'UTF-8'), 0, 1000, 'UTF-8'));
     $session_ip_esc = mysqli_real_escape_string($mysqli, (string) $session_ip);
     $session_user_agent_esc = mysqli_real_escape_string($mysqli, (string) $session_user_agent);
 
-    mysqli_query($mysqli, "INSERT INTO logs SET log_type = '$type', log_action = '$action', log_description = '$description', log_ip = '$session_ip_esc', log_user_agent = '$session_user_agent_esc', log_client_id = $client_id, log_user_id = $session_user_id, log_entity_id = $entity_id");
+    mysqli_query($mysqli, "INSERT INTO logs SET log_type = '$type', log_action = '$action', log_description = '$description', log_ip = '$session_ip_esc', log_user_agent = '$session_user_agent_esc', log_client_id = $client_id, log_user_id = $session_user_id, log_entity_id = $entity_id" . rivetLogClockSql($mysqli));
+
+    // IT-RT4: a successful sign-in is remembered per address in Redis for 30 days (the recognised-address exemption of the sign-in throttle).
+    if ($session_user_id > 0 && in_array($raw_log_action, ['Success', 'Success (API)'], true) && in_array($raw_log_type, ['Login', 'Department Login'], true)) {
+        try {
+            require_once __DIR__ . '/includes/redis_guards.php';
+            rivetRecognisedRemember($session_user_id, (string) $session_ip);
+        } catch (Throwable $e) { /* the database lookup still applies */ }
+    }
 
     // Administrative and security entries are mirrored into the structured audit trail (e.g. "settings.edit", "user.disable").
     // Credential reveals are already audited explicitly where they happen, so "Credential / View" is not repeated here.
@@ -4204,12 +4556,13 @@ function csatEmailRatingLinksHtml(string $base_url, int $ticket_id, string $url_
 function logApp($category, $type, $details) {
     global $mysqli;
 
-    $category = mysqli_real_escape_string($mysqli, substr($category, 0, 200));
+    $category = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $category, 'UTF-8'), 0, 200, 'UTF-8'));
     // 20000 (not the old 1000) so a full mobile-app crash stack trace + device/app
     // metadata (api/v1/crash_reports.php) fits without truncation; app_log_details
     // is TEXT as of DB 2.6.41 so the column itself no longer caps this either.
-    $details = mysqli_real_escape_string($mysqli, substr($details, 0, 20000));
+    $details = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 20000, 'UTF-8'));
 
+    $type = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $type, 'UTF-8'), 0, 200, 'UTF-8'));   // IT-RT16: $type was interpolated as it came
     mysqli_query($mysqli, "INSERT INTO app_logs SET app_log_category = '$category', app_log_type = '$type', app_log_details = '$details'");
 }
 
@@ -4220,7 +4573,13 @@ function logAuth($status, $details) {
         $session_user_id = 0;
     }
 
-    mysqli_query($mysqli, "INSERT INTO auth_logs SET auth_log_status = $status, auth_log_details = '$details', auth_log_ip = '$session_ip', auth_log_user_agent = '$session_user_agent', auth_log_user_id = $session_user_id");
+    // IT-RT16: every value is escaped here (they were interpolated as they came; the function has no callers today, but it is a public sink)
+    $status = intval($status);
+    $details = mysqli_real_escape_string($mysqli, mb_strcut(mb_scrub((string) $details, 'UTF-8'), 0, 1000, 'UTF-8'));
+    $ip_sql = mysqli_real_escape_string($mysqli, (string) $session_ip);   // locals: the globals stay as they are
+    $ua_sql = mysqli_real_escape_string($mysqli, (string) $session_user_agent);
+    $uid_sql = intval($session_user_id);
+    mysqli_query($mysqli, "INSERT INTO auth_logs SET auth_log_status = $status, auth_log_details = '$details', auth_log_ip = '$ip_sql', auth_log_user_agent = '$ua_sql', auth_log_user_id = $uid_sql");
 }
 
 // One row per inbound email the mailbox poller touches - see processInboundMessage() in
@@ -4435,10 +4794,13 @@ function ticketSyncClosingStatus($mysqli, int $ticket_id, int $old_status_id, in
     }
     if (in_array($new_status_id, $closing, true)) {
         mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = COALESCE(ticket_resolved_at, NOW()), ticket_closed_at = COALESCE(ticket_closed_at, NOW()), ticket_closed_by = IF(ticket_closed_by = 0, " . intval($user_id) . ", ticket_closed_by) WHERE ticket_id = " . intval($ticket_id));
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by status change');   // IT-RT17: withdraw-on-close
 
         return true;
     }
-    if (in_array($old_status_id, $closing, true) && !in_array($new_status_id, [4, 5], true)) {
+    // RR4: Resolved/Closed are decided by NAME (ticketStatusClosesTicket), the literal ids 4/5 only when that helper is not loaded
+    $newCloses = function_exists('ticketStatusClosesTicket') ? ticketStatusClosesTicket($mysqli, $new_status_id) : in_array($new_status_id, [4, 5], true);
+    if (in_array($old_status_id, $closing, true) && !$newCloses) {
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_resolved_at = NULL, ticket_closed_at = NULL, ticket_closed_by = 0 WHERE ticket_id = " . intval($ticket_id));
     }
 
@@ -4484,6 +4846,19 @@ function getAvgResolutionTimeHours($mysqli, int $year, string $extra_where = '')
         "SELECT ROUND(AVG(TIMESTAMPDIFF(HOUR, $rs, $re)),1) AS avg_h
          FROM tickets WHERE $ro AND YEAR($re) = $year$project_clause$extra_where"));
     return floatval($row['avg_h'] ?? 0);
+}
+
+/**
+ * IT-DS-10: an e-mail attachment's display name, RAW (tags stripped, trimmed, valid UTF-8). The caller escapes it once, where it is put
+ * into SQL; sanitizeInput() already escapes, and escaping that result again stored "O\'Brien.pdf" with a stray backslash.
+ */
+function ticketAttachmentRawName($name): string {
+    $name = (string) $name;
+    if ($name !== '' && !mb_check_encoding($name, 'UTF-8')) {
+        $name = mb_convert_encoding($name, 'UTF-8', 'Windows-1252');
+    }
+
+    return trim(strip_tags($name));
 }
 
 function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date, $subject, $message, $attachments, $original_message_file, $ccs, $mailbox_id = null, $mail_message_id = null) {
@@ -4559,13 +4934,13 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
     ticketCategoryApplyOnCreate($mysqli, $id, intval($category_id));
 
     // Logging
-    logAction("Ticket", "Create", "Email parser: Department contact $contact_email_esc created ticket $ticket_prefix_esc$ticket_number ($subject) ($id)", $client_id, $id);
+    logAction("Ticket", "Create", "Email parser: Department contact $contact_email created ticket $config_ticket_prefix$ticket_number ($subject) ($id)", $client_id, $id);
 
     // Broadcast to active agents so the mobile app gets a push for it too,
     // even when the default-technician setting (Admin > Settings > Tickets)
     // assigned it - that setting only sets the fallback assignee, it doesn't
     // change who gets notified about new tickets.
-    appNotify("Ticket", "Email parser: $contact_email_esc raised a new ticket $ticket_prefix_esc$ticket_number - $subject", "/agent/ticket.php?ticket_id=$id" . ($client_id ? "&client_id=$client_id" : ''), $client_id, $id);
+    appNotify("Ticket", "Email parser: $contact_email raised a new ticket $config_ticket_prefix$ticket_number - $subject", "/agent/ticket.php?ticket_id=$id" . ($client_id ? "&client_id=$client_id" : ''), $client_id, $id);
 
     mkdirMissing(__DIR__ . '/uploads/tickets/');
     $att_dir = __DIR__ . '/uploads/tickets/' . $id . '/';
@@ -4589,19 +4964,19 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
         $att_extension = strtolower(pathinfo($att_name, PATHINFO_EXTENSION));
 
         if (in_array($att_extension, $allowed_extensions)) {
-            $att_saved_filename = md5(uniqid(rand(), true)) . '.' . $att_extension;
+            $att_saved_filename = bin2hex(random_bytes(16)) . '.' . $att_extension;
             $att_saved_path = $att_dir . $att_saved_filename;
             file_put_contents($att_saved_path, $attachment['content']);
 
-            $ticket_attachment_name = sanitizeInput($att_name);
-            $ticket_attachment_reference_name = sanitizeInput($att_saved_filename);
+            $ticket_attachment_name = ticketAttachmentRawName($att_name);   // raw here, escaped once below (IT-DS-10)
+            $ticket_attachment_reference_name = $att_saved_filename;   // generated md5 + extension, nothing to strip
 
             $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_name);
             $ticket_attachment_reference_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_reference_name);
             mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name = '$ticket_attachment_name_esc', ticket_attachment_reference_name = '$ticket_attachment_reference_name_esc', ticket_attachment_ticket_id = $id");
         } else {
-            $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $att_name);
-            logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name_esc from Department contact $contact_email_esc for ticket $ticket_prefix_esc$ticket_number", $client_id, $id);
+            $ticket_attachment_name = ticketAttachmentRawName($att_name);
+            logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name from Department contact $contact_email for ticket $config_ticket_prefix$ticket_number", $client_id, $id);
         }
     }
 
@@ -4648,7 +5023,7 @@ function addTicket($contact_id, $contact_name, $contact_email, $client_id, $date
         } else {
             $client_sql = mysqli_query($mysqli, "SELECT client_name FROM clients WHERE client_id = $client_id");
             $client_row = mysqli_fetch_assoc($client_sql);
-            $client_name = sanitizeInput($client_row['client_name']);
+            $client_name = cleanInput($client_row['client_name']);   // IT-DS-10/54: mail-only value, escaping happens once, at the bound-parameter sink
             $client_uri = "&client_id=$client_id";
         }
         $email_subject = "$config_app_name - New Ticket - $client_name: $subject";
@@ -4740,7 +5115,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
 
     if ($row) {
         $ticket_id = intval($row['ticket_id']);
-        $ticket_subject = sanitizeInput($row['ticket_subject']);
+        $ticket_subject = cleanInput($row['ticket_subject']);
         $ticket_status = sanitizeInput($row['ticket_status']);
         $ticket_reply_contact = intval($row['ticket_contact_id']);
         $ticket_contact_email = sanitizeInput($row['contact_email']);
@@ -4750,30 +5125,48 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
         } else {
             $client_uri = '';
         }
-        $client_name = sanitizeInput($row['client_name']);
+        $client_name = cleanInput($row['client_name']);
 
-        if ($ticket_status == 5) {
+        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status)) {
             $config_ticket_prefix_esc = mysqli_real_escape_string($mysqli, $config_ticket_prefix);
             $ticket_number_esc2 = mysqli_real_escape_string($mysqli, $ticket_number);
 
-            appNotify("Ticket", "Email parser: $from_email attempted to re-open ticket $config_ticket_prefix_esc$ticket_number_esc2 (ID $ticket_id) - check inbox manually to see email", "/agent/ticket.php?ticket_id=$ticket_id$client_uri", $client_id);
+            appNotify("Ticket", "Email parser: $from_email attempted to re-open ticket $config_ticket_prefix$ticket_number (ID $ticket_id) - check inbox manually to see email", "/agent/ticket.php?ticket_id=$ticket_id$client_uri", $client_id);
 
             $email_subject = "Action required: This ticket is already closed";
             $email_body = "Hi there, <br><br>You've tried to reply to a ticket that is closed - we won't see your response. <br><br>Please raise a new ticket by sending a new e-mail to our support address below. <br><br>--<br>$company_name - Support<br>$outbound_from_email<br>$company_phone";
 
-            $data = [
-                [
-                    'from' => $outbound_from_email,
-                    'from_name' => $outbound_from_name,
-                    'recipient' => $from_email,
-                    'recipient_name' => $from_email,
-                    'subject' => $email_subject,
-                    'body' => $email_body,
-                    'ticket_id' => $ticket_id
-                ]
-            ];
+            // IT-DS-47: the sender check comes BEFORE the auto-reply. The From address is claimed, not proven: mailing "please open a new ticket" to
+            // whatever address a stranger put in From (with a closed ticket's tag in the subject) would be backscatter to a third party. Only the
+            // ticket's own contact, or an exact contact of the same department, is told; anyone else gets nothing (the agents were notified above).
+            $closed_sender_known = false;
+            $from_cf = mb_strtolower(trim((string) $from_email));
+            if ($from_cf !== '' && mb_strtolower(trim((string) $row['contact_email'])) === $from_cf) {
+                $closed_sender_known = true;
+            } elseif ($from_cf !== '' && $client_id) {
+                $kc = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_email = '$from_email_esc' AND contact_client_id = $client_id AND contact_archived_at IS NULL");
+                while ($kc && ($kr = mysqli_fetch_assoc($kc))) {
+                    if (mb_strtolower(trim((string) $kr['contact_email'])) === $from_cf) {
+                        $closed_sender_known = true;
+                        break;
+                    }
+                }
+            }
+            if ($closed_sender_known) {
+                $data = [
+                    [
+                        'from' => $outbound_from_email,
+                        'from_name' => $outbound_from_name,
+                        'recipient' => $from_email,
+                        'recipient_name' => $from_email,
+                        'subject' => $email_subject,
+                        'body' => $email_body,
+                        'ticket_id' => $ticket_id
+                    ]
+                ];
 
-            addToMailQueue($data);
+                addToMailQueue($data);
+            }
             $meta['outcome'] = 'ticket_closed';
             return true;
         }
@@ -4836,19 +5229,19 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             $att_extension = strtolower(pathinfo($att_name, PATHINFO_EXTENSION));
 
             if (in_array($att_extension, $allowed_extensions)) {
-                $att_saved_filename = md5(uniqid(rand(), true)) . '.' . $att_extension;
+                $att_saved_filename = bin2hex(random_bytes(16)) . '.' . $att_extension;
                 $att_saved_path = $ticket_dir . $att_saved_filename;
                 file_put_contents($att_saved_path, $attachment['content']);
 
-                $ticket_attachment_name = sanitizeInput($att_name);
-                $ticket_attachment_reference_name = sanitizeInput($att_saved_filename);
+                $ticket_attachment_name = ticketAttachmentRawName($att_name);   // raw here, escaped once below (IT-DS-10)
+                $ticket_attachment_reference_name = $att_saved_filename;   // generated md5 + extension, nothing to strip
 
                 $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_name);
                 $ticket_attachment_reference_name_esc = mysqli_real_escape_string($mysqli, $ticket_attachment_reference_name);
                 mysqli_query($mysqli, "INSERT INTO ticket_attachments SET ticket_attachment_name = '$ticket_attachment_name_esc', ticket_attachment_reference_name = '$ticket_attachment_reference_name_esc', ticket_attachment_reply_id = $reply_id, ticket_attachment_ticket_id = $ticket_id");
             } else {
-                $ticket_attachment_name_esc = mysqli_real_escape_string($mysqli, $att_name);
-                logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name_esc from Department contact $from_email_esc for ticket $config_ticket_prefix$ticket_number_esc", $client_id, $ticket_id);
+                $ticket_attachment_name = ticketAttachmentRawName($att_name);
+                logAction("Ticket", "Edit", "Email parser: Blocked attachment $ticket_attachment_name from Department contact $from_email for ticket $config_ticket_prefix$ticket_number", $client_id, $ticket_id);
             }
         }
 
@@ -4860,11 +5253,11 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
             if ($ticket_assigned_to) {
                 $tech_sql = mysqli_query($mysqli, "SELECT user_email, user_name FROM users WHERE user_id = $ticket_assigned_to LIMIT 1");
                 $tech_row = mysqli_fetch_assoc($tech_sql);
-                $tech_email = sanitizeInput($tech_row['user_email']);
-                $tech_name = sanitizeInput($tech_row['user_name']);
+                $tech_email = cleanInput($tech_row['user_email']);
+                $tech_name = cleanInput($tech_row['user_name']);
 
                 $email_subject = "$config_app_name - Ticket updated - [$config_ticket_prefix$ticket_number] $ticket_subject";
-                $email_body    = "Hello $tech_name,<br><br>A new reply has been added to the below ticket.<br><br>Department: $client_name<br>Ticket: $config_ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Link: https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id$client_uri<br><br>--------------------------------<br>$message_esc";
+                $email_body    = "Hello $tech_name,<br><br>A new reply has been added to the below ticket.<br><br>Department: $client_name<br>Ticket: $config_ticket_prefix$ticket_number<br>Subject: $ticket_subject<br>Link: https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id$client_uri<br><br>--------------------------------<br>$message";
 
                 $data = [
                     [
@@ -4883,7 +5276,7 @@ function addReply($from_email, $date, $subject, $ticket_number, $message, $attac
 
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_status = 2, ticket_resolved_at = NULL WHERE ticket_id = $ticket_id AND ticket_client_id = $client_id LIMIT 1");
 
-        logAction("Ticket", "Edit", "Email parser: Department contact $from_email_esc updated ticket $config_ticket_prefix$ticket_number_esc ($subject)", $client_id, $ticket_id);
+        logAction("Ticket", "Edit", "Email parser: Department contact $from_email updated ticket $config_ticket_prefix$ticket_number ($subject)", $client_id, $ticket_id);
         customAction('ticket_reply_client', $ticket_id);
         $meta['outcome'] = 'reply_added';
         $meta['ticket_id'] = $ticket_id;
@@ -4956,7 +5349,7 @@ function createMailRequestFromInbound(int $mailbox_id, string $from_email, strin
     // re-applies its own allow-list against at conversion time.
     foreach ($attachments as $attachment) {
         $att_name = $attachment['name'];
-        $att_saved_filename = md5(uniqid(rand(), true)) . '.bin';
+        $att_saved_filename = bin2hex(random_bytes(16)) . '.bin';
         file_put_contents($holding_dir . $att_saved_filename, $attachment['content']);
 
         $att_name_esc = mysqli_real_escape_string($mysqli, sanitizeInput($att_name));
@@ -4970,7 +5363,7 @@ function createMailRequestFromInbound(int $mailbox_id, string $from_email, strin
 
     logAction("Mail Request", "Create", "Email parser: " . ($reason === 'rate_limited' ? "sender $from_email_esc over the hourly message cap" : "unknown sender $from_email_esc") . " queued as a request ($subject_esc)", 0, $mail_request_id);
     if ($reason !== 'rate_limited') { // a flood is announced once, by the rate-limit alert, not once per message
-        appNotify("Ticket", "Email parser: " . ($reason === 'sender_mismatch' ? "$from_email_esc replied to a ticket they are not the contact of" : "unknown sender $from_email_esc sent an email") . " - review it on the Requests page", "/admin/mail_requests.php", 0);
+        appNotify("Ticket", "Email parser: " . ($reason === 'sender_mismatch' ? "$from_email_esc replied to a ticket they are not the contact of" : ($reason === 'dns_error' ? "an email from $from_email_esc is held: the sender's DMARC policy could not be looked up (DNS error); it is re-checked when DNS recovers" : (in_array($reason, ['auth_failed', 'unauthenticated'], true) ? "an email claiming to be from $from_email_esc could not be authenticated (held)" : "unknown sender $from_email_esc sent an email"))) . " - review it on the Requests page", "/admin/mail_requests.php", 0);
     }
 
     return $mail_request_id;
@@ -5005,6 +5398,9 @@ function ticketReferenceOutsideClient($client_id, $contact_id = 0, $asset_id = 0
         }
         $in = implode(',', $ids);
         $allowed = $allow_global ? "($client_col = $client_id OR $client_col = 0)" : "$client_col = $client_id";
+        if ($table === 'locations') {
+            $allowed = "($client_col = $client_id OR $client_col = 0 OR EXISTS (SELECT 1 FROM department_sites ds WHERE ds.location_id = locations.location_id AND ds.client_id = $client_id))";
+        }
         $ok_count = intval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM $table WHERE $id_col IN ($in) AND $allowed"))[0] ?? 0);
         if ($ok_count !== count($ids)) {
             return $label;
@@ -5025,9 +5421,15 @@ function clientAccessScopeSql(string $column): string {
     if (!empty($session_is_admin) || !preg_match('/^[a-z_.]+$/i', $column)) {
         return preg_match('/^[a-z_.]+$/i', $column) ? '' : ' AND 1 = 0';
     }
-    $ids = array_filter(array_map('intval', explode(',', (string) ($client_access_string ?? ''))));
-    if (!$ids) {
+    $raw = trim((string) ($client_access_string ?? ''));
+    if ($raw === '') {
         return '';   // no per-department restriction rows = access to everything (enforceClientAccess() does the same)
+    }
+    $ids = array_filter(array_map('intval', explode(',', $raw)), fn($id) => $id > 0);
+    if (!$ids) {
+        // IT-RT3-ZERO-ROW: rows exist but none names a real department (only a client-0 row): restricted to the department-less records, as
+        // enforceClientAccess() treats that user - not unrestricted.
+        return " AND $column = 0";
     }
     return " AND ($column = 0 OR $column IN (" . implode(',', $ids) . "))";
 }
@@ -5174,9 +5576,7 @@ function moveAssetPhotoToClient($asset_id, $from_client_id, $to_client_id) {
     if (!is_file($source)) {
         return;
     }
-    if (!is_dir($target_dir)) {
-        mkdir($target_dir);
-    }
+    mkdirMissing($target_dir);
     if (!file_exists("$target_dir/$photo")) {
         rename($source, "$target_dir/$photo");
     }
@@ -5322,21 +5722,41 @@ function display_folder_options($parent_folder_id, $client_id, $indent = 0) {
 
 function sanitize_url($url) {
     $allowed = ['http', 'https', 'file', 'ftp', 'ftps', 'sftp', 'dav', 'webdav', 'caldav', 'carddav',  'ssh', 'telnet', 'smb', 'rdp', 'vnc', 'rustdesk', 'anydesk', 'connectwise', 'splashtop', 'sip', 'sips', 'ldap', 'ldaps'];
-    $parts = parse_url($url ?? '');
-    if (isset($parts['scheme']) && !in_array(strtolower($parts['scheme']), $allowed)) {
-        // Remove the scheme and colon
-        $pos = strpos($url, ':');
-        $without_scheme = $url;
-        if ($pos !== false) {
-            $without_scheme = substr($url, $pos + 1); // This keeps slashes (e.g. //pizza.com)
+    $url = (string) ($url ?? '');
+
+    // IT-DS-170 / IR28 / IR32: judge the scheme the way a browser will read it. Decode HTML entities first (jav&#x09;ascript:, java&Tab;script:,
+    // javascript&colon;), then drop every control character and space (browsers ignore TAB / CR / LF inside and before the scheme), then lowercase.
+    $norm = $url;
+    for ($i = 0; $i < 3; $i++) {
+        $decoded = html_entity_decode($norm, ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        if ($decoded === $norm) {
+            break;
         }
+        $norm = $decoded;
+    }
+    $norm_cs = preg_replace('/[\x00-\x20\x7f]+/u', '', $norm) ?? preg_replace('/[\x00-\x20\x7f]+/', '', $norm) ?? '';
+    $norm = strtolower($norm_cs);
+    $scheme = null;
+    if (preg_match('/^([a-z][a-z0-9+.\-]*):/', $norm, $m)) {
+        $scheme = $m[1];
+        // "host:port" is not a scheme, but only when the part before the colon really is a host name (it contains a dot, or it is
+        // localhost) AND what follows is a port: digits, then / ? # or the end. A bare "javascript:1/alert(1)" or "data:1" never qualifies.
+        if (($m[1] === 'localhost' || str_contains($m[1], '.')) && preg_match('/^[a-z0-9.\-]+:\d{1,5}(?:[\/?#]|$)/', $norm)) {
+            $scheme = null;
+        }
+    }
+
+    if ($scheme !== null && !in_array($scheme, $allowed, true)) {
+        // Remove the scheme and colon
+        $pos = strpos($norm, ':');
+        $without_scheme = substr($norm_cs, $pos + 1); // This keeps slashes (e.g. //pizza.com)
         // Prepend 'unsupported://' (strip any leading slashes from $without_scheme to avoid triple slashes)
         $unsupported = 'unsupported://' . ltrim($without_scheme, '/');
         return htmlspecialchars($unsupported, ENT_QUOTES, 'UTF-8');
     }
 
-    // Safe schemes: return escaped original URL
-    return htmlspecialchars($url ?? '', ENT_QUOTES, 'UTF-8');
+    // Safe scheme, or no scheme at all (a relative / host-only value): return the escaped original URL
+    return htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
 }
 
 // Redirect Function
@@ -5376,6 +5796,76 @@ function flash_alert(string $message, string $type = 'success'): void {
 }
 
 // Sanitize File Names
+/* IT-RT15: ticketSelfContactBlocked() (the R14 "cannot name your own portal contact" guard) is gone; approvalGateLockedFor() in includes/task_approval_guard.php is the one rule. */
+
+/**
+ * IT-RT14: write ONE ticket_history row. $head is the part that must survive (the counts, the verb); $tail (names, free text) is cut to what is left of the 255 bytes the
+ * column holds, on a character boundary, so a long agent or contact name can never push the counts out or make the INSERT overflow. Both are RAW text (not SQL-escaped).
+ * The status column takes the ticket's current status name. Returns false when the row could not be written.
+ */
+function ticketHistoryNote($mysqli, int $ticket_id, string $head, string $tail = ''): bool
+{
+    $head = mb_strcut($head, 0, 200, 'UTF-8');
+    $text = $head . mb_strcut($tail, 0, 255 - strlen($head), 'UTF-8');
+    $status = '';
+    $res = mysqli_query($mysqli, "SELECT ticket_status_name FROM tickets LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id WHERE ticket_id = $ticket_id");
+    if ($res && ($r = mysqli_fetch_row($res))) {
+        $status = mb_strcut((string) $r[0], 0, 200, 'UTF-8');
+    }
+
+    return (bool) mysqli_query($mysqli, "INSERT INTO ticket_history SET ticket_history_status = '" . mysqli_real_escape_string($mysqli, $status) . "', ticket_history_description = '" . mysqli_real_escape_string($mysqli, $text) . "', ticket_history_ticket_id = $ticket_id");
+}
+
+/**
+ * IT-RT13: a ticket whose project link changed (edit_ticket, edit_ticket_project, bulk "add to project", a department move) must not keep the OLD project's milestone and
+ * project labels on its tasks (they fed the old project's counts and showed under the new project). Clears the milestone of every task of the ticket whose milestone belongs
+ * to another project, and removes project labels of another project; global labels (no project) stay. Returns the number of tasks touched.
+ */
+function ticketDetachTasksFromProject($mysqli, int $ticket_id, int $new_project_id): int
+{
+    mysqli_query($mysqli, "UPDATE tasks LEFT JOIN project_milestones ON milestone_id = task_milestone_id SET task_milestone_id = NULL WHERE task_ticket_id = $ticket_id AND task_milestone_id IS NOT NULL AND (milestone_id IS NULL OR milestone_project_id <> $new_project_id)");
+    $n = max(0, intval(mysqli_affected_rows($mysqli)));
+    mysqli_query($mysqli, "DELETE task_label_links FROM task_label_links JOIN tasks ON tasks.task_id = task_label_links.task_id JOIN task_labels ON task_labels.label_id = task_label_links.label_id WHERE tasks.task_ticket_id = $ticket_id AND task_labels.label_project_id IS NOT NULL AND task_labels.label_project_id <> $new_project_id");
+
+    return $n;
+}
+
+/**
+ * IT-DS-twin-R14 (IT-DS-100): replace a ticket's guest-link key. Call it whenever the ticket's contact or department changes or a
+ * watcher is removed: the previous contact/watcher was emailed the guest link and must not keep reading, replying to or closing the
+ * ticket with it. Returns the new key (already safe to embed in SQL / URLs: hex-free alphanumerics from randomString()).
+ */
+function ticketRotateGuestKey($mysqli, int $ticket_id): string
+{
+    $key = randomString(32);
+    mysqli_query($mysqli, "UPDATE tickets SET ticket_url_key = '" . mysqli_real_escape_string($mysqli, $key) . "' WHERE ticket_id = $ticket_id");
+
+    return $key;
+}
+
+/**
+ * IT-RT11: new random keys for the client-scope (e-mailed, unauthenticated) approval links of a ticket's tasks, whatever their status. guest_approve_ticket_task.php shows the
+ * ticket's subject and details to anybody holding id + key, also after the approval was answered, so every approval key is replaced (not only the pending ones) when the
+ * department or the contact of the ticket changes. @return int how many of the re-keyed approvals are still pending
+ */
+function ticketRotateClientApprovalKeys($mysqli, int $ticket_id, bool $onlyAny = false): int
+{
+    // IT-RT12: $onlyAny = a contact-only change inside the department: only the approvals addressed to the ticket's own contact ('any') lose their link; the technical and
+    // billing links went to the department's flagged contacts, who did not change. A department move re-keys them all.
+    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals JOIN tasks ON task_id = approval_task_id WHERE task_ticket_id = $ticket_id AND approval_scope = 'client'" . ($onlyAny ? " AND approval_type = 'any'" : ''));
+    $ids = [];
+    $pending = 0;
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        $ids[] = intval($r[0]);
+        $pending += $r[1] === 'pending' ? 1 : 0;
+    }
+    foreach ($ids as $id) {
+        approvalRotateKey($mysqli, $id);   // IT-RT16: also retires the per-recipient e-mailed links
+    }
+
+    return $pending;
+}
+
 function sanitize_filename($filename, $strict = false) {
     // Remove path information and dots around the filename
     $filename = basename($filename);
@@ -5435,6 +5925,7 @@ function saveBase64Images(string $html, string $baseFsPath, string $baseWebPath,
                 if (!is_dir($targetDir)) {
                     mkdir($targetDir, 0775, true);
                 }
+                uploadFolderGuard($targetDir);
                 $folderCreated = true;
             }
 

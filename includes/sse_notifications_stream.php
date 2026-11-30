@@ -25,7 +25,9 @@ if (!$redis) {
     exit;
 }
 
-$channel = "user.$api_user_id.notifications";
+sseGuardOrExit($redis);
+
+$channel = redisChannel("user.$api_user_id.notifications");
 
 $pubsub = $redis->pubSubLoop();
 $pubsub->subscribe($channel);

@@ -216,7 +216,7 @@ ob_start();
                     </div>
                 </div>
 
-                <?php if (!empty($config_smtp_host)) { ?>
+                <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
                     <div class="form-group">
                         <div class="form-check">
                             <input class="form-check-input" type="checkbox" name="contact_notify" value="1" id="checkNotifyContact">
@@ -291,12 +291,21 @@ ob_start();
                             <option value="0">- None -</option>
                             <?php
 
-                            $sql_locations = mysqli_query($mysqli, "SELECT location_id, location_name FROM locations WHERE location_client_id = $client_id AND location_archived_at IS NULL ORDER BY location_name ASC");
+                            // IT-RT12: the department's locations, the shared (client 0) and department-site ones (the same rule edit_ticket judges), and the ticket's CURRENT one even when
+                            // archived; a current location of another department is never named here: it is offered as "keep" (edit_ticket maps that back to the current id)
+                            $sql_locations = mysqli_query($mysqli, "SELECT location_id, location_name, location_archived_at FROM locations WHERE (location_client_id = $client_id OR location_client_id = 0 OR EXISTS (SELECT 1 FROM department_sites ds WHERE ds.location_id = locations.location_id AND ds.client_id = $client_id)) AND (location_archived_at IS NULL OR location_id = " . intval($location_id) . ") ORDER BY location_name ASC");
+                            // IT-RT13: a location that was DELETED (the row is gone) is not "another department": say so and let Save clear it (value 0)
+                            $location_gone = intval($location_id) > 0 && !mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM locations WHERE location_id = " . intval($location_id)));
+                            if ($location_gone) { ?>
+                                <option selected value="0">Deleted location - will be cleared</option>
+                            <?php } elseif (intval($location_id) > 0 && ticketReferenceOutsideClient($client_id, 0, 0, intval($location_id))) { ?>
+                                <option selected value="keep">Linked location (another department)</option>
+                            <?php }
                             while ($row = mysqli_fetch_assoc($sql_locations)) {
                                 $location_id_select = intval($row['location_id']);
                                 $location_name_select = nullable_htmlentities($row['location_name']);
                                 ?>
-                                <option <?php if ($location_id == $location_id_select) { echo "selected"; } ?> value="<?php echo $location_id_select; ?>"><?php echo $location_name_select; ?></option>
+                                <option <?php if ($location_id == $location_id_select) { echo "selected"; } ?> value="<?php echo $location_id_select; ?>"><?php echo $location_name_select . (!empty($row['location_archived_at']) ? ' (archived)' : ''); ?></option>
 
                                 <?php
                             }
@@ -319,12 +328,19 @@ ob_start();
                                     <option value="0">- None -</option>
                                     <?php
 
-                                    $sql_vendors = mysqli_query($mysqli, "SELECT vendor_id, vendor_name FROM vendors WHERE (" . vendorVisibleSql($client_id) . " AND vendor_archived_at IS NULL) OR vendor_id = $vendor_id ORDER BY vendor_name ASC");
+                                    // IT-RT12: as for the location: department + company-wide (client 0) vendors, the current one even when archived, a foreign current one only as "keep"
+                                    $sql_vendors = mysqli_query($mysqli, "SELECT vendor_id, vendor_name, vendor_archived_at FROM vendors WHERE (" . vendorVisibleSql($client_id) . " AND vendor_archived_at IS NULL) OR vendor_id = " . intval($vendor_id) . " ORDER BY vendor_name ASC");
+                                    $vendor_gone = intval($vendor_id) > 0 && !mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM vendors WHERE vendor_id = " . intval($vendor_id)));   // IT-RT13: deleted, not foreign
+                                    if ($vendor_gone) { ?>
+                                        <option selected value="0">Deleted vendor - will be cleared</option>
+                                    <?php } elseif (intval($vendor_id) > 0 && ticketReferenceOutsideClient($client_id, 0, 0, 0, intval($vendor_id))) { ?>
+                                        <option selected value="keep">Linked vendor (another department)</option>
+                                    <?php }
                                     while ($row = mysqli_fetch_assoc($sql_vendors)) {
                                         $vendor_id_select = intval($row['vendor_id']);
                                         $vendor_name_select = nullable_htmlentities($row['vendor_name']);
                                         ?>
-                                        <option <?php if ($vendor_id == $vendor_id_select) { echo "selected"; } ?> value="<?php echo $vendor_id_select; ?>"><?php echo $vendor_name_select; ?></option>
+                                        <option <?php if ($vendor_id == $vendor_id_select) { echo "selected"; } ?> value="<?php echo $vendor_id_select; ?>"><?php echo $vendor_name_select . (!empty($row["vendor_archived_at"]) ? " (archived)" : ""); ?></option>
 
                                         <?php
                                     }
@@ -362,11 +378,22 @@ ob_start();
                             <?php
 
                             $sql_projects = mysqli_query($mysqli, "SELECT project_id, project_name FROM projects WHERE (project_client_id = $client_id OR project_client_id = 0) AND project_completed_at IS NULL AND project_archived_at IS NULL ORDER BY project_name ASC");
+                            $project_listed = false;
                             while ($row = mysqli_fetch_assoc($sql_projects)) {
                                 $project_id_select = intval($row['project_id']);
+                                if ($project_id == $project_id_select) { $project_listed = true; }
                                 $project_name_select = nullable_htmlentities($row['project_name']); ?>
                                 <option <?php if ($project_id == $project_id_select) { echo "selected"; } ?> value="<?= $project_id_select ?>"><?= $project_name_select ?></option>
 
+                            <?php } ?>
+                            <?php if ($project_id > 0 && !$project_listed) { ?>
+                                <?php /* IT-RT6: a project of another department (a global ticket, or a ticket linked into it): the current link stays selected so saving this form does not remove it; its name is not shown */ ?>
+                                <?php   /* IT-RT8: the name is shown when this user may know it: an administrator, a project of this ticket's own department (a completed or archived one) or a global project */
+                                $lp = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_name, project_client_id, project_completed_at, project_archived_at FROM projects WHERE project_id = $project_id LIMIT 1"));
+                                // IT-RT9: the name shows to anybody who may reach the project's department (it said 'another department' for the ticket's own, completed or archived, project)
+                                $lp_known = $lp && userMayAccessClient($mysqli, intval($session_user_id), !empty($session_is_admin), intval($lp['project_client_id']));
+                                $lp_suffix = $lp_known ? (!empty($lp['project_archived_at']) ? ' (archived)' : (!empty($lp['project_completed_at']) ? ' (completed)' : '')) : ''; ?>
+                                <option selected value="<?= $lp_known ? $project_id : 'keep' ?>"><?= $lp_known ? nullable_htmlentities($lp['project_name']) . $lp_suffix : 'Linked project (another department)' ?></option>
                             <?php } ?>
                         </select>
                     </div>

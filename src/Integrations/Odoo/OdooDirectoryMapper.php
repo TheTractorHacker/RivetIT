@@ -293,17 +293,46 @@ class OdooDirectoryMapper {
         // ----- Step 2: match by email among non-archived contacts -----
         $contact_id = null;
         if ($email !== '') {
-            $matched = mysqli_fetch_assoc(mysqli_query($m,
-                "SELECT contact_id FROM contacts WHERE contact_email='$email_esc' AND contact_archived_at IS NULL LIMIT 1"
-            ));
-            if ($matched) {
-                $contact_id = intval($matched['contact_id']);
+            // IT-DS-33: contact_email is free text that department contacts and restricted agents can edit, so an email match must never
+            // mint an identity link on its own. Link only when exactly ONE live contact has that email, and never to a contact that owns a
+            // portal login unless it is already linked in this integration (a rehire under a new employee id). Anything else is skipped
+            // (the admin links it by hand in Odoo link checks) instead of guessing.
+            $cands = [];
+            $res = mysqli_query($m,
+                "SELECT c.contact_id, c.contact_user_id,
+                        EXISTS (SELECT 1 FROM contact_odoo_links l WHERE l.contact_id = c.contact_id AND l.odoo_integration_id = $intg_id) AS has_link
+                 FROM contacts c WHERE c.contact_email='$email_esc' AND c.contact_archived_at IS NULL LIMIT 2"
+            );
+            while ($res && ($row = mysqli_fetch_assoc($res))) {
+                $cands[] = $row;
+            }
+            if (count($cands) > 1) {
+                return ['skipped', null];
+            }
+            if (count($cands) === 1) {
+                if (intval($cands[0]['contact_user_id']) > 0 && !intval($cands[0]['has_link'])) {
+                    return ['skipped', null];
+                }
+                // IR8: Step 1 has shown nobody holds this employee id, so a candidate that already carries a link in this integration is
+                // linked to a DIFFERENT employee. An e-mail match is never proof of identity, so an existing identity link is never moved
+                // from here (a login-owning peer with a known e-mail could otherwise take over a new hire's employee id). Skip it; an
+                // administrator relinks a genuine rehire in Odoo link checks.
+                if (intval($cands[0]['has_link'])) {
+                    if (function_exists('logApp')) {
+                        logApp('Odoo', 'warning', "Odoo employee #$odoo_employee_id matches contact #" . (int) $cands[0]['contact_id'] . " by e-mail, but that contact is already linked to another employee; not relinked (use Odoo link checks).");
+                    }
+                    return ['skipped', null];
+                }
+                $contact_id = intval($cands[0]['contact_id']);
             }
         }
 
         if ($contact_id !== null) {
+            // IR8: write the identity link first; only a contact that really holds it takes the employee's name, status and department.
+            if (!$this->upsertEmployeeLink($contact_id, $odoo_employee_id)) {
+                return ['skipped', null];
+            }
             $this->applyEmployeeFields($contact_id, $name_esc, $email, $email_esc, $employment_status, $active, $contact_client_id, $mapped_set_sql);
-            $this->upsertEmployeeLink($contact_id, $odoo_employee_id);
             return ['matched', $contact_id];
         }
 
@@ -401,7 +430,8 @@ class OdooDirectoryMapper {
         return $has;
     }
 
-    private function upsertEmployeeLink(int $contactId, int $odooEmployeeId): void {
+    /** @return bool true when the contact now holds the link for this employee id */
+    private function upsertEmployeeLink(int $contactId, int $odooEmployeeId): bool {
         $m       = $this->mysqli;
         $intg_id = $this->odooIntegrationId;
 
@@ -413,11 +443,35 @@ class OdooDirectoryMapper {
             "SELECT id FROM contact_odoo_links WHERE contact_id=$contactId AND odoo_integration_id=$intg_id LIMIT 1"
         ));
 
-        if ($existing_link) {
-            mysqli_query($m, "UPDATE contact_odoo_links SET odoo_employee_id=$odooEmployeeId WHERE id=" . intval($existing_link['id']));
-        } else {
-            mysqli_query($m, "INSERT INTO contact_odoo_links SET contact_id=$contactId, odoo_integration_id=$intg_id, odoo_employee_id=$odooEmployeeId");
+        // UNIQUE(odoo_integration_id, odoo_employee_id) (DB 2.6.237, IT-DS-33): an Odoo employee belongs to one contact. If another contact already
+        // holds this employee id, leave that link alone and report it instead of letting the duplicate-key error abort the whole sync.
+        $holder = mysqli_fetch_assoc(mysqli_query($m,
+            "SELECT contact_id FROM contact_odoo_links WHERE odoo_integration_id=$intg_id AND odoo_employee_id=$odooEmployeeId AND contact_id<>$contactId LIMIT 1"
+        ));
+        if ($holder) {
+            if (function_exists('logApp')) {
+                logApp('Odoo', 'warning', "Odoo employee #$odooEmployeeId is already linked to contact #" . (int) $holder['contact_id'] . "; contact #$contactId was not linked to it.");
+            }
+            return false;
         }
+
+        try {
+            if ($existing_link) {
+                mysqli_query($m, "UPDATE contact_odoo_links SET odoo_employee_id=$odooEmployeeId WHERE id=" . intval($existing_link['id']));
+            } else {
+                mysqli_query($m, "INSERT INTO contact_odoo_links SET contact_id=$contactId, odoo_integration_id=$intg_id, odoo_employee_id=$odooEmployeeId");
+            }
+        } catch (\mysqli_sql_exception $e) {
+            if ((int) $e->getCode() !== 1062) {
+                throw $e;
+            }
+            if (function_exists('logApp')) {
+                logApp('Odoo', 'warning', "Odoo employee #$odooEmployeeId link for contact #$contactId was refused by the unique key (another contact holds it).");
+            }
+            return false;
+        }
+
+        return true;
     }
 
     // client_currency_code/client_net_terms are NOT NULL with no DB default,

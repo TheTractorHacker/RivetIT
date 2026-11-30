@@ -183,6 +183,18 @@ final class RedisSettings
 
     private static function admin(): RedisAdmin
     {
-        return new RedisAdmin(self::CLEARABLE);
+        // IT-RT5: the guards' keys carry this install's namespace (rivetRedisKeyPrefix()): clear those (and only this install's) as well as the bare legacy ones
+        $groups = self::CLEARABLE;
+        if (!function_exists('rivetRedisKeyPrefix') && is_file(__DIR__ . '/../../includes/redis_guards.php')) {
+            require_once __DIR__ . '/../../includes/redis_guards.php';
+        }
+        if (function_exists('rivetRedisKeyPrefix')) {
+            $p = rivetRedisKeyPrefix();
+            $groups['rate_limits']['patterns'][] = $p . 'rl:*';
+            $groups['rate_limits']['patterns'][] = $p . 'logroom-n:*';
+            $groups['locks']['patterns'][] = $p . 'lock:*';
+        }
+
+        return new RedisAdmin($groups);
     }
 }

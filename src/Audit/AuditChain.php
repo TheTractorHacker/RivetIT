@@ -53,7 +53,7 @@ final class AuditChain
     /** Hold the chain lock around a block (insert + seal). Returns false when the lock could not be had (the caller proceeds unlocked). */
     public function lock(int $seconds = 3): bool
     {
-        $r = $this->db->query("SELECT GET_LOCK('" . self::LOCK . "', $seconds)");
+        $r = $this->db->query("SELECT GET_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':" . self::LOCK . "'), $seconds)");
         $x = $r ? $r->fetch_row() : null;
 
         return $x !== null && (int) $x[0] === 1;
@@ -61,7 +61,7 @@ final class AuditChain
 
     public function unlock(): void
     {
-        $this->db->query("DO RELEASE_LOCK('" . self::LOCK . "')");
+        $this->db->query("DO RELEASE_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':" . self::LOCK . "'))");
     }
 
     /**

@@ -5,6 +5,7 @@
  */
 
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
+require_once __DIR__ . '/../../includes/project_tasks.php';   // IT-RT4: delete_project removes tasks through projectTaskDelete()
 
 if (isset($_POST['add_project'])) {
 
@@ -191,7 +192,7 @@ if (isset($_POST['add_project'])) {
         } // End Ticket Loop
     } // End If Project Template
 
-    logAction("Project", "Create", "$session_name created project $project_name", $client_id, $project_id);
+    logAction("Project", "Create", "$session_name created project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("You created Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong>");
 
@@ -236,6 +237,11 @@ if (isset($_POST['edit_project'])) {
         redirect();
     }
 
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a project with a pending client approval on a project-only task does not change department
+    if ($client_id !== $project_current_client_id && approvalGateLockedFor($mysqli, ['project' => $project_id])) {
+        approvalGateDeny("move project #$project_id to another department", $project_current_client_id, $project_id, 'Project');
+    }
+
     // Optional planning/budget fields
     $project_start = sanitizeInput($_POST['start_date'] ?? '');
     $project_estimated_hours = floatval($_POST['estimated_hours'] ?? 0);
@@ -248,9 +254,35 @@ if (isset($_POST['edit_project'])) {
 
     mysqli_query($mysqli, "UPDATE projects SET project_name = '$project_name', project_description = '$project_description', project_due = '$due_date', project_manager = $project_manager, project_client_id = $client_id, project_start = $project_start_sql, project_estimated_hours = $project_estimated_hours_sql, project_budget_amount = $project_budget_amount_sql, project_hourly_rate = $project_hourly_rate_sql WHERE project_id = $project_id");
 
-    logAction("Project", "Edit", "$session_name edited project $project_name", $client_id, $project_id);
+    // IT-RT12: a project moved to another department takes its project-only tasks along: the client approval links already e-mailed for them (unauthenticated, key only) must
+    // stop working, or the OLD department's contact could still approve the new department's task. Every approval of those tasks gets a new random key (answered ones too);
+    // nothing is re-sent, a pending one stays pending for a level-3 user to clear or ask again, and the agent is told.
+    $move_note = '';
+    if ($client_id !== $project_current_client_id) {
+        // IT-RT14: one shared helper with the task move; a level-3 mover withdraws a pending approval nobody can answer ALSO when the project goes to "no department" (the old
+        // "$client_id > 0" guard kept it, and the level-3 mover was told "only a level-3 user withdraws")
+        $task_res = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_project_id = $project_id AND (task_ticket_id IS NULL OR task_ticket_id = 0)");
+        $move_task_ids = [];
+        while ($task_res && ($tr = mysqli_fetch_row($task_res))) { $move_task_ids[] = intval($tr[0]); }
+        $rk_res = projectTaskRekeyApprovals($mysqli, $move_task_ids, lookupUserPermission('module_support') >= 3);   // IT-RT13: deleting an approval is a level-3 action (as on a ticket move)
+        $rekeyed = $rk_res['rekeyed'];
+        $rekeyed_pending = $rk_res['pending'];
+        $withdrawn_ids = $rk_res['withdrawn_ids'];
+        if ($rekeyed > 0) {
+            $kept_pending = $rekeyed_pending - count($withdrawn_ids);
+            logAction("Project", "Edit", "$session_name moved project " . logPlain($project_name) . " to another department: $rekeyed client approval link(s) of its project-only tasks were re-keyed ($rekeyed_pending pending, " . count($withdrawn_ids) . " withdrawn, $kept_pending kept for a level-3 user)", $client_id, $project_id);
+            foreach ($withdrawn_ids as $wid) {
+                logAction("Task", "Delete", "$session_name withdrew client approval #$wid while moving project " . logPlain($project_name) . " to another department (nothing re-sends it and the new department cannot answer it)", $client_id, $project_id);
+            }
+            $move_note = $rekeyed_pending > 0 ? ". $rekeyed_pending pending client approval(s) of its project-only tasks were re-keyed (the old e-mailed links stopped working; nothing was re-sent)"
+                . (count($withdrawn_ids) > 0 ? ", " . count($withdrawn_ids) . " of them withdrawn: a level-3 user asks again if needed" : '')
+                . ($kept_pending > 0 ? ", $kept_pending kept: only a level-3 user withdraws approvals" : '') . '.' : '';
+        }
+    }
 
-    flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> edited");
+    logAction("Project", "Edit", "$session_name edited project " . logPlain($project_name), $client_id, $project_id);
+
+    flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> edited" . $move_note);
 
     redirect();
 
@@ -277,7 +309,7 @@ if (isset($_GET['close_project'])) {
 
     mysqli_query($mysqli, "UPDATE projects SET project_completed_at = NOW() WHERE project_id = $project_id");
 
-    logAction("Project", "Close", "$session_name closed project $project_name", $client_id, $project_id);
+    logAction("Project", "Close", "$session_name closed project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> closed");
 
@@ -309,7 +341,7 @@ if (isset($_GET['reopen_project'])) {
 
     mysqli_query($mysqli, "UPDATE projects SET project_completed_at = NULL WHERE project_id = $project_id AND project_archived_at IS NULL");
 
-    logAction("Project", "Edit", "$session_name reopened project $project_name", $client_id, $project_id);
+    logAction("Project", "Edit", "$session_name reopened project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> reopened");
 
@@ -338,7 +370,7 @@ if (isset($_GET['archive_project'])) {
 
     mysqli_query($mysqli, "UPDATE projects SET project_archived_at = NOW() WHERE project_id = $project_id");
 
-    logAction("Project", "Archive", "$session_name archived project $project_name", $client_id, $project_id);
+    logAction("Project", "Archive", "$session_name archived project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> archived", 'error');
 
@@ -367,7 +399,7 @@ if (isset($_GET['restore_project'])) {
 
     mysqli_query($mysqli, "UPDATE projects SET project_archived_at = NULL WHERE project_id = $project_id");
 
-    logAction("Project", "Restore", "$session_name restored project $project_name", $client_id, $project_id);
+    logAction("Project", "Restore", "$session_name restored project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> restored");
 
@@ -398,10 +430,15 @@ if (isset($_GET['delete_project'])) {
 
     // Release linked tickets and remove the project's own tasks and milestones
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = 0, ticket_updated_at = ticket_updated_at WHERE ticket_project_id = $project_id");
+    // IT-RT4: through projectTaskDelete() so approvals, attachments, labels and comments go with each task
+    $project_tasks = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_project_id = $project_id ORDER BY task_id");
+    while ($project_tasks && ($pt = mysqli_fetch_assoc($project_tasks))) {
+        projectTaskDelete($mysqli, intval($pt['task_id']));
+    }
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_project_id = $project_id");
     mysqli_query($mysqli, "DELETE FROM project_milestones WHERE milestone_project_id = $project_id");
 
-    logAction("Project", "Delete", "$session_name deleted project $project_name", $client_id, $project_id);
+    logAction("Project", "Delete", "$session_name deleted project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("Project <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong> Deleted", 'error');
 
@@ -420,12 +457,17 @@ if (isset($_POST['link_ticket_to_project'])) {
     // Get Project Name and Client ID for logging
     $sql = mysqli_query($mysqli, "SELECT project_client_id, project_name FROM projects WHERE project_id = $project_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        // IT-RT3: an unknown project is an error, not a global one
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval($row['project_client_id']);
     $project_name = sanitizeInput($row['project_name']);
 
     // Don't Enforce Client Access if Project doesn't have an assigned client
     if ($client_id) {
-        enforceClientAccess();
+        enforceClientAccess($client_id);
     }
 
     // Add Tickets
@@ -437,11 +479,26 @@ if (isset($_POST['link_ticket_to_project'])) {
         // The ticket end needs the same department check as the project end: otherwise a department-restricted
         // agent could pull another department's ticket into a project they can read. Check every ticket
         // before linking any, so a refusal doesn't leave a half-linked batch.
+        // IT-RT6: and the ticket must be one this project may take: not already in another project (it used to be moved out of another department's project, taking its
+        // tasks along) and not across departments (the same rule edit_ticket / bulk_add_ticket_project apply: ticketProjectOutsideClient).
         foreach ($_POST['tickets'] as $ticket) {
             $check_ticket_id = intval($ticket);
-            $ticket_client_id = intval(getFieldById('tickets', $check_ticket_id, 'ticket_client_id'));
+            $trow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_client_id, ticket_project_id FROM tickets WHERE ticket_id = $check_ticket_id LIMIT 1"));
+            if (!$trow) {
+                flash_alert("Cannot find one of the selected tickets. Nothing was linked.", 'error');
+                redirect();
+            }
+            $ticket_client_id = intval($trow['ticket_client_id']);
             if ($ticket_client_id) {
                 enforceClientAccess($ticket_client_id);
+            }
+            if (intval($trow['ticket_project_id']) !== 0 && intval($trow['ticket_project_id']) !== $project_id) {
+                flash_alert("One of the selected tickets is already in another project. Nothing was linked.", 'error');
+                redirect();
+            }
+            if (ticketProjectOutsideClient($mysqli, $ticket_client_id, $project_id)) {
+                flash_alert("One of the selected tickets belongs to a different department than this project. Nothing was linked.", 'error');
+                redirect();
             }
         }
 
@@ -457,11 +514,11 @@ if (isset($_POST['link_ticket_to_project'])) {
 
             mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id WHERE ticket_id = $ticket_id");
 
-            logAction("Project", "Edit", "$session_name added ticket $ticket_prefix$ticket_number - $ticket_subject to project $project_name", $client_id, $project_id);
+            logAction("Project", "Edit", "$session_name added ticket $ticket_prefix$ticket_number - " . logPlain($ticket_subject) . " to project " . logPlain($project_name), $client_id, $project_id);
 
         }
 
-        logAction("Project", "Bulk Edit", "$session_name added $count ticket(s) to project $project_name", $client_id, $project_id);
+        logAction("Project", "Bulk Edit", "$session_name added $count ticket(s) to project " . logPlain($project_name), $client_id, $project_id);
 
         flash_alert("<strong>$count</strong> Ticket(s) added to <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong>");
     }
@@ -482,16 +539,21 @@ if (isset($_POST['link_closed_ticket_to_project'])) {
     // Get Project Name and Client ID for logging
     $sql = mysqli_query($mysqli, "SELECT project_client_id, project_name FROM projects WHERE project_id = $project_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        // IT-RT5: an unknown project is an error, not a global one (a ticket planted in a project id another department creates later)
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval($row['project_client_id']);
     $project_name = sanitizeInput($row['project_name']);
 
     // Don't Enforce Client Access if Project doesn't have an assigned client
     if ($client_id) {
-        enforceClientAccess();
+        enforceClientAccess($client_id);
     }
 
     // Get ticket details
-    $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_client_id, ticket_prefix, ticket_number, ticket_subject, ticket_updated_at FROM tickets WHERE ticket_number = $ticket_number");
+    $sql = mysqli_query($mysqli, "SELECT ticket_id, ticket_client_id, ticket_project_id, ticket_prefix, ticket_number, ticket_subject, ticket_updated_at FROM tickets WHERE ticket_number = $ticket_number");
     if (mysqli_num_rows($sql) == 0) {
         flash_alert("Cannot merge into that ticket.", 'error');
         redirect();
@@ -515,10 +577,21 @@ if (isset($_POST['link_closed_ticket_to_project'])) {
         redirect();
     }
 
+    // IT-RT9: the same rules as link_ticket_to_project, with their own words: not out of another project's hands (a ticket in a project of a department this user
+    // cannot reach: IT-RT8), and a ticket that is already in a different project is not pulled out of it here
+    if (ticketMoveOutOfProjectBlocked($mysqli, $ticket_id, $project_id)) {
+        flash_alert("That ticket is in a project of a department you cannot access", 'error');
+        redirect();
+    }
+    if (intval($row['ticket_project_id']) !== 0 && intval($row['ticket_project_id']) !== $project_id) {
+        flash_alert("That ticket is already in another project", 'error');
+        redirect();
+    }
+
     $ticket_updated_sql = $ticket_updated !== '' ? "'$ticket_updated'" : "NULL";
     mysqli_query($mysqli, "UPDATE tickets SET ticket_project_id = $project_id, ticket_updated_at = $ticket_updated_sql WHERE ticket_id = $ticket_id");
 
-    logAction("Project", "Edit", "$session_name added ticket $ticket_prefix$ticket_number - $ticket_subject to project $project_name", $client_id, $project_id);
+    logAction("Project", "Edit", "$session_name added ticket $ticket_prefix$ticket_number - " . logPlain($ticket_subject) . " to project " . logPlain($project_name), $client_id, $project_id);
 
     flash_alert("Ticket added to <strong>" . htmlspecialchars(stripslashes($project_name), ENT_QUOTES) . "</strong>");
 
@@ -538,7 +611,11 @@ if (isset($_POST['add_milestone'])) {
     $milestone_due = sanitizeInput($_POST['due']);
     $milestone_order = intval($_POST['order']);
 
-    // Resolve client from the project for access checks/logging
+    // Resolve client from the project for access checks/logging (IT-RT3: an unknown project is an error, not a global one)
+    if (!getFieldById('projects', $project_id, 'project_id')) {
+        flash_alert("Cannot find that project", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
     if ($client_id) {
         enforceClientAccess($client_id);
@@ -550,7 +627,7 @@ if (isset($_POST['add_milestone'])) {
 
     $milestone_id = mysqli_insert_id($mysqli);
 
-    logAction("Project", "Edit", "$session_name added milestone $milestone_name", $client_id, $project_id);
+    logAction("Project", "Edit", "$session_name added milestone " . logPlain($milestone_name), $client_id, $project_id);
 
     flash_alert("Milestone <strong>" . htmlspecialchars(stripslashes($milestone_name), ENT_QUOTES) . "</strong> created");
 
@@ -582,7 +659,7 @@ if (isset($_POST['edit_milestone'])) {
 
     mysqli_query($mysqli, "UPDATE project_milestones SET milestone_name = '$milestone_name', milestone_description = '$milestone_description', milestone_due = $milestone_due_sql, milestone_order = $milestone_order WHERE milestone_id = $milestone_id");
 
-    logAction("Project", "Edit", "$session_name edited milestone $milestone_name", $client_id, $project_id);
+    logAction("Project", "Edit", "$session_name edited milestone " . logPlain($milestone_name), $client_id, $project_id);
 
     flash_alert("Milestone <strong>" . htmlspecialchars(stripslashes($milestone_name), ENT_QUOTES) . "</strong> edited");
 
@@ -610,11 +687,11 @@ if (isset($_GET['toggle_milestone'])) {
 
     if ($milestone_status == 'completed') {
         mysqli_query($mysqli, "UPDATE project_milestones SET milestone_status = 'open', milestone_completed_at = NULL WHERE milestone_id = $milestone_id");
-        logAction("Project", "Edit", "$session_name reopened milestone $milestone_name", $client_id, $project_id);
+        logAction("Project", "Edit", "$session_name reopened milestone " . logPlain($milestone_name), $client_id, $project_id);
         flash_alert("Milestone <strong>" . htmlspecialchars(stripslashes($milestone_name), ENT_QUOTES) . "</strong> reopened");
     } else {
         mysqli_query($mysqli, "UPDATE project_milestones SET milestone_status = 'completed', milestone_completed_at = NOW() WHERE milestone_id = $milestone_id");
-        logAction("Project", "Edit", "$session_name completed milestone $milestone_name", $client_id, $project_id);
+        logAction("Project", "Edit", "$session_name completed milestone " . logPlain($milestone_name), $client_id, $project_id);
         flash_alert("Milestone <strong>" . htmlspecialchars(stripslashes($milestone_name), ENT_QUOTES) . "</strong> completed");
     }
 
@@ -644,7 +721,7 @@ if (isset($_GET['delete_milestone'])) {
 
     mysqli_query($mysqli, "DELETE FROM project_milestones WHERE milestone_id = $milestone_id");
 
-    logAction("Project", "Delete", "$session_name deleted milestone $milestone_name", $client_id, $project_id);
+    logAction("Project", "Delete", "$session_name deleted milestone " . logPlain($milestone_name), $client_id, $project_id);
 
     flash_alert("Milestone <strong>" . htmlspecialchars(stripslashes($milestone_name), ENT_QUOTES) . "</strong> deleted", 'error');
 

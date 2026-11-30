@@ -266,7 +266,14 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $body = json_decode(file_get_contents('php://input'), true) ?? [];
     }
     $reply_raw  = trim($body['reply'] ?? '');
-    $time_w_raw = trim($body['time_worked'] ?? '');
+    $time_w_raw = trim((string) ($body['time_worked'] ?? ''));
+    // IR21 / IT-DS-41: one entry is 00:00:00 .. 23:59:59 (HH:MM or HH:MM:SS); a negative or 24h+ value is refused, never stored
+    if ($time_w_raw !== '') {
+        require_once dirname(__DIR__, 2) . '/includes/time_worked.php';
+        $time_w_norm = timeWorkedNormalize($time_w_raw);
+        if ($time_w_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
+        $time_w_raw = $time_w_norm;
+    }
     $reply      = mysqli_real_escape_string($mysqli, $reply_raw);
     $time_w     = mysqli_real_escape_string($mysqli, $time_w_raw);
     $onsite     = isset($body['onsite']) ? intval($body['onsite']) : 0;
@@ -283,6 +290,12 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         $status_id_check = mysqli_fetch_assoc(mysqli_query($mysqli,
             "SELECT ticket_status_id, ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $status_id_raw LIMIT 1"));
         if (!$status_id_check) api_error(400, 'invalid status_id');
+        // IR22 / IT-DS-85: a reply that closes the ticket (Resolved, Closed, "Counts as closed") follows the outtake rule; refused before anything is saved
+        if (ticketStatusClosesTicket($mysqli, $status_id_raw) || in_array($status_id_check['ticket_status_name'], ['Resolved', 'Closed'], true)) {
+            if (($outtake_block = ticketOuttakeBlockReason($mysqli, $id)) !== null) {
+                api_error(409, "Cannot resolve ticket - $outtake_block. Complete the outtake first.");
+            }
+        }
     }
 
     // Normalize type: Customer/Client/Portal/Website all mean a client-side reply.
@@ -298,7 +311,9 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
     } elseif ($raw_type === 'note' || $raw_type === 'internal') {
         $type = 'Internal';
     } else {
-        $type = 'reply';
+        // The web agent reply stores 'Public' (agent/post/ticket.php); the customer portal, the employee feed and the guest view list only
+        // 'Public' and 'Client' rows, so the literal 'reply' this endpoint used to store was never shown to the customer (IT-DS-25).
+        $type = 'Public';
     }
 
     // Load ticket (validates it exists; also get contact fallback and current status).
@@ -331,7 +346,13 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
             $reply_by = $contact_id;
         } elseif ($t_contact_id) {
             $reply_by = $t_contact_id;
+        } else {
+            // IT-DS-116: never fall back to the API user's id here: ticket_reply_by of a 'Client' reply is read as a contact id, so a
+            // users.user_id would be shown as whichever unrelated contact has that number.
+            $reply_by = 0;
         }
+        // The reply is shown as the customer's own, so the real actor is recorded in the audit log (IT-DS-116).
+        logAction('Ticket', 'Reply', ($session_name ?? 'API') . " (user #$uid) posted a reply on ticket $t_prefix$t_number as customer contact #$reply_by through the API", $t_client_id, $id);
     }
 
     // Prepared statement: $reply is user-supplied free text. Bind the raw
@@ -393,7 +414,7 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
              ORDER BY FIELD(ticket_status_name,'In Progress','Open') LIMIT 1"));
         $new_status_id = $progress_row ? intval($progress_row['ticket_status_id']) : 2;
         mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $new_status_id WHERE ticket_id = $id");
-    } elseif ($type === 'reply') {
+    } elseif ($type === 'Public') {
         // Agent reply: move to Waiting on Customer so the client knows action is needed.
         $woc_row = mysqli_fetch_assoc(mysqli_query($mysqli,
             "SELECT ticket_status_id FROM ticket_statuses
@@ -423,7 +444,8 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
         }
     }
 
-    publishTicketEvent($id, 'reply', ['reply_id' => $reply_id, 'reply_type' => $type, 'by' => $session_name ?? 'API', 'by_type' => $type === 'Client' ? 'contact' : 'agent']);
+    $type_out = $type === 'Public' ? 'reply' : $type;   // the value API clients have always been given for an agent reply
+    publishTicketEvent($id, 'reply', ['reply_id' => $reply_id, 'reply_type' => $type_out, 'by' => $session_name ?? 'API', 'by_type' => $type === 'Client' ? 'contact' : 'agent']);
 
     if ($new_status_id) {
         $new_status_info = getTicketStatusInfo($mysqli, $new_status_id);
@@ -434,7 +456,8 @@ if ($method === 'POST' && $id !== null && $sub === 'reply') {
     // queueWebhookEvent() gates on webhook_enabled internally.
     queueWebhookEvent('ticket.replied', getWebhookTicketPayload($id));
 
-    $response = ['id' => $reply_id, 'type' => $type];
+    // 'type' keeps the value the mobile app has always received for an agent reply ('reply'); 'reply_type' is what is stored.
+    $response = ['id' => $reply_id, 'type' => $type_out, 'reply_type' => $type];
     if ($new_status_id) {
         $si = getTicketStatusInfo($mysqli, $new_status_id);
         $response['ticket_status'] = ['id' => $si['id'], 'name' => $si['name']];
@@ -465,7 +488,15 @@ if ($method === 'DELETE' && $id !== null && $sub === 'reply') {
 // LOG TIME
 if ($method === 'POST' && $id !== null && $sub === 'time') {
     $body       = json_decode(file_get_contents('php://input'), true) ?? [];
-    $time_worked = mysqli_real_escape_string($mysqli, trim($body['time_worked'] ?? ''));
+    $time_worked_raw = trim((string) ($body['time_worked'] ?? ''));
+    if ($time_worked_raw !== '') {
+        // IR21 / IT-DS-41: same range as the web handlers: HH:MM or HH:MM:SS, 00:00:00 .. 23:59:59
+        require_once dirname(__DIR__, 2) . '/includes/time_worked.php';
+        $time_worked_norm = timeWorkedNormalize($time_worked_raw);
+        if ($time_worked_norm === null) api_error(400, 'time_worked must be HH:MM or HH:MM:SS between 00:00:00 and 23:59:59');
+        $time_worked_raw = $time_worked_norm;
+    }
+    $time_worked = mysqli_real_escape_string($mysqli, $time_worked_raw);
     $note        = mysqli_real_escape_string($mysqli, trim($body['note'] ?? 'Time logged via mobile app'));
 
     if (!$time_worked) api_error(400, 'time_worked required (HH:MM:SS)');
@@ -556,6 +587,8 @@ if ($method === 'POST' && $id !== null && $sub === 'chat') {
         $sender_type = 'contact';
         $sender_id   = $contact_id;
         $sender_name = $contact_row['contact_name'];
+        // IT-DS-116: shown as the customer's own message, so the real actor is recorded.
+        logAction('Ticket', 'Chat', ($session_name ?? 'API') . " (user #$uid) posted a chat message on ticket #$id as customer contact #$contact_id through the API", 0, $id);
     } elseif ($legacy_api_key_auth) {
         // Authenticated with the shared legacy API key (e.g. ITPanel Pro
         // with no Contact ID configured), not a real technician sitting
@@ -803,6 +836,11 @@ if ($method === 'POST' && $id !== null && $sub === 'status') {
 
     $status_name_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_status_name FROM ticket_statuses WHERE ticket_status_id = $status"));
     if (!$status_name_row) api_error(400, 'invalid status_id');
+
+    // IR22 / IT-DS-85: closing (Closed, Resolved or a "Counts as closed" status) follows the outtake rule
+    if (ticketStatusClosesTicket($mysqli, (int) $status) && ($outtake_block = ticketOuttakeBlockReason($mysqli, $id)) !== null) {
+        api_error(409, "Cannot resolve ticket - $outtake_block. Complete the outtake first.");
+    }
 
     // Mirror the web app's close-ticket behavior exactly (ticket_status +
     // ticket_resolved_at + ticket_closed_at + ticket_closed_by all together) -
