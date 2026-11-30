@@ -248,6 +248,31 @@ function rivetRmmExecApprovalChain(array $a, array $names = []): string
 }
 
 /**
+ * A banner for a device page while script execution is suspended for it (any scope that reaches it). Core's own check; an unreadable state counts as suspended.
+ */
+function rivetRmmExecDeviceBanner(int $deviceId): string
+{
+    $mysqli = $GLOBALS['mysqli'] ?? null;
+    if ($deviceId <= 0 || !$mysqli instanceof \mysqli) {
+        return '';
+    }
+    try {
+        $rmm = rivetRmmModule($mysqli);
+        $dev = $rmm->technician()->visibleDevice((int) ($GLOBALS['session_user_id'] ?? 0), $deviceId);
+        $s = $dev === null ? null : $rmm->executionGate()->check($dev);
+    } catch (\Throwable) {
+        return '';
+    }
+    if ($s === null) {
+        return '';
+    }
+
+    return '<div class="alert alert-danger d-flex align-items-start" role="alert" id="rmm-exec-suspended"><i class="fas fa-ban me-2 mt-1" aria-hidden="true"></i><div><strong>Script execution is suspended for this device</strong>'
+        . (!empty($s['unreadable']) ? ' (the suspension state could not be read, so scripts are held)' : ' (suspension #' . (int) $s['suspension_id'] . ', ' . rmmH((string) $s['scope_type']) . ' scope): ' . rmmH((string) $s['reason']))
+        . '<div class="small">Script jobs are refused and queued ones were cancelled. Check-ins, monitoring and inventory carry on. <a href="/agent/rmm_exec_control.php">Execution control</a></div></div></div>';
+}
+
+/**
  * The gate every edition script path that does NOT go through Core's job queue must pass (the legacy Tactical runs and the automation `run_script` action).
  * Returns null when the run may go ahead, else the text to show. Every refusal and every allowed run is written to the execution audit trail.
  *

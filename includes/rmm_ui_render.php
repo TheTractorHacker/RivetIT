@@ -876,7 +876,7 @@ function rivetRmmUiJobs(array $vm, array $userNames): string
     $note = $perm['run_saved'] ? 'Last 15 jobs. Output has secrets redacted and is size-capped.' : 'Last 15 jobs. Job output is visible to roles that may run jobs.';
     $head = '<span class="small text-muted">' . rmmH($note) . '</span>';
 
-    return rivetRmmUiCard('Jobs and scripts', 'tasks', $table, '', $head, true, 'rmm-jobs-card');
+    return rivetRmmExecDeviceBanner((int) ($vm['device_id'] ?? 0)) . rivetRmmUiCard('Jobs and scripts', 'tasks', $table, '', $head, true, 'rmm-jobs-card');
 }
 
 // ------------------------------------------------------------------ dialogs (in-page; no window.confirm)
