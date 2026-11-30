@@ -67,6 +67,11 @@ function rivetRmmModule($mysqli = null): RmmModule
         // calls it; without it a due step would stay due and never be recorded as sent.
         'escalation' => new EndpointEscalation($mysqli),
     ];
+    // RivetCore 1.0.0-rc.80: the rmm.exec.* audit rows (requests, approvals, refusals, suspensions, outcomes) go through the edition's audit writer so they carry the
+    // request facts and fan out to the event bus; it writes to the module's own database (the execution audit reader and the outcome reconciliation read audit_events there).
+    if (class_exists(\RivetCore\Audit\AuditService::class)) {
+        $options['audit_service'] = \ITFlow\Audit\AuditService::coreService($mysqli);
+    }
     // RivetCore 1.0.0-rc.44 customizable frameworks: the selected profile's retention minimums. Lazy and tolerant: no profile selected, or the compliance tables
     // not installed yet, means no minimum (RetentionFloors treats a failed read as "none"); it adds nothing until an administrator selects a framework.
     // profilesReady() first: on a database that has not run Core migration 0046 the store read throws (table compliance_profile_selection missing)

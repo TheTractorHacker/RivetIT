@@ -415,6 +415,8 @@ mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_rmm_alerts_
 mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_rmm_scripts', module_description = 'Run RMM scripts on managed endpoints'");
 mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_rmm_sync', module_description = 'Trigger RMM integration syncs'");
 mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_rmm_remote_connect', module_description = 'Launch remote sessions to managed endpoints'");
+mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_rmm_exec_final', module_description = 'Give the final approval of RMM script runs'");
+mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_rmm_exec_control', module_description = 'Suspend RMM script execution and read the execution audit'");
 mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_training', module_description = 'Training: courses, content, quizzes, records and reports'");
 mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_training_kiosk', module_description = 'Training kiosks and learner PINs (grants impersonation ability)'");
 mysqli_query($mysqli, "INSERT INTO modules SET module_name = 'module_assets', module_description = 'Access to assets, without ticketing or documentation'"); // DB 2.6.95 (roles audit P4)
