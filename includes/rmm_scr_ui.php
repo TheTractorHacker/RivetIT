@@ -15,6 +15,7 @@
 
 require_once __DIR__ . '/rivet_time.php';
 require_once __DIR__ . '/rmm_ui_render.php';
+require_once __DIR__ . '/rmm_exec_ui.php';      // 1.0.0-rc.80: execution context selector, labels, approval chain
 require_once __DIR__ . '/rmm_starter_ui.php';   // rc.13: the Starter badge, the risk chip and the update-waiting marker (rmm_starter_ui.php needs this file too; both are require_once)
 
 use RivetCore\Rmm\Scripts\CronSchedule;
@@ -187,7 +188,7 @@ function rivetRmmScrNextRun(array $s, ?int $now = null): array
 function rivetRmmScrJobPill(string $state): string
 {
     $m = ['succeeded' => ['ok', 'Succeeded'], 'failed' => ['crit', 'Failed'], 'timed_out' => ['warn', 'Timed out'], 'cancelled' => ['off', 'Cancelled'], 'expired' => ['off', 'Expired'],
-        'running' => ['info', 'Running'], 'queued' => ['info', 'Queued'], 'done' => ['ok', 'Done'], 'missed' => ['warn', 'Missed'], 'deferred' => ['warn', 'Waiting for a maintenance window']][$state] ?? ['off', ucfirst(str_replace('_', ' ', $state))];
+        'refused' => ['crit', 'Refused'], 'running' => ['info', 'Running'], 'queued' => ['info', 'Queued'], 'done' => ['ok', 'Done'], 'missed' => ['warn', 'Missed'], 'deferred' => ['warn', 'Waiting for a maintenance window']][$state] ?? ['off', ucfirst(str_replace('_', ' ', $state))];
 
     return rivetRmmUiPill($m[0], $m[1]);
 }
@@ -727,6 +728,7 @@ function rivetRmmScrEditor(?array $script, string $csrf, array $ctx, ?array $dra
         . '<textarea class="form-control rmm-code" rows="16" id="scr_body" name="body" spellcheck="false" autocomplete="off" autocapitalize="off" wrap="off" required>' . "\n" . rmmH((string) ($cur['body'] ?? '')) . '</textarea>'
         . '<div class="form-text" id="scr_counter" aria-live="polite" data-scr-counter="#scr_body" data-max-bytes="' . $maxBytes . '" data-ps-chars="' . ScriptLanguage::POWERSHELL_MAX_CHARS . '"'
         . ($new ? ' data-lang-source="#scr_language"' : ' data-lang="' . rmmH($lang) . '"') . '>Limits: ' . number_format($maxBytes) . ' bytes; a PowerShell script is at most ' . number_format(ScriptLanguage::POWERSHELL_MAX_CHARS) . ' characters (it travels in an encoded command line).</div></div>'
+        . rivetRmmExecContextField('scr_def', array_values(array_unique(array_merge(rivetRmmExecOfferedHere(), [(string) ($cur['execution_context'] ?? ($script['execution_context'] ?? 'system'))]))), (string) ($cur['execution_context'] ?? ($script['execution_context'] ?? 'system')), '', 'execution_context', 'Default context of this version', 'col-md-12')
         . '<div class="col-md-8"><label class="form-label" for="scr_note">Version note</label><input class="form-control" type="text" id="scr_note" name="note" maxlength="200" placeholder="What changed (kept with the new version)">'
         . '<div class="form-text">Saving with a changed text or changed parameters makes a new, immutable, signed version. Saving only the settings below does not.</div></div>'
         . '<div class="col-md-4"><label class="form-label" for="scr_timeout">Default timeout, seconds</label><input class="form-control" type="number" min="1" id="scr_timeout" name="timeout_s" value="' . rmmH((string) ($script['timeout_s'] ?? '')) . '" placeholder="instance default"></div>'
@@ -772,6 +774,7 @@ function rivetRmmScrRunPanel(array $script, array $versions, array $scope, strin
         . rivetRmmAutoHidden($csrf, $self) . '<input type="hidden" name="action" value="run_script"><input type="hidden" name="script_id" value="' . $id . '">'
         . '<div class="row g-3"><div class="col-md-4"><label class="form-label" for="scr_run_version">Version</label><select class="form-select" id="scr_run_version" name="script_version">' . $vOpts . '</select></div>'
         . '<div class="col-md-4"><label class="form-label" for="scr_run_timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="scr_run_timeout" name="timeout_s" value="' . (int) $script['timeout_s'] . '"></div>'
+        . rivetRmmExecContextField('scr_run', rivetRmmExecOfferedHere(), '', '', 'execution_context', 'Run as', 'col-md-4', 'The version\'s default')
         . '<div class="col-md-12">' . rivetRmmAutoScopePicker('tgt', RIVET_RMM_SCR_TARGETS, 'device', 0, $scope, 'Run on') . '<div class="form-text">A device only receives the script when it can run it: ' . rmmH(rivetRmmScrLanguage((string) $script['language'])) . ' runs on ' . rmmH(rivetRmmScrPlatformWords((string) $script['language'])) . ' devices.</div></div>'
         . '<div class="col-12"><h6 class="mb-2">Parameters</h6>' . $params . '</div>';
     if ($destr) {
@@ -1221,6 +1224,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         . '<option value="skip"' . (($s['overlap'] ?? 'skip') === 'skip' ? ' selected' : '') . '>Skip that device this time</option><option value="queue"' . (($s['overlap'] ?? '') === 'queue' ? ' selected' : '') . '>Queue behind it</option></select></div>'
         . '<div class="col-md-3"><label class="form-label" for="sch_exp">Offline devices wait up to, hours</label><input class="form-control" type="number" min="0.02" max="168" step="any" id="sch_exp" name="expires_h" value="' . (isset($s['expires_s']) ? rmmH((string) round($s['expires_s'] / 3600, 2)) : '') . '" placeholder="automatic">'
         . '<div class="form-text">A device that is offline gets the job when it returns, until this window closes.</div></div>'
+        . rivetRmmExecContextField('sch_ctx', array_values(array_unique(array_merge(rivetRmmExecOfferedHere(), [(string) ($s['execution_context'] ?? 'system')]))), (string) ($s['execution_context'] ?? ''), (string) ($s['user_session'] ?? ''), 'execution_context', 'Run as', 'col-md-6', 'The version\'s default')
         . '<div class="col-md-3"><label class="form-label" for="sch_to">Timeout, seconds</label><input class="form-control" type="number" min="1" id="sch_to" name="timeout_s" value="' . rmmH((string) ($s['timeout_s'] ?? '')) . '" placeholder="script default"></div>'
         . '<div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_en" name="enabled" value="1"' . (($s['enabled'] ?? true) ? ' checked' : '') . '><label class="form-check-label" for="sch_en">Enabled (untick to save it paused)</label></div></div>'
         . '<div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_conf" name="confirm" value="1"><label class="form-check-label" for="sch_conf">If the script is destructive: I confirm it may run unattended on this schedule</label></div></div>'
@@ -1348,6 +1352,9 @@ function rivetRmmScrApprovalsView(array $ctx, array $get): array
     foreach ($vm['items'] as $a) {
         $ids[] = (int) $a['requested_by'];
         $ids[] = (int) ($a['decided_by'] ?? 0);
+        foreach ((array) ($a['steps'] ?? []) as $st) {
+            $ids[] = (int) ($st['by'] ?? 0);   // who approved which stage (RivetCore 1.0.0-rc.80 approval chain)
+        }
     }
     $vm['names'] = rivetRmmScrUserNames($ctx['mysqli'], $ids);
     $pending = array_filter($vm['items'], static fn (array $a): bool => $a['state'] === 'pending_approval');
@@ -1424,7 +1431,7 @@ function rivetRmmScrApprovalsPage(array $vm, array $ctx): string
             . '<td>' . ($decided !== '' ? rmmH($decided) . '<div class="small text-muted">' . rivetRmmAutoUtc($a['decided_at']) . '</div>' : '<span class="text-muted">-</span>') . (!empty($a['decision_note']) ? '<div class="small">' . rmmH((string) $a['decision_note']) . '</div>' : '') . '</td></tr>';
         if ($pending) {
             $d = $vm['detail'][$id] ?? null;
-            $rows .= '<tr class="rmm-approval-detail"><td colspan="7" class="ps-3 pe-3 py-2"><details><summary class="fw-semibold">Details and decision</summary><div class="pt-2">' . ($d === null ? '' : rivetRmmScrApprovalDetail($a, $d)) . rivetRmmScrApprovalActions($a, $mine, $perm, $csrf, $d, $by) . '</div></details></td></tr>';
+            $rows .= '<tr class="rmm-approval-detail"><td colspan="7" class="ps-3 pe-3 py-2"><details><summary class="fw-semibold">Details and decision</summary><div class="pt-2">' . ($d === null ? '' : rivetRmmScrApprovalDetail($a, $d + ['names' => $vm['names']])) . rivetRmmScrApprovalActions($a, $mine, $perm, $csrf, $d, $by) . '</div></details></td></tr>';
         } elseif (isset($a['result']['created'])) {
             $rows .= '<tr><td colspan="7" class="ps-3 small text-muted">Result: ' . (int) $a['result']['created'] . ' job(s) queued' . (isset($a['result']['device_count']) ? ' for ' . (int) $a['result']['device_count'] . ' device(s)' : '') . '.</td></tr>';
         }
@@ -1459,6 +1466,11 @@ function rivetRmmScrApprovalDetail(array $a, array $d): string
         ['Runs on', rmmH($d['target']) . ' <span class="text-muted small">(' . (int) $a['device_count'] . ' device' . ((int) $a['device_count'] === 1 ? '' : 's') . ')</span>'],
         ['Destructive', $d['destructive'] ? rivetRmmUiPill('crit', 'Yes') : 'No'],
     ]);
+    $o .= rivetRmmExecApprovalChain($a, (array) ($d['names'] ?? []));
+    if (in_array((string) ($a['kind'] ?? ''), ['run', 'adhoc'], true) && isset($d['req']['script']) && is_string($d['req']['script'])) {
+        // an ad hoc request: the text frozen when it was asked for is exactly what runs, whatever the script table says later
+        $o .= '<div class="small text-muted mt-2">Frozen script text (SHA-256 ' . rivetRmmScrHash((string) ($d['req']['body_sha256'] ?? '')) . '):</div><pre class="rmm-code rmm-pre rmm-preview" tabindex="0">' . rmmH(mb_substr($d['req']['script'], 0, 6000)) . '</pre>';
+    }
     if ($d['body'] !== null) {
         $o .= '<div class="small text-muted mt-2">Script text' . ($d['body_cut'] ? ' (the first part)' : '') . ':</div><pre class="rmm-code rmm-pre rmm-preview" tabindex="0">' . rmmH($d['body']) . '</pre>';
     } elseif ($d['body_note'] !== '') {
@@ -1543,6 +1555,7 @@ function rivetRmmScrDeviceSection(array $vm, \mysqli $mysqli, string $csrf): str
         . '<input type="hidden" name="action" value="run_script"><input type="hidden" name="device_id" value="' . (int) $vm['device_id'] . '"><div class="row g-3">'
         . '<div class="col-md-8"><label class="form-label" for="rmm-ds-script">Script</label><select class="form-select" id="rmm-ds-script" name="library_script_id">' . $opts . '</select>'
         . '<div class="form-text">Only scripts that run on a ' . rmmH($platformWord) . ' device are listed. <a href="' . $self . '">Open the script library</a></div></div>'
+        . rivetRmmExecContextField('rmm_ds', rivetRmmExecOfferedHere((int) $vm['device_id']), '', '', 'execution_context', 'Run as', 'col-md-6', 'The version\'s default')
         . '<div class="col-md-4"><label class="form-label" for="rmm-ds-timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="rmm-ds-timeout" name="timeout_s" placeholder="script default"></div>'
         . $blocks . '<div class="col-12"><button type="submit" class="btn btn-primary" data-scr-go="1" id="rmm-ds-go"'
         . ($first['destructive'] ? ' data-rmm-confirm="' . rmmH(rivetRmmScrRunSentence((string) $first['name'], (string) $first['current_version'], 'this device (' . $vm['hostname'] . ')', true)) . '" data-rmm-confirm-label="Run script" data-rmm-confirm-check="I confirm this destructive script may run now."' : '')
@@ -1754,6 +1767,7 @@ function rivetRmmScrRunDialogLibrary(array $vm, array $lib, string $csrf): strin
         . '<div class="form-text" id="rmm-run-lib-help">' . count($lib['scripts']) . ' script' . (count($lib['scripts']) === 1 ? '' : 's') . ' for ' . ($vm['platform'] === 'linux' ? 'Linux' : 'Windows') . ' devices, grouped by what they can do to the device.'
         . ($lib['truncated'] ? ' The list is cut short: use Scripts to find the rest.' : '') . '</div></div>'
         . '<div class="col-12" id="rmm-run-lib-detail" aria-live="polite">' . $blocks . '</div>'
+        . rivetRmmExecContextField('rmm_rl', rivetRmmExecOfferedHere((int) $vm['device_id']), '', '', 'execution_context', 'Run as', 'col-md-6', 'The version\'s default')
         . '<div class="col-md-4"><label class="form-label" for="rmm-run-lib-timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="rmm-run-lib-timeout" name="timeout_s" placeholder="script default"></div>'
         . '</div></div><div class="modal-footer"><button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>'
         . '<button type="submit" class="btn btn-primary" id="rmm-run-lib-go"><i class="fas fa-play me-1" aria-hidden="true"></i>Queue job</button></div></form>';
@@ -1912,6 +1926,9 @@ function rivetRmmScrScriptBodyFromPost(bool $new): array
     $t = rivetRmmAutoStr('timeout_s', 12);
     if ($t !== '') {
         $b['timeout_s'] = preg_match('/^\d{1,9}$/', $t) === 1 ? (int) $t : $t;
+    }
+    if (in_array((string) ($_POST['execution_context'] ?? ''), RIVET_RMM_EXEC_CONTEXTS, true)) {
+        $b['execution_context'] = (string) $_POST['execution_context'];   // the version's default (a change publishes a new version)
     }
     if ($new) {
         $b['language'] = rivetRmmAutoStr('language', 12);

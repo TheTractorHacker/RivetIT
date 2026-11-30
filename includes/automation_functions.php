@@ -385,6 +385,18 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
             ));
             if (!$link || empty($link['tactical_agent_id'])) return null;
 
+            // RivetCore 1.0.0-rc.80: this action runs a script through Tactical RMM, outside Core's job queue; it passes Core's execution gate (suspension, enforced chain,
+            // execution audit) first. An automation acts as no user, so it can never satisfy an approval chain.
+            require_once __DIR__ . '/rmm_bootstrap.php';
+            require_once __DIR__ . '/rmm_exec_ui.php';
+            $gate_loc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_location_id, asset_client_id FROM assets WHERE asset_id = $asset_id"));
+            $gate_refusal = rivetRmmExecLegacyGate($mysqli, 0, $asset_id, intval($gate_loc['asset_client_id'] ?? 0), intval($gate_loc['asset_location_id'] ?? 0),
+                "Automation rule '$rule_name' run_script (script $script_id) on asset $asset_id", 'automation');
+            if ($gate_refusal !== null) {
+                logApp("Automation", "warning", "Rule '$rule_name': run_script not run on asset $asset_id: " . $gate_refusal);
+                return null;
+            }
+
             try {
                 $client = getRmmClient(intval($link['integration_id']));
                 $resp   = $client->runScript($link['tactical_agent_id'], intval($script['tactical_script_id']));

@@ -113,7 +113,7 @@ switch ($action) {
             'destructive' => !empty($_POST['destructive']),
             'confirm' => !empty($_POST['confirm']),
             'params' => [],
-        ];
+        ] + rivetRmmExecReadPost();
         $out($tech->submitJob($who, $device_id, $in));
         // no break: exit above
     case 'cancel_job':
