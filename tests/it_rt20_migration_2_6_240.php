@@ -8,7 +8,7 @@ require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 $root = dirname(__DIR__);
 $src = (string) file_get_contents($root . '/admin/database_updates.php');
-preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.239'\\) \\{.*?\n    \\}\n/s", $src, $mm);
+preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.247'\\) \\{.*?\n    \\}\n/s", $src, $mm);
 $block = $mm[0] ?? '';
 dsF_ok($block !== '' && str_contains($block, "'2.6.248'") && str_contains($block, 'ADD COLUMN IF NOT EXISTS `contact_vetted_hash` char(64)'), 'M0: the 2.6.247 -> 2.6.248 block is there and idempotent in shape');
 dsF_ok(str_contains((string) file_get_contents($root . '/includes/database_version.php'), '"2.6.248"'), 'M0b: LATEST_DATABASE_VERSION is 2.6.248');

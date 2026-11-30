@@ -9,7 +9,7 @@ if (!defined("APP_NAME")) define("APP_NAME", "RivetIT");
 $file = dirname(__DIR__) . '/admin/post/backup.php';
 preg_match("/^const BACKUP_SKIP_DATA_TABLES = .*?;$/m", file_get_contents($file), $c); eval($c[0]);
 $src = file_get_contents($file);
-foreach (['fwrite_ln', 'backup_column_is_generated', 'dump_database_streaming'] as $fn) { preg_match('/^function ' . $fn . '\(.*?^}\n/ms', $src, $mm); eval($mm[0]); }
+foreach (['fwrite_ln', 'backup_column_is_generated', 'backup_order_views', 'dump_database_streaming'] as $fn) { preg_match('/^function ' . $fn . '\(.*?^}\n/ms', $src, $mm); eval($mm[0]); }
 foreach (['device_metric_samples', 'bk_other'] as $t) { $m->query("DROP TABLE IF EXISTS $t"); $m->query("CREATE TABLE $t (id INT PRIMARY KEY, v VARCHAR(10))"); $m->query("INSERT INTO $t VALUES (1,'a'),(2,'b')"); }
 $f = tempnam(sys_get_temp_dir(), 'bk'); $head = null; dump_database_streaming($m, $f, $head); $d = file_get_contents($f); unlink($f);
 $fail = 0; $ok = function (bool $c, string $s) use (&$fail) { echo ($c ? 'PASS  ' : 'FAIL  ') . $s . "\n"; if (!$c) $fail++; };

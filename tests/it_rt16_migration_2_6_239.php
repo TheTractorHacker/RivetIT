@@ -8,7 +8,7 @@ require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 $root = dirname(__DIR__);
 $src = (string) file_get_contents($root . '/admin/database_updates.php');
-preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.238'\\) \\{.*?\n    \\}\n/s", $src, $mm);
+preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.246'\\) \\{.*?\n    \\}\n/s", $src, $mm);
 $block = $mm[0] ?? '';
 dsF_ok($block !== '' && str_contains($block, "'2.6.247'") && str_contains($block, 'CREATE TABLE IF NOT EXISTS `task_approval_recipients`') && str_contains($block, 'ADD COLUMN IF NOT EXISTS `approval_recipient_bound`'), 'M0: the 2.6.246 -> 2.6.247 block is there and idempotent in shape');
 preg_match('/"LATEST_DATABASE_VERSION", "([0-9.]+)"/', (string) file_get_contents($root . '/includes/database_version.php'), $lv);
