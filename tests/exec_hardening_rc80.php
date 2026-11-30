@@ -41,7 +41,20 @@ $ok($code === 0 && (string) $one('SELECT config_current_database_version FROM se
 $ok((int) $one("SELECT COUNT(*) FROM modules WHERE module_name IN ('module_rmm_exec_final', 'module_rmm_exec_control')") === 2 && (int) $one('SELECT COUNT(*) FROM rivet_core_migrations') === $applied, 'and nothing is duplicated');
 
 // ---------------------------------------------------------------- 2. the six abilities in the access policy
-$modId = static fn (string $n): int => (int) $one("SELECT module_id FROM modules WHERE module_name = '" . $db->real_escape_string($n) . "'");
+// a rerun on the same scratch database: remove the fixtures of an earlier run first
+$q("DELETE urp FROM user_role_permissions urp JOIN user_roles r ON r.role_id = urp.user_role_id WHERE r.role_name LIKE 'x80\\_%'");
+$q("DELETE FROM users WHERE user_name LIKE 'x80\\_%'");
+$q("DELETE FROM user_roles WHERE role_name LIKE 'x80\\_%'");
+$q("UPDATE rmm_exec_policy SET exec_approval_enforcement = 0 WHERE client_id = 0");
+$modId = static function (string $n) use ($one, $q, $db): int {   // other suites delete modules from the shared scratch database: recreate what is missing
+    $id = (int) $one("SELECT module_id FROM modules WHERE module_name = '" . $db->real_escape_string($n) . "'");
+    if ($id === 0) {
+        $q("INSERT INTO modules SET module_name = '" . $db->real_escape_string($n) . "', module_description = 'x80 fixture'");
+        $id = (int) $db->insert_id;
+    }
+
+    return $id;
+};
 $mkUser = static function (string $name, array $levels, bool $admin = false) use ($q, $one, $db, $modId): int {
     $q("INSERT INTO user_roles SET role_name = '$name', role_is_admin = " . ($admin ? 1 : 0));
     $role = (int) $db->insert_id;

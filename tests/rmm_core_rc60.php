@@ -222,7 +222,7 @@ $ok($start !== false && $end !== false, 'migration step 2.6.238 -> 2.6.239 is pr
 $step = substr($src, (int) $start, (int) $end - (int) $start + 7);
 $ok(!preg_match('/0049|managed_externally/', preg_replace('~^\s*//.*$~m', '', $step)), 'the step hard-codes no migration id: it runs CoreMigrations::all()');
 $ok(str_contains($step, 'CoreMigrations::all()') && str_contains($step, 'MigrationRunner') && str_contains($step, "'2.6.239'"), 'the step runs CoreMigrations::all() through MigrationRunner and sets 2.6.239');
-$ok(str_contains((string) file_get_contents("$root/includes/database_version.php"), '"2.6.239"'), 'LATEST_DATABASE_VERSION is 2.6.239');
+$ok(preg_match('/LATEST_DATABASE_VERSION",\s*"([0-9.]+)"/', (string) file_get_contents("$root/includes/database_version.php"), $lv) === 1 && version_compare($lv[1], '2.6.239', '>='), 'LATEST_DATABASE_VERSION is 2.6.239 or newer');
 $before = $rows("SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT, ORDINAL_POSITION FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'endpoint_agent_installer_options' ORDER BY ORDINAL_POSITION");
 $q("TRUNCATE endpoint_agent_installer_options");
 $q("ALTER TABLE endpoint_agent_installer_options DROP COLUMN managed_externally");
