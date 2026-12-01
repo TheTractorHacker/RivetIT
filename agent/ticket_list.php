@@ -21,12 +21,16 @@ while ($_st = mysqli_fetch_assoc($_sql_statuses)) $_statuses_list[] = $_st;
 
 // Pre-load all ticket categories for inline category dropdowns
 $_cats_list = [];
-$_sql_cats_g = mysqli_query($mysqli, "SELECT category_id, category_name FROM categories WHERE category_type = 'Ticket' AND category_parent = 0 AND category_archived_at IS NULL ORDER BY category_name");
+$_sql_cats_g = mysqli_query($mysqli, "SELECT category_id, category_name, category_color FROM categories WHERE category_type = 'Ticket' AND category_parent = 0 AND category_archived_at IS NULL ORDER BY category_name");
 $_cat_groups = [];
 while ($_g = mysqli_fetch_assoc($_sql_cats_g)) $_cat_groups[] = $_g;
-$_sql_cats_s = mysqli_query($mysqli, "SELECT category_id, category_name, category_parent FROM categories WHERE category_type = 'Ticket' AND category_parent > 0 AND category_archived_at IS NULL ORDER BY category_name");
+$_sql_cats_s = mysqli_query($mysqli, "SELECT category_id, category_name, category_parent, category_color FROM categories WHERE category_type = 'Ticket' AND category_parent > 0 AND category_archived_at IS NULL ORDER BY category_name");
 $_cat_subs = [];
 while ($_s = mysqli_fetch_assoc($_sql_cats_s)) $_cat_subs[intval($_s['category_parent'])][] = $_s;
+// Category colour by id (Administration > Ticket Categories): the Set Category swatches and the row dot use it, never a default grey.
+$_cat_color_by_id = [];
+foreach ($_cat_groups as $_g) { $_cat_color_by_id[intval($_g['category_id'])] = $_g['category_color'] ?? ''; }
+foreach ($_cat_subs as $_subs) { foreach ($_subs as $_s2) { $_cat_color_by_id[intval($_s2['category_id'])] = $_s2['category_color'] ?? ''; } }
 
 // Map every category id (top-level or sub) to its top-level "Board" name
 $_cat_board_name = [];
@@ -310,7 +314,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 <!-- Category pill -->
                                 <td>
                                     <?php
-                                    $cat_color = ($row['category_color'] ?? '') ?: '#6c757d';
+                                    $cat_color = ($row['category_color'] ?? '') ?: (($_cat_color_by_id[intval($row['ticket_category'] ?? 0)] ?? '') ?: '#6c757d');
                                     $cat_label = $ticket_category_name ?: 'Uncategorized';
                                     if (lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at)) { ?>
                                     <div class="dropdown">
@@ -328,13 +332,13 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                             <?php foreach ($_cat_groups as $_g) {
                                                 $_gid = intval($_g['category_id']);
                                                 $_gname = nullable_htmlentities($_g['category_name']);
-                                                $_gcolor = $_g['category_color'] ?? '#6c757d';
+                                                $_gcolor = ticketPillColor($_g['category_color'] ?? '');
                                                 if (isset($_cat_subs[$_gid])) {
                                                     echo '<h6 class="dropdown-header">' . $_gname . '</h6>';
                                                     foreach ($_cat_subs[$_gid] as $_s) {
                                                         $active = intval($_s['category_id']) === $ticket_category_id ? ' active' : '';
                                                         echo '<a class="dropdown-item quick-cat-item' . $active . '" href="#" data-ticket-id="' . $ticket_id . '" data-cat-id="' . intval($_s['category_id']) . '" data-cat-name="' . nullable_htmlentities($_s['category_name']) . '" data-cat-color="' . htmlspecialchars($_gcolor) . '">'
-                                                           . '<span class="tk-swatch" style="--sw:' . htmlspecialchars($_gcolor) . '"></span>' . nullable_htmlentities($_s['category_name'])
+                                                           . '<span class="tk-swatch" style="--sw:' . htmlspecialchars(ticketPillColor(($_s['category_color'] ?? '') ?: $_gcolor)) . '"></span>' . nullable_htmlentities($_s['category_name'])
                                                            . '</a>';
                                                     }
                                                 } else {
