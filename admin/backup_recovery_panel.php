@@ -29,6 +29,8 @@ if ($rec_ready) {
 $rec_enabled = RecoverySettings::get($mysqli, 'drill_enabled') === '1';
 $rec_cfg = (new RestoreDrill($mysqli, dirname(__DIR__), ['live_user' => $dbusername ?? '']))->configuration();
 $rec_badge = fn (string $s) => ['pass' => 'success', 'warn' => 'warning', 'fail' => 'danger', 'error' => 'danger', 'not_configured' => 'secondary', 'running' => 'info', 'skip' => 'secondary'][$s] ?? 'secondary';
+// The running pill is Bootstrap's info colour, which is dark text on a mid blue here: give it a deeper blue with white text (readable in both themes).
+$rec_badge_style = fn (string $s) => $s === 'running' ? ' style="background-color:#1b5e9b !important;color:#fff !important"' : '';
 $rec_ago = function (?int $sec): string {
     if ($sec === null) { return 'never'; }
     return $sec < 5400 ? max(1, (int) round($sec / 60)) . ' min ago' : ($sec < 172800 ? round($sec / 3600, 1) . ' h ago' : round($sec / 86400, 1) . ' days ago');
@@ -71,9 +73,9 @@ $rec_ago = function (?int $sec): string {
                 <div class="rec-tile-value">
                     <?php if ($rec_drill): ?>
                         <?php if ($rec_drill['age_s'] === null): ?>
-                            <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"><span class="spinner-border spinner-border-sm me-1" style="width:.7rem;height:.7rem" aria-hidden="true"></span>Running now</span>
+                            <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"<?= $rec_badge_style($rec_drill['drill_status']) ?>><span class="spinner-border spinner-border-sm me-1" style="width:.7rem;height:.7rem" aria-hidden="true"></span>Running now</span>
                         <?php else: ?>
-                            <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"><?= nullable_htmlentities(ucfirst(str_replace('_', ' ', $rec_drill['drill_status']))) ?></span>
+                            <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"<?= $rec_badge_style($rec_drill['drill_status']) ?>><?= nullable_htmlentities(ucfirst(str_replace('_', ' ', $rec_drill['drill_status']))) ?></span>
                             <span class="rec-tile-when"><?= nullable_htmlentities($rec_ago((int) $rec_drill['age_s'])) ?></span>
                         <?php endif; ?>
                         <?php if ($rec_drill['drill_restore_seconds'] !== null): ?><small class="text-muted d-block">measured restore time (RTO evidence): <?= nullable_htmlentities(DrillVerifier::duration((float) $rec_drill['drill_restore_seconds'])) ?></small><?php endif; ?>
@@ -172,7 +174,7 @@ $rec_ago = function (?int $sec): string {
                 <?php foreach ($rec_history as $h): $checks = json_decode((string) $h['drill_checks'], true)['checks'] ?? []; ?>
                     <tr>
                         <td class="text-nowrap"><?= nullable_htmlentities($h['drill_started_at']) ?> <small class="text-muted">(<?= nullable_htmlentities($h['drill_trigger']) ?>)</small></td>
-                        <td><span class="badge text-bg-<?= $rec_badge($h['drill_status']) ?>"><?= nullable_htmlentities(str_replace('_', ' ', $h['drill_status'])) ?></span></td>
+                        <td><span class="badge text-bg-<?= $rec_badge($h['drill_status']) ?>"<?= $rec_badge_style($h['drill_status']) ?>><?= nullable_htmlentities(str_replace('_', ' ', $h['drill_status'])) ?></span></td>
                         <td><?= nullable_htmlentities((string) $h['drill_backup_file']) ?></td>
                         <td><?= $h['drill_restore_seconds'] !== null ? nullable_htmlentities(DrillVerifier::duration((float) $h['drill_restore_seconds'])) : '-' ?></td>
                         <td>
@@ -181,7 +183,7 @@ $rec_ago = function (?int $sec): string {
                                 <details><summary class="small text-muted">checks</summary>
                                     <ul class="small mb-0">
                                     <?php foreach ($checks as $c): ?>
-                                        <li><span class="badge text-bg-<?= $rec_badge($c['status']) ?>"><?= nullable_htmlentities($c['status']) ?></span> <strong><?= nullable_htmlentities($c['label']) ?></strong>: <?= nullable_htmlentities($c['detail']) ?></li>
+                                        <li><span class="badge text-bg-<?= $rec_badge($c['status']) ?>"<?= $rec_badge_style($c['status']) ?>><?= nullable_htmlentities($c['status']) ?></span> <strong><?= nullable_htmlentities($c['label']) ?></strong>: <?= nullable_htmlentities($c['detail']) ?></li>
                                     <?php endforeach; ?>
                                     </ul>
                                 </details>
