@@ -6,6 +6,12 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- **Mesh agent is installed even for devices "managed by another RMM".** RivetCore 1.0.0-rc.60.1 (a patch on rc.60; the fix is also in rc.81). A device enrolled from an installer with "Also install the MeshCentral agent" ticked AND "managed by another RMM" set was left "Mesh agent: waiting for approval" forever, because Core treated the Mesh push as automation and skipped it. The tick is an explicit request, so it now installs; the switch still keeps scripts, patches and software deployment off the device. Devices already waiting get it at their next check-in. No database change.
+- **Update page: the "Server step required" notice shows only when it applies** (a backup or restore-drill systemd unit still runs from the web folder, or the root-owned tooling copy is behind), and its command now uses this install's full path and the real web user.
+- **Ticket list: category colours from Administration > Ticket Categories** now show on the Set Category menu and the row dot.
+- **RMM data store card: the PostgreSQL setup script collapses** once a connection is saved and its last test passed.
+
 ### Added
 - **Linux fleet page** (no database change). RMM > Patching & software > Linux fleet shows Linux servers grouped by RMM group (cluster): online, overdue critical and security updates, restart pending, failing checks and a PostgreSQL column (any check whose key contains `postgres` or `pg_`). Read-only, reads up to 60 servers per view (not-online first; the rest are marked not loaded), needs the RMM module and the `patching` sub-switch. Only apt scanning is proven (dnf, yum, zypper unverified); RivetMSP does not include it yet. A read-only PostgreSQL check script to use as a script check is in `docs/rmm/POSTGRES_CHECK.md`.
 
