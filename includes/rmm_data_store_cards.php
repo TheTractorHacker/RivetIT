@@ -156,6 +156,11 @@ systemctl reload postgresql</pre>'
     // ---- migration controls
     $migrateBlock = rivetRmmDataStoreMigrateBlock($status, $ctx['run'] ?? [], $ctx['run_log'] ?? [], $csrf, $kind);
 
+    // Once a connection is saved and its last test passed, the one-time PostgreSQL setup script is out of the way (still one click open).
+    if ($conn !== null && !empty($conn['test_ok'])) {
+        $peerPanel = '<details class="mb-3"><summary class="small text-muted" style="cursor:pointer"><i class="fas fa-check-circle text-success me-1" aria-hidden="true"></i>Connected. Show the PostgreSQL setup instructions</summary><div class="mt-2">' . $peerPanel . '</div></details>';
+    }
+
     $body = $msg . $leftBehind . $peerPanel . '<h6>Connection</h6>' . $form . $rotateBlock . '<hr>' . $switchBlock . '<hr><h6>Switch</h6>' . $switchForms . '<hr>' . $migrateBlock;
 
     return rivetRmmScaleCard('datastore', 'database', 'RMM data store', $isPg, $body, $isPg ? 'PostgreSQL' : 'MariaDB (default)');
