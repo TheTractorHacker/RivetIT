@@ -475,7 +475,7 @@ $ps_fact = static function ($label, $value, $icon) { return '<div class="ps-fact
             ?>
         </div>
     </div>
-    <?php if ($ticket_count || $task_count || $ticket_collaborators) { ?>
+    <?php if ($ticket_count || $task_count || $ticket_collaborators || $show_budget_card || $show_hours_only_card) { ?>
     <div class="ps-progress">
         <?php if ($ticket_count) { ?>
             <div class="ps-bar">
@@ -489,6 +489,18 @@ $ps_fact = static function ($label, $value, $icon) { return '<div class="ps-fact
                 <div class="progress mt-1"><div class="progress-bar bg-secondary" style="width: <?php echo $tasks_completed_percent; ?>%;"></div></div>
             </div>
         <?php } ?>
+        <?php if ($show_budget_card || $show_hours_only_card) { ?>
+            <div class="ps-bar">
+                <div class="d-flex justify-content-between"><span class="ps-label"><i class="far fa-fw fa-clock me-1"></i>Hours</span><span><strong><?php echo number_format($actual_hours, 1); ?></strong> / <?php echo number_format($estimated_hours, 1); ?> hrs (<?php echo $hours_percent; ?>%)</span></div>
+                <div class="progress mt-1"><div class="progress-bar <?php echo $hours_percent > 100 ? 'bg-danger' : 'bg-info'; ?>" style="width: <?php echo min($hours_percent, 100); ?>%;"></div></div>
+            </div>
+        <?php } ?>
+        <?php if ($show_budget_card) { ?>
+            <div class="ps-bar">
+                <div class="d-flex justify-content-between"><span class="ps-label"><i class="fas fa-fw fa-dollar-sign me-1"></i>Budget</span><span><strong><?php echo numfmt_format_currency($currency_format, $burned_amount, $session_company_currency); ?></strong> / <?php echo numfmt_format_currency($currency_format, $project_budget_amount, $session_company_currency); ?> (<?php echo $budget_percent; ?>%)</span></div>
+                <div class="progress mt-1"><div class="progress-bar <?php echo $budget_percent > 100 ? 'bg-danger' : 'bg-success'; ?>" style="width: <?php echo min($budget_percent, 100); ?>%;"></div></div>
+            </div>
+        <?php } ?>
         <?php if ($tickets_hidden_count > 0 || $tasks_hidden_count > 0) { ?>
             <div class="text-secondary small mt-2"><i class="fa fa-fw fa-lock me-2"></i><?php echo intval($tickets_hidden_count); ?> ticket(s) and <?php echo intval($tasks_hidden_count); ?> task(s) are in departments you cannot open (counted in the progress).</div>
         <?php } ?>
@@ -499,57 +511,8 @@ $ps_fact = static function ($label, $value, $icon) { return '<div class="ps-fact
     <?php } ?>
 </div>
 
-<!-- Budget & Effort card -->
-<?php if ($show_budget_card) { ?>
-    <div class="card mb-3">
-        <div class="card-header py-2">
-            <h5 class="card-title mt-2 mb-2"><i class="fas fa-fw fa-coins me-2"></i>Budget &amp; Effort</h5>
-        </div>
-        <div class="card-body">
-            <div class="row">
-                <div class="col-md-6 mb-2 mb-md-0">
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary"><i class="far fa-fw fa-clock me-2"></i>Hours</span>
-                        <span><strong><?php echo number_format($actual_hours, 1); ?></strong> / <?php echo number_format($estimated_hours, 1); ?> hrs (<?php echo $hours_percent; ?>%)</span>
-                    </div>
-                    <div class="progress mt-1" style="height: 20px;">
-                        <div class="progress-bar <?php echo $hours_percent > 100 ? 'bg-danger' : 'bg-info'; ?>" style="width: <?php echo min($hours_percent, 100); ?>%;"></div>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary"><i class="fas fa-fw fa-dollar-sign me-2"></i>Budget</span>
-                        <span><strong><?php echo numfmt_format_currency($currency_format, $burned_amount, $session_company_currency); ?></strong> / <?php echo numfmt_format_currency($currency_format, $project_budget_amount, $session_company_currency); ?> (<?php echo $budget_percent; ?>%)</span>
-                    </div>
-                    <div class="progress mt-1" style="height: 20px;">
-                        <div class="progress-bar <?php echo $budget_percent > 100 ? 'bg-danger' : 'bg-success'; ?>" style="width: <?php echo min($budget_percent, 100); ?>%;"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-<?php } elseif ($show_hours_only_card) { ?>
-    <!-- Same time-tracking row as the card above, no dollar figures - shown when
-         accounting is off but hours were tracked anyway, so that data is not
-         simply hidden along with the budget line it does not need. -->
-    <div class="card mb-3">
-        <div class="card-header py-2">
-            <h5 class="card-title mt-2 mb-2"><i class="far fa-fw fa-clock me-2"></i>Effort</h5>
-        </div>
-        <div class="card-body">
-            <div class="d-flex justify-content-between">
-                <span class="text-secondary"><i class="far fa-fw fa-clock me-2"></i>Hours</span>
-                <span><strong><?php echo number_format($actual_hours, 1); ?></strong> / <?php echo number_format($estimated_hours, 1); ?> hrs (<?php echo $hours_percent; ?>%)</span>
-            </div>
-            <div class="progress mt-1" style="height: 20px;">
-                <div class="progress-bar <?php echo $hours_percent > 100 ? 'bg-danger' : 'bg-info'; ?>" style="width: <?php echo min($hours_percent, 100); ?>%;"></div>
-            </div>
-        </div>
-    </div>
-<?php } ?>
-
 <div class="row">
-    <div class="col-md-9">
+    <div class="col-lg-8">
 
         <?php if ($milestone_count == 0 && $ticket_count_visible == 0) { ?>
         <!-- Nothing to show here at all: no milestones, no linked tickets. Without
@@ -892,7 +855,7 @@ $ps_fact = static function ($label, $value, $icon) { return '<div class="ps-fact
         <?php } ?>
     </div>
 
-    <div class="col-md-3">
+    <div class="col-lg-4">
 
         <!-- Tasks Card (tasks not attached to a milestone) -->
         <?php $unassigned_tasks = array_filter($project_tasks, function ($t) { return empty($t['task_milestone_id']); }); ?>

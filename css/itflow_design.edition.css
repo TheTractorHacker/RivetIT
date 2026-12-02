@@ -202,3 +202,13 @@
   .sw-table td { border: 0 !important; padding: .2rem .5rem !important; white-space: normal !important; }
   .sw-table td[data-label]::before { content: attr(data-label); display: block; font-size: .65rem; text-transform: uppercase; letter-spacing: .06em; opacity: .6; }
 }
+
+/* ---- Projects: header + summary read as one card, Gantt empty state centred, task-form selects ---- */
+.project-header-card > .card-header { border-bottom: 1px solid var(--tblr-border-color, rgba(128,128,128,.2)); }
+.project-summary-group { box-shadow: none; }
+#gantt-empty i { display: block; width: auto; text-align: center; margin-left: auto; margin-right: auto; }
+.project-summary-group .ps-progress .ps-bar .d-flex { gap: 1rem; }
+
+.ts-dropdown .option { opacity: 1; color: var(--tblr-body-color, inherit); padding: .45rem .75rem; }
+.ts-dropdown .option.active { background: var(--tblr-primary-lt, rgba(32,107,196,.18)); }
+.input-group > .ts-wrapper:not(:first-child) { min-width: 6.75rem; }

@@ -81,7 +81,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                     <div class="input-group-prepend">
                         <span class="input-group-text"><i class="fa fa-fw fa-flag"></i></span>
                     </div>
-                    <select class="form-control" name="priority">
+                    <select class="form-control select2" name="priority">
                         <?php foreach (projectTaskPriorities() as $pv => $pm) { ?>
                             <option value="<?= $pv ?>" <?= $priority === $pv ? 'selected' : '' ?>><?= nullable_htmlentities($pm['name']) ?></option>
                         <?php } ?>
@@ -95,7 +95,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                         <span class="input-group-text"><i class="fa fa-fw fa-columns"></i></span>
                     </div>
                     <input type="hidden" name="status_orig" value="<?= nullable_htmlentities($lane) ?>">
-                    <select class="form-control" name="status">
+                    <select class="form-control select2" name="status">
                         <?php foreach (projectTaskLanes() as $ln) { ?>
                             <option value="<?= nullable_htmlentities($ln) ?>" <?= $lane === $ln ? 'selected' : '' ?>><?= nullable_htmlentities($ln) ?></option>
                         <?php } ?>
@@ -253,7 +253,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                     </div>
                     <input type="datetime-local" class="form-control" name="reminder_at" value="<?= $reminder_at ?>">
                 </div>
-                <select class="form-control mt-2" name="reminder_from_due" aria-label="Or set the reminder relative to the due date">
+                <select class="form-control select2 mt-2" name="reminder_from_due" aria-label="Or set the reminder relative to the due date">
                     <option value="">Or relative to the due date...</option>
                     <option value="0">On the due date, 9:00</option>
                     <option value="1d">A day before, 9:00</option>
@@ -269,7 +269,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                         <span class="input-group-text"><i class="fa fa-fw fa-redo"></i> Every</span>
                     </div>
                     <input type="number" class="form-control" name="repeat_interval" value="<?= $repeat_interval ?>" min="0" max="999" aria-label="Repeat every">
-                    <select class="form-control" name="repeat_unit" aria-label="Repeat unit">
+                    <select class="form-control select2" name="repeat_unit" aria-label="Repeat unit">
                         <?php foreach (projectTaskRepeatUnits() as $uv => $ul) { ?>
                             <option value="<?= $uv ?>" <?= $repeat_unit === $uv ? 'selected' : '' ?>><?= $ul ?></option>
                         <?php } ?>
