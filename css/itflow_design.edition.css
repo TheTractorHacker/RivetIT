@@ -219,3 +219,16 @@
 .wan-seen-diff { background: rgba(245,159,0,.14); border-color: rgba(245,159,0,.45); }
 .wan-seen-diff i { color: #d98200; }
 .wan-seen-use { padding: .1rem .55rem; font-size: .75rem; line-height: 1.4; }
+
+/* RMM device header strip: use the width. Tiles grow with the card (capped) instead of staying a small fixed cluster; the tag box and notes scale too. */
+.rmm-strip .rmm-live-meters { align-items: stretch !important; }
+.rmm-strip .rmm-live-meters .dev-meter { flex: 1 1 10rem; max-width: 18rem; min-width: 9rem; padding: .6rem .9rem; }
+.rmm-strip .rmm-live-meters .dev-meter-val { font-size: 1.15rem; }
+.rmm-strip .rmm-live-meters .dev-meter-bar { height: .45rem; }
+.rmm-strip .rmm-tag-input { width: clamp(11rem, 25vw, 22rem); }
+.rmm-strip .rmm-remote-hint { max-width: none; }
+@media (max-width: 575.98px) {
+  .rmm-strip .rmm-live-meters .dev-meter { flex-basis: calc(50% - .6rem); max-width: none; }
+  .rmm-strip .rmm-tag-input { width: 100%; }
+  .rmm-strip .rmm-strip-row > * { max-width: 100%; }
+}
