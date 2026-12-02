@@ -377,16 +377,47 @@ $changelog_link = APP_CHANGELOG_URL !== ''
         </section>
     <?php } ?>
 
+    <?php
+    // The server step is needed only on a host that runs the root-owned backup/restore-drill systemd units: (a) a unit still points into this web folder,
+    // or (b) a unit points at the root-owned copy and that copy no longer matches this tree's deploy/ tooling. A host with no such unit (the backup runs
+    // from the app's own cron) has nothing to repoint, so nothing is shown. Read-only checks, safe as the web user; any doubt shows the notice.
+    $host_step_needed = false;
+    $trusted_deploy = '/usr/local/lib/rivetit/deploy';
+    $app_deploy = realpath(__DIR__ . '/../deploy') ?: (__DIR__ . '/../deploy');
+    $unit_files = [];
+    foreach (['rivetit-backup-*.service', 'rivetit-restore-drill-*.service', 'itflow-backup*.service', 'itflow-restore-drill*.service'] as $unit_glob) {
+        foreach (glob('/etc/systemd/system/' . $unit_glob) ?: [] as $unit_file) {
+            $unit_files[] = $unit_file;
+        }
+    }
+    foreach ($unit_files as $unit_file) {
+        $unit_text = @file_get_contents($unit_file);
+        if ($unit_text === false || !preg_match('~^ExecStart=.*bash (\S*/deploy/(?:backup|restore_drill)\.sh)~m', $unit_text, $unit_m)) {
+            continue;
+        }
+        if (strpos($unit_m[1], $trusted_deploy . '/') !== 0) {
+            $host_step_needed = true;   // (a) still runs from the web folder
+            break;
+        }
+        foreach (['backup.sh', 'restore_drill.sh', 'update.sh', 'install-trusted-tooling.sh', 'lib/common.sh'] as $deploy_file) {
+            if (is_file($app_deploy . '/' . $deploy_file) && @hash_file('sha256', $app_deploy . '/' . $deploy_file) !== @hash_file('sha256', $trusted_deploy . '/' . $deploy_file)) {
+                $host_step_needed = true;   // (b) the root-owned copy is behind
+                break 2;
+            }
+        }
+    }
+    if ($host_step_needed) { ?>
     <div class="alert alert-warning mb-3" id="update-host-step" role="alert">
         <strong>Server step required after this update.</strong> The backup, restore-drill and update tooling now runs from a root-owned
         copy, and it refuses to run from the web folder. After updating, an administrator must run these once on the server
         (they cannot be done from this page):
-        <pre class="mb-0 mt-2"><code>sudo deploy/install-trusted-tooling.sh --web-user=www-data --repoint-units
+        <pre class="mb-0 mt-2"><code>sudo bash <?= htmlspecialchars($app_deploy, ENT_QUOTES) ?>/install-trusted-tooling.sh --web-user=<?= htmlspecialchars(function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data', ENT_QUOTES) ?> --repoint-units
 sudo systemctl daemon-reload</code></pre>
-        (use the account PHP-FPM runs as instead of www-data if it differs; run it from a checkout you trust, then run the tools from
+        (the full path above is this install's own deploy folder and the account is the one PHP-FPM runs as; run it from a checkout you trust, then run the tools from
         <code>/usr/local/lib/rivetit/deploy/</code>)
         Until then the nightly backup fails and Administration &gt; Backup shows it as failed. See deploy/README.md.
     </div>
+    <?php } ?>
 
     <section class="card card-dark mb-3" id="update-checks">
         <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">
