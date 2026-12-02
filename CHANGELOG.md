@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- Ticket attachments: **View** now opens photos, PDFs and videos in a new tab instead of downloading them, on the agent ticket page (attachments card and reply attachments) and in the department portal. The links went straight to the static `/uploads/tickets/` file, which the web server deliberately sends as a download (so an uploaded .svg or .html can never run script). They now go through a login-checked page (`agent/ticket_attachment.php`, `client/ticket_attachment.php`) that picks inline or download from the file's real contents using the same safe allow-list as the Knowledge Base (PDF, images and now mp4/webm/ogg/mov video; never html, svg or xml). Download links add `&download=1` and still download. The portal only serves attachments of replies the portal shows (not internal notes). The shared serving code now supports HTTP Range requests, so video seeks and plays in Safari. Editor inline images and email attachments are unchanged. No database change.
+
 ### Added
 - **Linux fleet page** (no database change). RMM > Patching & software > Linux fleet shows Linux servers grouped by RMM group (cluster): online, overdue critical and security updates, restart pending, failing checks and a PostgreSQL column (any check whose key contains `postgres` or `pg_`). Read-only, reads up to 60 servers per view (not-online first; the rest are marked not loaded), needs the RMM module and the `patching` sub-switch. Only apt scanning is proven (dnf, yum, zypper unverified); RivetMSP does not include it yet. A read-only PostgreSQL check script to use as a script check is in `docs/rmm/POSTGRES_CHECK.md`.
 
