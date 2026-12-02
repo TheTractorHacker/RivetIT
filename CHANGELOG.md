@@ -6,14 +6,11 @@ continues unchanged.
 
 ## [Unreleased]
 
-### Changed
-- Projects: the Hours and Budget bars now sit inside the project summary card next to Tasks (no separate Effort card), the Tasks list gets more width, the Gantt empty state is centred, and the task form's Priority, Status, reminder and repeat dropdowns use the same polished picker as the other fields (readable options in dark mode, no clipped "day(s)").
-
-
 ### Added
 - **Linux fleet page** (no database change). RMM > Patching & software > Linux fleet shows Linux servers grouped by RMM group (cluster): online, overdue critical and security updates, restart pending, failing checks and a PostgreSQL column (any check whose key contains `postgres` or `pg_`). Read-only, reads up to 60 servers per view (not-online first; the rest are marked not loaded), needs the RMM module and the `patching` sub-switch. Only apt scanning is proven (dnf, yum, zypper unverified); RivetMSP does not include it yet. A read-only PostgreSQL check script to use as a script check is in `docs/rmm/POSTGRES_CHECK.md`.
 
 ### Changed
+- Projects: the Hours and Budget bars now sit inside the project summary card next to Tasks (no separate Effort card), the Tasks list gets more width, the Gantt empty state is centred, and the task form's Priority, Status, reminder and repeat dropdowns use the same polished picker as the other fields (readable options in dark mode, no clipped "day(s)").
 - Backup page: the Recovery status figures are bordered tiles (a running drill shows one "Running now" pill instead of "running" twice); the Integration sync watch explanation is a short line with a "How the watch works" fold-out, and on a phone each integration stacks as a labelled block with proper Mute / Forget history / Expected interval buttons.
 - Tickets: the quick-set menus (category, priority, status, assign) show a small round colour dot beside each choice instead of the tall grey ovals.
 - Locations: a WAN IP address field (one or more public IPs, comma separated, for example a primary and a backup line) in the Add and Edit forms and as a column on the Locations list. Needs database update 2.6.243.
