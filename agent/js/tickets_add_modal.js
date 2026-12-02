@@ -306,9 +306,12 @@ function populateAssetsDropdown(client_id) {
             const assets = response.assets || [];
 
             const items = assets.map(asset => {
+                // name, then what it is (type / make model), then who uses it - all searchable
                 let displayText = asset.asset_name;
+                const what = [asset.asset_type, [asset.asset_make, asset.asset_model].filter(Boolean).join(' ')].filter(Boolean).join(', ');
+                if (what) { displayText += " (" + what + ")"; }
                 if (asset.contact_name !== null) {
-                    displayText = asset.asset_name + " - " + asset.contact_name;
+                    displayText += " - " + asset.contact_name;
                 }
                 return { value: asset.asset_id, text: displayText };
             });

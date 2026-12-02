@@ -232,3 +232,6 @@
   .rmm-strip .rmm-tag-input { width: 100%; }
   .rmm-strip .rmm-strip-row > * { max-width: 100%; }
 }
+
+/* New ticket > Asset & vendor: the open asset/location/vendor list needs room inside the modal body or its lower options are clipped */
+#pills-add-relationships { min-height: 22rem; }
