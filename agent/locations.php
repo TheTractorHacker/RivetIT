@@ -442,9 +442,9 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                                     $wan_tip = $wan_list ? 'Devices here report a different public IP than the one entered' : 'Devices here report this public IP';
                                     foreach ($wan_new as $wan_n) {
                                         $wan_n_h = nullable_htmlentities($wan_n);
-                                        echo "<div class='small mt-1' title='" . nullable_htmlentities($wan_tip) . " (" . intval($wan_seen[$wan_n]) . " device(s))'><span class='badge " . ($wan_list ? 'text-bg-warning' : 'text-bg-info') . "'><i class='fa fa-fw fa-satellite-dish me-1'></i>Seen: $wan_n_h</span>";
+                                        echo "<div class='small mt-1' title='" . nullable_htmlentities($wan_tip) . " (" . intval($wan_seen[$wan_n]) . " device(s))'><span class='wan-seen " . ($wan_list ? 'wan-seen-diff' : '') . "'><i class='fa fa-fw fa-satellite-dish me-1'></i>Seen: $wan_n_h</span>";
                                         if (lookupUserPermission('module_client') >= 2) {
-                                            echo " <form action='post.php' method='post' class='d-inline'><input type='hidden' name='csrf_token' value='" . $_SESSION['csrf_token'] . "'><input type='hidden' name='location_id' value='" . $location_id . "'><input type='hidden' name='seen_ip' value='$wan_n_h'><button type='submit' name='use_seen_wan_ip' class='btn btn-link btn-sm p-0 align-baseline'>Use</button></form>";
+                                            echo " <form action='post.php' method='post' class='d-inline ms-1'><input type='hidden' name='csrf_token' value='" . $_SESSION['csrf_token'] . "'><input type='hidden' name='location_id' value='" . $location_id . "'><input type='hidden' name='seen_ip' value='$wan_n_h'><button type='submit' name='use_seen_wan_ip' class='btn btn-sm btn-outline-secondary wan-seen-use'>Use</button></form>";
                                         }
                                         echo '</div>';
                                     }

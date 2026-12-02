@@ -718,6 +718,15 @@ document.querySelectorAll('.assign-client-select').forEach(function (sel) {
 
 <?php if ($can_bulk_managed): ?>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
+// The row menus sit inside .table-responsive, which clips an absolutely placed menu so the last items needed a scroll. Fixed positioning lets them overlay the page.
+(function () {
+    if (!window.bootstrap || !bootstrap.Dropdown) { return; }
+    document.querySelectorAll('#rmm-assets-table [data-bs-toggle="dropdown"]').forEach(function (el) {
+        bootstrap.Dropdown.getOrCreateInstance(el, { popperConfig: function (d) { return Object.assign({}, d, { strategy: 'fixed' }); } });
+    });
+})();
+</script>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 // Bulk "Mark / Clear managed by another RMM" (RivetCore 1.0.0-rc.60). Confirms first, then one request to agent/post/rmm_agent.php (action=bulk_managed_externally), which asks
 // Core per device. At most 500 are sent. The answer is written with textContent only. getBulkCheckboxes() is js/bulk_actions.js's helper.
 (function () {
