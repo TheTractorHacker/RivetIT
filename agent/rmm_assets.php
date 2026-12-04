@@ -318,19 +318,19 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
     <div class="rmmx-field rmmx-grow"><label for="ra-q">Search</label>
         <input class="form-control" type="search" id="ra-q" name="q" value="<?= nullable_htmlentities($f_q) ?>" maxlength="100" placeholder="Hostname, user, OS, model or department"></div>
     <div class="rmmx-field"><label for="ra-intg">Integration</label>
-        <select class="form-select auto-submit-select" id="ra-intg" name="integration_id" data-searchable="0"><option value="">All integrations</option>
+        <select class="form-select auto-submit-select select2" id="ra-intg" name="integration_id" data-searchable="0"><option value="">All integrations</option>
             <?php foreach ($integrations as $i): ?><option value="<?= intval($i['id']) ?>"<?= $f_intg == $i['id'] ? ' selected' : '' ?>><?= nullable_htmlentities($i['name']) ?></option><?php endforeach; ?>
         </select></div>
     <div class="rmmx-field"><label for="ra-status">Status</label>
-        <select class="form-select auto-submit-select" id="ra-status" name="status" data-searchable="0"><option value="">Any status</option>
+        <select class="form-select auto-submit-select select2" id="ra-status" name="status" data-searchable="0"><option value="">Any status</option>
             <?php foreach (['online' => 'Online', 'offline' => 'Offline', 'unknown' => 'Unknown'] as $v => $l): ?><option value="<?= $v ?>"<?= $f_status === $v ? ' selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
         </select></div>
     <div class="rmmx-field"><label for="ra-client">Department</label>
-        <select class="form-select auto-submit-select" id="ra-client" name="client_id" data-searchable="0"><option value="">Any department</option><option value="-1"<?= $f_client === -1 ? ' selected' : '' ?>>No department assigned</option>
+        <select class="form-select auto-submit-select select2" id="ra-client" name="client_id" data-searchable="1"><option value="">Any department</option><option value="-1"<?= $f_client === -1 ? ' selected' : '' ?>>No department assigned</option>
             <?php foreach ($clients_list as $cl): ?><option value="<?= intval($cl['client_id']) ?>"<?= $f_client === intval($cl['client_id']) ? ' selected' : '' ?>><?= nullable_htmlentities($cl['client_name']) ?></option><?php endforeach; ?>
         </select></div>
     <div class="rmmx-field"><label for="ra-seen">Last seen</label>
-        <select class="form-select auto-submit-select" id="ra-seen" name="seen" data-searchable="0"><option value="">Any time</option>
+        <select class="form-select auto-submit-select select2" id="ra-seen" name="seen" data-searchable="0"><option value="">Any time</option>
             <?php foreach (['1h' => 'In the last hour', '24h' => 'In the last 24 hours', '7d' => 'In the last 7 days', '30d' => 'In the last 30 days', 'stale7' => 'Not seen for 7+ days', 'stale30' => 'Not seen for 30+ days'] as $v => $l): ?><option value="<?= $v ?>"<?= $f_seen === $v ? ' selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
         </select></div>
     <div class="rmmx-actions">
@@ -341,19 +341,19 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
     <div class="collapse<?= $advanced_active ? ' show' : '' ?> w-100" id="ra-advanced">
         <div class="rmm-adv-grid">
             <div class="rmmx-field"><label for="ra-os">Operating system</label>
-                <select class="form-select" id="ra-os" name="os" data-searchable="0"><option value="">Any</option>
+                <select class="form-select select2" id="ra-os" name="os" data-searchable="0"><option value="">Any</option>
                     <?php foreach ($os_labels as $v => $l): ?><option value="<?= $v ?>"<?= $f_os === $v ? ' selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
                 </select></div>
             <div class="rmmx-field"><label for="ra-make">Manufacturer contains</label><input class="form-control" id="ra-make" name="make" maxlength="100" value="<?= nullable_htmlentities($f_make) ?>" placeholder="e.g. Dell"></div>
             <div class="rmmx-field"><label for="ra-model">Model contains</label><input class="form-control" id="ra-model" name="model" maxlength="100" value="<?= nullable_htmlentities($f_model) ?>" placeholder="e.g. Latitude"></div>
             <div class="rmmx-field"><label for="ra-remote">Remote access</label>
-                <select class="form-select" id="ra-remote" name="remote" data-searchable="0"><option value="">Any</option>
+                <select class="form-select select2" id="ra-remote" name="remote" data-searchable="0"><option value="">Any</option>
                     <?php foreach ($remote_labels as $v => $l): ?><option value="<?= $v ?>"<?= $f_remote === $v ? ' selected' : '' ?>><?= $l ?></option><?php endforeach; ?>
                 </select></div>
             <div class="rmmx-field"><label for="ra-arch">Asset record</label>
-                <select class="form-select" id="ra-arch" name="archived" data-searchable="0"><option value="">Active and archived</option><option value="no"<?= $f_arch === 'no' ? ' selected' : '' ?>>Not archived</option><option value="only"<?= $f_arch === 'only' ? ' selected' : '' ?>>Archived only</option></select></div>
+                <select class="form-select select2" id="ra-arch" name="archived" data-searchable="0"><option value="">Active and archived</option><option value="no"<?= $f_arch === 'no' ? ' selected' : '' ?>>Not archived</option><option value="only"<?= $f_arch === 'only' ? ' selected' : '' ?>>Archived only</option></select></div>
             <div class="rmmx-field"><label for="ra-per">Rows per page</label>
-                <select class="form-select" id="ra-per" name="per_page" data-searchable="0"><?php foreach ([25, 50, 100, 250] as $n): ?><option value="<?= $n ?>"<?= $per_page === $n ? ' selected' : '' ?>><?= $n ?></option><?php endforeach; ?></select></div>
+                <select class="form-select select2" id="ra-per" name="per_page" data-searchable="0"><?php foreach ([25, 50, 100, 250] as $n): ?><option value="<?= $n ?>"<?= $per_page === $n ? ' selected' : '' ?>><?= $n ?></option><?php endforeach; ?></select></div>
         </div>
         <fieldset class="rmm-adv-health"><legend>Health (show only devices that...)</legend>
             <?php foreach ($health_choices as $v => $l): ?>

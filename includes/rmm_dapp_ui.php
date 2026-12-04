@@ -115,7 +115,7 @@ function rivetRmmDappPage(array $vm, array $ctx): string
                 $opts .= '<option value="' . (int) $c['asset_id'] . '">' . rmmH($c['asset_name'] ?? ('#' . (int) $c['asset_id'])) . ' (matched by ' . rmmH(implode('+', (array) ($c['matched_by'] ?? []))) . (empty($c['in_scope']) ? ', other department' : '') . (!empty($c['owned_by_device_id']) ? ', already owned' : '') . ')</option>';
             }
             $act = '<form method="post" action="/agent/post/rmm_device_approvals.php" class="d-flex flex-column gap-1" data-rmm-once="1">' . rivetRmmAutoHidden($csrf, $self) . '<input type="hidden" name="device_id" value="' . $id . '">'
-                . '<label class="visually-hidden" for="dapp_a_' . $id . '">Asset to link ' . rmmH($d['hostname']) . ' to</label><select class="form-select form-select-sm" id="dapp_a_' . $id . '" name="asset_id">' . $opts . '</select>'
+                . '<label class="visually-hidden" for="dapp_a_' . $id . '">Asset to link ' . rmmH($d['hostname']) . ' to</label><select class="form-select form-select-sm select2" id="dapp_a_' . $id . '" name="asset_id">' . $opts . '</select>'
                 . '<div class="d-flex flex-wrap gap-1"><button class="btn btn-sm btn-success" name="action" value="link">Link to asset</button>'
                 . '<button class="btn btn-sm btn-outline-primary" name="action" value="create_asset">New asset</button>'
                 . '<button class="btn btn-sm btn-outline-danger" name="action" value="reject" data-rmm-confirm="Reject ' . rmmH($d['hostname']) . ' and revoke its credential? It would have to enroll again.">Reject</button></div></form>';
