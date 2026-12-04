@@ -6,9 +6,25 @@ $(document).ready(function() {
     var loadSeq = 0;
 
     function refreshSelect($sel) {
-        // Refresh Select2 (a no-op for a plain select)
-        if ($.fn.select2 && $sel.hasClass('select2-hidden-accessible')) {
-            $sel.trigger('change.select2');
+        var el = $sel[0];
+        if (!el) return;
+        // The .select2 class is wrapped in Tom Select by js/app.js (not Select2): it keeps its own copy of the options and
+        // ignores a change.select2 event, so the list has to be handed to the Tom Select instance.
+        if (el.tomselect) {
+            var ts = el.tomselect;
+            var items = [];
+            for (var i = 0; i < el.options.length; i++) {
+                items.push({ value: el.options[i].value, text: el.options[i].text });
+            }
+            var chosen = el.value;
+            ts.clear(true);
+            ts.clearOptions();
+            ts.addOptions(items);
+            ts.refreshOptions(false);
+            ts.setValue(chosen, true);
+            ts.enable();
+        } else if ($.fn.select2 && $sel.hasClass('select2-hidden-accessible')) {
+            $sel.trigger('change.select2'); // a real Select2 (a no-op for a plain select)
         }
     }
 
