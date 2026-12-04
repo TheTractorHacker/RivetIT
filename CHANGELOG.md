@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Added
+- **Asset page: Archive, Unarchive, Delete, Retire device and Revoke device.** A new Manage menu in the asset page header. Archive and Delete use the same permission levels as the assets list; an asset with a computer agent is never archived or deleted while its agent is still live: Archive retires the device first, Delete revokes it first (reason "asset deleted by <user>"), and if RivetCore refuses (no device permission, remote management off) the asset is left alone and the reason is shown. Unarchive never brings a retired or revoked device back (re-enrol needed). Retire device (for a decommissioned computer whose record you keep) and Revoke device (with a reason, for a lost or compromised one) show only to people who may manage devices in that department; assets without a computer agent get only Archive and Delete. Delete asks you to type the asset name. No database change.
+
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
 - Settings > Integrations > Backups: the Comet on/off switch is now its own card with its own Save button, separate from the credentials form. Turning it off dims the credentials and also switches off the Backups page, backup alerts, the cron poll and the webhook; saved credentials and mappings are kept.

@@ -374,6 +374,7 @@ if (isset($_GET['asset_id'])) {
             <?php } ?>
             <li class="breadcrumb-item active"><?= $asset_name; ?></li>
         </ol>
+                <div class="d-flex align-items-center flex-wrap asset-topbar-actions" style="gap:6px">
                 <?php if (lookupUserPermission('module_support') >= 1) { // New ticket/credential/document/file and Link: Tickets/assets/docs (P4) ?>
                 <div class="btn-group asset-actions">
                     <div class="dropdown me-2">
@@ -436,6 +437,15 @@ if (isset($_GET['asset_id'])) {
                     </div>
                 </div>
                 <?php } ?>
+                <?php
+                // Archive / Unarchive, Delete, Retire device, Revoke device (includes/rmm_asset_lifecycle.php; the post handler decides again).
+                if (itflow_can_assets(2)) {
+                    require_once dirname(__DIR__) . '/includes/rmm_asset_lifecycle.php';
+                    echo rivetAssetLcControl($mysqli, $asset_id, ['edit' => itflow_can_assets(2), 'delete' => itflow_can_assets(3)],
+                        rivetRmmEnabled($mysqli) ? rivetRmmModule($mysqli) : null, (int) $session_user_id, $rmm_agent_ui === null);
+                }
+                ?>
+                </div>
         </div>
 
         <?php if ($rmm_agent_ui !== null) { echo rivetRmmUiStrip($rmm_agent_ui); } ?>
