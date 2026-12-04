@@ -482,6 +482,7 @@ foreach ($section_pages as $key => $pages) {
                                     if ($nav_auto['href'] === '/agent/rmm_agent_alerts.php') { continue; } // merged into the one Alerts item
                                     $g = $nav_group_of[$nav_auto['group']] ?? 'automation';
                                     if ($nav_auto['href'] === '/agent/rmm_fields.php' || $nav_auto['href'] === '/agent/rmm_logs.php') { $g = 'settings'; }
+                                    if ($nav_auto['href'] === '/agent/rmm_approvals.php') { $g = 'devices'; } // the queue people with approval rights work from sits with the devices, not buried under Automation
                                     $nav_add($g, $nav_auto['href'], $nav_auto['label'], $nav_auto['icon'], $nav_auto['pages']);
                                 }
                             }
