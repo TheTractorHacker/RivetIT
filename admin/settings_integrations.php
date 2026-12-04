@@ -872,6 +872,30 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
 <div class="tab-pane <?= $active_tab === 'backups' ? 'show active' : '' ?>" id="tab-backups">
 
     <div class="card mb-3">
+        <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-fw fa-power-off me-2"></i>Comet Backup Module</h3></div>
+        <div class="card-body">
+            <form action="post.php" method="post">
+                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                <div class="form-group mb-2">
+                    <div class="form-check form-check form-switch">
+                        <input type="checkbox" class="form-check-input" id="comet_enabled"
+                               name="config_comet_enabled" value="1" <?= $config_comet_enabled ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="comet_enabled">Enable Comet Backup integration</label>
+                    </div>
+                    <small class="text-muted">When off, the Backups page, alerts, polling and webhook are inactive. Saved credentials and mappings are kept.</small>
+                </div>
+                <button type="submit" name="save_comet_module_settings" class="btn btn-primary btn-sm">
+                    <i class="fas fa-check me-1"></i>Save Module Settings
+                </button>
+            </form>
+        </div>
+    </div>
+<?php if (!$config_comet_enabled): ?>
+    <div class="alert alert-secondary py-2 mb-3"><i class="fas fa-info-circle me-1"></i>Turn the integration on to configure it.</div>
+<?php endif; ?>
+    <div id="comet_config_wrap" class="<?= $config_comet_enabled ? '' : 'opacity-50' ?>">
+
+    <div class="card mb-3">
         <div class="card-header py-2 d-flex align-items-center">
             <h3 class="card-title me-auto"><i class="fas fa-fw fa-cloud-upload-alt me-2"></i>Comet Backup Integration</h3>
             <?php if ($config_comet_enabled): ?>
@@ -898,14 +922,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                     <strong>TLS certificate verification is OFF.</strong> The admin password, TOTP code and session key sent to the Comet server can be read or altered by anyone on the network path. Tick "Verify the Comet server's TLS certificate" below and save (if the server uses a private CA or a self-signed certificate, enter its CA bundle path first). A warning is logged on every cron run until this is on.
                 </div>
                 <?php endif; ?>
-                <div class="form-group">
-                    <div class="form-check form-check form-switch">
-                        <input type="checkbox" class="form-check-input" id="comet_enabled"
-                               name="config_comet_enabled" value="1" <?= $config_comet_enabled ? 'checked' : '' ?>>
-                        <label class="form-check-label" for="comet_enabled">Enable Comet Backup integration</label>
-                    </div>
-                </div>
-
+                <fieldset <?= $config_comet_enabled ? '' : 'disabled' ?>>
                 <div class="row">
                     <div class="col-md-4">
                         <div class="form-group">
@@ -982,6 +999,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                 </div>
                 <?php endif; ?>
 
+                </fieldset>
                 <hr>
                 <button type="submit" name="save_comet_settings" class="btn btn-primary btn-sm">
                     <i class="fas fa-check me-1"></i>Save &amp; Test Connection
@@ -1003,7 +1021,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         <div class="card-body p-0">
             <?php if (!$config_comet_enabled || !$comet_connected): ?>
                 <p class="text-muted text-center py-3 mb-0">
-                    <?= !$config_comet_enabled ? 'Enable and configure Comet above to manage mappings.' : 'Cannot reach Comet server. Check connection settings.' ?>
+                    <?= !$config_comet_enabled ? 'Turn the integration on to configure it.' : 'Cannot reach Comet server. Check connection settings.' ?>
                 </p>
             <?php else:
                 $comet_users = array_keys(comet_get_users() ?: []);
@@ -1056,6 +1074,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         </div>
     </div>
 
+    </div><!-- /#comet_config_wrap -->
 </div><!-- /#tab-backups -->
 
 <!-- ═══════════════════════════════════════════════════════════════════════════

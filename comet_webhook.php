@@ -123,6 +123,12 @@ if ($raw_body === false || strlen($raw_body) > 1048576) {
     echo json_encode(['error' => 'Payload too large']);
     exit;
 }
+// Integration switched off: acknowledge but do nothing (authenticated callers only, so state is not disclosed).
+if (empty($config_comet_enabled)) {
+    echo json_encode(['ok' => true, 'note' => 'Comet integration disabled']);
+    exit;
+}
+
 $body = json_decode($raw_body, true);
 if (!$body) {
     http_response_code(400);

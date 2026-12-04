@@ -187,7 +187,7 @@ function alertsCentralFetch(\mysqli $mysqli, array $f, ?array $clientIds): array
     }
 
     // ---- backup (Comet)
-    if (in_array($f['source'], ['all', 'backup'], true)) {
+    if (!empty($GLOBALS['config_comet_enabled']) && in_array($f['source'], ['all', 'backup'], true)) {
         $w = '1=1' . $scope('a.alert_client_id');
         $w .= alertsCentralStatusClause('a.alert_status', $f['status']);
         if ($f['severity'] !== '') { $w .= " AND a.alert_severity = '" . $f['severity'] . "'"; }
@@ -251,7 +251,7 @@ function alertsCentralCounts(\mysqli $mysqli, ?array $clientIds): array
         $out['agent']['new'] += (int) $x['n']; $out['agent']['acknowledged'] += (int) $x['k']; $out['agent']['resolved'] += (int) $x['s']; $out['agent']['crit_open'] += (int) $x['c'];
     }
 
-    $r = mysqli_query($mysqli, "SELECT SUM(alert_status='new') n, SUM(alert_status='acknowledged') k, SUM(alert_status='resolved') s, SUM(alert_status='new' AND alert_severity IN ('critical','error')) c
+    $r = empty($GLOBALS['config_comet_enabled']) ? false : mysqli_query($mysqli, "SELECT SUM(alert_status='new') n, SUM(alert_status='acknowledged') k, SUM(alert_status='resolved') s, SUM(alert_status='new' AND alert_severity IN ('critical','error')) c
         FROM comet_backup_alerts WHERE 1=1" . $scope('alert_client_id'));
     if ($r && ($x = mysqli_fetch_assoc($r))) { $out['backup'] = ['new' => (int) $x['n'], 'acknowledged' => (int) $x['k'], 'resolved' => (int) $x['s'], 'crit_open' => (int) $x['c']]; }
 
