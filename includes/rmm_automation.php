@@ -277,7 +277,7 @@ function rivetRmmAutoScopePicker(string $prefix, array $types, string $selType, 
     $words = ['all' => 'All devices', 'global' => 'Everything', 'client' => 'A department', 'site' => 'A site', 'group' => 'A group', 'tag' => 'A tag', 'device' => 'One device', 'policy' => 'Devices of a policy'];
     $lists = ['client' => 'clients', 'site' => 'sites', 'group' => 'groups', 'tag' => 'tags', 'device' => 'devices', 'policy' => 'policies'];
     $o = '<div class="rmm-scope" data-rmm-scope="' . rmmH($prefix) . '"><label class="form-label" for="' . rmmH($prefix) . '_type">' . rmmH($label) . '</label>'
-        . '<select class="form-select mb-2" id="' . rmmH($prefix) . '_type" name="' . rmmH($prefix) . '_type" data-rmm-scope-type="1">';
+        . '<select class="form-select select2 mb-2" data-searchable="0" id="' . rmmH($prefix) . '_type" name="' . rmmH($prefix) . '_type" data-rmm-scope-type="1">';
     foreach ($types as $t) {
         $o .= '<option value="' . rmmH($t) . '"' . ($t === $selType ? ' selected' : '') . '>' . rmmH($words[$t] ?? $t) . '</option>';
     }
@@ -292,7 +292,7 @@ function rivetRmmAutoScopePicker(string $prefix, array $types, string $selType, 
         if ($opts === [] && $t !== 'device') {
             $o .= '<div class="form-text">None exist yet (or none you can see).' . rivetRmmAutoNoneLink($t) . '</div>';
         } else {
-            $o .= '<select class="form-select" id="' . rmmH($id) . '" name="' . rmmH($id) . '">';
+            $o .= '<select class="form-select select2" id="' . rmmH($id) . '" name="' . rmmH($id) . '">';
             foreach ($opts as $oid => $oname) {
                 $o .= '<option value="' . (int) $oid . '"' . ($t === $selType && $oid === $selId ? ' selected' : '') . '>' . rmmH($oname) . '</option>';
             }

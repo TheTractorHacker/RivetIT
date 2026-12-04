@@ -235,3 +235,10 @@
 
 /* New ticket > Asset & vendor: the open asset/location/vendor list needs room inside the modal body or its lower options are clipped */
 #pills-add-relationships { min-height: 22rem; }
+
+/* RMM confirm dialog: label/value facts instead of one long sentence */
+#rmmAutoConfirm .rmm-confirm-facts { display: grid; grid-template-columns: max-content 1fr; gap: .55rem 1.25rem; margin: 0 0 1rem; }
+#rmmAutoConfirm .rmm-confirm-facts dt { font-size: .72rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--tblr-secondary-color, #667085); align-self: center; margin: 0; }
+#rmmAutoConfirm .rmm-confirm-facts dd { margin: 0; font-weight: 600; word-break: break-word; }
+#rmmAutoConfirm .rmm-confirm-note { font-size: .9rem; line-height: 1.5; color: var(--tblr-secondary-color, #667085); padding-top: .85rem; border-top: 1px solid var(--tblr-border-color, rgba(127,127,127,.25)); }
+#rmmAutoConfirm .modal-body { padding: 1.25rem 1.5rem; }
