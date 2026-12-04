@@ -6,6 +6,7 @@ continues unchanged.
 
 ## [Unreleased]
 
+- **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
 - Settings > Integrations > Backups: the Comet on/off switch is now its own card with its own Save button, separate from the credentials form. Turning it off dims the credentials and also switches off the Backups page, backup alerts, the cron poll and the webhook; saved credentials and mappings are kept.
