@@ -13369,3 +13369,16 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             ADD COLUMN IF NOT EXISTS `interface_dns` varchar(255) DEFAULT NULL AFTER `interface_gateway`");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.250'");
     }
+
+    if ($rivetit_db_version() == '2.6.250') {
+        // DB 2.6.251: the asset Trash. asset_trashed_at = when the asset was deleted into the Trash (it is purged ASSET_TRASH_DAYS later; a trashed asset also has
+        // asset_archived_at set, so every list that hides archived assets hides it too). asset_lc_wait / asset_lc_wait_at = why the daily job could not
+        // retire (archived 30 days) or purge (trashed 30 days) the asset's device yet, and when it last tried (it retries once a day). Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `assets`
+            ADD COLUMN IF NOT EXISTS `asset_trashed_at` datetime DEFAULT NULL AFTER `asset_archived_at`,
+            ADD COLUMN IF NOT EXISTS `asset_lc_wait` varchar(255) DEFAULT NULL AFTER `asset_trashed_at`,
+            ADD COLUMN IF NOT EXISTS `asset_lc_wait_at` datetime DEFAULT NULL AFTER `asset_lc_wait`");
+        mysqli_query($mysqli, "ALTER TABLE `assets` ADD INDEX IF NOT EXISTS `idx_assets_trashed` (`asset_trashed_at`)");
+        mysqli_query($mysqli, "ALTER TABLE `assets` ADD INDEX IF NOT EXISTS `idx_assets_archived` (`asset_archived_at`)");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
+    }

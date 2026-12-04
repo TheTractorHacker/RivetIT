@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /* Asset page lifecycle controls (includes/rmm_asset_lifecycle.php): archive / unarchive / delete / retire / revoke against RivetCore's real RMM module on a SCRATCH install.
- * Needs the scratch install of /home/sysadmin/scratch-asl (config.php of this checkout must point at a database named grp_scratch*).
+ * Needs the scratch install of /home/sysadmin/scratch-asl or scratch-trash (config.php of this checkout must point at a database named grp_scratch*).
  *   RIVETIT_KEYFILE=/home/sysadmin/scratch-asl/keys-grp_scratch.json php -d mysqli.default_port=3398 tests/rmm_asset_lifecycle.php */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
@@ -57,53 +57,86 @@ dsF_ok(!$apply($rmm, $adm, $all, 'bogus', $a1)['ok'], 'an unknown action is refu
 
 // ---- scope: an asset outside the user's departments looks like one that does not exist
 $scoped = ['edit' => true, 'delete' => true, 'client_ok' => static fn (int $c): bool => $c === $GLOBALS['cB']];
-foreach (['archive', 'restore', 'delete', 'retire', 'revoke'] as $do) {
+foreach (['archive', 'restore', 'delete', 'retire', 'revoke', 'trash_restore', 'purge'] as $do) {
     $r = $apply($rmm, $adm, $scoped, $do, $a1, ['confirm_name' => 'lc-perm <b>x</b>', 'reason' => 'x']);
     dsF_ok(!$r['ok'] && $r['http'] === 404 && $r['message'] === 'Asset not found.' && $exists($a1) && !$archived($a1) && $dev($d1)['revoked_at'] === null, "scope: $do on another department's asset is 404, nothing changed");
 }
 dsF_ok(rivetAssetLcClientOk($mysqli, $tech, false, $cA) && !rivetAssetLcClientOk($mysqli, $tech, false, $cB) && rivetAssetLcClientOk($mysqli, $admin, true, $cB), 'rivetAssetLcClientOk: restricted tech sees Alpha only, admin sees all');
 dsF_ok(!$apply($rmm, $adm, $all, 'archive', 99999999)['ok'], 'a missing asset id is 404');
 
-// ---- archive retires the device; unarchive leaves it retired
+// ---- archive keeps the device working (the daily job retires it after 30 days); unarchive changes nothing about it
 [$a2, $d2] = $mk('lc-archive', $cA);
 $r = $apply($rmm, $adm, $all, 'archive', $a2);
 $d = $dev($d2);
-dsF_ok($r['ok'] && $archived($a2) && $d['retired_at'] !== null && $d['revoked_at'] !== null && $r['to'] === 'list' && str_contains($r['message'], 'retired'), 'archive: asset archived AND its device retired through Core');
+dsF_ok($r['ok'] && $archived($a2) && $d['retired_at'] === null && $d['revoked_at'] === null && $r['to'] === 'list' && str_contains($r['message'], 'keeps working'), 'archive: asset archived, its device is NOT touched (keeps working), message says it is retired after 30 days');
 dsF_ok((int) $one("SELECT COUNT(*) FROM asset_history WHERE asset_history_asset_id = $a2 AND asset_history_status = 'Archived'") === 1
-    && (int) $one("SELECT COUNT(*) FROM logs WHERE log_type = 'Asset' AND log_action = 'Archive' AND log_entity_id = $a2") === 1
-    && (int) $one("SELECT COUNT(*) FROM logs WHERE log_type LIKE '%Device Retired%' OR log_action LIKE '%Device Retired%' OR log_description LIKE '%Device $d2 retired%'") >= 1, 'archive: history row, asset audit entry and Core\'s device audit entry');
+    && (int) $one("SELECT COUNT(*) FROM logs WHERE log_type = 'Asset' AND log_action = 'Archive' AND log_entity_id = $a2") === 1, 'archive: history row and asset audit entry');
 $r = $apply($rmm, $adm, $all, 'archive', $a2);
 dsF_ok(!$r['ok'] && $r['http'] === 409, 'archiving twice is refused (409)');
 $r = $apply($rmm, $adm, $all, 'restore', $a2);
 $d = $dev($d2);
-dsF_ok($r['ok'] && !$archived($a2) && $d['retired_at'] !== null && $d['revoked_at'] !== null && str_contains($r['message'], 're-enrol needed'), 'unarchive: asset back, device stays retired and revoked (never auto-un-revoked), message says re-enrol needed');
+dsF_ok($r['ok'] && !$archived($a2) && $d['retired_at'] === null && $d['revoked_at'] === null, 'unarchive: asset back, device still working');
 $r = $apply($rmm, $adm, $all, 'restore', $a2);
 dsF_ok(!$r['ok'] && $r['http'] === 409, 'unarchiving an asset that is not archived is refused');
+// a device retired meanwhile stays retired on unarchive, with the re-enrol note
+[$a2b, $d2b] = $mk('lc-archive-retired', $cA);
+$apply($rmm, $adm, $all, 'archive', $a2b);
+$apply($rmm, $adm, $all, 'retire', $a2b);
+$r = $apply($rmm, $adm, $all, 'restore', $a2b);
+$d = $dev($d2b);
+dsF_ok($r['ok'] && $d['retired_at'] !== null && str_contains($r['message'], 're-enrol needed'), 'unarchive after the device was retired: stays retired, message says re-enrol needed');
 
-// ---- archive refuses when the device cannot be retired
-[$a3, $d3] = $mk('lc-archive-refused', $cA);
+// ---- archive needs no device right and no remote management (it does not touch the device)
+[$a3, $d3] = $mk('lc-archive-nodevice-right', $cA);
 $r = $apply($rmm, $tch, $all, 'archive', $a3);
-dsF_ok(!$r['ok'] && $r['http'] === 403 && !$archived($a3) && $dev($d3)['retired_at'] === null && str_contains($r['message'], 'not archived'), 'archive: device cannot be retired by this user -> asset NOT archived, message says why');
-$r = $apply(null, $adm, $all, 'archive', $a3);
-dsF_ok(!$r['ok'] && !$archived($a3) && str_contains($r['message'], 'turned off'), 'archive with remote management off: refused, asset not archived');
+dsF_ok($r['ok'] && $archived($a3) && $dev($d3)['retired_at'] === null, 'archive by a user without rmm.device.manage works (device untouched)');
+$r = $apply(null, $adm, $all, 'restore', $a3);
+dsF_ok($r['ok'] && !$archived($a3), 'unarchive with remote management off works');
 
-// ---- delete: revoke first, refuse when the revoke fails
+// ---- delete = into the Trash (device untouched); permanent delete from the Trash revokes first and refuses when the revoke fails
 [$a4, $d4] = $mk('lc-delete', $cA);
 $r = $apply($rmm, $adm, $all, 'delete', $a4, ['confirm_name' => 'wrong']);
-dsF_ok(!$r['ok'] && $r['http'] === 422 && $exists($a4) && $dev($d4)['revoked_at'] === null, 'delete: wrong typed confirmation is refused, nothing revoked');
-$r = $apply($rmm, $tch, $all, 'delete', $a4, ['confirm_name' => 'lc-delete']);
-dsF_ok(!$r['ok'] && $exists($a4) && $dev($d4)['revoked_at'] === null && str_contains($r['message'], 'not deleted'), 'delete: revoke refused (no rmm.device.manage) -> asset NOT deleted, device not left half-handled');
-$r = $apply(null, $adm, $all, 'delete', $a4, ['confirm_name' => 'lc-delete']);
-dsF_ok(!$r['ok'] && $exists($a4) && $dev($d4)['revoked_at'] === null, 'delete: remote management off with a live device -> refused, asset kept');
+dsF_ok(!$r['ok'] && $r['http'] === 422 && $exists($a4) && !$archived($a4) && $dev($d4)['revoked_at'] === null, 'delete: wrong typed confirmation is refused, nothing changed');
+$r = $apply($rmm, $adm, $all, 'purge', $a4, ['confirm_name' => 'lc-delete']);
+dsF_ok(!$r['ok'] && $r['http'] === 409 && $exists($a4), 'purge of an asset that is not in the Trash is refused');
 $r = $apply($rmm, $adm, $all, 'delete', $a4, ['confirm_name' => ' lc-delete ']);
+dsF_ok($r['ok'] && $exists($a4) && $archived($a4) && $one("SELECT asset_trashed_at FROM assets WHERE asset_id = $a4") !== null && $dev($d4)['revoked_at'] === null && $r['to'] === 'list' && str_contains($r['message'], 'Trash'), 'delete: asset_trashed_at and asset_archived_at set, device NOT revoked');
+dsF_ok((int) $one("SELECT COUNT(*) FROM logs WHERE log_type = 'Asset' AND log_action = 'Trash' AND log_entity_id = $a4") === 1 && (int) $one("SELECT COUNT(*) FROM asset_history WHERE asset_history_asset_id = $a4 AND asset_history_status = 'Trashed'") === 1, 'delete: audit entry and history row written');
+$r = $apply($rmm, $adm, $all, 'delete', $a4, ['confirm_name' => 'lc-delete']);
+dsF_ok(!$r['ok'] && $r['http'] === 409, 'delete of an asset already in the Trash: 409');
+$r = $apply($rmm, $adm, $all, 'archive', $a4);
+dsF_ok(!$r['ok'] && $r['http'] === 409 && str_contains($r['message'], 'Trash'), 'archive of a trashed asset: refused');
+$r = $apply($rmm, $adm, $all, 'restore', $a4);
+dsF_ok(!$r['ok'] && $r['http'] === 409 && str_contains($r['message'], 'Trash'), 'unarchive of a trashed asset: refused (restore it from the Trash)');
+$r = $apply($rmm, $adm, $all, 'purge', $a4, ['confirm_name' => 'wrong']);
+dsF_ok(!$r['ok'] && $r['http'] === 422 && $exists($a4) && $dev($d4)['revoked_at'] === null, 'purge: wrong typed confirmation is refused');
+$r = $apply($rmm, $adm, ['edit' => true, 'delete' => false, 'client_ok' => $all['client_ok']], 'purge', $a4, ['confirm_name' => 'lc-delete']);
+dsF_ok(!$r['ok'] && $r['http'] === 403 && $exists($a4) && $dev($d4)['revoked_at'] === null, 'purge without the delete level: 403');
+$r = $apply($rmm, $tch, $all, 'purge', $a4, ['confirm_name' => 'lc-delete']);
+dsF_ok(!$r['ok'] && $exists($a4) && $dev($d4)['revoked_at'] === null && str_contains($r['message'], 'stays in the Trash'), 'purge: revoke refused (no rmm.device.manage) -> asset stays in the Trash, device untouched');
+$r = $apply(null, $adm, $all, 'purge', $a4, ['confirm_name' => 'lc-delete']);
+dsF_ok(!$r['ok'] && $exists($a4) && $dev($d4)['revoked_at'] === null, 'purge: remote management off with a live device -> refused, asset kept');
+$r = $apply($rmm, $adm, $all, 'purge', $a4, ['confirm_name' => 'lc-delete']);
 $d = $dev($d4);
-dsF_ok($r['ok'] && !$exists($a4) && $d['revoked_at'] !== null && $d['revoked_reason'] === 'asset deleted by Ada Admin' && $r['to'] === 'list', 'delete: device revoked first (reason "asset deleted by <user>"), then the asset deleted');
-dsF_ok((int) $one("SELECT COUNT(*) FROM logs WHERE log_type = 'Asset' AND log_action = 'Delete' AND log_entity_id = $a4") === 1, 'delete: asset audit entry written');
-// already retired device: delete needs no new revoke and still works with the module off
+dsF_ok($r['ok'] && !$exists($a4) && $d['revoked_at'] !== null && $d['revoked_reason'] === 'asset deleted by Ada Admin' && $r['to'] === 'trash', 'purge: device revoked first (reason "asset deleted by <user>"), then the asset deleted');
+dsF_ok((int) $one("SELECT COUNT(*) FROM logs WHERE log_type = 'Asset' AND log_action = 'Delete' AND log_entity_id = $a4") === 1, 'purge: asset audit entry written');
+// already retired device: purge needs no new revoke and still works with the module off
 [$a5, $d5] = $mk('lc-delete-retired', $cA);
 $apply($rmm, $adm, $all, 'retire', $a5);
-$r = $apply(null, $adm, $all, 'delete', $a5, ['confirm_name' => 'lc-delete-retired']);
-dsF_ok($r['ok'] && !$exists($a5), 'delete: a device that is already retired does not block the delete');
+$apply(null, $adm, $all, 'delete', $a5, ['confirm_name' => 'lc-delete-retired']);
+$r = $apply(null, $adm, $all, 'purge', $a5, ['confirm_name' => 'lc-delete-retired']);
+dsF_ok($r['ok'] && !$exists($a5), 'purge: a device that is already retired does not block the delete');
+// restore from the Trash
+[$a5b, $d5b] = $mk('lc-trash-restore', $cA);
+$apply($rmm, $adm, $all, 'archive', $a5b);
+$apply($rmm, $adm, $all, 'delete', $a5b, ['confirm_name' => 'lc-trash-restore']);
+$r = $apply($rmm, $adm, ['edit' => true, 'delete' => false, 'client_ok' => $all['client_ok']], 'trash_restore', $a5b);
+dsF_ok(!$r['ok'] && $r['http'] === 403, 'restore from the Trash needs the delete level');
+$apply($rmm, $adm, $all, 'revoke', $a5b, ['reason' => 'lost']);
+$r = $apply($rmm, $adm, $all, 'trash_restore', $a5b);
+dsF_ok($r['ok'] && $one("SELECT asset_trashed_at IS NULL AND asset_archived_at IS NULL FROM assets WHERE asset_id = $a5b") == 1 && $dev($d5b)['revoked_at'] !== null && str_contains($r['message'], 're-enrol needed'), 'restore from the Trash: both columns cleared, a revoked device stays revoked, "re-enrol needed"');
+$r = $apply($rmm, $adm, $all, 'trash_restore', $a5b);
+dsF_ok(!$r['ok'] && $r['http'] === 409, 'restore of an asset that is not in the Trash: 409');
 
 // ---- retire / revoke
 [$a6, $d6] = $mk('lc-device', $cA);
@@ -130,7 +163,9 @@ dsF_ok($r['ok'] && $archived($a7), 'non-agent asset archives with remote managem
 $r = $apply(null, $adm, $all, 'restore', $a7);
 dsF_ok($r['ok'] && !$archived($a7) && !str_contains($r['message'], 're-enrol'), 'non-agent asset unarchives, no device note');
 $r = $apply(null, $adm, $all, 'delete', $a7, ['confirm_name' => 'lc-noagent']);
-dsF_ok($r['ok'] && !$exists($a7), 'non-agent asset deletes with remote management off (no device to revoke)');
+dsF_ok($r['ok'] && $exists($a7), 'non-agent asset goes to the Trash with remote management off');
+$r = $apply(null, $adm, $all, 'purge', $a7, ['confirm_name' => 'lc-noagent']);
+dsF_ok($r['ok'] && !$exists($a7), 'non-agent asset is deleted permanently from the Trash with remote management off (no device to revoke)');
 
 // ---- menu and pills
 [$a8, $d8] = $mk('lc-menu <i>"q"</i>', $cA);
@@ -142,6 +177,7 @@ dsF_ok(array_column(rivetAssetLcItems($st, $all, null, $admin), 'do') === ['arch
 $html = rivetAssetLcControl($mysqli, $a8, $all, $rmm, $admin, true);
 dsF_ok(!str_contains($html, 'data-lc-pill') && str_contains($html, 'data-lc-do="retire"') && str_contains($html, 'data-lc-do="revoke"') && !str_contains($html, 'disabled'), 'live asset: no state pill, every action enabled');
 $apply($rmm, $adm, $all, 'archive', $a8);
+$apply($rmm, $adm, $all, 'retire', $a8);
 $html = rivetAssetLcControl($mysqli, $a8, $all, $rmm, $admin, true);
 dsF_ok(str_contains($html, 'data-lc-pill="archived"') && str_contains($html, 'data-lc-pill="retired"') && str_contains($html, 'Unarchive asset') && !str_contains($html, 'Archive asset'), 'archived + retired: Archived and Retired pills, the menu says Unarchive');
 dsF_ok(preg_match('/data-lc-do="retire"[^>]*aria-disabled="true"/', $html) === 1 && preg_match('/data-lc-do="revoke"[^>]*aria-disabled="true"/', $html) === 1, 'already-applied device actions are disabled with a reason');
@@ -151,6 +187,9 @@ $apply($rmm, $adm, $all, 'revoke', $a9, ['reason' => 'lost']);
 $html = rivetAssetLcControl($mysqli, $a9, $all, $rmm, $admin, true);
 dsF_ok(str_contains($html, 'data-lc-pill="revoked"') && preg_match('/data-lc-do="revoke"[^>]*aria-disabled="true"/', $html) === 1 && preg_match('/data-lc-do="retire"[^>]*href|<a[^>]*data-lc-do="retire"/', $html) === 1, 'revoked: Revoked pill, Revoke disabled, Retire still available');
 dsF_ok($html === '' || !str_contains($html, '<script'), 'control html has no raw script');
+$apply($rmm, $adm, $all, 'delete', $a9, ['confirm_name' => 'lc-revoked']);
+$html = rivetAssetLcControl($mysqli, $a9, $all, $rmm, $admin, true);
+dsF_ok(str_contains($html, 'data-lc-pill="trashed"') && !str_contains($html, 'data-lc-pill="archived"') && str_contains($html, 'Restore from Trash') && str_contains($html, 'Delete permanently') && !str_contains($html, 'Unarchive') && !str_contains($html, 'Archive asset') && !str_contains($html, 'Move to Trash'), 'trashed asset: In the Trash pill, menu offers Restore from Trash / Delete permanently only (plus device actions)');
 $names = rivetAssetLcControl($mysqli, $a8, $all, $rmm, $admin, true);
 dsF_ok(!str_contains($names, '<i>"q"</i>'), 'asset names are never written raw into the menu');
 dsF_ok(rivetAssetLcControl($mysqli, 99999999, $all, $rmm, $admin) === '' && rivetAssetLcControl($mysqli, $a1, ['edit' => false, 'delete' => false], null, $tech) === '', 'nothing to show -> empty string');
@@ -161,5 +200,5 @@ dsF_ok(str_contains($h, "validateCSRFToken(\$_POST['csrf_token'])") && str_conta
 dsF_ok(str_contains($h, 'htmlspecialchars($lc_r[\'message\']'), 'handler: the flash message (incl. Core\'s text) is escaped');
 $m = file_get_contents($root . '/agent/modals/asset/asset_lifecycle.php');
 dsF_ok(str_contains($m, 'nullable_htmlentities($st[\'asset\'][\'asset_name\'])') && str_contains($m, 'csrf_token') && str_contains($m, 'rivetAssetLcClientOk'), 'modal: names escaped, CSRF field, department check');
-foreach ([$a1, $a2, $a3, $a6, $a8, $a9] as $leftover) { mysqli_query($mysqli, "DELETE FROM endpoint_agent_devices WHERE asset_id = $leftover"); mysqli_query($mysqli, "DELETE FROM assets WHERE asset_id = $leftover"); }
+foreach ([$a1, $a2, $a2b, $a3, $a5b, $a6, $a8, $a9] as $leftover) { mysqli_query($mysqli, "DELETE FROM endpoint_agent_devices WHERE asset_id = $leftover"); mysqli_query($mysqli, "DELETE FROM assets WHERE asset_id = $leftover"); }
 dsF_done();

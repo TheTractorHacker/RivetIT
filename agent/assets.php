@@ -39,7 +39,7 @@ if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0) {
     // Overide Filter Header Archived
     if (isset($_GET['archived']) && $_GET['archived'] == 1) {
         $archived = 1;
-        $archive_query = "asset_archived_at IS NOT NULL";
+        $archive_query = "asset_archived_at IS NOT NULL AND asset_trashed_at IS NULL";   // assets in the Trash are only listed on the Trash page
     } else {
         $archived = 0;
         $archive_query = "asset_archived_at IS NULL";
@@ -56,7 +56,7 @@ if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0) {
     // Overide Filter Header Archived
     if (isset($_GET['archived']) && $_GET['archived'] == 1) {
         $archived = 1;
-        $archive_query = "(client_archived_at IS NOT NULL OR asset_archived_at IS NOT NULL)";
+        $archive_query = "(client_archived_at IS NOT NULL OR asset_archived_at IS NOT NULL) AND asset_trashed_at IS NULL";
     } else {
         $archived = 0;
         $archive_query = "(client_archived_at IS NULL AND asset_archived_at IS NULL)";
@@ -725,7 +725,7 @@ if (array_sum($_att)) { ?>
                                     <div class="dropdown-divider"></div>
                                     <button class="dropdown-item text-danger text-bold confirm-link"
                                         type="submit" form="bulkActions" name="bulk_delete_assets">
-                                        <i class="fas fa-fw fa-trash me-2"></i>Delete
+                                        <i class="fas fa-fw fa-trash me-2"></i>Move to Trash
                                     </button>
                                 <?php } else { ?>
                                     <div class="dropdown-divider"></div>
@@ -1154,7 +1154,7 @@ if (array_sum($_att)) { ?>
                                                     <i class="fas fa-fw fa-redo me-2"></i>Restore
                                                 </a>
                                                 <a class="dropdown-item text-danger text-bold confirm-link" href="post.php?delete_asset=<?php echo $asset_id; ?>&csrf_token=<?php echo $_SESSION['csrf_token'] ?>">
-                                                    <i class="fas fa-fw fa-trash me-2"></i>Delete
+                                                    <i class="fas fa-fw fa-trash me-2"></i>Move to Trash
                                                 </a>
                                                 <?php } else { ?>
                                                 <a class="dropdown-item text-danger confirm-link" href="post.php?archive_asset=<?php echo $asset_id; ?>&csrf_token=<?php echo $_SESSION['csrf_token'] ?>">

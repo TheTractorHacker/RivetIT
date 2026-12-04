@@ -20,10 +20,12 @@ $asset_name = nullable_htmlentities($st['asset']['asset_name']);
 $dev = $st['device'];
 $host = $dev !== null ? nullable_htmlentities($dev['hostname']) : '';
 
-$titles = ['archive' => ['fa-archive', 'Archive asset', 'Archive'], 'restore' => ['fa-box-open', 'Unarchive asset', 'Unarchive'], 'delete' => ['fa-trash', 'Delete asset', 'Delete forever'],
+$titles = ['archive' => ['fa-archive', 'Archive asset', 'Archive'], 'restore' => ['fa-box-open', 'Unarchive asset', 'Unarchive'], 'delete' => ['fa-trash', 'Move asset to the Trash', 'Move to Trash'],
+    'trash_restore' => ['fa-trash-restore', 'Restore asset from the Trash', 'Restore'], 'purge' => ['fa-trash', 'Delete asset permanently', 'Delete permanently'],
     'retire' => ['fa-power-off', 'Retire device', 'Retire device'], 'revoke' => ['fa-ban', 'Revoke device', 'Revoke device']];
 [$icon, $title, $button] = $titles[$do];
-$danger = in_array($do, ['delete', 'revoke'], true);
+$danger = in_array($do, ['delete', 'purge', 'revoke'], true);
+$days = ASSET_TRASH_DAYS;
 
 ob_start();
 ?>
@@ -35,28 +37,41 @@ ob_start();
     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
     <input type="hidden" name="asset_id" value="<?= $asset_id ?>">
     <input type="hidden" name="do" value="<?= $do ?>">
+    <?php if (($_GET['from'] ?? '') === 'trash') { ?><input type="hidden" name="from" value="trash"><?php } ?>
     <div class="modal-body">
         <?php if ($do === 'archive') { ?>
             <p>The asset is hidden from the assets list and stays in the archive, with its history. You can unarchive it later.</p>
-            <?php if ($dev !== null && !$dev['retired']) { ?>
-                <div class="alert alert-warning mb-0"><strong><?= $host ?></strong> has a computer agent. Archiving also <strong>retires</strong> it: its credential is revoked, queued jobs are cancelled and monitoring stops. If the device cannot be retired, the asset is not archived.</div>
+            <?php if ($dev !== null && !$dev['retired'] && !$dev['revoked']) { ?>
+                <div class="alert alert-info mb-0">The computer agent on <strong><?= $host ?></strong> keeps working. If the asset is still archived after <?= $days ?> days it is <strong>retired</strong> automatically (its credential is revoked, queued jobs are cancelled and monitoring stops). Unarchiving before then cancels that. To cut it now, use <em>Retire device</em> in the Manage menu.</div>
             <?php } ?>
         <?php } elseif ($do === 'restore') { ?>
             <p>The asset returns to the assets list.</p>
             <?php if ($dev !== null && ($dev['retired'] || $dev['revoked'])) { ?>
                 <div class="alert alert-info mb-0">Its computer agent (<strong><?= $host ?></strong>) stays <?= $dev['retired'] ? 'retired' : 'revoked' ?>. Unarchiving does not bring it back: the computer has to be enrolled again (re-enrol needed).</div>
             <?php } ?>
-        <?php } elseif ($do === 'delete') { ?>
-            <div class="alert alert-danger"><strong>This permanently deletes the asset and cannot be undone.</strong> Its interfaces, links, notes, history and linked records are removed; tickets that mention it stay.</div>
-            <?php if ($dev !== null && !$dev['revoked'] && !$dev['retired']) { ?>
-                <div class="alert alert-warning">The computer agent on <strong><?= $host ?></strong> is <strong>revoked first</strong>, so it can no longer reach this server. If it cannot be revoked, the asset is not deleted.</div>
-            <?php } elseif ($dev !== null) { ?>
-                <p class="text-muted">Its computer agent (<?= $host ?>) is already <?= $dev['retired'] ? 'retired' : 'revoked' ?>.</p>
+        <?php } elseif ($do === 'delete' || $do === 'purge') { ?>
+            <?php if ($do === 'delete') { ?>
+                <div class="alert alert-warning">The asset moves to the <strong>Trash</strong> and is hidden everywhere else. After <strong><?= $days ?> days</strong> it is deleted permanently, with its interfaces, links, notes and history (tickets that mention it stay). Until then you can restore it from the Trash.</div>
+                <?php if ($dev !== null && !$dev['revoked'] && !$dev['retired']) { ?>
+                    <p>The computer agent on <strong><?= $host ?></strong> keeps working while the asset is in the Trash and is <strong>revoked</strong> when it is deleted for good. Use <em>Revoke device</em> in the Manage menu to cut it now.</p>
+                <?php } ?>
+            <?php } else { ?>
+                <div class="alert alert-danger"><strong>This permanently deletes the asset now and cannot be undone.</strong> Its interfaces, links, notes, history and linked records are removed; tickets that mention it stay.</div>
+                <?php if ($dev !== null && !$dev['revoked'] && !$dev['retired']) { ?>
+                    <div class="alert alert-warning">The computer agent on <strong><?= $host ?></strong> is <strong>revoked first</strong>, so it can no longer reach this server. If it cannot be revoked, the asset is not deleted.</div>
+                <?php } elseif ($dev !== null) { ?>
+                    <p class="text-muted">Its computer agent (<?= $host ?>) is already <?= $dev['retired'] ? 'retired' : 'revoked' ?>.</p>
+                <?php } ?>
             <?php } ?>
             <div class="mb-0">
                 <label class="form-label" for="lcConfirmName">Type the asset name to confirm: <strong><?= $asset_name ?></strong></label>
                 <input type="text" class="form-control" id="lcConfirmName" name="confirm_name" required autocomplete="off" placeholder="<?= $asset_name ?>">
             </div>
+        <?php } elseif ($do === 'trash_restore') { ?>
+            <p>The asset returns to the assets list as an active asset (it is not archived any more).</p>
+            <?php if ($dev !== null && ($dev['retired'] || $dev['revoked'])) { ?>
+                <div class="alert alert-info mb-0">Its computer agent (<strong><?= $host ?></strong>) was <?= $dev['retired'] ? 'retired' : 'revoked' ?> meanwhile and stays that way. Restoring does not bring it back: the computer has to be enrolled again (re-enrol needed).</div>
+            <?php } ?>
         <?php } elseif ($do === 'retire') { ?>
             <p>Use this for a decommissioned computer you want to keep the asset record of. The credential of <strong><?= $host ?></strong> is revoked, queued jobs are cancelled and monitoring stops. The asset is kept.</p>
         <?php } else { ?>
