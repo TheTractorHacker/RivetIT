@@ -1671,5 +1671,12 @@ try {
     cronSectionFailed('catalog_approvals', $e);
 }
 
+// Asset Trash: retire the device of an asset archived for 30 days; revoke the device of, then delete, an asset in the Trash for 30 days (fail closed, retried daily).
+try {
+    require_once dirname(__DIR__) . '/cron/asset_trash.php';
+} catch (\Throwable $e) {
+    cronSectionFailed('asset_trash', $e);
+}
+
 // Logging
 logApp("Cron", "info", "Cron executed successfully");

@@ -302,6 +302,9 @@ CREATE TABLE `asset_interfaces` (
   `interface_ip` varchar(200) DEFAULT NULL,
   `interface_nat_ip` varchar(200) DEFAULT NULL,
   `interface_ipv6` varchar(200) DEFAULT NULL,
+  `interface_subnet` varchar(64) DEFAULT NULL,
+  `interface_gateway` varchar(200) DEFAULT NULL,
+  `interface_dns` varchar(255) DEFAULT NULL,
   `interface_notes` text DEFAULT NULL,
   `interface_primary` tinyint(1) DEFAULT 0,
   `interface_created_at` datetime NOT NULL DEFAULT current_timestamp(),
@@ -433,6 +436,9 @@ CREATE TABLE `assets` (
   `asset_created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `asset_updated_at` datetime DEFAULT NULL ON UPDATE current_timestamp(),
   `asset_archived_at` datetime DEFAULT NULL,
+  `asset_trashed_at` datetime DEFAULT NULL,
+  `asset_lc_wait` varchar(255) DEFAULT NULL,
+  `asset_lc_wait_at` datetime DEFAULT NULL,
   `asset_accessed_at` datetime DEFAULT NULL,
   `asset_vendor_id` int(11) NOT NULL DEFAULT 0,
   `asset_location_id` int(11) NOT NULL DEFAULT 0,
@@ -441,7 +447,9 @@ CREATE TABLE `assets` (
   `asset_public_ip` varchar(64) DEFAULT NULL,
   PRIMARY KEY (`asset_id`),
   KEY `idx_assets_client_archived` (`asset_client_id`,`asset_archived_at`),
-  KEY `idx_assets_serial` (`asset_serial`)
+  KEY `idx_assets_serial` (`asset_serial`),
+  KEY `idx_assets_trashed` (`asset_trashed_at`),
+  KEY `idx_assets_archived` (`asset_archived_at`)
 ) ENGINE=InnoDB AUTO_INCREMENT=92 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 

@@ -239,24 +239,11 @@ if (isset($_GET['archive_asset'])) {
 
     enforceAssetPermission(2);   // Assets or Tickets/assets/docs (roles audit P4)
 
-    $asset_id = intval($_GET['archive_asset']);
+    // One code path for the page, the lists and the bulk actions (includes/rmm_asset_lifecycle.php): archive (the device keeps working; the daily job retires it after 30 days)
+    require_once dirname(__DIR__, 2) . '/includes/rmm_asset_lifecycle.php';
+    $lc_r = rivetAssetLcApplyAsSession($mysqli, 'archive', intval($_GET['archive_asset']), ['confirmed' => true]);
 
-    // Get Asset Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-    $row = mysqli_fetch_assoc($sql);
-    $asset_name = sanitizeInput($row['asset_name']);
-    $client_id = intval($row['asset_client_id']);
-
-    enforceClientAccess();
-
-    mysqli_query($mysqli,"UPDATE assets SET asset_archived_at = NOW() WHERE asset_id = $asset_id");
-
-    // Add to History
-    mysqli_query($mysqli,"INSERT INTO asset_history SET asset_history_status = 'Archived', asset_history_description = '$session_name archived $asset_name', asset_history_asset_id = $asset_id");
-
-    logAction("Asset", "Archive", "$session_name archived asset $asset_name", $client_id, $asset_id);
-
-    flash_alert("Asset <strong>$asset_name</strong> archived", 'error');
+    flash_alert(htmlspecialchars($lc_r['message'], ENT_QUOTES, 'UTF-8'), $lc_r['ok'] ? 'success' : 'error');
 
     redirect();
 
@@ -268,24 +255,11 @@ if (isset($_GET['restore_asset'])) {
 
     enforceAssetPermission(2);   // Assets or Tickets/assets/docs (roles audit P4)
 
-    $asset_id = intval($_GET['restore_asset']);
+    // One code path for the page, the lists and the bulk actions (includes/rmm_asset_lifecycle.php): unarchive
+    require_once dirname(__DIR__, 2) . '/includes/rmm_asset_lifecycle.php';
+    $lc_r = rivetAssetLcApplyAsSession($mysqli, 'restore', intval($_GET['restore_asset']), ['confirmed' => true]);
 
-    // Get Asset Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-    $row = mysqli_fetch_assoc($sql);
-    $asset_name = sanitizeInput($row['asset_name']);
-    $client_id = intval($row['asset_client_id']);
-
-    enforceClientAccess();
-
-    mysqli_query($mysqli,"UPDATE assets SET asset_archived_at = NULL WHERE asset_id = $asset_id");
-
-    // Add to History
-    mysqli_query($mysqli,"INSERT INTO asset_history SET asset_history_status = 'Restored', asset_history_description = '$session_name restored $asset_name', asset_history_asset_id = $asset_id");
-
-    logAction("Asset", "Restore", "$session_name restored asset $asset_name", $client_id, $asset_id);
-
-    flash_alert("Asset <strong>$asset_name</strong> Restored");
+    flash_alert(htmlspecialchars($lc_r['message'], ENT_QUOTES, 'UTF-8'), $lc_r['ok'] ? 'success' : 'error');
 
     redirect();
 
@@ -297,21 +271,11 @@ if (isset($_GET['delete_asset'])) {
 
     enforceAssetPermission(3);   // Assets or Tickets/assets/docs (roles audit P4)
 
-    $asset_id = intval($_GET['delete_asset']);
+    // One code path for the page, the lists and the bulk actions (includes/rmm_asset_lifecycle.php): delete = move to the Trash (permanent delete only from the Trash page or the daily job)
+    require_once dirname(__DIR__, 2) . '/includes/rmm_asset_lifecycle.php';
+    $lc_r = rivetAssetLcApplyAsSession($mysqli, 'delete', intval($_GET['delete_asset']), ['confirmed' => true]);
 
-    // Get Asset Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-    $row = mysqli_fetch_assoc($sql);
-    $asset_name = sanitizeInput($row['asset_name']);
-    $client_id = intval($row['asset_client_id']);
-
-    enforceClientAccess();
-
-    mysqli_query($mysqli,"DELETE FROM assets WHERE asset_id = $asset_id");
-
-    logAction("Asset", "Delete", "$session_name deleted asset $asset_name", $client_id);
-
-    flash_alert("Asset <strong>$asset_name</strong> deleted");
+    flash_alert(htmlspecialchars($lc_r['message'], ENT_QUOTES, 'UTF-8'), $lc_r['ok'] ? 'success' : 'error');
 
     redirect();
 
@@ -799,36 +763,23 @@ if (isset($_POST['bulk_archive_assets'])) {
 
     enforceAssetPermission(2);   // Assets or Tickets/assets/docs (roles audit P4)
 
-    if (isset($_POST['asset_ids'])) {
-
-        $count = count($_POST['asset_ids']);
-
-        foreach ($_POST['asset_ids'] as $asset_id) {
-
-            $asset_id = intval($asset_id);
-
-            // Get Asset Name and Client ID for logging and alert message
-            $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-            $row = mysqli_fetch_assoc($sql);
-            $asset_name = sanitizeInput($row['asset_name']);
-            $client_id = intval($row['asset_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE assets SET asset_archived_at = NOW() WHERE asset_id = $asset_id");
-
-            logAction("Asset", "Archive", "$session_name archived asset $asset_name", $client_id, $asset_id);
-
-            // Add to History
-            mysqli_query($mysqli,"INSERT INTO asset_history SET asset_history_status = 'Archived', asset_history_description = '$session_name archived $asset_name', asset_history_asset_id = $asset_id");
-
+    // Every asset goes through the same function as the single actions (includes/rmm_asset_lifecycle.php), never straight to SQL.
+    require_once dirname(__DIR__, 2) . '/includes/rmm_asset_lifecycle.php';
+    $lc_done = 0;
+    $lc_failed = [];
+    foreach ((array) ($_POST['asset_ids'] ?? []) as $lc_asset_id) {
+        $lc_r = rivetAssetLcApplyAsSession($mysqli, 'archive', intval($lc_asset_id), ['confirmed' => true]);
+        if ($lc_r['ok']) {
+            $lc_done++;
+        } else {
+            $lc_failed[] = $lc_r['message'];
         }
-
-        logAction("Asset", "Bulk Archive", "$session_name archived $count assets", $client_id);
-
-        flash_alert("Archived <strong>$count</strong> asset(s)", 'error');
-
     }
+    if ($lc_done > 0) {
+        logAction("Asset", "Bulk Archive", "$session_name archived $lc_done assets");
+    }
+    $lc_msg = "<strong>$lc_done</strong> asset(s) archived" . ($lc_failed ? ' - ' . count($lc_failed) . ' not changed: ' . htmlspecialchars(implode(' ', array_slice(array_unique($lc_failed), 0, 3)), ENT_QUOTES, 'UTF-8') : '');
+    flash_alert($lc_msg, $lc_failed ? 'error' : 'success');
 
     redirect();
 
@@ -840,37 +791,23 @@ if (isset($_POST['bulk_restore_assets'])) {
 
     enforceAssetPermission(2);   // Assets or Tickets/assets/docs (roles audit P4)
 
-    if (isset($_POST['asset_ids'])) {
-
-        $count = count($_POST['asset_ids']);
-
-        foreach ($_POST['asset_ids'] as $asset_id) {
-
-            $asset_id = intval($asset_id);
-
-            // Get Asset Name and Client ID for logging and alert message
-            $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-            $row = mysqli_fetch_assoc($sql);
-            $asset_name = sanitizeInput($row['asset_name']);
-            $client_id = intval($row['asset_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"UPDATE assets SET asset_archived_at = NULL WHERE asset_id = $asset_id");
-
-            // Individual Asset logging
-            logAction("Asset", "Restore", "$session_name restored asset $asset_name", $client_id, $asset_id);
-
-            // Add to History
-            mysqli_query($mysqli,"INSERT INTO asset_history SET asset_history_status = 'Restored', asset_history_description = '$session_name restored $asset_name', asset_history_asset_id = $asset_id");
-
+    // Every asset goes through the same function as the single actions (includes/rmm_asset_lifecycle.php), never straight to SQL.
+    require_once dirname(__DIR__, 2) . '/includes/rmm_asset_lifecycle.php';
+    $lc_done = 0;
+    $lc_failed = [];
+    foreach ((array) ($_POST['asset_ids'] ?? []) as $lc_asset_id) {
+        $lc_r = rivetAssetLcApplyAsSession($mysqli, 'restore', intval($lc_asset_id), ['confirmed' => true]);
+        if ($lc_r['ok']) {
+            $lc_done++;
+        } else {
+            $lc_failed[] = $lc_r['message'];
         }
-
-        logAction("Asset", "Bulk Restore", "$session_name restored $count assets");
-
-        flash_alert("Restored $count asset(s)");
-
     }
+    if ($lc_done > 0) {
+        logAction("Asset", "Bulk Restore", "$session_name restored $lc_done assets");
+    }
+    $lc_msg = "<strong>$lc_done</strong> asset(s) restored" . ($lc_failed ? ' - ' . count($lc_failed) . ' not changed: ' . htmlspecialchars(implode(' ', array_slice(array_unique($lc_failed), 0, 3)), ENT_QUOTES, 'UTF-8') : '');
+    flash_alert($lc_msg, $lc_failed ? 'error' : 'success');
 
     redirect();
 
@@ -882,31 +819,23 @@ if (isset($_POST['bulk_delete_assets'])) {
 
     enforceAssetPermission(3);   // Assets or Tickets/assets/docs (roles audit P4)
 
-    if (isset($_POST['asset_ids'])) {
-
-        $count = count($_POST['asset_ids']);
-
-        foreach ($_POST['asset_ids'] as $asset_id) {
-
-            $asset_id = intval($asset_id);
-
-            // Get Asset Name and Client ID for logging and alert message
-            $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
-            $row = mysqli_fetch_assoc($sql);
-            $asset_name = sanitizeInput($row['asset_name']);
-            $client_id = intval($row['asset_client_id']);
-
-            enforceClientAccess();
-
-            mysqli_query($mysqli,"DELETE FROM assets WHERE asset_id = $asset_id");
-
-            logAction("Asset", "Delete", "$session_name deleted asset $asset_name", $client_id, $asset_id);
+    // Every asset goes through the same function as the single actions (includes/rmm_asset_lifecycle.php), never straight to SQL.
+    require_once dirname(__DIR__, 2) . '/includes/rmm_asset_lifecycle.php';
+    $lc_done = 0;
+    $lc_failed = [];
+    foreach ((array) ($_POST['asset_ids'] ?? []) as $lc_asset_id) {
+        $lc_r = rivetAssetLcApplyAsSession($mysqli, 'delete', intval($lc_asset_id), ['confirmed' => true]);
+        if ($lc_r['ok']) {
+            $lc_done++;
+        } else {
+            $lc_failed[] = $lc_r['message'];
         }
-
-        logAction("Asset", "Bulk Delete", "$session_name deleted $count assets");
-
-        flash_alert("Deleted <strong>$count</strong> asset(s)", 'error');
     }
+    if ($lc_done > 0) {
+        logAction("Asset", "Bulk Trash", "$session_name moved to the Trash $lc_done assets");
+    }
+    $lc_msg = "<strong>$lc_done</strong> asset(s) moved to the Trash" . ($lc_failed ? ' - ' . count($lc_failed) . ' not changed: ' . htmlspecialchars(implode(' ', array_slice(array_unique($lc_failed), 0, 3)), ENT_QUOTES, 'UTF-8') : '');
+    flash_alert($lc_msg, $lc_failed ? 'error' : 'success');
 
     redirect();
 
@@ -1526,6 +1455,7 @@ if (isset($_POST['add_asset_interface'])) {
             interface_ip         = '$ip',
             interface_nat_ip     = '$nat_ip',
             interface_ipv6       = '$ipv6',
+            $l3_sql
             interface_notes      = '$notes',
             interface_network_id = $network,
             interface_asset_id   = $asset_id
@@ -1650,6 +1580,7 @@ if (isset($_POST['edit_asset_interface'])) {
             interface_ip         = '$ip',
             interface_nat_ip     = '$nat_ip',
             interface_ipv6       = '$ipv6',
+            $l3_sql
             interface_notes      = '$notes',
             interface_network_id = $network
         WHERE interface_id = $interface_id

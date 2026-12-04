@@ -194,7 +194,7 @@ if ($legacy_can_import): ?>
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label class="form-label small mb-1" for="legacy-import-risk">Risk class</label>
-                <select class="form-select form-select-sm" id="legacy-import-risk" name="risk">
+                <select class="form-select form-select-sm select2" id="legacy-import-risk" name="risk">
                     <option value="changes_system" selected>Changes the system</option>
                     <option value="read_only">Read only</option>
                     <option value="disruptive">Disruptive (needs approval)</option>

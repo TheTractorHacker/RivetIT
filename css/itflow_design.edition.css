@@ -242,3 +242,10 @@
 #rmmAutoConfirm .rmm-confirm-facts dd { margin: 0; font-weight: 600; word-break: break-word; }
 #rmmAutoConfirm .rmm-confirm-note { font-size: .9rem; line-height: 1.5; color: var(--tblr-secondary-color, #667085); padding-top: .85rem; border-top: 1px solid var(--tblr-border-color, rgba(127,127,127,.25)); }
 #rmmAutoConfirm .modal-body { padding: 1.25rem 1.5rem; }
+
+/* Styled selects: the closed control reserved .7rem + 2.25rem (caret) so a short label such as "All sources" was cut to "All s" in narrow filter columns */
+.ts-wrapper.form-select { --ts-pr-caret: 1.9rem; --ts-pr-min: .6rem; }
+.ts-wrapper.form-select > .ts-control { padding-left: .7rem; }
+.rmm-assets-filter-grid > div { min-width: 0; }
+.rmm-assets-filter-grid { grid-template-columns: minmax(16rem, 2fr) repeat(5, minmax(10.5rem, 1fr)) auto; }
+.rmmx-field .ts-wrapper { min-width: 10.5rem; }

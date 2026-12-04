@@ -33,7 +33,7 @@ function rivetRmmAddDevicePage(array $ctx, array $linux): string
         foreach ($ctx['clients'] as $id => $nm) {
             $opts .= '<option value="' . (int) $id . '"' . ($id === $ctx['client_id'] ? ' selected' : '') . '>' . $h($nm) . '</option>';
         }
-        $clientField = '<select class="form-select" id="ad-client" name="client_id" required>' . $opts . '</select>';
+        $clientField = '<select class="form-select select2" id="ad-client" name="client_id" required>' . $opts . '</select>';
     }
     $locOpts = '<option value="0">No specific location</option>';
     foreach ($ctx['locations'] as $l) {
@@ -66,9 +66,9 @@ function rivetRmmAddDevicePage(array $ctx, array $linux): string
         . '<form id="ad-form" method="post" action="/agent/post/rmm_installer.php" autocomplete="off" novalidate><input type="hidden" name="csrf_token" value="' . $h($ctx['csrf']) . '">'
         . '<div class="row g-3">'
         . '<div class="col-md-5"><label class="form-label" for="ad-client">Department <span class="text-danger" aria-hidden="true">*</span></label>' . $clientField . '</div>'
-        . '<div class="col-md-4' . ($ctx['locations'] === [] ? ' d-none' : '') . '" id="ad-location-col"><label class="form-label" for="ad-location">Location <span class="text-muted">(optional)</span></label><select class="form-select" id="ad-location" name="location_id">' . $locOpts . '</select></div>'
-        . '<div class="col-md-3"><label class="form-label" for="ad-ring">Update ring</label><select class="form-select" id="ad-ring" name="ring"><option value="stable" selected>Stable</option><option value="pilot">Pilot</option></select></div>'
-        . '<div class="col-md-4"><label class="form-label" for="ad-device-type">Device type</label><select class="form-select" id="ad-device-type" name="device_type">'
+        . '<div class="col-md-4' . ($ctx['locations'] === [] ? ' d-none' : '') . '" id="ad-location-col"><label class="form-label" for="ad-location">Location <span class="text-muted">(optional)</span></label><select class="form-select select2" id="ad-location" name="location_id">' . $locOpts . '</select></div>'
+        . '<div class="col-md-3"><label class="form-label" for="ad-ring">Update ring</label><select class="form-select select2" id="ad-ring" name="ring"><option value="stable" selected>Stable</option><option value="pilot">Pilot</option></select></div>'
+        . '<div class="col-md-4"><label class="form-label" for="ad-device-type">Device type</label><select class="form-select select2" id="ad-device-type" name="device_type">'
         . '<option value="auto" selected>Detect automatically</option><option value="Laptop">Laptop</option><option value="Desktop">Desktop</option><option value="Server">Server</option>'
         . '<option value="Virtual Machine">Virtual machine</option><option value="Hypervisor">Hypervisor</option></select></div>'
         . '<div class="col-12"><span class="form-label d-block" id="ad-platform-label">Platform</span><div class="btn-group flex-wrap" role="group" aria-labelledby="ad-platform-label">'
