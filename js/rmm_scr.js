@@ -83,6 +83,13 @@
         var sel = form.querySelector('#rmm-ds-script');
         var opt = sel && sel.options[sel.selectedIndex];
         if (!opt) { return; }
+        // nothing chosen yet: the Run button stays off until a script is picked
+        if (!opt.value) {
+            if (btn) { btn.disabled = true; btn.title = 'Choose a script first'; }
+            apply(btn, false, '', false);
+            return;
+        }
+        if (btn) { btn.disabled = false; btn.removeAttribute('title'); }
         var destructive = opt.getAttribute('data-destructive') === '1';
         var label = opt.text;
         var m = /^(.*) \(([^()]*), v(\d+)\)$/.exec(label);

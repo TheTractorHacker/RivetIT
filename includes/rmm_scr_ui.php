@@ -1536,13 +1536,13 @@ function rivetRmmScrDeviceSection(array $vm, \mysqli $mysqli, string $csrf): str
     if ($fits === []) {
         return rivetRmmUiCard($title, 'file-code', '<p class="small text-muted mb-0">No library script runs on a ' . rmmH($platformWord) . ' device yet. <a href="' . $self . '">Open the script library</a>.</p>', '', '', false, 'rmm-library-run');
     }
-    $opts = '';
+    $opts = '<option value="" selected>Choose a script...</option>';   // nothing is pre-picked: the person chooses, and the Run button waits for that
     $blocks = '';
     foreach ($fits as $i => $s) {
         $id = (int) $s['script_id'];
         $d = rivetRmmScrDetailCached($ctx, $id);
         $cur = $d['ok'] ? (array) ($d['data']['script']['current'] ?? []) : [];
-        $opts .= '<option value="' . $id . '" data-destructive="' . ($s['destructive'] ? '1' : '0') . '"' . ($i === 0 ? ' selected' : '') . '>' . rmmH($s['name'] . ' (' . rivetRmmScrLanguage((string) $s['language']) . ', v' . (int) $s['current_version'] . ')') . '</option>';
+        $opts .= '<option value="' . $id . '" data-destructive="' . ($s['destructive'] ? '1' : '0') . '">' . rmmH($s['name'] . ' (' . rivetRmmScrLanguage((string) $s['language']) . ', v' . (int) $s['current_version'] . ')') . '</option>';
         $blocks .= '<div class="col-12" data-rmm-when="#rmm-ds-script=' . $id . '"><input type="hidden" name="script_version" value="' . (int) $s['current_version'] . '">'
             . ($s['description'] !== '' ? '<p class="small text-muted">' . rmmH($s['description']) . '</p>' : '')
             . rivetRmmScrParamInputs((array) ($cur['params'] ?? []), 'rmm_ds' . $id)
@@ -1554,12 +1554,11 @@ function rivetRmmScrDeviceSection(array $vm, \mysqli $mysqli, string $csrf): str
     $first = $fits[0];
     $body = '<form method="post" action="/agent/post/' . RIVET_RMM_SCR_HANDLER . '.php" data-rmm-once="1" data-scr-device="' . rmmH((string) $vm['hostname']) . '" id="rmm-library-run-form">' . rivetRmmAutoHidden($csrf, $ret)
         . '<input type="hidden" name="action" value="run_script"><input type="hidden" name="device_id" value="' . (int) $vm['device_id'] . '"><div class="row g-3">'
-        . '<div class="col-md-8"><label class="form-label" for="rmm-ds-script">Script</label><select class="form-select select2" id="rmm-ds-script" name="library_script_id">' . $opts . '</select>'
+        . '<div class="col-md-8"><label class="form-label" for="rmm-ds-script">Script</label><select class="form-select select2" id="rmm-ds-script" name="library_script_id" required>' . $opts . '</select>'
         . '<div class="form-text">Only scripts that run on a ' . rmmH($platformWord) . ' device are listed. <a href="' . $self . '">Open the script library</a></div></div>'
         . rivetRmmExecContextField('rmm_ds', rivetRmmExecOfferedHere((int) $vm['device_id']), '', '', 'execution_context', 'Run as', 'col-md-6', 'The version\'s default')
         . '<div class="col-md-4"><label class="form-label" for="rmm-ds-timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="rmm-ds-timeout" name="timeout_s" placeholder="script default"></div>'
-        . $blocks . '<div class="col-12"><button type="submit" class="btn btn-primary" data-scr-go="1" id="rmm-ds-go"'
-        . ($first['destructive'] ? ' data-rmm-confirm="' . rmmH(rivetRmmScrRunSentence((string) $first['name'], (string) $first['current_version'], 'this device (' . $vm['hostname'] . ')', true)) . '" data-rmm-confirm-label="Run script" data-rmm-confirm-check="I confirm this destructive script may run now."' : '')
+        . $blocks . '<div class="col-12"><button type="submit" class="btn btn-primary" data-scr-go="1" id="rmm-ds-go" disabled title="Choose a script first"'
         . '><i class="fas fa-play me-1" aria-hidden="true"></i>Run on this device</button>' . ($vm['offline'] ? ' <span class="small text-muted ms-2">The device is offline: the job waits until it returns.</span>' : '') . '</div></div></form>';
 
     $js = is_file(dirname(__DIR__) . '/js/rmm_scr.js') ? filemtime(dirname(__DIR__) . '/js/rmm_scr.js') : time();
