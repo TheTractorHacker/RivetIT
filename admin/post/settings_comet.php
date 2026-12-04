@@ -1,9 +1,19 @@
 <?php
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
+// Master on/off switch only. Deliberately touches nothing but config_comet_enabled, so it can be flipped
+// without the URL/user/password/TOTP fields and never wipes saved credentials or mappings.
+if (isset($_POST['save_comet_module_settings'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    $enabled = isset($_POST['config_comet_enabled']) ? 1 : 0;
+    mysqli_query($mysqli, "UPDATE settings SET config_comet_enabled=$enabled WHERE company_id=1");
+    logAction('Settings', 'Edit', "$session_name " . ($enabled ? 'enabled' : 'disabled') . " Comet Backup integration");
+    flash_alert($enabled ? 'Comet Backup integration enabled' : 'Comet Backup integration disabled');
+    redirect();
+}
+
 if (isset($_POST['save_comet_settings'])) {
     validateCSRFToken($_POST['csrf_token']);
-    $enabled    = isset($_POST['config_comet_enabled']) ? 1 : 0;
     $url        = sanitizeInput($_POST['config_comet_server_url']);
     $user       = sanitizeInput($_POST['config_comet_admin_user']);
     $auto_ticket= isset($_POST['config_comet_auto_ticket']) ? 1 : 0;
@@ -19,7 +29,7 @@ if (isset($_POST['save_comet_settings'])) {
     $comet_retargeted = integrationRetargeted((string) ($old_comet['config_comet_server_url'] ?? ''), (string) $_POST['config_comet_server_url']);
 
     // Build SET clause — only update password/totp if provided (blank = keep existing)
-    $set = "config_comet_enabled=$enabled, config_comet_server_url='$url', config_comet_admin_user='$user', config_comet_auto_ticket=$auto_ticket, config_comet_webhook_secret='$webhook_secret'";
+    $set = "config_comet_server_url='$url', config_comet_admin_user='$user', config_comet_auto_ticket=$auto_ticket, config_comet_webhook_secret='$webhook_secret'";
 
     if (!empty(trim($_POST['config_comet_admin_pass']))) {
         $pass = mysqli_real_escape_string($mysqli, encryptSetting(trim($_POST['config_comet_admin_pass'])));

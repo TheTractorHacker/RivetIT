@@ -60,7 +60,7 @@ if ($method === 'GET') {
         }
     }
 
-    if ($filter_source === 'all' || $filter_source === 'backup') {
+    if (!empty($config_comet_enabled) && ($filter_source === 'all' || $filter_source === 'backup')) {
         $where = "1=1 AND " . $client_scope_for('a.alert_client_id');
         if ($filter_status && $filter_status !== 'all') {
             $where .= " AND a.alert_status='" . mysqli_real_escape_string($mysqli, $filter_status) . "'";
@@ -143,6 +143,7 @@ if ($method === 'POST') {
             api_response(200, ['ok' => true, 'vendor_warning' => $vendor_warning]);
         }
     } else {
+        if (empty($config_comet_enabled)) { api_response(409, ['error' => 'Comet Backup integration is not enabled']); }
         $alert = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT alert_id, alert_client_id FROM comet_backup_alerts WHERE alert_id=$alert_id"));
         if (!$alert) api_error(404, 'Alert not found');
 
