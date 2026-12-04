@@ -6,6 +6,7 @@ continues unchanged.
 
 ## [Unreleased]
 
+- Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Fixed
 - **Mesh agent is installed even for devices "managed by another RMM".** RivetCore 1.0.0-rc.60.1 (a patch on rc.60; the fix is also in rc.81). A device enrolled from an installer with "Also install the MeshCentral agent" ticked AND "managed by another RMM" set was left "Mesh agent: waiting for approval" forever, because Core treated the Mesh push as automation and skipped it. The tick is an explicit request, so it now installs; the switch still keeps scripts, patches and software deployment off the device. Devices already waiting get it at their next check-in. No database change.
 - **Update page: the "Server step required" notice shows only when it applies** (a backup or restore-drill systemd unit still runs from the web folder, or the root-owned tooling copy is behind), and its command now uses this install's full path and the real web user.
