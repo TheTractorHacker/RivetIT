@@ -6,6 +6,7 @@ continues unchanged.
 
 ## [Unreleased]
 
+- Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Fixed
 - **Ticket "Change to another department": the New Contact list can no longer sit on "Loading..." forever.** The contact request now has a 15 second timeout and, on a timeout or error, shows "Could not load contacts - select this to retry" instead; a quick department change can no longer be overwritten by a slower earlier answer. The cause that could be reproduced: every request from one login is serialised by the PHP session lock, and the AI actions (reword, ticket summary, reply draft) held that lock for the whole model call, so the dialog (and its contact list) queued behind them; they now release it before calling the model. No database change.
 - **Mesh agent is installed even for devices "managed by another RMM".** RivetCore 1.0.0-rc.60.1 (a patch on rc.60; the fix is also in rc.81). A device enrolled from an installer with "Also install the MeshCentral agent" ticked AND "managed by another RMM" set was left "Mesh agent: waiting for approval" forever, because Core treated the Mesh push as automation and skipped it. The tick is an explicit request, so it now installs; the switch still keeps scripts, patches and software deployment off the device. Devices already waiting get it at their next check-in. No database change.
