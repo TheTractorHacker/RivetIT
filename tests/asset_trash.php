@@ -204,11 +204,12 @@ $r = rivetAssetLcApplyAsSession($mysqli, 'purge', $c1, ['confirm_name' => 'wrong
 dsF_ok(!$r['ok'] && $exists($c1), 'purge needs the typed name');
 // the trash page / bulk handler sources
 $tp = file_get_contents($root . '/agent/asset_trash.php');
-dsF_ok(str_contains($tp, 'enforceAssetPermission(3)') && str_contains($tp, 'rivetAssetTrashList') && str_contains($tp, 'nullable_htmlentities($r[\'asset_name\'])'), 'Trash page: delete-level permission, scoped list, names escaped');
+$lvl3 = '/enforceAssetPermission\(3\)|enforceUserPermission\(\'module_support\', 3\)/';   // RivetIT: Assets module or Tickets/assets/docs; RivetMSP: Tickets/assets/docs
+dsF_ok(preg_match($lvl3, $tp) === 1 && str_contains($tp, 'rivetAssetTrashList') && str_contains($tp, 'nullable_htmlentities($r[\'asset_name\'])'), 'Trash page: delete-level permission, scoped list, names escaped');
 $th = file_get_contents($root . '/agent/post/asset_trash.php');
-dsF_ok(str_contains($th, "validateCSRFToken(\$_POST['csrf_token'])") && str_contains($th, "!== 'POST'") && str_contains($th, 'enforceAssetPermission(3)') && str_contains($th, "'DELETE'") && str_contains($th, 'rivetAssetLcApplyAsSession'), 'bulk Trash handler: POST only, CSRF, delete level, DELETE typed, lifecycle function');
+dsF_ok(str_contains($th, "validateCSRFToken(\$_POST['csrf_token'])") && str_contains($th, "!== 'POST'") && preg_match($lvl3, $th) === 1 && str_contains($th, "'DELETE'") && str_contains($th, 'rivetAssetLcApplyAsSession'), 'bulk Trash handler: POST only, CSRF, delete level, DELETE typed, lifecycle function');
 $nav = file_get_contents($root . '/agent/includes/side_nav.php');
-dsF_ok(substr_count($nav, 'itflow_can_assets(3)') >= 3 && str_contains($nav, 'asset_trash.php'), 'nav entries are shown only to people who may delete assets');
+dsF_ok(preg_match_all('/itflow_can_assets\(3\)|lookupUserPermission\(["\']module_support["\']\) >= 3/', $nav) >= 1 && str_contains($nav, 'asset_trash.php'), 'nav entries are shown only to people who may delete assets');
 $cr = file_get_contents($root . '/cron/cron.php');
 dsF_ok(str_contains($cr, "cron/asset_trash.php") && str_contains(file_get_contents($root . '/cron/asset_trash.php'), "rivetCronGuard('asset_trash'"), 'cron.php runs the job in its own try/catch; standalone run takes the cron guard');
 dsF_ok(!str_contains(file_get_contents($root . '/cron/asset_trash.php'), 'createNotification') && !str_contains(file_get_contents($root . '/includes/asset_trash.php'), 'otification'), 'the job posts no notification');
