@@ -144,8 +144,8 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                 <?php
                 while ($ticket_attachment = mysqli_fetch_assoc($sql_ticket_attachments)) {
                     $name = nullable_htmlentities($ticket_attachment['ticket_attachment_name']);
-                    $ref_name = nullable_htmlentities($ticket_attachment['ticket_attachment_reference_name']);
-                    echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='../uploads/tickets/$ticket_id/$ref_name' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' href='../uploads/tickets/$ticket_id/$ref_name'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
+                    $att_link_id = intval($ticket_attachment['ticket_attachment_id']);
+                    echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='ticket_attachment.php?id=$att_link_id&amp;download=1' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' rel='noopener' href='ticket_attachment.php?id=$att_link_id'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
                 }
                 ?>
             </div>
@@ -417,8 +417,8 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                     <?php
                     while ($ticket_attachment = mysqli_fetch_assoc($sql_ticket_reply_attachments)) {
                         $name = nullable_htmlentities($ticket_attachment['ticket_attachment_name']);
-                        $ref_name = nullable_htmlentities($ticket_attachment['ticket_attachment_reference_name']);
-                        echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='../uploads/tickets/$ticket_id/$ref_name' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' href='../uploads/tickets/$ticket_id/$ref_name'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
+                        $att_link_id = intval($ticket_attachment['ticket_attachment_id']);
+                        echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='ticket_attachment.php?id=$att_link_id&amp;download=1' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' rel='noopener' href='ticket_attachment.php?id=$att_link_id'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
                     }
                     ?>
                 </div>

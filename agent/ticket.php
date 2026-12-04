@@ -1196,8 +1196,8 @@ if (isset($_GET['ticket_id'])) {
                             <?php
                             while ($ticket_attachment = mysqli_fetch_assoc($sql_ticket_reply_attachments)) {
                                 $name = nullable_htmlentities($ticket_attachment['ticket_attachment_name']);
-                                $ref_name = nullable_htmlentities($ticket_attachment['ticket_attachment_reference_name']);
-                                echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='../uploads/tickets/$ticket_id/$ref_name' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' href='../uploads/tickets/$ticket_id/$ref_name'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
+                                $att_link_id = intval($ticket_attachment['ticket_attachment_id']);
+                                echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='ticket_attachment.php?id=$att_link_id&amp;download=1' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' rel='noopener' href='ticket_attachment.php?id=$att_link_id'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
                             }
                             ?>
                         </div>
@@ -2144,17 +2144,17 @@ if (isset($_GET['ticket_id'])) {
                         <div class="border-bottom px-3 py-2 d-flex align-items-center">
                             <i class="fas fa-file text-secondary me-2"></i>
                             <span class="flex-grow-1">
-                                <a target="_blank" href="../uploads/tickets/<?= $ticket_id ?>/<?= $att_ref ?>"><?= $att_name ?></a> <small class="text-secondary"><?= $att_date ?></small>
+                                <a target="_blank" rel="noopener" href="ticket_attachment.php?id=<?= $att_id ?>"><?= $att_name ?></a> <small class="text-secondary"><?= $att_date ?></small>
                             </span>
                             <div class="ms-2 dropdown dropleft text-center">
                                 <button class="btn btn-secondary btn-sm" type="button" data-bs-toggle="dropdown">
                                     <i class="fas fa-fw fa-ellipsis-v"></i>
                                 </button>
                                 <div class="dropdown-menu">
-                                    <a target="_blank" class="dropdown-item" href="../uploads/tickets/<?= $ticket_id ?>/<?= $att_ref ?>">
+                                    <a target="_blank" rel="noopener" class="dropdown-item" href="ticket_attachment.php?id=<?= $att_id ?>">
                                         <i class="fas fa-fw fa-eye me-2"></i>View
                                     </a>
-                                    <a class="dropdown-item" download="<?= $att_name ?>" href="../uploads/tickets/<?= $ticket_id ?>/<?= $att_ref ?>">
+                                    <a class="dropdown-item" download="<?= $att_name ?>" href="ticket_attachment.php?id=<?= $att_id ?>&amp;download=1">
                                         <i class="fas fa-fw fa-download me-2"></i>Download
                                     </a>
                                     <?php if (lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at)) { ?>
