@@ -97,7 +97,7 @@ chk('attach: attach_passwords ignored without attach_ticket', str_contains($ep, 
 chk('attach: only "1" opts in', str_contains($ep, "\$obpk_attach = (\$_POST['attach_ticket'] ?? null) === '1';") && substr_count($ep, "\$_POST['attach_ticket']") === 1);
 chk('attach: refused (422) in contact mode', preg_match('/if \(\$obpk_attach && !\$obpk_ticket_mode\) \{\s*obpk_text\(422/', $ep) === 1);
 chk('attach: Support edit permission, like upload_ticket_attachment', preg_match("/if \(\\\$obpk_attach\) \{\s*(\/\/[^\n]*\n\s*)?enforceUserPermission\('module_support', 2\);/", $ep) === 1);
-chk('attach: same-department check (422) before render', preg_match("/\\\$obpk_ticket\['client_id'\] !== \\\$client_id\) \{\s*obpk_text\(422/", $ep) === 1 && $pos("\$obpk_ticket['client_id'] !== \$client_id") < $pos('PacketPdf::render('));
+chk('attach: goes to the ticket whichever department the packet is for (no department-match refusal); ticket-department access still enforced before render', !str_contains($ep, "\$obpk_ticket['client_id'] !== \$client_id") && $pos("enforceClientAccess(\$obpk_ticket['client_id'])") > 0 && $pos("enforceClientAccess(\$obpk_ticket['client_id'])") < $pos('PacketPdf::render('));
 chk('attach: enforceClientAccess on the ticket department', str_contains($ep, "enforceClientAccess(\$obpk_ticket['client_id']);"));
 chk('attach: closed ticket refused (422) before render', preg_match("/if \(\\\$obpk_ticket\['closed'\]\) \{\s*obpk_text\(422/", $ep) === 1 && $pos("\$obpk_ticket['closed']") < $pos('PacketPdf::render('));
 chk('attach: all checks before the first render', $pos("enforceUserPermission('module_support', 2)") < $pos('PacketPdf::render(') && $pos('PacketContext::resolve(') < $pos('PacketPdf::render('));

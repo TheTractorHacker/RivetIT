@@ -124,10 +124,11 @@ if ($obpk_dept > 0 && $obpk_dept !== $client_id) {
 }
 
 if ($obpk_attach) {
-    // Same-department by construction (ticket mode takes the department from this ticket); checked anyway so a
-    // later change can never attach one department's packet to another department's ticket.
-    if ($obpk_ticket === null || $obpk_ticket['client_id'] !== $client_id) {
-        obpk_text(422, "The packet can only be attached to a ticket in the ticket's own department. Untick \"Attach a copy\" or keep the ticket's department.");
+    // The copy belongs to the TICKET, so it goes to the ticket's own department whichever department the packet is for (a new hire
+    // for another department is a normal case). Access to the ticket's department is still enforced below, and the attached copy
+    // never carries passwords.
+    if ($obpk_ticket === null) {
+        obpk_text(422, 'There is no ticket to attach the packet to.');
     }
     enforceClientAccess($obpk_ticket['client_id']);
     // The ticket page offers attachments only while the ticket is open.
