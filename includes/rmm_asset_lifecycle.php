@@ -107,11 +107,11 @@ function rivetAssetLcItems(array $st, array $caps, ?RmmModule $rmm, int $userId)
 
 /**
  * The Archived / Retired / Revoked pills (the device pills only when $withDevice, i.e. when the device strip above does not already show them) and the
- * "Manage" dropdown. Empty string when there is nothing to show.
+ * "Manage" dropdown ($buttonSize and $wrapClass match the page's other header buttons). Empty string when there is nothing to show.
  *
  * @param array{edit:bool,delete:bool} $caps
  */
-function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule $rmm, int $userId, bool $withDevicePills = false): string
+function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule $rmm, int $userId, bool $withDevicePills = false, string $buttonSize = 'btn-sm', string $wrapClass = ''): string
 {
     $st = rivetAssetLcLoad($db, $assetId);
     if ($st === null) {
@@ -145,11 +145,11 @@ function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule 
                 . '<i class="fa fa-fw ' . $it['icon'] . ' me-2" aria-hidden="true"></i>' . rivetAssetLcH($it['label']) . ' <small>(' . rivetAssetLcH(strtolower($it['reason'])) . ')</small></span>';
         }
     }
-    $drop = $menu === '' ? '' : '<div class="dropdown asset-lifecycle-menu"><button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="dropdown" data-boundary="window" data-bs-boundary="window"'
+    $drop = $menu === '' ? '' : '<div class="dropdown asset-lifecycle-menu"><button type="button" class="btn btn-outline-secondary ' . rivetAssetLcH($buttonSize) . '" data-bs-toggle="dropdown" data-boundary="window" data-bs-boundary="window"'
         . ' aria-label="Archive, delete and device actions" title="Archive, delete and device actions"><i class="fas fa-ellipsis-v me-1" aria-hidden="true"></i>Manage</button>'
         . '<div class="dropdown-menu dropdown-menu-end dropdown-menu-right" style="max-width:calc(100vw - 2rem);white-space:normal">' . $menu . '</div></div>';
 
-    return $pills === '' && $drop === '' ? '' : '<div class="d-inline-flex align-items-center asset-lifecycle" style="gap:6px">' . $pills . $drop . '</div>';
+    return $pills === '' && $drop === '' ? '' : '<div class="d-inline-flex align-items-center asset-lifecycle ' . rivetAssetLcH($wrapClass) . '" style="gap:6px">' . $pills . $drop . '</div>';
 }
 
 /**
