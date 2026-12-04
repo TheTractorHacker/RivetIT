@@ -360,10 +360,10 @@ function rivetRmmScrParamInputs(array $schema, string $idp, array $values = [], 
             $o .= '<input class="form-control" type="number" step="1" ' . $f . (isset($p['min']) ? ' min="' . (int) $p['min'] . '"' : '') . (isset($p['max']) ? ' max="' . (int) $p['max'] . '"' : '')
                 . ' value="' . rmmH($val) . '"' . (array_key_exists('default', $p) ? ' placeholder="' . rmmH((string) $p['default']) . '"' : '') . '>';
         } elseif ($type === 'bool') {
-            $o .= '<select class="form-select" ' . $f . '><option value="">' . (array_key_exists('default', $p) ? 'Default (' . (!empty($p['default']) ? 'yes' : 'no') . ')' : 'Not set') . '</option>'
+            $o .= '<select class="form-select select2" ' . $f . '><option value="">' . (array_key_exists('default', $p) ? 'Default (' . (!empty($p['default']) ? 'yes' : 'no') . ')' : 'Not set') . '</option>'
                 . '<option value="true"' . ($val === 'true' ? ' selected' : '') . '>Yes</option><option value="false"' . ($val === 'false' ? ' selected' : '') . '>No</option></select>';
         } elseif ($type === 'choice') {
-            $o .= '<select class="form-select" ' . $f . '><option value="">' . (array_key_exists('default', $p) ? 'Default (' . rmmH((string) $p['default']) . ')' : 'Choose...') . '</option>';
+            $o .= '<select class="form-select select2" ' . $f . '><option value="">' . (array_key_exists('default', $p) ? 'Default (' . rmmH((string) $p['default']) . ')' : 'Choose...') . '</option>';
             foreach ((array) ($p['choices'] ?? []) as $c) {
                 $o .= '<option value="' . rmmH((string) $c) . '"' . ($val === (string) $c ? ' selected' : '') . '>' . rmmH((string) $c) . '</option>';
             }
@@ -435,7 +435,7 @@ function rivetRmmScrParamDefRow($i, array $d = []): string
 
     return '<div class="rmm-row" data-rmm-index="' . rmmH((string) $i) . '"><div class="row g-2">'
         . '<div class="col-md-3"><label class="form-label" for="' . $id . '_name">Name</label><input class="form-control" type="text" id="' . $id . '_name" name="' . $k . '[name]" maxlength="32" pattern="[a-z][a-z0-9_]{0,31}" data-rmm-param-name="1" value="' . rmmH((string) ($d['name'] ?? '')) . '" autocomplete="off" aria-describedby="' . $id . '_name_fb"><div class="invalid-feedback" id="' . $id . '_name_fb">Lower case letters, digits and _, starting with a letter, at most 32 characters. Names must be unique.</div></div>'
-        . '<div class="col-md-3"><label class="form-label" for="' . $id . '_type">Type</label><select class="form-select" id="' . $id . '_type" name="' . $k . '[type]">' . $opts . '</select></div>'
+        . '<div class="col-md-3"><label class="form-label" for="' . $id . '_type">Type</label><select class="form-select select2" id="' . $id . '_type" name="' . $k . '[type]">' . $opts . '</select></div>'
         . '<div class="col-md-4"><label class="form-label" for="' . $id . '_label">Label</label><input class="form-control" type="text" id="' . $id . '_label" name="' . $k . '[label]" maxlength="80" value="' . rmmH((string) ($d['label'] ?? '')) . '"></div>'
         . '<div class="col-md-2 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="' . $id . '_req" name="' . $k . '[required]" value="1"' . (!empty($d['required']) ? ' checked' : '') . '><label class="form-check-label" for="' . $id . '_req">Required</label></div></div>'
         . '<div class="col-md-6"><label class="form-label" for="' . $id . '_desc">Description</label><input class="form-control" type="text" id="' . $id . '_desc" name="' . $k . '[description]" maxlength="200" value="' . rmmH((string) ($d['description'] ?? '')) . '"></div>'
@@ -583,7 +583,7 @@ function rivetRmmScrLibraryPage(array $vm, array $ctx): string
     $o .= rivetRmmScrTabs('library', $ctx['mysqli']);
     $o .= '<form method="get" action="' . $self . '" class="card card-dark mb-3"><div class="card-body"><div class="row g-2 align-items-end">'
         . '<div class="col-md-4"><label class="form-label" for="scr_q">Search</label><input class="form-control" type="search" id="scr_q" name="q" maxlength="100" value="' . rmmH($f['q']) . '" placeholder="Name or description"></div>'
-        . '<div class="col-md-2"><label class="form-label" for="scr_lang">Language</label><select class="form-select" id="scr_lang" name="language"><option value="">Any</option>';
+        . '<div class="col-md-2"><label class="form-label" for="scr_lang">Language</label><select class="form-select select2" id="scr_lang" name="language"><option value="">Any</option>';
     foreach (ScriptLanguage::all() as $l) {
         $o .= '<option value="' . $l . '"' . ($f['language'] === $l ? ' selected' : '') . '>' . rmmH(rivetRmmScrLanguage($l)) . '</option>';
     }
@@ -716,7 +716,7 @@ function rivetRmmScrEditor(?array $script, string $csrf, array $ctx, ?array $dra
         . '<input type="hidden" name="action" value="save_script"><input type="hidden" name="script_id" value="' . (int) ($script['script_id'] ?? 0) . '"><div class="row g-3">'
         . '<div class="col-md-6"><label class="form-label" for="scr_name">Name</label><input class="form-control" type="text" id="scr_name" name="name" maxlength="100" required value="' . rmmH((string) ($script['name'] ?? '')) . '"></div>';
     if ($new) {
-        $o .= '<div class="col-md-6"><label class="form-label" for="scr_language">Language</label><select class="form-select" id="scr_language" name="language">';
+        $o .= '<div class="col-md-6"><label class="form-label" for="scr_language">Language</label><select class="form-select select2" id="scr_language" name="language">';
         foreach (ScriptLanguage::all() as $l) {
             $o .= '<option value="' . $l . '"' . ($l === $lang ? ' selected' : '') . '>' . rmmH(rivetRmmScrLanguage($l) . ' (runs on ' . rivetRmmScrPlatformWords($l) . ')') . '</option>';
         }
@@ -773,7 +773,7 @@ function rivetRmmScrRunPanel(array $script, array $versions, array $scope, strin
     $sentence = rivetRmmScrRunSentence((string) $script['name'], (string) $cur, $firstTarget, $destr);
     $o = '<form method="post" action="/agent/post/' . RIVET_RMM_SCR_HANDLER . '.php" data-rmm-once="1" data-scr-run="1" data-script-name="' . rmmH($script['name']) . '" data-destructive="' . ($destr ? '1' : '0') . '" id="scr-run-form">'
         . rivetRmmAutoHidden($csrf, $self) . '<input type="hidden" name="action" value="run_script"><input type="hidden" name="script_id" value="' . $id . '">'
-        . '<div class="row g-3"><div class="col-md-4"><label class="form-label" for="scr_run_version">Version</label><select class="form-select" id="scr_run_version" name="script_version">' . $vOpts . '</select></div>'
+        . '<div class="row g-3"><div class="col-md-4"><label class="form-label" for="scr_run_version">Version</label><select class="form-select select2" id="scr_run_version" name="script_version">' . $vOpts . '</select></div>'
         . '<div class="col-md-4"><label class="form-label" for="scr_run_timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="scr_run_timeout" name="timeout_s" value="' . (int) $script['timeout_s'] . '"></div>'
         . rivetRmmExecContextField('scr_run', rivetRmmExecOfferedHere(), '', '', 'execution_context', 'Run as', 'col-md-4', 'The version\'s default')
         . '<div class="col-md-12">' . rivetRmmAutoScopePicker('tgt', RIVET_RMM_SCR_TARGETS, 'device', 0, $scope, 'Run on') . '<div class="form-text">A device only receives the script when it can run it: ' . rmmH(rivetRmmScrLanguage((string) $script['language'])) . ' runs on ' . rmmH(rivetRmmScrPlatformWords((string) $script['language'])) . ' devices.</div></div>'
@@ -815,8 +815,8 @@ function rivetRmmScrVersionsCard(array $vm, array $ctx): string
             return $s;
         };
         $o .= '<form method="get" action="/agent/rmm_script_library.php" class="p-3 border-top"><input type="hidden" name="script_id" value="' . $id . '"><div class="row g-2 align-items-end">'
-            . '<div class="col-6 col-md-3"><label class="form-label" for="scr_from">Compare</label><select class="form-select" id="scr_from" name="from">' . $opt('from', $vm['from'] ?: (int) $vm['versions'][min(1, count($vm['versions']) - 1)]['version']) . '</select></div>'
-            . '<div class="col-6 col-md-3"><label class="form-label" for="scr_to">With</label><select class="form-select" id="scr_to" name="to">' . $opt('to', $vm['to'] ?: $cur) . '</select></div>'
+            . '<div class="col-6 col-md-3"><label class="form-label" for="scr_from">Compare</label><select class="form-select select2" id="scr_from" name="from">' . $opt('from', $vm['from'] ?: (int) $vm['versions'][min(1, count($vm['versions']) - 1)]['version']) . '</select></div>'
+            . '<div class="col-6 col-md-3"><label class="form-label" for="scr_to">With</label><select class="form-select select2" id="scr_to" name="to">' . $opt('to', $vm['to'] ?: $cur) . '</select></div>'
             . '<div class="col-md-3"><button class="btn btn-outline-primary" type="submit"><i class="fas fa-columns me-1" aria-hidden="true"></i>Show the differences</button></div></div></form>';
     }
 
@@ -1178,7 +1178,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         $sid = (int) $c['script']['script_id'];
         $sopts .= '<option value="' . $sid . '"' . ($sid === $selScript ? ' selected' : '') . '>' . rmmH($c['script']['name'] . ' (' . rivetRmmScrLanguage((string) $c['script']['language']) . ')') . '</option>';
     }
-    $o .= '<div class="col-md-6"><label class="form-label" for="sch_script">Script</label><select class="form-select" id="sch_script" name="library_script_id">' . $sopts . '</select></div>';
+    $o .= '<div class="col-md-6"><label class="form-label" for="sch_script">Script</label><select class="form-select select2" id="sch_script" name="library_script_id">' . $sopts . '</select></div>';
     $vers = '';
     $params = '';
     foreach ($choices as $c) {
@@ -1191,7 +1191,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
             $vo .= '<option value="' . (int) $v['version'] . '"' . ((int) $v['version'] === $pinned ? ' selected' : '') . '>Version ' . (int) $v['version'] . ((int) $v['version'] === $cur ? ' (current)' : '') . '</option>';
         }
         $warn = $isSel && $pinned < $cur ? '<div class="form-text text-warning-emphasis"><i class="fas fa-info-circle me-1" aria-hidden="true"></i>A newer version (' . $cur . ') exists. This schedule keeps running version ' . $pinned . ' until you choose the newer one.</div>' : '';
-        $vers .= '<div class="col-md-6" data-rmm-when="#sch_script=' . $sid . '"><label class="form-label" for="sch_ver_' . $sid . '">Version to run (pinned)</label><select class="form-select" id="sch_ver_' . $sid . '" name="script_version">' . $vo . '</select>'
+        $vers .= '<div class="col-md-6" data-rmm-when="#sch_script=' . $sid . '"><label class="form-label" for="sch_ver_' . $sid . '">Version to run (pinned)</label><select class="form-select select2" id="sch_ver_' . $sid . '" name="script_version">' . $vo . '</select>'
             . '<div class="form-text">The current version is ' . $cur . '. A later edit of the script never changes what this schedule runs.</div>' . $warn . '</div>';
         $pv = [];
         foreach ($c['versions'] as $v) {
@@ -1207,10 +1207,10 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
     $kind = (string) ($s['kind'] ?? 'interval');
     $iv = (int) ($s['interval_s'] ?? 21600);
     [$ivVal, $ivUnit] = $iv % 86400 === 0 ? [intdiv($iv, 86400), 'day'] : ($iv % 3600 === 0 ? [intdiv($iv, 3600), 'hour'] : [intdiv(max(60, $iv), 60), 'minute']);
-    $o .= '<div class="col-md-6"><label class="form-label" for="sch_kind">How often</label><select class="form-select" id="sch_kind" name="kind"><option value="interval"' . ($kind === 'interval' ? ' selected' : '') . '>At a fixed interval</option>'
+    $o .= '<div class="col-md-6"><label class="form-label" for="sch_kind">How often</label><select class="form-select select2" id="sch_kind" name="kind"><option value="interval"' . ($kind === 'interval' ? ' selected' : '') . '>At a fixed interval</option>'
         . '<option value="cron"' . ($kind === 'cron' ? ' selected' : '') . '>On a cron timetable (UTC)</option></select></div>'
         . '<div class="col-md-6" data-rmm-when="#sch_kind=interval"><label class="form-label" for="sch_iv">Every</label><div class="input-group"><input class="form-control" type="number" min="1" id="sch_iv" name="interval_value" value="' . $ivVal . '">'
-        . '<label class="visually-hidden" for="sch_ivu">Unit</label><select class="form-select" id="sch_ivu" name="interval_unit">';
+        . '<label class="visually-hidden" for="sch_ivu">Unit</label><select class="form-select select2" id="sch_ivu" name="interval_unit">';
     foreach (['minute' => 'minutes', 'hour' => 'hours', 'day' => 'days'] as $u => $w) {
         $o .= '<option value="' . $u . '"' . ($u === $ivUnit ? ' selected' : '') . '>' . $w . '</option>';
     }
@@ -1221,7 +1221,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         . '<div class="col-md-3"><label class="form-label" for="sch_start">' . ($new ? 'First run in, minutes' : 'Restart the clock: first run in, minutes') . '</label><input class="form-control" type="number" min="0" id="sch_start" name="start_in_min" placeholder="' . ($new ? 'one interval' : 'leave empty to keep') . '">'
         . '<div class="form-text">' . ($new ? 'For an interval schedule. Empty means after one interval.' : 'Only fill this in to change when it runs next. For cron, the timetable decides.') . '</div></div>'
         . '<div class="col-md-3"><label class="form-label" for="sch_jit">Spread over, minutes</label><input class="form-control" type="number" min="0" max="60" id="sch_jit" name="jitter_min" value="' . (int) round(((int) ($s['jitter_s'] ?? 0)) / 60) . '"><div class="form-text">Devices start at random moments within this time (jitter), 0 to 60.</div></div>'
-        . '<div class="col-md-6"><label class="form-label" for="sch_overlap">If the last run on a device is not finished</label><select class="form-select" id="sch_overlap" name="overlap">'
+        . '<div class="col-md-6"><label class="form-label" for="sch_overlap">If the last run on a device is not finished</label><select class="form-select select2" id="sch_overlap" name="overlap">'
         . '<option value="skip"' . (($s['overlap'] ?? 'skip') === 'skip' ? ' selected' : '') . '>Skip that device this time</option><option value="queue"' . (($s['overlap'] ?? '') === 'queue' ? ' selected' : '') . '>Queue behind it</option></select></div>'
         . '<div class="col-md-3"><label class="form-label" for="sch_exp">Offline devices wait up to, hours</label><input class="form-control" type="number" min="0.02" max="168" step="any" id="sch_exp" name="expires_h" value="' . (isset($s['expires_s']) ? rmmH((string) round($s['expires_s'] / 3600, 2)) : '') . '" placeholder="automatic">'
         . '<div class="form-text">A device that is offline gets the job when it returns, until this window closes.</div></div>'
@@ -1306,7 +1306,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
     foreach ($vm['scope']['devices'] as $did => $dn) {
         $devs .= '<option value="' . (int) $did . '"' . ($vm['device'] === (int) $did ? ' selected' : '') . '>' . rmmH($dn) . '</option>';
     }
-    $hf = '<form method="get" action="' . $self . '" class="p-3 border-bottom"><input type="hidden" name="schedule_id" value="' . $id . '"><div class="row g-2 align-items-end"><div class="col-md-4"><label class="form-label" for="sch_hdev">Device</label><select class="form-select" id="sch_hdev" name="device_id">' . $devs . '</select></div>'
+    $hf = '<form method="get" action="' . $self . '" class="p-3 border-bottom"><input type="hidden" name="schedule_id" value="' . $id . '"><div class="row g-2 align-items-end"><div class="col-md-4"><label class="form-label" for="sch_hdev">Device</label><select class="form-select select2" id="sch_hdev" name="device_id">' . $devs . '</select></div>'
         . '<div class="col-md-2"><button class="btn btn-outline-primary" type="submit">Filter</button></div></div></form>';
     $hr = '';
     foreach ($vm['history'] as $h) {
@@ -1408,11 +1408,11 @@ function rivetRmmScrApprovalsPage(array $vm, array $ctx): string
     $badge = $vm['pending'] > 0 ? ' <span class="badge text-bg-warning ms-2" id="approvals-pending-count"><span class="visually-hidden">Pending requests: </span>' . (int) $vm['pending'] . '</span>' : '';
     $o = str_replace('</h1>', $badge . '</h1>', rivetRmmAutoHeader('Approvals', 'user-check', '', 'A run on many devices, or of a script that needs approval, waits here until a second person approves it. Nobody can approve their own request. A request that nobody decides expires on its own.'));
     $words = ['pending_approval' => 'Waiting', 'approved' => 'Approved', 'rejected' => 'Rejected', 'cancelled' => 'Cancelled', 'expired' => 'Expired', 'all' => 'All'];
-    $o .= '<form method="get" action="' . $self . '" class="card card-dark mb-3"><div class="card-body"><div class="row g-2 align-items-end"><div class="col-md-3"><label class="form-label" for="apr_state">State</label><select class="form-select" id="apr_state" name="state">';
+    $o .= '<form method="get" action="' . $self . '" class="card card-dark mb-3"><div class="card-body"><div class="row g-2 align-items-end"><div class="col-md-3"><label class="form-label" for="apr_state">State</label><select class="form-select select2" id="apr_state" name="state">';
     foreach ($words as $k => $w) {
         $o .= '<option value="' . $k . '"' . ($vm['state'] === $k ? ' selected' : '') . '>' . $w . '</option>';
     }
-    $o .= '</select></div><div class="col-md-3"><label class="form-label" for="apr_kind">Kind</label><select class="form-select" id="apr_kind" name="kind"><option value="">Any kind</option><option value="run"' . ($vm['kind'] === 'run' ? ' selected' : '')
+    $o .= '</select></div><div class="col-md-3"><label class="form-label" for="apr_kind">Kind</label><select class="form-select select2" id="apr_kind" name="kind"><option value="">Any kind</option><option value="run"' . ($vm['kind'] === 'run' ? ' selected' : '')
         . '>A run</option><option value="schedule"' . ($vm['kind'] === 'schedule' ? ' selected' : '') . '>A schedule</option><option value="patch"' . ($vm['kind'] === 'patch' ? ' selected' : '') . '>Patch updates</option><option value="software"' . ($vm['kind'] === 'software' ? ' selected' : '') . '>Software</option></select></div><div class="col-md-2"><button class="btn btn-outline-primary" type="submit">Filter</button></div></div></div></form>';
     if ($vm['error'] !== '') {
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
@@ -1554,7 +1554,7 @@ function rivetRmmScrDeviceSection(array $vm, \mysqli $mysqli, string $csrf): str
     $first = $fits[0];
     $body = '<form method="post" action="/agent/post/' . RIVET_RMM_SCR_HANDLER . '.php" data-rmm-once="1" data-scr-device="' . rmmH((string) $vm['hostname']) . '" id="rmm-library-run-form">' . rivetRmmAutoHidden($csrf, $ret)
         . '<input type="hidden" name="action" value="run_script"><input type="hidden" name="device_id" value="' . (int) $vm['device_id'] . '"><div class="row g-3">'
-        . '<div class="col-md-8"><label class="form-label" for="rmm-ds-script">Script</label><select class="form-select" id="rmm-ds-script" name="library_script_id">' . $opts . '</select>'
+        . '<div class="col-md-8"><label class="form-label" for="rmm-ds-script">Script</label><select class="form-select select2" id="rmm-ds-script" name="library_script_id">' . $opts . '</select>'
         . '<div class="form-text">Only scripts that run on a ' . rmmH($platformWord) . ' device are listed. <a href="' . $self . '">Open the script library</a></div></div>'
         . rivetRmmExecContextField('rmm_ds', rivetRmmExecOfferedHere((int) $vm['device_id']), '', '', 'execution_context', 'Run as', 'col-md-6', 'The version\'s default')
         . '<div class="col-md-4"><label class="form-label" for="rmm-ds-timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="rmm-ds-timeout" name="timeout_s" placeholder="script default"></div>'
@@ -1679,7 +1679,7 @@ function rivetRmmRunParamInputs(array $schema, string $idp): string
                 . (array_key_exists('default', $p) ? ' placeholder="' . rmmH((string) $p['default']) . '"' : '') . '>';
             $hints[] = 'Whole number' . (isset($p['min'], $p['max']) ? ', ' . (int) $p['min'] . ' to ' . (int) $p['max'] : (isset($p['min']) ? ', at least ' . (int) $p['min'] : (isset($p['max']) ? ', at most ' . (int) $p['max'] : '')));
         } elseif ($type === 'choice') {
-            $o .= '<select class="form-select" ' . $f . $reqAttr . '><option value="">' . (array_key_exists('default', $p) ? 'Default (' . rmmH((string) $p['default']) . ')' : 'Choose...') . '</option>';
+            $o .= '<select class="form-select select2" ' . $f . $reqAttr . '><option value="">' . (array_key_exists('default', $p) ? 'Default (' . rmmH((string) $p['default']) . ')' : 'Choose...') . '</option>';
             foreach ((array) ($p['choices'] ?? []) as $c) {
                 $o .= '<option value="' . rmmH((string) $c) . '">' . rmmH((string) $c) . '</option>';
             }
