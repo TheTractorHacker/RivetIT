@@ -31,7 +31,7 @@ $trash_pill = static function (?string $state, ?string $hostname): string {
 <div class="card card-dark" id="assetTrash">
     <div class="card-header py-2 d-flex flex-wrap align-items-center" style="gap:8px">
         <h3 class="card-title mt-2 me-auto"><i class="fas fa-fw fa-trash me-2"></i>Asset Trash</h3>
-        <a href="/agent/assets.php" class="btn btn-outline-light btn-sm"><i class="fas fa-arrow-left me-1"></i>Assets</a>
+        <a href="/agent/assets.php" class="btn btn-outline-secondary btn-sm bg-white"><i class="fas fa-arrow-left me-1"></i>Assets</a>
     </div>
     <div class="card-body">
         <p class="text-muted mb-3">Deleted assets stay here for <strong><?= $trash_days ?> days</strong>. After that the computer agent (if any) is revoked and the asset is deleted permanently, with its interfaces, links, notes and history. <strong>Restore</strong> puts an asset back as an active asset; it never brings a revoked or retired agent back (the computer must be enrolled again).</p>
@@ -52,7 +52,7 @@ $trash_pill = static function (?string $state, ?string $hostname): string {
                     <thead class="thead-light text-nowrap">
                     <tr>
                         <td class="bg-light" style="width:2rem"><input class="form-check-input" type="checkbox" id="trashSelectAll" aria-label="Select all"></td>
-                        <th>Name</th><th>Type</th><th>Department</th><th>Deleted by</th><th>Deleted at</th><th>Days left</th><th>Agent</th><th>Status</th><th class="text-center">Action</th>
+                        <th>Name</th><th>Type</th><th>Department</th><th>Deleted by</th><th>Deleted at</th><th>Days left</th><th>Agent</th><th>Status</th><th class="text-center d-none d-md-table-cell">Action</th>
                     </tr>
                     </thead>
                     <tbody>
@@ -63,15 +63,16 @@ $trash_pill = static function (?string $state, ?string $hostname): string {
                         ?>
                     <tr data-asset-id="<?= $id ?>">
                         <td><input class="form-check-input trash-select" type="checkbox" name="asset_ids[]" value="<?= $id ?>" aria-label="Select <?= $nm ?>"></td>
-                        <td class="text-bold"><?= $nm ?></td>
-                        <td><?= nullable_htmlentities($r['asset_type']) ?></td>
+                        <td class="text-bold" style="min-width:8rem"><?= $nm ?>
+                            <div class="d-md-none mt-2 text-nowrap"><a class="btn btn-sm btn-outline-primary ajax-modal" href="#" data-trash-act="trash_restore" data-modal-url="modals/asset/asset_lifecycle.php?id=<?= $id ?>&amp;do=trash_restore&amp;from=trash" title="Restore"><i class="fas fa-trash-restore"></i><span class="d-none d-md-inline ms-1">Restore</span></a>                             <a class="btn btn-sm btn-outline-danger ajax-modal" href="#" data-trash-act="purge" data-modal-url="modals/asset/asset_lifecycle.php?id=<?= $id ?>&amp;do=purge&amp;from=trash" title="Delete permanently"><i class="fas fa-trash"></i><span class="d-none d-md-inline ms-1">Delete</span></a></div></td>
+                        <td class="text-nowrap"><?= nullable_htmlentities($r['asset_type']) ?></td>
                         <td><?= (int) $r['asset_client_id'] > 0 ? nullable_htmlentities((string) $r['client_name']) : '<span class="text-muted">None</span>' ?></td>
                         <td><?= nullable_htmlentities((string) $r['trashed_by']) ?: '<span class="text-muted">Unknown</span>' ?></td>
                         <td class="text-nowrap"><?= nullable_htmlentities((string) $r['asset_trashed_at']) ?></td>
                         <td class="text-nowrap" data-days-left="<?= (int) $r['days_left'] ?>"><?= (int) $r['days_left'] === 0 ? '<span class="text-danger">due now</span>' : (int) $r['days_left'] . ' ' . ((int) $r['days_left'] === 1 ? 'day' : 'days') ?></td>
                         <td><?= $trash_pill($r['device_state'] ?? null, $r['hostname'] ?? null) ?></td>
-                        <td data-trash-status><?php if ($wait !== '') { ?><span class="badge text-bg-warning" title="Tried <?= nullable_htmlentities((string) $r['asset_lc_wait_at']) ?>. It is tried again tomorrow.">waiting: <?= nullable_htmlentities($wait) ?></span><?php } elseif ((int) $r['days_left'] === 0) { ?><span class="text-muted small">due, next daily run</span><?php } else { ?><span class="text-muted">&mdash;</span><?php } ?></td>
-                        <td class="text-center text-nowrap">
+                        <td data-trash-status style="min-width:13rem"><?php if ($wait !== '') { ?><span class="badge text-bg-warning text-wrap text-start" style="white-space:normal;max-width:18rem" title="Tried <?= nullable_htmlentities((string) $r['asset_lc_wait_at']) ?>. It is tried again tomorrow.">waiting: <?= nullable_htmlentities($wait) ?></span><?php } elseif ((int) $r['days_left'] === 0) { ?><span class="text-muted small">due, next daily run</span><?php } else { ?><span class="text-muted">&mdash;</span><?php } ?></td>
+                        <td class="text-center text-nowrap d-none d-md-table-cell">
                             <a class="btn btn-sm btn-outline-primary ajax-modal" href="#" data-trash-act="trash_restore" data-modal-url="modals/asset/asset_lifecycle.php?id=<?= $id ?>&amp;do=trash_restore&amp;from=trash" title="Restore"><i class="fas fa-trash-restore"></i><span class="d-none d-md-inline ms-1">Restore</span></a>
                             <a class="btn btn-sm btn-outline-danger ajax-modal" href="#" data-trash-act="purge" data-modal-url="modals/asset/asset_lifecycle.php?id=<?= $id ?>&amp;do=purge&amp;from=trash" title="Delete permanently"><i class="fas fa-trash"></i><span class="d-none d-md-inline ms-1">Delete</span></a>
                         </td>
@@ -87,7 +88,7 @@ $trash_pill = static function (?string $state, ?string $hostname): string {
         <?php } ?>
     </div>
 </div>
-<script>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 (function () {
     var form = document.getElementById('trashBulk');
     if (!form) { return; }

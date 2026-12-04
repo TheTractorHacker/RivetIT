@@ -236,6 +236,12 @@ function rivetAssetLcDeleteRow(\mysqli $db, int $assetId): bool
     return $ok;
 }
 
+/** The signed-in user's asset permission level check: RivetIT's Assets module (or Tickets/assets/docs), RivetMSP's Tickets/assets/docs module. */
+function rivetAssetLcLevel(int $level): bool
+{
+    return function_exists('itflow_can_assets') ? itflow_can_assets($level) : lookupUserPermission('module_support') >= $level;
+}
+
 /**
  * rivetAssetLcApply() as the signed-in user: caps from the session, RivetCore module when remote management is on. For agent/post/*.php and the lists.
  *
@@ -247,8 +253,8 @@ function rivetAssetLcApplyAsSession(\mysqli $db, string $do, int $assetId, array
     global $session_user_id, $session_name, $session_is_admin;
     $uid = (int) $session_user_id;
     $caps = [
-        'edit' => itflow_can_assets(2),
-        'delete' => itflow_can_assets(3),
+        'edit' => rivetAssetLcLevel(2),
+        'delete' => rivetAssetLcLevel(3),
         'client_ok' => static fn (int $cid): bool => rivetAssetLcClientOk($db, $uid, (bool) $session_is_admin, $cid),
     ];
     $rmm = null;
