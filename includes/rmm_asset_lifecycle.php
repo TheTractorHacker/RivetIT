@@ -95,8 +95,8 @@ function rivetAssetLcItems(array $st, array $caps, ?RmmModule $rmm, int $userId)
         $archived ? $add('restore', 'Unarchive asset', 'fa-box-open', true, '', false) : $add('archive', 'Archive asset', 'fa-archive', true, '', false);
     }
     if ($dev !== null && rivetAssetLcCanManage($rmm, $userId, (int) $dev['client_id'])) {
-        $add('retire', 'Retire device', 'fa-power-off', !$dev['retired'], 'This device is already retired.', false);
-        $add('revoke', 'Revoke device', 'fa-ban', !$dev['revoked'], $dev['retired'] ? 'This device is already retired, so it cannot connect.' : 'This device is already revoked.', true);
+        $add('retire', 'Retire device', 'fa-power-off', !$dev['retired'], 'Already retired', false);
+        $add('revoke', 'Revoke device', 'fa-ban', !$dev['revoked'], $dev['retired'] ? 'Already retired' : 'Already revoked', true);
     }
     if (!empty($caps['delete'])) {
         $add('delete', 'Delete asset', 'fa-trash', true, '', true);
@@ -142,12 +142,12 @@ function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule 
                 . '<i class="fa fa-fw ' . $it['icon'] . ' me-2" aria-hidden="true"></i>' . rivetAssetLcH($it['label']) . '</a>';
         } else {
             $menu .= '<span class="dropdown-item disabled text-muted" data-lc-do="' . $it['do'] . '" aria-disabled="true" title="' . rivetAssetLcH($it['reason']) . '">'
-                . '<i class="fa fa-fw ' . $it['icon'] . ' me-2" aria-hidden="true"></i>' . rivetAssetLcH($it['label']) . ' <small>(' . rivetAssetLcH(rtrim($it['reason'], '.')) . ')</small></span>';
+                . '<i class="fa fa-fw ' . $it['icon'] . ' me-2" aria-hidden="true"></i>' . rivetAssetLcH($it['label']) . ' <small>(' . rivetAssetLcH(strtolower($it['reason'])) . ')</small></span>';
         }
     }
     $drop = $menu === '' ? '' : '<div class="dropdown asset-lifecycle-menu"><button type="button" class="btn btn-outline-secondary btn-sm" data-bs-toggle="dropdown" data-boundary="window" data-bs-boundary="window"'
         . ' aria-label="Archive, delete and device actions" title="Archive, delete and device actions"><i class="fas fa-ellipsis-v me-1" aria-hidden="true"></i>Manage</button>'
-        . '<div class="dropdown-menu dropdown-menu-end dropdown-menu-right">' . $menu . '</div></div>';
+        . '<div class="dropdown-menu dropdown-menu-end dropdown-menu-right" style="max-width:calc(100vw - 2rem);white-space:normal">' . $menu . '</div></div>';
 
     return $pills === '' && $drop === '' ? '' : '<div class="d-inline-flex align-items-center asset-lifecycle" style="gap:6px">' . $pills . $drop . '</div>';
 }
