@@ -822,6 +822,21 @@ function initTinyMCEEditors() {
             });
         },
         setup: function(editor) {
+            // The editor only takes images. A PDF or other file dropped on it opens the ticket's Upload Attachment pop-up with that
+            // file already chosen (a ticket attachment, not part of the reply, so it is not emailed) instead of TinyMCE's
+            // "Dropped file type is not supported" error.
+            editor.on('drop', function(e) {
+                var dt = e.dataTransfer;
+                if (!dt || !dt.files || !dt.files.length) { return; }
+                var others = Array.prototype.filter.call(dt.files, function(f) { return !/^image\//.test(f.type); });
+                if (!others.length) { return; }
+                var trigger = document.querySelector('.ajax-modal[data-modal-url*="ticket_attachment_add.php"]');
+                if (!trigger) { return; }
+                e.preventDefault();
+                e.stopPropagation();
+                window.__ticketDroppedFiles = Array.prototype.slice.call(dt.files);
+                trigger.click();
+            });
             editor.on('init', function() {
                 window.onbeforeunload = function() {
                     // If editor is dirty AND not inside a visible modal → warn

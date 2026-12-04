@@ -85,6 +85,18 @@ ob_start();
         renderFileList();
     });
 
+    // Files dropped on the reply editor arrive here already chosen (js/app.js).
+    if (window.__ticketDroppedFiles && window.__ticketDroppedFiles.length && window.DataTransfer) {
+        try {
+            var dtPre = new DataTransfer();
+            window.__ticketDroppedFiles.forEach(function (f) { dtPre.items.add(f); });
+            fileInput.files = dtPre.files;
+            validateSelection();
+            renderFileList();
+        } catch (err) { /* the drop zone still works by hand */ }
+        window.__ticketDroppedFiles = null;
+    }
+
     form.addEventListener('submit', function (e) {
         if (!fileInput.files.length) {
             e.preventDefault();
