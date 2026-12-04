@@ -219,7 +219,17 @@ if (class_exists(\RivetCore\Retention\RetentionService::class)) {
         if ($audit_prune_days >= 1 && \ITFlow\Compliance\ComplianceService::profilesReady($mysqli)) {
             $audit_prune_days = \RivetCore\Compliance\Profile\RetentionFloors::fromStore(\ITFlow\Compliance\ComplianceService::profiles($mysqli))->effectiveDays('audit_events', $audit_prune_days);
         }
-        (new \RivetCore\Retention\RetentionService(new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli)))->prune($log_retention_days, $audit_prune_days);
+        $retention_service = new \RivetCore\Retention\RetentionService(new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli));
+        // RivetCore 1.0.0-rc.80: the execution audit trail must outlive the job and approval rows it replaces, so the audit horizon never drops below its floor.
+        if (method_exists($retention_service, 'withAuditFloor')) {
+            try {
+                require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
+                $retention_service = $retention_service->withAuditFloor(rivetRmmModule($mysqli)->execAuditRetentionDays());
+            } catch (\Throwable $e) {
+                error_log('RivetCore execution audit floor not applied: ' . $e->getMessage());
+            }
+        }
+        $retention_service->prune($log_retention_days, $audit_prune_days);
     } catch (\Throwable $e) {
         error_log('RivetCore retention skipped: ' . $e->getMessage());
     }

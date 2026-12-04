@@ -10,6 +10,7 @@
 
 require_once __DIR__ . '/rivet_time.php';
 require_once __DIR__ . '/rmm_ui.php';
+require_once __DIR__ . '/rmm_exec_ui.php';   // 1.0.0-rc.80: execution context selector and labels
 require_once __DIR__ . '/rmm_installer.php';
 require_once __DIR__ . '/rmm_mesh_wizard.php';   // 26.10.54: RIVET_RMM_MESH_WIZARD_URL (also loads rmm_mesh_cards.php)
 require_once __DIR__ . '/rmm_mesh_cards.php';   // rc.12: the device's Mesh agent state (installed / version / node id / error, conflict and kept-by-hand hints)
@@ -836,7 +837,7 @@ function rivetRmmUiJobs(array $vm, array $userNames): string
 {
     $perm = $vm['perm'];
     $states = ['succeeded' => ['ok', 'Succeeded'], 'failed' => ['crit', 'Failed'], 'timed_out' => ['warn', 'Timed out'], 'cancelled' => ['off', 'Cancelled'], 'expired' => ['off', 'Expired'],
-        'running' => ['info', 'Running'], 'queued' => ['info', 'Queued']];
+        'running' => ['info', 'Running'], 'queued' => ['info', 'Queued'], 'refused' => ['crit', 'Refused']];
     $rows = '';
     foreach ($vm['jobs'] as $j) {
         $s = $states[$j['state']] ?? ['off', ucfirst((string) $j['state'])];
@@ -856,7 +857,7 @@ function rivetRmmUiJobs(array $vm, array $userNames): string
         }
         $rows .= '<tr><td class="ps-3">' . rmmH(rivetRmmUiJobLabel((string) $j['type'])) . ($j['destructive'] ? ' ' . rivetRmmUiPill('warn', 'Destructive') : '')
             . '<div class="ifm-mono text-muted small">' . rmmH(substr((string) $j['job_id'], 0, 8)) . '</div></td>'
-            . '<td>' . rivetRmmUiPill($s[0], $s[1]) . ($j['state'] === 'queued' ? '<div class="small text-muted">waiting for the device</div>' : '') . ($j['reason'] ? '<div class="small text-muted">' . rmmH($j['reason']) . '</div>' : '') . '</td>'
+            . '<td>' . rivetRmmUiPill($s[0], $s[1]) . ($j['state'] === 'queued' ? '<div class="small text-muted">waiting for the device</div>' : '') . ($j['reason'] ? '<div class="small text-muted">' . rmmH(rivetRmmExecReasonLabel((string) $j['reason'])) . '</div>' : '') . rivetRmmExecJobContext($j) . '</td>'
             . '<td class="text-nowrap">' . rivetRmmUiTime($j['started_at'] ?: $j['created_at']) . '</td><td>' . rmmH($took) . '</td><td>' . rmmH($by) . '</td>'
             . '<td>' . ($j['exit_code'] === null ? '<span class="text-muted">none</span>' : (int) $j['exit_code']) . '</td><td class="text-end pe-2 text-nowrap">' . $acts . '</td></tr>';
         if ($meshJob && !empty($perm['remote_manage'])) {
@@ -875,7 +876,7 @@ function rivetRmmUiJobs(array $vm, array $userNames): string
     $note = $perm['run_saved'] ? 'Last 15 jobs. Output has secrets redacted and is size-capped.' : 'Last 15 jobs. Job output is visible to roles that may run jobs.';
     $head = '<span class="small text-muted">' . rmmH($note) . '</span>';
 
-    return rivetRmmUiCard('Jobs and scripts', 'tasks', $table, '', $head, true, 'rmm-jobs-card');
+    return rivetRmmExecDeviceBanner((int) ($vm['device_id'] ?? 0)) . rivetRmmUiCard('Jobs and scripts', 'tasks', $table, '', $head, true, 'rmm-jobs-card');
 }
 
 // ------------------------------------------------------------------ dialogs (in-page; no window.confirm)
@@ -973,7 +974,7 @@ function rivetRmmUiRunDialog(array $vm, string $csrf): string
         $legacy = '';
         if ($hasSaved || $perm['run_script']) {
             $legacy = '<form id="rmm-run-form" class="rmm-run-pane" data-rmm-run-pane="legacy"' . ($keys[0] === 'library' ? ' hidden' : '') . '><div class="modal-body"><div class="row g-2">'
-                . '<div class="col-md-6"><label class="form-label" for="rmm-run-timeout">Timeout, seconds</label><input class="form-control" type="number" min="5" max="3600" value="300" id="rmm-run-timeout" name="timeout_s"></div>'
+                . '' . rivetRmmExecContextField('rmm-run', rivetRmmExecOfferedHere((int) $vm['device_id']), 'system', '', 'execution_context', 'Run as', 'col-md-6') . '<div class="col-md-6"><label class="form-label" for="rmm-run-timeout">Timeout, seconds</label><input class="form-control" type="number" min="5" max="3600" value="300" id="rmm-run-timeout" name="timeout_s"></div>'
                 . ($hasSaved ? '<div class="col-12' . ($keys[0] === 'saved' ? '' : ' d-none') . '" id="rmm-run-saved-wrap"><label class="form-label" for="rmm-run-saved">Saved script</label><select class="form-select" id="rmm-run-saved" name="script_id">' . $saved . '</select></div>' : '')
                 . ($perm['run_script'] ? '<div class="col-12' . ($keys[0] === 'text' ? '' : ' d-none') . '" id="rmm-run-text-wrap"><label class="form-label" for="rmm-run-text">' . rmmH($textWord) . '</label><textarea class="form-control font-monospace" rows="6" id="rmm-run-text" name="script" maxlength="100000" spellcheck="false"></textarea>'
                     . '<div class="form-text">' . ($linux ? 'Runs with bash, or POSIX sh when bash is missing, as root.' : 'Runs as SYSTEM.') . ' Free-form text is not versioned or signed: prefer a library script.</div></div>' : '')
@@ -1201,8 +1202,8 @@ function rivetRmmUiFleetPage(array $f, string $csrf, ?array $installer = null, ?
     foreach ($f['failures'] as $j) {
         $fRows .= '<li class="list-group-item d-flex align-items-center gap-2"><div class="me-auto min-w-0">'
             . ($j['asset_id'] ? '<a class="fw-bold" href="/agent/asset_details.php?asset_id=' . (int) $j['asset_id'] . '#rmm-jobs">' . rmmH($j['hostname']) . '</a>' : '<span class="fw-bold">' . rmmH($j['hostname']) . '</span>')
-            . '<div class="text-muted small">' . rmmH(rivetRmmUiJobLabel($j['type'])) . ($j['exit_code'] !== null ? ' &middot; exit ' . (int) $j['exit_code'] : '') . ($j['reason'] ? ' &middot; ' . rmmH($j['reason']) : '') . '</div></div>'
-            . rivetRmmUiPill($j['state'] === 'timed_out' ? 'warn' : 'crit', $j['state'] === 'timed_out' ? 'Timed out' : 'Failed') . '<span class="text-muted small text-nowrap">' . rivetRmmUiTime($j['at'], $now) . '</span></li>';
+            . '<div class="text-muted small">' . rmmH(rivetRmmUiJobLabel($j['type'])) . ($j['exit_code'] !== null ? ' &middot; exit ' . (int) $j['exit_code'] : '') . ($j['reason'] ? ' &middot; ' . rmmH(rivetRmmExecReasonLabel((string) $j['reason'])) : '') . '</div></div>'
+            . rivetRmmUiPill($j['state'] === 'timed_out' ? 'warn' : 'crit', $j['state'] === 'timed_out' ? 'Timed out' : ($j['state'] === 'refused' ? 'Refused' : 'Failed')) . '<span class="text-muted small text-nowrap">' . rivetRmmUiTime($j['at'], $now) . '</span></li>';
     }
     $fCard = '<section class="card card-dark mb-0 h-100"><div class="card-header py-2"><h6 class="mb-0"><i class="fas fa-tasks me-2 text-secondary" aria-hidden="true"></i>Recent job failures</h6></div><ul class="list-group list-group-flush">'
         . ($fRows ?: '<li class="list-group-item text-muted small"><i class="fas fa-check-circle text-success me-1" aria-hidden="true"></i>No failed jobs.</li>') . '</ul></section>';

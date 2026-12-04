@@ -167,6 +167,11 @@
             // free-form text is the Core job type of the device's platform: powershell (Windows) or shell (Linux)
             var data = { type: platform === 'linux' ? 'shell' : 'powershell', timeout_s: document.getElementById('rmm-run-timeout').value, destructive: destr.checked ? '1' : '', confirm: destr.checked && cbox.checked ? '1' : '' };
             if (type.value === 'saved') { data.script_id = document.getElementById('rmm-run-saved').value; } else { data.script = document.getElementById('rmm-run-text').value; }
+            // 1.0.0-rc.80: the execution context (System unless the person picked another one the device offers) and the Current User session
+            var ctxEl = runForm.querySelector('[name="execution_context"]');
+            if (ctxEl && ctxEl.value) { data.execution_context = ctxEl.value; }
+            var sessEl = runForm.querySelector('[name="user_session"]');
+            if (sessEl && ctxEl && ctxEl.value === 'current_user') { data.user_session = sessEl.value; }
             var goBtn = document.getElementById('rmm-run-go');
             goBtn.disabled = true;
             post('submit_job', data).then(function (d) { hideModal('rmmRunModal'); afterQueued(d, 'Script job'); goBtn.disabled = false; })

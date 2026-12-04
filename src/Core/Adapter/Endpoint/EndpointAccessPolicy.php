@@ -46,6 +46,13 @@ use RivetCore\Rmm\Authz\RmmAbility;
  *                                             dry-run but not install. The allowed installer host list stays rmm.admin (administrators only). Lowering a package's two-person flag is rmm.admin too.
  *                                             Administrators have all three (level 3 everywhere). Nothing existing changes: before RivetCore rc.21 these were unknown abilities.
  *
+ *   rmm.script.run_system (rc.80)            like rmm.job.run_saved: view + module_rmm_scripts >= 2. Asked only while exec_approval_enforcement is on; the legacy run abilities still gate the same actions.
+ *   rmm.script.run_restricted (rc.80)        module_rmm_scripts >= 2 (a technician who runs saved scripts), never a module-only login. Administrators have it.
+ *   rmm.script.run_current_user (rc.80)      module_rmm_scripts >= 3 (the context acts inside a user's session, so the same bar as an ad hoc script), never a module-only login.
+ *   rmm.script.approve_final (rc.80)         role_is_admin, or a role with module_rmm_exec_final >= 1 (a separate grant an administrator hands to a named role without making it administrator).
+ *   rmm.exec.suspend (rc.80)                 role_is_admin, or a role with module_rmm_exec_control >= 2 (the instance scope also needs rmm.admin; Core checks that).
+ *   rmm.audit.read (rc.80)                   role_is_admin, or a role with module_rmm_exec_control >= 1 (auditors).
+ *
  * An inactive account (disabled, archived, or not an agent user) is denied everything. The client scope (user_client_permissions) is the
  * tenancy adapter's job, not this policy's; an ability the policy does not know is denied.
  */
@@ -77,8 +84,23 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
         if (RmmAbility::isAdministrative($ability)) {
             return !empty($p['admin']);
         }
+        if (!empty($p['admin']) && in_array($ability, [RmmAbility::SCRIPT_RUN_SYSTEM, RmmAbility::SCRIPT_RUN_RESTRICTED, RmmAbility::SCRIPT_RUN_CURRENT_USER, RmmAbility::SCRIPT_APPROVE_FINAL, RmmAbility::EXEC_SUSPEND, RmmAbility::AUDIT_READ], true)) {
+            return true;   // execution contexts, final approval, suspension and the execution audit: administrators hold all six (rc.80)
+        }
         if (($ability === RmmAbility::JOB_APPROVE || $ability === RmmAbility::REMOTE_MANAGE) && !empty($p['admin'])) {
             return true;   // an administrator approves and uses the remote tools without needing the module grant of the technician roles
+        }
+        if ($ability === RmmAbility::SCRIPT_APPROVE_FINAL || $ability === RmmAbility::EXEC_SUSPEND || $ability === RmmAbility::AUDIT_READ) {
+            // Separate grants (modules), not tied to the technician's RMM levels: an approver or an auditor need not run anything. Approving and suspending are never
+            // for a module-only login; reading the audit trail may be (Core still scopes it to the clients the user may see).
+            if ($ability !== RmmAbility::AUDIT_READ && itflow_profile_is_limited($p)) {
+                return false;
+            }
+            return match ($ability) {
+                RmmAbility::SCRIPT_APPROVE_FINAL => itflow_profile_level($p, 'module_rmm_exec_final') >= 1,
+                RmmAbility::EXEC_SUSPEND => itflow_profile_level($p, 'module_rmm_exec_control') >= 2,
+                default => itflow_profile_level($p, 'module_rmm_exec_control') >= 1,
+            };
         }
         if (itflow_profile_level($p, 'module_rmm') < 1) {
             return false;
@@ -91,7 +113,8 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
         }
 
         return match ($ability) {
-            RmmAbility::JOB_RUN_SCRIPT => itflow_profile_level($p, 'module_rmm_scripts') >= 3,
+            RmmAbility::JOB_RUN_SCRIPT, RmmAbility::SCRIPT_RUN_CURRENT_USER => itflow_profile_level($p, 'module_rmm_scripts') >= 3,
+            RmmAbility::SCRIPT_RUN_SYSTEM, RmmAbility::SCRIPT_RUN_RESTRICTED,
             RmmAbility::JOB_RUN_SAVED, RmmAbility::JOB_REBOOT, RmmAbility::PATCH_MANAGE, RmmAbility::SOFTWARE_MANAGE, RmmAbility::CHANGE_VIEW => itflow_profile_level($p, 'module_rmm_scripts') >= 2,
             RmmAbility::PATCH_INSTALL, RmmAbility::SOFTWARE_DEPLOY => itflow_profile_level($p, 'module_rmm_scripts') >= 3,
             RmmAbility::REMOTE_LAUNCH => itflow_profile_level($p, 'module_rmm_remote_connect') >= 1,

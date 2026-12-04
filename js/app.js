@@ -1464,4 +1464,12 @@ function initPasswordToggles() {
             if (el && el.tomselect && el.tomselect.wrapper) { el.tomselect.wrapper.classList.remove('is-invalid'); }
         }, true);
     }
+
+    // RMM execution contexts (RivetCore 1.0.0-rc.80): the Current User session field shows only while that context is picked (includes/rmm_exec_ui.php).
+    document.addEventListener('change', function (e) {
+        var el = e.target;
+        if (!el || !el.getAttribute || !el.getAttribute('data-rmm-exec-select')) { return; }
+        var wrap = document.getElementById(el.getAttribute('data-rmm-exec-select') + '_sess_wrap');
+        if (wrap) { wrap.hidden = el.value !== 'current_user'; }
+    });
 })();

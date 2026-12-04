@@ -30,18 +30,28 @@ class AuditService
         // Between `git pull` and `composer install` during an update, rivet/rivet-core may not be on disk
         // yet; fall back to the original direct insert so logins never break in that window.
         if (class_exists(\RivetCore\Audit\AuditService::class)) {
-            $this->core = new \RivetCore\Audit\AuditService(
-                new MysqliDatabaseAdapter($mysqli),
-                new ServerRequestContext(),
-                // Every audit event also goes to the event bus: webhooks subscribed to it, and event automation rules.
-                static function (string $eventType, ?int $actor, ?string $entityType, ?string $entityId, string $action, ?string $summary, array $metadata) {
-                    if (function_exists('queueWebhookEvent') || is_file(__DIR__ . '/../../includes/event_bus.php')) {
-                        require_once __DIR__ . '/../../includes/event_bus.php';
-                        rivetEmitEvent($eventType, ['actor_user_id' => $actor, 'entity_type' => $entityType, 'entity_id' => $entityId, 'action' => $action, 'summary' => $summary, 'metadata' => $metadata]);
-                    }
-                }
-            );
+            $this->core = self::coreService($mysqli);
         }
+    }
+
+    /**
+     * RivetCore's AuditService with this edition's request facts and event-bus fan-out. Also handed to the RMM module (option `audit_service`, RivetCore
+     * 1.0.0-rc.80) so the rmm.exec.* rows carry the request context. It writes the row only: the hash chain is sealed by this class's log() or, for rows
+     * another path inserted (this one), the next time the chain is extended (src/Audit/AuditChain.php).
+     */
+    public static function coreService(\mysqli $mysqli): \RivetCore\Audit\AuditService
+    {
+        return new \RivetCore\Audit\AuditService(
+            new MysqliDatabaseAdapter($mysqli),
+            new ServerRequestContext(),
+            // Every audit event also goes to the event bus: webhooks subscribed to it, and event automation rules.
+            static function (string $eventType, ?int $actor, ?string $entityType, ?string $entityId, string $action, ?string $summary, array $metadata) {
+                if (function_exists('queueWebhookEvent') || is_file(__DIR__ . '/../../includes/event_bus.php')) {
+                    require_once __DIR__ . '/../../includes/event_bus.php';
+                    rivetEmitEvent($eventType, ['actor_user_id' => $actor, 'entity_type' => $entityType, 'entity_id' => $entityId, 'action' => $action, 'summary' => $summary, 'metadata' => $metadata]);
+                }
+            }
+        );
     }
 
     public function log(

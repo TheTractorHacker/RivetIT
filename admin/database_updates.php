@@ -13338,3 +13338,25 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         mysqli_query($mysqli, "ALTER TABLE `contacts` ADD COLUMN IF NOT EXISTS `contact_vetted_by` int(11) DEFAULT NULL, ADD COLUMN IF NOT EXISTS `contact_vetted_hash` char(64) DEFAULT NULL, ADD COLUMN IF NOT EXISTS `contact_vetted_at` datetime DEFAULT NULL");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.248'");
     }
+
+    if ($rivetit_db_version() == '2.6.248') {
+        // DB 2.6.249: RivetCore 1.0.0-rc.80, RMM execution security hardening. Runs CoreMigrations::all() (idempotent) BEFORE the new code needs it:
+        // 0056 (execution context columns on endpoint_agent_jobs / rmm_script_versions / rmm_schedules / rmm_approvals, rmm_exec_policy with
+        // exec_approval_enforcement default 0, permission seeds) and 0057 (rmm_exec_suspensions). Until 0057 exists Core refuses every script job
+        // (409 suspended), so this step must be applied with the code. Nothing is switched on: with exec_approval_enforcement off a System run behaves as before.
+        // Two role modules (the separate grants of rmm.script.approve_final and rmm.exec.suspend / rmm.audit.read); no role holds them until an administrator sets them.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "INSERT INTO `modules` (`module_name`, `module_description`)
+                SELECT 'module_rmm_exec_final', 'Give the final approval of RMM script runs' FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM `modules` WHERE `module_name` = 'module_rmm_exec_final')");
+            mysqli_query($mysqli, "INSERT INTO `modules` (`module_name`, `module_description`)
+                SELECT 'module_rmm_exec_control', 'Suspend RMM script execution and read the execution audit' FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM `modules` WHERE `module_name` = 'module_rmm_exec_control')");
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.249'");
+        }
+    }

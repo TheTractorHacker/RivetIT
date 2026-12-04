@@ -68,6 +68,11 @@ function rivetRmmModule($mysqli = null): RmmModule
         // calls it; without it a due step would stay due and never be recorded as sent.
         'escalation' => new EndpointEscalation($mysqli),
     ];
+    // RivetCore 1.0.0-rc.80: the rmm.exec.* audit rows (requests, approvals, refusals, suspensions, outcomes) go through the edition's audit writer so they carry the
+    // request facts and fan out to the event bus; it writes to the module's own database (the execution audit reader and the outcome reconciliation read audit_events there).
+    if (class_exists(\RivetCore\Audit\AuditService::class)) {
+        $options['audit_service'] = \ITFlow\Audit\AuditService::coreService($mysqli);
+    }
     // RivetCore 1.0.0-rc.44 customizable frameworks: the selected profile's retention minimums. Lazy and tolerant: no profile selected, or the compliance tables
     // not installed yet, means no minimum (RetentionFloors treats a failed read as "none"); it adds nothing until an administrator selects a framework.
     // profilesReady() first: on a database that has not run Core migration 0046 the store read throws (table compliance_profile_selection missing)
@@ -240,6 +245,9 @@ function rivetRmmAutoNav(?int $userId = null): array
         ['scripts', '/agent/rmm_starter_pack.php', 'Starter pack', 'fa-box-open', ['rmm_starter_pack.php'], 'automation'],
         ['scripts', '/agent/rmm_schedules.php', 'Schedules', 'fa-clock', ['rmm_schedules.php'], 'automation'],
         ['scripts', '/agent/rmm_approvals.php', 'Approvals', 'fa-user-check', ['rmm_approvals.php'], 'automation'],
+        // RivetCore 1.0.0-rc.80: the emergency suspension and the execution policy (everyone who views devices sees the suspensions), and the execution audit (rmm.audit.read)
+        ['scripts', '/agent/rmm_exec_control.php', 'Execution control', 'fa-shield-alt', ['rmm_exec_control.php'], 'automation'],
+        ['scripts', '/agent/rmm_exec_audit.php', 'Execution audit', 'fa-clipboard-list', ['rmm_exec_audit.php'], 'automation'],
         ['scripts', '/agent/rmm_fields.php', 'Custom fields', 'fa-tags', ['rmm_fields.php'], 'automation'],
         ['alerting', '/agent/rmm_agent_alerts.php', 'Agent alerts', 'fa-bell', ['rmm_agent_alerts.php'], 'alerting'],
         ['alerting', '/agent/rmm_maintenance.php', 'Maintenance windows', 'fa-wrench', ['rmm_maintenance.php'], 'alerting'],
@@ -264,6 +272,7 @@ function rivetRmmAutoNav(?int $userId = null): array
     ];
     $abilities = ['/agent/rmm_logs.php' => \RivetCore\Rmm\Authz\RmmAbility::JOB_RUN_SAVED, '/agent/rmm_log_rules.php' => \RivetCore\Rmm\Authz\RmmAbility::ALERT_MANAGE,
         '/agent/rmm_starter_pack.php' => \RivetCore\Rmm\Authz\RmmAbility::ADMIN,
+        '/agent/rmm_exec_audit.php' => \RivetCore\Rmm\Authz\RmmAbility::AUDIT_READ,
         '/agent/rmm_patches.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW, '/agent/rmm_patch_updates.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW, '/agent/rmm_patch_policies.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW,
         '/agent/rmm_linux_fleet.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW,
         '/agent/rmm_software.php' => \RivetCore\Rmm\Authz\RmmAbility::SOFTWARE_VIEW, '/agent/rmm_software_assignments.php' => \RivetCore\Rmm\Authz\RmmAbility::SOFTWARE_VIEW, '/agent/rmm_software_report.php' => \RivetCore\Rmm\Authz\RmmAbility::SOFTWARE_VIEW,
