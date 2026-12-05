@@ -249,3 +249,12 @@
 .rmm-assets-filter-grid > div { min-width: 0; }
 .rmm-assets-filter-grid { grid-template-columns: minmax(16rem, 2fr) repeat(5, minmax(10.5rem, 1fr)) auto; }
 .rmmx-field .ts-wrapper { min-width: 10.5rem; }
+
+/* ---- Script page: Versions table + compare row + Run panel ---- */
+.table caption.visually-hidden + thead + tbody > tr > td, .rmm-versions td { vertical-align: middle; }
+td > code.rmm-mono + [data-rmm-copy] { margin-left: .4rem; padding: .1rem .5rem; font-size: .75rem; line-height: 1.3; vertical-align: middle; }
+code.rmm-mono { font-size: .8rem; padding: .15rem .4rem; border-radius: .35rem; background: rgba(127,127,127,.12); color: inherit; }
+form:has(#scr_from) .row > [class*="col-"] { min-width: 12rem; }
+form:has(#scr_from) .ts-wrapper, form:has(#scr_run_version) .ts-wrapper { width: 100%; }
+form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: center; white-space: nowrap; }
+#scr_run_version + .ts-wrapper .ts-control, #scr_from + .ts-wrapper .ts-control, #scr_to + .ts-wrapper .ts-control { min-height: 2.4rem; }
