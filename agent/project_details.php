@@ -93,24 +93,28 @@ if (isset($_GET['project_id'])) {
     $tab_title = "{$row['project_prefix']}{$row['project_number']}";
     $page_title = $row['project_name'];
 
+    // IT-RT4: another department's ticket (and its tasks) linked into this project is not listed to an agent who cannot open that department
+    $ticket_scope_snippet = !empty($client_access_string) ? "AND (ticket_client_id IN ($client_access_string) OR ticket_client_id = 0)" : '';
+    $task_scope_snippet = !empty($client_access_string) ? "AND (tickets.ticket_client_id IS NULL OR tickets.ticket_client_id IN ($client_access_string) OR tickets.ticket_client_id = 0)" : '';
+
     // Get Tickets
     $sql_tickets = mysqli_query($mysqli, "SELECT * FROM tickets
         LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
         LEFT JOIN clients ON ticket_client_id = client_id
         LEFT JOIN users ON ticket_assigned_to = user_id
         WHERE ticket_project_id = $project_id
+        $ticket_scope_snippet
         ORDER BY $sort $order"
     );
-    $ticket_count = mysqli_num_rows($sql_tickets);
+    $ticket_count_visible = mysqli_num_rows($sql_tickets);   // rows this agent may open (lists)
 
-    // Get Closed Ticket Count
-    $sql_closed_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id AND ticket_closed_at IS NOT NULL");
-    $closed_ticket_count = mysqli_num_rows($sql_closed_tickets);
-
-    // Get Resolved Ticket Count
-    $sql_resolved_tickets = mysqli_query($mysqli, "SELECT * FROM tickets WHERE ticket_project_id = $project_id AND ticket_resolved_at IS NOT NULL");
-
-    $resolved_ticket_count = mysqli_num_rows($sql_resolved_tickets);
+    // IT-RT5: progress and the Close button are computed over ALL of the project's tickets and tasks (counts only, nothing else is read), never over
+    // the visible subset: a restricted agent would see 100% and a Close button while another department's ticket is still open.
+    $tc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS n, SUM(ticket_closed_at IS NOT NULL) AS closed, SUM(ticket_resolved_at IS NOT NULL) AS resolved FROM tickets WHERE ticket_project_id = $project_id"));
+    $ticket_count = intval($tc['n']);
+    $closed_ticket_count = intval($tc['closed']);
+    $resolved_ticket_count = intval($tc['resolved']);
+    $tickets_hidden_count = $ticket_count - $ticket_count_visible;
 
     $tickets_closed_percent = 100; //Default
     if ($ticket_count) {
@@ -133,23 +137,39 @@ if (isset($_GET['project_id'])) {
         FROM tasks
         LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
         LEFT JOIN tickets AS created_ticket ON created_ticket.ticket_id = tasks.task_created_ticket_id
-        WHERE tickets.ticket_project_id = $project_id
-        OR tasks.task_project_id = $project_id
+        WHERE (tickets.ticket_project_id = $project_id
+        OR tasks.task_project_id = $project_id)
+        $task_scope_snippet
         ORDER BY task_order ASC, task_created_at ASC"
     );
     $project_tasks = [];
     while ($task_row = mysqli_fetch_assoc($sql_tasks)) {
         $project_tasks[] = $task_row;
     }
-    $task_count = count($project_tasks);
+    $task_count_visible = count($project_tasks);
 
-    // Completed Task Count
-    $completed_task_count = 0;
-    foreach ($project_tasks as $task_row) {
-        if (!empty($task_row['task_completed_at'])) {
-            $completed_task_count++;
-        }
+    // Task totals over every task of the project (IT-RT5: counts only; the listed rows above stay department-scoped)
+    $tk = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS n, SUM(tasks.task_completed_at IS NOT NULL) AS done FROM tasks
+        LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+        WHERE (tickets.ticket_project_id = $project_id OR tasks.task_project_id = $project_id)"));
+    $task_count = intval($tk['n']);
+    $completed_task_count = intval($tk['done']);
+    $tasks_hidden_count = $task_count - $task_count_visible;
+
+    // IT-RT6: per-milestone totals and the estimated-minutes fallback over EVERY task of the project too (counts and a sum only), like $tk above: a milestone showed
+    // 100% (green, with a Mark Complete action) to a restricted agent while another department's task in it was still open.
+    $ms_totals = [];
+    $ms_q = mysqli_query($mysqli, "SELECT tasks.task_milestone_id AS m, COUNT(*) AS n, SUM(tasks.task_completed_at IS NOT NULL) AS done FROM tasks
+        LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+        WHERE (tickets.ticket_project_id = $project_id OR tasks.task_project_id = $project_id) AND tasks.task_milestone_id IS NOT NULL
+        GROUP BY tasks.task_milestone_id");
+    while ($ms_q && ($ms_r = mysqli_fetch_assoc($ms_q))) {
+        $ms_totals[intval($ms_r['m'])] = ['n' => intval($ms_r['n']), 'done' => intval($ms_r['done'])];
     }
+    $est_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COALESCE(SUM(tasks.task_completion_estimate), 0) AS s FROM tasks
+        LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+        WHERE (tickets.ticket_project_id = $project_id OR tasks.task_project_id = $project_id)"));
+    $all_tasks_estimate_minutes = intval($est_row['s'] ?? 0);
 
     // Tasks Completed Percent
     $tasks_completed_percent = 0;
@@ -209,11 +229,7 @@ if (isset($_GET['project_id'])) {
     // Estimated hours: use the project field, else fall back to the sum of task estimates
     $estimated_hours = $project_estimated_hours;
     if ($estimated_hours <= 0) {
-        $est_minutes = 0;
-        foreach ($project_tasks as $task_row) {
-            $est_minutes += intval($task_row['task_completion_estimate']);
-        }
-        $estimated_hours = $est_minutes / 60;
+        $estimated_hours = $all_tasks_estimate_minutes / 60;   // IT-RT6: every task of the project, not only the visible ones
     }
     $hours_percent = $estimated_hours > 0 ? round(($actual_hours / $estimated_hours) * 100) : 0;
 
@@ -243,7 +259,7 @@ if (isset($_GET['project_id'])) {
     $pt_labels = $pt_ready ? projectTaskLabelsByTask($mysqli, array_map('intval', array_column($project_tasks, 'task_id'))) : [];
 
     // Renderer for a single task row (shared by the milestones section and the tasks card)
-    $render_task_row = function ($t) use ($project_id, $client_id, $project_completed_at, $pt_ready, $pt_labels) {
+    $render_task_row = function ($t) use ($mysqli, $project_id, $client_id, $project_completed_at, $pt_ready, $pt_labels) {
         $t_id = intval($t['task_id']);
         $t_priority = $pt_ready ? projectTaskNormalizePriority($t['task_priority'] ?? 0) : 0;
         $t_prio_meta = projectTaskPriorityMeta($t_priority);
@@ -263,7 +279,7 @@ if (isset($_GET['project_id'])) {
         $t_created_ticket_id = intval($t['task_created_ticket_id'] ?? 0);
         $t_created_ticket_prefix = nullable_htmlentities($t['created_ticket_prefix'] ?? '');
         $t_created_ticket_number = nullable_htmlentities($t['created_ticket_number'] ?? '');
-        $t_created_ticket_open = intval($t['created_ticket_status'] ?? 0) != 5; // 5 = Closed, matches ticket_list.php's own convention
+        $t_created_ticket_open = !ticketStatusIsClosedName($mysqli, intval($t['created_ticket_status'] ?? 0)); // Closed by name (the id is per install)
         $csrf = $_SESSION['csrf_token'];
         $create_ticket_url = "modals/ticket/ticket_add_v2.php?client_id=$client_id&project_id=$project_id&source_task_id=$t_id&subject=" . urlencode($t['task_name'] ?? '');
         ?>
@@ -439,113 +455,66 @@ if (isset($_GET['project_id'])) {
     </div>
 </div>
 
-<div class="card-group mb-3 project-summary-group">
-    <div class="card card-body">
-        <h5 class="mb-0"><?= $project_name ?></h5>
-        <div><small class="text-secondary"><?php echo $project_description; ?></small></div>
+<?php /* One summary panel under the header: name + description, labelled facts, then the progress bars full width.
+         (It used to be three equal boxes with unlabelled icon lines and a bar stretched across a wide screen.) */
+$ps_fact = static function ($label, $value, $icon) { return '<div class="ps-fact"><span class="ps-label"><i class="fas fa-fw ' . $icon . ' me-1"></i>' . $label . '</span><span class="ps-value">' . $value . '</span></div>'; };
+?>
+<div class="card mb-3 project-summary-group">
+    <div class="ps-top">
+        <div class="ps-main">
+            <h5 class="ps-title"><?= $project_name ?></h5>
+            <?php if (trim(strip_tags((string) $project_description)) !== '') { ?><div class="ps-desc"><?php echo $project_description; ?></div><?php } ?>
+        </div>
+        <div class="ps-facts">
+            <?php
+            if ($client_name) { echo $ps_fact('Department', $client_name, 'fa-users'); }
+            echo $ps_fact('Manager', $project_manager ? $project_manager_name : 'Not assigned', 'fa-user-tie');
+            echo $ps_fact('Due', $project_due ?: 'Not set', 'fa-calendar-check');
+            if (!empty($project_completed_at)) { echo $ps_fact('Closed', date('Y-m-d', strtotime($project_completed_at)), 'fa-door-closed'); }
+            if ($ticket_total_reply_time) { echo $ps_fact('Time worked', $ticket_total_reply_time, 'fa-clock'); }
+            ?>
+        </div>
     </div>
-    <div class="card card-body">
-        <div><?php echo $client_name_display; ?></div>
-        <div><?php echo $project_manager_display; ?></div>
-        <div class='text-secondary'><i class='fa fa-fw fa-calendar-check me-2'></i>Due <?php echo $project_due ?: 'not set'; ?></div>
-        <div><?php echo $project_completed_date_display; ?></div>
-        <!-- Time tracking -->
-        <?php if ($ticket_total_reply_time) { ?>
-            <div>
-                <i class="far fa-fw fa-clock text-secondary me-2"></i>Total time worked: <?php echo $ticket_total_reply_time; ?>
-            </div>
-        <?php } ?>
-    </div>
-
-    <div class="card card-body">
-        <?php /* Label ABOVE each bar, not inside its fill div - matching the
-                 Budget & Effort card's own pattern below. A Bootstrap
-                 .progress-bar's label lives inside the fill, so at 0% (a brand
-                 new project, nothing closed or completed yet - exactly this
-                 project's state: 0 of 7 tasks done) the fill is 0px wide and
-                 the label has no room to render at all. The bar was there, the
-                 text was not - it just looked like an empty grey strip with a
-                 stray icon in the corner. Reproduced and confirmed fixed at
-                 both 0% and a real in-progress percentage. */ ?>
+    <?php if ($ticket_count || $task_count || $ticket_collaborators || $show_budget_card || $show_hours_only_card) { ?>
+    <div class="ps-progress">
         <?php if ($ticket_count) { ?>
-            <div class="d-flex justify-content-between">
-                <span class="text-secondary"><i class="fa fa-fw fa-life-ring me-2"></i>Tickets</span>
-                <span><strong><?php echo $closed_ticket_count; ?></strong> / <?php echo $ticket_count; ?> closed (<?php echo $tickets_closed_percent; ?>%)</span>
-            </div>
-            <div class="progress mt-1" style="height: 20px;">
-                <div class="progress-bar bg-primary" style="width: <?php echo $tickets_closed_percent; ?>%;"></div>
+            <div class="ps-bar">
+                <div class="d-flex justify-content-between"><span class="ps-label"><i class="fa fa-fw fa-life-ring me-1"></i>Tickets</span><span><strong><?php echo $closed_ticket_count; ?></strong> / <?php echo $ticket_count; ?> closed (<?php echo $tickets_closed_percent; ?>%)</span></div>
+                <div class="progress mt-1"><div class="progress-bar bg-primary" style="width: <?php echo $tickets_closed_percent; ?>%;"></div></div>
             </div>
         <?php } ?>
         <?php if ($task_count) { ?>
-            <div class="d-flex justify-content-between<?php echo $ticket_count ? ' mt-3' : ''; ?>">
-                <span class="text-secondary"><i class="fa fa-fw fa-tasks me-2"></i>Tasks</span>
-                <span><strong><?php echo $completed_task_count; ?></strong> / <?php echo $task_count; ?> done (<?php echo $tasks_completed_percent; ?>%)</span>
+            <div class="ps-bar">
+                <div class="d-flex justify-content-between"><span class="ps-label"><i class="fa fa-fw fa-tasks me-1"></i>Tasks</span><span><strong><?php echo $completed_task_count; ?></strong> / <?php echo $task_count; ?> done (<?php echo $tasks_completed_percent; ?>%)</span></div>
+                <div class="progress mt-1"><div class="progress-bar bg-secondary" style="width: <?php echo $tasks_completed_percent; ?>%;"></div></div>
             </div>
-            <div class="progress mt-1" style="height: 20px;">
-                <div class="progress-bar bg-secondary" style="width: <?php echo $tasks_completed_percent; ?>%;"></div>
+        <?php } ?>
+        <?php if ($show_budget_card || $show_hours_only_card) { ?>
+            <div class="ps-bar">
+                <div class="d-flex justify-content-between"><span class="ps-label"><i class="far fa-fw fa-clock me-1"></i>Hours</span><span><strong><?php echo number_format($actual_hours, 1); ?></strong> / <?php echo number_format($estimated_hours, 1); ?> hrs (<?php echo $hours_percent; ?>%)</span></div>
+                <div class="progress mt-1"><div class="progress-bar <?php echo $hours_percent > 100 ? 'bg-danger' : 'bg-info'; ?>" style="width: <?php echo min($hours_percent, 100); ?>%;"></div></div>
             </div>
+        <?php } ?>
+        <?php if ($show_budget_card) { ?>
+            <div class="ps-bar">
+                <div class="d-flex justify-content-between"><span class="ps-label"><i class="fas fa-fw fa-dollar-sign me-1"></i>Budget</span><span><strong><?php echo numfmt_format_currency($currency_format, $burned_amount, $session_company_currency); ?></strong> / <?php echo numfmt_format_currency($currency_format, $project_budget_amount, $session_company_currency); ?> (<?php echo $budget_percent; ?>%)</span></div>
+                <div class="progress mt-1"><div class="progress-bar <?php echo $budget_percent > 100 ? 'bg-danger' : 'bg-success'; ?>" style="width: <?php echo min($budget_percent, 100); ?>%;"></div></div>
+            </div>
+        <?php } ?>
+        <?php if ($tickets_hidden_count > 0 || $tasks_hidden_count > 0) { ?>
+            <div class="text-secondary small mt-2"><i class="fa fa-fw fa-lock me-2"></i><?php echo intval($tickets_hidden_count); ?> ticket(s) and <?php echo intval($tasks_hidden_count); ?> task(s) are in departments you cannot open (counted in the progress).</div>
         <?php } ?>
         <?php if ($ticket_collaborators) { ?>
-            <div class=mt-1>
-                <i class="fas fa-fw fa-users me-2 text-secondary"></i><?php echo $ticket_collaborators; ?>
-            </div>
+            <div class="ps-bar"><span class="ps-label"><i class="fas fa-fw fa-users me-1"></i>Collaborators</span><div><?php echo $ticket_collaborators; ?></div></div>
         <?php } ?>
     </div>
+    <?php } ?>
 </div>
 
-<!-- Budget & Effort card -->
-<?php if ($show_budget_card) { ?>
-    <div class="card mb-3">
-        <div class="card-header py-2">
-            <h5 class="card-title mt-2 mb-2"><i class="fas fa-fw fa-coins me-2"></i>Budget &amp; Effort</h5>
-        </div>
-        <div class="card-body">
-            <div class="row">
-                <div class="col-md-6 mb-2 mb-md-0">
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary"><i class="far fa-fw fa-clock me-2"></i>Hours</span>
-                        <span><strong><?php echo number_format($actual_hours, 1); ?></strong> / <?php echo number_format($estimated_hours, 1); ?> hrs (<?php echo $hours_percent; ?>%)</span>
-                    </div>
-                    <div class="progress mt-1" style="height: 20px;">
-                        <div class="progress-bar <?php echo $hours_percent > 100 ? 'bg-danger' : 'bg-info'; ?>" style="width: <?php echo min($hours_percent, 100); ?>%;"></div>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <div class="d-flex justify-content-between">
-                        <span class="text-secondary"><i class="fas fa-fw fa-dollar-sign me-2"></i>Budget</span>
-                        <span><strong><?php echo numfmt_format_currency($currency_format, $burned_amount, $session_company_currency); ?></strong> / <?php echo numfmt_format_currency($currency_format, $project_budget_amount, $session_company_currency); ?> (<?php echo $budget_percent; ?>%)</span>
-                    </div>
-                    <div class="progress mt-1" style="height: 20px;">
-                        <div class="progress-bar <?php echo $budget_percent > 100 ? 'bg-danger' : 'bg-success'; ?>" style="width: <?php echo min($budget_percent, 100); ?>%;"></div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-<?php } elseif ($show_hours_only_card) { ?>
-    <!-- Same time-tracking row as the card above, no dollar figures - shown when
-         accounting is off but hours were tracked anyway, so that data is not
-         simply hidden along with the budget line it does not need. -->
-    <div class="card mb-3">
-        <div class="card-header py-2">
-            <h5 class="card-title mt-2 mb-2"><i class="far fa-fw fa-clock me-2"></i>Effort</h5>
-        </div>
-        <div class="card-body">
-            <div class="d-flex justify-content-between">
-                <span class="text-secondary"><i class="far fa-fw fa-clock me-2"></i>Hours</span>
-                <span><strong><?php echo number_format($actual_hours, 1); ?></strong> / <?php echo number_format($estimated_hours, 1); ?> hrs (<?php echo $hours_percent; ?>%)</span>
-            </div>
-            <div class="progress mt-1" style="height: 20px;">
-                <div class="progress-bar <?php echo $hours_percent > 100 ? 'bg-danger' : 'bg-info'; ?>" style="width: <?php echo min($hours_percent, 100); ?>%;"></div>
-            </div>
-        </div>
-    </div>
-<?php } ?>
-
 <div class="row">
-    <div class="col-md-9">
+    <div class="col-lg-8">
 
-        <?php if ($milestone_count == 0 && $ticket_count == 0) { ?>
+        <?php if ($milestone_count == 0 && $ticket_count_visible == 0) { ?>
         <!-- Nothing to show here at all: no milestones, no linked tickets. Without
              this, col-md-9 rendered completely blank (both cards below are their
              own "if count > 0" blocks) while col-md-3 held only the Tasks card -
@@ -600,11 +569,9 @@ if (isset($_GET['project_id'])) {
                         $ms_tasks = array_filter($project_tasks, function ($t) use ($ms_id) {
                             return intval($t['task_milestone_id']) === $ms_id;
                         });
-                        $ms_total = count($ms_tasks);
-                        $ms_done = 0;
-                        foreach ($ms_tasks as $t) {
-                            if (!empty($t['task_completed_at'])) { $ms_done++; }
-                        }
+                        // IT-RT6: totals over every task in the milestone (the rows listed below stay department-scoped)
+                        $ms_total = $ms_totals[$ms_id]['n'] ?? count($ms_tasks);
+                        $ms_done = $ms_totals[$ms_id]['done'] ?? 0;
                         if ($ms_total) {
                             $ms_percent = round(($ms_done / $ms_total) * 100);
                         } else {
@@ -783,7 +750,7 @@ if (isset($_GET['project_id'])) {
                                     $ticket_updated_at = nullable_htmlentities($row['ticket_updated_at']);
                                     $ticket_updated_at_time_ago = timeAgo($row['ticket_updated_at']);
                                     if (empty($ticket_updated_at)) {
-                                        if ($ticket_status == 5) {
+                                        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status)) {
                                             $ticket_updated_at_display = "<p>Never</p>";
                                         } else {
                                             $ticket_updated_at_display = "<p class='text-danger'>Never</p>";
@@ -805,7 +772,7 @@ if (isset($_GET['project_id'])) {
 
                                     $ticket_assigned_to = intval($row['ticket_assigned_to']);
                                     if (empty($ticket_assigned_to)) {
-                                        if ($ticket_status == 5) {
+                                        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status)) {
                                             $ticket_assigned_to_display = "<p>Not Assigned</p>";
                                         } else {
                                             $ticket_assigned_to_display = "<p class='text-danger'>Not Assigned</p>";
@@ -888,7 +855,7 @@ if (isset($_GET['project_id'])) {
         <?php } ?>
     </div>
 
-    <div class="col-md-3">
+    <div class="col-lg-4">
 
         <!-- Tasks Card (tasks not attached to a milestone) -->
         <?php $unassigned_tasks = array_filter($project_tasks, function ($t) { return empty($t['task_milestone_id']); }); ?>

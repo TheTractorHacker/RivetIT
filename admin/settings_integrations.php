@@ -561,7 +561,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                             <i class="fas fa-sync me-1"></i>Sync Now
                         </button>
                         <button class="btn btn-xs btn-secondary js-rmm-edit"
-                                data-intg='<?= json_encode([
+                                data-intg='<?= jsonForScript([
                                     "id"              => $intg_id,
                                     "name"            => $intg['name'],
                                     "type"            => $intg_type,
@@ -718,8 +718,9 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         <div class="card-body p-0">
             <?php
             $sql_rmm_log = mysqli_query($mysqli,
-                "SELECT l.*, i.name as integration_name, i.type as integration_type
+                "SELECT l.*, i.name as integration_name, i.type as integration_type, u.user_name AS triggered_name
                  FROM rmm_sync_log l
+                 LEFT JOIN users u ON u.user_id = l.triggered_by AND l.triggered_by > 0
                  LEFT JOIN rmm_integrations i ON i.id = l.integration_id
                  WHERE i.type IN ('tactical_rmm','level','action1') OR i.id IS NULL
                  ORDER BY l.id DESC LIMIT 20"
@@ -733,6 +734,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                     <tr>
                         <th class="ps-3">Integration</th>
                         <th>Started</th>
+                        <th>Run</th>
                         <th>Status</th>
                         <th>Created</th>
                         <th>Updated</th>
@@ -753,6 +755,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                         <?php endif; ?>
                     </td>
                     <td class="text-muted small"><?= nullable_htmlentities($lr['started_at']) ?></td>
+                    <td class="small"><?= intval($lr['triggered_by'] ?? 0) > 0 ? '<span class="badge text-bg-light border" title="Started by ' . nullable_htmlentities($lr['triggered_name'] ?? 'a user') . '">Manual</span>' : '<span class="badge text-bg-info">Auto</span>' ?></td>
                     <td><span class="badge <?= $badge[$lr['status']] ?? 'text-bg-secondary' ?>"><?= htmlspecialchars($lr['status']) ?></span></td>
                     <td><?= intval($lr['assets_created']) ?></td>
                     <td><?= intval($lr['assets_updated']) ?></td>
@@ -869,6 +872,30 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
 <div class="tab-pane <?= $active_tab === 'backups' ? 'show active' : '' ?>" id="tab-backups">
 
     <div class="card mb-3">
+        <div class="card-header py-2"><h3 class="card-title"><i class="fas fa-fw fa-power-off me-2"></i>Comet Backup Module</h3></div>
+        <div class="card-body">
+            <form action="post.php" method="post">
+                <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+                <div class="form-group mb-2">
+                    <div class="form-check form-check form-switch">
+                        <input type="checkbox" class="form-check-input" id="comet_enabled"
+                               name="config_comet_enabled" value="1" <?= $config_comet_enabled ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="comet_enabled">Enable Comet Backup integration</label>
+                    </div>
+                    <small class="text-muted">When off, the Backups page, alerts, polling and webhook are inactive. Saved credentials and mappings are kept.</small>
+                </div>
+                <button type="submit" name="save_comet_module_settings" class="btn btn-primary btn-sm">
+                    <i class="fas fa-check me-1"></i>Save Module Settings
+                </button>
+            </form>
+        </div>
+    </div>
+<?php if (!$config_comet_enabled): ?>
+    <div class="alert alert-secondary py-2 mb-3"><i class="fas fa-info-circle me-1"></i>Turn the integration on to configure it.</div>
+<?php endif; ?>
+    <div id="comet_config_wrap" class="<?= $config_comet_enabled ? '' : 'opacity-50' ?>">
+
+    <div class="card mb-3">
         <div class="card-header py-2 d-flex align-items-center">
             <h3 class="card-title me-auto"><i class="fas fa-fw fa-cloud-upload-alt me-2"></i>Comet Backup Integration</h3>
             <?php if ($config_comet_enabled): ?>
@@ -888,14 +915,14 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
             <form action="post.php" method="post">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
 
-                <div class="form-group">
-                    <div class="form-check form-check form-switch">
-                        <input type="checkbox" class="form-check-input" id="comet_enabled"
-                               name="config_comet_enabled" value="1" <?= $config_comet_enabled ? 'checked' : '' ?>>
-                        <label class="form-check-label" for="comet_enabled">Enable Comet Backup integration</label>
-                    </div>
+                <?php $comet_tls_on = comet_verify_tls_enabled(); $comet_ca_bundle = \ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_ca_bundle', ''); ?>
+                <?php if (!$comet_tls_on): ?>
+                <div class="alert alert-warning small" role="alert">
+                    <i class="fas fa-exclamation-triangle me-1"></i>
+                    <strong>TLS certificate verification is OFF.</strong> The admin password, TOTP code and session key sent to the Comet server can be read or altered by anyone on the network path. Tick "Verify the Comet server's TLS certificate" below and save (if the server uses a private CA or a self-signed certificate, enter its CA bundle path first). A warning is logged on every cron run until this is on.
                 </div>
-
+                <?php endif; ?>
+                <fieldset <?= $config_comet_enabled ? '' : 'disabled' ?>>
                 <div class="row">
                     <div class="col-md-4">
                         <div class="form-group">
@@ -943,6 +970,18 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                 </div>
 
                 <div class="form-group">
+                    <div class="form-check form-switch">
+                        <input type="checkbox" class="form-check-input" id="comet_verify_tls" name="comet_verify_tls" value="1" <?= $comet_tls_on ? 'checked' : '' ?>>
+                        <label class="form-check-label" for="comet_verify_tls">Verify the Comet server's TLS certificate (recommended)</label>
+                    </div>
+                    <small class="text-muted">Applies to https:// server URLs.</small>
+                </div>
+                <div class="form-group">
+                    <label for="comet_ca_bundle" class="small">CA bundle path (optional)</label>
+                    <input type="text" class="form-control form-control-sm" id="comet_ca_bundle" name="comet_ca_bundle" value="<?= nullable_htmlentities($comet_ca_bundle) ?>" placeholder="/etc/ssl/certs/comet-ca.pem" autocomplete="off">
+                    <small class="text-muted">PEM file with the CA (or the self-signed certificate) that signed the Comet server's certificate. Leave empty to use the system trust store.</small>
+                </div>
+                <div class="form-group">
                     <div class="form-check form-check form-switch">
                         <input type="checkbox" class="form-check-input" id="comet_auto_ticket"
                                name="config_comet_auto_ticket" value="1" <?= $config_comet_auto_ticket ? 'checked' : '' ?>>
@@ -960,6 +999,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                 </div>
                 <?php endif; ?>
 
+                </fieldset>
                 <hr>
                 <button type="submit" name="save_comet_settings" class="btn btn-primary btn-sm">
                     <i class="fas fa-check me-1"></i>Save &amp; Test Connection
@@ -981,7 +1021,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         <div class="card-body p-0">
             <?php if (!$config_comet_enabled || !$comet_connected): ?>
                 <p class="text-muted text-center py-3 mb-0">
-                    <?= !$config_comet_enabled ? 'Enable and configure Comet above to manage mappings.' : 'Cannot reach Comet server. Check connection settings.' ?>
+                    <?= !$config_comet_enabled ? 'Turn the integration on to configure it.' : 'Cannot reach Comet server. Check connection settings.' ?>
                 </p>
             <?php else:
                 $comet_users = array_keys(comet_get_users() ?: []);
@@ -1034,6 +1074,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         </div>
     </div>
 
+    </div><!-- /#comet_config_wrap -->
 </div><!-- /#tab-backups -->
 
 <!-- ═══════════════════════════════════════════════════════════════════════════
@@ -1093,7 +1134,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                             <i class="fas fa-sync me-1"></i>Sync Now
                         </button>
                         <button class="btn btn-xs btn-secondary js-fw-edit"
-                                data-intg='<?= json_encode([
+                                data-intg='<?= jsonForScript([
                                     "id"               => $intg_id,
                                     "name"             => $intg['name'],
                                     "api_url"          => $intg['api_url'] ?? 'https://api.central.sophos.com',
@@ -1194,8 +1235,9 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         <div class="card-body p-0">
             <?php
             $sql_fw_log = mysqli_query($mysqli,
-                "SELECT l.*, i.name as integration_name
+                "SELECT l.*, i.name as integration_name, u.user_name AS triggered_name
                  FROM rmm_sync_log l
+                 LEFT JOIN users u ON u.user_id = l.triggered_by AND l.triggered_by > 0
                  INNER JOIN rmm_integrations i ON i.id = l.integration_id AND i.type = 'sophos_central'
                  ORDER BY l.id DESC LIMIT 20"
             );
@@ -1208,6 +1250,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                     <tr>
                         <th class="ps-3">Connection</th>
                         <th>Started</th>
+                        <th>Run</th>
                         <th>Status</th>
                         <th>Created</th>
                         <th>Updated</th>
@@ -1223,6 +1266,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                 <tr>
                     <td class="ps-3"><?= nullable_htmlentities($lr['integration_name']) ?></td>
                     <td class="text-muted small"><?= nullable_htmlentities($lr['started_at']) ?></td>
+                    <td class="small"><?= intval($lr['triggered_by'] ?? 0) > 0 ? '<span class="badge text-bg-light border" title="Started by ' . nullable_htmlentities($lr['triggered_name'] ?? 'a user') . '">Manual</span>' : '<span class="badge text-bg-info">Auto</span>' ?></td>
                     <td><span class="badge <?= $badge[$lr['status']] ?? 'text-bg-secondary' ?>"><?= htmlspecialchars($lr['status']) ?></span></td>
                     <td><?= intval($lr['assets_created']) ?></td>
                     <td><?= intval($lr['assets_updated']) ?></td>
@@ -1422,7 +1466,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                         </button>
                         <?php endif; ?>
                         <button class="btn btn-xs btn-secondary js-unifi-edit"
-                                data-intg='<?= json_encode([
+                                data-intg='<?= jsonForScript([
                                     "id"         => $intg_id,
                                     "name"       => $intg['name'],
                                     "type"       => $intg_type,
@@ -1457,8 +1501,9 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         <div class="card-body p-0">
             <?php
             $sql_unifi_log = mysqli_query($mysqli,
-                "SELECT l.*, i.name as integration_name
+                "SELECT l.*, i.name as integration_name, u.user_name AS triggered_name
                  FROM unifi_sync_log l
+                 LEFT JOIN users u ON u.user_id = l.triggered_by AND l.triggered_by > 0
                  LEFT JOIN unifi_integrations i ON i.id = l.integration_id
                  ORDER BY l.id DESC LIMIT 20"
             );
@@ -1471,6 +1516,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                     <tr>
                         <th class="ps-3">Controller</th>
                         <th>Started</th>
+                        <th>Run</th>
                         <th>Status</th>
                         <th>Devices</th>
                         <th>Wi-Fi</th>
@@ -1485,6 +1531,7 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                 <tr>
                     <td class="ps-3"><?= nullable_htmlentities($lr['integration_name']) ?></td>
                     <td class="text-muted small"><?= nullable_htmlentities($lr['started_at']) ?></td>
+                    <td class="small"><?= intval($lr['triggered_by'] ?? 0) > 0 ? '<span class="badge text-bg-light border" title="Started by ' . nullable_htmlentities($lr['triggered_name'] ?? 'a user') . '">Manual</span>' : '<span class="badge text-bg-info">Auto</span>' ?></td>
                     <td><span class="badge <?= $badge[$lr['status']] ?? 'text-bg-secondary' ?>"><?= htmlspecialchars($lr['status']) ?></span></td>
                     <td class="text-muted small">+<?= intval($lr['devices_created']) ?> / ~<?= intval($lr['devices_updated']) ?> / -<?= intval($lr['devices_skipped']) ?></td>
                     <td class="text-muted small">+<?= intval($lr['wifi_created']) ?> / ~<?= intval($lr['wifi_updated']) ?> / -<?= intval($lr['wifi_skipped']) ?></td>
@@ -2654,7 +2701,7 @@ function fwSyncNow(integrationId) {
    UNIFI
    ═══════════════════════════════════════════════════════════════════════════ */
 
-const UNIFI_ALL_CLIENTS = <?= json_encode($all_unifi_clients) ?>;
+const UNIFI_ALL_CLIENTS = <?= jsonForScript($all_unifi_clients) ?>;
 let unifiSiteMappingIntegrationId = null;
 
 function unifiSelectType(type) {
@@ -2848,7 +2895,7 @@ function unifiRefreshSites(integrationId, btn) {
 
 // Refresh ALL controllers in sequence then reload
 function unifiRefreshAllSites(btn) {
-    const ids = <?= json_encode(array_keys($unifi_site_maps_by_integration) ?: []) ?>;
+    const ids = <?= jsonForScript(array_keys($unifi_site_maps_by_integration) ?: []) ?>;
 
     // Also pick up integrations that have no sites yet
     <?php
@@ -2857,7 +2904,7 @@ function unifiRefreshAllSites(btn) {
     while ($r = mysqli_fetch_assoc($sql_unifi_integrations)) $all_intg_ids[] = intval($r['id']);
     mysqli_data_seek($sql_unifi_integrations, 0);
     ?>
-    const allIds = <?= json_encode($all_intg_ids) ?>;
+    const allIds = <?= jsonForScript($all_intg_ids) ?>;
     const toRefresh = [...new Set([...allIds, ...ids])];
 
     if (!toRefresh.length) { location.reload(); return; }

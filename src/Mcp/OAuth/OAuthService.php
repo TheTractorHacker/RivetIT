@@ -62,6 +62,11 @@ final class OAuthService
         if (!is_array($p) || empty($p['host']) || isset($p['user']) || isset($p['pass']) || isset($p['fragment']) || str_contains($uri, '#')) {
             return false;
         }
+        // IT-DS-67: ASCII hosts only (internationalised names must be sent as punycode, which the consent screen then shows as xn--...),
+        // so a look-alike host cannot be shown to the person approving as if it were the real one.
+        if (!preg_match('/^[a-z0-9.-]+$|^\[[0-9a-f:.]+\]$/i', (string) $p['host'])) {
+            return false;
+        }
         $scheme = strtolower((string) ($p['scheme'] ?? ''));
         if ($scheme === 'https') {
             return true;
@@ -424,7 +429,7 @@ final class OAuthService
         if ($stateBad) {
             $state = null;   // never echo a value we just rejected
         }
-        $fail = static fn (string $error, string $desc): array => ['ok' => false, 'redirect_uri' => $redirect, 'state' => $state, 'error' => $error, 'description' => $desc];
+        $fail = static fn (string $error, string $desc): array => ['ok' => false, 'redirect_uri' => $redirect, 'state' => $state, 'error' => $error, 'description' => $desc, 'registration_type' => (string) $client['registration_type']];
 
         if ($stateBad) {
             return $fail('invalid_request', 'The state value is too long or not plain text.');
@@ -550,7 +555,7 @@ final class OAuthService
         $bound = hash_equals((string) $row['client_id'], $client['client_id'])
             && hash_equals((string) $row['redirect_uri'], $redirect)
             && hash_equals((string) $row['code_challenge'], $challenge);
-        if (!$bound || !$this->store->userIsActiveAgent((int) $row['user_id'])) {
+        if (!$bound || !$this->store->userMayUseMcp((int) $row['user_id'])) {
             return self::tokenError('invalid_grant', 'The authorization code is invalid, expired or already used.');
         }
 
@@ -577,6 +582,11 @@ final class OAuthService
             return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
         }
 
+        // IT-RT5: an agent blocked by MFA enforcement is refused BEFORE the token is spent. Burning it first made the client's network retry (or the agent's own retry
+        // after enrolling) look like token theft: refresh_reuse revoked the consent and wrote a security audit event.
+        if (!$this->store->userMayUseMcp((int) $grant['user_id'])) {
+            return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
+        }
         $redeemed = $this->store->redeemRefresh($hash);
         if ($redeemed['status'] === 'reused') {
             if ($this->store->revokeGrant((int) $grant['grant_id'], 'refresh_reuse')) {
@@ -588,7 +598,7 @@ final class OAuthService
             return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
         }
 
-        if (!$this->store->grantIsLive((int) $grant['grant_id']) || !$this->store->userIsActiveAgent((int) $grant['user_id'])) {
+        if (!$this->store->grantIsLive((int) $grant['grant_id']) || !$this->store->userMayUseMcp((int) $grant['user_id'])) {
             return self::tokenError('invalid_grant', 'The refresh token is invalid, expired or revoked.');
         }
         $scope = $grant['scope'];

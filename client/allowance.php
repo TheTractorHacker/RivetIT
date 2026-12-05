@@ -66,6 +66,7 @@ while ($c = mysqli_fetch_assoc($contracts_sql)) {
         "SELECT ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_delivery_method, ticket_created_at
          FROM tickets
          WHERE ticket_contract_id = $contract_id
+           AND ticket_client_id = " . intval($session_client_id) . "
            AND ticket_created_at BETWEEN '$from_dt' AND '$to_dt'
            AND ticket_delivery_method IN ('Remote', 'Onsite')
          ORDER BY ticket_created_at DESC"

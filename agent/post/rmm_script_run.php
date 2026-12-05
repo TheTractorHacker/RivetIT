@@ -10,6 +10,9 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_global_settings.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_user_session.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_client_factory.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_exec_ui.php';
 
 header('Content-Type: application/json');
 
@@ -46,8 +49,19 @@ if (!$link) {
 
 if ($link['asset_client_id']) { enforceClientAccess(intval($link['asset_client_id'])); }
 
-// Create run record in pending state
 $asset_id = intval($link['asset_id']);
+
+// RivetCore 1.0.0-rc.80: this path runs a script through Tactical RMM, outside Core's job queue, so it passes Core's execution gate here: a suspension
+// stops it, the approval chain (which it cannot follow) refuses it while enforced, and the decision is written to the execution audit trail.
+$gate_loc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_location_id FROM assets WHERE asset_id = $asset_id"));
+$gate_refusal = rivetRmmExecLegacyGate($mysqli, intval($session_user_id), $asset_id, intval($link['asset_client_id']), intval($gate_loc['asset_location_id'] ?? 0),
+    "User $session_user_id's Tactical RMM script run (script $script_id) on asset $asset_id", 'tactical_legacy');
+if ($gate_refusal !== null) {
+    echo json_encode(['success' => false, 'error' => $gate_refusal]);
+    exit;
+}
+
+// Create run record in pending state
 mysqli_query($mysqli, "INSERT INTO rmm_script_runs SET
     script_id=$script_id,
     asset_id=$asset_id,

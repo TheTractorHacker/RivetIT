@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }   // never run tests over HTTP (pentest F-02)
 /*
  * Audit (gap analysis item 17), on a SCRATCH database with the real code:
@@ -146,7 +147,7 @@ $ok(count($lines) === 2 && $j[0]['event'] === 'sink.one' && $j[0]['actor_user_id
 $ok(strlen($j[0]['row_hash']) === 64 && $j[1]['prev_hash'] === $j[0]['row_hash'] && substr($j[0]['ts'], -1) === 'Z', 'sink: each line carries its hashes (chained) and a UTC timestamp');
 $ok(!str_contains(implode('', $lines), 'hunter2'), 'sink: nothing secret');
 chmod("$tmp/audit.jsonl", 0400);
-if (posix_geteuid() !== 0) { $svc->log('sink.unwritable', 1, null, null, 'x', 'read-only file'); $ok((int) $one("SELECT COUNT(*) FROM audit_events WHERE event_type = 'sink.unwritable'") === 1, 'sink: a file that cannot be written never stops the audited action'); } else { $ok(true, 'sink: (running as root, skipped)'); }
+if (posix_geteuid() !== 0) { $svc->log('sink.unwritable', 1, null, null, 'x', 'read-only file'); $ok((int) $one("SELECT COUNT(*) FROM audit_events WHERE event_type = 'sink.unwritable'") === 1, 'sink: a file that cannot be written never stops the audited action'); } else { echo "SKIP  sink: running as root (a root process can write a read-only file), so the unwritable-sink check did not run\n"; }   // IT-RT14: a SKIP line (the runner reports PARTIAL, --fail-on-skip fails) instead of a counted pass
 chmod("$tmp/audit.jsonl", 0600);
 PlatformSettings::set($db, 'audit_sink_path', '');
 

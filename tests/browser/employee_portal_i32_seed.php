@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Seeds a THROWAWAY install for tests/employee_portal_i32.php and tests/browser/employee_portal_i32_smoke.mjs (issue #32, employee portal).
  * Refuses any database whose name does not contain "scratch". WIPES the tables it fills. Never touches a real install.

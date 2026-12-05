@@ -44,14 +44,87 @@ set -euo pipefail
 # hardcoded name).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+RIVETIT_TRUSTED_DIR="${RIVETIT_TRUSTED_DIR:-/usr/local/lib/rivetit}"
+# Root runs ONLY the root-owned copy of this tooling (review IR16). This check comes before any library is sourced, so nothing from a
+# web-writable tree ever executes as root here. The copy is refreshed from a git commit the operator names (--trust-commit), never from the
+# working tree. (Test hook: RIVETIT_TRUST_TEST_NONROOT=1 with RIVETIT_TEST_AS_ROOT=1 makes a non-root test take the root branch.)
+if [[ "${EUID}" -eq 0 || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ) ]]; then
+    if [[ "$(readlink -f -- "${SCRIPT_DIR}")" != "$(readlink -f -- "${RIVETIT_TRUSTED_DIR}")/deploy" ]]; then
+        _msg="update.sh must be run from the root-owned copy of the deploy tooling, not from ${SCRIPT_DIR}: root would execute files the web user can rewrite. Run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh $*  -- If that copy does not exist yet, install it from a clone you own and have reviewed: sudo <your clone>/deploy/install-trusted-tooling.sh --web-user=www-data --repoint-units (see deploy/README.md)."
+        command -v logger >/dev/null 2>&1 && logger -t rivetit-deploy -p auth.err -- "update: ${_msg}" 2>/dev/null || true
+        echo "[FAIL] ${_msg}" >&2
+        exit 1
+    fi
+fi
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
 LOG_FILE="/var/log/itflow-update.log"
 
+RIVETIT_UNIT_DIR="${RIVETIT_UNIT_DIR:-/etc/systemd/system}"
+
+# ensure_trusted_tooling(): a backup/restore-drill unit whose ExecStart still points into the app tree will REFUSE to run once this
+# version is installed, and the nightly backup would stop. Say so loudly and repoint the units at this (root-owned) copy. The copy itself is
+# only ever refreshed from a verified git commit (refresh_trusted_copy), never from the web-writable tree.
+ensure_trusted_tooling() {
+    local u stale=()
+    for u in "${RIVETIT_UNIT_DIR}"/rivetit-backup-*.service "${RIVETIT_UNIT_DIR}"/rivetit-restore-drill-*.service "${RIVETIT_UNIT_DIR}"/itflow-backup*.service "${RIVETIT_UNIT_DIR}"/itflow-restore-drill*.service; do
+        [[ -f "${u}" ]] || continue
+        grep -Eq '^ExecStart=.*bash [^ ]*/deploy/(backup|restore_drill)\.sh' "${u}" || continue
+        grep -Eq "^ExecStart=.*bash ${RIVETIT_TRUSTED_DIR}/deploy/" "${u}" || stale+=("${u}")
+    done
+    if [[ ${#stale[@]} -gt 0 ]]; then
+        warn "################################################################"
+        warn "HOST STEP REQUIRED: these systemd units still run the backup tooling from the web folder:"
+        for u in "${stale[@]}"; do warn "  ${u}"; done
+        warn "That tooling now refuses to run as root from a web-user-writable tree, so the nightly backup would FAIL."
+        warn "Repointing the units at the root-owned copy now (same as: sudo ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload)."
+        warn "################################################################"
+        logger -t rivetit-deploy -p auth.warning -- "update.sh: backup units pointed into the app tree; repointing them at the root-owned tooling copy" 2>/dev/null || true
+        bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --src="${SCRIPT_DIR}" --dest="${RIVETIT_TRUSTED_DIR}" --repoint-units \
+            || die "install-trusted-tooling.sh --repoint-units failed; run it by hand before the next backup."
+    fi
+    # IT-RT20: idempotent unit repair on every update (sandbox state-directory drop-in from IT-RT18/19 units, off-site ReadWritePaths drop-in, daemon-reload).
+    # --units-only copies nothing: it only edits unit drop-ins, so running it from this (root-owned) script directory is safe.
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
+        || warn "Could not refresh the backup unit drop-ins (install-trusted-tooling.sh --units-only); run it by hand."
+}
+
+# refresh_trusted_copy(): replace the root-owned copy of deploy/ with deploy/ of the commit the operator typed (--trust-commit), extracted from
+# the repository's object database (rivetit_extract_deploy_from_commit); the installer that then runs is that commit's own, not the working
+# tree's. Without --trust-commit nothing is copied: the copy may be older than the code just pulled, and the operator is told how to refresh it.
+refresh_trusted_copy() {
+    local stage rc=0 head=""
+    if [[ -z "${TRUST_COMMIT}" ]]; then
+        [[ -n "${OWNER}" ]] && head="$(sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse HEAD 2>/dev/null || true)"
+        warn "The root-owned tooling copy in ${RIVETIT_TRUSTED_DIR}/deploy was NOT refreshed (it is only refreshed from a commit you name, never from the web folder)."
+        warn "If deploy/ changed in this update, verify the commit (the checkout is now at: ${head:-unknown}) against the project's release, then run:"
+        warn "  sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh --app-dir=${APP_DIR} --refresh-tooling --trust-commit=<that 40-character commit id>"
+        return 0
+    fi
+    stage="$(mktemp -d)"; chmod 700 "${stage}"
+    if ! rivetit_extract_deploy_from_commit "${APP_DIR}" "${TRUST_COMMIT}" "${stage}"; then
+        rm -rf "${stage}"; return 1
+    fi
+    local -a inst_args=(--src="${stage}/deploy" --dest="${RIVETIT_TRUSTED_DIR}" --app-dir="${APP_DIR}")
+    [[ -n "${WEB_USER_ARG}" ]] && inst_args+=(--web-user="${WEB_USER_ARG}")
+    bash "${stage}/deploy/install-trusted-tooling.sh" "${inst_args[@]}" >/dev/null || rc=$?
+    rm -rf "${stage}"
+    # IT-RT21: repair the units with the NEW installer in this same run (ensure_trusted_tooling above ran the old script of this process).
+    if [[ "${rc}" -eq 0 ]]; then
+        bash "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
+            || warn "Could not refresh the backup unit drop-ins with the new installer; run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --units-only"
+    fi
+    return "${rc}"
+}
+
 APP_DIR=""
+TRUST_COMMIT=""
+REFRESH_ONLY=0
+WEB_USER_ARG=""
 PASSPHRASE_FILE=""
 NO_BACKUP_CONFIRMED=0
+ACCEPT_UNVERIFIED_BACKUP=0
 UNATTENDED=0
 
 # Populated later in main() by determine_owner().
@@ -76,6 +149,19 @@ Backup (pass exactly one; the script refuses to run with neither):
                               recent backup from elsewhere.
 
 Options:
+  --accept-unverified-backup  With --passphrase-file: go on with the update when the pre-update backup was
+                              WRITTEN but backup.sh exited 6 (its dump check did not complete, e.g. a very
+                              large database hit the 1800 s limit; raise it with RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT=<seconds>),
+                              4 (no table snapshot) or 3 (off-site copy failed). Never accepts exit 5 (the
+                              restore tools would REFUSE the dump) or a failed backup.
+  --trust-commit=<sha>        After the update, replace the root-owned copy of the deploy tooling
+                              (/usr/local/lib/rivetit/deploy) with deploy/ of THIS commit, read from the
+                              repository's object database (never from the web folder). Give the full
+                              40-character id of a commit you verified against the project's release; it is
+                              printed before use. Without it the copy is left alone and a stale-copy
+                              warning shows the checkout's commit.
+  --refresh-tooling           With --trust-commit: only refresh that copy, then exit (no backup, no update).
+  --web-user=<name>           Also (re)record the application account in /usr/local/lib/rivetit/web-user.
   --unattended                 Cron-friendly: output goes to
                               /var/log/itflow-update.log only, not the
                               terminal (there usually isn't one). Without
@@ -98,6 +184,10 @@ parse_args() {
             --app-dir=*)             APP_DIR="${arg#*=}" ;;
             --passphrase-file=*)     PASSPHRASE_FILE="${arg#*=}" ;;
             --no-backup-confirmed)   NO_BACKUP_CONFIRMED=1 ;;
+            --accept-unverified-backup) ACCEPT_UNVERIFIED_BACKUP=1 ;;
+            --trust-commit=*)        TRUST_COMMIT="${arg#*=}" ;;
+            --refresh-tooling)       REFRESH_ONLY=1 ;;
+            --web-user=*)            WEB_USER_ARG="${arg#*=}" ;;
             --unattended)             UNATTENDED=1 ;;
             --help|-h)
                 print_help
@@ -154,8 +244,26 @@ setup_logging() {
 run_pre_update_backup() {
     if [[ -n "${PASSPHRASE_FILE}" ]]; then
         announce "Taking a pre-update backup via deploy/backup.sh before touching anything."
-        if ! "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}"; then
-            die "Pre-update backup failed (deploy/backup.sh exited non-zero — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
+        local backup_script="${SCRIPT_DIR}/backup.sh"
+        # Prefer the root-owned copy: the tree copy refuses to run as root while the web user can write it.
+        [[ -x "${RIVETIT_TRUSTED_DIR}/deploy/backup.sh" ]] && backup_script="${RIVETIT_TRUSTED_DIR}/deploy/backup.sh"
+        local brc=0
+        "${backup_script}" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}" || brc=$?
+        if [[ "${brc}" -eq 5 ]]; then
+            # IT-RT14: backup.sh wrote the archive, but the restore tools would refuse its database dump: it is not a way back
+            die "The pre-update backup was written, but its database dump would be REFUSED by the restore tools (deploy/backup.sh exit 5 — the reason is printed above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that object and re-run, or pass --no-backup-confirmed to update without a restorable backup."
+        elif [[ "${ACCEPT_UNVERIFIED_BACKUP}" -eq 1 && ( "${brc}" -eq 6 || "${brc}" -eq 4 || "${brc}" -eq 3 ) ]]; then
+            # IT-RT16: the archive exists; only its check / snapshot / off-site copy is incomplete. Opt-in, loud, never for exit 5.
+            warn "The pre-update backup was written but deploy/backup.sh exited ${brc} (6 = dump check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing because --accept-unverified-backup was passed: treat that archive as NOT proven restorable."
+            return 0
+        elif [[ "${brc}" -eq 6 ]]; then
+            # IT-RT15: the archive was written but the dump check could not run (timeout / PHP fatal / OOM): not proven restorable, so the update still stops, with its own message
+            die "The pre-update backup was written, but the restore check of its database dump did not complete (deploy/backup.sh exit 6 — see its output above), so it is not proven restorable. Aborting the update entirely; ${APP_DIR} was NOT touched. Run the restore drill, raise the limit (RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT=<seconds>, default 1800) and re-run, pass --accept-unverified-backup to go on with the written archive, or pass --no-backup-confirmed to update without a proven backup."
+        elif [[ "${brc}" -eq 3 || "${brc}" -eq 4 ]]; then
+            # IT-RT17: the local archive is good (its dump was checked: 5/6 would have been reported first); only the off-site copy / the table snapshot is missing
+            die "The pre-update backup was written and its database dump passed the restore check, but deploy/backup.sh exited ${brc} ($([[ "${brc}" -eq 3 ]] && echo 'the off-site copy failed' || echo 'no table snapshot was taken')) — see its output above. Aborting the update entirely; ${APP_DIR} was NOT touched. Fix that and re-run, or pass --accept-unverified-backup to go on with the written local archive (it never accepts a refused dump)."
+        elif [[ "${brc}" -ne 0 ]]; then
+            die "Pre-update backup failed (deploy/backup.sh exited ${brc} — see its output above). Aborting the update entirely; ${APP_DIR} was NOT touched. Fix the backup failure and re-run."
         fi
         success "Pre-update backup completed successfully."
     else
@@ -174,9 +282,46 @@ determine_owner() {
     info "scripts/update_cli.php is owned by '${OWNER}'; running update_cli.php and composer as that user (sudo -u ${OWNER})."
 }
 
+# IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
+# .git): no system/global config, no hooks, fsmonitor, ssh command, credential helper, include.path or ext:: transport.
+# GIT_SAFE_FLAGS for direct git calls; GIT_SAFE_ENV for the git processes scripts/update_cli.php starts. Pinning cannot cover every key that
+# runs code (remote.*.uploadpack, filter.*.smudge, ...), so git_repo_guard() refuses to run git at all unless .git and its config belong to
+# the owner, are not group/other-writable and name no command-running key.
+GIT_SAFE_FLAGS=(-c core.sshCommand=ssh -c credential.helper= -c protocol.ext.allow=never -c core.hooksPath=/dev/null -c core.fsmonitor=false)
+GIT_SAFE_ENV=(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+              GIT_CONFIG_COUNT=5
+              GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
+              GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never GIT_CONFIG_KEY_3=core.sshCommand GIT_CONFIG_VALUE_3=ssh
+              GIT_CONFIG_KEY_4=credential.helper GIT_CONFIG_VALUE_4=)
+GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$'
+
+# git_repo_guard APP_DIR OWNER: die unless the checkout's .git is the owner's and protected (IT-DS-twin-RR2). There is no waiver.
+# Reads the config as a plain file: no git runs.
+git_repo_guard() {
+    local app="$1" owner="$2" p t u m key line
+    for p in "${app}/.git" "${app}/.git/config"; do
+        [[ -e "${p}" || -L "${p}" ]] || die "Refusing to update: ${p} is missing."
+        [[ ! -L "${p}" ]] || die "Refusing to update: ${p} is a symlink."
+        t="$(stat -c '%F' -- "${p}")"
+        if [[ "${p}" == */config ]]; then [[ "${t}" == "regular file" ]] || die "Refusing to update: ${p} is not a regular file."
+        else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
+        read -r u m < <(stat -c '%U %a' -- "${p}")
+        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. Fix: sudo chown -R ${owner} '${app}/.git'."
+        if (( (8#${m} & 8#022) != 0 )); then
+            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. Fix: sudo chmod -R go-w '${app}/.git' && sudo chown -R ${owner} '${app}/.git' (or: sudo deploy/install-trusted-tooling.sh --fix-git-perms --app-dir='${app}'). See deploy/README.md."
+        fi
+    done
+    while IFS= read -r line; do
+        key="$(printf '%s' "${line%%=*}" | tr 'A-Z' 'a-z')"
+        if [[ "${key}" =~ ${GIT_FORBIDDEN_KEYS_RE} ]]; then die "Refusing to update: ${app}/.git/config sets '${key}', which can make git run a command. Remove it."; fi
+    done < <(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null timeout 10 git config --file "${app}/.git/config" --list 2>/dev/null)
+    return 0
+}
+
 run_git_pull() {
     local before_hash after_hash
-    before_hash="$(sudo -u "${OWNER}" git -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    git_repo_guard "${APP_DIR}" "${OWNER}"
+    before_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
 
     announce "Running scripts/update_cli.php --update (git pull) as ${OWNER}."
     # Deliberately --update, never --force_update — see this script's own
@@ -186,11 +331,11 @@ run_git_pull() {
     # successful" / "Already up to date." messages reach the log verbatim,
     # per this script's own requirement to surface that output, not
     # swallow it.
-    if ! sudo -u "${OWNER}" php "${APP_DIR}/scripts/update_cli.php" --update; then
+    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update; then
         die "scripts/update_cli.php --update failed (see its output above). Database migrations were NOT run."
     fi
 
-    after_hash="$(sudo -u "${OWNER}" git -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
+    after_hash="$(sudo -u "${OWNER}" git "${GIT_SAFE_FLAGS[@]}" -C "${APP_DIR}" rev-parse --short HEAD 2>/dev/null || echo unknown)"
     if [[ "${before_hash}" == "${after_hash}" ]]; then
         info "Code unchanged (still at ${after_hash})."
     else
@@ -200,11 +345,16 @@ run_git_pull() {
 
 run_db_migrations() {
     announce "Running scripts/update_cli.php --update_db as ${OWNER}."
-    if ! sudo -u "${OWNER}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
+    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
         die "scripts/update_cli.php --update_db failed (see its output above). Code was already updated by the previous step — the database schema may now be behind the code. Investigate before running the app."
     fi
 }
 
+# Note: plugins/composer.json (webklex/php-imap) is a separate, nested Composer
+# project whose plugins/vendor/ is committed to git, so the git pull above already
+# delivers its code; it is intentionally NOT installed here. Keep it current with
+# `composer update --working-dir=plugins` + `composer audit --locked --working-dir=plugins`
+# and commit plugins/vendor (Dependabot watches /plugins too).
 run_composer_install() {
     if [[ ! -f "${APP_DIR}/composer.json" ]]; then
         info "No composer.json at ${APP_DIR}; skipping composer install."
@@ -233,15 +383,22 @@ reload_php_fpm() {
     # from before 2026-09-28 is on 8.4, a fresh one now is on 8.5): detect
     # the box's own running php-fpm service the same way deploy/harden.sh
     # already does, via `php -v`'s own major.minor, rather than hardcode one.
-    local php_ver php_fpm_svc
+    local php_ver php_full php_fpm_svc="" cand tried=""
     php_ver="$(php -r 'echo PHP_MAJOR_VERSION.".".PHP_MINOR_VERSION;' 2>/dev/null || true)"
+    php_full="$(php -r 'echo PHP_VERSION;' 2>/dev/null | grep -oE '^[0-9]+\.[0-9]+\.[0-9]+' || true)"
     if [[ -z "${php_ver}" ]]; then
         warn "Could not detect the running PHP version (php -v failed); skipping the php-fpm reload. Reload it yourself: systemctl reload php<version>-fpm."
         return 0
     fi
-    php_fpm_svc="php${php_ver}-fpm"
-    if ! service_is_active "${php_fpm_svc}"; then
-        warn "${php_fpm_svc} is not active; skipping reload (nothing to reload)."
+    # A distro package names its unit php<major.minor>-fpm (php8.5-fpm); a PHP built from source here runs as
+    # php<major.minor.patch>-fpm (php8.5.12-fpm). Try the full-version name first, then the short one, and reload
+    # whichever is actually running.
+    for cand in ${php_full:+"php${php_full}-fpm"} "php${php_ver}-fpm"; do
+        tried+="${tried:+, }${cand}"
+        if service_is_active "${cand}"; then php_fpm_svc="${cand}"; break; fi
+    done
+    if [[ -z "${php_fpm_svc}" ]]; then
+        warn "No active php-fpm unit found (tried: ${tried}); skipping reload (nothing to reload). If PHP-FPM runs under another unit name, reload it yourself so opcache drops the old bytecode."
         return 0
     fi
     announce "Reloading ${php_fpm_svc} to drop any opcache-cached pre-update bytecode."
@@ -324,8 +481,16 @@ apply_web_routes() {
 main() {
     parse_args "$@"
     require_root "$@"
+    if [[ "${REFRESH_ONLY}" -eq 1 ]]; then
+        [[ -n "${APP_DIR}" && "${APP_DIR}" == /* && -d "${APP_DIR}" ]] || die "--refresh-tooling needs an existing absolute --app-dir."
+        [[ -n "${TRUST_COMMIT}" ]] || die "--refresh-tooling needs --trust-commit=<40-character commit id>."
+        refresh_trusted_copy || die "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; nothing was changed."
+        success "Refreshed ${RIVETIT_TRUSTED_DIR}/deploy from commit ${TRUST_COMMIT}."
+        exit 0
+    fi
     validate_args
     setup_logging
+    ensure_trusted_tooling
 
     info "=== RivetIT update starting for ${APP_DIR} ==="
 
@@ -345,6 +510,8 @@ main() {
     ensure_rivetit_redis "${SCRIPT_DIR}/templates"
     reload_php_fpm
     apply_web_routes
+    # deploy/ itself may have changed in this update. The root-owned copy the timers run is refreshed ONLY from the commit the operator named.
+    refresh_trusted_copy || warn "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; the update itself is done. Re-run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh --app-dir=${APP_DIR} --refresh-tooling --trust-commit=<id>"
 
     success "=== Update complete for ${APP_DIR} ==="
 }

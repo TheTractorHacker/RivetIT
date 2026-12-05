@@ -1,3 +1,4 @@
+<?php if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(403); exit; }   // IT-RT-IT-TENANT-11: a template included by a page, never a request target ?>
 <script src="js/file_delete_modal.js"></script>
 <div class="modal" id="deleteFileModal" tabindex="-1">
     <div class="modal-dialog">

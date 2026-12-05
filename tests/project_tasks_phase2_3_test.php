@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Project tasks, phases 2 and 3 (DB 2.6.208 / 2.6.209): checklists, subtasks, comments, several assignees, attachments, reminders, repeating
  * tasks, the pop-up panels, the Kanban card, the API sub-resources, the reminder cron function.
@@ -62,7 +64,8 @@ function q1(mysqli $db, string $sql)
 }
 $PORT = getenv('RIVETIT_TEST_PORT') ?: '8098';
 $BASE = "http://127.0.0.1:$PORT";
-$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '/home/sysadmin/demos/mysqlroot.sh';
+$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '';
+if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases). Exiting 77 = SKIPPED, not passed.\n"); exit(77); }
 
 /** @return array{0:int,1:string,2:array} status, body, lowercase headers */
 function http(string $method, string $url, array $headers = [], $body = null, ?string $jar = null, bool $follow = false): array
@@ -209,7 +212,7 @@ $db->query("DELETE FROM task_labels");
 $db->query("DELETE FROM clients");
 $db->query("DELETE FROM users WHERE user_email LIKE '%@pt23.test'");
 $db->query("DELETE FROM user_roles WHERE role_name LIKE 'PT23 %'");
-$notifBefore = (int) q1($db, 'SELECT COUNT(*) FROM notifications');
+$notifBefore = (int) q1($db, "SELECT COUNT(*) FROM notifications WHERE notification_type <> 'Redis'");   // IT-RT14: the Redis-down admin alert (one de-duplicated row) is not a task-reminder notification
 
 $db->query("INSERT INTO clients SET client_name = 'PT23 Client A', client_created_at = NOW()");
 $clientA = $db->insert_id;
@@ -333,6 +336,7 @@ $rootRun = function (string $sql, ?string $file = null) use ($ROOTCMD): string {
     $cmd = escapeshellarg($ROOTCMD) . ($file ? ' ' . escapeshellarg($sql) . ' < ' . escapeshellarg($file) : ' -e ' . escapeshellarg($sql)) . ' 2>&1';
     return (string) shell_exec($cmd);
 };
+register_shutdown_function(static function () use ($rootRun, $freshDb): void { $rootRun("DROP DATABASE IF EXISTS `$freshDb`;"); });   // IT-RT18: a failed or killed run no longer leaks the scratch database
 $rootRun("DROP DATABASE IF EXISTS `$freshDb`; CREATE DATABASE `$freshDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;");
 $rootRun($freshDb, $ROOT . '/db.sql');
 $freshShow = function (string $t) use ($rootRun, $freshDb): string {
@@ -642,7 +646,9 @@ file_put_contents("$tmpd/.htaccess", "Options +ExecCGI");
 file_put_contents("$tmpd/ok.PDF", "%PDF-1.4 fake");
 file_put_contents("$tmpd/travel.txt", "traversal");
 $attDir = $ROOT . '/uploads/task_attachments/';
-$before = is_dir($attDir) ? count(glob($attDir . '*')) : 0;
+// IT-RT3: count stored files only; the index.php guard may or may not exist beforehand
+$countAtt = fn(): int => is_dir($attDir) ? count(array_diff(array_map('basename', glob($attDir . '*') ?: []), ['index.php'])) : 0;
+$before = $countAtt();
 [$st, $j] = ptAjax($BASE, $adminJar, $csrf, ['action' => 'file_upload', 'task_id' => $t1], "$tmpd/notes.txt");
 $att1 = (int) q1($db, "SELECT attachment_id FROM task_attachments WHERE attachment_task_id = $t1 AND attachment_name = 'notes.txt'");
 $ref1 = (string) q1($db, "SELECT attachment_reference FROM task_attachments WHERE attachment_id = $att1");
@@ -659,9 +665,10 @@ ok($j['ok'] === true, 'an ordinary document (upper-case .PDF) is accepted');
 [$st, $j] = ptAjax($BASE, $adminJar, $csrf, ['action' => 'file_upload', 'task_id' => $t1], "$tmpd/travel.txt", '../../../etc/cron.d/evil<b>.txt');
 $trav = q($db, "SELECT attachment_name, attachment_reference FROM task_attachments WHERE attachment_task_id = $t1 ORDER BY attachment_id DESC LIMIT 1")[0] ?? [];
 ok($j['ok'] === true && $trav['attachment_name'] === 'evil.txt' && preg_match('/^[0-9a-f]{40}$/', $trav['attachment_reference']) === 1 && !file_exists('/etc/cron.d/evil.txt'), 'a path-traversal file name is reduced to its base name; the stored name is never the visitor\'s', json_encode($trav));
-$after = count(glob($attDir . '*'));
-ok($after === $before + 3, 'only the three accepted files exist on disk', "$before -> $after");
-ok(!is_file($attDir . 'notes.txt') && !glob($attDir . '*.*'), 'no file on disk carries a visitor-chosen name or any extension');
+$after = $countAtt();
+ok($after === $before + 3, 'only the three accepted files exist on disk (the index.php guard is not counted)', "$before -> $after");
+ok(is_file($attDir . 'index.php'), 'the folder carries the index.php guard (IT-RT2-DELTA-13)');
+ok(!is_file($attDir . 'notes.txt') && count(array_diff(array_map('basename', glob($attDir . '*.*') ?: []), ['index.php'])) === 0, 'no file on disk carries a visitor-chosen name or any extension');
 // download
 [$st, $body, $hd] = http('GET', "$BASE/agent/project_task_attachment.php?task_id=$t1&id=$att1", [], null, $adminJar);
 ok($st === 200 && $body === "hello attachment\n" && str_contains($hd['content-type'] ?? '', 'application/octet-stream') && ($hd['x-content-type-options'] ?? '') === 'nosniff' && str_contains($hd['content-disposition'] ?? '', 'attachment; filename="notes.txt"'), 'download: bytes intact, forced download, nosniff', json_encode($hd));
@@ -789,7 +796,7 @@ $both = projectTaskProcessReminders($mysqli, function ($u, ...$rest) use ($mysql
     if (!$inner) { $inner = true; $calls['inner'] = projectTaskProcessReminders($mysqli, function () {}); }
 });
 ok($both === 1 && ($calls['inner'] ?? -1) === 0, 'two overlapping runs: the claim UPDATE lets only one deliver');
-ok((int) q1($db, 'SELECT COUNT(*) FROM notifications') === $notifBefore, 'no real notification row was created (stub notifier only)');
+ok((int) q1($db, "SELECT COUNT(*) FROM notifications WHERE notification_type <> 'Redis'") === $notifBefore, 'no real notification row was created (stub notifier only)');
 exec('php -l ' . escapeshellarg($ROOT . '/cron/task_reminders.php') . ' 2>&1', $o, $rc);
 ok($rc === 0 && str_contains(file_get_contents($ROOT . '/cron/cron.php'), "cron/task_reminders.php") && str_contains(file_get_contents($ROOT . '/src/Cron/JobCatalog.php'), "'task_reminders.php'"), 'cron/task_reminders.php parses, is required from cron.php and listed in the Cron page catalog');
 $db->query("DELETE FROM tasks WHERE task_id IN ($r1, $r2, $r3, $r4, $r5)");
@@ -1022,6 +1029,7 @@ $pt = array_values(array_filter($j['tasks'], fn($t) => $t['id'] === $ap))[0] ?? 
 ok(!array_diff(['checklist', 'subtasks', 'assignees', 'comment_count', 'attachment_count', 'repeat', 'parent_id', 'reminder_at'], array_keys($pt)) && !array_diff(['id', 'name', 'status', 'progress', 'due_at', 'start_at', 'milestone_id', 'completed_at', 'assigned_to', 'ticket_number', 'priority', 'labels'], array_keys($pt)), 'projects/{id} tasks gain the new fields and keep every old one');
 $db->query("INSERT INTO tasks SET task_name = 'Ticket-ish', task_ticket_id = 1, task_project_id = $projA");
 $ticketTask = $db->insert_id;
+$db->query("INSERT IGNORE INTO tickets SET ticket_id = 1, ticket_subject = 'fixture', ticket_client_id = 0"); // a real ticket row (control): a task whose ticket is gone is an orphan; admin/non-admin orphan access is asserted in it_rt4_api_task_orphan.php
 [$st] = api('GET', "tasks/$ticketTask/checklist", $ADM);
 ok($st === 400, 'sub-resources of a ticket checklist item -> 400');
 $db->query("DELETE FROM tasks WHERE task_id = $ticketTask");

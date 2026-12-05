@@ -1,6 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
+require_once '../../../includes/credential_reveal_markup.php';
 
 enforceUserPermission('module_client');
 
@@ -85,6 +86,7 @@ $sql_related_credentials = mysqli_query($mysqli, "
     LEFT JOIN credential_tags ON credential_tags.credential_id = credentials.credential_id
     LEFT JOIN tags ON tags.tag_id = credential_tags.tag_id
     WHERE credential_contact_id = $contact_id
+      AND credential_client_id = $client_id   -- IR26: only this department's credentials (same scope as agent/contact_details.php)
     GROUP BY credentials.credential_id
     ORDER BY credential_name ASC
 ");
@@ -445,16 +447,9 @@ $has_contact_facts = $contact_email || $contact_phone || $contact_mobile || $loc
                                 $credential_uri = nullable_htmlentities($row['credential_uri']);
                                 $credential_uri_display = empty($credential_uri) ? "-" : $credential_uri;
 
-                                $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'username'));
-                                if (empty($credential_username)) {
-                                    $credential_username_display = "-";
-                                } else {
-                                    $credential_username_display = "$credential_username <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                                }
+                                $credential_username_display = credentialRevealControl($credential_id, 'username');
 
-                                $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'password'));
-
-                                $credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null)));
+                                $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                                 if (empty($credential_otp_secret)) {
                                     $otp_display = "-";
                                 } else {
@@ -465,14 +460,7 @@ $has_contact_facts = $contact_email || $contact_phone || $contact_mobile || $loc
                                     <td><i class="fa fa-fw fa-key text-secondary me-2"></i><?= $credential_name ?></td>
                                     <td><?= $credential_description ?></td>
                                     <td><?= $credential_username_display ?></td>
-                                    <td>
-                                        <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?= $credential_password ?>">
-                                            <i class="fas fa-ellipsis-h text-secondary"></i><i class="fas fa-ellipsis-h text-secondary"></i>
-                                        </button>
-                                        <button type="button" class="btn btn-sm clipboardjs" data-clipboard-text="<?= $credential_password ?>">
-                                            <i class="far fa-copy text-secondary"></i>
-                                        </button>
-                                    </td>
+                                    <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                                     <td><?= $otp_display ?></td>
                                     <td><?= $credential_uri_display ?></td>
                                 </tr>

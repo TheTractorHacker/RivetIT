@@ -84,6 +84,11 @@ require_once "includes/inc_all_admin.php";
                 <small class="form-text text-muted">Use the exact issuer from the provider's OpenID discovery document. HTTPS is required.</small>
             </div>
             <div class="form-group">
+                <label for="oidc_private_hosts_allow">Internal identity provider hosts (optional)</label>
+                <input class="form-control" id="oidc_private_hosts_allow" name="oidc_private_hosts_allow" maxlength="500" value="<?= nullable_htmlentities(\ITFlow\Platform\PlatformSettings::get($mysqli, 'oidc_private_hosts_allow', '')) ?>" placeholder="sso.corp.example">
+                <small class="form-text text-muted">By default RivetIT only contacts an identity provider on a public internet address. If yours runs on an internal address, list its exact host name here (comma separated). Anything not listed that resolves to a private, loopback, link-local or cloud-metadata address is refused.</small>
+            </div>
+            <div class="form-group">
                 <label for="oidc_client_id">Client ID</label>
                 <div class="input-group">
                     <div class="input-group-prepend">

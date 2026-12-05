@@ -265,7 +265,7 @@ sudo chown root:www-data <?php echo nullable_htmlentities((string) ($kp_status['
                     </div>
                     <input type="number" min="0" class="form-control" name="config_log_retention" placeholder="Enter days to retain" value="<?php echo intval($config_log_retention); ?>">
                 </div>
-                <small class="form-text text-muted">Days to keep audit, app and sign-in logs. 0 keeps them forever.</small>
+                <small class="form-text text-muted">Days to keep audit, app and sign-in logs. 0 keeps them forever. Sign-in address recognition is kept a fixed 31 days after the last sign-in and removed with the account, whatever is set here.</small>
             </div>
 
             <hr>

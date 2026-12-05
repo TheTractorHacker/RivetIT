@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * A tiny Microsoft Graph + token endpoint mock for the lifecycle tests (php -S 127.0.0.1:PORT tests/support/graph_mock_router.php).
  * State: the JSON file named by GRAPH_MOCK_STORE (users) and the request log GRAPH_MOCK_LOG (one JSON object per line).

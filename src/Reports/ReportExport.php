@@ -5,7 +5,7 @@ namespace ITFlow\Reports;
 /**
  * One CSV writer for every report.
  *
- *  - cell():        formula-injection-safe value. Text that starts with = + - @ TAB or CR gets a leading apostrophe so a
+ *  - cell():        formula-injection-safe value. Text that starts with = + - @ | TAB or CR gets a leading apostrophe so a
  *                   spreadsheet shows it as text; genuine numbers (ints, floats, numeric strings such as "-5") are untouched.
  *  - toCsv():       header + rows to a CSV string (RFC 4180 quoting through fputcsv), UTF-8 BOM optional.
  *  - fromHtml():    reads the <table>s of a rendered report page, so a report page that has no hand-written export still
@@ -19,10 +19,24 @@ final class ReportExport
             return $v;
         }
         $v = (string) ($v ?? '');
-        if ($v !== '' && !is_numeric($v) && in_array($v[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+        if ($v !== '' && !is_numeric($v) && in_array($v[0], ['=', '+', '-', '@', "\t", "\r", '|'], true)) {
             return "'" . $v;
         }
         return $v;
+    }
+
+    /**
+     * Write one CSV row with the formula guard AND an empty escape character (IT-DS-twin-R21). fputcsv()'s default escape is a
+     * backslash: a value such as  x\",=2+5,y  starts with a harmless letter, passes cell(), and is then written as  "x\",=2+5,y"
+     * which an RFC 4180 reader (Excel, str_getcsv with no escape) splits into a formula cell. Every guarded export must write through
+     * this method so the pairing cannot be got wrong.
+     *
+     * @param resource $fh
+     * @param array<int|string, mixed> $row
+     */
+    public static function putRow($fh, array $row): void
+    {
+        fputcsv($fh, array_map([self::class, 'cell'], array_values($row)), ',', '"', '');
     }
 
     /** @param array<int, array> $rows */
@@ -33,10 +47,10 @@ final class ReportExport
             fwrite($fh, "\xEF\xBB\xBF");
         }
         if ($header !== []) {
-            fputcsv($fh, array_map([self::class, 'cell'], array_values($header)), ',', '"', '');
+            self::putRow($fh, $header);
         }
         foreach ($rows as $row) {
-            fputcsv($fh, array_map([self::class, 'cell'], array_values((array) $row)), ',', '"', '');
+            self::putRow($fh, (array) $row);
         }
         rewind($fh);
         $out = stream_get_contents($fh);

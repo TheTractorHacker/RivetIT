@@ -45,7 +45,7 @@ abstract class EntraRuleAction extends AbstractAction
         if ($cid <= 0) {
             throw new \RuntimeException('the event is not about a person (it has no contact_id)');
         }
-        $stmt = mysqli_prepare($mysqli, 'SELECT contact_name, contact_email, contact_department FROM contacts WHERE contact_id = ?');
+        $stmt = mysqli_prepare($mysqli, 'SELECT c.contact_name, c.contact_email, cl.client_name FROM contacts c LEFT JOIN clients cl ON cl.client_id = c.contact_client_id WHERE c.contact_id = ?');
         mysqli_stmt_bind_param($stmt, 'i', $cid);
         mysqli_stmt_execute($stmt);
         $c = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
@@ -53,7 +53,9 @@ abstract class EntraRuleAction extends AbstractAction
         if (!$c) {
             throw new \RuntimeException("person #$cid no longer exists");
         }
-        $ctx = ['run_task_id' => 0, 'vars' => ['employee_email' => (string) ($c['contact_email'] ?? ''), 'employee_name' => (string) $c['contact_name'], 'department' => (string) ($c['contact_department'] ?? '')]];
+        // IT-DS-14 (IT-9 bypass): the department the Entra account must match is the RivetIT department (clients.client_name) the contact
+        // belongs to, exactly as the workflow runner does, never the contact's free-text contact_department that any editor can type.
+        $ctx = ['run_task_id' => 0, 'vars' => ['employee_email' => (string) ($c['contact_email'] ?? ''), 'employee_name' => (string) $c['contact_name'], 'department' => (string) ($c['client_name'] ?? '')]];
         if (!$gateway instanceof DirectoryActionGateway) {
             throw new \RuntimeException('Entra account actions are not available here');
         }
@@ -64,7 +66,16 @@ abstract class EntraRuleAction extends AbstractAction
 
             return $this->inner()->describe($config, $ctx);
         }
-        $result = $this->inner()->execute($config, $ctx, $gateway);
+        if (method_exists($gateway, 'bindContact')) {
+            $gateway->bindContact($cid);   // IR9: the Entra account must be the directory account linked to THIS contact
+        }
+        try {
+            $result = $this->inner()->execute($config, $ctx, $gateway);
+        } finally {
+            if (method_exists($gateway, 'bindContact')) {
+                $gateway->bindContact(0);
+            }
+        }
         $gateway->audit('automation.' . $this->key(), null, 'contact', $cid, 'update', mb_substr("Rule '" . $rule['name'] . "': " . $this->label() . ' for ' . (string) $c['contact_email'], 0, 480), ['rule_id' => (int) ($rule['rule_id'] ?? 0)]);
 
         return $result;

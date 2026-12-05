@@ -25,6 +25,12 @@ if (isset($_POST['add_rack'])) {
 
     enforceClientAccess();
 
+    // IT-RT2: the location must be one of this rack's department (own, company-wide or a shared site), like the asset forms
+    if (referencesOutsideClient($mysqli, $client_id, ['location' => ['locations', 'location_id', 'location_client_id', [$location], false]]) !== null) {
+        flash_alert("The selected location does not belong to this department", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli,"INSERT INTO racks SET rack_name = '$name', rack_description = '$description', rack_type = '$type', rack_model = '$model', rack_depth = '$depth', rack_units = $units, rack_location_id = $location, rack_physical_location = '$physical_location', rack_notes = '$notes', rack_client_id = $client_id");
 
     $rack_id = mysqli_insert_id($mysqli);
@@ -36,7 +42,7 @@ if (isset($_POST['add_rack'])) {
 
         // directory in which the uploaded file will be moved
         if (!file_exists("../uploads/clients/$client_id")) {
-            mkdir("../uploads/clients/$client_id");
+            mkdirMissing("../uploads/clients/$client_id");
         }
         $upload_file_dir = "../uploads/clients/$client_id/";
         $dest_path = $upload_file_dir . $new_file_name;
@@ -70,9 +76,19 @@ if (isset($_POST['edit_rack'])) {
     $location = intval($_POST['location']);
     $notes = sanitizeInput($_POST['notes']);
 
+    if (!getFieldById('racks', $rack_id, 'rack_id')) {
+        flash_alert("Rack not found.", 'error');
+        redirect();
+    }
     $client_id = intval(getFieldById('racks', $rack_id, 'rack_client_id'));
 
     enforceClientAccess();
+
+    // IT-RT2: the location must be one of this rack's department (own, company-wide or a shared site), like the asset forms
+    if (referencesOutsideClient($mysqli, $client_id, ['location' => ['locations', 'location_id', 'location_client_id', [$location], false]]) !== null) {
+        flash_alert("The selected location does not belong to this department", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli,"UPDATE racks SET rack_name = '$name', rack_description = '$description', rack_type = '$type', rack_model = '$model', rack_depth = '$depth', rack_units = $units, rack_location_id = $location, rack_physical_location = '$physical_location', rack_notes = '$notes' WHERE rack_id = $rack_id");
 
@@ -83,7 +99,7 @@ if (isset($_POST['edit_rack'])) {
 
         // directory in which the uploaded file will be moved
         if (!file_exists("../uploads/clients/$client_id")) {
-            mkdir("../uploads/clients/$client_id");
+            mkdirMissing("../uploads/clients/$client_id");
         }
         $upload_file_dir = "../uploads/clients/$client_id/";
         $dest_path = $upload_file_dir . $new_file_name;
@@ -108,13 +124,17 @@ if (isset($_GET['archive_rack'])) {
 
     $rack_id = intval($_GET['archive_rack']);
 
-    enforceClientAccess();
-
-    // Get Name and Client ID for logging and alert message
+    // IT-RT-IT-TENANT-1: read the rack's department BEFORE the access check (it ran argument-less with $client_id still unset = global)
     $sql = mysqli_query($mysqli,"SELECT rack_name, rack_client_id FROM racks WHERE rack_id = $rack_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Rack not found.', 'error');
+        redirect();
+    }
     $rack_name = sanitizeInput($row['rack_name']);
     $client_id = intval($row['rack_client_id']);
+
+    enforceClientAccess($client_id);
 
     mysqli_query($mysqli,"UPDATE racks SET rack_archived_at = NOW() WHERE rack_id = $rack_id");
 
@@ -199,10 +219,23 @@ if (isset($_POST['add_rack_unit'])) {
     // Get Name and Client ID for logging and alert message
     $sql = mysqli_query($mysqli,"SELECT rack_name, rack_client_id FROM racks WHERE rack_id = $rack_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Rack not found.', 'error');
+        redirect();
+    }
     $rack_name = sanitizeInput($row['rack_name']);
     $client_id = intval($row['rack_client_id']);
 
-    enforceClientAccess();
+    enforceClientAccess($client_id);
+
+    // IT-RT-IT-TENANT-2: the linked asset must belong to the rack's department (or be global)
+    if ($asset) {
+        $asset_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_client_id FROM assets WHERE asset_id = $asset"));
+        if (!$asset_row || (intval($asset_row['asset_client_id']) !== $client_id && intval($asset_row['asset_client_id']) !== 0)) {
+            flash_alert('That asset does not belong to this rack\'s department.', 'error');
+            redirect();
+        }
+    }
 
     // **New Validation Check**
     if ($unit_start > $unit_end) {
@@ -239,19 +272,44 @@ if (isset($_POST['edit_rack_unit'])) {
     enforceUserPermission('module_support', 2);
 
     $unit_id = intval($_POST['unit_id']);
-    $rack_id = intval($_POST['rack_id']);
     $name = sanitizeInput($_POST['name']);
     $unit_start = intval($_POST['unit_start']);
     $unit_end = intval($_POST['unit_end']);
     $asset = intval($_POST['asset']);
 
-    // Get Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_client_id FROM racks WHERE rack_id = $rack_id");
+    // IT-RT-IT-TENANT-2: the rack and department come from the unit row itself, never from the POSTed rack_id
+    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_id, rack_client_id FROM rack_units JOIN racks ON unit_rack_id = rack_id WHERE unit_id = $unit_id");
     $row = mysqli_fetch_assoc($sql);
+    if (!$row) {
+        flash_alert('Rack unit not found.', 'error');
+        redirect();
+    }
     $rack_name = sanitizeInput($row['rack_name']);
+    $rack_id = intval($row['rack_id']);
     $client_id = intval($row['rack_client_id']);
 
-    enforceClientAccess();
+    enforceClientAccess($client_id);
+
+    if ($unit_start > $unit_end) {
+        flash_alert("Unit Start number cannot be higher than Unit End number.", 'error');
+        redirect();
+    }
+
+    // The linked asset must belong to the rack's department (or be global)
+    if ($asset) {
+        $asset_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_client_id FROM assets WHERE asset_id = $asset"));
+        if (!$asset_row || (intval($asset_row['asset_client_id']) !== $client_id && intval($asset_row['asset_client_id']) !== 0)) {
+            flash_alert('That asset does not belong to this rack\'s department.', 'error');
+            redirect();
+        }
+    }
+
+    // Overlap with another device on the same rack (same rule as add_rack_unit)
+    $overlap = mysqli_query($mysqli, "SELECT unit_id FROM rack_units WHERE unit_rack_id = $rack_id AND unit_id != $unit_id AND unit_start_number <= $unit_end AND unit_end_number >= $unit_start");
+    if (mysqli_num_rows($overlap) > 0) {
+        flash_alert("Units $unit_start to $unit_end are already in use by another device.", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli,"UPDATE rack_units SET unit_device = '$name', unit_asset_id = $asset, unit_start_number = $unit_start, unit_end_number = $unit_end WHERE unit_id = $unit_id");
 
@@ -272,7 +330,7 @@ if (isset($_GET['remove_rack_unit'])) {
     $unit_id = intval($_GET['remove_rack_unit']);
 
     // Get Name and Client ID for logging and alert message
-    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_id, rack_client_id FROM racks LEFT JOIN rack_units ON unit_rack_id = rack_id WHERE unit_id = $unit_id");
+    $sql = mysqli_query($mysqli,"SELECT rack_name, rack_id, rack_client_id, unit_device FROM racks LEFT JOIN rack_units ON unit_rack_id = rack_id WHERE unit_id = $unit_id");
     $row = mysqli_fetch_assoc($sql);
     $rack_name = sanitizeInput($row['rack_name']);
     $unit_device = sanitizeInput($row['unit_device']);
@@ -283,9 +341,9 @@ if (isset($_GET['remove_rack_unit'])) {
 
     mysqli_query($mysqli,"DELETE FROM rack_units WHERE unit_id = $unit_id");
 
-    logAction("Rack", "Edit", "$session_name removed device $device_name from rack $rack_name", $client_id, $rack_id);
+    logAction("Rack", "Edit", "$session_name removed device $unit_device from rack $rack_name", $client_id, $rack_id);
 
-    flash_alert("Device <strong>" . htmlspecialchars(stripslashes($device_name), ENT_QUOTES) . "</strong> removed from rack", 'error');
+    flash_alert("Device <strong>" . htmlspecialchars(stripslashes($unit_device), ENT_QUOTES) . "</strong> removed from rack", 'error');
 
     redirect();
 

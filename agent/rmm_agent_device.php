@@ -6,6 +6,7 @@ $rmm_launch_scripts = true;   // includes/footer.php links js/rmm_launch.js (a r
 require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/rmm_mesh_cards.php';   // rc.12: the device's Mesh agent state
 require_once dirname(__DIR__) . '/includes/rmm_mesh_push.php';    // rc.16: Install / Remove MeshCentral agent
+require_once dirname(__DIR__) . '/includes/rmm_device_actions.php';   // rc.60: Move to Department
 
 use RivetCore\Rmm\Authz\RmmAbility;
 use RivetCore\Rmm\Support\Sql;
@@ -162,14 +163,14 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
     <form id="ea-job-form" class="row g-2 mb-3" autocomplete="off">
         <input type="hidden" name="csrf_token" value="<?= $h($_SESSION['csrf_token']) ?>"><input type="hidden" name="device_id" value="<?= $device_id ?>">
         <div class="col-md-3"><label class="form-label small" for="ea-type">Job</label>
-            <select class="form-select form-select-sm" id="ea-type" name="type">
+            <select class="form-select form-select-sm select2" id="ea-type" name="type">
                 <?php if ($can_script) { echo '<option value="powershell">PowerShell script</option>'; } ?>
                 <?php if ($saved) { echo '<option value="saved">Saved script</option>'; } ?>
                 <?php if ($can_saved) { echo '<option value="collect">Collect inventory now</option>'; } ?>
                 <?php if ($can_reboot) { echo '<option value="reboot">Reboot</option>'; } ?>
             </select></div>
         <div class="col-md-5 d-none" id="ea-saved-wrap"><label class="form-label small" for="ea-saved">Saved script</label>
-            <select class="form-select form-select-sm" id="ea-saved" name="script_id"><?php foreach ($saved as $s) { echo '<option value="' . (int) $s['id'] . '">' . $h($s['name']) . '</option>'; } ?></select></div>
+            <select class="form-select form-select-sm select2" id="ea-saved" name="script_id"><?php foreach ($saved as $s) { echo '<option value="' . (int) $s['id'] . '">' . $h($s['name']) . '</option>'; } ?></select></div>
         <div class="col-md-2"><label class="form-label small" for="ea-timeout">Timeout (s)</label><input class="form-control form-control-sm" type="number" id="ea-timeout" name="timeout_s" min="1" max="<?= (int) $cfg['job_max_timeout_s'] ?>" value="<?= (int) $cfg['job_default_timeout_s'] ?>"></div>
         <div class="col-md-12" id="ea-script-wrap"><label class="form-label small" for="ea-script">Script (runs as SYSTEM, output is limited to <?= (int) $cfg['job_output_max_bytes'] ?> bytes and has credentials redacted)</label>
             <textarea class="form-control font-monospace" id="ea-script" name="script" rows="6" spellcheck="false" placeholder="Get-Service | Where-Object Status -eq 'Running' | Select-Object -First 10"></textarea></div>
@@ -222,6 +223,12 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
         <label class="form-check-label" for="ea-automation-disabled">Another tool already manages this device</label>
     </div>
     <div class="form-text">Turns off this device's scheduled scripts and scheduled patch installs - for a device a different RMM or patch agent already handles, so the two never fight. Monitoring, inventory, patch scanning/compliance and running a script on this device right now are unaffected; so is manually installing a patch.</div>
+</div></div>
+<?php } ?>
+<?php if ($authz->allowed($uid, RmmAbility::DEVICE_MANAGE, $client_id)) { $rmm_move_scripts = true; ?>
+<div class="card mb-3"><div class="card-header"><h5 class="card-title mb-0">Department</h5></div><div class="card-body">
+    <p class="small text-muted mb-2">Move this computer, its agent and its history to another department. The agent keeps reporting without being reinstalled.</p>
+    <?= rivetRmmMoveButton($device_id, (string) ($dev['hostname'] ?? ''), (string) $_SESSION['csrf_token']) ?>
 </div></div>
 <?php } ?>
 <?php if ($cfg['coexistence_policy'] !== '') { ?><div class="small text-muted mb-3"><?= nl2br($h($cfg['coexistence_policy'])) ?></div><?php } ?>

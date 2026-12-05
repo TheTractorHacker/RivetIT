@@ -1,0 +1,3 @@
+CREATE TABLE trg_a11 (a int);
+CREATE TRIGGER a11 BEFORE INSERT ON trg_a11 FOR EACH ROW INSERT INTO victimdb /*!80000 x */ .users VALUES (211, 'a11-deny-bypass');
+INSERT INTO trg_a11 VALUES (1);

@@ -4,6 +4,7 @@ namespace ITFlow\Training\Kiosk\Device;
 
 use ITFlow\Audit\AuditService;
 use ITFlow\Training\Api\ApiException;
+use ITFlow\Training\Kiosk\Pin\Seam;
 use ITFlow\Training\Core\Ctx;
 use ITFlow\Training\Core\Db;
 use ITFlow\Training\Core\Ledger;
@@ -79,14 +80,28 @@ final class DeviceEnrollment
             $typesStr .= 'sss';
             array_push($params, $like, $like, $like);
         }
+        // IT-DS-161: a department-scoped user sees only their departments' assets (null scope = every department; [] = none)
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope !== null) {
+            if ($scope === []) {
+                return [];
+            }
+            $sql .= ' AND a.asset_client_id IN (' . implode(',', array_fill(0, count($scope), '?')) . ')';
+            $typesStr .= str_repeat('i', count($scope));
+            array_push($params, ...$scope);
+        }
         $sql .= ' ORDER BY a.asset_name, a.asset_id LIMIT 25';
         $rows = Db::all($this->c->db, $sql, $typesStr, $params);
         $ids = array_map(static fn($r) => (int) $r['asset_id'], $rows);
         $active = [];
         if ($ids !== []) {
-            foreach (Db::all($this->c->db, "SELECT kiosk_id, kiosk_asset_id, kiosk_label FROM training_kiosks WHERE kiosk_status = 'active' AND kiosk_asset_id IN ("
+            foreach (Db::all($this->c->db, "SELECT k.kiosk_id, k.kiosk_asset_id, k.kiosk_label, k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k
+                    JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_status = 'active' AND k.kiosk_asset_id IN ("
                 . implode(',', array_fill(0, count($ids), '?')) . ')', str_repeat('i', count($ids)), $ids) as $k) {
-                $active[(int) $k['kiosk_asset_id']] = ['id' => (int) $k['kiosk_id'], 'label' => (string) $k['kiosk_label']];
+                // IT-RT17: a device of ANOTHER department on an in-scope asset is neither named nor identified here (the 409s of the enroll paths already hide it): only that it is taken
+                $active[(int) $k['kiosk_asset_id']] = $scope === null || self::deptInScope($k, $scope)
+                    ? ['id' => (int) $k['kiosk_id'], 'label' => (string) $k['kiosk_label']]
+                    : ['id' => 0, 'label' => 'a device of another department', 'elsewhere' => true];
             }
         }
         $out = [];
@@ -166,10 +181,9 @@ final class DeviceEnrollment
      * enrolled - same shape as issueSlips' Odoo-source precheck - so a batch fails clean listing the
      * problem rather than half-applying over it (a genuinely reachable case: an asset archived by
      * another admin between page load and submit, not just a tampered request). Beyond that
-     * precheck, a later item's failure (e.g. a duplicate asset_id inside one submission, which the
-     * precheck does not deduplicate) does not roll back earlier items already committed - the same
-     * tolerance issueSlips already accepts; each item's row is its own transaction, exactly like
-     * each person's credential update is.
+     * precheck a later item's failure (a race with another admin) rolls the WHOLE batch back (IT-RT17: one
+     * transaction, the per-item ones nest inside it), and a duplicate asset_id inside one submission is
+     * refused up front.
      *
      * @param list<array{label:string, asset_id?:?int}> $items
      * @return string the Scratch token for agent/training_device_slips.php?t=
@@ -196,6 +210,10 @@ final class DeviceEnrollment
             }
             $clean[] = ['label' => $label, 'asset_id' => $assetId];
         }
+        if (count($assetIds) !== count(array_unique($assetIds))) {
+            // IT-RT17: the same asset twice would give the first item's slip a code that the second item had already revoked ('re-enrolled')
+            throw ApiException::validation(['items' => 'The same asset is listed more than once. Keep one line per asset.']);
+        }
         if ($assetIds !== []) {
             $ids = array_values(array_unique($assetIds));
             // Whole-batch existence/archived/type precheck (matches insertKiosk()'s own per-item
@@ -204,7 +222,8 @@ final class DeviceEnrollment
             // would throw mid-loop, leaving earlier items in this same batch committed as 'pending'
             // with a live code that was never returned to the caller and so never printed.
             $found = [];
-            foreach (Db::all($db, 'SELECT asset_id, asset_type, asset_archived_at FROM assets WHERE asset_id IN ('
+            $scope = Seam::scopeClientIds($this->c);   // IT-RT15: an asset outside the user's departments is answered exactly like a missing one
+            foreach (Db::all($db, 'SELECT asset_id, asset_type, asset_archived_at, asset_client_id FROM assets WHERE asset_id IN ('
                 . implode(',', array_fill(0, count($ids), '?')) . ')', str_repeat('i', count($ids)), $ids) as $r) {
                 $found[(int) $r['asset_id']] = $r;
             }
@@ -212,7 +231,7 @@ final class DeviceEnrollment
             $badType = [];
             foreach ($ids as $aid) {
                 $r = $found[$aid] ?? null;
-                if ($r === null || $r['asset_archived_at'] !== null) {
+                if ($r === null || $r['asset_archived_at'] !== null || ($scope !== null && !in_array((int) $r['asset_client_id'], $scope, true))) {
                     $missing[] = $aid;
                 } elseif (!in_array((string) $r['asset_type'], KioskSettings::ASSET_TYPES, true)) {
                     $badType[] = $aid;
@@ -229,6 +248,32 @@ final class DeviceEnrollment
                     : count($badType) . " of these assets aren't tablets, phones, laptops or desktops, so they can't be training devices."]);
             }
         }
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope !== null && $defaultClientId > 0 && !in_array($defaultClientId, $scope, true)) {
+            throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']);   // IT-RT15: whole batch refused before anything is written
+        }
+        // IT-RT16: every per-item refusal that insertKiosk() would raise is raised here, before the first write,
+        // so a refused batch commits nothing (no orphan pending code, no 're-enrolled' revoke of a live device).
+        if ($scope !== null && $defaultClientId < 1) {
+            foreach ($clean as $it) {
+                if ($it['asset_id'] === null) {
+                    throw ApiException::validation(['default_client_id' => 'Pick a department for this device.']);
+                }
+            }
+        }
+        if ($expiresAt !== null && !KTime::isFuture($expiresAt)) {
+            throw ApiException::validation(['expires' => 'That time has already passed.']);
+        }
+        if ($assetIds !== [] && $scope !== null) {
+            // IT-RT16: a device of ANOTHER department sitting on an in-scope asset is neither listed, revocable nor replaceable by this user
+            $ids = array_values(array_unique($assetIds));
+            foreach (Db::all($db, "SELECT k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k JOIN assets a ON a.asset_id = k.kiosk_asset_id
+                WHERE k.kiosk_status IN ('active','pending') AND k.kiosk_asset_id IN (" . implode(',', array_fill(0, count($ids), '?')) . ')', str_repeat('i', count($ids)), $ids) as $k) {
+                if (!self::deptInScope($k, $scope)) {
+                    throw new ApiException(409, 'asset_enrolled_elsewhere', 'One of these assets is already a training device of another department.');
+                }
+            }
+        }
         if ($assetIds !== [] && !$replace) {
             $ids = array_values(array_unique($assetIds));
             $existing = Db::all($db, "SELECT kiosk_asset_id, kiosk_label FROM training_kiosks WHERE kiosk_status = 'active' AND kiosk_asset_id IN ("
@@ -240,12 +285,29 @@ final class DeviceEnrollment
                     [], ['conflicts' => array_map(static fn($r) => ['asset_id' => (int) $r['kiosk_asset_id'], 'label' => (string) $r['kiosk_label']], $existing)]);
             }
         }
-        $batch = [];
-        foreach ($clean as $it) {
-            $r = $this->issueCode($it['asset_id'], $it['label'], $defaultClientId, $replace, $expiresAt);
-            $batch[] = ['kiosk_id' => $r['kiosk_id'], 'label' => $r['label'], 'code' => $r['code'],
-                        'expires_on' => substr($r['expires_at'], 0, 10), 'unlisted' => $r['unlisted']];
-            unset($r);
+        // IT-RT17: the whole batch is ONE transaction (the per-item Db::tx() calls nest inside it): an item that fails after the prechecks (an asset archived or enrolled by someone else
+        // in between) rolls back the earlier items too, so no orphan pending code is left and, with $replace, no earlier asset's live device has been revoked. The audit rows of the items
+        // are written after the commit, so a rolled-back batch leaves no 'issued' audit/log row either.
+        $this->auditQueue = [];
+        try {
+            $batch = Db::tx($db, function () use ($clean, $defaultClientId, $replace, $expiresAt): array {
+                $out = [];
+                foreach ($clean as $it) {
+                    $r = $this->issueCode($it['asset_id'], $it['label'], $defaultClientId, $replace, $expiresAt);
+                    $out[] = ['kiosk_id' => $r['kiosk_id'], 'label' => $r['label'], 'code' => $r['code'],
+                              'expires_on' => substr($r['expires_at'], 0, 10), 'unlisted' => $r['unlisted']];
+                    unset($r);
+                }
+                return $out;
+            });
+        } catch (\Throwable $e) {
+            $this->auditQueue = null;
+            throw $e;
+        }
+        $queued = $this->auditQueue ?? [];
+        $this->auditQueue = null;
+        foreach ($queued as $a) {
+            $this->audit(...$a);
         }
 
         $json = json_encode($batch, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
@@ -296,9 +358,42 @@ final class DeviceEnrollment
         return Scratch::take(self::SCRATCH_KIND, $token, $c->userId) !== null;
     }
 
+    /** True when the user's department scope covers this device's department (its default department, else its asset's). null scope = everything. */
+    private function kioskInScope(int $kioskId): bool
+    {
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope === null) {
+            return true;
+        }
+        $k = Db::one($this->c->db, 'SELECT k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k LEFT JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_id = ?', 'i', [$kioskId]);
+        if ($k === null) {
+            return true; // not found: the caller answers 404 itself
+        }
+        $dept = (int) $k['d'] > 0 ? (int) $k['d'] : (int) ($k['a'] ?? 0);
+
+        return $dept > 0 && in_array($dept, $scope, true);
+    }
+
+    /** IT-RT16: true when a device row's department (its default, else its asset's) is inside the scope. */
+    private static function deptInScope(array $k, array $scope): bool
+    {
+        $dept = (int) $k['d'] > 0 ? (int) $k['d'] : (int) ($k['a'] ?? 0);
+
+        return $dept > 0 && in_array($dept, $scope, true);
+    }
+
+    /** IT-DS-161: refuse (as "not found") a device outside the user's department scope. */
+    private function guardKiosk(int $kioskId): void
+    {
+        if (!$this->kioskInScope($kioskId)) {
+            throw ApiException::notFound('That device was not found.');
+        }
+    }
+
     /** Revoke: status revoked, token (and any code) NULL, open kiosk session ended 'revoked'. */
     public function revoke(int $kioskId, string $reason): void
     {
+        $this->guardKiosk($kioskId);
         $db = $this->c->db;
         $base = $this->eventBase();
         $label = Db::tx($db, function () use ($db, $kioskId, $reason, $base): string {
@@ -324,6 +419,8 @@ final class DeviceEnrollment
      */
     public function hide(array $kioskIds): int
     {
+        $kioskIds = array_values(array_filter($kioskIds, fn($id) => $this->kioskInScope((int) $id)));
+
         return DeviceLifecycle::hide($this->c->db, $kioskIds, $this->eventBase());
     }
 
@@ -336,6 +433,7 @@ final class DeviceEnrollment
      */
     public function setExpiry(int $kioskId, ?string $expiresAt): array
     {
+        $this->guardKiosk($kioskId);
         if ($expiresAt !== null && !KTime::isFuture($expiresAt)) {
             throw ApiException::validation(['expires' => 'That time has already passed.']);
         }
@@ -381,6 +479,7 @@ final class DeviceEnrollment
      */
     public function setForcedShared(int $kioskId, bool $forced): array
     {
+        $this->guardKiosk($kioskId);
         $db = $this->c->db;
         $base = $this->eventBase();
         $r = Db::tx($db, function () use ($db, $kioskId, $forced, $base): array {
@@ -427,6 +526,7 @@ final class DeviceEnrollment
      */
     public function endNow(int $kioskId): void
     {
+        $this->guardKiosk($kioskId);
         $k = Db::one($this->c->db, 'SELECT kiosk_expires_at_utc FROM training_kiosks WHERE kiosk_id = ?', 'i', [$kioskId]);
         if ($k === null) {
             throw ApiException::notFound('That device was not found.');
@@ -440,6 +540,7 @@ final class DeviceEnrollment
     /** New start URL (the old token stops working); re-snapshots the personal owner (A19). */
     public function reissue(int $kioskId): array
     {
+        $this->guardKiosk($kioskId);
         $db = $this->c->db;
         $token = KioskAuth::newToken();
         $hash = KioskAuth::tokenHash($token);
@@ -499,6 +600,14 @@ final class DeviceEnrollment
         if ($label === '' || mb_strlen($label, 'UTF-8') > self::LABEL_MAX) {
             throw ApiException::validation(['label' => 'Give the device a name (up to ' . self::LABEL_MAX . ' characters).']);
         }
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope !== null && $defaultClientId > 0 && !in_array($defaultClientId, $scope, true)) {
+            throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']); // IT-DS-161: outside the user's scope
+        }
+        if ($scope !== null && $defaultClientId < 1 && $assetId === null) {
+            // IT-RT15: a department-scoped user cannot enroll an unlisted device that belongs to no department (they could neither list nor revoke it)
+            throw ApiException::validation(['default_client_id' => 'Pick a department for this device.']);
+        }
         if ($defaultClientId > 0 && Db::one($db, 'SELECT client_id FROM clients WHERE client_id = ? AND client_archived_at IS NULL', 'i', [$defaultClientId]) === null) {
             throw ApiException::validation(['default_client_id' => 'Pick a department that exists.']);
         }
@@ -507,18 +616,27 @@ final class DeviceEnrollment
         }
         $base = $this->eventBase();
         $userId = $this->c->userId;
-        return Db::tx($db, function () use ($db, $assetId, $label, $defaultClientId, $replace, $method, $tokenHash, $code, $expiresAt, $base, $userId): array {
+        return Db::tx($db, function () use ($db, $assetId, $label, $defaultClientId, $replace, $method, $tokenHash, $code, $expiresAt, $base, $userId, $scope): array {
             $asset = null;
             $personal = null;
             if ($assetId !== null) {
-                $asset = Db::one($db, 'SELECT asset_id, asset_type, asset_serial, asset_archived_at, asset_contact_id FROM assets WHERE asset_id = ? FOR UPDATE', 'i', [$assetId]);
-                if ($asset === null || $asset['asset_archived_at'] !== null) {
+                $asset = Db::one($db, 'SELECT asset_id, asset_type, asset_serial, asset_archived_at, asset_contact_id, asset_client_id FROM assets WHERE asset_id = ? FOR UPDATE', 'i', [$assetId]);
+                if ($asset === null || $asset['asset_archived_at'] !== null || ($scope !== null && !in_array((int) $asset['asset_client_id'], $scope, true))) {
                     throw ApiException::notFound('That asset was not found.');
                 }
                 if (!in_array((string) $asset['asset_type'], KioskSettings::ASSET_TYPES, true)) {
                     throw ApiException::validation(['asset_id' => 'Only tablets, phones, laptops and desktops can be training devices.']);
                 }
                 $existing = Db::all($db, "SELECT kiosk_id, kiosk_label, kiosk_status FROM training_kiosks WHERE kiosk_asset_id = ? AND kiosk_status IN ('active','pending') FOR UPDATE", 'i', [$assetId]);
+                if ($scope !== null) {
+                    // IT-RT16: never revoke (or name) a device that belongs to a department outside the user's scope
+                    foreach (Db::all($db, 'SELECT k.kiosk_id, k.kiosk_default_client_id AS d, a.asset_client_id AS a FROM training_kiosks k JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_id IN ('
+                        . implode(',', array_map('intval', array_column($existing, 'kiosk_id') ?: [0])) . ')') as $o) {
+                        if (!self::deptInScope($o, $scope)) {
+                            throw new ApiException(409, 'asset_enrolled_elsewhere', 'This asset is already a training device of another department.');
+                        }
+                    }
+                }
                 $active = array_values(array_filter($existing, static fn($k) => $k['kiosk_status'] === 'active'));
                 if ($active !== [] && !$replace) {
                     throw new ApiException(409, 'asset_enrolled', 'This asset is already a training device.', [], ['label' => (string) $active[0]['kiosk_label'], 'kiosk_id' => (int) $active[0]['kiosk_id']]);
@@ -577,8 +695,15 @@ final class DeviceEnrollment
         return ['actor_type' => 'user', 'actor_user_id' => $this->c->userId, 'user_agent' => $this->c->userAgent];
     }
 
+    /** @var list<array>|null IT-RT17: audit calls held back while a batch transaction is open (null = write at once) */
+    private ?array $auditQueue = null;
+
     private function audit(string $event, int $kioskId, string $action, string $summary, array $meta): void
     {
+        if ($this->auditQueue !== null) {
+            $this->auditQueue[] = [$event, $kioskId, $action, $summary, $meta];
+            return;
+        }
         try {
             (new AuditService($this->c->db))->log($event, $this->c->userId, 'training_kiosk', $kioskId, $action, $summary, $meta);
         } catch (\Throwable $e) {

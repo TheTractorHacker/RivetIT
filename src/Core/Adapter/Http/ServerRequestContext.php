@@ -17,7 +17,7 @@ final class ServerRequestContext implements RequestContextInterface
 
     public function ipAddress(): ?string
     {
-        return $_SERVER['REMOTE_ADDR'] ?? null;
+        return \ITFlow\Audit\ClientIp::resolve();
     }
 
     public function userAgent(): ?string

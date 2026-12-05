@@ -13,10 +13,13 @@ if (isset($_GET['client_id'])) {
 
     if (isset($_GET['filter_client_id']) && $_GET['filter_client_id'] !== '') {
         $filter_client_id = intval($_GET['filter_client_id']);
+        // IT-DS-18: a department filter is only honoured for a department the agent may open
+        enforceClientAccess($filter_client_id);
         $kb_scope_query = "AND kb_article_client_id = $filter_client_id";
     } else {
         $filter_client_id = '';
-        $kb_scope_query = '';
+        // IT-DS-18: the unfiltered central list shows company-wide articles plus the agent's own departments
+        $kb_scope_query = clientAccessScopeSql('kb_articles.kb_article_client_id');
     }
 }
 
@@ -51,7 +54,7 @@ $sql = mysqli_query(
     "SELECT SQL_CALC_FOUND_ROWS kb_articles.*, clients.client_name, kb_categories.kb_category_name
      FROM kb_articles
      LEFT JOIN clients ON clients.client_id = kb_articles.kb_article_client_id
-     LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id
+     LEFT JOIN kb_categories ON kb_categories.kb_category_id = kb_articles.kb_article_category_id" . clientAccessScopeSql('kb_categories.kb_category_client_id') . "
      WHERE 1=1
      $kb_search_query
      AND kb_article_archived_at IS NULL
@@ -68,7 +71,7 @@ if (!isset($client_id)) {
     $sql_client_select = mysqli_query($mysqli, "SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL $access_permission_query ORDER BY client_name ASC");
 }
 
-$sql_category_filter_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL ORDER BY kb_category_name ASC");
+$sql_category_filter_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL" . clientAccessScopeSql('kb_category_client_id') . " ORDER BY kb_category_name ASC");
 
 // Group articles by category for the card grid
 $kb_groups = [];

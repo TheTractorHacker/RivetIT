@@ -28,7 +28,8 @@ function update_pre_backup(bool $reuseRecent = false): ?string {
 
     if ($reuseRecent) {
         foreach (glob($BACKUP_DIR . '/itflow_*.zip') ?: [] as $existing) {
-            if (filemtime($existing) > time() - 600) {
+            // IT-RT14: a zip marked "<zip>.unrestorable" (the restore tools would refuse its dump) is not a safety net, whatever its age
+            if (filemtime($existing) > time() - 600 && !is_file($existing . '.unrestorable')) {
                 return null;
             }
         }
@@ -36,6 +37,11 @@ function update_pre_backup(bool $reuseRecent = false): ?string {
 
     try {
         $result = build_backup($mysqli, 'manual', $BACKUP_DIR);
+        if (empty($result['restorable'])) {
+            // IT-RT13: the pre-update backup is the way back; one the restore tools would refuse is not a safety net (BackupStatus recorded the run as failed)
+            logApp('Backup', 'error', 'Pre-update backup ' . $result['name'] . ' would be refused by the restore tools: ' . (string) ($result['restorable_reason'] ?? ''));
+            return 'The backup was written, but its database dump would be refused when you restore it (' . htmlspecialchars(substr((string) ($result['restorable_reason'] ?? ''), 0, 300), ENT_QUOTES) . '), so the update was not run. Fix that object and back up again, or turn off "Back up first" to update without a restorable backup.';
+        }
         logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server before an update");
         backup_upload_to_s3($result['path'], $result['name']);
     } catch (\Throwable $e) {
@@ -61,7 +67,9 @@ if (isset($_POST['save_release_channel'])) {
     }
     $old_channel = releaseChannelConfigured($mysqli, dirname(__DIR__, 2));
     if ($new_channel !== $old_channel) {
-        exec("timeout 15 git fetch " . escapeshellarg(RELEASE_REMOTE) . " 2>&1");
+        if (releaseGitRepoGuard(dirname(__DIR__, 2)) === null) {
+            exec("timeout 15 " . releaseGitCmdIn(dirname(__DIR__, 2)) . " " . releaseGitFetchArgs() . " 2>&1");
+        }
         $status = releaseChannelStatus(dirname(__DIR__, 2), $new_channel);
         if (!$status['ref_exists'] || !$status['can_switch']) {
             flash_alert(htmlspecialchars($status['reason'], ENT_QUOTES), 'error');

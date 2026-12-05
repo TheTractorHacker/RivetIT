@@ -245,6 +245,11 @@ function kbMediaResolvePrincipal(string $principal): ?array
         if (!$row) {
             return null;
         }
+        // IT-RT3: a blocked-by-MFA-enforcement user's token is refused here too (api/v1/index.php and api/v2/index.php do the same)
+        require_once __DIR__ . '/../../includes/security_policy.php';
+        if (secMfaEnforcementState($mysqli, intval($row['token_user_id']))['blocked']) {
+            return null;
+        }
 
         return ['user_id' => intval($row['token_user_id']), 'key_client_id' => 0, 'key_client_ids' => null];
     }
@@ -301,6 +306,11 @@ function kbMediaResolvePrincipal(string $principal): ?array
     ));
 
     if (!$row) {
+        return null;
+    }
+    // IT-RT4: the same MFA-enforcement refusal as the 't' principal above (defence in depth: nothing mints a 'u' principal for a user token any more)
+    require_once __DIR__ . '/../../includes/security_policy.php';
+    if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
         return null;
     }
 

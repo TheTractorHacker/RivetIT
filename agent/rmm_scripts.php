@@ -1,6 +1,7 @@
 <?php
 require_once "includes/inc_all.php";
 enforceUserPermission('module_rmm');
+require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/rmm_scr_ui.php';   // the one Scripts area: tab strip, provider name, the import into the library
 
 $categories = ['Maintenance', 'Repair', 'Inventory', 'Security', 'Software Install'];
@@ -21,6 +22,13 @@ if ($scripts_library_on && $_SERVER['REQUEST_METHOD'] === 'GET' && !rivetRmmScrL
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
     if (!validateCSRFToken($_POST['csrf_token'])) { flash_alert('Invalid CSRF token', 'danger'); redirect(); }
 
+    // IT-RT2 (IT-RMM-4): these scripts are shared and run as SYSTEM; a technician restricted to some clients may not create, overwrite, import or delete them.
+    if ((isset($_POST['save_script']) || isset($_POST['import_legacy']) || isset($_POST['delete_script'])) && rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id)) {
+        logAction('RMM', 'Script Write Denied', "$session_name (restricted to some clients) tried to change the shared scripts");
+        flash_alert('Scripts are shared by every technician, so a technician restricted to some clients cannot add, change, import or delete them. Ask an administrator.', 'danger');
+        redirect();
+    }
+
     if (isset($_POST['save_script'])) {
         // IT-10: a saved script runs as SYSTEM on endpoints, so writing a body needs the same level as running a free-form script.
         enforceUserPermission('module_rmm_scripts', \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::WRITE_LEVEL);
@@ -32,10 +40,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
         $script_body = mysqli_real_escape_string($mysqli, $_POST['script_body'] ?? '');
         $tac_id      = intval($_POST['tactical_script_id'] ?? 0);
         $enabled     = isset($_POST['enabled']) ? 1 : 0;
-        $name_esc    = mysqli_real_escape_string($mysqli, $name);
-        $cat_esc     = mysqli_real_escape_string($mysqli, $category);
-        $desc_esc    = mysqli_real_escape_string($mysqli, $description);
-        $type_esc    = mysqli_real_escape_string($mysqli, $script_type);
+        // IT-DS-43: sanitizeInput() already SQL-escaped these; escaping again stored a literal backslash before every quote
+        $name_esc    = $name;
+        $cat_esc     = $category;
+        $desc_esc    = $description;
+        $type_esc    = $script_type;
         $tac_val     = $tac_id ? $tac_id : 'NULL';
 
         if ($sid > 0) {
@@ -84,6 +93,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['csrf_token'])) {
 }
 
 // Build scripts query
+// IT-RT-IT-TENANT-5: a department-restricted agent only sees devices and runs of departments they may access (same rule as rmm_dashboard.php)
+$rmm_scoped = ($client_access_string && !$session_is_admin);
+$rmm_run_scope = $rmm_scoped ? " AND sr.asset_id IN (SELECT asset_id FROM assets WHERE (asset_client_id = 0 OR asset_client_id IN ($client_access_string)))" : '';
+
 $scripts_where = "1=1";
 if ($filter_cat)  { $scripts_where .= " AND s.category='" . mysqli_real_escape_string($mysqli, $filter_cat) . "'"; }
 if ($filter_q)    {
@@ -93,8 +106,8 @@ if ($filter_q)    {
 
 $sql_scripts = mysqli_query($mysqli,
     "SELECT s.*, u.user_name,
-            (SELECT COUNT(*) FROM rmm_script_runs sr WHERE sr.script_id = s.id) as run_count,
-            (SELECT COUNT(*) FROM rmm_script_runs sr WHERE sr.script_id = s.id AND sr.status='failed') as fail_count
+            (SELECT COUNT(*) FROM rmm_script_runs sr WHERE sr.script_id = s.id$rmm_run_scope) as run_count,
+            (SELECT COUNT(*) FROM rmm_script_runs sr WHERE sr.script_id = s.id AND sr.status='failed'$rmm_run_scope) as fail_count
      FROM rmm_scripts s
      LEFT JOIN users u ON u.user_id = s.created_by
      WHERE $scripts_where
@@ -116,7 +129,8 @@ $sql_online_assets = mysqli_query($mysqli,
      FROM asset_rmm_links arl
      JOIN assets a ON a.asset_id = arl.asset_id
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
-     WHERE arl.rmm_status='online' AND arl.tactical_agent_id IS NOT NULL AND arl.tactical_agent_id != ''
+     WHERE arl.rmm_status='online' AND arl.tactical_agent_id IS NOT NULL AND arl.tactical_agent_id != ''"
+     . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY c.client_name, arl.hostname"
 );
 
@@ -127,13 +141,17 @@ $sql_runs = mysqli_query($mysqli,
      LEFT JOIN rmm_scripts s ON s.id = sr.script_id
      LEFT JOIN assets a ON a.asset_id = sr.asset_id
      LEFT JOIN users u ON u.user_id = sr.user_id
+     WHERE 1=1" . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY sr.started_at DESC LIMIT 25"
 );
+// IT-RT3: the server refuses every write of these shared scripts to a technician restricted to some clients (IT-RT2-RMM-4); do not offer the controls either.
+$legacy_write_blocked = rivetRmmLegacyScriptWriteBlocked($mysqli, (int) $session_user_id);
+$legacy_can_write = !$legacy_write_blocked && \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts'));
 ?>
 
 <div class="d-flex align-items-center mb-3">
     <h4 class="mb-0 mr-auto"><i class="fas fa-code me-2"></i>Scripts</h4>
-    <?php if (\ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts'))): ?>
+    <?php if ($legacy_can_write): ?>
     <button id="syncScriptsBtn" class="btn btn-info btn-sm me-2 js-sync-scripts">
         <i class="fas fa-cloud-download-alt me-1"></i>Sync from <?= nullable_htmlentities($rmm_default_provider_name) ?>
     </button>
@@ -147,6 +165,9 @@ $sql_runs = mysqli_query($mysqli,
 </div>
 <?php
 echo rivetRmmScrTabs('legacy', $mysqli);   // Library | Synced from <provider>: '' when the library is off
+if ($legacy_write_blocked) {
+    echo '<div class="alert alert-info py-2 small" id="legacy-write-note"><i class="fas fa-info-circle me-1" aria-hidden="true"></i>These scripts are shared by every technician, so they are managed by an administrator or a technician who can open every department.</div>';
+}
 // The hand-made scripts of this list and whether each is already in the library (administrators; the library switch on).
 $legacy_manual = [];
 $legacy_imported = [];
@@ -159,7 +180,7 @@ if ($scripts_library_on) {
         if ($lm['imported_as'] > 0) { $legacy_imported[$lm['id']] = $lm['imported_as']; }
     }
     $legacy_todo = array_filter($legacy_manual, static fn (array $m): bool => $m['imported_as'] === 0 && $m['language'] !== null);
-    $legacy_can_import = $legacy_perm['admin'] && \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts')) && $legacy_todo !== [];
+    $legacy_can_import = !$legacy_write_blocked && $legacy_perm['admin'] && \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::canWriteBodies((int) lookupUserPermission('module_rmm_scripts')) && $legacy_todo !== [];
 }
 if ($legacy_can_import): ?>
 <div class="card card-dark mb-3" id="legacy-import">
@@ -173,7 +194,7 @@ if ($legacy_can_import): ?>
             </div>
             <div class="col-sm-6 col-lg-3">
                 <label class="form-label small mb-1" for="legacy-import-risk">Risk class</label>
-                <select class="form-select form-select-sm" id="legacy-import-risk" name="risk">
+                <select class="form-select form-select-sm select2" id="legacy-import-risk" name="risk">
                     <option value="changes_system" selected>Changes the system</option>
                     <option value="read_only">Read only</option>
                     <option value="disruptive">Disruptive (needs approval)</option>
@@ -285,6 +306,7 @@ if ($legacy_can_import): ?>
                         <i class="fas fa-eye"></i>
                     </button>
                     <?php endif; ?>
+                    <?php if ($legacy_can_write): ?>
                     <button class="btn btn-xs btn-outline-secondary me-1 js-edit-script" data-script='<?= json_encode($scr, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP) ?>' title="Edit" aria-label="Edit script">
                         <i class="fas fa-edit"></i>
                     </button>
@@ -295,6 +317,7 @@ if ($legacy_can_import): ?>
                             <i class="fas fa-trash"></i>
                         </button>
                     </form>
+                    <?php endif; ?>
                     <?php endif; ?>
                 </td>
             </tr>
@@ -341,7 +364,7 @@ if ($legacy_can_import): ?>
             <td><span class="badge badge-<?= $run_badge ?>"><?= $run['status'] ?></span></td>
             <td class="small text-muted" style="white-space:nowrap"><?= nullable_htmlentities(rivetFormatTime($run['started_at'], 'local', true, 'Y-m-d H:i')) ?></td>
             <td class="small" style="max-width:250px;overflow:hidden">
-                <?php if ($run['output']): ?>
+                <?php if ($run['output'] && lookupUserPermission('module_rmm_scripts') >= 1): // IT-RT2: previews need the scripts module, as the full output page does ?>
                 <code class="text-muted" style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:250px;font-size:11px">
                     <?= nullable_htmlentities(substr(trim($run['output']), 0, 150)) ?>
                 </code>
@@ -362,6 +385,7 @@ if ($legacy_can_import): ?>
     </div>
 </div>
 
+<?php if ($legacy_can_write): ?>
 <!-- Script Add/Edit Modal -->
 <div class="modal fade" id="scriptModal" tabindex="-1">
     <div class="modal-dialog modal-lg">
@@ -430,6 +454,8 @@ if ($legacy_can_import): ?>
         </div>
     </div>
 </div>
+
+<?php endif; ?>
 
 <!-- Script Preview Modal -->
 <div class="modal fade" id="previewModal" tabindex="-1">

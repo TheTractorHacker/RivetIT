@@ -83,6 +83,20 @@ final class PeopleActions
             throw ApiException::validation(['contact_id' => 'Primary contact.'], 'This is the primary contact of their department. Make someone else primary first, then archive them.');
         }
         $isArchived = ($row['contact_archived_at'] ?? null) !== null;
+        // IT-RT18: the same sign-off rules as Contacts (agent/post/contact.php): below level 3 (the lower of Departments / Support) a pending client approval of the department holds the
+        // archive of a contact involved in it, and restoring a flagged / portal-login contact brings its role and login back
+        if (function_exists('lookupUserPermission')) {
+            require_once dirname(__DIR__, 3) . '/includes/task_approval_guard.php';
+            $mysqliG = $GLOBALS['mysqli'] ?? null;
+            if ($mysqliG instanceof \mysqli) {
+                if ($archive && approvalGateLockedFor($mysqliG, ['client' => (int) $ref['contact_client_id']], 'module_client') && approvalContactInvolved($mysqliG, $contactId)) {
+                    throw ApiException::forbidden('A client sign-off approval is pending for this department and this person is involved in it: a level-3 user archives them.');
+                }
+                if (!$archive && $isArchived && (approvalGateLockedFor($mysqliG, ['client' => (int) $ref['contact_client_id']], 'module_client') || (approvalContactEditsLocked() && approvalContactFlagged($mysqliG, $contactId)))) {
+                    throw ApiException::forbidden('Restoring a person with a role or a portal login (or while a client sign-off is pending) is a level-3 action.');
+                }
+            }
+        }
         $changed = $isArchived !== $archive;
         if ($changed) {
             Db::tx($db, function () use ($db, $c, $contactId, $archive, $ref, $reason): void {

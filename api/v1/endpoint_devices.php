@@ -18,6 +18,13 @@ mysqli_report(MYSQLI_REPORT_OFF);
 api_mobile_require_user_token();
 api_mobile_audit_context();
 
+// IT-RMM-4 interim guard: a client-restricted technician may not create fleet-wide library scripts (Core 0215a7e not yet released).
+if (rivetRmmScriptCreateBlocked($mysqli, intval($api_user_id), (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), array_slice($segments, 1))) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Library scripts are fleet-wide: a client-restricted account cannot create them.', 'code' => 'forbidden']);
+    exit;
+}
+
 $ea_response = rivetRmmModule()->technicianApi()->handle(
     rivetRmmRequest('endpoint_devices', array_slice($segments, 1)),
     rivetRmmPrincipal(intval($api_user_id), (string) $session_name)

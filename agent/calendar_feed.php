@@ -2,7 +2,7 @@
 /**
  * iCal subscription feed for Outlook / Apple Calendar / Google Calendar.
  * URL: /agent/calendar_feed.php?token=HMAC_TOKEN
- * Token = hash_hmac('sha256', user_id, installation_id)
+ * Token = random per-user secret (user_calendar_tokens, includes/calendar_token.php); "Regenerate calendar link" replaces it
  */
 
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
@@ -13,33 +13,25 @@ $tz_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_timezone FROM 
 $tz_id  = ($tz_row && $tz_row['config_timezone']) ? $tz_row['config_timezone'] : 'America/Chicago';
 date_default_timezone_set($tz_id);
 
-$token = isset($_GET['token']) ? preg_replace('/[^a-zA-Z0-9]/', '', $_GET['token']) : '';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/calendar_token.php';
 
-if (!$token || strlen($token) < 32) {
+// IT-DS-88: the token is a random per-user secret looked up in user_calendar_tokens (it used to be HMAC(user_id, installation_id), which anyone could compute)
+$token = isset($_GET['token']) ? strtolower(preg_replace('/[^a-zA-Z0-9]/', '', (string) $_GET['token'])) : '';
+
+$cal_user = $token !== '' ? calendarFeedUserForToken($mysqli, $token) : null;
+if ($cal_user === null) {
     http_response_code(401);
     exit('Unauthorized');
 }
+$user_id   = intval($cal_user['user_id']);
+$user_name = (string) $cal_user['user_name'];
 
-// Verify HMAC token against all active users
-$users_result = mysqli_query($mysqli,
-    "SELECT user_id, user_name FROM users
-     WHERE user_status = 1 AND user_archived_at IS NULL AND user_type = 1"
-);
-
-$user_id   = 0;
-$user_name = '';
-while ($u = mysqli_fetch_assoc($users_result)) {
-    $expected = hash_hmac('sha256', intval($u['user_id']), $installation_id);
-    if (hash_equals($expected, $token)) {
-        $user_id   = intval($u['user_id']);
-        $user_name = $u['user_name'];
-        break;
-    }
-}
-
-if (!$user_id) {
-    http_response_code(401);
-    exit('Unauthorized');
+// IT-RT5: the feed is a bearer credential like an API token: an agent blocked by MFA enforcement (not enrolled once the grace period is over) gets no ticket data from it either
+// (api/v1, api/v2, KB media, push and MCP already refuse such an account; this one answered 200 with subjects, departments, addresses and appointment notes).
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_policy.php';
+if (secMfaEnforcementState($mysqli, $user_id)['blocked']) {
+    http_response_code(403);
+    exit('Two-factor authentication must be set up in the web app before this calendar link works.');
 }
 
 // Fetch this user's scheduled tickets (upcoming + past 30 days)
@@ -66,22 +58,10 @@ function ical_dt($sql_dt) {
     return date('Ymd\THis', strtotime($sql_dt));
 }
 
-function ical_escape($str) {
-    $str = str_replace('\\', '\\\\', $str);
-    $str = str_replace(',',  '\,',   $str);
-    $str = str_replace(';',  '\;',   $str);
-    $str = str_replace("\n", '\n',   $str);
-    return $str;
-}
-
-function ical_fold($line) {
-    $out = '';
-    while (strlen($line) > 75) {
-        $out .= substr($line, 0, 75) . "\r\n ";
-        $line = substr($line, 75);
-    }
-    return $out . $line . "\r\n";
-}
+// IT-DS-40: escaping and folding live in includes/ical_text.php (CR-safe, UTF-8-safe)
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ical_text.php';
+function ical_escape($str) { return icalEscape((string) $str); }
+function ical_fold($line) { return icalFold((string) $line); }
 
 $now_stamp = date('Ymd\THis');
 $cal_name  = ical_escape($user_name . "'s Schedule");
@@ -104,7 +84,7 @@ while ($row = mysqli_fetch_assoc($result)) {
     if ($row['client_name']) $summary .= ' - ' . $row['client_name'];
 
     $url  = 'https://' . $config_base_url . '/agent/ticket.php?ticket_id=' . $tid;
-    $desc = ($row['ticket_appointment_notes'] ? $row['ticket_appointment_notes'] . '\n' : '') . $url;
+    $desc = ($row['ticket_appointment_notes'] ? $row['ticket_appointment_notes'] . "\n" : '') . $url;
     $loc  = $row['location_address'] ?: ($row['ticket_onsite'] ? 'Onsite' : 'Remote');
 
     $ical .= "BEGIN:VEVENT\r\n";
@@ -152,7 +132,7 @@ while ($row = mysqli_fetch_assoc($result_ts)) {
     if ($row['client_name']) $summary .= ' - ' . $row['client_name'];
 
     $url  = 'https://' . $config_base_url . '/agent/ticket.php?ticket_id=' . $tid;
-    $desc = ($row['schedule_notes'] ? $row['schedule_notes'] . '\n' : '') . $url;
+    $desc = ($row['schedule_notes'] ? $row['schedule_notes'] . "\n" : '') . $url;
     $loc  = $row['location_address'] ?: ($row['schedule_onsite'] ? 'Onsite' : 'Remote');
 
     $ical .= "BEGIN:VEVENT\r\n";

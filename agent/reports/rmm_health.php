@@ -247,7 +247,7 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'line',
             data: {
-                labels: <?php echo json_encode($report['trend']['labels']); ?>,
+                labels: <?php echo jsonForScript($report['trend']['labels']); ?>,
                 datasets: [{
                     label: 'Alerts',
                     borderColor: '#dc3545',
@@ -255,7 +255,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     pointBackgroundColor: '#dc3545',
                     fill: true,
                     tension: 0.3,
-                    data: <?php echo json_encode($report['trend']['counts']); ?>
+                    data: <?php echo jsonForScript($report['trend']['counts']); ?>
                 }]
             },
             options: {
@@ -277,10 +277,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'doughnut',
             data: {
-                labels: <?php echo json_encode($sev_labels); ?>,
+                labels: <?php echo jsonForScript($sev_labels); ?>,
                 datasets: [{
-                    data: <?php echo json_encode($sev_counts); ?>,
-                    backgroundColor: <?php echo json_encode($sev_bg); ?>
+                    data: <?php echo jsonForScript($sev_counts); ?>,
+                    backgroundColor: <?php echo jsonForScript($sev_bg); ?>
                 }]
             },
             options: {

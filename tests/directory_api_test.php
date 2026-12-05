@@ -1,10 +1,12 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Directory API v1 test suite: GET /api/v1/employees and /api/v1/departments for integration clients (scope directory:read).
  * Runs against a SCRATCH database only (refuses unless the name contains "scratch") through a php -S server on 127.0.0.1:8099.
  *
  *   RIVETIT_REDIS_PORT=1 php tests/directory_api_test.php        Redis off (the guards fail open), as the LMS suite runs
- *   DIRTEST_RATELIMIT=1  php tests/directory_api_test.php        also checks the 600/min rate limit, using Redis database 15 only
+ *   DIRTEST_RATELIMIT=1  php tests/directory_api_test.php        also checks the 600/min rate limit, against a throwaway redis-server the test starts itself
  *
  * Never prints a secret or token.
  */
@@ -12,10 +14,12 @@ chdir(dirname(__DIR__));
 $ROOT = getcwd();
 $RATE = getenv('DIRTEST_RATELIMIT') === '1';
 if ($RATE) {
-    putenv('RIVETIT_REDIS_DB=15');                 // an isolated Redis database; flushed before and after
-    shell_exec('redis-cli -p 6380 -n 15 flushdb > /dev/null 2>&1');
-} elseif (getenv('RIVETIT_REDIS_PORT') === false) {
-    putenv('RIVETIT_REDIS_PORT=1');                // Redis unreachable: rate guards fail open
+    // RR2-3: the rate-limit section runs against a throwaway redis-server of its own (never the live 6380).
+    $own = rivetitTestStartRedis();
+    if ($own === null) {
+        fwrite(STDERR, "DIRTEST_RATELIMIT=1 needs redis-server on PATH.\n");
+        exit(2);
+    }
 }
 require_once $ROOT . '/config.php';
 if (!str_contains((string) $database, 'scratch')) {
@@ -117,12 +121,9 @@ function errShape(array $r): array
 // ---------------------------------------------------------------- server
 $cmd = sprintf('php -S 127.0.0.1:8099 -t %s %s > /dev/null 2>&1 & echo $!', escapeshellarg($ROOT), escapeshellarg($ROOT . '/tests/lms_router.php'));
 $serverPid = (int) trim((string) shell_exec($cmd));
-register_shutdown_function(static function () use ($serverPid, $RATE) {
+register_shutdown_function(static function () use ($serverPid) {
     if ($serverPid > 0) {
         posix_kill($serverPid, 15);
-    }
-    if ($RATE) {
-        shell_exec('redis-cli -p 6380 -n 15 flushdb > /dev/null 2>&1');
     }
 });
 for ($i = 0; $i < 50; $i++) {
@@ -530,7 +531,7 @@ if ($RATE) {
     [$s] = get('/api/v1/departments/' . $dA, $tA);
     ok($s === 200, 'the limit is per client: another client is unaffected');
 } else {
-    echo "  skip rate-limit check (run with DIRTEST_RATELIMIT=1; Redis guards are off in this mode)\n";
+    echo "SKIP: rate-limit check (run with DIRTEST_RATELIMIT=1; Redis guards are off in this mode)\n";
 }
 
 echo "\n" . $PASS . " passed, " . count($FAIL) . " failed\n";

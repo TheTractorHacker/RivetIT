@@ -205,8 +205,8 @@ ob_start();
                                     <span class="input-group-text"><i class="fa fa-fw fa-layer-group"></i></span>
                                 </div>
                                 <select class="form-control select2" id="ticketCategory" name="category_id">
-                                    <option value="0" <?php if (empty($config_ticket_default_category_id)) { echo "selected"; } ?>>- Not Categorized -</option>
-                                    <?php echo ticketCategoryOptions($mysqli, $config_ticket_default_category_id); ?>
+                                    <option value="0">- Not Categorized -</option>
+                                    <?php echo ticketCategoryOptions($mysqli, resolveTicketCategory(0)); ?>
                                 </select>
                                 <div class="input-group-append">
                                     <button class="btn btn-secondary ajax-modal" type="button"
@@ -259,7 +259,7 @@ ob_start();
                         <div class="input-group-prepend">
                             <span class="input-group-text"><i class="fa fa-fw fa-desktop"></i></span>
                         </div>
-                        <select class="form-control select2" name="asset_id" id="assetSelect">
+                        <select class="form-control select2" data-searchable="1" name="asset_id" id="assetSelect">
                         </select>
                     </div>
                 </div>
@@ -270,7 +270,7 @@ ob_start();
                         <div class="input-group-prepend">
                             <span class="input-group-text"><i class="fa fa-fw fa-map-marker-alt"></i></span>
                         </div>
-                        <select class="form-control select2" name="location_id" id="locationSelect">
+                        <select class="form-control select2" data-searchable="1" name="location_id" id="locationSelect">
                         </select>
                     </div>
                 </div>
@@ -284,7 +284,7 @@ ob_start();
                                 <div class="input-group-prepend">
                                     <span class="input-group-text"><i class="fa fa-fw fa-building"></i></span>
                                 </div>
-                                <select class="form-control select2" name="vendor_id" id="vendorSelect">
+                                <select class="form-control select2" data-searchable="1" name="vendor_id" id="vendorSelect">
                                 </select>
                             </div>
                         </div>

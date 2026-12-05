@@ -149,7 +149,7 @@ $when = static fn(?string $d): string => $d === null || $d === '' ? '' : $d;
         </ul>
         <?php if (!empty($result['more'])) { ?><p class="text-muted small p-3 mb-0">Showing the first <?= count($result['items']) ?>. Open the quality system to see the rest.</p><?php } ?>
         <?php if (!$reauth_fresh && !$reauth_pw && in_array($tab, ['documents', 'actions'], true)) { ?>
-            <p class="small text-muted p-3 mb-0 border-top"><i class="fas fa-lock me-1"></i>To acknowledge or respond, sign in again first (your sign-in is older than <?= (int) QualityConfig::load($mysqli)['qs_reauth_minutes'] ?> minutes). <a href="post.php?logout">Sign out</a></p>
+            <p class="small text-muted p-3 mb-0 border-top"><i class="fas fa-lock me-1"></i>To acknowledge or respond, sign in again first (your sign-in is older than <?= (int) QualityConfig::load($mysqli)['qs_reauth_minutes'] ?> minutes). <a href="<?= nullable_htmlentities(logoutUrl('post.php')) ?>">Sign out</a></p>
         <?php } ?>
         <?php } ?>
     <?php } ?>

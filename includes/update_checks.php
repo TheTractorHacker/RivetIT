@@ -21,7 +21,7 @@ function updateCheckGit(string $dir, array $args): array
 {
     $out = [];
     $code = 1;
-    @exec('LC_ALL=C timeout 10 git -C ' . escapeshellarg($dir) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
+    @exec('LC_ALL=C timeout 10 ' . releaseGitCmd($dir) . ' -C ' . escapeshellarg($dir) . ' ' . implode(' ', array_map('escapeshellarg', $args)) . ' 2>&1', $out, $code);
 
     return [$code, $out];
 }
@@ -70,7 +70,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     $text = trim(implode(' ', $out));
     if ($code !== 0 && stripos($text, 'dubious ownership') !== false) {
         $add('repo', 'This folder is a git checkout', 'fail', 'Git refuses to work here because the folder is owned by a different user than ' . $user . '.',
-            'As root run: git config --system --add safe.directory ' . $dir . '   (and make the folder group-writable for the shared group, see docs/UPDATING.md).');
+            'The update checks name this folder as safe themselves, so this is not a safe.directory problem: ' . $dir . '/.git and ' . $dir . '/.git/config must be owned by ' . $user . ' and not writable by group or others. As root run: chown -R ' . $user . ' ' . escapeshellarg($dir . '/.git') . ' && chmod -R go-w ' . escapeshellarg($dir . '/.git') . '  (see deploy/README.md).');
     } elseif ($code !== 0) {
         $add('repo', 'This folder is a git checkout', 'fail', 'Git could not read the repository: ' . substr($text, 0, 200), 'Check that ' . $user . ' can read the .git folder (ls -ld ' . $dir . '/.git).');
     } else {

@@ -70,13 +70,20 @@ if ($method === 'POST') {
         api_error(403, 'Access denied');
     }
 
-    // Contact: the client's primary/first contact, like tickets.php (none for an internal, department-less request).
+    // Contact: the requester must be named, never guessed (IT-DS-114). A "requester's manager" approval step goes to the manager of this
+    // contact, so substituting the department's primary contact sent approval authority to an unrelated person. An explicit contact_id
+    // must belong to the department; without one the request has no requester contact (such a step then falls back to administrators).
     $contact_id = 0;
-    if ($client_id > 0) {
-        $pc = mysqli_fetch_assoc(mysqli_query($mysqli,
-            "SELECT contact_id FROM contacts WHERE contact_client_id = $client_id AND contact_archived_at IS NULL
-             ORDER BY contact_primary DESC, contact_id ASC LIMIT 1"));
-        $contact_id = $pc ? intval($pc['contact_id']) : 0;
+    if (isset($body['contact_id']) && $body['contact_id'] !== null) {
+        if (!is_int($body['contact_id']) || $body['contact_id'] < 0) {
+            api_error(422, 'contact_id must be a positive integer or null');
+        }
+        if ($body['contact_id'] > 0) {
+            $cc = $client_id > 0 ? mysqli_fetch_assoc(mysqli_query($mysqli,
+                "SELECT contact_id FROM contacts WHERE contact_id = " . intval($body['contact_id']) . " AND contact_client_id = $client_id AND contact_archived_at IS NULL LIMIT 1")) : null;
+            if (!$cc) api_error(400, "contact_id does not belong to this department");
+            $contact_id = intval($cc['contact_id']);
+        }
     }
 
     // Validation, the ticket, the stored answers, the computed risk and the approval hold all happen in the service, which is also

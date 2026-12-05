@@ -12,7 +12,10 @@ $redis_form_params = static function (array $current): array {
     $db = $current['from_env']['db'] ? $current['db'] : (int) ($_POST['redis_db'] ?? 0);
     $typed = (string) ($_POST['redis_password'] ?? '');
     $clear = isset($_POST['redis_clear_password']);
-    $password = $current['from_env']['password'] ? $current['password'] : ($typed !== '' ? $typed : ($clear ? null : $current['password']));
+    // IT-DS-35: a stored password is never sent to a different host/port; it must be typed again (also for "Test connection")
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $retargeted = !$current['from_env']['password'] && integrationRetargeted((string) $current['host'], (string) $host, (int) $current['port'], (int) $port);
+    $password = $current['from_env']['password'] ? $current['password'] : ($typed !== '' ? $typed : ($clear || $retargeted ? null : $current['password']));
     $text = static fn (string $k, string $post) => $current['from_env'][$k] ? $current[$k] : (trim((string) ($_POST[$post] ?? '')) ?: null);
     $flag = static fn (string $k, string $post) => $current['from_env'][$k] ? (bool) $current[$k] : isset($_POST[$post]);
     $tls = $flag('tls', 'redis_tls');
@@ -20,7 +23,7 @@ $redis_form_params = static function (array $current): array {
     $paths_idle = $current['from_env']['tls'] && !$tls;
     return [
         'paths_idle' => $paths_idle,
-        'host' => $host, 'port' => $port, 'db' => $db, 'password' => $password, 'typed' => $typed, 'clear' => $clear,
+        'retargeted' => $retargeted, 'host' => $host, 'port' => $port, 'db' => $db, 'password' => $password, 'typed' => $typed, 'clear' => $clear,
         'username' => $text('username', 'redis_username'),
         'tls' => $tls,
         'tls_verify' => $flag('tls_verify', 'redis_tls_verify'),
@@ -79,7 +82,10 @@ if (isset($_POST['test_redis_connection']) || isset($_POST['save_redis_settings'
     $stmt->bind_param('siisss', $username, $tls, $verify, $ca, $cert, $key);
     $stmt->execute();
 
-    if (!$current['from_env']['password'] && ($p['typed'] !== '' || $p['clear'])) {
+    if (!$current['from_env']['password'] && $p['typed'] === '' && !$p['clear'] && $p['retargeted']) {
+        flash_alert('The Redis address changed, so the stored password was removed. Enter the password again if the new server needs one.', 'warning');
+    }
+    if (!$current['from_env']['password'] && ($p['typed'] !== '' || $p['clear'] || $p['retargeted'])) {
         $enc = $p['typed'] !== '' ? encryptSetting($p['typed']) : '';
         $stmt = $mysqli->prepare('UPDATE settings SET config_redis_password = ? WHERE company_id = 1');
         $stmt->bind_param('s', $enc);

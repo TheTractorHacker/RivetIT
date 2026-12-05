@@ -4,6 +4,7 @@ require_once '../../../includes/modal_header.php';
 
 $asset_id = intval($_GET['asset_id'] ?? 0);
 $client_id = intval(getFieldById('assets', $asset_id, 'asset_client_id') ?? 0);
+enforceClientAccess($client_id); // IT-DS-21: the department comes from the asset, so check it here
 
 ob_start();
 
@@ -160,6 +161,29 @@ ob_start();
                             <span class="input-group-text"><i class="fa fa-fw fa-ethernet"></i></span>
                         </div>
                         <input type="text" class="form-control" name="ipv6" placeholder="e.g. 2001:db8::1" maxlength="200">
+                    </div>
+                </div>
+
+                <!-- Subnet / Gateway / DNS -->
+                <div class="form-group">
+                    <label>Subnet Mask</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-project-diagram"></i></span></div>
+                        <input type="text" class="form-control" name="subnet" placeholder="e.g. 255.255.255.0 or /24" maxlength="64" value="">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Default Gateway</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-route"></i></span></div>
+                        <input type="text" class="form-control" name="gateway" placeholder="e.g. 10.1.1.1" maxlength="200" value="">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>DNS Servers</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-server"></i></span></div>
+                        <input type="text" class="form-control" name="dns" placeholder="e.g. 10.1.1.1, 1.1.1.1" maxlength="255" value="">
                     </div>
                 </div>
 

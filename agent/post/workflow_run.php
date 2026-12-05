@@ -88,8 +88,8 @@ if (isset($_POST['reopen_workflow_run_task'])) {
 if (isset($_POST['approve_workflow_run_task']) || isset($_POST['reject_workflow_run_task'])) {
     validateCSRFToken($_POST['csrf_token']);
     // Deciding is not "editing Departments data": the task's approver (or an administrator) may decide, which the service checks.
-    // Reading the run still needs Departments access to the person's department.
-    enforceUserPermission('module_client');
+    // Reading the run still needs Departments access to the person's department; deciding needs Departments edit (level 2), as in chat.
+    enforceUserPermission('module_client', 2);   // IT-DS-158: same level as the chat decision path
 
     $run_id = intval($_POST['run_id']);
     $run = loadWorkflowRunOrDie($mysqli, $run_id);

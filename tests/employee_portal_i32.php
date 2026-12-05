@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Issue #32 employee portal additions on a SCRATCH database (and a throwaway php -S server for the API):
  *   announcements (validation, department/all scoping, schedule/expiry/archive), KB popular + recent (visibility, dedupe), richer device facts,
@@ -10,6 +12,11 @@
  * It runs tests/browser/employee_portal_i32_seed.php first (which WIPES the scratch tables it fills).
  */
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
+// IT-RT2: these tests drive the REAL mobile / employee sign-in over HTTP, which FAILS CLOSED when Redis is unreachable (IT-RT-IT-AUTH-5), so they need a
+// Redis of their own: a throwaway redis-server on a free port (never the live one). Without redis-server on PATH they skip, loudly, instead of failing.
+if (getenv('RIVETIT_REDIS_PORT') === false || getenv('RIVETIT_REDIS_PORT') === '' || getenv('RIVETIT_REDIS_PORT') === '1') {
+    if (rivetitTestStartRedis() === null) { echo "SKIP  needs redis-server on PATH (the fail-closed sign-in refuses every request without Redis)\n"; exit(77); }   // IT-RT9: 77 = SKIPPED, not passed
+}
 if (!preg_match('/scratch/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain scratch\n"); exit(2); }
 $root = dirname(__DIR__);
 $cfg = (string) @file_get_contents($root . '/config.php');
@@ -135,7 +142,7 @@ $q("UPDATE settings SET config_portal_home_sections = 'requests,approvals,device
 $ok(H::parseSections('announcements,kb,bogus') === ['announcements', 'kb'] && count(H::SECTIONS) === 8, 'parseSections knows the new keys');
 
 // ---------------------------------------------------------------- API over HTTP
-$port = random_int(18700, 18999);
+$port = rivetitTestFreePort(18700, 18999);
 $router = $root . '/tests/browser/employee_portal_i32_router.php';
 $proc = proc_open(['php', '-S', "127.0.0.1:$port", $router], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root);
 register_shutdown_function(function () use ($proc) { if (is_resource($proc)) { proc_terminate($proc); } });
@@ -152,6 +159,7 @@ $call = function (string $method, string $path, ?array $body = null, ?string $to
 };
 $login = fn(string $email, string $pw = null, array $extra = []) => $call('POST', '/api/v1/portal_auth', ['username' => $email, 'password' => $pw ?? $EP, 'device_name' => 'test phone'] + $extra);
 
+$q("DELETE FROM api_tokens");   // IT-RT2: other tests share the scratch DB and leave staff tokens behind
 [$c, $j] = $call('GET', '/api/v1/portal_home');
 $ok($c === 401, 'API: no token is 401');
 [$c] = $login('alice@a.test', 'wrong-password');

@@ -46,6 +46,13 @@ if (isset($_POST['finalize_payroll_run'])) {
         redirect("/admin/payroll_run.php?id=$run_id");
     }
 
+    // One finalized run per pay period, and never into a locked one (IT-DS-76).
+    $fin_period = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT payroll_period_status FROM payroll_periods WHERE payroll_period_id = " . intval($run['payroll_run_period_id']) . " LIMIT 1"));
+    if (!$fin_period || $fin_period['payroll_period_status'] === 'locked') {
+        flash_alert("This run's pay period is locked or missing, so it cannot be finalized again.", 'error');
+        redirect("/admin/payroll_run.php?id=$run_id");
+    }
+
     payrollFinalizeRun($mysqli, $run_id, intval($session_user_id));
 
     logAction("Payroll", "Edit", "$session_name finalized payroll run #$run_id");
@@ -60,14 +67,18 @@ if (isset($_POST['edit_payroll_run_hours'])) {
 
     $run_id = intval($_POST['run_id'] ?? 0);
     $user_id = intval($_POST['user_id'] ?? 0);
-    $period_id = intval($_POST['period_id'] ?? 0);
-
     $run = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM payroll_runs WHERE payroll_run_id = $run_id AND payroll_run_archived_at IS NULL LIMIT 1"));
+    // The period is the run's own, never the posted one: hours cannot be written into another (locked) period (IT-DS-76).
+    $period_id = $run ? intval($run['payroll_run_period_id']) : 0;
     $period = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM payroll_periods WHERE payroll_period_id = $period_id LIMIT 1"));
 
     if (!$run || !$period) {
         flash_alert("Payroll run or period not found.", 'error');
         redirect('/admin/payroll_runs.php');
+    }
+    if ($period['payroll_period_status'] === 'locked') {
+        flash_alert("This pay period is locked - hours can no longer be edited.", 'error');
+        redirect("/admin/payroll_run.php?id=$run_id");
     }
     // Server-side guard - reject correcting hours on a finalized run.
     if ($run['payroll_run_status'] === 'finalized') {

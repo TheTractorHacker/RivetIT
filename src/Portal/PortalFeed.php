@@ -14,8 +14,33 @@ class PortalFeed
 {
     public const WINDOW_DAYS = 30;
 
+    /** @var list<string>|null enabled home sections (IT-DS-174), read once */
+    private ?array $sections = null;
+
     public function __construct(private \mysqli $db)
     {
+    }
+
+    /**
+     * IT-DS-174: the feed honours the same "Home page sections" switches as the home page and the API (Administration > Settings > Portal). A section that
+     * is off contributes nothing to the feed or the unread count: announcements, requests (replies and closures), approvals, onboarding (checklist tasks)
+     * and devices (warranty). A missing setting (not migrated) means every section is on.
+     */
+    private function sectionOn(string $key): bool
+    {
+        if ($this->sections === null) {
+            $csv = null;
+            try {
+                $r = $this->db->query('SELECT config_portal_home_sections FROM settings WHERE company_id = 1');
+                $row = $r ? $r->fetch_row() : null;
+                $csv = $row && $row[0] !== null ? (string) $row[0] : null;
+            } catch (\Throwable $e) {
+                $csv = null;
+            }
+            $this->sections = EmployeeHome::parseSections($csv);
+        }
+
+        return in_array($key, $this->sections, true);
     }
 
     /**
@@ -32,7 +57,7 @@ class PortalFeed
         $nowRow = $this->rows("SELECT NOW() AS n");
         $now = isset($nowRow[0]['n']) ? strtotime((string) $nowRow[0]['n']) : time();   // the database clock, like every timestamp compared below
 
-        foreach ((new Announcements($this->db))->visibleFor($clientId, 20) as $a) {
+        foreach ($this->sectionOn('announcements') ? (new Announcements($this->db))->visibleFor($clientId, 20) : [] as $a) {
             if (strtotime($a['announcement_publish_at']) < $now - self::WINDOW_DAYS * 86400 && (int) $a['announcement_pinned'] !== 1) {
                 continue;
             }
@@ -41,7 +66,7 @@ class PortalFeed
         }
 
         $w = self::WINDOW_DAYS;
-        foreach ($this->rows("SELECT t.ticket_id, t.ticket_prefix, t.ticket_number, t.ticket_subject, MAX(r.ticket_reply_id) AS rid, MAX(r.ticket_reply_created_at) AS at
+        foreach (!$this->sectionOn('requests') ? [] : $this->rows("SELECT t.ticket_id, t.ticket_prefix, t.ticket_number, t.ticket_subject, MAX(r.ticket_reply_id) AS rid, MAX(r.ticket_reply_created_at) AS at
                 FROM ticket_replies r JOIN tickets t ON t.ticket_id = r.ticket_reply_ticket_id
                 WHERE t.ticket_contact_id = $contactId AND t.ticket_client_id = $clientId AND t.ticket_archived_at IS NULL
                   AND r.ticket_reply_type = 'Public' AND r.ticket_reply_archived_at IS NULL AND r.ticket_reply_created_at >= NOW() - INTERVAL $w DAY
@@ -50,19 +75,19 @@ class PortalFeed
                 'ticket.php?id=' . (int) $r['ticket_id'], (string) $r['at'], false, $seen, 'info');
         }
 
-        foreach ($this->rows("SELECT ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_closed_at AS at FROM tickets
+        foreach (!$this->sectionOn('requests') ? [] : $this->rows("SELECT ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_closed_at AS at FROM tickets
                 WHERE ticket_contact_id = $contactId AND ticket_client_id = $clientId AND ticket_archived_at IS NULL AND ticket_closed_at IS NOT NULL
                   AND ticket_closed_at >= NOW() - INTERVAL $w DAY ORDER BY ticket_closed_at DESC LIMIT 10") as $r) {
             $items[] = $this->item('cls' . (int) $r['ticket_id'], 'closed', 'Request #' . $r['ticket_prefix'] . (int) $r['ticket_number'] . ' was closed', (string) $r['ticket_subject'],
                 'ticket.php?id=' . (int) $r['ticket_id'], (string) $r['at'], false, $seen, 'info');
         }
 
-        foreach ((new EmployeeHome($this->db))->waitingOnMe($contactId, $clientId) as $a) {
+        foreach ($this->sectionOn('approvals') ? (new EmployeeHome($this->db))->waitingOnMe($contactId, $clientId) : [] as $a) {
             $items[] = $this->item('apr' . (int) $a['approval_id'], 'approval', 'Approval waiting: ' . $a['item_name'], 'From ' . (string) ($a['requester_name'] ?? 'a colleague'),
                 'my_approvals.php', (string) $a['created_at'], true, $seen, 'important');
         }
 
-        $check = (new EmployeeHome($this->db))->myChecklist($contactId, $clientId);
+        $check = $this->sectionOn('onboarding') ? (new EmployeeHome($this->db))->myChecklist($contactId, $clientId) : null;
         if ($check) {
             $soon = $now + 3 * 86400;
             foreach ($check['tasks'] as $t) {
@@ -75,7 +100,7 @@ class PortalFeed
             }
         }
 
-        foreach ((new EmployeeHome($this->db))->myDeviceDetails($contactId, $clientId) as $d) {
+        foreach ($this->sectionOn('devices') ? (new EmployeeHome($this->db))->myDeviceDetails($contactId, $clientId) : [] as $d) {
             if ($d['warranty_state'] === 'expiring' || ($d['warranty_state'] === 'expired' && $d['warranty_days_left'] !== null && $d['warranty_days_left'] > -30)) {
                 $left = (int) $d['warranty_days_left'];
                 $items[] = $this->item('war' . (int) $d['id'], 'warranty', $d['name'] . ($left < 0 ? ': warranty ended' : ': warranty ends in ' . $left . ' day' . ($left === 1 ? '' : 's')),

@@ -201,7 +201,7 @@ render_page_header('Item analysis · ' . $tia_course['name'], null, $tia_actions
     </section>
 </div>
 
-<script type="application/json" id="tr-page-data"><?= json_encode([
+<script type="application/json" id="tr-page-data"><?= jsonForScript([
     'user_id' => $tia_ctx->userId,
     'course_id' => $tia_course['id'],
     'course_name' => $tia_course['name'],

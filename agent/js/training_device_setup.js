@@ -103,7 +103,7 @@
                 assets.forEach(function (a) {
                     var sub = [a.type, a.serial ? 'SN ' + a.serial : '', a.client_name].filter(Boolean).join(' · ');
                     var who = a.assigned_contact ? 'Assigned to ' + a.assigned_contact.name + (a.assigned_contact.eligible ? '' : ' (not eligible for training)') : 'Not assigned (shared)';
-                    var badge = a.active_kiosk ? el('span', { class: 'badge bg-warning-lt ms-auto', text: 'Enrolled as ' + a.active_kiosk.label }) : null;
+                    var badge = a.active_kiosk ? el('span', { class: 'badge bg-warning-lt ms-auto', text: a.active_kiosk.elsewhere ? 'Enrolled (another department)' : 'Enrolled as ' + a.active_kiosk.label }) : null;
                     var item = el('button', { type: 'button', class: 'list-group-item list-group-item-action d-flex align-items-center gap-3', role: 'option', 'aria-selected': 'false' }, [
                         el('i', { class: 'fas ' + typeIcon(a.type) + ' fa-lg text-secondary', 'aria-hidden': 'true' }),
                         el('span', { class: 'd-flex flex-column' }, [el('strong', { text: a.name }), el('small', { class: 'text-secondary', text: sub }), el('small', { text: who })]),
@@ -140,7 +140,9 @@
                 : 'Shared device: people find their name, then enter their PIN.');
             var rep = $('tr-setup-replace');
             if (a.active_kiosk) {
-                rep.textContent = 'This asset is already enrolled as “' + a.active_kiosk.label + '”. Continuing moves it here and the old setup stops working.';
+                rep.textContent = a.active_kiosk.elsewhere
+                    ? 'This asset is already a training device of another department, so it cannot be moved from here.'
+                    : 'This asset is already enrolled as “' + a.active_kiosk.label + '”. Continuing moves it here and the old setup stops working.';
                 rep.classList.remove('d-none');
             } else {
                 rep.textContent = '';
@@ -284,7 +286,7 @@
                 window.location.replace(u);
             };
             // The sign-out is not optional (A21): the device must not keep a RivetIT session.
-            fetch('/agent/post.php?logout', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }).then(go, go);
+            fetch(data.logout_url || '/agent/post.php?logout', { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' }).then(go, go);
         });
 
         syncLife();

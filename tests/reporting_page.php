@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Administration > Reporting / Power BI over HTTP (real pages, forged sessions, SCRATCH database) and the account lifecycle against a THROWAWAY
@@ -22,9 +23,10 @@ $rootpw = (string) getenv('RIVETIT_TEST_RPT_ROOT_PASSWORD');
 $dump = (string) getenv('RIVETIT_TEST_SCHEMA_DUMP');
 if (!$port || $rootpw === '' || !is_file($dump)) {
     echo "SKIP  needs RIVETIT_TEST_RPT_PORT, RIVETIT_TEST_RPT_ROOT_PASSWORD and RIVETIT_TEST_SCHEMA_DUMP (throwaway mariadb:10.11)\n";
-    exit(0);
+    exit(77);   // IT-RT10: SKIPPED, not a pass
 }
 $dbname = getenv('RIVETIT_TEST_DB_NAME');
+require_once __DIR__ . '/support/test_db_guard.php'; rivetitTestRequirePrivateDb('127.0.0.1', '', (int) $port);   // IT-RT5
 mysqli_report(MYSQLI_REPORT_OFF);
 $srv = new mysqli('127.0.0.1', 'root', $rootpw, '', (int) $port);
 $ok(!$srv->connect_errno, 'throwaway MariaDB reachable');

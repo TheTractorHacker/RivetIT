@@ -40,6 +40,9 @@ set -euo pipefail
 #                               nothing worth keeping (e.g. it was just
 #                               created by install.sh and never used) or the
 #                               box is critically low on disk space.
+#   --strict-safety-backup       Stop (as before) when the safety backup was written but backup.sh
+#                               reports a problem with it (exit 3-6, e.g. 5 = its database dump
+#                               would be refused). Default: warn loudly and go on.
 #   --unattended                 Cron-friendly: output goes to
 #                               /var/log/itflow-restore.log only. Without
 #                               this flag, output goes to both the terminal
@@ -67,8 +70,9 @@ APP_DIR=""
 BACKUP_FILE=""
 PASSPHRASE_FILE=""
 # SETTINGS_KEY_FILE is declared in lib/common.sh (read_manifest_dir uses it).
-CONFIRM_RESTORE=0
+CONFIRM_RESTORE=0; ALLOW_UNAUTH=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
+STRICT_SAFETY_BACKUP=0
 UNATTENDED=0
 
 # Populated later by read_app_config() / decrypt_and_extract() / read_manifest().
@@ -98,6 +102,8 @@ Required:
   --passphrase-file=<path>    600-permission file holding the decryption
                               passphrase. Also used for the pre-restore
                               safety backup unless opted out (see below).
+  --allow-unauthenticated      Accept an archive in the OLD unauthenticated format (written before IT-DS-8). New archives are
+                               integrity-checked before decrypting; this flag skips that for old ones, with a warning.
   --confirm-restore            Required acknowledgment that this overwrites
                               the target database and uploads/ entirely.
 
@@ -114,6 +120,13 @@ Options:
   --no-pre-restore-backup-confirmed
                               Skip taking a safety backup of --app-dir's
                               current state before overwriting it.
+  --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
+                              reports a problem with it (exit 3-6, e.g. 5 = its database dump would
+                              be refused). Default: warn loudly and go on (the archive is kept).
+  --skip-test-import           Do not test-import the dump on an isolated database server before touching the
+                              target. Default: a private temporary server is started for it (or the one named
+                              by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
+                              but fails in the server is refused before anything is dropped.
   --unattended                 Cron-friendly: log file only, no terminal echo.
   --help                       Show this help and exit.
 
@@ -143,8 +156,11 @@ parse_args() {
             --key-file=*)             KEY_FILE_RESTORE="${arg#*=}" ;;
             --key-file-dest=*)        KEY_FILE_DEST="${arg#*=}" ;;
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
+            --allow-unauthenticated)   ALLOW_UNAUTH=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
+            --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
             --unattended)               UNATTENDED=1 ;;
+            --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -181,6 +197,7 @@ validate_args() {
 
     command_exists openssl || die "openssl is required to decrypt --backup but is not on PATH."
     command_exists mysql || die "The mysql client is required to import the database dump but is not on PATH."
+    mysql_require_sandbox
     command_exists rsync || die "rsync is required to restore uploads/ but is not on PATH. Install it: apt-get install rsync"
 }
 
@@ -212,45 +229,37 @@ run_pre_restore_backup() {
     fi
 
     announce "Taking a safety backup of ${APP_DIR}'s CURRENT state via deploy/backup.sh before overwriting anything."
-    if ! "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}"; then
-        die "Pre-restore safety backup failed (see deploy/backup.sh's output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
+    local brc=0 verdict
+    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}" --no-retention || brc=$?
+    verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
+    if [[ "${verdict}" == "fail" ]]; then
+        die "Pre-restore safety backup failed (deploy/backup.sh exited ${brc}; see its output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
+    elif [[ "${verdict}" == "warn" ]]; then
+        # IT-RT15: the archive was written; its dump is probably not restorable by these tools (5/6), but the restore may be the very thing that replaces that database. Go on, loudly.
+        warn "The pre-restore safety backup was written but deploy/backup.sh exited ${brc} (5 = the restore tools would refuse its database dump, 6 = that check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing with the restore; treat that safety archive as possibly NOT restorable. Re-run with --strict-safety-backup to stop in this case."
+    else
+        success "Pre-restore safety backup completed successfully."
     fi
-    success "Pre-restore safety backup completed successfully."
 }
 
 decrypt_and_extract() {
     announce "Decrypting ${BACKUP_FILE}..."
     local combined
-    combined="$(mktemp)"
-    chmod 600 "${combined}"
-    register_tmpfile "${combined}"
 
-    # Archives written by this version use 600000 PBKDF2 iterations; archives from before that used OpenSSL's
-    # default (10000). Try the new count first, then the old one. A wrong count or passphrase fails the openssl
-    # padding check (or, rarely, yields garbage that fails gzip -t), so both are checked before accepting a result.
-    local iter_label
-    DECRYPTED_WITH=""
-    for iter_label in 600000 default; do
-        local -a iter_args=()
-        [[ "${iter_label}" == "default" ]] || iter_args=(-iter "${iter_label}")
-        : > "${combined}"
-        if openssl enc -d -aes-256-cbc -pbkdf2 "${iter_args[@]}" \
-            -in "${BACKUP_FILE}" -out "${combined}" \
-            -pass file:"${PASSPHRASE_FILE}" 2>/dev/null && gzip -t "${combined}" 2>/dev/null; then
-            DECRYPTED_WITH="${iter_label}"
-            break
-        fi
-    done
-    if [[ -z "${DECRYPTED_WITH}" ]]; then
-        die "Decryption failed. Either --passphrase-file doesn't match the passphrase ${BACKUP_FILE} was encrypted with, or the file is corrupt."
+    # IT-DS-8: authenticated archives are verified (HMAC) before anything is decrypted; old ones need --allow-unauthenticated.
+    local aedir; aedir="$(mktemp -d)"; chmod 700 "${aedir}"; register_tmpfile "${aedir}"
+    if ! rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${aedir}" "${ALLOW_UNAUTH}"; then
+        die "Decryption refused. See the message above: the archive failed authentication, is an old unauthenticated one, or --passphrase-file is wrong."
     fi
-    success "Decrypted OK (PBKDF2 iterations: ${DECRYPTED_WITH})."
+    combined="${aedir}/combined.tar.gz"
+    DECRYPTED_WITH="${RIVETIT_AE_FORMAT}"
+    success "Decrypted OK (format: ${DECRYPTED_WITH})."
 
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"
 
     info "Extracting archive..."
-    if ! tar -xzf "${combined}" -C "${EXTRACT_DIR}"; then
+    if ! tar -xzf "${combined}" -C "${EXTRACT_DIR}" --no-same-owner; then
         die "tar extraction failed. ${BACKUP_FILE} may be corrupt, or --passphrase-file decrypted it into garbage (wrong passphrase can produce a file that 'looks' decrypted but isn't valid gzip)."
     fi
 
@@ -279,20 +288,34 @@ read_manifest() {
     read_manifest_dir "${EXTRACT_DIR}" "${PASSPHRASE_FILE}"
 }
 
-import_database() {
-    announce "Importing $(basename "${SQL_FILE}") into database '${DB_NAME}'. This replaces every table the dump contains."
-    local defaults_file
-    defaults_file="$(mktemp)"
-    chmod 600 "${defaults_file}"
-    register_tmpfile "${defaults_file}"
-    cat > "${defaults_file}" <<EOF
+# restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
+RESTORE_DEFAULTS_FILE=""
+restore_defaults_file() {
+    [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
+    RESTORE_DEFAULTS_FILE="$(mktemp)"
+    chmod 600 "${RESTORE_DEFAULTS_FILE}"
+    register_tmpfile "${RESTORE_DEFAULTS_FILE}"
+    cat > "${RESTORE_DEFAULTS_FILE}" <<EOF
 [client]
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
 EOF
+}
 
-    if ! mysql --defaults-extra-file="${defaults_file}" "${DB_NAME}" < "${SQL_FILE}"; then
+# preflight_database(): IT-RT5 - the dump is checked (statement allowlist + test import on an isolated server) BEFORE the pre-restore safety backup
+# is taken, so a refused dump no longer costs a full backup on a nearly full disk. Nothing in the target is touched.
+preflight_database() {
+    restore_defaults_file
+    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+}
+
+import_database() {
+    announce "Importing $(basename "${SQL_FILE}") into database '${DB_NAME}'. This replaces every table the dump contains."
+    restore_defaults_file
+    local defaults_file="${RESTORE_DEFAULTS_FILE}"
+
+    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${SQL_FILE}"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored, and no pre-restore safety backup was taken. Investigate manually before running the app."
         else
@@ -310,19 +333,7 @@ restore_uploads() {
     fi
 
     announce "Replacing ${APP_DIR}/uploads with the backup's uploads/ (rsync --delete — anything added since the backup that isn't in it will be removed)."
-    mkdir -p "${APP_DIR}/uploads"
-    if ! rsync -a --delete "${src_uploads}/" "${APP_DIR}/uploads/"; then
-        die "rsync failed while restoring uploads/. The database has already been imported at this point — investigate the uploads/ mismatch manually."
-    fi
-
-    info "Restoring ownership (www-data:www-data) and permissions under ${APP_DIR}/uploads..."
-    chown -R www-data:www-data "${APP_DIR}/uploads"
-    find "${APP_DIR}/uploads" -type d -exec chmod 750 {} +
-    find "${APP_DIR}/uploads" -type f -exec chmod 640 {} +
-    # Same widening install.sh applies: uploads/ needs to stay writable by
-    # the www-data group for the app to save new files into it.
-    chmod -R u+rwX,g+rwX "${APP_DIR}/uploads"
-    success "uploads/ restored."
+    rivetit_sync_uploads "${src_uploads}" "${APP_DIR}"
 }
 
 # restore_postgres(): RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8.3. Only when THIS archive's manifest
@@ -336,29 +347,30 @@ restore_postgres() {
         echo is_array($m) ? (string) ($m["rmm_postgres_member"] ?? "") : "";
     ' -- "${EXTRACT_DIR}/backup-manifest.json" 2>/dev/null)"
     [[ -n "${member}" ]] || return 0   # this backup's data store was 'mariadb' (or has no manifest): nothing to do
+    # The member name comes from the archive's manifest (not authenticated): a plain file name only, never a path (IT-DS-28).
+    [[ "${member}" =~ ^[A-Za-z0-9._-]{1,128}$ && "${member}" != .* ]] || die "The manifest names an unusable PostgreSQL dump member; refusing to use it."
     local dump_file="${EXTRACT_DIR}/${member}"
     [[ -f "${dump_file}" ]] || die "The manifest names a PostgreSQL dump member (${member}) but it is not inside the archive. The restore stopped before touching PostgreSQL; the control database has already been imported."
 
     announce "This backup includes an RMM PostgreSQL dump (${member}). Restoring it into the RMM PostgreSQL store."
     local env_lines
-    if ! env_lines="$(php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
+    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
         die "Could not read the RMM PostgreSQL connection from the restored control database (pg_dump_env.php failed); see its stderr above. The control database was restored; PostgreSQL was not."
     fi
     if [[ -z "${env_lines}" ]]; then
         die "The manifest says this backup includes a PostgreSQL dump, but the restored control database's data store setting is not 'postgres'. Investigate before trusting this restore (the setting may have changed between the backup and this archive, or the restore target is wrong)."
     fi
-    (
-        eval "${env_lines}"
-        trap 'shred -u "${PGPASSFILE}" 2>/dev/null || rm -f "${PGPASSFILE}"' EXIT
-        info "Restoring into ${RIVETCORE_PG_DATABASE} (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
-        RMM_PG_RESTORE_CLEAN=1 "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-postgres-restore.sh" < "${dump_file}"
-    )
+    # Root runs the root-owned copy of the restore script with values from the web user's helper, validated (no eval, no path from the app).
+    local pgscript
+    pgscript="$(rivetit_rmm_script rmm-postgres-restore.sh)" || die "No trusted rmm-postgres-restore.sh; the control database was restored, PostgreSQL was not."
+    info "Restoring into the RMM PostgreSQL store (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
+    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" "${pgscript}" < "${dump_file}" )
     local rc=$?
     [[ ${rc} -eq 0 ]] || die "rmm-postgres-restore.sh failed (exit ${rc}, see above). The control database has already been imported; PostgreSQL may now be partially restored. Fix the cause and re-run restore.sh, or restore PostgreSQL by hand from ${dump_file}."
     success "RMM PostgreSQL store restored."
 
     info "Reconciling the control database against the restored PostgreSQL store (read-only)..."
-    if ! php "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-store-verify.php" --bootstrap="${APP_DIR}/includes/rmm_store_cli_bootstrap.php"; then
+    if ! as_app_user "${APP_DIR}" php "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-store-verify.php" --bootstrap="${APP_DIR}/includes/rmm_store_cli_bootstrap.php"; then
         warn "rmm-store-verify.php reported findings (see above) or could not run - review them before trusting the RMM history (orphan rows, ledger drift and a hot store older/newer than the control database are all explained in docs/rmm/POSTGRES.md section 8.6). This does NOT fail the restore: both databases are already restored."
     fi
 }
@@ -373,13 +385,16 @@ main() {
 
     read_app_config "${APP_DIR}"
     # The key file backup.sh writes next to the archive is used automatically unless one was named.
-    if [[ -z "${SETTINGS_KEY_FILE}" && -f "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
+    if [[ -z "${SETTINGS_KEY_FILE}" && -L "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
+        warn "Ignoring ${BACKUP_FILE%.tar.gz.enc}.settings-key: it is a symlink (the backup directory is writable by the web user). Pass the real file with --settings-key-file."
+    elif [[ -z "${SETTINGS_KEY_FILE}" && -f "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
         SETTINGS_KEY_FILE="${BACKUP_FILE%.tar.gz.enc}.settings-key"
         info "Found the settings-key file next to the archive: ${SETTINGS_KEY_FILE}"
     fi
-    run_pre_restore_backup
     decrypt_and_extract
     read_manifest
+    preflight_database
+    run_pre_restore_backup
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"

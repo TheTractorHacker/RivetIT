@@ -12,6 +12,7 @@
  */
 
 require_once __DIR__ . '/event_bus.php';   // rivetCoreDb(), rivetWebhookUrlPolicy()
+require_once __DIR__ . '/rmm_longpoll_guard.php';   // rivetRmmRawAuthorization()
 
 use ITFlow\Core\Adapter\Endpoint\EndpointAccessPolicy;
 use ITFlow\Core\Adapter\Endpoint\EndpointAssets;
@@ -67,9 +68,16 @@ function rivetRmmModule($mysqli = null): RmmModule
         // calls it; without it a due step would stay due and never be recorded as sent.
         'escalation' => new EndpointEscalation($mysqli),
     ];
+    // RivetCore 1.0.0-rc.80: the rmm.exec.* audit rows (requests, approvals, refusals, suspensions, outcomes) go through the edition's audit writer so they carry the
+    // request facts and fan out to the event bus; it writes to the module's own database (the execution audit reader and the outcome reconciliation read audit_events there).
+    if (class_exists(\RivetCore\Audit\AuditService::class)) {
+        $options['audit_service'] = \ITFlow\Audit\AuditService::coreService($mysqli);
+    }
     // RivetCore 1.0.0-rc.44 customizable frameworks: the selected profile's retention minimums. Lazy and tolerant: no profile selected, or the compliance tables
     // not installed yet, means no minimum (RetentionFloors treats a failed read as "none"); it adds nothing until an administrator selects a framework.
-    if (class_exists(\RivetCore\Compliance\Profile\FrameworkProfileStore::class)) {
+    // profilesReady() first: on a database that has not run Core migration 0046 the store read throws (table compliance_profile_selection missing)
+    // and every check-in logged "compliance retention floors unavailable" (cron.php already guards the same way).
+    if (class_exists(\RivetCore\Compliance\Profile\FrameworkProfileStore::class) && \ITFlow\Compliance\ComplianceService::profilesReady($mysqli)) {
         $options['retention_floors'] = \RivetCore\Compliance\Profile\RetentionFloors::fromStore(\ITFlow\Compliance\ComplianceService::profiles($mysqli));
     }
     if (defined('EA_BINARY_MAX_BYTES')) {
@@ -237,6 +245,9 @@ function rivetRmmAutoNav(?int $userId = null): array
         ['scripts', '/agent/rmm_starter_pack.php', 'Starter pack', 'fa-box-open', ['rmm_starter_pack.php'], 'automation'],
         ['scripts', '/agent/rmm_schedules.php', 'Schedules', 'fa-clock', ['rmm_schedules.php'], 'automation'],
         ['scripts', '/agent/rmm_approvals.php', 'Approvals', 'fa-user-check', ['rmm_approvals.php'], 'automation'],
+        // RivetCore 1.0.0-rc.80: the emergency suspension and the execution policy (everyone who views devices sees the suspensions), and the execution audit (rmm.audit.read)
+        ['scripts', '/agent/rmm_exec_control.php', 'Execution control', 'fa-shield-alt', ['rmm_exec_control.php'], 'automation'],
+        ['scripts', '/agent/rmm_exec_audit.php', 'Execution audit', 'fa-clipboard-list', ['rmm_exec_audit.php'], 'automation'],
         ['scripts', '/agent/rmm_fields.php', 'Custom fields', 'fa-tags', ['rmm_fields.php'], 'automation'],
         ['alerting', '/agent/rmm_agent_alerts.php', 'Agent alerts', 'fa-bell', ['rmm_agent_alerts.php'], 'alerting'],
         ['alerting', '/agent/rmm_maintenance.php', 'Maintenance windows', 'fa-wrench', ['rmm_maintenance.php'], 'alerting'],
@@ -248,6 +259,7 @@ function rivetRmmAutoNav(?int $userId = null): array
         // viewers read-only and lets whoever has rmm.patch.manage change them; the page and every handler check again.
         ['patching', '/agent/rmm_patches.php', 'Patch compliance', 'fa-shield-alt', ['rmm_patches.php'], 'patching'],
         ['patching', '/agent/rmm_patch_updates.php', 'Patch approvals', 'fa-check-double', ['rmm_patch_updates.php'], 'patching'],
+        ['patching', '/agent/rmm_linux_fleet.php', 'Linux fleet', 'fa-server', ['rmm_linux_fleet.php'], 'patching'],
         ['patching', '/agent/rmm_patch_policies.php', 'Patch policies', 'fa-calendar-check', ['rmm_patch_policies.php'], 'patching'],
         // RMM Phase 5 (RivetCore 1.0.0-rc.21), sub-switch `software_deploy` (off by default): the catalog, the assignments and the deployed-versus-expected report need the software-view
         // ability (any RMM viewer sees them read-only; the buttons need rmm.software.manage / deploy). The pages and every handler check again.
@@ -260,7 +272,9 @@ function rivetRmmAutoNav(?int $userId = null): array
     ];
     $abilities = ['/agent/rmm_logs.php' => \RivetCore\Rmm\Authz\RmmAbility::JOB_RUN_SAVED, '/agent/rmm_log_rules.php' => \RivetCore\Rmm\Authz\RmmAbility::ALERT_MANAGE,
         '/agent/rmm_starter_pack.php' => \RivetCore\Rmm\Authz\RmmAbility::ADMIN,
+        '/agent/rmm_exec_audit.php' => \RivetCore\Rmm\Authz\RmmAbility::AUDIT_READ,
         '/agent/rmm_patches.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW, '/agent/rmm_patch_updates.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW, '/agent/rmm_patch_policies.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW,
+        '/agent/rmm_linux_fleet.php' => \RivetCore\Rmm\Authz\RmmAbility::PATCH_VIEW,
         '/agent/rmm_software.php' => \RivetCore\Rmm\Authz\RmmAbility::SOFTWARE_VIEW, '/agent/rmm_software_assignments.php' => \RivetCore\Rmm\Authz\RmmAbility::SOFTWARE_VIEW, '/agent/rmm_software_report.php' => \RivetCore\Rmm\Authz\RmmAbility::SOFTWARE_VIEW,
         '/agent/rmm_hypervisors.php' => \RivetCore\Rmm\Authz\RmmAbility::HYPERVISOR_VIEW];
     $out = [];
@@ -332,6 +346,25 @@ function rivetRmmHousekeeping($mysqli): array
     return rivetRmmModule($mysqli)->housekeeping()->run();
 }
 
+/** IT-RMM-4 interim guard (see ScriptLibraryPolicy::blocksRestrictedWrite()): true when this request would create a fleet-wide library script as a client-restricted user. @param list<string|int> $segments */
+function rivetRmmScriptCreateBlocked(\mysqli $mysqli, int $userId, string $method, array $segments): bool
+{
+    if (strtoupper($method) !== 'POST' || count($segments) !== 1 || (string) $segments[0] !== 'scripts') {
+        return false;
+    }
+    $visible = (new \ITFlow\Core\Adapter\Endpoint\EndpointTenancy(rivetCoreDb($mysqli)))->visibleClientIds($userId);
+
+    return \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::blocksRestrictedWrite($method, $segments, $visible);
+}
+
+/** IT-RT2 (IT-RMM-4): true when this user is restricted to some clients and so may not write to the shared scripts (legacy page, its import and the sync). */
+function rivetRmmLegacyScriptWriteBlocked(\mysqli $mysqli, int $userId): bool
+{
+    $visible = (new \ITFlow\Core\Adapter\Endpoint\EndpointTenancy(rivetCoreDb($mysqli)))->visibleClientIds($userId);
+
+    return \ITFlow\Core\Adapter\Endpoint\ScriptLibraryPolicy::blocksRestrictedLegacyWrite($visible);
+}
+
 /** The authenticated technician for the REST API and the web handlers. */
 function rivetRmmPrincipal(int $userId, string $userName): RmmPrincipal
 {
@@ -355,11 +388,7 @@ function rivetRmmRequest(string $endpoint, array $pathSegments = []): RmmRequest
     if (isset($_SERVER['CONTENT_TYPE'])) {
         $headers['content-type'] = (string) $_SERVER['CONTENT_TYPE'];
     }
-    $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-    if ($auth === '' && function_exists('getallheaders')) {
-        $all = getallheaders();
-        $auth = $all['Authorization'] ?? $all['authorization'] ?? '';
-    }
+    $auth = rivetRmmRawAuthorization();
     if ($auth !== '') {
         $headers['authorization'] = (string) $auth;
     }
