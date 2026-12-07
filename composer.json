@@ -24,10 +24,19 @@
             "ITFlow\\": "src/"
         }
     },
-    "repositories": [{
-        "name": "rivet-core",
-        "type": "vcs",
-        "url": "https://github.com/TheTractorHacker/rivet-core",
-        "no-api": true
-    }]
+    "repositories": [
+        {
+            "name": "rivet-core",
+            "type": "vcs",
+            "url": "https://github.com/TheTractorHacker/rivet-core",
+            "no-api": true
+        }
+    ],
+    "config": {
+        "audit": {
+            "ignore": {
+                "PKSA-s52d-n7sx-trsg": "GHSA-f4rf-6ghj-mhr6 (Low): only the SDK OAuthProxyMiddleware/ClientRegistrationMiddleware are affected; RivetIT does not use them (own OAuthService). Porting to mcp/sdk 0.9+ means rewriting the mcp_server/index.php auth stack; tracked for after launch."
+            }
+        }
+    }
 }

@@ -6,6 +6,7 @@ continues unchanged.
 
 ## [Unreleased]
 
+- **Dependency security update.** PHPMailer 7.2.0 to 7.5.0 (eight advisories fixed in 7.4.0: header injection through Priority/type/DKIM properties, address handling, html2text ReDoS), moment 2.29.4 to 2.31.0 (locale-name path traversal), and patch updates to aws-sdk-php, guzzle, predis, firebase/php-jwt and nyholm/psr7. The one remaining composer advisory (mcp/sdk GHSA-f4rf-6ghj-mhr6, Low) only affects the SDK's OAuth proxy and registration middleware, which RivetIT does not use; it is recorded as an audit exception in composer.json.
 - **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
