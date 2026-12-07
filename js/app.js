@@ -292,6 +292,8 @@ function initSelect2Widgets() {
         };
         var ph = el.getAttribute('data-placeholder');
         if (ph) { opts.placeholder = ph; }
+        // Inside a scrolling table (.table-responsive) the open list would be clipped by the table, so attach it to the page body instead.
+        if (el.closest('.table-responsive') && !el.closest('.modal')) { opts.dropdownParent = 'body'; }
         if (!el.multiple && el.tagName === 'SELECT') {
             // A single select must behave like a dropdown, not like a text box:
             //  - an empty-valued "- Choose a Template -" row is a placeholder, not a choice, so it is not listed again in the open list
