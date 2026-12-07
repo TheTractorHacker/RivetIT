@@ -382,7 +382,7 @@
     function openMesh(view, force) {
         // The tab is opened inside the click (a browser blocks one opened after the asynchronous launch call), then sent to the session when the launch answers.
         var L = window.RivetRmmLaunch;
-        var tab = L.begin();
+        var tab = L.begin({ console: true });
         say(meshStatus, 'Opening the ' + view + ' session...', 'info');
         post('mesh', L.withConsole({ view: view, force: force ? '1' : '' })).then(function (d) {
             if (d.success && d.console) {

@@ -43,10 +43,23 @@ a Windows policy. Real enforcement is on the MeshCentral side: give technicians'
 only way in. A "notify" client policy is a banner shown to the technician; it does not notify the person at the device. An "approve" policy is
 currently a refusal.
 
+## Switching it off
+
+With the switch off the two routes answer `404` (JSON, `no-store`) from a state-file check, before any module is built. **Accepted loss:** a console
+session already running when the switch is turned off cannot send its end-of-session report (`/events` is closed too), so that one session has a
+start record in the audit log and no end record. Redeems of unused codes also fail from that moment; a technician simply uses **Open in browser
+instead** or switches it back on.
+
+## Deploying
+
+Install the new package **before** the database update: run `composer install --no-dev` so that `rivet/rivet-core` 1.0.0-rc.82 is on disk, then
+Administration > Updates (or `scripts/update_cli.php --update_db`). DB step 2.6.251 runs Core migration 0058 and does not advance if the package is
+not installed yet (it retries). `deploy/update.sh` / `update_cli.php` already runs composer first.
+
 ## Where Connect is wired
 
 The asset page's RMM panel (Remote button), the endpoint device page (Remote session) and the Remote tab's Mesh card (Desktop, Terminal, Files).
-The older per-link Connect dropdown for third-party RMM integrations is unchanged and never uses the console.
+The older per-link Connect dropdown for third-party RMM integrations (and the legacy asset page that uses it) is unchanged: it keeps the stock tab-opening launch and never uses the console.
 
 ## Web server and network
 
@@ -57,7 +70,10 @@ location is needed**, and nothing in `deploy/` changes. Check these on the serve
   network that sets `X-Forwarded-Proto: https` (the rule the agent API uses). A TLS-terminating nginx on the same host that passes
   `fastcgi_param HTTPS on` (or a front proxy on a private address that sets `X-Forwarded-Proto https`) is enough. A forged
   `X-Forwarded-Proto` from a public address does not count.
-* **Client address and rate limits** are per address (20 redeems a minute, then `429` with `Retry-After`). Set Administration > Security >
+* **Pass the scheme.** In the vhost that serves the site, tell PHP the scheme the client used, for example `fastcgi_param HTTPS $https if_not_empty;` plus
+  `fastcgi_param HTTP_X_FORWARDED_PROTO $scheme;` (or `proxy_set_header X-Forwarded-Proto $scheme;` on a front proxy). Use `$scheme`, never a fixed
+  `https`, so a request that really arrived over plain http is still refused.
+* **Client address and rate limits** are per address (Core: 20 redeems a minute; RivetIT adds a ceiling of 60 requests a minute per address, an IPv6 /64 counting as one, over both routes including `/events`; over either, `429` with `Retry-After`). Set Administration > Security >
   *Network path* (proxy hops / Cloudflare) so the address is the technician's, not the proxy's; otherwise every technician shares one budget.
 * **Never log the request body.** It is a credential. nginx does not log bodies by default; make sure no `log_format` of yours uses
   `$request_body`, and that no WAF or APM agent captures bodies for `/api/v1/endpoint_console/`.

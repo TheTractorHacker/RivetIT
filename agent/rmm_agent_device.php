@@ -243,7 +243,7 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
     var r = document.getElementById('ea-remote');
     // The tab is opened inside the click (a browser blocks one opened after the asynchronous launch call: js/rmm_launch.js), then sent to the session when the launch answers.
     var launch = function (force) {
-        var L = window.RivetRmmLaunch, tab = L.begin();
+        var L = window.RivetRmmLaunch, tab = L.begin({console: true});
         post('remote', L.withConsole(force ? {force: '1'} : {})).then(function (d) {
             if (d.success && d.console) {
                 // Optional Rivet Console (js/rmm_launch.js): msg() rewrites the line, the panel is appended after it.

@@ -27,8 +27,10 @@
     var downloadUrl = self ? (self.getAttribute('data-console-download') || '') : '';
     function httpsUrl(u) { return typeof u === 'string' && /^https:\/\/[^\s]+$/i.test(u) ? u : ''; }
 
-    function begin() {
-        if (consoleOn) {
+    // begin({console: true}) is for a caller that sends console=1 with its launch (withConsole) and handles the answer with present(): it opens no blank tab.
+    // A caller that does not (the legacy asset page) keeps the blank tab opened inside the click, so its launch is never popup-blocked.
+    function begin(opts) {
+        if (consoleOn && opts && opts.console === true) {
             // No blank tab for the console. A launch that still comes back as a plain URL (the switch was turned off after this page loaded) is tried in a new tab.
             return {
                 go: function (url) { try { return !!window.open(url, '_blank', 'noopener,noreferrer'); } catch (e) { return false; } },
@@ -124,9 +126,9 @@
         });
         box.appendChild(again);
         host.appendChild(box);
-        // A single-use code is good for 60 seconds: drop it after that, the button then says so instead of opening a dead deepLink.
+        // A single-use code is good for 60 seconds: drop it after that, the button then says so instead of opening a dead link.
         window.setTimeout(function () {
-            deepLink = null; openBtn.disabled = true; note.textContent = 'This deepLink has expired. Use Try again.';
+            deepLink = null; openBtn.disabled = true; note.textContent = 'This link has expired. Use Try again.';
         }, 60000);
         open();
         return true;

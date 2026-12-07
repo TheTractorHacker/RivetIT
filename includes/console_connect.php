@@ -57,7 +57,13 @@ function rivetConsoleValidateDownloadUrl(string $raw): array
         return [null, $bad];
     }
     // A launch code is 43 characters of base64url; nothing shaped like one (or like the deep link itself) may be stored as a download link.
-    if (preg_match('/[A-Za-z0-9_-]{43}/', $v) === 1 || stripos($v, 'rivetconsole') !== false || stripos($v, 'code=') !== false) {
+    $codeShaped = false;
+    foreach (explode('/', (string) ($p['path'] ?? '')) as $segment) {
+        if (preg_match('/^[A-Za-z0-9_-]{43}$/D', $segment) === 1) {
+            $codeShaped = true;   // a whole path segment that looks like a launch code; a long file name with dots or more characters is fine
+        }
+    }
+    if ($codeShaped || stripos($v, 'rivetconsole') !== false || stripos($v, 'code=') !== false) {
         return [null, 'console_download_url must be a plain download page address; it must not contain a launch code.'];
     }
     $path = (string) ($p['path'] ?? '');
@@ -162,6 +168,16 @@ function rivetConsoleDispatch(array $pathSegments): void
     }
     header('Content-Type: application/json');
     header('Cache-Control: no-store');
+    // Switch off (the default): the route does not exist. State-file read first (no module build while it is off); in-flight sessions' end-of-session reports are an accepted loss.
+    if (!rivetRmmFeatureOn('remote_console')) {
+        (new \RivetCore\Rmm\Http\SapiEmitter())->emit(\RivetCore\Rmm\Http\RmmResponse::json(404, ['ok' => false, 'error' => 'not_found']));
+        exit;
+    }
+    // An edition-side per-address ceiling for BOTH routes (Core limits redeem per address itself; events are limited per session only): an IPv6 /64 is one bucket.
+    if (!api_rate_limit('console_ip:' . rivetAddressBucket((string) $session_ip), 60, 60, false, true)) {
+        (new \RivetCore\Rmm\Http\SapiEmitter())->emit(\RivetCore\Rmm\Http\RmmResponse::json(429, ['ok' => false, 'error' => 'rate_limited'], ['Retry-After' => (string) api_rate_limit_retry_after()]));
+        exit;
+    }
     try {
         $api = rivetRmmModule()->consoleApi(static fn (string $bucket, int $limit, int $window): bool => api_rate_limit($bucket, $limit, $window, false, true));
         $response = $api->handle(rivetRmmRequest('endpoint_console', $pathSegments));

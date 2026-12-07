@@ -28,6 +28,12 @@ $ok($v === '' && $e === null, 'download link: empty means the default');
 $ok($v === 'https://github.com/TheTractorHacker/rivet-mesh/releases/latest' && $e === null, 'download link: the releases page is accepted');
 [$v, $e] = rivetConsoleValidateDownloadUrl('  https://Downloads.Example.com:8443/rivet/console.msi ');
 $ok($v === 'https://downloads.example.com:8443/rivet/console.msi' && $e === null, 'download link: host lower-cased, port and path kept');
+foreach (['https://github.com/TheTractorHacker/rivet-mesh/releases/download/v0.1.0/Rivet-Console-Setup-0.1.0-x64-windows-installer-signed.msi' => 'a long GitHub asset file name',
+    'https://example.com/' . str_repeat('a', 44) => 'a 44-character segment', 'https://example.com/' . str_repeat('a', 42) => 'a 42-character segment', 'https://example.com/' . str_repeat('a', 43) . '.msi' => 'a 43-character name with an extension',
+    'https://example.com/releases/' . str_repeat('x-', 30) . 'y/latest' => 'a long hyphenated folder'] as $good => $why) {
+    [$v, $e] = rivetConsoleValidateDownloadUrl($good);
+    $ok($e === null && is_string($v) && $v !== '', "download link accepted: $why");
+}
 foreach (['http://example.com/x' => 'plain http', 'ftp://example.com/x' => 'ftp', 'https://u:p@example.com/x' => 'user info', 'https://example.com/x?a=1' => 'query', 'https://example.com/x#f' => 'fragment',
     'https://example.com/ x' => 'space', 'javascript:alert(1)' => 'javascript', 'rivetconsole://connect?v=1' => 'deep link', '//example.com/x' => 'scheme-relative', 'https://exa mple.com' => 'space in host',
     'https://example.com/' . str_repeat('A', 43) => 'a launch-code-shaped path', 'https://example.com/download/code=x' => 'code= in the path', 'https://' . str_repeat('a', 260) . '.com' => 'too long',
@@ -138,6 +144,19 @@ $msgAfter = function (string $sid) use ($strict): string {   // the card's messa
 };
 
 // ---------------------------------------------------------------- 1. switch OFF (the default): the old behaviour
+$postRaw = function (string $base, string $path, string $body, array $headers = ['Content-Type: application/json'], string $method = 'POST'): array {
+    $ch = curl_init($base . $path);
+    curl_setopt_array($ch, [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HEADER => true, CURLOPT_TIMEOUT => 30, CURLOPT_HTTPHEADER => $headers]);
+    if ($method === 'POST') { curl_setopt($ch, CURLOPT_POSTFIELDS, $body); }
+    $raw = curl_exec($ch); $hs = curl_getinfo($ch, CURLINFO_HEADER_SIZE); $c = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE); curl_close($ch);
+
+    return [$c, (string) substr((string) $raw, $hs), (string) substr((string) $raw, 0, $hs)];
+};
+[$c, $b, $h] = $postRaw($lab, '/api/v1/endpoint_console/redeem', '{"code":"' . str_repeat('A', 43) . '"}');
+$ok($c === 404 && stripos($h, 'cache-control: no-store') !== false && stripos($h, 'access-control-') === false && (json_decode($b, true)['error'] ?? '') === 'not_found', "switch off: redeem is a 404 JSON, no-store, no CORS ($c)");
+[$c] = $postRaw($lab, '/api/v1/endpoint_console/events', '{}', ['Content-Type: application/json', 'Authorization: Bearer ' . str_repeat('x', 43)]);
+$ok($c === 404, "switch off: events is a 404 too ($c)");
+$ok((int) $one("SELECT COUNT(*) FROM audit_events WHERE action LIKE 'console_%'") === 0, 'switch off: the closed route wrote no audit row');
 $ok(!$isOn(), 'the switch is OFF by default');
 [$c, $off] = $launch($sAdmin);
 $ok($c === 200 && !empty($off['success']) && isset($off['url'], $off['session_id']) && !array_key_exists('console', $off), "switch off: stock launch (200), url + session_id, no console member");
@@ -252,6 +271,10 @@ if ($rl === null) {
     $codes = [];
     for ($i = 0; $i < 30; $i++) { [$c] = $redeem($lab2, str_repeat('C', 43)); $codes[] = $c; }
     $ok(in_array(429, $codes, true) && $codes[0] === 400 && array_search(429, $codes, true) >= 19, 'rate limit: 429 after the per-address budget (' . implode(',', array_unique($codes)) . ')');
+    // the edition ceiling (60 a minute per address bucket) covers /events as well, which Core only limits per session
+    $ev = [];
+    for ($i = 0; $i < 70; $i++) { [$c] = $post($lab2, '/api/v1/endpoint_console/events', '{}', ['Content-Type: application/json', 'Authorization: Bearer ' . str_repeat('x', 43)]); $ev[] = $c; }
+    $ok(in_array(401, $ev, true) && in_array(429, $ev, true), 'rate limit: the edition per-address ceiling also stops /events (' . implode(',', array_unique($ev)) . ')');
     [$c, $b, $h] = $redeem($lab2, str_repeat('C', 43));
     $ok($c === 429 && stripos($h, 'retry-after') !== false && stripos($h, 'cache-control: no-store') !== false && (json_decode($b, true)['error'] ?? '') === 'rate_limited', 'rate limit: the 429 has Retry-After and no-store');
 }
