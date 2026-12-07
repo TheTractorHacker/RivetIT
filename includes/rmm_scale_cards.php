@@ -144,6 +144,34 @@ function rivetRmmUiScaleCards(array $c): string
             : (int) $caps['services'] . ' of ' . (int) $caps['total'] . ' enrolled devices have announced the service manager, ' . (int) $caps['processes'] . ' the process manager and ' . (int) $caps['logs'] . ' log collection. Older agents simply do not announce them; update the agent to add devices.') . '</p>';
     $out .= rivetRmmScaleCard('remote-tools', 'terminal', 'Remote tools', !empty($feat['remote_tools']), $body);
 
+    // ------------------------------------------------------------------------------------------------------------------ 1b. Rivet Console (optional, off by default)
+    // The switch is Core's `remote_console` feature, the public address is Core's `console_public_url`; the download link is this edition's (platform setting). The handler is
+    // admin/post/settings_endpoint_agent.php (save_console_settings); Core validates, authorizes and audits the first two.
+    if (isset($c['console'])) {
+        $con = $c['console'];
+        $oc = $o('rivet-console');
+        $pubVal = array_key_exists('console_public_url', $oc) ? (string) $oc['console_public_url'] : (string) $con['public_url'];
+        $dlVal = array_key_exists('console_download_url', $oc) ? (string) $oc['console_download_url'] : (string) $con['download_url'];
+        $conOn = !empty($feat['remote_console']);
+        $warn = ($conOn && (string) $con['public_url'] === '')
+            ? '<div class="alert alert-warning py-2" role="status">Console launches are refused until the public address below is set.</div>' : '';
+        $body = $m('rivet-console') . $warn
+            . '<p class="small text-muted">The Rivet Console is an optional Windows app that opens a MeshCentral session from the Connect button without a second sign-in. It needs the app on the technician\'s PC; '
+            . 'the stock MeshCentral launch stays available, and turning this off restores today\'s behaviour for everyone. Mesh accounts, device groups and rights are made in MeshCentral by an operator; '
+            . htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' does not create them.' . $moduleNote . ' See <code>docs/CONSOLE_CONNECT.md</code>.</p>'
+            . '<form action="post.php" method="post" autocomplete="off">' . $csrf
+            . rivetRmmScaleSwitch('rc_on', 'feature_remote_console', 'Offer the Rivet Console on the Connect button <code>remote_console</code>', $conOn,
+                'Off by default. While off, nothing about the console is shown or sent. Who may connect, the department limits, step-up and the audit log are the same as for the MeshCentral launch; this adds no new permission.')
+            . '<div class="row g-3 mb-2"><div class="col-lg-6"><label class="form-label" for="rc_pub">Public address of this site <code>console_public_url</code></label>'
+            . '<input type="text" class="form-control" id="rc_pub" name="console_public_url" maxlength="255" value="' . rmmH($pubVal) . '" placeholder="https://rmm.example.com" aria-describedby="rc_pub_h" inputmode="url">'
+            . '<div class="form-text" id="rc_pub_h">The https address technician PCs can reach this site at, with no path or user name. The console redeems its one-time link there, so it is never taken from the request.</div></div>'
+            . '<div class="col-lg-6"><label class="form-label" for="rc_dl">Download link <code>console_download_url</code></label>'
+            . '<input type="text" class="form-control" id="rc_dl" name="console_download_url" maxlength="255" value="' . rmmH($dlVal) . '" placeholder="' . rmmH(RIVET_CONSOLE_DEFAULT_DOWNLOAD_URL) . '" aria-describedby="rc_dl_h" inputmode="url">'
+            . '<div class="form-text" id="rc_dl_h">Where "Download Rivet Console" points. https only; leave empty for the project\'s releases page. Never put a launch code in it.</div></div></div>'
+            . '<button type="submit" name="save_console_settings" class="btn btn-primary mt-2"><i class="fas fa-save me-1" aria-hidden="true"></i>Save Rivet Console settings</button></form>';
+        $out .= rivetRmmScaleCard('rivet-console', 'plug', 'Rivet Console', $conOn, $body);
+    }
+
     // ------------------------------------------------------------------------------------------------------------------ 2. File transfer
     $oFt = $o('file-transfer');
     $t = $c['transfer'];

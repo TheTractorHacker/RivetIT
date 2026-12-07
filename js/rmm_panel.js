@@ -184,7 +184,12 @@
     function openRemote(force) {
         var L = window.RivetRmmLaunch;
         var tab = L.begin();
-        post('remote', force ? { force: '1' } : {}).then(function (d) {
+        post('remote', L.withConsole(force ? { force: '1' } : {})).then(function (d) {
+            if (d.success && d.console) {
+                // Optional Rivet Console (js/rmm_launch.js): say() first, it rewrites the message; the panel is appended after it.
+                say('Remote session ready.', true);
+                if (L.present(d, { host: msg, retry: function () { openRemote(false); } })) { return; }
+            }
             if (d.success && d.url) {
                 if (tab.go(d.url)) { say('Remote session opened.', true); return; }
                 say('Your browser blocked the new tab.', false, L.link(d.url, 'Open remote session'));

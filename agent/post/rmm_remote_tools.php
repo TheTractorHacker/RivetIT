@@ -21,6 +21,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_user_session.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_rem_ui.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/console_connect.php';
 
 use RivetCore\Rmm\Authz\RmmAbility;
 use RivetCore\Rmm\Remote\RemoteProtocol;
@@ -44,6 +45,10 @@ $fromCore = static function (ActionResult $r, array $pick = []) use ($reply): ne
         if (isset($r->data[$k])) {
             $extra[$k] = $r->data[$k];
         }
+    }
+    // Rivet Console (optional, off by default): a console descriptor exists only when launchRemote() was asked for one with the switch on.
+    if ($r->ok && ($c = rivetConsolePick($r->data)) !== null) {
+        $extra['console'] = $c;
     }
     $reply($r->ok ? 200 : $r->http, $r->ok, $r->code, $r->message, $extra);
 };
@@ -246,6 +251,10 @@ switch ($action) {
     // ---------------------------------------------------------------- MeshCentral
     case 'mesh':
         $view = $str('view', 12);
+        if (rivetConsoleWanted($mysqli)) {
+            $kind = $str('console_kind', 12);   // terminal-ps for a PowerShell terminal; Core checks it fits the view
+            $fromCore($rmm->technician()->launchRemote($who, $deviceId, $flag('force'), (string) ($_SERVER['REMOTE_ADDR'] ?? ''), (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), $view !== '' ? $view : 'desktop', true, $kind !== '' ? $kind : null), ['url', 'session_id']);
+        }
         $fromCore($rmm->technician()->launchRemote($who, $deviceId, $flag('force'), (string) ($_SERVER['REMOTE_ADDR'] ?? ''), (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), $view !== '' ? $view : 'desktop'), ['url', 'session_id']);
 }
 $reply(422, false, 'invalid', 'Unknown action.');

@@ -384,7 +384,12 @@
         var L = window.RivetRmmLaunch;
         var tab = L.begin();
         say(meshStatus, 'Opening the ' + view + ' session...', 'info');
-        post('mesh', { view: view, force: force ? '1' : '' }).then(function (d) {
+        post('mesh', L.withConsole({ view: view, force: force ? '1' : '' })).then(function (d) {
+            if (d.success && d.console) {
+                // Optional Rivet Console (js/rmm_launch.js): the status line is rewritten first, the panel is appended after it.
+                say(meshStatus, 'Remote session ready.', 'success');
+                if (L.present(d, { host: meshStatus, retry: function () { openMesh(view, false); } })) { return; }
+            }
             if (d.success && d.url) {
                 if (tab.go(d.url)) { say(meshStatus, 'The session opened in a new tab.', 'success'); return; }
                 say(meshStatus, 'Your browser blocked the new tab. ', 'warning');
