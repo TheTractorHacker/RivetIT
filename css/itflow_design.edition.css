@@ -258,3 +258,9 @@ form:has(#scr_from) .row > [class*="col-"] { min-width: 12rem; }
 form:has(#scr_from) .ts-wrapper, form:has(#scr_run_version) .ts-wrapper { width: 100%; }
 form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: center; white-space: nowrap; }
 #scr_run_version + .ts-wrapper .ts-control, #scr_from + .ts-wrapper .ts-control, #scr_to + .ts-wrapper .ts-control { min-height: 2.4rem; }
+
+/* Single pickers with a typeahead input (contact, asset...): the hidden search input kept its minimum width beside the selected label, so a long label was cut short
+   ("Wilbur Barton — E"). While the picker is not being typed in, the input takes no room; the label fills the box and ends in an ellipsis, clear of the arrow. */
+.ts-wrapper.single:not(.input-active) > .ts-control > input { position: absolute !important; width: 1px !important; min-width: 0 !important; opacity: 0; pointer-events: none; }
+.ts-wrapper.single > .ts-control { padding-right: 2.25rem; }
+.ts-wrapper.single > .ts-control > .item { flex: 1 1 auto; }
