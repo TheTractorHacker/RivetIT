@@ -9,6 +9,7 @@ continues unchanged.
 - **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
+- Text editors (ticket reply and note, descriptions): the blank band under the last line is gone (the auto-grow editor added a fixed 50px of space; now about 12px).
 - New ticket: the Asset list shows only the chosen department's devices (it also listed devices with no department). Long contact and asset names in a picker now end in an ellipsis instead of being cut off.
 - Pickers inside a scrolling table (for example the Decision column on RMM > Device approvals) open over the page instead of being cut off by the table.
 - Settings > Integrations > Backups: the Comet on/off switch is now its own card with its own Save button, separate from the credentials form. Turning it off dims the credentials and also switches off the Backups page, backup alerts, the cron poll and the webhook; saved credentials and mappings are kept.
