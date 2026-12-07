@@ -81,7 +81,9 @@ $ok($rmm->enabled(), 'the RMM module is on in the scratch database');
 
 $meshPort = (int) (function () { $s = stream_socket_server('tcp://127.0.0.1:0'); $p = (int) explode(':', stream_socket_get_name($s, false))[1]; fclose($s); return $p; })();
 $mockMesh = proc_open([PHP_BINARY, '-d', 'display_errors=0', '-S', "127.0.0.1:$meshPort", getenv('MOCK_MESH_PHP') ?: (dirname(__DIR__) . '/tests/support/mock_mesh_central.php')], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'a'], ['file', '/dev/null', 'a']], $pipes);
-register_shutdown_function(function () use ($mockMesh) { if (is_resource($mockMesh)) { proc_terminate($mockMesh, 9); proc_close($mockMesh); } });
+// PHP 8.5: proc_open() may return a Process object, not a resource, so these tests do not rely on is_resource() to stop the servers they started.
+$stopProc = function ($p): void { if ($p !== false && $p !== null) { try { proc_terminate($p, 9); proc_close($p); } catch (\Throwable) { /* already stopped */ } } };
+register_shutdown_function(function () use ($mockMesh, $stopProc) { $stopProc($mockMesh); foreach ($GLOBALS['__sec_server_procs'] ?? [] as $p) { $stopProc($p); } });
 for ($i = 0; $i < 60 && !@fsockopen('127.0.0.1', $meshPort); $i++) { usleep(100000); }
 $r = $rmm->admin()->saveMesh($admin, ['mesh_enabled' => 1, 'mesh_url' => "http://127.0.0.1:$meshPort", 'mesh_login_key' => \RivetCore\Rmm\Mesh\MeshCookie::newLoginKey(), 'mesh_account_template' => 'rv-{user_id}']);
 $ok($r->ok, 'Mesh settings saved (' . $r->message . ')');
