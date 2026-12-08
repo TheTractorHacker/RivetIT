@@ -66,9 +66,16 @@ if (isset($_POST['edit_category'])) {
 
     mysqli_query($mysqli,"UPDATE categories SET category_name = '$name', category_description = '$description', category_type = '$type', category_color = '$color', category_parent = $parent$category_flag_sql WHERE category_id = $category_id");
 
+    // A changed "No SLA" setting reaches the tickets already in the category straight away (no separate Apply click).
+    $sla_synced = 0;
+    if ($type === 'Ticket' && ticketCategoryRuleColumnsExist($mysqli) && isset($old_flags) && (int) ($old_flags['category_sla_exempt'] ?? 0) !== $category_sla_exempt) {
+        $sla_synced = ticketCategorySyncSlaExempt($mysqli, $category_id, (bool) $category_sla_exempt);
+        $flag_change_summary .= " - $sla_synced existing ticket(s) " . ($category_sla_exempt ? 'set to no SLA' : 'put back on SLA');
+    }
+
     logAction("Category", "Edit", "$session_name edited category $type $name" . $flag_change_summary, 0, $category_id);
 
-    flash_alert("Category $type <strong>$name</strong> edited");
+    flash_alert("Category $type <strong>$name</strong> edited" . ($sla_synced > 0 ? " - $sla_synced existing ticket" . ($sla_synced === 1 ? '' : 's') . ($category_sla_exempt ? ' set to no SLA' : ' put back on SLA') : ''));
 
     redirect();
 
