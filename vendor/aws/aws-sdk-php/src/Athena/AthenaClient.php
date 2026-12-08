@@ -267,6 +267,10 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result getQueryExecution(array{QueryExecutionId?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getQueryExecutionAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise getQueryExecutionAsync(array{QueryExecutionId?: string, ...} $args = [])
+ * @method \Aws\Result getQueryResultStream(array $args = [])
+ * @phpstan-method \Aws\Result getQueryResultStream(array{QueryExecutionId?: string, Range?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise getQueryResultStreamAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise getQueryResultStreamAsync(array{QueryExecutionId?: string, Range?: string, ...} $args = [])
  * @method \Aws\Result getQueryResults(array $args = [])
  * @phpstan-method \Aws\Result getQueryResults(array{
  *     QueryExecutionId?: string,
@@ -364,9 +368,23 @@ use Aws\AwsClient;
  * @method \GuzzleHttp\Promise\Promise listDataCatalogsAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise listDataCatalogsAsync(array{NextToken?: string, MaxResults?: int, WorkGroup?: string, ...} $args = [])
  * @method \Aws\Result listDatabases(array $args = [])
- * @phpstan-method \Aws\Result listDatabases(array{CatalogName?: string, NextToken?: string, MaxResults?: int, WorkGroup?: string, ...} $args = [])
+ * @phpstan-method \Aws\Result listDatabases(array{
+ *     CatalogName?: string,
+ *     NextToken?: string,
+ *     MaxResults?: int,
+ *     WorkGroup?: string,
+ *     AttributesToGet?: list<'NAME'>,
+ *     ...,
+ * } $args = [])
  * @method \GuzzleHttp\Promise\Promise listDatabasesAsync(array $args = [])
- * @phpstan-method \GuzzleHttp\Promise\Promise listDatabasesAsync(array{CatalogName?: string, NextToken?: string, MaxResults?: int, WorkGroup?: string, ...} $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise listDatabasesAsync(array{
+ *     CatalogName?: string,
+ *     NextToken?: string,
+ *     MaxResults?: int,
+ *     WorkGroup?: string,
+ *     AttributesToGet?: list<'NAME'>,
+ *     ...,
+ * } $args = [])
  * @method \Aws\Result listEngineVersions(array $args = [])
  * @phpstan-method \Aws\Result listEngineVersions(array{NextToken?: string, MaxResults?: int, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise listEngineVersionsAsync(array $args = [])
@@ -435,6 +453,7 @@ use Aws\AwsClient;
  *     NextToken?: string,
  *     MaxResults?: int,
  *     WorkGroup?: string,
+ *     AttributesToGet?: list<'NAME'|'TABLE_TYPE'>,
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise listTableMetadataAsync(array $args = [])
@@ -445,6 +464,7 @@ use Aws\AwsClient;
  *     NextToken?: string,
  *     MaxResults?: int,
  *     WorkGroup?: string,
+ *     AttributesToGet?: list<'NAME'|'TABLE_TYPE'>,
  *     ...,
  * } $args = [])
  * @method \Aws\Result listTagsForResource(array $args = [])
@@ -509,6 +529,7 @@ use Aws\AwsClient;
  *         Classifications?: list<array>,
  *         ...,
  *     },
+ *     EngineVersion?: string,
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise startQueryExecutionAsync(array $args = [])
@@ -535,6 +556,7 @@ use Aws\AwsClient;
  *         Classifications?: list<array>,
  *         ...,
  *     },
+ *     EngineVersion?: string,
  *     ...,
  * } $args = [])
  * @method \Aws\Result startSession(array $args = [])
