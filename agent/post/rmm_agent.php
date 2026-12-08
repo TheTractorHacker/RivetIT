@@ -14,6 +14,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_user_session.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_device_actions.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_exec_ui.php';   // rivetRmmExecReadPost() for submit_job (was never loaded here)
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/console_connect.php';
 
 use RivetCore\Rmm\Technician\ActionResult;
