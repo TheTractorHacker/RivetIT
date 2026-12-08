@@ -13369,3 +13369,17 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             ADD COLUMN IF NOT EXISTS `interface_dns` varchar(255) DEFAULT NULL AFTER `interface_gateway`");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.250'");
     }
+
+    if ($rivetit_db_version() == '2.6.250') {
+        // DB 2.6.251: RivetCore 1.0.0-rc.82 (remote access provider seam, Rivet Console redeem path). Runs CoreMigrations::all() (idempotent) BEFORE the new code needs it:
+        // 0058_rmm_client_remote_provider (one new table, no row means mesh). Nothing is switched on: the Rivet Console switch (remote_console) and the remote_providers switch stay
+        // off, and with them off every launch and every redeem behaves exactly as before. Version is NOT advanced when rivet/rivet-core is not installed yet, so the step retries.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
+        }
+    }

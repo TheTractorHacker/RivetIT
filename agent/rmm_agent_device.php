@@ -243,8 +243,13 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
     var r = document.getElementById('ea-remote');
     // The tab is opened inside the click (a browser blocks one opened after the asynchronous launch call: js/rmm_launch.js), then sent to the session when the launch answers.
     var launch = function (force) {
-        var L = window.RivetRmmLaunch, tab = L.begin();
-        post('remote', force ? {force: '1'} : {}).then(function (d) {
+        var L = window.RivetRmmLaunch, tab = L.begin({console: true});
+        post('remote', L.withConsole(force ? {force: '1'} : {})).then(function (d) {
+            if (d.success && d.console) {
+                // Optional Rivet Console (js/rmm_launch.js): msg() rewrites the line, the panel is appended after it.
+                msg('Remote session ready.', true);
+                if (L.present(d, {host: document.getElementById('ea-msg'), retry: function () { launch(false); }})) { return; }
+            }
             if (d.success && d.url) {
                 if (tab.go(d.url)) { msg('Remote session opened.', true); return; }
                 msg('Your browser blocked the new tab. ', false); document.getElementById('ea-msg').appendChild(L.link(d.url, 'Open remote session'));

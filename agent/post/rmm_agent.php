@@ -14,6 +14,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_user_session.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_device_actions.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/console_connect.php';
 
 use RivetCore\Rmm\Technician\ActionResult;
 
@@ -34,6 +35,8 @@ $out = static function (ActionResult $r): void {
     $body = ['success' => $r->ok, 'code' => $r->code];
     $body[$r->ok ? 'message' : 'error'] = $r->message;
     foreach (['job_id', 'url', 'session_id'] as $k) { if (isset($r->data[$k])) { $body[$k] = $r->data[$k]; } }
+    // Rivet Console (optional, off by default): Core only returns a console descriptor when it was asked for one with the switch on (rivetConsoleWanted()).
+    if ($r->ok && ($c = rivetConsolePick($r->data)) !== null) { $body['console'] = $c; }
     if (isset($r->data['tag']) && is_array($r->data['tag'])) { $body['tag'] = ['tag_id' => (int) ($r->data['tag']['tag_id'] ?? 0), 'name' => (string) ($r->data['tag']['name'] ?? '')]; }
     echo json_encode($body);
     exit;
@@ -119,6 +122,10 @@ switch ($action) {
     case 'cancel_job':
         $out($tech->cancelJob($who, $device_id, (string) ($_POST['job_id'] ?? '')));
     case 'remote':
+        if (rivetConsoleWanted($mysqli)) {
+            // The optional Rivet Console: same call, same checks, plus a single-use rivetconsole:// link in the answer. Core refuses with its own words (shown verbatim).
+            $out($tech->launchRemote($who, $device_id, !empty($_POST['force']), (string) ($_SERVER['REMOTE_ADDR'] ?? ''), (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 'desktop', true));
+        }
         $out($tech->launchRemote($who, $device_id, !empty($_POST['force']), (string) ($_SERVER['REMOTE_ADDR'] ?? ''), (string) ($_SERVER['HTTP_USER_AGENT'] ?? '')));
     // RivetCore 1.0.0-rc.9 (RMM Phase 1): tags and the software refresh. InventoryActions authorizes each one itself (rmm.device.manage for tags, rmm.job.run_saved
     // for the refresh) with the same client scope as the REST API.
