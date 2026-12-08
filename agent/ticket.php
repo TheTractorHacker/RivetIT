@@ -2733,8 +2733,10 @@ $(document).on('click', '.reply-status-submit', function(e) {
     function setPill(name, color) {
         var pill = document.getElementById('ticketStatusPill');
         if (!pill) { return; }
-        pill.style.backgroundColor = color;
-        pill.style.color = readableOn(color);
+        // The pill takes its fill, text and border from --pill (.tk-pill, !important), so an inline background-color would never show.
+        pill.style.removeProperty('background-color');
+        pill.style.removeProperty('color');
+        pill.style.setProperty('--pill', /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3}([0-9a-fA-F]{2})?)?$/.test(String(color)) ? color : '#6c757d');
         pill.querySelector('.ticket-status-label').textContent = name;
         pill.setAttribute('aria-label', 'Ticket status: ' + name + '. Change status');
     }

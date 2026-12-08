@@ -11,10 +11,10 @@ function ticketDetailQuickData(mysqli $mysqli): array
     $q = mysqli_query($mysqli, "SELECT ticket_status_id, ticket_status_name, ticket_status_color FROM ticket_statuses WHERE ticket_status_active = 1 ORDER BY ticket_status_order ASC");
     while ($q && ($r = mysqli_fetch_assoc($q))) { $statuses[] = $r; }
     $groups = [];
-    $q = mysqli_query($mysqli, "SELECT category_id, category_name FROM categories WHERE category_type = 'Ticket' AND category_parent = 0 AND category_archived_at IS NULL ORDER BY category_name");
+    $q = mysqli_query($mysqli, "SELECT category_id, category_name, category_color FROM categories WHERE category_type = 'Ticket' AND category_parent = 0 AND category_archived_at IS NULL ORDER BY category_name");
     while ($q && ($r = mysqli_fetch_assoc($q))) { $groups[] = $r; }
     $subs = [];
-    $q = mysqli_query($mysqli, "SELECT category_id, category_name, category_parent FROM categories WHERE category_type = 'Ticket' AND category_parent > 0 AND category_archived_at IS NULL ORDER BY category_name");
+    $q = mysqli_query($mysqli, "SELECT category_id, category_name, category_parent, category_color FROM categories WHERE category_type = 'Ticket' AND category_parent > 0 AND category_archived_at IS NULL ORDER BY category_name");
     while ($q && ($r = mysqli_fetch_assoc($q))) { $subs[(int) $r['category_parent']][] = $r; }
 
     return ['statuses' => $statuses, 'groups' => $groups, 'subs' => $subs];
@@ -44,9 +44,9 @@ function ticketDetailCategoryMenu(array $d, int $ticketId, int $categoryId, stri
     if (!$canEdit) {
         return '<i class="fas fa-fw fa-folder me-1"></i>' . nullable_htmlentities($label);
     }
-    $item = static function (int $id, string $name, bool $active) use ($ticketId): string {
+    $item = static function (int $id, string $name, bool $active, string $color = '') use ($ticketId): string {
         return '<a class="dropdown-item dt-quick-category' . ($active ? ' active' : '') . '" href="#" data-ticket-id="' . $ticketId . '" data-cat-id="' . $id . '">'
-            . '<span class="tk-swatch" style="--sw:#6c757d"></span>' . nullable_htmlentities($name) . '</a>';
+            . '<span class="tk-swatch" style="--sw:' . htmlspecialchars(ticketPillColor($color)) . '"></span>' . nullable_htmlentities($name) . '</a>';
     };
     $o = '<div class="dropdown d-inline-block"><a href="#" class="text-muted dropdown-toggle text-decoration-none" id="ticketCategoryToggle" data-bs-toggle="dropdown" data-bs-boundary="window" aria-haspopup="true" aria-expanded="false" title="Move to another category">'
         . '<i class="fas fa-fw fa-folder me-1"></i>' . nullable_htmlentities($label) . '</a>'
@@ -57,10 +57,10 @@ function ticketDetailCategoryMenu(array $d, int $ticketId, int $categoryId, stri
         if (!empty($d['subs'][$gid])) {
             $o .= '<h6 class="dropdown-header">' . nullable_htmlentities($g['category_name']) . '</h6>';
             foreach ($d['subs'][$gid] as $s) {
-                $o .= $item((int) $s['category_id'], (string) $s['category_name'], (int) $s['category_id'] === $categoryId);
+                $o .= $item((int) $s['category_id'], (string) $s['category_name'], (int) $s['category_id'] === $categoryId, (string) ($s['category_color'] ?? ''));
             }
         } else {
-            $o .= $item($gid, (string) $g['category_name'], $gid === $categoryId);
+            $o .= $item($gid, (string) $g['category_name'], $gid === $categoryId, (string) ($g['category_color'] ?? ''));
         }
     }
 
