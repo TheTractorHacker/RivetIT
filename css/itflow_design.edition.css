@@ -264,3 +264,10 @@ form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: ce
 .ts-wrapper.single:not(.input-active) > .ts-control > input { position: absolute !important; width: 1px !important; min-width: 0 !important; opacity: 0; pointer-events: none; }
 .ts-wrapper.single > .ts-control { padding-right: 2.25rem; }
 .ts-wrapper.single > .ts-control > .item { flex: 1 1 auto; }
+
+/* Remote tab: the Mesh agent facts sit in a tight label/value grid (the labels were pushed to 40% width) with even row spacing. */
+#rmm-mesh-agent > dl.row { row-gap: .35rem; align-items: center; }
+#rmm-mesh-agent > dl.row > dt { flex: 0 0 9rem; width: 9rem; max-width: 100%; }
+#rmm-mesh-agent > dl.row > dd { flex: 1 1 0; width: auto; min-width: 0; margin: 0; }
+#rmm-mesh-agent { margin-bottom: .75rem; }
+.rmm-mesh-push { margin-bottom: .25rem; }
