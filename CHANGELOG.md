@@ -14,6 +14,7 @@ continues unchanged.
 - **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
+- RMM Assets bulk bar: the department, location, group and policy choices are the styled searchable pickers instead of the plain browser list.
 - Device approvals: the Decision cell keeps a minimum width so the asset picker and its buttons are no longer squeezed.
 - Device Remote tab: the Mesh agent facts use a tight label/value grid with even row spacing, and the Desktop, Terminal and Files buttons are all green like the header ones (Terminal and Files were red).
 - Add device / Build installer: the Department, Location, Update ring and Device type pickers are now equal-width columns (they were 5/4/3/4 wide, so the row looked lopsided).

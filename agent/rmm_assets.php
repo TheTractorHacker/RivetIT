@@ -407,7 +407,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
         </div>
         <?php if ($can_bulk_assign): ?>
         <span id="bulkAssignRow" class="d-flex flex-wrap align-items-center gap-2" hidden>
-            <select class="form-control form-control-sm w-auto" id="bulkAssignClient" aria-label="Department to assign">
+            <select class="form-control form-control-sm w-auto select2" id="bulkAssignClient" aria-label="Department to assign">
                 <option value="">Choose department...</option>
                 <?php foreach ($clients_list as $cl): ?>
                 <option value="<?= intval($cl['client_id']) ?>"><?= nullable_htmlentities($cl['client_name']) ?></option>
@@ -416,7 +416,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
             <button type="button" class="btn btn-sm btn-primary" id="bulkAssignGo" disabled>Apply to selected</button>
         </span>
         <span id="bulkLocationRow" class="d-flex flex-wrap align-items-center gap-2" hidden>
-            <select class="form-control form-control-sm w-auto" id="bulkLocationSel" aria-label="Location to set">
+            <select class="form-control form-control-sm w-auto select2" id="bulkLocationSel" aria-label="Location to set">
                 <option value="">Choose location...</option>
                 <option value="0">No location (clear)</option>
                 <?php foreach ($clients_list as $cl): if (empty($locations_by_client[(int) $cl['client_id']])) { continue; } ?>
@@ -433,7 +433,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
         <?php endif; ?>
         <?php if ($can_bulk_group): ?>
         <span id="bulkGroupAddRow" class="rmm-bulk-row" hidden>
-            <select class="form-control form-control-sm w-auto" id="bulkGroupAddSel" aria-label="Group to add to">
+            <select class="form-control form-control-sm w-auto select2" id="bulkGroupAddSel" aria-label="Group to add to">
                 <option value="">Choose a group...</option>
                 <?php foreach ($bulk_groups as $bgrp): ?><option value="<?= intval($bgrp['group_id']) ?>"><?= nullable_htmlentities($bgrp['name']) ?></option><?php endforeach; ?>
                 <option value="new">New group...</option>
@@ -442,7 +442,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
             <button type="button" class="btn btn-sm btn-primary" id="bulkGroupAddGo" disabled>Add selected</button>
         </span>
         <span id="bulkGroupRemoveRow" class="rmm-bulk-row" hidden>
-            <select class="form-control form-control-sm w-auto" id="bulkGroupRemoveSel" aria-label="Group to remove from">
+            <select class="form-control form-control-sm w-auto select2" id="bulkGroupRemoveSel" aria-label="Group to remove from">
                 <option value="">Choose a group...</option>
                 <?php foreach ($bulk_groups as $bgrp): ?><option value="<?= intval($bgrp['group_id']) ?>"><?= nullable_htmlentities($bgrp['name']) ?></option><?php endforeach; ?>
             </select>
@@ -451,7 +451,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
         <?php endif; ?>
         <?php if ($can_bulk_policy): ?>
         <span id="bulkPolicyRow" class="rmm-bulk-row" hidden>
-            <select class="form-control form-control-sm w-auto" id="bulkPolicySel" aria-label="Policy to assign">
+            <select class="form-control form-control-sm w-auto select2" id="bulkPolicySel" aria-label="Policy to assign">
                 <option value="">Choose a policy...</option>
                 <?php foreach ($bulk_policies as $bpol): ?><option value="<?= intval($bpol['policy_id']) ?>"><?= nullable_htmlentities($bpol['name']) ?></option><?php endforeach; ?>
             </select>
