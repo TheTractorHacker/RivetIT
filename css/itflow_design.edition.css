@@ -285,3 +285,6 @@ form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: ce
 
 /* The picker wrapper copies the select's form-select class, whose own arrow doubled the picker's chevron. */
 .ts-wrapper.form-select, .ts-wrapper.form-select-sm, .ts-wrapper.form-select-lg { background-image: none !important; }
+
+/* Buttons stay put while pressed (the theme nudged them down 1px on mouse-down, which made button groups jump). */
+.btn:active, .btn.active, .btn.show, .btn:focus:active { transform: none !important; }
