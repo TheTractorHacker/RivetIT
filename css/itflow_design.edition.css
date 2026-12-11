@@ -288,3 +288,6 @@ form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: ce
 
 /* Buttons stay put while pressed (the theme nudged them down 1px on mouse-down, which made button groups jump). */
 .btn:active, .btn.active, .btn.show, .btn:focus:active { transform: none !important; }
+
+/* A single picker's blinking caret only shows once something is typed (the chosen value is hidden then, so the caret sits at the start); before that it sat far to the right of the value. */
+.ts-wrapper.single:not(.ts-typing) > .ts-control > input { caret-color: transparent !important; }
