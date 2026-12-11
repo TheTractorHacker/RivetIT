@@ -330,11 +330,6 @@ function initSelect2Widgets() {
         if (el.multiple && el.getAttribute('data-searchable') === '0') { opts.controlInput = null; }
         try {
             var tsInstance = new TomSelect(el, opts);
-            // A single picker hides its chosen value while something is typed, so the typed text never sits beside it.
-            if (!el.multiple) {
-                tsInstance.on('type', function (q) { tsInstance.wrapper.classList.toggle('ts-typing', q !== ''); });
-                tsInstance.on('dropdown_close', function () { tsInstance.wrapper.classList.remove('ts-typing'); });
-            }
             // A closed single select without a text input (controlInput: null) cannot show TomSelect's placeholder, so draw it from the control itself.
             if (opts.placeholder && !el.multiple && opts.controlInput === null && tsInstance && tsInstance.control) {
                 tsInstance.control.setAttribute('data-ts-ph', opts.placeholder);
@@ -1500,3 +1495,17 @@ function initPasswordToggles() {
         if (wrap) { wrap.hidden = el.value !== 'current_user'; }
     });
 })();
+
+
+// A single-choice picker hides its chosen value while something is typed in it, so the typed text never sits beside the value
+// (covers every TomSelect: the widget initializer above and the pickers set up in the modal scripts).
+document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT') { return; }
+    var w = t.closest('.ts-wrapper.single');
+    if (w && t.closest('.ts-control')) { w.classList.toggle('ts-typing', t.value !== ''); }
+}, true);
+document.addEventListener('focusout', function (e) {
+    var w = e.target && e.target.closest ? e.target.closest('.ts-wrapper.ts-typing') : null;
+    if (w) { w.classList.remove('ts-typing'); }
+}, true);

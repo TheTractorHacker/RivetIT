@@ -14,6 +14,7 @@ continues unchanged.
 - **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
+- Contact pickers (asset Edit and New ticket Assign To): typing no longer leaves "Select Contact" or the chosen contact beside the typed text, and the empty "Select Contact" row is no longer listed as a choice (a clear button replaces it). Applies to every single-choice picker.
 - Buttons no longer shift down 1px while pressed (the "..." button in a button group jumped on click).
 - RMM Assets: the row "..." menu fix never ran (it executed before Bootstrap was loaded); it now waits for the page, so the menu overlays the table instead of being clipped.
 - Pickers: the double arrow on styled pickers is gone (the wrapper drew the select's own arrow as well as the picker's chevron).
