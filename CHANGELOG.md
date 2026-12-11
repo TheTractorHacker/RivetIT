@@ -14,6 +14,7 @@ continues unchanged.
 - **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
+- Pickers: typing in a single-choice picker hides the chosen value so the placeholder and the typed text no longer show side by side (New ticket Assign To).
 - RMM Assets: the row "..." menu fix only applied to users with the bulk "managed by another RMM" ability; it now applies to everyone (the menu was still clipped and needed a scroll).
 - RMM Assets bulk bar: the department, location, group and policy choices are the styled searchable pickers instead of the plain browser list.
 - Device approvals: the Decision cell keeps a minimum width so the asset picker and its buttons are no longer squeezed.

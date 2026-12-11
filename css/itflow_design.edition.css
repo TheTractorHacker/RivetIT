@@ -279,3 +279,6 @@ form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: ce
 
 /* RMM Assets bulk bar: the department / location / group / policy pickers are styled selects with room for their text. */
 #bulkAssignRow .ts-wrapper, #bulkLocationRow .ts-wrapper, .rmm-bulk-row .ts-wrapper { min-width: 14rem; max-width: 22rem; }
+
+/* Single pickers: while text is typed the chosen value is hidden, so "Select Contact" and the typed text no longer sit side by side. */
+.ts-wrapper.single.ts-typing > .ts-control > .item { display: none; }
