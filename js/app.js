@@ -334,6 +334,10 @@ function initSelect2Widgets() {
             if (opts.placeholder && !el.multiple && opts.controlInput === null && tsInstance && tsInstance.control) {
                 tsInstance.control.setAttribute('data-ts-ph', opts.placeholder);
             }
+            // Inside a modal the body scrolls and would hide most of an open list near its bottom edge, so scroll the list into view when it opens.
+            if (tsInstance && el.closest('.modal-body')) {
+                tsInstance.on('dropdown_open', function () { setTimeout(function () { if (tsInstance.dropdown) { tsInstance.dropdown.scrollIntoView({ block: 'nearest' }); } }, 0); });
+            }
         } catch (err) { /* noop */ }
     });
 }

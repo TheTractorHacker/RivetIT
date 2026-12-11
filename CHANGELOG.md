@@ -14,6 +14,7 @@ continues unchanged.
 - **Network interfaces: subnet mask, default gateway and DNS servers** (fields on the interface form, shown in the interface list; DB 2.6.250 adds the three columns, additive). Run Administration > Updates after deploying; until then the form saves without them.
 - Script parameter editor: the "Longest, bytes" box is removed (Tactical RMM has no such setting). A length saved earlier is kept; otherwise Core's default applies.
 ### Changed
+- Pickers inside a modal (asset Edit Status, etc.): when the list opens near the bottom of a short window the modal scrolls to show it, instead of leaving it cut off behind the footer.
 - Pickers: picking a value in a single-choice picker after typing showed a blank box; the chosen value now shows straight away.
 - Pickers: the blinking caret in a single-choice picker no longer sits far to the right of the chosen value; it shows once something is typed.
 - Device Remote tab: the Mesh agent facts (Mesh agent, Node id, Mapping, Last reported) are one row each again (my earlier spacing change ran them together on a line), and starting a remote session from the header or from the tab clears the other one's old status message, so only one "Remote session ready" shows.
