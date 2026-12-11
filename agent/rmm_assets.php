@@ -782,12 +782,13 @@ document.querySelectorAll('.assign-client-select').forEach(function (sel) {
 
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 // The row menus sit inside .table-responsive, which clips an absolutely placed menu so the last items needed a scroll. Fixed positioning lets them overlay the page.
-(function () {
+document.addEventListener('DOMContentLoaded', function () {
+    // Bootstrap is loaded by the footer, after this script, so this waits for the page to finish loading.
     if (!window.bootstrap || !bootstrap.Dropdown) { return; }
     document.querySelectorAll('#rmm-assets-table [data-bs-toggle="dropdown"]').forEach(function (el) {
         bootstrap.Dropdown.getOrCreateInstance(el, { popperConfig: function (d) { return Object.assign({}, d, { strategy: 'fixed' }); } });
     });
-})();
+});
 </script>
 <?php if ($can_bulk_managed): ?>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
