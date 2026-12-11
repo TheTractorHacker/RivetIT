@@ -13383,3 +13383,10 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
         }
     }
+
+    if ($rivetit_db_version() == '2.6.251') {
+        // DB 2.6.252: a technician-set "custom name" (display name) for an RMM device, on its asset_rmm_links row. Display only: the hostname stays beside it and no sync writes this column.
+        // Additive and idempotent (ADD COLUMN IF NOT EXISTS).
+        mysqli_query($mysqli, "ALTER TABLE `asset_rmm_links` ADD COLUMN IF NOT EXISTS `display_name` varchar(100) DEFAULT NULL AFTER `hostname`");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.252'");
+    }

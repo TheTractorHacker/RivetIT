@@ -1019,6 +1019,14 @@ if (isset($_GET['asset_id'])) {
                                         $rdt = function($lbl,$val){ if(trim(strip_tags($val??''))) echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>$lbl</td><td>$val</td></tr>"; };
                                         if ($asset_tags_display) echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>Tags</td><td>$asset_tags_display</td></tr>";
                                         $rdt('Hostname',   nullable_htmlentities($rmm_link['hostname']));
+                                        require_once dirname(__DIR__) . '/includes/rmm_display_name.php';
+                                        $rmm_can_name = lookupUserPermission('module_rmm') >= 2;
+                                        if ($rmm_can_name) { $rmm_name_scripts = true; }
+                                        if (trim((string) ($rmm_link['display_name'] ?? '')) !== '' || $rmm_can_name) {
+                                            echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>Custom name</td><td>" . nullable_htmlentities((string) ($rmm_link['display_name'] ?? ''))
+                                                . ($rmm_can_name ? ' <button type="button" class="btn btn-link btn-sm p-0 text-muted js-rmm-edit-name" data-link-id="' . intval($rmm_link['id']) . '" data-display-name="' . nullable_htmlentities((string) ($rmm_link['display_name'] ?? '')) . '" data-hostname="' . nullable_htmlentities((string) $rmm_link['hostname']) . '" data-csrf="' . nullable_htmlentities((string) $_SESSION['csrf_token']) . '" title="Set a custom name" aria-label="Edit the custom name"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button>' : '')
+                                                . "</td></tr>";
+                                        }
                                         $rdt('OS',         trim(nullable_htmlentities($rmm_link['os_name']).' '.nullable_htmlentities($rmm_link['os_version'])));
                                         $rdt('Manufacturer', nullable_htmlentities($rmm_link['manufacturer']));
                                         $rdt('Model',      nullable_htmlentities($rmm_link['model']));
@@ -1333,7 +1341,7 @@ if (isset($_GET['asset_id'])) {
                     <div class="modal-dialog modal-lg">
                         <div class="modal-content">
                             <div class="modal-header py-2">
-                                <h6 class="modal-title mb-0"><i class="fas fa-terminal me-2"></i>Run Command — <?= nullable_htmlentities($rmm_link['hostname'] ?: $asset_name) ?></h6>
+                                <h6 class="modal-title mb-0"><i class="fas fa-terminal me-2"></i>Run Command — <?= nullable_htmlentities(trim((string) ($rmm_link['display_name'] ?? '')) ?: ($rmm_link['hostname'] ?: $asset_name)) ?></h6>
                                 <button type="button" class="close" data-bs-dismiss="modal">&times;</button>
                             </div>
                             <div class="modal-body">
