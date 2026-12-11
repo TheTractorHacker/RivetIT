@@ -184,6 +184,7 @@
     function openRemote(force) {
         var L = window.RivetRmmLaunch;
         var tab = L.begin({ console: true });
+        var other = document.getElementById('rem-mesh-status'); if (other) { other.textContent = ''; }   // one status line at a time: the Remote tab's own line is cleared
         post('remote', L.withConsole(force ? { force: '1' } : {})).then(function (d) {
             if (d.success && d.console) {
                 // Optional Rivet Console (js/rmm_launch.js): say() first, it rewrites the message; the panel is appended after it.
