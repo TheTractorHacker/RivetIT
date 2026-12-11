@@ -1509,3 +1509,21 @@ document.addEventListener('focusout', function (e) {
     var w = e.target && e.target.closest ? e.target.closest('.ts-wrapper.ts-typing') : null;
     if (w) { w.classList.remove('ts-typing'); }
 }, true);
+
+// Picking a value ends the typing state (the control's text box is emptied by the pick, which fires no input event), so the chosen value shows again.
+document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t && t.tomselect && t.tomselect.wrapper) { t.tomselect.wrapper.classList.remove('ts-typing'); }
+}, true);
+
+// Same for a pick that keeps the same value (no change event): after any click or key, a picker whose text box is empty is not typing.
+['click', 'keyup'].forEach(function (ev) {
+    document.addEventListener(ev, function () {
+        setTimeout(function () {
+            document.querySelectorAll('.ts-wrapper.ts-typing').forEach(function (w) {
+                var i = w.querySelector('.ts-control > input');
+                if (!i || i.value === '') { w.classList.remove('ts-typing'); }
+            });
+        }, 0);
+    }, true);
+});
