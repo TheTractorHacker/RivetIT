@@ -304,6 +304,7 @@ if (isset($_GET['asset_id'])) {
         // RMM module is switched off (answered from the module's state file); null too when the asset has no agent device, the user may not view
         // devices, or the device is outside the user's departments. The vendor RMM card below never shows an agent link: this panel replaces it.
         $rmm_agent_ui = null;
+        if ($config_module_enable_rmm) { $rmm_launch_scripts = true; }   // includes/footer.php links js/rmm_launch.js (the Connect button, also for a vendor-RMM-only asset)
         if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
             require_once dirname(__DIR__) . '/includes/rmm_ui_render.php';
             $rmm_agent_ui = rivetRmmUiPanel($mysqli, $asset_id, (int) $session_user_id, null, null, [   // the Software tab's search state
@@ -2200,14 +2201,8 @@ if ($config_module_enable_rmm && isset($rmm_link) && $rmm_link):
 ?>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 function rmmConnect(linkId, type) {
-    fetch('/agent/post/rmm_remote.php', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'csrf_token=<?= $_SESSION["csrf_token"] ?>&link_id=' + linkId + '&type=' + type
-    }).then(r => r.json()).then(d => {
-        if (d.success && d.url) window.open(d.url, '_blank', 'noopener,noreferrer');
-        else RivetDialog.alert('Connect failed: ' + (d.error || 'Unknown error'));
-    });
+    // js/rmm_launch.js opens the Rivet Console when it is switched on, otherwise the stock tab (a tab opened inside the click, so a browser does not block it).
+    window.RivetRmmLaunch.connect({linkId: linkId, type: type, csrf: '<?= $_SESSION["csrf_token"] ?>'});
 }
 async function rmmUnlink(linkId) {
     if (!(await RivetDialog.confirm(<?= json_encode('Remove this asset from RMM monitoring? The asset will remain in ' . APP_NAME . ', but RMM data, alerts, and remote connect options will be removed.', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>))) return;
