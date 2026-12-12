@@ -104,6 +104,17 @@ try {
             echo json_encode(['success' => false, 'error' => 'Command is empty']);
             exit;
         }
+        // RivetCore 1.0.0-rc.80: an arbitrary command through Tactical RMM is script execution outside Core's job queue; it passes Core's execution gate
+        // (suspension, enforced approval chain, execution audit). The command text is never written to the audit trail.
+        require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
+        require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
+        require_once dirname(__DIR__, 2) . '/includes/rmm_exec_ui.php';
+        $gate_loc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_location_id FROM assets WHERE asset_id = $asset_id"));
+        $gate_refusal = rivetRmmExecLegacyGate($mysqli, intval($session_user_id), $asset_id, $client_id, intval($gate_loc['asset_location_id'] ?? 0), "User $session_user_id's Tactical RMM command on asset $asset_id", 'tactical_command');
+        if ($gate_refusal !== null) {
+            echo json_encode(['success' => false, 'error' => $gate_refusal]);
+            exit;
+        }
         $result = $client->runCommand($agent_id, $cmd, $shell, $timeout);
         // Tactical returns command stdout as a plain string via ['message'].
         $output = '';

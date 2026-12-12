@@ -1,11 +1,15 @@
 <?php
 
 require_once "includes/inc_all_guest.php";
+require_once __DIR__ . '/../includes/portal_approval_guard.php';   // IT-RT16
 
 //Initialize the HTML Purifier to prevent XSS
 require_once "../plugins/htmlpurifier/HTMLPurifier.standalone.php";
+require_once "../plugins/htmlpurifier/rivet_html_policy.php";
 
 $purifier_config = HTMLPurifier_Config::createDefault();
+
+rivet_html_policy_apply($purifier_config, 'strict');
 $purifier_config->set('Cache.DefinitionImpl', null); // Disable cache by setting a non-existent directory or an invalid one
 $purifier_config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
 $purifier = new HTMLPurifier($purifier_config);
@@ -42,7 +46,7 @@ $task_row = mysqli_fetch_assoc(mysqli_query($mysqli,
         LEFT JOIN tasks ON approval_task_id = task_id
         LEFT JOIN tickets on task_ticket_id = ticket_id
         LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
-    WHERE approval_id = $approval_id AND approval_url_key = '$url_key' AND approval_scope = 'client'
+    WHERE approval_id = $approval_id AND " . guestApprovalKeyCondition($mysqli, $url_key) . " AND approval_scope = 'client'
     LIMIT 1"
 ));
 
@@ -67,16 +71,26 @@ $ticket_priority = nullable_htmlentities($task_row['ticket_priority']);
 $ticket_subject = nullable_htmlentities($task_row['ticket_subject']);
 $ticket_details = $purifier->purify($task_row['ticket_details']);
 
+// IT-RT11: an answered approval's link no longer shows the ticket (its subject and details): the link was e-mailed, it is unauthenticated, and the ticket may have moved on to
+// another department or contact since. Only a pending approval needs the ticket's content to be decided.
+if ($approval_status !== 'pending') {
+    $ticket_subject = '(shown only while the approval is pending)';
+    $ticket_status = '';
+    $ticket_priority = '';
+    $ticket_details = '';
+}
+
 ?>
 
     <div class="card mt-3">
         <div class="card-header bg-dark text-center">
             <h4 class="mt-1 text-white">
-                Task Approval for Ticket <?php echo $ticket_prefix, $ticket_number ?>
+                <?php echo $ticket_number > 0 ? 'Task Approval for Ticket ' . $ticket_prefix . $ticket_number : 'Task Approval: ' . $task_name; ?><?php /* IT-RT8: a project-only task has no ticket */ ?>
             </h4>
         </div>
 
         <div class="card-body prettyContent">
+            <?php if ($ticket_number > 0) { /* IT-RT12: a project-only task has no ticket: no empty Subject / State / Priority block */ ?>
             <h5><strong>Subject:</strong> <?php echo $ticket_subject ?></h5>
             <p>
                 <strong>State:</strong> <?php echo $ticket_status ?>
@@ -86,6 +100,7 @@ $ticket_details = $purifier->purify($task_row['ticket_details']);
             </p>
             <?php echo $ticket_details ?>
             <hr>
+            <?php } ?>
             <h5>Task Approval</h5>
             <p>
                 <strong>Task Name: </strong><?= ucfirst($task_name); ?>
@@ -95,7 +110,11 @@ $ticket_details = $purifier->purify($task_row['ticket_details']);
                 <strong>Status:</strong> <?= ucfirst($approval_status)?>
                 <br>
                 <?php
-                if ($approval_status == 'pending') { ?>
+                // IT-RT16: the same answer rule as guest_post.php: no button for a link that would be refused (the recipient changed, or a technician asked the sign-off)
+                $guest_refusal = $approval_status == 'pending' ? clientApprovalAnswerReason($mysqli, $task_row, 'guest', ['recipient_key' => (string) $_GET['url_key']]) : '';
+                if ($approval_status == 'pending' && $guest_refusal !== '') { ?>
+                    <strong>Action: </strong>This approval cannot be answered from this link. Please contact us.
+                <?php } elseif ($approval_status == 'pending') { ?>
                     <strong>Action: </strong><a href="guest_post.php?approve_ticket_task=<?= $task_id ?>&approval_id=<?= $approval_id ?>&approval_url_key=<?= $url_key ?>" class="confirm-link text-bold">Approve Task</a>
                 <?php } ?>
             </p>

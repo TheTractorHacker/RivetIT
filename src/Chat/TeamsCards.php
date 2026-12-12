@@ -16,14 +16,14 @@ final class TeamsCards
 {
     public static function textActivity(string $text): array
     {
-        return ['type' => 'message', 'text' => ChatFormatter::teamsEscape(ChatBlocks::clip($text, 3000)), 'textFormat' => 'plain'];
+        return ['type' => 'message', 'text' => ChatFormatter::teamsPlain(ChatBlocks::clip($text, 3000)), 'textFormat' => 'plain'];
     }
 
     /** @param array<string,mixed> $card AdaptiveCard content */
     public static function activity(string $text, array $card): array
     {
         return [
-            'type' => 'message', 'text' => ChatFormatter::teamsEscape(ChatBlocks::clip($text, 500)), 'textFormat' => 'plain',
+            'type' => 'message', 'text' => ChatFormatter::teamsPlain(ChatBlocks::clip($text, 500)), 'textFormat' => 'plain',
             'attachments' => [['contentType' => 'application/vnd.microsoft.card.adaptive', 'content' => $card]],
         ];
     }

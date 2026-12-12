@@ -79,7 +79,7 @@ class SetTicketFieldAction extends AbstractAction
         $ref = $this->ticketRef($t);
         $sets = [];
         $changes = [];
-        $statusChanged = $assignedChanged = false;
+        $statusChanged = $assignedChanged = $statusBlocked = false;
         $newStatus = null;
 
         if (isset($config['status'])) {
@@ -87,11 +87,26 @@ class SetTicketFieldAction extends AbstractAction
             if ($id === null) {
                 throw new \RuntimeException('the status "' . $config['status'] . '" no longer exists or is inactive');
             }
-            $id = $id === 4 ? 5 : $id; // Resolved is an alias for Closed everywhere in this app
+            // Resolved is an alias for Closed everywhere in this app: by NAME (RR4), the literal ids 4/5 differ per install
+            require_once dirname(__DIR__, 3) . '/includes/ticket_outtake_gate.php';
+            $id = \ticketCloseTargetStatusId($mysqli, $id);
             if ($id !== (int) $t['ticket_status']) {
-                $newStatus = $id;
-                $changes[] = 'status ' . ($t['ticket_status_name'] ?? '?') . ' -> ' . $config['status'];
-                $statusChanged = true;
+                // RR4-2b / RR5-2: an unsigned outtake form / unfinalized outtake worksheet means the automation never closes the ticket. Decided
+                // HERE, before the change list, the dry-run answer, the note, record() and the events, so nothing reports a change that never
+                // happens (a dry run only READS the gate: ticketSystemCloseBlocked writes the one-time 'Auto-close skipped' note).
+                $closeBlocked = false;
+                if (\ticketSelectionClosesTicket($mysqli, $id)) {
+                    $closeBlocked = $dry
+                        ? \ticketOuttakeBlockReason($mysqli, (int) $t['ticket_id']) !== null
+                        : \ticketSystemCloseBlocked($mysqli, (int) $t['ticket_id']);
+                }
+                if ($closeBlocked) {
+                    $statusBlocked = true;
+                } else {
+                    $newStatus = $id;
+                    $changes[] = 'status ' . ($t['ticket_status_name'] ?? '?') . ' -> ' . $config['status'];
+                    $statusChanged = true;
+                }
             }
         }
         if (isset($config['priority']) && $config['priority'] !== $t['ticket_priority']) {
@@ -109,6 +124,12 @@ class SetTicketFieldAction extends AbstractAction
                 if ($a === null) {
                     throw new \RuntimeException('the chosen assignee is no longer an active technician');
                 }
+                if (!$this->agentMayWorkClient($mysqli, $a['user_id'], (int) $t['ticket_client_id'])) {
+                    throw new \RuntimeException($a['user_name'] . ' cannot access this ticket\'s department; not assigned');
+                }
+                if (($why = $this->authorRefusal($mysqli, $config, (int) $t['ticket_client_id'])) !== null) {
+                    throw new \RuntimeException('refused: ' . $why . '; not assigned'); // IT-DS-156
+                }
                 $who = $a['user_name'];
             }
             $changes[] = 'assignee -> ' . $who;
@@ -116,7 +137,9 @@ class SetTicketFieldAction extends AbstractAction
             $assignedChanged = true;
         }
         if (!$changes) {
-            return "ticket $ref already matches; nothing to change";
+            return $statusBlocked
+                ? "ticket $ref: the status change was not applied (the outtake form is not complete); nothing else to change"
+                : "ticket $ref already matches; nothing to change";
         }
         if ($dry) {
             return "WOULD update ticket $ref: " . implode(', ', $changes);
@@ -141,7 +164,7 @@ class SetTicketFieldAction extends AbstractAction
         }
         if ($newStatus !== null) {
             mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $newStatus WHERE ticket_id = $tid");
-            if ($newStatus === 5) {
+            if (\ticketStatusClosesTicket($mysqli, $newStatus)) {
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = 0 WHERE ticket_id = $tid AND ticket_resolved_at IS NULL");
                 if (function_exists('slaStampResponseIfMissing')) {
                     slaStampResponseIfMissing($mysqli, $tid);

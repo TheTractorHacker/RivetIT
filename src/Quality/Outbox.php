@@ -62,7 +62,7 @@ final class Outbox
             $out['skipped'] = 'no_signing_secret';
             return $out;
         }
-        $lock = (int) ($db->query("SELECT GET_LOCK('rivetit_quality_outbox', 0) AS l")->fetch_assoc()['l'] ?? 0);
+        $lock = (int) ($db->query("SELECT GET_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivetit_quality_outbox'), 0) AS l")->fetch_assoc()['l'] ?? 0);
         if ($lock !== 1) {
             $out['skipped'] = 'busy';
             return $out;
@@ -110,7 +110,7 @@ final class Outbox
                 }
             }
         } finally {
-            $db->query("DO RELEASE_LOCK('rivetit_quality_outbox')");
+            $db->query("DO RELEASE_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivetit_quality_outbox'))");
         }
         return $out;
     }

@@ -195,7 +195,7 @@ if (isset($_POST['export_networks_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Networks-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -208,7 +208,7 @@ if (isset($_POST['export_networks_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while ($row = $sql->fetch_assoc()) {
             $lineData = array($row['network_name'], $row['network_description'], $row['network_vlan'], $row['network'], $row['network_gateway'], $row['network_dhcp_range'], $row['network_primary_dns'], $row['network_secondary_dns']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file
@@ -241,7 +241,7 @@ if (isset($_GET['download_networks_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename  = "Networks-Template.csv";
 
     $f = fopen('php://memory', 'w');
@@ -303,7 +303,7 @@ if (isset($_POST['import_networks_csv'])) {
     // Check column count matches the 8-column export/template format
     else {
         $f = fopen($file_name, 'r');
-        $f_columns = fgetcsv($f, 1000, ',');
+        $f_columns = fgetcsv($f, 1000, ',', '"', '');
         fclose($f);
 
         if (count($f_columns) !== 8) {
@@ -315,12 +315,12 @@ if (isset($_POST['import_networks_csv'])) {
     // Parse and insert
     if (!$error) {
         $file = fopen($file_name, 'r');
-        fgetcsv($file, 1000, ','); // Skip header row
+        fgetcsv($file, 1000, ',', '"', ''); // Skip header row
 
         $row_count       = 0;
         $duplicate_count = 0;
 
-        while (($column = fgetcsv($file, 1000, ',')) !== false) {
+        while (($column = fgetcsv($file, 1000, ',', '"', '')) !== false) {
 
             $duplicate_detect = 0;
 

@@ -18,6 +18,11 @@ if (isset($_POST['add_domain'])) {
 
     enforceClientAccess();
 
+    // Tenant isolation: the department's own vendors and shared central vendors only (includes/vendor_sharing.php)
+    foreach ([$registrar, $webhost, $dnshost, $mailhost] as $domain_vendor_check) {
+        enforceVendorAssignable($domain_vendor_check, $client_id);
+    }
+
     // Set/check/lookup expiry date
     if (strtotime($expire)) {
         $expire = "'" . $expire . "'";
@@ -77,6 +82,12 @@ if (isset($_POST['edit_domain'])) {
     $client_id = intval(getFieldById('domains', $domain_id, 'domain_client_id'));
 
     enforceClientAccess();
+
+    // A vendor already on the domain keeps saving (history, a vendor since un-shared); a changed one must be assignable to this department.
+    enforceVendorAssignable($registrar, $client_id, intval(getFieldById('domains', $domain_id, 'domain_registrar')));
+    enforceVendorAssignable($webhost, $client_id, intval(getFieldById('domains', $domain_id, 'domain_webhost')));
+    enforceVendorAssignable($dnshost, $client_id, intval(getFieldById('domains', $domain_id, 'domain_dnshost')));
+    enforceVendorAssignable($mailhost, $client_id, intval(getFieldById('domains', $domain_id, 'domain_mailhost')));
 
     // Set/check/lookup expiry date
     if (strtotime($expire)) {
@@ -377,7 +388,7 @@ if (isset($_POST['export_domains_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Domains-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -390,7 +401,7 @@ if (isset($_POST['export_domains_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while($row = $sql->fetch_assoc()) {
             $lineData = array($row['domain_name'], $row['domain_description'], $row['domain_registrar'], $row['domain_webhost'], $row['domain_expire']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file

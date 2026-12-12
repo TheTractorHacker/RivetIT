@@ -24,7 +24,9 @@ if (!$redis) {
     exit;
 }
 
-$channel = "ticket.$ticket_id";
+sseGuardOrExit($redis);
+
+$channel = redisChannel("ticket.$ticket_id");
 
 $pubsub = $redis->pubSubLoop();
 $pubsub->subscribe($channel);

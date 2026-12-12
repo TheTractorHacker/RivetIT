@@ -292,6 +292,8 @@ function initSelect2Widgets() {
         };
         var ph = el.getAttribute('data-placeholder');
         if (ph) { opts.placeholder = ph; }
+        // Inside a scrolling table (.table-responsive) the open list would be clipped by the table, so attach it to the page body instead.
+        if (el.closest('.table-responsive') && !el.closest('.modal')) { opts.dropdownParent = 'body'; }
         if (!el.multiple && el.tagName === 'SELECT') {
             // A single select must behave like a dropdown, not like a text box:
             //  - an empty-valued "- Choose a Template -" row is a placeholder, not a choice, so it is not listed again in the open list
@@ -331,6 +333,10 @@ function initSelect2Widgets() {
             // A closed single select without a text input (controlInput: null) cannot show TomSelect's placeholder, so draw it from the control itself.
             if (opts.placeholder && !el.multiple && opts.controlInput === null && tsInstance && tsInstance.control) {
                 tsInstance.control.setAttribute('data-ts-ph', opts.placeholder);
+            }
+            // Inside a modal the body scrolls and would hide most of an open list near its bottom edge, so scroll the list into view when it opens.
+            if (tsInstance && el.closest('.modal-body')) {
+                tsInstance.on('dropdown_open', function () { setTimeout(function () { if (tsInstance.dropdown) { tsInstance.dropdown.scrollIntoView({ block: 'nearest' }); } }, 0); });
             }
         } catch (err) { /* noop */ }
     });
@@ -404,6 +410,7 @@ function initTinyMCEEditors() {
         },
         convert_urls: false,
         plugins: 'link image lists table code codesample fullscreen autoresize',
+        autoresize_bottom_margin: 12,   // the plugin's default 50px left a blank band under the last line
         setup: function (editor) {
             editor.on('init', function() {
                 window.onbeforeunload = function() {
@@ -476,6 +483,7 @@ function initTinyMCEEditors() {
         },
         convert_urls: false,
         plugins: 'link image lists table code codesample fullscreen autoresize',
+        autoresize_bottom_margin: 12,   // the plugin's default 50px left a blank band under the last line
         // The interactive-KB authoring plugin: the structural guard that stops a
         // stray Backspace destroying a block, plus the Interactive menu. This is
         // a plain same-origin <script src> TinyMCE creates for us, so it is legal
@@ -637,6 +645,7 @@ function initTinyMCEEditors() {
         },
         convert_urls: false,
         plugins: 'link image lists table code codesample fullscreen autoresize code',
+        autoresize_bottom_margin: 12,   // the plugin's default 50px left a blank band under the last line
         license_key: 'gpl',
         setup: function(editor) {
             editor.on('init', function() {
@@ -775,6 +784,7 @@ function initTinyMCEEditors() {
         },
         convert_urls: false,
         plugins: 'link image lists table code codesample fullscreen autoresize code',
+        autoresize_bottom_margin: 12,   // the plugin's default 50px left a blank band under the last line
         license_key: 'gpl',
         // Let a pasted screenshot (e.g. clipboard from Win+Shift+S / Cmd+Shift+4) through
         // as a blob instead of being silently dropped - images_upload_handler below then
@@ -816,6 +826,21 @@ function initTinyMCEEditors() {
             });
         },
         setup: function(editor) {
+            // The editor only takes images. A PDF or other file dropped on it opens the ticket's Upload Attachment pop-up with that
+            // file already chosen (a ticket attachment, not part of the reply, so it is not emailed) instead of TinyMCE's
+            // "Dropped file type is not supported" error.
+            editor.on('drop', function(e) {
+                var dt = e.dataTransfer;
+                if (!dt || !dt.files || !dt.files.length) { return; }
+                var others = Array.prototype.filter.call(dt.files, function(f) { return !/^image\//.test(f.type); });
+                if (!others.length) { return; }
+                var trigger = document.querySelector('.ajax-modal[data-modal-url*="ticket_attachment_add.php"]');
+                if (!trigger) { return; }
+                e.preventDefault();
+                e.stopPropagation();
+                window.__ticketDroppedFiles = Array.prototype.slice.call(dt.files);
+                trigger.click();
+            });
             editor.on('init', function() {
                 window.onbeforeunload = function() {
                     // If editor is dirty AND not inside a visible modal → warn
@@ -1012,6 +1037,7 @@ function initTinyMCEEditors() {
         },
         convert_urls: false,
         plugins: 'link image lists table code fullscreen autoresize',
+        autoresize_bottom_margin: 12,   // the plugin's default 50px left a blank band under the last line
         license_key: 'gpl',
         setup: function(editor) {
 
@@ -1464,4 +1490,44 @@ function initPasswordToggles() {
             if (el && el.tomselect && el.tomselect.wrapper) { el.tomselect.wrapper.classList.remove('is-invalid'); }
         }, true);
     }
+
+    // RMM execution contexts (RivetCore 1.0.0-rc.80): the Current User session field shows only while that context is picked (includes/rmm_exec_ui.php).
+    document.addEventListener('change', function (e) {
+        var el = e.target;
+        if (!el || !el.getAttribute || !el.getAttribute('data-rmm-exec-select')) { return; }
+        var wrap = document.getElementById(el.getAttribute('data-rmm-exec-select') + '_sess_wrap');
+        if (wrap) { wrap.hidden = el.value !== 'current_user'; }
+    });
 })();
+
+
+// A single-choice picker hides its chosen value while something is typed in it, so the typed text never sits beside the value
+// (covers every TomSelect: the widget initializer above and the pickers set up in the modal scripts).
+document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'INPUT') { return; }
+    var w = t.closest('.ts-wrapper.single');
+    if (w && t.closest('.ts-control')) { w.classList.toggle('ts-typing', t.value !== ''); }
+}, true);
+document.addEventListener('focusout', function (e) {
+    var w = e.target && e.target.closest ? e.target.closest('.ts-wrapper.ts-typing') : null;
+    if (w) { w.classList.remove('ts-typing'); }
+}, true);
+
+// Picking a value ends the typing state (the control's text box is emptied by the pick, which fires no input event), so the chosen value shows again.
+document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t && t.tomselect && t.tomselect.wrapper) { t.tomselect.wrapper.classList.remove('ts-typing'); }
+}, true);
+
+// Same for a pick that keeps the same value (no change event): after any click or key, a picker whose text box is empty is not typing.
+['click', 'keyup'].forEach(function (ev) {
+    document.addEventListener(ev, function () {
+        setTimeout(function () {
+            document.querySelectorAll('.ts-wrapper.ts-typing').forEach(function (w) {
+                var i = w.querySelector('.ts-control > input');
+                if (!i || i.value === '') { w.classList.remove('ts-typing'); }
+            });
+        }, 0);
+    }, true);
+});

@@ -5,6 +5,12 @@ defined('FROM_API') || die();
 
 require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
 
+// IT-RT3: this connection stamps times in the company zone, like the web does, BEFORE any branch below writes a sign-in row. The passkey failure and success
+// rows were written before the password path set it, so they carried the database server's clock and counted toward the lockouts for hours (UTC database,
+// US company zone) or never (east of UTC). rivetDbUseCompanyTimezone() is one settings read.
+require_once $DOCUMENT_ROOT . '/includes/redis_guards.php';
+rivetDbUseCompanyTimezone($mysqli);
+
 // ── Passkey begin (GET) ──────────────────────────────────────────────────────
 // Returns a WebAuthn assertion challenge stored in api_passkey_challenges.
 // No authentication required — anyone can request a challenge; identity is
@@ -12,31 +18,44 @@ require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
 if ($method === 'GET') {
     require_once $DOCUMENT_ROOT . '/includes/webauthn.php';
     require_once $DOCUMENT_ROOT . '/includes/load_global_settings.php';
+    require_once $DOCUMENT_ROOT . '/includes/security_policy.php';
+    // IT-DS-147: the login key also guards passkey sign-in (header X-Login-Key or ?key=); same answer as a refused sign-in
+    if (!secLoginKeyAllows(secLoginKeyFromRequest())) {
+        api_error(401, 'Invalid credentials');
+    }
 
-    mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
-        challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
-        challenge_b64u  VARCHAR(100) NOT NULL,
-        created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
-
-    mysqli_query($mysqli, "DELETE FROM api_passkey_challenges
-                           WHERE created_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
-
+    // IT-RT-IT-AUTH-11: no DDL and no purge on every request. The table ships in db.sql; the CREATE below only runs on an install that
+    // predates it (the INSERT failed), and the 5-minute purge runs on about 1 request in 20.
     $challenge       = random_bytes(32);
     $challenge_b64u  = wa_b64u_encode($challenge);
     $challenge_token = bin2hex(random_bytes(32));
     $esc_token       = mysqli_real_escape_string($mysqli, $challenge_token);
     $esc_challenge   = mysqli_real_escape_string($mysqli, $challenge_b64u);
 
-    mysqli_query($mysqli, "INSERT INTO api_passkey_challenges
-                           (challenge_token, challenge_b64u) VALUES ('$esc_token', '$esc_challenge')");
+    $ins_sql = "INSERT INTO api_passkey_challenges (challenge_token, challenge_b64u) VALUES ('$esc_token', '$esc_challenge')";
+    try {
+        $ins_ok = mysqli_query($mysqli, $ins_sql);
+    } catch (\Throwable $e) {
+        $ins_ok = false;
+    }
+    if (!$ins_ok) {
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS api_passkey_challenges (
+            challenge_token VARCHAR(64)  NOT NULL PRIMARY KEY,
+            challenge_b64u  VARCHAR(100) NOT NULL,
+            created_at      TIMESTAMP    DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
+        mysqli_query($mysqli, $ins_sql);
+    }
+    if (random_int(1, 20) === 1) {
+        mysqli_query($mysqli, "DELETE FROM api_passkey_challenges WHERE created_at < DATE_SUB(NOW(), INTERVAL 5 MINUTE)");
+    }
 
     api_response(200, [
         'challenge'        => $challenge_b64u,
         'timeout'          => 60000,
         'rpId'             => wa_rp_id(),
         'allowCredentials' => [],
-        'userVerification' => 'preferred',
+        'userVerification' => 'required',   // IT-DS-106: same as the web passkey login (passkey_auth_begin.php)
         'challengeToken'   => $challenge_token,
     ]);
 }
@@ -63,6 +82,10 @@ $body = json_decode(file_get_contents('php://input'), true) ?? [];
 if (isset($body['passkey_response'], $body['challenge_token'])) {
     require_once $DOCUMENT_ROOT . '/includes/webauthn.php';
     require_once $DOCUMENT_ROOT . '/includes/load_global_settings.php';
+    require_once $DOCUMENT_ROOT . '/includes/security_policy.php';
+    if (!secLoginKeyAllows(secLoginKeyFromRequest($body))) {
+        api_error(401, 'Passkey authentication failed');   // IT-DS-147
+    }
 
     $challenge_token = $body['challenge_token'];
     $esc_token = mysqli_real_escape_string($mysqli, $challenge_token);
@@ -115,7 +138,7 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
             intval($pkRow['passkey_sign_count']),
             $row['challenge_b64u'],
             $androidOrigins,
-            false   // requireUV=false — we ask for 'preferred', not 'required'
+            true    // requireUV (IT-DS-106): user verification is required, as for the web passkey login
         );
 
         $passkey_id = intval($pkRow['passkey_id']);
@@ -123,6 +146,13 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
             "UPDATE user_passkeys SET passkey_sign_count = $newSignCount,
              passkey_last_used_at = NOW() WHERE passkey_id = $passkey_id"
         );
+
+        // IT-RT4: the password path refuses to issue a token to an account that MFA enforcement blocks (every endpoint would answer 403 to it anyway);
+        // the passkey path issued one, carrying the wrapped vault key. Same refusal, after the assertion proved who is signing in.
+        require_once __DIR__ . '/../../includes/security_policy.php';
+        if (secMfaEnforcementState($mysqli, $userId)['blocked']) {
+            api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can sign in here.', 'code' => 'mfa_required']);
+        }
 
         // Issue API token
         $uid        = $userId;
@@ -160,7 +190,9 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
         mysqli_query($mysqli, "UPDATE api_tokens SET token_enc_dek = '$esc_tok_dek' WHERE token_hash = '$esc_hash'");
     }
     
-        logAction('Login', 'Success', "{$userRow['user_name']} logged in via passkey (mobile API)");
+        // IT-RT2: the row carries the user and the address (it used to carry neither), so this sign-in shows in the user's activity and makes the address recognised.
+        $session_user_id = $uid; $session_ip = (string) getIP();
+        logAction('Login', 'Success (API)', "{$userRow['user_name']} logged in via passkey (mobile API)", 0, $uid);
 
         api_response(200, [
             'token' => $raw_token,
@@ -173,12 +205,19 @@ if (isset($body['passkey_response'], $body['challenge_token'])) {
         ]);
     } catch (Throwable $e) {
         $err = preg_replace("/['\\']/", '', $e->getMessage());
-        logAction('Login', 'Failed', "Mobile passkey auth failed for user $userId: $err");
+        $session_user_id = $userId; $session_ip = (string) getIP();
+        logAction('API Login', 'Failed', "Mobile passkey auth failed for user $userId: $err", 0, $userId);
         api_error(401, 'Passkey authentication failed');
     }
 }
 
 // ── Password login ────────────────────────────────────────────────────────────
+// IT-DS-147: the login key is checked BEFORE any password is looked at (header X-Login-Key or `login_key` in the body), answer identical to a bad login.
+require_once __DIR__ . '/../../includes/load_global_settings.php';
+require_once __DIR__ . '/../../includes/security_policy.php';
+if (!secLoginKeyAllows(secLoginKeyFromRequest($body))) {
+    api_error(401, 'Invalid credentials');
+}
 $username = trim($body['username'] ?? '');
 $password = trim($body['password'] ?? '');
 $totp     = trim($body['totp_code'] ?? '');
@@ -186,33 +225,47 @@ $device   = trim($body['device_name'] ?? 'Mobile App');
 
 if (!$username || !$password) api_error(400, 'username and password required');
 
+// IT-RT2: the sign-in failure rows below are written as 'API Login' (not 'Login'), so the web sign-in page's address lockout (login.php counts
+// 'Login' rows) no longer sees mobile failures; and this connection stamps times in the company zone like the web does, so rows from both
+// sides compare on one clock.
 $esc_user = mysqli_real_escape_string($mysqli, $username);
 $sql      = mysqli_query($mysqli,
     "SELECT user_id, user_name, user_email, user_type, user_password,
             user_specific_encryption_ciphertext, user_token,
-            user_failed_login_count, user_failed_login_at
+            user_failed_login_count, user_failed_login_at,
+            TIMESTAMPDIFF(SECOND, user_failed_login_at, UTC_TIMESTAMP()) AS fail_age_seconds
      FROM users
      WHERE (user_name = '$esc_user' OR user_email = '$esc_user')
      AND user_type = 1
      AND user_status = 1
      AND user_archived_at IS NULL
+     ORDER BY (user_email = '$esc_user') DESC, user_id ASC
      LIMIT 1"
 );
 $user = mysqli_fetch_assoc($sql);
 
-// ── Rate limiting (5 failures → 5-minute lockout) ────────────────────────────
-if ($user) {
-    $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    $fail_time  = strtotime($user['user_failed_login_at'] ?? '1970-01-01');
-    if ($fail_count >= 5 && (time() - $fail_time) < 300) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
-    if ($fail_count >= 5 && (time() - $fail_time) >= 300) {
-        // Reset after lockout window passes
-        $uid_rl = intval($user['user_id']);
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid_rl");
-        $user['user_failed_login_count'] = 0;
-    }
+// ── Rate limiting ────────────────────────────────────────────────────────────
+// IT-RT-IT-AUTH-3: the lockout used to be one counter per account, so anyone could lock a named user out by sending 5 wrong passwords. Now
+//  - 5 failures from the SAME address for the SAME account (counted from the 'Login / Failed' log rows) lock that address out for 5 minutes;
+//  - (IT-RT5: the per-account ceiling was removed, it was an account-existence oracle; the typed identifier is capped across addresses instead;) web sign-in failures are counted separately by the web (60) and do not feed this one, and an
+//    address that has signed in to this account before is exempt from it. users.user_failed_login_count is informational only (nothing reads it
+//    to decide a refusal).
+$auth_ip = (string) getIP();
+// IT-RT3: the refusal does not depend on whether the typed name is an account (see rivetApiSigninGate): the same counters, the same queries, the same
+// answer. A name that does not exist used to share ONE per-address bucket (counted on user id 0) while each real account kept its own, so after five
+// invented names every unknown name answered 429 and every real one 401 (a one-request account-existence oracle), and a known name held a 5 s lock
+// across the whole Argon2 check. The gate writes a reservation row (the failure row itself) under a lock held only for that, and the checks below run
+// without it; a correct password / code turns the reservation into a non-counting row.
+$uid_pair = $user ? intval($user['user_id']) : 0;
+$signin_email = $user ? (string) $user['user_email'] : '';
+$reservation = rivetApiSigninGate($mysqli, $auth_ip, $username, $uid_pair, $signin_email, 'password',
+    $user ? "{$user['user_name']} failed password on mobile API login" : 'Mobile API sign-in failed for an unknown account');
+if ($reservation === 0) {
+    api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+}
+$silent_lock = $reservation === -2;   // IT-RT6: the account is being guessed at and this address is not one it uses: answered as a wrong password, never verified
+if ($reservation < 0 && !$silent_lock) {
+    api_error(429, 'The server is busy. Try again in a moment.');
 }
 
 // ── Password verification (constant-time to prevent user enumeration) ─────────
@@ -228,21 +281,22 @@ if ($user) {
 // New and rehashed staff passwords are Argon2id (64 MiB, t=3), so the dummy for an unknown user is an Argon2id hash of the same cost.
 // An account still on its old bcrypt hash moves to Argon2id at its next successful sign-in.
 $dummy_hash = '$argon2id$v=19$m=65536,t=3,p=1$N1VaRC5XUEdVbnU5Z2UubA$C4R2R3xEKv6O2YVS6Sq6jZL+L90lDoCQBl+nigKL/t8';
-$hash_to_check = $user ? $user['user_password'] : $dummy_hash;
-$password_ok = password_verify($password, $hash_to_check);
+$hash_to_check = ($user && !$silent_lock) ? $user['user_password'] : $dummy_hash;
+$password_ok = password_verify($password, $hash_to_check) && !$silent_lock;
 
 if (!$user || !$password_ok) {
-    if ($user) {
-        $uid_fail = intval($user['user_id']);
-        mysqli_query($mysqli,
-            "UPDATE users SET
-                user_failed_login_count = user_failed_login_count + 1,
-                user_failed_login_at = UTC_TIMESTAMP()
-             WHERE user_id = $uid_fail"
-        );
-    }
+    // IT-RT6: the same statement runs for a real account, a silent lock and an unknown name (user id 0 matches nothing), so the refusal costs the same everywhere
+    $uid_fail = ($user && !$silent_lock) ? intval($user['user_id']) : 0;
+    mysqli_query($mysqli,
+        "UPDATE users SET
+            user_failed_login_count = user_failed_login_count + 1,
+            user_failed_login_at = UTC_TIMESTAMP()
+         WHERE user_id = $uid_fail"
+    );
+    // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }
+rivetApiSigninSettle($mysqli, $reservation, 'Password OK');   // the password was right: this attempt is not a failure
 
 // ── 2FA (TOTP) ───────────────────────────────────────────────────────────────
 // The failure counter is NOT reset by a correct password alone: with 2FA enabled the second factor must pass first,
@@ -251,9 +305,26 @@ $uid = intval($user['user_id']);
 require_once __DIR__ . '/../../includes/security_crypto.php';
 require_once __DIR__ . '/../../includes/security_policy.php';
 $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);   // wrapped or legacy plaintext
+// IT-DS-113: 2FA is on when a seed is STORED. A seed that cannot be read (key file unreadable, a rotation that dropped the old key)
+// decrypts to '' and must not turn into "no 2FA": refuse the sign-in instead of accepting the password alone.
+if (empty($totp_secret) && (string) ($user['user_token'] ?? '') !== '') {
+    $session_user_id = $uid; $session_ip = $auth_ip;
+    logAction('API Login', 'Failed', "{$user['user_name']} could not sign in on the mobile API: the stored 2FA seed cannot be read", 0, $uid);
+    api_response(403, ['error' => 'Two-factor authentication is unavailable for this account. Contact an administrator.', 'code' => 'mfa_unavailable']);
+}
 if (!empty($totp_secret)) {
     if (empty($totp)) {
         api_response(200, ['requires_2fa' => true]);
+    }
+    // IT-RT2: a tight account-wide budget for second-factor guesses (10 failed codes per 5 minutes, web and mobile together), exempt for an address
+    // that has signed in to this account before (IT-RT3: until that address has itself failed 10 codes). IT-RT3: the gate counts, then writes the
+    // 'MFA Failed' reservation row under a lock held only for that, so a parallel burst cannot exceed the budget and the check itself runs unlocked.
+    $mfa_reservation = rivetApiSigninGate($mysqli, $auth_ip, $username, $uid, (string) $user['user_email'], 'mfa', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
+    if ($mfa_reservation === 0) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+    }
+    if ($mfa_reservation < 0) {
+        api_error(429, 'The server is busy. Try again in a moment.');
     }
     // A single-use recovery code (xxxxx-xxxxx) is accepted in place of the six digit code.
     $totp_via_recovery = secLooksLikeRecoveryCode($totp) && !ctype_digit($totp) && secRecoveryCodeConsume($mysqli, $uid, $totp, (string) getIP());
@@ -270,8 +341,16 @@ if (!empty($totp_secret)) {
                 user_failed_login_at = UTC_TIMESTAMP()
              WHERE user_id = $uid"
         );
-        logAction('Login', 'Failed', "{$user['user_name']} failed 2FA on mobile API login (MFA Failed)");
-        api_error(401, 'Invalid 2FA code');
+        api_error(401, 'Invalid 2FA code');   // the 'MFA Failed' row is the gate's reservation
+    }
+    rivetApiSigninSettle($mysqli, $mfa_reservation, 'MFA OK');
+} else {
+    // IT-DS-24: no second factor is enrolled. When the global MFA policy or the user's own "require MFA" flag applies and the
+    // grace period is over, the web login confines this user to the enrolment page; a bearer token (which carries the vault key) must
+    // not be issued either. The app can show the message and send the user to the web app; a machine-readable code is added.
+    $mfa_state = secMfaEnforcementState($mysqli, $uid);
+    if ($mfa_state['blocked']) {
+        api_response(403, ['error' => 'Two-factor authentication must be set up in the web app before you can sign in here.', 'code' => 'mfa_required']);
     }
 }
 
@@ -281,6 +360,10 @@ secUserTotpRewrap($mysqli, $uid, $user['user_token'] ?? null);
 
 // ── Reset failure counter on success (password and, when enabled, 2FA both passed) ─────
 mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid");
+
+// A successful sign-in marks this address as one the account has used (exempt from the account-wide ceiling above).
+$session_user_id = $uid; $session_ip = $auth_ip;
+logAction('Login', 'Success (API)', "{$user['user_name']} logged in via password (mobile API)");
 
 // ── Issue token ───────────────────────────────────────────────────────────────
 $raw_token  = bin2hex(random_bytes(32));

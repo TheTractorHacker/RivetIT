@@ -1,0 +1,1 @@
+/*M!100616 SET @a=1; CREATE DATABASE pwned */;

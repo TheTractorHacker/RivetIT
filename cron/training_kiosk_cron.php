@@ -66,7 +66,23 @@ if (!$tk_ks->moduleEnabled || !$tk_ks->schemaReady) {
     exit(0);
 }
 
-$tk_state_base = sys_get_temp_dir() . '/itflow_training_kiosk_cron_' . md5(__DIR__);
+// The lock and the nightly stamp live in an app-owned, mode-0700 directory, not in the world-writable /tmp where any local user could pre-create
+// or hold them and so stop the run for ever or skip the nightly jobs (IT-DS-130).
+$tk_state_dir = dirname(__DIR__) . '/uploads/cron_state';
+if (!is_dir($tk_state_dir)) {
+    @mkdir($tk_state_dir, 0700, true);
+}
+if (!is_dir($tk_state_dir) || is_link($tk_state_dir) || !is_writable($tk_state_dir)) {
+    echo gmdate('Y-m-d\TH:i:s\Z') . " training_kiosk_cron: ERROR state directory $tk_state_dir is missing or not writable by this user\n";
+    exit(1);
+}
+$tk_state_base = $tk_state_dir . '/training_kiosk_cron';
+foreach (['.lock', '.stamp'] as $tk_suffix) {
+    if (is_link($tk_state_base . $tk_suffix)) {
+        echo gmdate('Y-m-d\TH:i:s\Z') . " training_kiosk_cron: ERROR {$tk_state_base}{$tk_suffix} is a symlink, refusing\n";
+        exit(1);
+    }
+}
 $tk_lock = @fopen($tk_state_base . '.lock', 'c');
 if ($tk_lock === false) {
     echo gmdate('Y-m-d\TH:i:s\Z') . " training_kiosk_cron: ERROR cannot open the lock file (created by another OS user? run as www-data)\n";

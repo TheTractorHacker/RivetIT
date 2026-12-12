@@ -41,7 +41,15 @@
 
 require_once "includes/inc_all.php";
 
-enforceUserPermission('module_kb');
+// IT-DS-89: this writes a file, so it needs the write level (not view-only KB access) and a CSRF token like every other upload
+// endpoint (ticket_attachment_upload.php). The token comes in the form body or the X-CSRF-Token header.
+// IT-DS-twin-R20: this is the shared image upload of the rich-text editor (js/app.js), used by KB articles but also by document, bulk e-mail
+// and bulk reply editors, so Write access to either the Knowledge Base or Support is enough (a Support role that edits documents must be
+// able to insert a screenshot); a role with neither stays out.
+if ((int) lookupUserPermission('module_kb') < 2 && (int) lookupUserPermission('module_support') < 2) {
+    enforceUserPermission('module_kb', 2);   // renders the standard denial
+}
+validateCSRFToken((string) ($_POST['csrf_token'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ''));
 
 header('Content-Type: application/json');
 

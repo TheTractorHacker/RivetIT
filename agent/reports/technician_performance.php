@@ -214,11 +214,11 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($chart_labels); ?>,
+                labels: <?php echo jsonForScript($chart_labels); ?>,
                 datasets: [
                     {
                         label: 'Hours logged',
-                        data: <?php echo json_encode($chart_hours); ?>,
+                        data: <?php echo jsonForScript($chart_hours); ?>,
                         backgroundColor: accent,
                         // Without a cap, one technician = one bar filling ~70% of the
                         // plot, which reads as a rendering fault rather than a value.

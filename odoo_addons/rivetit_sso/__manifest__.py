@@ -1,6 +1,6 @@
 {
     'name': 'RivetIT Department Portal SSO',
-    'version': '1.1.0',
+    'version': '1.1.1',
     'summary': 'Launch the RivetIT Department Portal from an Odoo employee session',
     'category': 'Human Resources',
     'author': 'RivetIT',

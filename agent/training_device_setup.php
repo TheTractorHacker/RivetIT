@@ -18,7 +18,7 @@ if (\ITFlow\Training\Core\Access::pageGuardKiosk(3)) { require_once "../includes
 define('TRAINING_PAGE', 1);
 
 $tr_departments = [];
-$tr_res = mysqli_query($mysqli, 'SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL ORDER BY client_name');
+$tr_res = mysqli_query($mysqli, 'SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL ' . ($access_permission_query ?? '') . ' ORDER BY client_name');   // IT-RT15: only the departments this user may access (the server refused the others with a misleading message)
 while ($tr_res && ($tr_row = mysqli_fetch_assoc($tr_res))) {
     $tr_departments[] = ['id' => (int) $tr_row['client_id'], 'name' => (string) $tr_row['client_name']];
 }
@@ -31,6 +31,7 @@ $tr_data = [
     // Temporary devices: expiry times are shown (and 'until' is entered) in the app's time zone.
     'timezone' => date_default_timezone_get(),
     'max_days' => \ITFlow\Training\Kiosk\Device\DeviceLifecycle::MAX_DAYS,
+    'logout_url' => logoutUrl('/agent/post.php'),   // IT-RT2-AUTH-8: the sign-out request carries this session's token
 ];
 
 render_page_header(

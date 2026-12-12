@@ -345,7 +345,7 @@ ob_start();
                             <div class="input-group-prepend">
                                 <span class="input-group-text"><i class="fa fa-fw fa-desktop"></i></span>
                             </div>
-                            <select class="form-control select2" name="asset_id" id="assetSelect">
+                            <select class="form-control select2" data-searchable="1" name="asset_id" id="assetSelect">
                             </select>
                         </div>
                     </div>

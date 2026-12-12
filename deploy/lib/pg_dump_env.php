@@ -46,15 +46,11 @@ $lines = [
     'RIVETCORE_PG_SCHEMA' => $cfg->schema,
 ];
 
-// Peer authentication (same-server, no stored password - see includes/rmm_data_store_cards.php's recommended setup): no password
-// file at all, not even an empty one. pg_dump then authenticates exactly like the PHP side does, by Unix user name over the socket.
+// The password is emitted as a VALUE only. The root-owned caller (lib/backup_extras.sh) validates it and writes the pgpass file itself:
+// this helper runs as the web user and must never name a file that root then reads, shreds or deletes (IT-DS-28).
+// Peer authentication (same-server, no stored password): no password line at all.
 if ($cfg->password() !== '') {
-    $passFile = tempnam(sys_get_temp_dir(), 'rivetit-pgpass-');
-    chmod($passFile, 0600);
-    // One line, libpq .pgpass format: hostname:port:database:username:password. ':' and '\' in a field are escaped per the libpq rule.
-    $esc = static fn (string $v): string => str_replace([':', '\\'], ['\\:', '\\\\'], $v);
-    file_put_contents($passFile, $esc($cfg->host) . ':' . $cfg->port . ':' . $esc($cfg->database) . ':' . $esc($cfg->user) . ':' . $esc($cfg->password()) . "\n");
-    $lines['PGPASSFILE'] = $passFile;
+    $lines['RIVETCORE_PG_PASSWORD_B64'] = base64_encode($cfg->password());   // base64: any byte survives shell quoting
 }
 foreach ($lines as $k => $v) {
     echo 'export ' . $k . '=' . escapeshellarg($v) . "\n";

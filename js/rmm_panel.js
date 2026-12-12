@@ -167,6 +167,11 @@
             // free-form text is the Core job type of the device's platform: powershell (Windows) or shell (Linux)
             var data = { type: platform === 'linux' ? 'shell' : 'powershell', timeout_s: document.getElementById('rmm-run-timeout').value, destructive: destr.checked ? '1' : '', confirm: destr.checked && cbox.checked ? '1' : '' };
             if (type.value === 'saved') { data.script_id = document.getElementById('rmm-run-saved').value; } else { data.script = document.getElementById('rmm-run-text').value; }
+            // 1.0.0-rc.80: the execution context (System unless the person picked another one the device offers) and the Current User session
+            var ctxEl = runForm.querySelector('[name="execution_context"]');
+            if (ctxEl && ctxEl.value) { data.execution_context = ctxEl.value; }
+            var sessEl = runForm.querySelector('[name="user_session"]');
+            if (sessEl && ctxEl && ctxEl.value === 'current_user') { data.user_session = sessEl.value; }
             var goBtn = document.getElementById('rmm-run-go');
             goBtn.disabled = true;
             post('submit_job', data).then(function (d) { hideModal('rmmRunModal'); afterQueued(d, 'Script job'); goBtn.disabled = false; })
@@ -178,8 +183,14 @@
     // The tab is opened inside the click (a browser blocks one opened after the asynchronous launch call), then sent to the session when the launch answers.
     function openRemote(force) {
         var L = window.RivetRmmLaunch;
-        var tab = L.begin();
-        post('remote', force ? { force: '1' } : {}).then(function (d) {
+        var tab = L.begin({ console: true });
+        var other = document.getElementById('rem-mesh-status'); if (other) { other.textContent = ''; }   // one status line at a time: the Remote tab's own line is cleared
+        post('remote', L.withConsole(force ? { force: '1' } : {})).then(function (d) {
+            if (d.success && d.console) {
+                // Optional Rivet Console (js/rmm_launch.js): say() first, it rewrites the message; the panel is appended after it.
+                say('Remote session ready.', true);
+                if (L.present(d, { host: msg, retry: function () { openRemote(false); } })) { return; }
+            }
             if (d.success && d.url) {
                 if (tab.go(d.url)) { say('Remote session opened.', true); return; }
                 say('Your browser blocked the new tab.', false, L.link(d.url, 'Open remote session'));

@@ -7,6 +7,7 @@
  *   'project_id' => int,            // project the task is (or will be) in; scopes the milestone and label lists
  *   'task'       => array|null,     // the tasks row when editing, null for a new task
  *   'milestone_preset' => int,      // new task only: milestone to preselect
+ *   'project_hidden' => bool,       // editing: the task's project is another department's (callers pass a project_id already replaced by 0, so they say it here)
  * ]
  * Before DB 2.6.207 only the original fields render; the assignee list, reminder and repeat fields need 2.6.209, with a one-line notice instead of the new ones.
  */
@@ -16,6 +17,10 @@ function projectTaskRenderFields($mysqli, array $tf): void
     $t = $tf['task'] ?? null;
     $ready = projectTaskPhase1Ready($mysqli);
     $ready3 = projectTaskPhase3Ready($mysqli);
+    // IT-RT6: a task on a global ticket linked into ANOTHER department's project: that department's milestones and labels are not offered (and would be ignored
+    // on save, with a success message: agent/post/task.php); a note stands in for the two fields.
+    global $session_user_id, $session_is_admin;
+    $project_hidden = array_key_exists('project_hidden', $tf) ? (bool) $tf['project_hidden'] : ($t !== null && projectTaskProjectHidden($mysqli, intval($session_user_id ?? 0), !empty($session_is_admin), ['project_id' => $project_id]));
 
     $name = nullable_htmlentities($t['task_name'] ?? '');
     $description = nullable_htmlentities($t['task_description'] ?? '');
@@ -76,7 +81,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                     <div class="input-group-prepend">
                         <span class="input-group-text"><i class="fa fa-fw fa-flag"></i></span>
                     </div>
-                    <select class="form-control" name="priority">
+                    <select class="form-control select2" name="priority">
                         <?php foreach (projectTaskPriorities() as $pv => $pm) { ?>
                             <option value="<?= $pv ?>" <?= $priority === $pv ? 'selected' : '' ?>><?= nullable_htmlentities($pm['name']) ?></option>
                         <?php } ?>
@@ -90,7 +95,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                         <span class="input-group-text"><i class="fa fa-fw fa-columns"></i></span>
                     </div>
                     <input type="hidden" name="status_orig" value="<?= nullable_htmlentities($lane) ?>">
-                    <select class="form-control" name="status">
+                    <select class="form-control select2" name="status">
                         <?php foreach (projectTaskLanes() as $ln) { ?>
                             <option value="<?= nullable_htmlentities($ln) ?>" <?= $lane === $ln ? 'selected' : '' ?>><?= nullable_htmlentities($ln) ?></option>
                         <?php } ?>
@@ -99,6 +104,9 @@ function projectTaskRenderFields($mysqli, array $tf): void
             </div>
         </div>
 
+        <?php if ($project_hidden) { ?>
+            <div class="alert alert-secondary py-2 small">Labels are managed by the department that owns this task's project; they are not shown or changed here.</div>
+        <?php } else { ?>
         <div class="form-group">
             <label>Labels</label>
             <input type="hidden" name="labels_present" value="1">
@@ -123,10 +131,14 @@ function projectTaskRenderFields($mysqli, array $tf): void
                 </div>
             <?php } ?>
         </div>
+        <?php } ?>
     <?php } else { ?>
         <div class="alert alert-info py-2 small">Priority, description, labels and colour turn on after an administrator runs Update Database.</div>
     <?php } ?>
 
+    <?php if ($project_hidden) { ?>
+        <div class="alert alert-secondary py-2 small">The milestone is managed by the department that owns this task's project; it is not shown or changed here.</div>
+    <?php } else { ?>
     <div class="form-group">
         <label>Milestone</label>
         <div class="input-group">
@@ -145,6 +157,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
             </select>
         </div>
     </div>
+    <?php } ?>
     <?php
     $active_users = [];
     $sql_users = mysqli_query($mysqli, "SELECT user_id, user_name FROM users WHERE user_status = 1 AND user_archived_at IS NULL ORDER BY user_name ASC");
@@ -240,7 +253,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                     </div>
                     <input type="datetime-local" class="form-control" name="reminder_at" value="<?= $reminder_at ?>">
                 </div>
-                <select class="form-control mt-2" name="reminder_from_due" aria-label="Or set the reminder relative to the due date">
+                <select class="form-control select2 mt-2" name="reminder_from_due" aria-label="Or set the reminder relative to the due date">
                     <option value="">Or relative to the due date...</option>
                     <option value="0">On the due date, 9:00</option>
                     <option value="1d">A day before, 9:00</option>
@@ -256,7 +269,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                         <span class="input-group-text"><i class="fa fa-fw fa-redo"></i> Every</span>
                     </div>
                     <input type="number" class="form-control" name="repeat_interval" value="<?= $repeat_interval ?>" min="0" max="999" aria-label="Repeat every">
-                    <select class="form-control" name="repeat_unit" aria-label="Repeat unit">
+                    <select class="form-control select2" name="repeat_unit" aria-label="Repeat unit">
                         <?php foreach (projectTaskRepeatUnits() as $uv => $ul) { ?>
                             <option value="<?= $uv ?>" <?= $repeat_unit === $uv ? 'selected' : '' ?>><?= $ul ?></option>
                         <?php } ?>

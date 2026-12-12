@@ -30,6 +30,10 @@ final class CimdFetcher
         if (!str_starts_with($url, 'https://')) {
             return $fail('invalid', 'not https');
         }
+        $host = (string) (parse_url($url, PHP_URL_HOST) ?? '');
+        if (ClientMetadata::hostLooksNumeric($host)) {
+            return $fail('invalid', 'numeric host names are not allowed'); // IT-DS-169 (curl normalises them and skips the DNS pin)
+        }
         $target = (new \RivetCore\Webhooks\UrlPolicy(getenv('RIVETIT_WEBHOOK_ALLOW_PRIVATE') === '1'))->vet($url);
         if ($target === null) {
             return $fail('unavailable', 'address not allowed (private, loopback, link-local or unresolvable)');
@@ -83,7 +87,13 @@ final class CimdFetcher
         curl_exec($ch);
         $errno = curl_errno($ch);
         $status = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $primaryIp = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
         curl_close($ch);
+
+        // IT-DS-169: whatever curl really connected to must be one of the vetted addresses, else the answer is discarded
+        if ($errno === 0 && $primaryIp !== '' && !in_array($primaryIp, $target['ips'], true) && !in_array(strtolower($primaryIp), array_map('strtolower', $target['ips']), true)) {
+            return $fail('unavailable', 'connected to an address that was not vetted');
+        }
 
         if ($tooBig) {
             return $fail('invalid', 'document larger than ' . ClientMetadata::MAX_BYTES . ' bytes');

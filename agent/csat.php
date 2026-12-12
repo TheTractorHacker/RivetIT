@@ -49,7 +49,7 @@ if (isset($_GET['tech']) && !empty($_GET['tech'])) {
 
 // Needs-follow-up only filter
 $followup_only = (isset($_GET['followup']) && $_GET['followup'] == 1);
-$followup_query = $followup_only ? "AND ticket_csat_rating <= $config_ticket_csat_low_rating_threshold AND ticket_status != 5" : '';
+$followup_query = $followup_only ? "AND ticket_csat_rating <= $config_ticket_csat_low_rating_threshold AND ticket_status != " . ticketClosedStatusId($mysqli) : '';
 
 $sql = mysqli_query($mysqli, "SELECT SQL_CALC_FOUND_ROWS tickets.*, clients.client_name, users.user_name AS tech_name, ticket_statuses.ticket_status_name
     FROM tickets
@@ -83,7 +83,7 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
         // At-a-glance health, ignoring the filters below: last 90 days, scoped to the department when viewing one.
         $_cs_scope = $client_url ? "AND ticket_client_id = " . intval($client_id) : '';
         $_cs = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS n, AVG(ticket_csat_rating) AS avg_r, SUM(ticket_csat_rating >= 4) AS happy,
-            SUM(ticket_csat_rating <= " . intval($config_ticket_csat_low_rating_threshold) . " AND ticket_status != 5) AS followups
+            SUM(ticket_csat_rating <= " . intval($config_ticket_csat_low_rating_threshold) . " AND ticket_status != " . ticketClosedStatusId($mysqli) . ") AS followups
             FROM tickets WHERE ticket_csat_rating IS NOT NULL AND ticket_csat_rated_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) $_cs_scope"));
         if ($_cs && intval($_cs['n']) > 0) { $_cs_pct = round(100 * intval($_cs['happy']) / intval($_cs['n'])); ?>
         <div class="row g-2 mb-3">
@@ -209,7 +209,7 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                     $csat_comment = nullable_htmlentities($row['ticket_csat_comment']);
                     $csat_rated_at = nullable_htmlentities($row['ticket_csat_rated_at']);
                     $csat_public_approved = intval($row['ticket_csat_public_approved']);
-                    $needs_followup = ($csat_rating <= $config_ticket_csat_low_rating_threshold && $ticket_status_id != 5);
+                    $needs_followup = ($csat_rating <= $config_ticket_csat_low_rating_threshold && !ticketStatusIsClosedName($mysqli, (int) $ticket_status_id));
                     ?>
                     <tr class="<?php echo $needs_followup ? "table-danger" : ""; ?>">
                         <td><a href="ticket.php?ticket_id=<?php echo $ticket_id; ?>"><?php echo nullable_htmlentities($config_ticket_prefix . $ticket_number); ?></a></td>

@@ -25,7 +25,7 @@ $page = new \ITFlow\Security\TrustPage(__DIR__);
 <body>
 <main class="container py-4" style="max-width: 880px">
     <h1 class="h2">Security and trust</h1>
-    <?php echo $page->html(APP_VERSION, false); ?>
+    <?php echo $page->html(preg_replace('/^(\d+\.\d+)\..*$/', '$1', APP_VERSION) . ' series', false);   // IT-RT-IT-TENANT-11: the public page names the release series, not the exact build ?>
 </main>
 </body>
 </html>

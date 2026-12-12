@@ -209,6 +209,13 @@ final class PinService
             return new PinResult('setup_needed', source: 'local');
         }
 
+        // IT-DS-70: a setup-code try against someone with no live setup slip is not charged to their credential (the PIN path does the same
+        // for a person with no PIN), so a wrong-code flood cannot hard-lock people who never had a slip.
+        if ($kind === 'setup' && ($cred['tcred_setup_code_hash'] === null || !KTime::isFuture($cred['tcred_setup_code_expires_at_utc']))) {
+            $this->hasher->dummyVerify();
+            return new PinResult('wrong', source: 'local');
+        }
+
         // ---- 1. named lock ----
         $lockName = 'tpin:' . $contactId;
         if (!Db::lock($db, $lockName, 0)) {

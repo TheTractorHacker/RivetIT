@@ -70,7 +70,7 @@ $badge = $profile === RetentionPolicy::NONE ? ['No preset', 'secondary'] : [Rete
                 <div class="col-md-4">
                     <label class="form-label" for="log_retention_days">Activity log retention <small class="text-secondary">(days)</small></label>
                     <input class="form-control" type="number" min="0" max="36500" id="log_retention_days" name="log_retention_days" value="<?= $log_days ?>">
-                    <div class="form-text">The activity, app and sign-in logs, the webhook delivery log and finished background jobs. Same setting as Security &rarr; Log retention. 0 keeps forever.</div>
+                    <div class="form-text">The activity, app and sign-in logs, the webhook delivery log and finished background jobs. Same setting as Security &rarr; Log retention. 0 keeps forever. Sign-in address recognition (which address each account signed in from, used to let a known owner through a lockout) is not a log: it is kept for a fixed 31 days after the last sign-in and removed with the account, whatever is set here.</div>
                 </div>
             </div>
             <ul class="small text-muted mt-3 mb-0">

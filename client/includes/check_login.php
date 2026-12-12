@@ -21,6 +21,7 @@
  */
 
 if (!isset($_SESSION)) {
+    ini_set('session.use_strict_mode', '1');   // IT-RT2-AUTH-9: never adopt a session id the browser made up
     // HTTP Only cookies
     ini_set("session.cookie_httponly", true);
     if ($config_https_only) {
@@ -48,6 +49,16 @@ $portal_preview_active        = false;
 $portal_preview_client_id     = 0;
 $portal_preview_agent_user_id = 0;
 $portal_preview_agent_name    = '';
+
+/*
+ * Idle timeout, absolute lifetime and revocation (sign out everywhere, password change) for portal sessions and for the admin's agent
+ * session behind a preview, the same policy the agent area gets from includes/auth_check.php. A session that fails is emptied here, so the
+ * gates below send it to the sign-in page (IT-DS-118, IT-DS-119).
+ */
+require_once dirname(__DIR__, 2) . '/includes/security_sessions.php';
+if (isset($mysqli) && !empty($_SESSION['logged'])) {
+    secSessionEnforce($mysqli);
+}
 
 if (!isset($_SESSION['client_logged_in']) || !$_SESSION['client_logged_in']) {
 
@@ -175,6 +186,15 @@ if (!$portal_preview_active) {
         redirect("/login.php");
     }
 
+    // The login must still belong to a live contact of a live department: archiving or deleting the department, archiving the contact, or
+    // moving the person to another department ends the session at the next request (IT-DS-118).
+    $session_alive = mysqli_query($mysqli, "SELECT c.contact_id FROM contacts c JOIN clients cl ON cl.client_id = c.contact_client_id WHERE c.contact_id = $session_contact_id AND c.contact_client_id = $session_client_id AND c.contact_user_id = $session_user_id AND c.contact_archived_at IS NULL AND cl.client_archived_at IS NULL LIMIT 1");
+    if (!$session_alive || mysqli_num_rows($session_alive) === 0) {
+        session_unset();
+        session_destroy();
+        redirect("/login.php");
+    }
+
     // The portal switched off by an admin ends sessions that are already signed in, not just new sign-ins
     $portal_flag_row = mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_client_portal_enable FROM settings WHERE company_id = 1 LIMIT 1"));
     if (intval($portal_flag_row[0] ?? 0) !== 1) {
@@ -193,7 +213,7 @@ if (!$portal_preview_active) {
     if ($session_user_force_mfa && !$session_user_has_mfa) {
         $mfa_gate_script = basename($_SERVER['SCRIPT_NAME'] ?? '');
         $mfa_gate_ok = $mfa_gate_script === 'profile.php'
-            || ($mfa_gate_script === 'post.php' && (isset($_POST['enable_portal_mfa']) || isset($_GET['logout'])));
+            || ($mfa_gate_script === 'post.php' && (isset($_POST['enable_portal_mfa']) || isset($_GET['logout']) || isset($_POST['logout'])));
         if (!$mfa_gate_ok) {
             flash_alert("Your administrator requires two-factor authentication. Set it up below to continue.", 'warning');
             redirect("/client/profile.php");

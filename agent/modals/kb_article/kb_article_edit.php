@@ -43,7 +43,7 @@ $kb_article_training_visible = intval($row['kb_article_training_visible'] ?? 0);
 $kb_article_category_id = intval($row['kb_article_category_id'] ?? 0);
 
 $sql_client_select = mysqli_query($mysqli, "SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL $access_permission_query ORDER BY client_name ASC");
-$sql_category_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL ORDER BY kb_category_name ASC");
+$sql_category_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL" . clientAccessScopeSql('kb_category_client_id') . " ORDER BY kb_category_name ASC");
 
 ob_start();
 
@@ -130,6 +130,7 @@ ob_start();
 
     </div>
     <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary me-auto ajax-modal" data-modal-url="modals/relationships/relationships.php?type=kb_article&id=<?php echo $kb_article_id; ?>"><i class="fas fa-fw fa-project-diagram me-2"></i>Relationships</button>
         <button type="submit" name="edit_kb_article" class="btn btn-primary text-bold"><i class="fa fa-check me-2"></i>Save Changes</button>
         <button type="button" class="btn btn-light" data-bs-dismiss="modal"><i class="fa fa-times me-2"></i>Cancel</button>
     </div>

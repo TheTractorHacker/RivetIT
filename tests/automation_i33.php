@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Issue #33, automation engine gaps, against the REAL src/ code on a scratch database (never reads config.php, never sends anything):
@@ -280,6 +281,10 @@ $fs = new FakeScript(); RunScriptAction::useDispatcher($fs);
 $in = ['script_id' => 77, 'run_as_user_id' => 3300, 'params' => "Service=Spooler\nForce=1", 'timeout_s' => 60];
 $cfg = $act('run_script')->validate($mysqli, $in, 'rmm.device.offline');
 $ok($cfg === ['script_id' => 77, 'run_as_user_id' => 3300, 'params' => ['Service' => 'Spooler', 'Force' => '1'], 'timeout_s' => 60], 'run_script: config validated (fixed params parsed)');
+// IT-DS-156: RuleEngine::save stamps the saving administrator; the action runs as the INTERSECTION of that administrator and the run-as technician
+$q("INSERT IGNORE INTO user_roles SET role_id = 3390, role_name = 'i33 admin', role_is_admin = 1, role_type = 1");
+$q("INSERT IGNORE INTO users SET user_id = 3390, user_name = 'Admin Author', user_email = 'author3390@x.test', user_password = 'x', user_type = 1, user_status = 1, user_role_id = 3390");
+$cfg['_author_user_id'] = 3390;
 $ok($throws(fn() => $act('run_script')->validate($mysqli, ['script_id' => 0, 'run_as_user_id' => 3300], 'x')) !== null, 'run_script: a script id is required');
 $ok($throws(fn() => $act('run_script')->validate($mysqli, ['script_id' => 1, 'run_as_user_id' => 3301], 'x')) !== null, 'run_script: the technician must be active');
 $ok($throws(fn() => $act('run_script')->validate($mysqli, ['script_id' => 1, 'run_as_user_id' => 3300, 'params' => 'bad name=1'], 'x')) !== null, 'run_script: parameter names are restricted');
@@ -338,7 +343,7 @@ $dry = $act('entra_disable_account')->execute($mysqli, $gw, $cfg, ['contact_id' 
 $ok(str_contains($dry, 'pat@x.test') && $gw->count('entra_disable') === 0, 'entra dry run names the person from their record and sends nothing');
 $act('entra_disable_account')->execute($mysqli, $gw, $cfg, ['contact_id' => '3300', 'contact_email' => 'evil@x.test', 'employee_email' => 'evil@x.test'], $rule, false);
 $call = array_values(array_filter($gw->calls, fn($c) => $c[0] === 'entra_disable'))[0] ?? null;
-$ok($call !== null && $call[1] === 'pat@x.test' && $call[2] === true && $call[3] === 'Payroll', 'entra disable: the account is the person\'s own record email (never event data), with their department for the IT-9 check');
+$ok($call !== null && $call[1] === 'pat@x.test' && $call[2] === true && $call[3] === 'Finance Dept', 'entra disable: the account is the person\'s own record email (never event data), with their RivetIT department (client name, IT-DS-14) for the IT-9 check');
 $cfgG = $act('entra_add_to_groups')->validate($mysqli, ['groups' => "11111111-1111-1111-1111-111111111111\n22222222-2222-2222-2222-222222222222"], 'employee.hired');
 $gw->reset(); $act('entra_add_to_groups')->execute($mysqli, $gw, $cfgG, ['entity_type' => 'contact', 'entity_id' => '3300'], $rule, false);
 $call = array_values(array_filter($gw->calls, fn($c) => $c[0] === 'entra_groups'))[0] ?? null;

@@ -313,13 +313,21 @@ function mailTemplateWrapShell(string $bodyHtml, string $companyName, string $cu
 function mailTemplateApplyPlaceholders(string $template, array $vars, string $mode = 'html'): string {
     $template = mailTemplateStripBlocksComment($template);
     $escaped = array_diff_key($vars, array_flip(MAIL_TEMPLATE_RAW_KEYS));
+    // IT-DS-57: raw values are parked behind unique sentinels while Template::render() runs, then put back, so a `{0}` or
+    // `{portal_link}` inside ticket content is never re-scanned as a placeholder (one pass only).
+    $raw = [];
     if ($mode === 'html') {
+        $nonce = bin2hex(random_bytes(8));
+        $i = 0;
         foreach (array_intersect_key($vars, array_flip(MAIL_TEMPLATE_RAW_KEYS)) as $k => $v) {
-            $template = str_replace('{' . $k . '}', (string) $v, $template);
+            $sentinel = 'RAWSLOT' . $nonce . 'N' . $i++ . 'END';
+            $raw[$sentinel] = (string) $v;
+            $template = str_replace('{' . $k . '}', $sentinel, $template);
         }
     }
 
-    return \ITFlow\Automation\Template::render($template, array_map('strval', $escaped), $mode);
+    $out = \ITFlow\Automation\Template::render($template, array_map('strval', $escaped), $mode);
+    return $raw ? strtr($out, $raw) : $out;
 }
 
 /**

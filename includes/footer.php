@@ -64,15 +64,15 @@ if (basename(dirname($_SERVER['REQUEST_URI'])) === 'guest') { ?>
 
 <!-- Set the browser window title to the clients name -->
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-document.title = <?php echo json_encode("$tab_title - $page_title"); ?>;
+document.title = <?php echo json_encode("$tab_title - $page_title", JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 // Exposes this request's CSP nonce so AJAX-injected modal content (whose
 // <script> tags arrive via innerHTML and are otherwise inert) can carry a
 // valid nonce when re-executed - see executeInjectedScripts() in ajax_modal.js.
 // Standard practice for CSP + dynamic script injection (cf. webpack's
 // __webpack_nonce__); does not weaken CSP, since a script already needs the
 // nonce ATTRIBUTE on its own tag to run at all, independent of this value.
-window.CSP_NONCE = <?php echo json_encode($csp_nonce ?? ''); ?>;
-window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload_max_filesize'), 'request' => ini_get('post_max_size')]); ?>;
+window.CSP_NONCE = <?php echo json_encode($csp_nonce ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
+window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload_max_filesize'), 'request' => ini_get('post_max_size')], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 </script>
 
 <!-- REQUIRED SCRIPTS -->
@@ -118,7 +118,7 @@ window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload
      called the adminlte.* JS API; only PushMenu (sidebar toggle) and Treeview
      (submenu expand) were ever exercised, and both are reimplemented in
      js/shell.js, which is loaded by the versioned first-party loop below. -->
-<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.csrfToken = <?= json_encode($_SESSION['csrf_token'] ?? '') ?>;window.PHONE_FORMAT_DEFAULT_COUNTRY_CODE = <?= json_encode($config_phone_default_country_code ?? '1') ?>;</script>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.csrfToken = <?= json_encode($_SESSION['csrf_token'] ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;window.PHONE_FORMAT_DEFAULT_COUNTRY_CODE = <?= json_encode($config_phone_default_country_code ?? '1', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;</script>
 <?php
 // Cache-bust first-party JS on every edit (falls back to the request time if the
 // file is somehow missing) so a stale Cloudflare/browser cache can't keep serving
@@ -132,7 +132,7 @@ window.RIVETIT_UPLOAD_LIMITS = <?php echo json_encode(['file' => ini_get('upload
 // [data-asset-metrics] element, which only agent/asset_details.php emits. It is last
 // because it reads the Chart.defaults that chart_theme.js sets, and it must also land
 // after plugins/chart.js above - both hold with defer, which preserves document order.
-foreach (['rivet_dialog.js', 'shell.js', 'chart_theme.js', 'app.js', 'a11y.js', 'file_upload.js', 'ajax_modal.js', 'confirm_modal.js', 'asset_metrics.js', 'phone_format.js', 'icon_picker.js', 'date_range_picker.js', 'event_picker.js', 'webhook_form.js'] as $__asset) {
+foreach (['rivet_dialog.js', 'shell.js', 'chart_theme.js', 'app.js', 'a11y.js', 'file_upload.js', 'ajax_modal.js', 'confirm_modal.js', 'asset_metrics.js', 'phone_format.js', 'icon_picker.js', 'date_range_picker.js', 'event_picker.js', 'webhook_form.js', 'credential_reveal_inline.js'] as $__asset) {
     $__asset_path = __DIR__ . '/../js/' . $__asset;
     $__asset_version = file_exists($__asset_path) ? filemtime($__asset_path) : time();
     echo '<script src="/js/' . $__asset . '?v=' . $__asset_version . '" defer></script>' . "\n";
@@ -143,11 +143,23 @@ if (!empty($rmm_ui_scripts)) {
     $__rmm_js = __DIR__ . '/../js/rmm_panel.js';
     echo '<script src="/js/rmm_panel.js?v=' . (file_exists($__rmm_js) ? filemtime($__rmm_js) : time()) . '" defer></script>' . "\n";
 }
+// js/rmm_display_name.js (the device custom name's pencil): the asset page's RMM panel, the RMM Assets list and the vendor RMM card draw it.
+if (!empty($rmm_ui_scripts) || !empty($rmm_name_scripts)) {
+    $__rmm_name_js = __DIR__ . '/../js/rmm_display_name.js';
+    echo '<script src="/js/rmm_display_name.js?v=' . (file_exists($__rmm_name_js) ? filemtime($__rmm_name_js) : time()) . '" defer></script>' . "\n";
+}
+// js/rmm_device_move.js ("Move to Department", RivetCore 1.0.0-rc.60): the asset page's RMM panel draws the button, so it loads with the panel script.
+if (!empty($rmm_ui_scripts) || !empty($rmm_move_scripts)) {
+    $__rmm_move_js = __DIR__ . '/../js/rmm_device_move.js';
+    echo '<script src="/js/rmm_device_move.js?v=' . (file_exists($__rmm_move_js) ? filemtime($__rmm_move_js) : time()) . '" defer></script>' . "\n";
+}
 // js/rmm_launch.js (opening a remote session in a tab opened inside the click): the pages that launch one (the asset panel, the agent device page, the Remote tab, the
 // legacy asset page) all load it before their own script. Pages that do not launch a session never request it.
 if (!empty($rmm_ui_scripts) || !empty($rmm_rem_scripts) || !empty($rmm_launch_scripts)) {
     $__rmm_launch_js = __DIR__ . '/../js/rmm_launch.js';
-    echo '<script src="/js/rmm_launch.js?v=' . (file_exists($__rmm_launch_js) ? filemtime($__rmm_launch_js) : time()) . '" defer></script>' . "\n";
+    // Optional Rivet Console: the tag carries data-console / data-console-download only while the administrator has the switch on (includes/console_connect.php); with it off the tag is exactly as before.
+    require_once __DIR__ . '/console_connect.php';
+    echo '<script src="/js/rmm_launch.js?v=' . (file_exists($__rmm_launch_js) ? filemtime($__rmm_launch_js) : time()) . '"' . rivetConsoleScriptAttrs($mysqli ?? null) . ' defer></script>' . "\n";
 }
 // js/rmm_automation.js (RMM Phase 2 and 3 pages: policies, script library, schedules, approvals, fields, alerts, maintenance, escalation): only a page that set $rmm_auto_scripts.
 if (!empty($rmm_auto_scripts)) {

@@ -5,7 +5,7 @@ require_once '../../../includes/modal_header.php';
 $client_id = intval($_GET['client_id'] ?? 0);
 
 $sql_client_select = mysqli_query($mysqli, "SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL $access_permission_query ORDER BY client_name ASC");
-$sql_category_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL ORDER BY kb_category_name ASC");
+$sql_category_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL" . clientAccessScopeSql('kb_category_client_id') . " ORDER BY kb_category_name ASC");
 
 // The help text has to state the ceiling this host actually enforces rather than a
 // hopeful number, and it has to keep stating the truth after the limit is raised -
@@ -166,7 +166,7 @@ ob_start();
     // $_POST (no CSRF token) and an empty $_FILES, so it has nothing to report on. Stop
     // the oversized upload here, where the file's real size is still known.
     var maxBytes = <?php echo (int) $docx_guard_bytes; ?>;
-    var maxLabel = <?php echo json_encode($docx_max_label); ?>;
+    var maxLabel = <?php echo json_encode($docx_max_label, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 
     function selectedFileIsTooBig() {
         var file = fileInput.files && fileInput.files[0];

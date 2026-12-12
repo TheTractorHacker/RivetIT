@@ -110,6 +110,10 @@ class TokenAuth6238 {
      * @return bool True if success, false if failure
      */
     public static function verify($secretkey, $code, $rangein30s = 3) {
+        // IT-DS-4: an empty secret is an HMAC key of '' - the "valid" code would be computable by anyone
+        if ((string) $secretkey === '') {
+            return false;
+        }
         $key = base32static::decode($secretkey);
         $unixtimestamp = time()/30;
 
@@ -128,6 +132,9 @@ class TokenAuth6238 {
      * Matching 30s step for $code within +/-$window steps, or null. Pure (no state).
      */
     public static function matchStep($secretkey, $code, $window = 1) {
+        if ((string) $secretkey === '') {
+            return null;
+        }
         $key = base32static::decode($secretkey);
         $now = (int) (time() / 30);
         for ($i = -$window; $i <= $window; $i++) {
@@ -142,21 +149,47 @@ class TokenAuth6238 {
     /**
      * Login-grade verification: narrow window (+/-1) and single use. A step that is not newer than the last
      * accepted step for this secret is rejected, so a code that was observed cannot be replayed (pentest F-08).
-     * State is a small per-secret file in the system temp dir (no schema change); if it cannot be written the
-     * check still succeeds on the narrow window (fail open on availability, not on correctness).
+     * State is a small per-secret file in a private per-user directory of the system temp dir (no schema change); if it
+     * cannot be written or its directory is not trustworthy the code is refused (fail closed).
      */
     public static function verifyOnce($secretkey, $code, $window = 1) {
         $step = self::matchStep($secretkey, $code, $window);
         if ($step === null) {
             return false;
         }
-        $dir = sys_get_temp_dir() . '/rivetit_totp_replay';
-        if (!is_dir($dir)) {
-            @mkdir($dir, 0700, true);
+        // IT-DS-150: the last accepted step lives in the database (table totp_replay_steps, keyed by a hash of the secret), updated atomically.
+        // Only when the table is not there yet (code deployed before the database update) does the temp-dir file store below still apply.
+        $db = $GLOBALS['mysqli'] ?? null;
+        if ($db instanceof \mysqli) {
+            $viaDb = self::acceptStepInDb($db, hash('sha256', (string) $secretkey), (int) $step);
+            if ($viaDb !== null) {
+                return $viaDb;
+            }
         }
-        $fh = @fopen($dir . '/' . hash('sha256', $secretkey), 'c+');
+        // Per-user directory in the system temp dir, owner and mode checked, symlinks refused, and a failure FAILS CLOSED:
+        // a code that cannot be recorded as used is not accepted (IT-DS-150).
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : 0;
+        $dir = sys_get_temp_dir() . '/rivetit_totp_replay_' . $uid;
+        if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) {
+            return false;
+        }
+        $ds = @lstat($dir);
+        if ($ds === false || is_link($dir) || ($ds['mode'] & 0170000) !== 0040000 || $ds['uid'] !== $uid || ($ds['mode'] & 0077) !== 0) {
+            return false;
+        }
+        $file = $dir . '/' . hash('sha256', $secretkey);
+        if (is_link($file)) {
+            return false;
+        }
+        $fh = @fopen($file, 'c+');
         if (!$fh) {
-            return true;
+            return false;
+        }
+        $fs = fstat($fh);
+        $ls = @lstat($file);
+        if ($ls === false || $fs === false || $fs['ino'] !== $ls['ino'] || $fs['dev'] !== $ls['dev'] || $fs['uid'] !== $uid) {
+            fclose($fh);
+            return false;
         }
         $accepted = false;
         if (flock($fh, LOCK_EX)) {
@@ -171,6 +204,28 @@ class TokenAuth6238 {
         }
         fclose($fh);
         return $accepted;
+    }
+    /**
+     * Record $step as used for the secret hash if it is newer than the last accepted step. True = accepted (first use), false = replay,
+     * null = the store is unavailable (table missing / query failed) so the caller may fall back. Atomic: INSERT IGNORE, else a conditional UPDATE.
+     */
+    public static function acceptStepInDb(\mysqli $db, string $secretHash, int $step): ?bool {
+        if (!preg_match('/^[a-f0-9]{64}$/', $secretHash)) {
+            return null;
+        }
+        try {
+            if (!mysqli_query($db, "INSERT IGNORE INTO totp_replay_steps (secret_hash, last_step) VALUES ('$secretHash', $step)")) {
+                return null;
+            }
+            if (mysqli_affected_rows($db) === 1) {
+                return true;
+            }
+            mysqli_query($db, "UPDATE totp_replay_steps SET last_step = $step WHERE secret_hash = '$secretHash' AND last_step < $step");
+
+            return mysqli_affected_rows($db) === 1;
+        } catch (\Throwable $e) {
+            return null;
+        }
     }
     public static function getTokenCode($secretkey) {
         $result = "";

@@ -249,7 +249,7 @@ function rivetBuildHostBox($mysqli, bool $pilot, array $ctx, ?array $reveal = nu
         $o .= '<div class="alert alert-secondary py-2 small mb-2">Add a build host first (below), set it up with the steps shown once, then come back to start a build.</div>';
     } else {
         $o .= '<form action="post.php" method="post" class="row g-2 align-items-end mb-2" data-af-act="1" autocomplete="off" id="af-bh-request">' . $csrf
-            . '<div class="col-sm-4 col-lg-3"><label class="form-label small mb-0" for="af-bh-host">Build host</label><select class="form-select form-select-sm" id="af-bh-host" name="host_id">';
+            . '<div class="col-sm-4 col-lg-3"><label class="form-label small mb-0" for="af-bh-host">Build host</label><select class="form-select form-select-sm select2" id="af-bh-host" name="host_id">';
         foreach ($hosts as $r) {
             $o .= '<option value="' . (int) $r['host_id'] . '">' . $h($r['name']) . ' (' . $h(rivetBuildHostStatus($r)) . ')</option>';
         }
@@ -262,7 +262,7 @@ function rivetBuildHostBox($mysqli, bool $pilot, array $ctx, ?array $reveal = nu
             . '<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="af-bh-auto-cb" name="build_auto" value="1"><label class="form-check-label small" for="af-bh-auto-cb">Publish it automatically as soon as it is built and verified, with the choices below. Without this it stops at &ldquo;Built, not published&rdquo; and you press Publish.</label></div>'
             . '<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="af-bh-act" name="activate" value="1" checked><label class="form-check-label small" for="af-bh-act">Use for new installers (make current)</label></div>'
             . '<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="af-bh-off" name="offer" value="1"' . ($ctx['service_ok'] ? ' checked' : ' disabled') . ' data-af-offer="1"><label class="form-check-label small" for="af-bh-off">Offer to enrolled agents as an update</label></div>'
-            . '<div class="row g-2 align-items-end" data-af-offer-fields="1"><div class="col-sm-4"><label class="form-label small mb-0" for="af-bh-ring">Ring</label><select class="form-select form-select-sm" id="af-bh-ring" name="ring">'
+            . '<div class="row g-2 align-items-end" data-af-offer-fields="1"><div class="col-sm-4"><label class="form-label small mb-0" for="af-bh-ring">Ring</label><select class="form-select form-select-sm select2" id="af-bh-ring" name="ring">'
             . '<option value="pilot"' . ($pilot ? ' selected' : '') . '>Pilot ring</option><option value="stable"' . ($pilot ? '' : ' selected') . '>Stable ring (everyone)</option></select></div>'
             . '<div class="col-sm-8"><label class="form-label small mb-0" for="af-bh-pct">Roll out to <output data-af-pct-out="1">100</output>% of the ring</label><input type="range" class="form-range" id="af-bh-pct" name="rollout_pct" min="0" max="100" step="5" value="100" data-af-pct="1"></div></div>'
             . '</div></details></div></form>';

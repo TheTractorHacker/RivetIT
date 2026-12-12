@@ -487,8 +487,8 @@ function rivetRmmRemPanelHtml(array $v): string
 
     // ---- processes
     $procActions = $caps['processes'] ? '<div class="d-flex flex-wrap align-items-end gap-2 mb-2"><button type="button" class="btn btn-sm btn-primary" id="rem-proc-refresh"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Refresh list</button>'
-        . '<div><label class="form-label small mb-0" for="rem-proc-sort">Busiest by</label><select class="form-select form-select-sm" id="rem-proc-sort"><option value="cpu">CPU</option><option value="mem">Memory</option></select></div>'
-        . '<div><label class="form-label small mb-0" for="rem-proc-limit">How many</label><select class="form-select form-select-sm" id="rem-proc-limit"><option value="50">50</option><option value="100">100</option><option value="200" selected>200</option><option value="500">500</option></select></div>'
+        . '<div><label class="form-label small mb-0" for="rem-proc-sort">Busiest by</label><select class="form-select form-select-sm select2" id="rem-proc-sort"><option value="cpu">CPU</option><option value="mem">Memory</option></select></div>'
+        . '<div><label class="form-label small mb-0" for="rem-proc-limit">How many</label><select class="form-select form-select-sm select2" id="rem-proc-limit"><option value="50">50</option><option value="100">100</option><option value="200" selected>200</option><option value="500">500</option></select></div>'
         . '<div><label class="form-label small mb-0" for="rem-proc-filter">Filter processes</label><input class="form-control form-control-sm" id="rem-proc-filter" type="search" maxlength="100" autocomplete="off" placeholder="name, user or id"></div>'
         . '<span class="small text-muted ms-auto" id="rem-proc-summary">' . rmmH(rivetRmmRemSnapSummary($v['processes'], 'processes')) . '</span></div>' : '';
     $o .= rivetRmmUiCard('Processes', 'microchip', $procActions . '<div id="rem-proc-status" class="small mb-2" role="status" aria-live="polite"></div><div id="rem-proc-result" class="mb-2" role="status" aria-live="polite"></div>'
@@ -520,8 +520,8 @@ function rivetRmmRemMeshHtml(array $v): string
     if ($views === []) {
         return $o . '<p class="mb-0 text-muted">Your role cannot open remote sessions.</p>';
     }
-    $defs = ['desktop' => ['Desktop', 'desktop', 'success'], 'terminal' => ['Terminal', 'terminal', 'primary'], 'files' => ['Files', 'folder-open', 'primary']];
-    $o .= '<div class="d-flex flex-wrap gap-2">';
+    $defs = ['desktop' => ['Desktop', 'desktop', 'success'], 'terminal' => ['Terminal', 'terminal', 'success'], 'files' => ['Files', 'folder-open', 'success']];
+    $o .= '<div class="d-flex flex-wrap gap-2 mt-3">';
     foreach ($defs as $view => [$label, $icon, $cls]) {
         if (in_array($view, $views, true)) {
             $o .= '<button type="button" class="btn btn-' . $cls . ' btn-sm" data-rem-mesh="' . $view . '"><i class="fas fa-' . $icon . ' me-1" aria-hidden="true"></i>' . $label . '<span class="visually-hidden"> (opens MeshCentral in a new tab)</span></button>';

@@ -13095,3 +13095,298 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         }
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.236'");
     }
+
+    if ($rivetit_db_version() == '2.6.236') {
+        // DB 2.6.237: re-run RivetCore's migrations (idempotent). Step 2.6.199 ran CoreMigrations::all() once, against the Core version installed THEN;
+        // a database that took that step before Core 1.0.0-rc.45 to rc.57 were installed never got 0045 to 0048 (compliance framework profiles,
+        // reporting views, audit chain tables) even though the DB version moved on, and its agent check-ins logged "compliance retention floors
+        // unavailable" every few minutes. All additive; the audit chain tables stay unused (RivetIT keeps its own sealed chain).
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.237'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.237') {
+        // DB 2.6.238: parked ticket statuses (RivetCore docs/design/parked-ticket-statuses.md). Additive and idempotent.
+        // ticket_statuses.ticket_status_parked  1 = tickets in this status stay unresolved but are hidden from dashboards, the default
+        //                                        ticket list / board, the open-ticket counts and overdue / breach alerts. Default 0.
+        // It is ticked ONCE, for the status named exactly 'On Hold' (never the "Waiting on ..." ones, which still need follow-up), and only
+        // when this step adds the column: after that only an administrator changes it, and a re-run never overrides their choice.
+        $parked_new = mysqli_num_rows(mysqli_query($mysqli, "SHOW COLUMNS FROM `ticket_statuses` LIKE 'ticket_status_parked'")) === 0;
+        mysqli_query($mysqli, "ALTER TABLE `ticket_statuses` ADD COLUMN IF NOT EXISTS `ticket_status_parked` tinyint(1) NOT NULL DEFAULT 0");
+        if ($parked_new) {
+            mysqli_query($mysqli, "UPDATE `ticket_statuses` SET `ticket_status_parked` = 1 WHERE `ticket_status_name` = 'On Hold'");
+        }
+        // rpt_tickets gains a trailing is_parked column (is_open keeps its meaning). CREATE OR REPLACE, nothing else changes.
+        try {
+            $rpt = \ITFlow\Reporting\EditionViews::install($mysqli);
+            foreach ($rpt['errors'] as $rpt_error) {
+                error_log('DB 2.6.238 reporting view not created: ' . $rpt_error);
+            }
+        } catch (\Throwable $e) {
+            error_log('DB 2.6.238 reporting views: ' . get_class($e) . ': ' . $e->getMessage());
+        }
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.238'");
+    }
+
+    if ($rivetit_db_version() == '2.6.238') {
+        // DB 2.6.239: RivetCore 1.0.0-rc.60. Re-runs CoreMigrations::all() (idempotent) to pick up 0049 (rc.59: endpoint_agent_installer_options.managed_externally,
+        // the "managed by another RMM" installer option). One additive column; no existing token or device changes, nothing is switched on.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.239'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.239') {
+        // DB 2.6.240: shared central vendors. vendors.vendor_shared = 1 on a central vendor (vendor_client_id = 0) offers it to every department
+        // (pickers, Vendors tab read-only). Meaningful only for central vendors; every existing vendor stays unshared (default 0). Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `vendors` ADD COLUMN IF NOT EXISTS `vendor_shared` tinyint(1) NOT NULL DEFAULT 0");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.240'");
+    }
+
+    if ($rivetit_db_version() == '2.6.240') {
+        // DB 2.6.241: editable Onboarding Packet template (Administration > Templates). settings.config_onboarding_packet_template holds a JSON object of
+        // the packet's wording; NULL = built-in defaults, so nothing changes until an administrator edits it. Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `settings` ADD COLUMN IF NOT EXISTS `config_onboarding_packet_template` text DEFAULT NULL");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.241'");
+    }
+
+    if ($rivetit_db_version() == '2.6.241') {
+        // DB 2.6.242: IT department details next to Company Details (Administration > Settings > IT department details): who people contact for IT help.
+        // Four optional text columns on the companies row (name, phone, email, hours); empty = not set, nothing changes until an administrator fills them in.
+        mysqli_query($mysqli, "ALTER TABLE `companies` ADD COLUMN IF NOT EXISTS `company_it_name` varchar(100) DEFAULT NULL");
+        mysqli_query($mysqli, "ALTER TABLE `companies` ADD COLUMN IF NOT EXISTS `company_it_phone` varchar(40) DEFAULT NULL");
+        mysqli_query($mysqli, "ALTER TABLE `companies` ADD COLUMN IF NOT EXISTS `company_it_email` varchar(200) DEFAULT NULL");
+        mysqli_query($mysqli, "ALTER TABLE `companies` ADD COLUMN IF NOT EXISTS `company_it_hours` varchar(200) DEFAULT NULL");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.242'");
+    }
+
+    if ($rivetit_db_version() == '2.6.242') {
+        // DB 2.6.243: WAN IP address(es) on locations (the site's public internet address, with room for a backup line). Optional text; empty = not set.
+        mysqli_query($mysqli, "ALTER TABLE `locations` ADD COLUMN IF NOT EXISTS `location_wan_ip` varchar(255) DEFAULT NULL");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.243'");
+    }
+
+    if ($rivetit_db_version() == '2.6.243') {
+        // DB 2.6.244: the public (WAN) IP an RMM device reports (Tactical sends public_ip), shown on the asset and compared with the location's WAN IP.
+        mysqli_query($mysqli, "ALTER TABLE `assets` ADD COLUMN IF NOT EXISTS `asset_public_ip` varchar(64) DEFAULT NULL");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.244'");
+    }
+
+    if ($rivetit_db_version() == '2.6.244') {
+        // DB 2.6.245: round-two deep-scan fixes. Additive and idempotent; every statement can run twice.
+        //  IT-DS-88  user_calendar_tokens: a random per-user secret for the calendar feed URL (the old token was HMAC(user_id, installation_id),
+        //            and installation_id is not secret). Rows are created on first use; the old tokens match nothing and stop working.
+        //  IT-DS-150 totp_replay_steps: the last accepted TOTP step per secret (replaces the temp-dir file store).
+        //  IT-DS-27  mail_domain_routing: the department + domain pairs an administrator allows the email parser to auto-file by (replaces the
+        //            JSON platform setting mail_domain_routing_allow, whose rows are copied over).
+        //  IT-DS-33  UNIQUE(odoo_integration_id, odoo_employee_id) on contact_odoo_links, after removing duplicates (oldest row kept, each removal logged).
+        //  IT-DS-136 platform setting comet_verify_tls: an install that already has Comet configured keeps today's behaviour (off) until an
+        //            administrator turns it on; a new install, or one without Comet, verifies the server certificate.
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `user_calendar_tokens` (
+          `user_id` int(11) NOT NULL,
+          `token` char(64) NOT NULL,
+          `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`user_id`),
+          UNIQUE KEY `token` (`token`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `totp_replay_steps` (
+          `secret_hash` char(64) NOT NULL,
+          `last_step` bigint(20) NOT NULL DEFAULT 0,
+          `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+          PRIMARY KEY (`secret_hash`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
+          `routing_id` int(11) NOT NULL AUTO_INCREMENT,
+          `routing_client_id` int(11) NOT NULL,
+          `routing_domain` varchar(190) NOT NULL,
+          `routing_created_by` int(11) NOT NULL DEFAULT 0,
+          `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`routing_id`),
+          UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        // Copy the old JSON allow list across (INSERT IGNORE: a second run adds nothing).
+        $__ps = @mysqli_query($mysqli, "SELECT setting_value FROM platform_settings WHERE setting_key = 'mail_domain_routing_allow' LIMIT 1");
+        $__ps_row = $__ps ? mysqli_fetch_row($__ps) : null;
+        $__ps_list = ($__ps_row && $__ps_row[0] !== null && $__ps_row[0] !== '') ? json_decode((string) $__ps_row[0], true) : [];
+        foreach (is_array($__ps_list) ? $__ps_list : [] as $__e) {
+            $__cid = is_array($__e) ? intval($__e['client_id'] ?? 0) : 0;
+            $__dom = is_array($__e) ? strtolower(trim((string) ($__e['domain'] ?? ''))) : '';
+            if ($__cid > 0 && $__dom !== '' && strlen($__dom) <= 190) {
+                $__dom = mysqli_real_escape_string($mysqli, $__dom);
+                mysqli_query($mysqli, "INSERT IGNORE INTO `mail_domain_routing` (`routing_client_id`, `routing_domain`) VALUES ($__cid, '$__dom')");
+            }
+        }
+
+        // IT-DS-33: remove duplicate (integration, employee) links, keeping the oldest (lowest id), and log each removal.
+        $__dup = mysqli_query($mysqli, "SELECT l.id, l.contact_id, l.odoo_integration_id, l.odoo_employee_id, k.keep_id
+            FROM contact_odoo_links l
+            JOIN (SELECT odoo_integration_id, odoo_employee_id, MIN(id) AS keep_id FROM contact_odoo_links GROUP BY odoo_integration_id, odoo_employee_id HAVING COUNT(*) > 1) k
+              ON k.odoo_integration_id = l.odoo_integration_id AND k.odoo_employee_id = l.odoo_employee_id AND l.id <> k.keep_id");
+        while ($__dup && ($__d = mysqli_fetch_assoc($__dup))) {
+            $__msg = mysqli_real_escape_string($mysqli, "DB 2.6.245 removed duplicate Odoo link id " . intval($__d['id']) . " (contact " . intval($__d['contact_id']) . ", integration " . intval($__d['odoo_integration_id']) . ", employee " . intval($__d['odoo_employee_id']) . "); kept link id " . intval($__d['keep_id']));
+            mysqli_query($mysqli, "INSERT INTO `app_logs` (`app_log_category`, `app_log_type`, `app_log_details`) VALUES ('Odoo', 'warning', '$__msg')");
+            mysqli_query($mysqli, "DELETE FROM `contact_odoo_links` WHERE `id` = " . intval($__d['id']));
+        }
+        mysqli_query($mysqli, "ALTER TABLE `contact_odoo_links` ADD UNIQUE KEY IF NOT EXISTS `integration_employee` (`odoo_integration_id`,`odoo_employee_id`)");
+
+        // IT-DS-136: existing Comet installs keep verification off (and are warned); INSERT IGNORE never overrides an administrator's choice.
+        $__cm = mysqli_query($mysqli, "SELECT 1 FROM settings WHERE company_id = 1 AND (config_comet_enabled = 1 OR config_comet_admin_user <> '') LIMIT 1");
+        if ($__cm && mysqli_num_rows($__cm) > 0) {
+            mysqli_query($mysqli, "INSERT IGNORE INTO `platform_settings` (`setting_key`, `setting_value`) VALUES ('comet_verify_tls', '0')");
+        }
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.245'");
+    }
+
+    if ($rivetit_db_version() == '2.6.245') {
+        // DB 2.6.246: login_recognition (IT-RT11). "This account has signed in from this address bucket (an IPv4 address or an IPv6 /64) in the last 30 days", written at every
+        // successful sign-in (rivetRecognisedRemember) and read with one indexed lookup, instead of scanning up to 3,000,000 log rows per anonymous request. Additive and
+        // idempotent. The table is back-filled once from the Login / Department Login Success rows of the last 30 days so nobody loses the relief on the day of the update.
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `login_recognition` (
+          `user_id` int(11) NOT NULL,
+          `bucket` varchar(64) NOT NULL,
+          `last_seen` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`user_id`,`bucket`),
+          KEY `bucket` (`bucket`),
+          KEY `last_seen` (`last_seen`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        // bucket = the IPv4 address (an IPv4-mapped IPv6 address counts as that IPv4 address) or the first 8 bytes of an IPv6 address in hex + '/64' (rivetAddressBucket())
+        // IT-RT12: the back-fill used to be ONE INSERT ... SELECT over `logs` filtered on log_created_at (no index: a full scan with shared next-key locks, so every log write on
+        // the site waited for it). Now: start at the 30-day primary-key floor and take 20,000 log_id values at a time. Each chunk is still an INSERT ... SELECT (InnoDB takes shared
+        // next-key locks on the scanned range of `logs` for that one statement; measured writer waits are a few milliseconds), but no statement holds them for longer than one short chunk.
+        // IT-RT13: the chunk jumps over id gaps (one indexed MIN(log_id) per chunk instead of one statement per empty 20,000-id window), the floor helper is loaded here too (the CLI
+        // updater only loads functions.php), and the statement is INSERT IGNORE again with an explicit IS_IPV4/IS_IPV6 filter: on MySQL (strict sql_mode) INET6_ATON() raises error 1411
+        // for '', 'junk' or '1.2.3.4, 5.6.7.8' (MariaDB returns NULL), and one such recent Login Success row would otherwise abort the update at 2.6.245 on every retry.
+        if (!function_exists('rivetLogsFloorIdSince') && is_file(dirname(__DIR__) . '/includes/redis_guards.php')) {
+            require_once dirname(__DIR__) . '/includes/redis_guards.php';
+        }
+        $__rr_floor = function_exists('rivetLogsFloorIdSince') ? (int) rivetLogsFloorIdSince($mysqli, 30 * 86400) : 0;
+        $__rr_max = 0;
+        $__rr_res = mysqli_query($mysqli, "SELECT MAX(log_id) FROM `logs`");
+        if ($__rr_res && ($__rr_row = mysqli_fetch_row($__rr_res))) {
+            $__rr_max = (int) $__rr_row[0];
+        }
+        $__rr_lo = max(0, $__rr_floor);
+        while ($__rr_lo < $__rr_max) {
+            // next log_id above the cursor: one indexed read, skips an id range with no rows at all
+            $__rr_nx = mysqli_query($mysqli, "SELECT MIN(log_id) FROM `logs` WHERE log_id > $__rr_lo");
+            $__rr_next = ($__rr_nx && ($__rr_nr = mysqli_fetch_row($__rr_nx))) ? (int) $__rr_nr[0] : 0;
+            if ($__rr_next <= 0) {
+                break;
+            }
+            $__rr_lo = max($__rr_lo, $__rr_next - 1);
+            $__rr_hi = $__rr_lo + 20000;
+            mysqli_query($mysqli, "INSERT IGNORE INTO `login_recognition` (`user_id`, `bucket`, `last_seen`)
+                SELECT x.log_user_id, x.b, x.seen FROM (
+                  SELECT log_user_id, MAX(log_created_at) AS seen,
+                    CASE WHEN LENGTH(INET6_ATON(log_ip)) = 4 THEN INET6_NTOA(INET6_ATON(log_ip))
+                         WHEN LEFT(HEX(INET6_ATON(log_ip)), 24) = '00000000000000000000FFFF' THEN INET6_NTOA(UNHEX(RIGHT(HEX(INET6_ATON(log_ip)), 8)))
+                         ELSE CONCAT(LOWER(LEFT(HEX(INET6_ATON(log_ip)), 16)), '/64') END AS b
+                  FROM `logs`
+                  WHERE log_id > $__rr_lo AND log_id <= $__rr_hi
+                    AND log_type IN ('Login','Department Login') AND log_action IN ('Success','Success (API)') AND log_user_id > 0
+                    AND log_created_at > (NOW() - INTERVAL 30 DAY) AND (IS_IPV4(log_ip) OR IS_IPV6(log_ip)) AND INET6_ATON(log_ip) IS NOT NULL
+                  GROUP BY log_user_id, b
+                ) x ON DUPLICATE KEY UPDATE `last_seen` = GREATEST(`login_recognition`.`last_seen`, x.seen)");
+            $__rr_lo = $__rr_hi;
+        }
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.246'");
+    }
+
+    if ($rivetit_db_version() == '2.6.246') {
+        // DB 2.6.247: recipient-bound client approvals (IT-RT16). Additive and idempotent (safe on a populated table, every statement can run twice).
+        //  task_approval_recipients  who a CLIENT approval was asked of: the contact, its e-mail and primary / technical / billing flags AS THEY WERE at the ask, and (for a mailed
+        //                            recipient) the key of that recipient's own e-mailed link. The portal and the guest link both answer against it and refuse when the contact's
+        //                            e-mail or flags changed since the ask.
+        //  task_approvals.approval_recipient_bound  1 once recipient rows were recorded. Rows asked before this update stay 0 ("unbound") and keep the strictest pre-2.6.247 rule.
+        mysqli_query($mysqli, "CREATE TABLE IF NOT EXISTS `task_approval_recipients` (
+          `recipient_id` int(11) NOT NULL AUTO_INCREMENT,
+          `recipient_approval_id` int(11) NOT NULL,
+          `recipient_contact_id` int(11) NOT NULL,
+          `recipient_email` varchar(255) NOT NULL DEFAULT '',
+          `recipient_primary` tinyint(1) NOT NULL DEFAULT 0,
+          `recipient_technical` tinyint(1) NOT NULL DEFAULT 0,
+          `recipient_billing` tinyint(1) NOT NULL DEFAULT 0,
+          `recipient_key` varchar(64) DEFAULT NULL,
+          `recipient_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+          PRIMARY KEY (`recipient_id`),
+          UNIQUE KEY `approval_contact` (`recipient_approval_id`,`recipient_contact_id`),
+          UNIQUE KEY `recipient_key` (`recipient_key`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci");
+        mysqli_query($mysqli, "ALTER TABLE `task_approvals` ADD COLUMN IF NOT EXISTS `approval_recipient_bound` tinyint(1) NOT NULL DEFAULT 0");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.247'");
+    }
+
+    if ($rivetit_db_version() == '2.6.247') {
+        // DB 2.6.248: explicit contact vetting (IT-RT20). Additive and idempotent (safe on a populated table, every statement can run twice). A contact is vetted for a client sign-off
+        // only when a level-3 / administrator user saved it (add / edit contact, level-3 CSV import) and the address saved then is still the contact's address:
+        //  contacts.contact_vetted_by    the user who vetted it            contacts.contact_vetted_hash  sha256 of the lower-cased, trimmed contact_email at that save
+        //  contacts.contact_vetted_at    when
+        // Existing contacts start UNVETTED (NULL) on purpose: the old inference (any level-3 audit row) is exactly what this replaces; a level-3 user vets a contact by saving it.
+        mysqli_query($mysqli, "ALTER TABLE `contacts` ADD COLUMN IF NOT EXISTS `contact_vetted_by` int(11) DEFAULT NULL, ADD COLUMN IF NOT EXISTS `contact_vetted_hash` char(64) DEFAULT NULL, ADD COLUMN IF NOT EXISTS `contact_vetted_at` datetime DEFAULT NULL");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.248'");
+    }
+
+    if ($rivetit_db_version() == '2.6.248') {
+        // DB 2.6.249: RivetCore 1.0.0-rc.80, RMM execution security hardening. Runs CoreMigrations::all() (idempotent) BEFORE the new code needs it:
+        // 0056 (execution context columns on endpoint_agent_jobs / rmm_script_versions / rmm_schedules / rmm_approvals, rmm_exec_policy with
+        // exec_approval_enforcement default 0, permission seeds) and 0057 (rmm_exec_suspensions). Until 0057 exists Core refuses every script job
+        // (409 suspended), so this step must be applied with the code. Nothing is switched on: with exec_approval_enforcement off a System run behaves as before.
+        // Two role modules (the separate grants of rmm.script.approve_final and rmm.exec.suspend / rmm.audit.read); no role holds them until an administrator sets them.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "INSERT INTO `modules` (`module_name`, `module_description`)
+                SELECT 'module_rmm_exec_final', 'Give the final approval of RMM script runs' FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM `modules` WHERE `module_name` = 'module_rmm_exec_final')");
+            mysqli_query($mysqli, "INSERT INTO `modules` (`module_name`, `module_description`)
+                SELECT 'module_rmm_exec_control', 'Suspend RMM script execution and read the execution audit' FROM DUAL
+                WHERE NOT EXISTS (SELECT 1 FROM `modules` WHERE `module_name` = 'module_rmm_exec_control')");
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.249'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.249') {
+        // DB 2.6.250: subnet, default gateway and DNS servers on a network interface (asset_interfaces), filled by hand or by an RMM that reports them. Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `asset_interfaces`
+            ADD COLUMN IF NOT EXISTS `interface_subnet` varchar(64) DEFAULT NULL AFTER `interface_ipv6`,
+            ADD COLUMN IF NOT EXISTS `interface_gateway` varchar(200) DEFAULT NULL AFTER `interface_subnet`,
+            ADD COLUMN IF NOT EXISTS `interface_dns` varchar(255) DEFAULT NULL AFTER `interface_gateway`");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.250'");
+    }
+
+    if ($rivetit_db_version() == '2.6.250') {
+        // DB 2.6.251: RivetCore 1.0.0-rc.82 (remote access provider seam, Rivet Console redeem path). Runs CoreMigrations::all() (idempotent) BEFORE the new code needs it:
+        // 0058_rmm_client_remote_provider (one new table, no row means mesh). Nothing is switched on: the Rivet Console switch (remote_console) and the remote_providers switch stay
+        // off, and with them off every launch and every redeem behaves exactly as before. Version is NOT advanced when rivet/rivet-core is not installed yet, so the step retries.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.251') {
+        // DB 2.6.252: a technician-set "custom name" (display name) for an RMM device, on its asset_rmm_links row. Display only: the hostname stays beside it and no sync writes this column.
+        // Additive and idempotent (ADD COLUMN IF NOT EXISTS).
+        mysqli_query($mysqli, "ALTER TABLE `asset_rmm_links` ADD COLUMN IF NOT EXISTS `display_name` varchar(100) DEFAULT NULL AFTER `hostname`");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.252'");
+    }

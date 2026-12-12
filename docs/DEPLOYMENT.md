@@ -97,6 +97,15 @@ cd RivetIT
 sudo deploy/install.sh --domain=rivetit.example.com
 ```
 
+Run it with `sudo` from a clone **you own** (as above). Because these scripts run as root, `install.sh`, `full-restore-deploy.sh` and the
+first run of `harden.sh` first check the clone: it must be owned by root or by the account that ran `sudo` (`SUDO_UID`; a plain `su -` root
+shell loses it), must not be owned by the web user, and nothing in `deploy/` or above it may be group- or world-writable or a symlink;
+otherwise they refuse and say why. They then **print what they trust** (path, owner rule and a fingerprint of `deploy/`), copy `deploy/`
+into the root-owned `/usr/local/lib/rivetit/deploy`, and **re-run themselves from that copy**, so everything after the first step runs from
+the root-owned tooling. The clone is still the source of the application code (it is copied to the web root instead of cloning from GitHub).
+`install.sh` also records the PHP-FPM account in `/usr/local/lib/rivetit/web-user` for the backup and restore tools. To add another company
+from an installed web root (owned by the web user) run `sudo /usr/local/lib/rivetit/deploy/install.sh ...` instead (that clones from GitHub).
+
 This provisions the whole box — packages, database, TLS/vhost, PHP-FPM/MariaDB hardening, `ufw`,
 `fail2ban`, a cron entry — then runs the app's own first-run setup. See
 [`deploy/README.md`](../deploy/README.md) for the full flag reference, worked examples (including adding
@@ -118,7 +127,13 @@ sudo deploy/install.sh --domain=rivetit.example.com \
 This is the disaster-recovery path: box died, stand up a new one, get your data back. It skips every
 company/localization/admin-user prompt — the restored data already has all of that — and provisions the
 box exactly as a fresh install would otherwise. `--restore-from` also accepts an in-app
-`itflow_<timestamp>_*.zip` here (no `--restore-passphrase-file` needed for that format) — see §4.1 below.
+`itflow_<timestamp>_*.zip` here (`--restore-passphrase-file` is passed through when given) — see §4.1 below.
+
+Old backups the restore scripts now refuse by default need an explicit pass-through flag on the same
+`install.sh` (or `full-restore-deploy.sh`) command line: `--allow-unsigned` for an in-app zip made before backup
+signing or by an install with an empty settings key, `--allow-unauthenticated` for a `backup.sh` archive from
+before IT-DS-8, and `--settings-key-file=<path>` to supply the original `config_settings_enc_key` when no
+`.settings-key` file sits next to the archive. Use the first two only after verifying where the file came from.
 
 ## 4. Backup & disaster recovery
 
@@ -156,7 +171,7 @@ the scheduled timer.
 `?restore` form does not accept this format):
 
 ```bash
-sudo deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/path/to/backup-itflow-<timestamp>.tar.gz.enc \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -176,6 +191,10 @@ against the fingerprint and applies it to the new instance's `config.php` after 
 change still hold the key in their manifest and restore as before. The in-app zip refuses to build without a backup
 passphrase (16+ characters) and keeps the key only inside its passphrase-encrypted manifest. Archives are now
 encrypted with 600000 PBKDF2 iterations; `restore.sh` falls back to the old default for older archives.
+Archives are also authenticated (HMAC, verified before anything is decrypted): an archive written before
+that (IT-DS-8) is refused unless you pass `--allow-unauthenticated`, and an in-app zip whose signature is
+missing or does not verify (older zips, or an install that had an empty settings key) is refused by
+`restore_admin_zip.sh` unless you pass `--allow-unsigned`; both only after verifying where the file came from.
 
 **Standing up a brand-new server from a backup** in one step: see [§3](#3-bare-metal-deployinstallsh)
 above (`install.sh --restore-from`, which also accepts an in-app `.zip` — see §4.1) or
@@ -190,6 +209,42 @@ throwaway `install.sh` run with `--skip-tls --skip-firewall --skip-fail2ban`, or
 ## 5. Updating
 
 - **Docker Compose:** `git pull` then `docker compose up -d --build`.
-- **Bare-metal:** `sudo deploy/update.sh` — pulls code and runs any pending database migrations. Always
+- **Bare-metal:** `sudo /usr/local/lib/rivetit/deploy/update.sh` — pulls code and runs any pending database migrations. Always
   take a fresh backup (or confirm the scheduled timer ran recently) before updating a production
   instance.
+
+## Required host step after updating (root-owned deploy tooling)
+
+The privileged scripts (`backup.sh`, `restore_drill.sh`, `restore.sh`, `restore_admin_zip.sh`) refuse to run as root from a folder the web
+user can write, and fail loudly (non-zero exit, `rivetit-deploy` syslog entry, `[REFUSED]` line in their log, a FAILED backup run in
+Administration > Backup). After updating, on bare metal run once:
+
+```bash
+sudo deploy/install-trusted-tooling.sh --repoint-units
+sudo systemctl daemon-reload
+```
+
+`deploy/update.sh` does this for you when it finds units still pointing into the app folder; the in-app Update App page cannot (it runs as
+the web user). Docker installs have no systemd units and are not affected. See `deploy/README.md`.
+
+> **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
+> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
+> without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
+> git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
+> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
+> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
+> **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
+> `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
+> needs the installation name in `/etc/rivetit/cron-manager-<site>.json`. Until the step below is run on each existing host, the Cron page
+> refuses schedule edits (the old registration lacks the name) and the old wildcard sudoers rule stays in place. This applies only the Cron
+> Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
+>
+> ```bash
+> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
+> sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
+> ```
+> 
+> `<site>` is the domain the instance was installed with and `<path>` its application directory; both are required.

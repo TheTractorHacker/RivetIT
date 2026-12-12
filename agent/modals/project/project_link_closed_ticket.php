@@ -39,7 +39,7 @@ ob_start();
                     <?php
                     // Show the ticket prefix, or just the tag icon
                     $config_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_ticket_prefix FROM settings WHERE company_id = 1"));
-                    $config_ticket_prefix = $config_row['config_ticket_prefix'];
+                    $config_ticket_prefix = nullable_htmlentities($config_row['config_ticket_prefix']);
                     if (empty($config_ticket_prefix)) {
                         echo "<span class=\"input-group-text\"><i class=\"fa fa-fw fa-tag\"></i></span>";
                     } else {

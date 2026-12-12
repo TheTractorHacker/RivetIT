@@ -39,6 +39,9 @@ final class McpIdentityMiddleware implements MiddlewareInterface
             if ($stmt->get_result()->fetch_row() === null) {
                 return new Response(401, ['Cache-Control' => 'no-store', 'WWW-Authenticate' => 'Bearer error="invalid_token"']);
             }
+            if ($this->mfaBlocked($userId)) {
+                return $this->mfaRequired();
+            }
             return $handler->handle($request->withAttribute('oauth.user_id', $userId));
         }
         $stmt = $this->db->prepare('SELECT user_id FROM users
@@ -54,6 +57,24 @@ final class McpIdentityMiddleware implements MiddlewareInterface
             }
             return new Response(403, ['Cache-Control' => 'no-store']);
         }
+        if ($this->mfaBlocked((int) $users[0]['user_id'])) {
+            return $this->mfaRequired();
+        }
         return $handler->handle($request->withAttribute('oauth.user_id', (int) $users[0]['user_id']));
+    }
+
+    /** IT-RT4: an agent blocked by MFA enforcement has no MCP access either (the web confines them to the enrolment pages; api/v1 and v2 refuse them). */
+    private function mfaBlocked(int $userId): bool
+    {
+        if (!function_exists('secMfaEnforcementState')) {
+            require_once __DIR__ . '/../includes/security_policy.php';
+        }
+        return secMfaEnforcementState($this->db, $userId)['blocked'];
+    }
+
+    private function mfaRequired(): ResponseInterface
+    {
+        return new Response(403, ['Cache-Control' => 'no-store', 'Content-Type' => 'application/json'],
+            json_encode(['error' => 'Two-factor authentication must be set up in the web app before you can use this app.', 'code' => 'mfa_required']));
     }
 }

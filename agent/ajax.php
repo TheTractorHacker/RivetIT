@@ -17,6 +17,15 @@ require_once "../includes/check_login.php";
 require_once "../plugins/totp/totp.php";
 require_once "../includes/sla_functions.php";
 ob_end_clean();
+require_once "../includes/ajax_response.php";
+// Own buffer so ajaxHtmlResponseHeader() can tell whether an earlier handler already produced output (IT-DS-19).
+ob_start();
+
+// IT-WEB-2: every branch is JSON unless it says otherwise. PHP's default Content-Type is text/html, which turned a JSON
+// response carrying a stored value like <img onerror=...> into a reflected-XSS page when opened as a top-level navigation.
+// The few HTML-fragment branches below (AI text, summaries, Comet panel) send their own text/html header, which overrides this.
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
 
 /*
  * Live global-search dropdown (top nav). Read-only GET, no CSRF needed (mirrors
@@ -186,7 +195,7 @@ if (isset($_GET['global_search_live'])) {
         LEFT JOIN clients ON vendor_client_id = client_id
         WHERE vendor_archived_at IS NULL
             AND (vendor_name LIKE '%$query%' OR vendor_phone LIKE '%$phone_query%')
-            $access_permission_query
+            " . vendorAccessScopeSql($access_permission_query) . "
         ORDER BY vendor_id DESC LIMIT 5"
     );
     $rows = [];
@@ -286,9 +295,13 @@ if (isset($_GET['global_search_live'])) {
     // (matches agent/kb_articles.php's own central-list query), gated on both
     // the instance-wide module toggle and the per-role KB permission.
     if (!empty($config_module_enable_kb) && lookupUserPermission('module_kb') >= 1) {
+        // IT-DS-18: department scope + literal wildcards (the body must not be readable through a LIKE oracle)
+        require_once __DIR__ . '/../includes/kb_search_scope.php';
+        $kb_like = kbLikeTerm($mysqli, $raw_query);
+        $kb_scope = kbArticleScopeSql('kb_articles.kb_article_client_id');
         $sql = mysqli_query($mysqli, "SELECT kb_article_id, kb_article_title FROM kb_articles
-            WHERE kb_article_archived_at IS NULL
-                AND (kb_article_title LIKE '%$query%' OR kb_article_content_raw LIKE '%$query%')
+            WHERE kb_article_archived_at IS NULL $kb_scope
+                AND (kb_article_title LIKE '%$query%' OR kb_article_content_raw LIKE '%$kb_like%')
             ORDER BY kb_article_updated_at DESC LIMIT 5"
         );
         $rows = [];
@@ -366,6 +379,8 @@ if (isset($_POST['client_set_notes'])) {
     $client_id = intval($_POST['client_id']);
     $notes = sanitizeInput($_POST['notes']);
 
+    enforceClientAccess($client_id);
+
     // Update notes
     mysqli_query($mysqli, "UPDATE clients SET client_notes = '$notes' WHERE client_id = $client_id");
 
@@ -391,6 +406,8 @@ if (isset($_POST['contact_set_notes'])) {
     $contact_name = sanitizeInput($row['contact_name']);
     $client_id = intval($row['contact_client_id']);
 
+    enforceClientAccess($client_id);
+
     // Update notes
     mysqli_query($mysqli, "UPDATE contacts SET contact_notes = '$notes' WHERE contact_id = $contact_id");
 
@@ -415,6 +432,8 @@ if (isset($_POST['asset_set_notes'])) {
     $row = mysqli_fetch_assoc($sql);
     $asset_name = sanitizeInput($row['asset_name']);
     $client_id = intval($row['asset_client_id']);
+
+    enforceClientAccess($client_id);
 
     // Update notes
     mysqli_query($mysqli, "UPDATE assets SET asset_notes = '$notes' WHERE asset_id = $asset_id");
@@ -521,6 +540,22 @@ if (isset($_GET['share_generate_link'])) {
         // Sharing decrypts the credential, so it needs vault access, not just module_support
         enforceUserPermission('module_credential');
 
+        // IT-DS-20: the vault step-up and reveal cap apply to share links too, and a credential link always expires
+        require_once __DIR__ . '/../includes/vault_page_gate.php';
+        if (vaultPageGateForSession($mysqli) !== null) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Confirm your password in the Credentials list (reveal any value) and try again.']);
+            exit;
+        }
+        // Check only here (IR3): the one counted reveal for a share is the vault.credential_revealed event recorded below, so a share uses ONE reveal, not two
+        if (!vaultRevealAllowed($mysqli, intval($item_id), intval($client_id), 'share_link', false)) {
+            http_response_code(403);
+            echo json_encode(['error' => vaultRevealDeniedText()]);
+            exit;
+        }
+        $item_expires = $item_expires ?? '168 HOUR';
+        $item_expires_friendly = $allowed_expires[$item_expires];
+
         $credential = mysqli_query($mysqli, "SELECT credential_id, credential_name, credential_username, credential_password, credential_otp_secret FROM credentials WHERE credential_id = $item_id AND credential_client_id = $client_id LIMIT 1");
         $row = mysqli_fetch_assoc($credential);
 
@@ -547,7 +582,25 @@ if (isset($_GET['share_generate_link'])) {
             $item_encrypted_otp = $iv_otp . $otp_ct;
         }
 
-        \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $item_id, 'shared', "$session_name generated a share link exposing credential $item_name");
+        // RR4-7: the share's counted reveal event is recorded under the per-user lock, after a fresh count (the check above was lock-free for
+        // this path, so a racing reveal/export could have used the room since); fail closed.
+        require_once __DIR__ . '/../includes/vault_reveal.php';
+        $share_reveal_ok = false;
+        if (vaultRevealLockAcquire($mysqli, (int) $session_user_id)) {
+            try {
+                if (vaultRevealCount($mysqli, (int) $session_user_id) < secSettingInt('vault_reveal_limit', $mysqli)) {
+                    \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $item_id, 'shared', "$session_name generated a share link exposing credential $item_name");
+                    $share_reveal_ok = true;
+                }
+            } finally {
+                vaultRevealLockRelease($mysqli, (int) $session_user_id);
+            }
+        }
+        if (!$share_reveal_ok) {
+            http_response_code(403);
+            echo json_encode(['error' => 'Reveal limit reached (10 minutes). Try again shortly.']);
+            exit;
+        }
     }
 
     // Insert entry into DB
@@ -580,7 +633,7 @@ if (isset($_GET['share_generate_link'])) {
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
 
     // Send user e-mail, if specified
-    if(!empty($config_smtp_host) && filter_var($item_email, FILTER_VALIDATE_EMAIL)){
+    if((!empty($config_smtp_host) || !empty($config_smtp_provider)) && filter_var($item_email, FILTER_VALIDATE_EMAIL)){
 
         $subject = "Time sensitive - $company_name secure link enclosed";
         if ($item_expires_friendly == "never") {
@@ -1031,10 +1084,10 @@ if (isset($_GET['get_client_assets'])) {
 
     $asset_sql = mysqli_query(
         $mysqli,
-        "SELECT asset_id, asset_name, contact_name FROM assets
+        "SELECT asset_id, asset_name, asset_type, asset_make, asset_model, contact_name FROM assets
         LEFT JOIN clients on asset_client_id = client_id
         LEFT JOIN contacts ON contact_id = asset_contact_id
-        WHERE assets.asset_archived_at IS NULL AND (asset_client_id = $client_id OR asset_client_id = 0)
+        WHERE assets.asset_archived_at IS NULL AND asset_client_id = $client_id
         $access_permission_query
         ORDER BY asset_favorite DESC, asset_name"
     );
@@ -1085,8 +1138,8 @@ if (isset($_GET['get_client_vendors'])) {
         $mysqli,
         "SELECT vendor_id, vendor_name FROM vendors
         LEFT JOIN clients on vendor_client_id = client_id
-        WHERE vendors.vendor_archived_at IS NULL AND vendor_client_id = $client_id
-        $access_permission_query
+        WHERE vendors.vendor_archived_at IS NULL AND " . vendorVisibleSql($client_id, 'vendors') . "
+        " . vendorAccessScopeSql($access_permission_query) . "
         ORDER BY vendor_name ASC"
     );
 
@@ -1114,6 +1167,14 @@ if (isset($_GET['get_totp_token_via_id'])) {
     $client_id = intval($sql['credential_client_id']);
 
     enforceClientAccess();
+
+    // IT-DS-20: the one-time-code endpoint follows the vault step-up and reveal cap as well
+    require_once __DIR__ . '/../includes/vault_page_gate.php';
+    if (vaultPageGateForSession($mysqli) !== null) {
+        http_response_code(403);
+        echo json_encode(['error' => 'Confirm your password in the Credentials list (reveal any value) and try again.']);
+        exit;
+    }
 
     if (trim((string) $totp_secret) === '') {
         http_response_code(404);
@@ -1152,7 +1213,15 @@ if (isset($_POST['update_kanban_status_position'])) {
     validateCSRFToken($_POST['csrf_token']);
     enforceUserPermission('module_support', 2);
 
-    $positions = $_POST['positions'];
+    // IT-RT-IT-TENANT-8: the status order is install-wide, so only the board setting an administrator turned on ("Allow moving
+    // columns", the same flag the board's drag handle honours) lets an agent change it
+    if (empty($session_is_admin) && intval($config_ticket_moving_columns ?? 0) !== 1) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'error' => 'Moving kanban columns is turned off.']);
+        exit;
+    }
+
+    $positions = is_array($_POST['positions'] ?? null) ? $_POST['positions'] : [];
 
     foreach ($positions as $position) {
         $status_id = intval($position['status_id']);
@@ -1240,14 +1309,25 @@ if (isset($_POST['update_kanban_ticket'])) {
         $ticketWasMoved = !($oldStatusRaw === false || $oldStatusRaw === 'false' || $oldStatusRaw === '');
         $oldStatus = $ticketWasMoved ? intval($oldStatusRaw) : false;
 
-        $statuses['Closed'] = 5;
-        $statuses['Resolved'] = 4;
+        // RR4-3: Closed / Resolved are decided by status NAME (and "Counts as closed"), never by the literal ids 4/5
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        $statuses['Closed'] = ticketClosedStatusId($mysqli);
 
         // Continue if status is null / Closed
         if ($status === null || $status === $statuses['Closed']) {
             continue;
         }
 
+        // IT-DS-85: a moved card needs a real, active status; resolving or closing through the board obeys the outtake gate like resolve_ticket
+        // (any status that closes: Resolved, Closed or a "Counts as closed" one, as chosen or after the Resolved->Closed alias)
+        if ($oldStatus !== false) {
+            if (!ticketStatusIdIsActive($mysqli, $status)) {
+                continue;
+            }
+            if (ticketSelectionClosesTicket($mysqli, $status) && ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {
+                continue;
+            }
+        }
 
         if ($oldStatus === false) {
             // if ticket was not moved, just uptdate the order on kanban. Also clear
@@ -1259,22 +1339,24 @@ if (isset($_POST['update_kanban_ticket'])) {
             customAction('ticket_update', $ticket_id);
         } else {
             // If the ticket was moved from a resolved status to another status, we need to update ticket_resolved_at
-            if ($oldStatus === $statuses['Resolved']) {
+            if (ticketStatusIsResolvedAlias($mysqli, (int) $oldStatus)) {
                 mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_order = $kanban, ticket_status = $status, ticket_resolved_at = NULL, ticket_closed_at = NULL, ticket_closed_by = 0 WHERE ticket_id = $ticket_id");
+                ticketSyncClosingStatus($mysqli, $ticket_id, (int) $oldStatus, (int) $status, (int) $session_user_id);   // moved on into a "Counts as closed" status: stays closed
                 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/sla_functions.php'; slaSyncPause($mysqli, $ticket_id);
                 customAction('ticket_update', $ticket_id);
-            } elseif ($status === $statuses['Resolved']) {
+            } elseif (ticketStatusIsResolvedAlias($mysqli, $status)) {
                 // Resolved is an immediate alias for Closed everywhere else in this
                 // app (reply form, quick-status, status dropdown, bulk reply) - match
                 // that here too instead of leaving the ticket at status 4 relying on
                 // the slow cron-based auto-close.
                 $final_status = resolveTicketStatusId($status);
                 mysqli_query($mysqli, "UPDATE tickets SET ticket_order = $kanban, ticket_status = $final_status, ticket_resolved_at = NOW(), ticket_closed_at = NOW(), ticket_closed_by = $session_user_id WHERE ticket_id = $ticket_id");
+                approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed from the kanban board');   // IT-RT17: withdraw-on-close
                 slaStampResponseIfMissing($mysqli, $ticket_id);
                 customAction('ticket_update', $ticket_id);
 
                 // Client notification email
-                if (!empty($config_smtp_host) && $config_ticket_client_general_notifications == 1) {
+                if ((!empty($config_smtp_host) || !empty($config_smtp_provider)) && $config_ticket_client_general_notifications == 1) {
 
                     // Get details
                     $ticket_sql = mysqli_query($mysqli, "SELECT contact_name, contact_email, ticket_prefix, ticket_number, ticket_subject, ticket_status_name, ticket_assigned_to, ticket_url_key, ticket_client_id FROM tickets
@@ -1377,7 +1459,17 @@ if (isset($_POST['update_ticket_tasks_order'])) {
     $positions = $_POST['positions'];
     $ticket_id = intval($_POST['ticket_id']);
 
-    foreach ($positions as $position) {
+    // IT-DS-39: the ticket's department must be one the agent may open (IT-RT3: an unknown ticket is an error, not a global one)
+    if (!getFieldById('tickets', $ticket_id, 'ticket_id')) {
+        echo json_encode(['status' => 'error', 'message' => 'Ticket not found']);
+        exit;
+    }
+    $ticket_client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
+    if ($ticket_client_id) {
+        enforceClientAccess($ticket_client_id);
+    }
+
+    foreach ((array) $positions as $position) {
         $id = intval($position['id']);
         $order = intval($position['order']);
 
@@ -1395,6 +1487,13 @@ if (isset($_POST['update_task_templates_order'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     enforceUserPermission('module_support', 2);
+
+    // IT-RT-IT-TENANT-8: template order is shared by everyone; the only pages that reorder it are administrator pages
+    if (empty($session_is_admin)) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'error' => 'Only an administrator can reorder templates.']);
+        exit;
+    }
 
     $positions = $_POST['positions'];
     $ticket_template_id = intval($_POST['ticket_template_id']);
@@ -1416,6 +1515,13 @@ if (isset($_POST['update_project_template_ticket_order'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     enforceUserPermission('module_support', 2);
+
+    // IT-RT-IT-TENANT-8: template order is shared by everyone; the only pages that reorder it are administrator pages
+    if (empty($session_is_admin)) {
+        http_response_code(403);
+        echo json_encode(['status' => 'error', 'error' => 'Only an administrator can reorder templates.']);
+        exit;
+    }
 
     $positions = $_POST['positions'];
     $project_template_id = intval($_POST['project_template_id']);
@@ -1444,6 +1550,7 @@ if (isset($_GET['client_duplicate_check'])) {
         $sql_clients = mysqli_query($mysqli, "SELECT client_name FROM clients
         WHERE client_archived_at IS NULL
         AND client_name LIKE '%$name%'
+        $access_permission_query
         ORDER BY client_id DESC LIMIT 1"
         );
 
@@ -1468,7 +1575,7 @@ if (isset($_GET['contact_email_check'])) {
     if (strlen($email) >= 3) {
 
         // 1. Duplicate check
-        $sql_contacts = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_email = '$email' LIMIT 1");
+        $sql_contacts = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE contact_email = '$email'" . clientAccessScopeSql('contact_client_id') . " LIMIT 1");
         if (mysqli_num_rows($sql_contacts) > 0) {
             while ($row = mysqli_fetch_assoc($sql_contacts)) {
                 $response['message'] = "<i class='fas fa-fw fa-copy me-2'></i> Potential duplicate: <i>" . nullable_htmlentities($row['contact_email']) . "</i> already exists.";
@@ -1514,6 +1621,9 @@ if (isset($_GET['ai_reword'])) {
     ];
 
     // Centralised call: gains timeout, input cap and max_tokens for free.
+    // A model call can take up to the AI timeout; nothing below writes the session, so free its lock first - otherwise every other
+    // request from this login (the department-change modal's contact list, navigation) queues behind this one and sits on "Loading...".
+    if (session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
     $ai = aiChat($messages, 'General', ['temperature' => 0.5]);
 
     if ($ai['ok']) {
@@ -1547,7 +1657,7 @@ if (isset($_GET['ai_create_document_template'])) {
 
     enforceUserPermission('module_support');
 
-    header('Content-Type: text/html; charset=UTF-8');
+    ajaxHtmlResponseHeader();
 
     require_once __DIR__ . "/../includes/ai_functions.php";
 
@@ -1571,6 +1681,9 @@ if (isset($_GET['ai_create_document_template'])) {
     ];
 
     // Centralised call: gains timeout, input cap and max_tokens for free.
+    // A model call can take up to the AI timeout; nothing below writes the session, so free its lock first - otherwise every other
+    // request from this login (the department-change modal's contact list, navigation) queues behind this one and sits on "Loading...".
+    if (session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
     $ai = aiChat($messages, 'General', ['temperature' => 0.5]);
 
     if ($ai['ok']) {
@@ -1586,7 +1699,7 @@ if (isset($_GET['ai_ticket_summary'])) {
 
     enforceUserPermission('module_support');
 
-    header('Content-Type: text/html; charset=UTF-8');
+    ajaxHtmlResponseHeader();
 
     require_once __DIR__ . "/../includes/ai_functions.php";
 
@@ -1698,6 +1811,9 @@ if (isset($_GET['ai_ticket_summary'])) {
 
         // Centralised call: gains timeout, input cap and max_tokens for free.
         // Pass the ticket's client so the per-client AI opt-out is honoured.
+        // A model call can take up to the AI timeout; nothing below writes the session, so free its lock first - otherwise every other
+        // request from this login (the department-change modal's contact list, navigation) queues behind this one and sits on "Loading...".
+        if (session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
         $ai = aiChat($messages, 'General', ['temperature' => 0.3, 'client_id' => $client_id]);
 
         if (!empty($ai['ok'])) {
@@ -1709,8 +1825,10 @@ if (isset($_GET['ai_ticket_summary'])) {
 
             if (!class_exists('HTMLPurifier')) {
                 require_once __DIR__ . '/../plugins/htmlpurifier/HTMLPurifier.standalone.php';
+                require_once __DIR__ . '/../plugins/htmlpurifier/rivet_html_policy.php';
             }
             $purifier_config = HTMLPurifier_Config::createDefault();
+            rivet_html_policy_apply($purifier_config, 'strict');
             $purifier_config->set('Cache.DefinitionImpl', null);
             $purifier_config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
             $purifier = new HTMLPurifier($purifier_config);
@@ -1927,6 +2045,9 @@ if (isset($_GET['ai_ticket_reply_draft'])) {
     // Pass the ticket's client so the per-client AI opt-out is honoured.
     // Use case 'Reply Draft' falls back to 'General' inside aiChat() if no
     // dedicated model row exists.
+    // A model call can take up to the AI timeout; nothing below writes the session, so free its lock first - otherwise every other
+    // request from this login (the department-change modal's contact list, navigation) queues behind this one and sits on "Loading...".
+    if (session_status() === PHP_SESSION_ACTIVE) { session_write_close(); }
     $ai = aiChat($messages, 'Reply Draft', [
         'temperature' => 0.4,
         'client_id'   => $client_id,
@@ -1974,16 +2095,46 @@ if (isset($_GET['apex_domain_check'])) {
 // Get internal users/techs
 if (isset($_GET['get_internal_users'])) {
     enforceUserPermission('module_support');
+    require_once __DIR__ . '/../includes/task_approval_guard.php';   // IT-RT3-APPROVER-LEVEL: only agents who can approve are offered
 
     $sql = mysqli_query(
         $mysqli,
-        "SELECT user_id, user_name
-         FROM users
-         WHERE user_type = 1 AND user_status = 1 AND user_archived_at IS NULL
-         ORDER BY user_name"
+        "SELECT u.user_id, u.user_name
+         FROM users u LEFT JOIN user_roles r ON r.role_id = u.user_role_id
+         WHERE u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL AND u.user_role_id > 0 AND " . TASK_APPROVER_CAN_APPROVE_SQL . "
+         ORDER BY u.user_name"
     );
 
+    // IT-RT4: with a task id, offer only agents the submit would accept: the ones who can open every department that governs the task
+    // (taskApproverEligible), and never the requester. Without one the list is as before (older callers).
+    $picker_task = null;
+    if (!empty($_GET['task_id'])) {
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        $picker_task = projectTaskContext($mysqli, intval($_GET['task_id']));
+        if (!$picker_task || !projectTaskAccessOk($mysqli, intval($session_user_id), !empty($session_is_admin), $picker_task)) {
+            echo json_encode(['users' => []]);
+            exit;
+        }
+    }
+    $response['users'] = [];
+    require_once __DIR__ . '/../includes/security_policy.php';
     while ($row = mysqli_fetch_assoc($sql)) {
+        // IT-RT5: an MFA-blocked agent cannot open the ticket to approve (also without a task id)
+        if (secMfaEnforcementState($mysqli, intval($row['user_id']))['blocked']) {
+            continue;
+        }
+        if ($picker_task) {
+            if (intval($row['user_id']) === intval($session_user_id)) {
+                continue;
+            }
+            $ok = true;
+            foreach ($picker_task['access_client_ids'] as $cid) {
+                $ok = $ok && taskApproverEligible($mysqli, intval($row['user_id']), intval($cid));
+            }
+            if (!$ok) {
+                continue;
+            }
+        }
         $response['users'][] = $row;
     }
 
@@ -2024,6 +2175,7 @@ if (isset($_GET['project_gantt'])) {
          FROM tasks
          LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
          WHERE (tasks.task_project_id = $project_id OR tickets.ticket_project_id = $project_id)
+         " . (!empty($client_access_string) ? "AND (tickets.ticket_client_id IS NULL OR tickets.ticket_client_id IN ($client_access_string) OR tickets.ticket_client_id = 0)" : '') . "
          AND tasks.task_start IS NOT NULL AND tasks.task_due IS NOT NULL
          ORDER BY tasks.task_start ASC, tasks.task_order ASC, tasks.task_id ASC");
 
@@ -2109,18 +2261,12 @@ if (isset($_POST['update_task_schedule'])) {
     }
 
     // Resolve owning project & enforce client access
-    $prow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COALESCE(tasks.task_project_id, tickets.ticket_project_id) AS pid FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tasks.task_id = $task_id LIMIT 1"));
-    if (!$prow) {
+    // IT-DS-39: projectTaskContext() also resolves the department of a ticket task that is outside any project
+    require_once __DIR__ . '/../includes/project_tasks.php';
+    $task_ctx = taskEnforceAccess($mysqli, $task_id);   // IT-RT3-TASK-ACCESS
+    if (!$task_ctx) {
         echo json_encode(['status' => 'error', 'message' => 'Task not found']);
         exit;
-    }
-    $pid = intval($prow['pid']);
-    if ($pid) {
-        $crow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $pid LIMIT 1"));
-        $client_id = intval($crow['project_client_id'] ?? 0);
-        if ($client_id) {
-            enforceClientAccess($client_id);
-        }
     }
 
     $start_raw = $_POST['start'] ?? '';
@@ -2136,6 +2282,15 @@ if (isset($_POST['update_task_schedule'])) {
         $e = mysqli_real_escape_string($mysqli, $end_raw);
         $sets[] = "task_due = '$e'";
     }
+    // IR20 / IT-DS-99: a task waiting for approval (or declined) cannot reach 100% / Done from the Gantt either
+    $gantt_blocked = false;
+    if ($progress >= 100) {
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        if (projectTaskDoneBlocked($mysqli, $task_id)) {
+            $gantt_blocked = true;
+            $progress = 99;
+        }
+    }
     $sets[] = "task_progress = $progress";
 
     $set_sql = implode(', ', $sets);
@@ -2149,7 +2304,7 @@ if (isset($_POST['update_task_schedule'])) {
         projectTaskCompleted($mysqli, $task_id, intval($session_user_id));
     }
 
-    echo json_encode(['status' => 'success']);
+    echo json_encode($gantt_blocked ? ['status' => 'success', 'warning' => 'This task is waiting for approval (or was declined), so it was not completed.'] : ['status' => 'success']);
     exit;
 }
 
@@ -2166,6 +2321,7 @@ if (isset($_POST['update_project_task_kanban'])) {
 
     $positions = $_POST['positions'] ?? [];
     $allowed_statuses = ['To Do', 'In Progress', 'Blocked', 'Done'];
+    $kanban_refused = [];
 
     foreach ($positions as $position) {
         $task_id = intval($position['task_id'] ?? 0);
@@ -2177,17 +2333,17 @@ if (isset($_POST['update_project_task_kanban'])) {
         }
 
         // Resolve owning project & enforce client access
-        $prow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COALESCE(tasks.task_project_id, tickets.ticket_project_id) AS pid FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tasks.task_id = $task_id LIMIT 1"));
-        if (!$prow) {
+        // IT-DS-39: projectTaskContext() also resolves the department of a ticket task that is outside any project
+        require_once __DIR__ . '/../includes/project_tasks.php';
+        $task_ctx = taskEnforceAccess($mysqli, $task_id);
+        if (!$task_ctx) {
             continue;
         }
-        $pid = intval($prow['pid']);
-        if ($pid) {
-            $crow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $pid LIMIT 1"));
-            $client_id = intval($crow['project_client_id'] ?? 0);
-            if ($client_id) {
-                enforceClientAccess($client_id);
-            }
+
+        // IR20 / IT-DS-99: no Done lane for a task waiting for approval (or declined)
+        if ($status_raw === 'Done' && projectTaskDoneBlocked($mysqli, $task_id)) {
+            $kanban_refused[] = $task_id;
+            continue;
         }
 
         $status_esc = mysqli_real_escape_string($mysqli, $status_raw);
@@ -2207,7 +2363,7 @@ if (isset($_POST['update_project_task_kanban'])) {
         }
     }
 
-    echo json_encode(['status' => 'success']);
+    echo json_encode($kanban_refused ? ['status' => 'success', 'refused_task_ids' => $kanban_refused, 'warning' => 'Some tasks are waiting for approval (or were declined) and were not completed.'] : ['status' => 'success']);
     exit;
 }
 
@@ -2219,12 +2375,13 @@ if (isset($_POST['update_project_task_kanban'])) {
  * card body via fetch().then(r => r.text()).
  */
 if (isset($_GET['comet_client_status'])) {
-    header('Content-Type: text/html; charset=utf-8');
-
     enforceUserPermission('module_client');
 
     $client_id = intval($_GET['client_id']);
     enforceClientAccess();
+
+    // IT-DS-19: only after the checks, and never over JSON an earlier handler already printed
+    ajaxHtmlResponseHeader();
 
     if (empty($config_comet_enabled)) {
         echo '<p class="text-muted text-center py-3 mb-0">Comet Backup is not enabled.</p>';

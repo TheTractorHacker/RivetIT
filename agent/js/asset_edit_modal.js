@@ -28,7 +28,8 @@ new TomSelect(contactSelectEl, {
     valueField: 'value',
     labelField: 'text',
     searchField: ['text'],
-    allowEmptyOption: true,
+    allowEmptyOption: false,   // the empty "Select Contact" row is the placeholder, not a choice shown beside what is typed
+    plugins: ['clear_button'],
     placeholder: 'Search for a contact...',
     create: false,
     // Results are already scoped/ordered/limited server-side (see
@@ -51,7 +52,7 @@ new TomSelect(contactSelectEl, {
             function (data) {
                 let response;
                 try {
-                    response = JSON.parse(data);
+                    response = (typeof data === "string") ? JSON.parse(data) : data;
                 } catch (e) {
                     callback();
                     return;

@@ -1,5 +1,6 @@
 <?php
 require_once "includes/inc_all.php";
+require_once dirname(__DIR__) . '/includes/rmm_display_name.php';
 enforceUserPermission('module_rmm');
 
 // Client-restricted techs should only see RMM data for clients they have access
@@ -7,102 +8,72 @@ enforceUserPermission('module_rmm');
 // they're scoped via a subquery against assets; rmm_alerts/rmm_remote_sessions/
 // tickets/clients carry their own client_id and are scoped directly.
 $rmm_scoped = ($client_access_string && !$session_is_admin);
-$rmm_asset_scope = $rmm_scoped ? "AND asset_id IN (SELECT asset_id FROM assets WHERE asset_client_id IN ($client_access_string))" : '';
+// IT-RT3-RMM-ALERT-SCOPE: alerts of a department-less device (client_id NULL) are in scope too, like the device lists
+require_once dirname(__DIR__) . '/includes/rmm_alert_scope.php';
+$rmm_alert_ids = $rmm_scoped ? array_values(array_filter(array_map('intval', explode(',', (string) $client_access_string)))) : null;
+$rmm_asset_scope = $rmm_scoped ? "AND asset_id IN (SELECT asset_id FROM assets WHERE (asset_client_id = 0 OR asset_client_id IN ($client_access_string)))" : '';
 
-// Stats
-$stats = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT
-       SUM(rmm_status='online')  as online,
-       SUM(rmm_status='offline') as offline,
-       SUM(rmm_status='unknown') as unknown,
-       COUNT(*)                  as total
-     FROM asset_rmm_links
-     WHERE 1=1 $rmm_asset_scope"
-));
+// STATS-BEGIN
+// IT-RT3 (tiles vs rows): counted per ASSET, one link per asset (the Tactical link when config_rmm_prefer_tactical is on, else the first), the same
+// rule RMM Assets uses. An asset linked to two integrations used to count twice in Managed/Online/Offline/Unknown and in the health rollup.
+$rmm_chosen_links = [];
+$sql_all_links = mysqli_query($mysqli,
+    "SELECT arl.asset_id, arl.rmm_status, arl.rmm_needs_reboot, arl.rmm_maintenance_mode, arl.rmm_patches_pending,
+            arl.rmm_cpu_percent, arl.rmm_ram_percent, arl.rmm_disk_percent, arl.hostname, arl.display_name, arl.os_name, arl.last_seen,
+            a.asset_name, a.asset_client_id, c.client_name, i.type AS integration_type
+     FROM asset_rmm_links arl
+     JOIN assets a ON a.asset_id = arl.asset_id
+     LEFT JOIN clients c ON c.client_id = a.asset_client_id
+     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
+     WHERE 1=1 " . str_replace('asset_id IN', 'arl.asset_id IN', $rmm_asset_scope) . "
+     ORDER BY arl.id"
+);
+while ($lk = mysqli_fetch_assoc($sql_all_links)) {
+    $laid = intval($lk['asset_id']);
+    if (!isset($rmm_chosen_links[$laid]) || ($config_rmm_prefer_tactical && $lk['integration_type'] === 'tactical_rmm' && $rmm_chosen_links[$laid]['integration_type'] !== 'tactical_rmm')) {
+        $rmm_chosen_links[$laid] = $lk;
+    }
+}
+$stats = ['online' => 0, 'offline' => 0, 'unknown' => 0, 'total' => count($rmm_chosen_links)];
+$health = ['needs_reboot' => 0, 'maintenance' => 0, 'patches_pending' => 0, 'patches_ok' => 0, 'patches_unknown' => 0, 'resource_pressure' => 0];
+foreach ($rmm_chosen_links as $lk) {
+    if (isset($stats[(string) $lk['rmm_status']]) && in_array($lk['rmm_status'], ['online', 'offline', 'unknown'], true)) { $stats[(string) $lk['rmm_status']]++; }
+    $health['needs_reboot'] += (int) ((int) $lk['rmm_needs_reboot'] === 1);
+    $health['maintenance'] += (int) ((int) $lk['rmm_maintenance_mode'] === 1);
+    if ($lk['rmm_patches_pending'] === null) { $health['patches_unknown']++; } elseif ((int) $lk['rmm_patches_pending'] === 1) { $health['patches_pending']++; } else { $health['patches_ok']++; }
+    $health['resource_pressure'] += (int) (($lk['rmm_cpu_percent'] !== null && (int) $lk['rmm_cpu_percent'] >= 90) || ($lk['rmm_ram_percent'] !== null && (int) $lk['rmm_ram_percent'] >= 90) || ($lk['rmm_disk_percent'] !== null && (int) $lk['rmm_disk_percent'] >= 90));
+}
+// STATS-END
 
 $alert_counts = mysqli_fetch_assoc(mysqli_query($mysqli,
     "SELECT
-       SUM(status='new')          as new_cnt,
+       SUM(status IN ('new','ticket_failed'))        as new_cnt,
        SUM(status='acknowledged') as ack_cnt,
-       SUM(status='new' AND severity IN ('critical','error')) as critical_cnt
+       SUM(status IN ('new','ticket_failed') AND severity IN ('critical','error')) as critical_cnt
      FROM rmm_alerts
-     WHERE 1=1" . ($rmm_scoped ? " AND client_id IN ($client_access_string)" : '')
+     WHERE 1=1" . rivetRmmAlertScopeSql('', $rmm_alert_ids)
 ));
 
-// Fleet live-health rollup (uses the cached columns synced onto asset_rmm_links)
-$health = mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT
-       SUM(rmm_needs_reboot=1)                                              AS needs_reboot,
-       SUM(rmm_maintenance_mode=1)                                          AS maintenance,
-       SUM(rmm_patches_pending=1)                                           AS patches_pending,
-       SUM(rmm_patches_pending=0)                                           AS patches_ok,
-       SUM(rmm_patches_pending IS NULL)                                     AS patches_unknown,
-       SUM(rmm_cpu_percent>=90 OR rmm_ram_percent>=90 OR rmm_disk_percent>=90) AS resource_pressure
-     FROM asset_rmm_links
-     WHERE 1=1 $rmm_asset_scope"
-)) ?: ['needs_reboot'=>0,'maintenance'=>0,'patches_pending'=>0,'patches_ok'=>0,'patches_unknown'=>0,'resource_pressure'=>0];
-
-// Dedup helper: an asset can have simultaneous links to more than one RMM
-// integration (e.g. both Tactical RMM and Level.io tracking the same
-// physical device). The queries below are per-link, not per-asset, so
-// without this they could list the same device twice with no explanation.
-// Collapses to one row per asset_id (preferring the Tactical RMM link when
-// config_rmm_prefer_tactical is on), then re-applies the original ordering
-// and LIMIT.
-function rmm_dedupe_by_asset($mysqli_result, $prefer_tactical, $limit) {
-    $by_asset = [];
-    $order    = [];
-    while ($row = mysqli_fetch_assoc($mysqli_result)) {
-        $aid = intval($row['asset_id']);
-        if (!isset($by_asset[$aid])) {
-            $by_asset[$aid] = $row;
-            $order[] = $aid;
-        } elseif ($prefer_tactical
-            && $row['integration_type'] === 'tactical_rmm'
-            && $by_asset[$aid]['integration_type'] !== 'tactical_rmm') {
-            $by_asset[$aid] = $row;
-        }
-    }
-    $rows = [];
-    foreach ($order as $aid) { $rows[] = $by_asset[$aid]; }
-    return array_slice($rows, 0, $limit);
-}
+// IT-RT4 (R2#60): every panel below is built from the SAME one-link-per-asset choice as the tiles ($rmm_chosen_links: the Tactical link when
+// config_rmm_prefer_tactical is on, else the first), choosing the link FIRST and filtering afterwards. Filtering the raw links first listed an
+// asset because of a link the tiles ignore, and counted two-link assets twice in the per-department rollup.
+$rmm_pressure = fn(array $l): int => max((int) ($l['rmm_cpu_percent'] ?? 0), (int) ($l['rmm_ram_percent'] ?? 0), (int) ($l['rmm_disk_percent'] ?? 0));
 
 // Top unhealthy devices (reboot pending or a resource at/over 90%)
-// Fetches extra rows before deduping so a device with two RMM links doesn't
-// take up two of the final 12 slots.
-$sql_unhealthy_raw = mysqli_query($mysqli,
-    "SELECT arl.hostname, arl.rmm_cpu_percent, arl.rmm_ram_percent, arl.rmm_disk_percent,
-            arl.rmm_needs_reboot, arl.rmm_maintenance_mode,
-            a.asset_name, a.asset_id, a.asset_client_id, c.client_name, i.type AS integration_type
-     FROM asset_rmm_links arl
-     JOIN assets a ON a.asset_id = arl.asset_id
-     LEFT JOIN clients c ON c.client_id = a.asset_client_id
-     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
-     WHERE (arl.rmm_needs_reboot=1 OR arl.rmm_cpu_percent>=90 OR arl.rmm_ram_percent>=90 OR arl.rmm_disk_percent>=90)"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
-     ORDER BY (arl.rmm_disk_percent>=90) DESC,
-              GREATEST(COALESCE(arl.rmm_cpu_percent,0),COALESCE(arl.rmm_ram_percent,0),COALESCE(arl.rmm_disk_percent,0)) DESC
-     LIMIT 40"
-);
-$unhealthy_rows = rmm_dedupe_by_asset($sql_unhealthy_raw, $config_rmm_prefer_tactical, 12);
+$unhealthy_rows = array_values(array_filter($rmm_chosen_links, fn($l) => (int) $l['rmm_needs_reboot'] === 1
+    || ($l['rmm_cpu_percent'] !== null && (int) $l['rmm_cpu_percent'] >= 90)
+    || ($l['rmm_ram_percent'] !== null && (int) $l['rmm_ram_percent'] >= 90)
+    || ($l['rmm_disk_percent'] !== null && (int) $l['rmm_disk_percent'] >= 90)));
+usort($unhealthy_rows, fn($x, $y) => [(int) ($y['rmm_disk_percent'] !== null && (int) $y['rmm_disk_percent'] >= 90), $rmm_pressure($y)] <=> [(int) ($x['rmm_disk_percent'] !== null && (int) $x['rmm_disk_percent'] >= 90), $rmm_pressure($x)]);
+$unhealthy_rows = array_slice($unhealthy_rows, 0, 12);
 
 // Devices reporting pending patches
-$sql_patch_pending_raw = mysqli_query($mysqli,
-    "SELECT arl.hostname, a.asset_name, a.asset_id, a.asset_client_id, c.client_name, i.type AS integration_type
-     FROM asset_rmm_links arl
-     JOIN assets a ON a.asset_id = arl.asset_id
-     LEFT JOIN clients c ON c.client_id = a.asset_client_id
-     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
-     WHERE arl.rmm_patches_pending=1"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
-     ORDER BY a.asset_name
-     LIMIT 40"
-);
-$patch_pending_rows = rmm_dedupe_by_asset($sql_patch_pending_raw, $config_rmm_prefer_tactical, 12);
+$patch_pending_rows = array_values(array_filter($rmm_chosen_links, fn($l) => $l['rmm_patches_pending'] !== null && (int) $l['rmm_patches_pending'] === 1));
+usort($patch_pending_rows, fn($x, $y) => strcmp((string) $x['asset_name'], (string) $y['asset_name']));
+$patch_pending_rows = array_slice($patch_pending_rows, 0, 12);
 
 $open_tickets = intval(mysqli_fetch_assoc(mysqli_query($mysqli,
-    "SELECT COUNT(*) as c FROM tickets WHERE ticket_archived_at IS NULL AND ticket_resolved_at IS NULL"
+    "SELECT COUNT(*) as c FROM tickets WHERE ticket_archived_at IS NULL AND ticket_resolved_at IS NULL" . ticketNotParkedSql($mysqli)
     . ($rmm_scoped ? " AND ticket_client_id IN ($client_access_string)" : '')
 ))['c']);
 
@@ -111,19 +82,10 @@ $last_sync_row = mysqli_fetch_assoc(mysqli_query($mysqli,
      WHERE status='success' ORDER BY id DESC LIMIT 1"
 ));
 
-// Offline assets
-$sql_offline_raw = mysqli_query($mysqli,
-    "SELECT arl.*, a.asset_name, a.asset_id, c.client_name, a.asset_client_id, i.type AS integration_type
-     FROM asset_rmm_links arl
-     JOIN assets a ON a.asset_id = arl.asset_id
-     LEFT JOIN clients c ON c.client_id = a.asset_client_id
-     LEFT JOIN rmm_integrations i ON i.id = arl.integration_id
-     WHERE arl.rmm_status='offline'"
-     . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
-     ORDER BY arl.last_seen DESC
-     LIMIT 60"
-);
-$offline_rows = rmm_dedupe_by_asset($sql_offline_raw, $config_rmm_prefer_tactical, 20);
+// Offline assets (the chosen link is the one that is offline)
+$offline_rows = array_values(array_filter($rmm_chosen_links, fn($l) => $l['rmm_status'] === 'offline'));
+usort($offline_rows, fn($x, $y) => strcmp((string) ($y['last_seen'] ?? ''), (string) ($x['last_seen'] ?? '')));
+$offline_rows = array_slice($offline_rows, 0, 20);
 
 // Active alerts with asset link
 $sql_new_alerts = mysqli_query($mysqli,
@@ -131,8 +93,8 @@ $sql_new_alerts = mysqli_query($mysqli,
      FROM rmm_alerts a
      LEFT JOIN assets ast ON ast.asset_id = a.asset_id
      LEFT JOIN clients c ON c.client_id = a.client_id
-     WHERE a.status='new'"
-     . ($rmm_scoped ? " AND a.client_id IN ($client_access_string)" : '') . "
+     WHERE a.status IN ('new','ticket_failed')"
+     . rivetRmmAlertScopeSql('a.', $rmm_alert_ids) . "
      ORDER BY FIELD(a.severity,'critical','error','warning','info'), a.created_at DESC
      LIMIT 15"
 );
@@ -155,28 +117,35 @@ $sql_recent_runs = mysqli_query($mysqli,
      LEFT JOIN rmm_scripts s ON s.id = sr.script_id
      JOIN assets a ON a.asset_id = sr.asset_id
      LEFT JOIN users u ON u.user_id = sr.user_id
-     WHERE 1=1" . ($rmm_scoped ? " AND a.asset_client_id IN ($client_access_string)" : '') . "
+     WHERE 1=1" . ($rmm_scoped ? " AND (a.asset_client_id = 0 OR a.asset_client_id IN ($client_access_string))" : '') . "
      ORDER BY sr.started_at DESC
      LIMIT 8"
 );
 
-// Client health
-$sql_clients = mysqli_query($mysqli,
-    "SELECT c.client_id, c.client_name,
-       SUM(arl.rmm_status='online')  as online,
-       SUM(arl.rmm_status='offline') as offline,
-       COUNT(arl.id)                 as total,
-       (SELECT COUNT(*) FROM rmm_alerts al WHERE al.client_id = c.client_id AND al.status='new') as alerts,
-       (SELECT COUNT(*) FROM tickets t WHERE t.ticket_client_id = c.client_id AND t.ticket_archived_at IS NULL AND t.ticket_resolved_at IS NULL) as open_tickets
-     FROM clients c
-     JOIN assets a ON a.asset_client_id = c.client_id
-     JOIN asset_rmm_links arl ON arl.asset_id = a.asset_id
-     WHERE c.client_archived_at IS NULL"
-     . ($rmm_scoped ? " AND c.client_id IN ($client_access_string)" : '') . "
-     GROUP BY c.client_id
-     HAVING total > 0
-     ORDER BY offline DESC, alerts DESC, c.client_name ASC"
-);
+// Client health: online / offline / total per ASSET (chosen link), grouped by the asset's department
+$client_asset_counts = [];
+foreach ($rmm_chosen_links as $lk) {
+    $cid = intval($lk['asset_client_id']);
+    if ($cid <= 0) { continue; }
+    $client_asset_counts[$cid] ??= ['online' => 0, 'offline' => 0, 'total' => 0];
+    $client_asset_counts[$cid]['total']++;
+    if ($lk['rmm_status'] === 'online' || $lk['rmm_status'] === 'offline') { $client_asset_counts[$cid][$lk['rmm_status']]++; }
+}
+$client_health_rows = [];
+if ($client_asset_counts) {
+    $sql_clients = mysqli_query($mysqli,
+        "SELECT c.client_id, c.client_name,
+           (SELECT COUNT(*) FROM rmm_alerts al WHERE al.client_id = c.client_id AND al.status IN ('new','ticket_failed')) as alerts,
+           (SELECT COUNT(*) FROM tickets t WHERE t.ticket_client_id = c.client_id AND t.ticket_archived_at IS NULL AND t.ticket_resolved_at IS NULL" . ticketNotParkedSql($mysqli, 't.ticket_status') . ") as open_tickets
+         FROM clients c
+         WHERE c.client_archived_at IS NULL AND c.client_id IN (" . implode(',', array_keys($client_asset_counts)) . ")"
+         . ($rmm_scoped ? " AND c.client_id IN ($client_access_string)" : '')
+    );
+    while ($cl = mysqli_fetch_assoc($sql_clients)) {
+        $client_health_rows[] = $cl + $client_asset_counts[intval($cl['client_id'])];
+    }
+    usort($client_health_rows, fn($x, $y) => [$y['offline'], (int) $y['alerts'], $x['client_name']] <=> [$x['offline'], (int) $x['alerts'], $y['client_name']]);
+}
 
 // Integrations for sync selector
 $sql_integrations = mysqli_query($mysqli, "SELECT id, name FROM rmm_integrations WHERE enabled=1 ORDER BY name");
@@ -186,7 +155,7 @@ $default_intg = $config_rmm_default_integration_id ?: ($integrations[0]['id'] ??
 
 // ---- Analytics: alert volume trend, severity breakdown, noisiest assets/clients ----
 // All set-based; client-scoped identically to the alert counts above.
-$alert_scope = $rmm_scoped ? " AND client_id IN ($client_access_string)" : '';
+$alert_scope = rivetRmmAlertScopeSql('', $rmm_alert_ids);
 
 // Alert volume trend (last 30 days, grouped by day)
 $trend_map = [];
@@ -226,7 +195,7 @@ $sql_noisy_assets = mysqli_query($mysqli,
      FROM rmm_alerts ra
      LEFT JOIN assets ast ON ast.asset_id = ra.asset_id
      WHERE ra.created_at >= DATE_SUB(CURDATE(), INTERVAL 29 DAY) AND ra.asset_id IS NOT NULL"
-     . ($rmm_scoped ? " AND ra.client_id IN ($client_access_string)" : '') . "
+     . rivetRmmAlertScopeSql('ra.', $rmm_alert_ids) . "
      GROUP BY ra.asset_id, ast.asset_name
      ORDER BY cnt DESC
      LIMIT 10");
@@ -353,7 +322,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
             <div class="info-box-content">
                 <span class="info-box-text">Script Runs</span>
                 <?php
-                $run_count = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) as c FROM rmm_script_runs WHERE started_at > DATE_SUB(NOW(), INTERVAL 24 HOUR)"))['c']);
+                $run_count = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) as c FROM rmm_script_runs WHERE started_at > DATE_SUB(NOW(), INTERVAL 24 HOUR) $rmm_asset_scope"))['c']);
                 ?>
                 <span class="info-box-number"><?= $run_count ?></span>
                 <span class="info-box-text" style="font-size:10px">last 24h</span>
@@ -399,7 +368,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
                     <tr>
                         <td class="ps-3">
                             <a href="/agent/asset_details.php?client_id=<?= intval($u['asset_client_id']) ?>&asset_id=<?= intval($u['asset_id']) ?>" class="fw-bold">
-                                <?= nullable_htmlentities($u['hostname'] ?: $u['asset_name']) ?>
+                                <?= nullable_htmlentities(rivetRmmDeviceLabel($u, (string) $u['asset_name'])) ?>
                             </a>
                         </td>
                         <td class="text-muted"><?= nullable_htmlentities($u['client_name']) ?></td>
@@ -442,7 +411,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
                     <?php foreach ($patch_pending_rows as $pp): ?>
                     <div class="small mb-1">
                         <i class="fas fa-download text-warning me-1"></i>
-                        <a href="/agent/asset_details.php?client_id=<?= intval($pp['asset_client_id']) ?>&asset_id=<?= intval($pp['asset_id']) ?>"><?= nullable_htmlentities($pp['hostname'] ?: $pp['asset_name']) ?></a>
+                        <a href="/agent/asset_details.php?client_id=<?= intval($pp['asset_client_id']) ?>&asset_id=<?= intval($pp['asset_id']) ?>"><?= nullable_htmlentities(rivetRmmDeviceLabel($pp, (string) $pp['asset_name'])) ?></a>
                         <span class="text-muted">— <?= nullable_htmlentities($pp['client_name']) ?></span>
                     </div>
                     <?php endforeach; ?>
@@ -583,7 +552,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
                         <td class="ps-3">
                             <i class="fas fa-circle text-danger me-1" style="font-size:8px"></i>
                             <a href="/agent/asset_details.php?client_id=<?= intval($row['asset_client_id']) ?>&asset_id=<?= intval($row['asset_id']) ?>" class="fw-bold">
-                                <?= nullable_htmlentities($row['hostname'] ?: $row['asset_name']) ?>
+                                <?= nullable_htmlentities(rivetRmmDeviceLabel($row, (string) $row['asset_name'])) ?>
                             </a>
                             <?php if ($row['os_name']): ?>
                             <br><small class="text-muted ms-2"><?= nullable_htmlentities(substr($row['os_name'], 0, 30)) ?></small>
@@ -672,7 +641,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
                 <a href="/agent/clients.php" class="btn btn-xs btn-secondary">All Departments</a>
             </div>
             <div class="card-body p-0 table-responsive">
-            <?php if (mysqli_num_rows($sql_clients) === 0): ?>
+            <?php if (count($client_health_rows) === 0): ?>
                 <p class="text-muted text-center py-3 mb-0 small">No departments with RMM assets.</p>
             <?php else: ?>
                 <table class="table table-hover mb-0">
@@ -686,7 +655,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
                         </tr>
                     </thead>
                     <tbody>
-                    <?php while ($cl = mysqli_fetch_assoc($sql_clients)):
+                    <?php foreach ($client_health_rows as $cl):
                         $row_class = '';
                         if ($cl['offline'] > 0 && $cl['alerts'] > 0) $row_class = 'table-danger';
                         elseif ($cl['offline'] > 0 || $cl['alerts'] > 0) $row_class = 'table-warning';
@@ -719,7 +688,7 @@ $dash_ctx = $dash_gate['allowed'] ? rivetRmmInstallerContext($mysqli, (int) $ses
                             <?php endif; ?>
                         </td>
                     </tr>
-                    <?php endwhile; ?>
+                    <?php endforeach; ?>
                     </tbody>
                 </table>
             <?php endif; ?>
@@ -895,7 +864,7 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'line',
             data: {
-                labels: <?php echo json_encode($alert_trend_labels); ?>,
+                labels: <?php echo json_encode($alert_trend_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
                     label: 'Alerts',
                     borderColor: '#ffc107',
@@ -903,7 +872,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     pointBackgroundColor: '#ffc107',
                     fill: true,
                     tension: 0.3,
-                    data: <?php echo json_encode($alert_trend_data); ?>
+                    data: <?php echo json_encode($alert_trend_data, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>
                 }]
             },
             options: {
@@ -925,10 +894,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'doughnut',
             data: {
-                labels: <?php echo json_encode($sev_labels); ?>,
+                labels: <?php echo json_encode($sev_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
-                    data: <?php echo json_encode($sev_counts); ?>,
-                    backgroundColor: <?php echo json_encode($sev_colors); ?>,
+                    data: <?php echo json_encode($sev_counts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
+                    backgroundColor: <?php echo json_encode($sev_colors, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                     borderColor: getComputedStyle(ctx.closest('.card') || document.body).backgroundColor,
                     borderWidth: 2
                 }]
@@ -944,10 +913,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($noisy_asset_labels); ?>,
+                labels: <?php echo json_encode($noisy_asset_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
                     label: 'Alerts',
-                    data: <?php echo json_encode($noisy_asset_counts); ?>,
+                    data: <?php echo json_encode($noisy_asset_counts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                     backgroundColor: '#17a2b8'
                 }]
             },
@@ -971,10 +940,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($noisy_client_labels); ?>,
+                labels: <?php echo json_encode($noisy_client_labels, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                 datasets: [{
                     label: 'Alerts',
-                    data: <?php echo json_encode($noisy_client_counts); ?>,
+                    data: <?php echo json_encode($noisy_client_counts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>,
                     backgroundColor: '#6f42c1'
                 }]
             },

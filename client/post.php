@@ -214,16 +214,24 @@ if (isset($_POST['add_ticket'])) {
     // even when the default-technician setting (Admin > Settings > Tickets)
     // assigned it - that setting only sets the fallback assignee, it doesn't
     // change who gets notified about new tickets.
-    appNotify("Ticket", "$session_contact_name raised a new ticket $config_ticket_prefix$ticket_number - $subject" . ($catalog_request_status === 'pending_approval' ? ' (waiting for approval)' : ''), "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
+    // IT-RT16: the notice and the mails are built from the RAW text (sanitizeInput() output carries SQL escapes: appNotify() / notifyUser() escape again, which stored O\\'Brien with its backslashes)
+    $notify_name = mailTemplateUndoSqlEscape((string) $session_contact_name);
+    $notify_subject = preg_replace('/[\r\n]+/', ' ', strip_tags(trim((string) $_POST['subject'])));
+    appNotify("Ticket", "$notify_name raised a new ticket " . mailTemplateUndoSqlEscape((string) $config_ticket_prefix) . "$ticket_number - $notify_subject" . ($catalog_request_status === 'pending_approval' ? ' (waiting for approval)' : ''), "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
 
     // Notify agent DL of the new ticket, if populated with a valid email
     if ($config_ticket_new_ticket_notification_email) {
 
-        $client_name = sanitizeInput($session_client_name);
-        $details = removeEmoji($details);
+        // Build the mail from the raw posted text, not the SQL-escaped copies (those put backslashes in front of every quote), and purify the
+        // customer's HTML before it reaches staff mailboxes (IT-DS-123, IT-WEB-15).
+        require_once __DIR__ . '/../includes/portal_guard.php';
+        $mail_subject_text = preg_replace('/[\r\n]+/', ' ', strip_tags(trim((string) $_POST['subject'])));
+        $mail_subject_html = htmlspecialchars($mail_subject_text, ENT_QUOTES, 'UTF-8');
+        $mail_client_html = htmlspecialchars((string) $session_client_name, ENT_QUOTES, 'UTF-8');
+        $mail_details_html = removeEmoji(portalPurifyForMail((string) $_POST['details']));
 
-        $email_subject = APP_NAME . " - New Ticket - $client_name: $subject";
-        $email_body = "Hello, <br><br>This is a notification that a new ticket has been raised in " . htmlspecialchars(APP_NAME) . ". <br>Department: $client_name<br>Priority: $priority<br>Link: https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id <br><br><b>$subject</b><br>$details";
+        $email_subject = APP_NAME . " - New Ticket - $session_client_name: $mail_subject_text";
+        $email_body = "Hello, <br><br>This is a notification that a new ticket has been raised in " . htmlspecialchars(APP_NAME) . ". <br>Department: $mail_client_html<br>Priority: $priority<br>Link: https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id <br><br><b>$mail_subject_html</b><br>$mail_details_html";
 
         // Queue Mail
         $data = [
@@ -286,21 +294,25 @@ if (isset($_POST['add_ticket_comment'])) {
 
         $ticket_number = intval($ticket_details['ticket_number']);
         $ticket_assigned_to = intval($ticket_details['ticket_assigned_to']);
-        $ticket_subject = sanitizeInput($ticket_details['ticket_subject']);
-        $client_name = sanitizeInput($ticket_details['client_name']);
+        // IT-RT16: RAW values (plain for the subject and the in-app notice, htmlspecialchars() in the HTML body): the sanitizeInput() copies carried SQL escapes into the mail and were
+        // escaped a second time by notifyUser(), and a lone '<' or '&' reached the HTML body unescaped
+        $ticket_subject = preg_replace('/[\r\n]+/', ' ', (string) $ticket_details['ticket_subject']);
+        $client_name = (string) $ticket_details['client_name'];
+        $reply_prefix = mailTemplateUndoSqlEscape((string) $config_ticket_prefix);
+        $reply_by = mailTemplateUndoSqlEscape((string) $session_contact_name);
 
         if ($ticket_details && $ticket_assigned_to !== 0) {
 
             // In-app + push notification for the assigned tech
-            notifyUser($ticket_assigned_to, 'Ticket', "$session_contact_name replied to Ticket $config_ticket_prefix$ticket_number - $ticket_subject", "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
+            notifyUser($ticket_assigned_to, 'Ticket', "$reply_by replied to Ticket $reply_prefix$ticket_number - $ticket_subject", "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id", $session_client_id, $ticket_id);
 
             // Get tech details
             $tech_details = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_email, user_name FROM users WHERE user_id = $ticket_assigned_to LIMIT 1"));
-            $tech_email = sanitizeInput($tech_details['user_email']);
-            $tech_name = sanitizeInput($tech_details['user_name']);
+            $tech_email = (string) $tech_details['user_email'];
+            $tech_name = (string) $tech_details['user_name'];
 
-            $subject = "$config_app_name Ticket updated - [$config_ticket_prefix$ticket_number] $ticket_subject";
-            $body    = "Hello $tech_name,<br><br>A new reply has been added to the below ticket, check " . htmlspecialchars(APP_NAME) . " for full details.<br><br>Department: $client_name<br>Ticket: $config_ticket_prefix$ticket_number<br>Subject: $ticket_subject<br><br>https://$config_base_url/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id";
+            $subject = mailTemplateUndoSqlEscape((string) $config_app_name) . " Ticket updated - [$reply_prefix$ticket_number] $ticket_subject";
+            $body    = "Hello " . htmlspecialchars($tech_name, ENT_QUOTES, 'UTF-8') . ",<br><br>A new reply has been added to the below ticket, check " . htmlspecialchars(APP_NAME) . " for full details.<br><br>Department: " . htmlspecialchars($client_name, ENT_QUOTES, 'UTF-8') . "<br>Ticket: " . htmlspecialchars($reply_prefix, ENT_QUOTES, 'UTF-8') . "$ticket_number<br>Subject: " . htmlspecialchars($ticket_subject, ENT_QUOTES, 'UTF-8') . "<br><br>https://" . htmlspecialchars((string) mailTemplateUndoSqlEscape((string) $config_base_url), ENT_QUOTES, 'UTF-8') . "/agent/ticket.php?ticket_id=$ticket_id&client_id=$session_client_id";
 
             $data = [
                 [
@@ -308,6 +320,7 @@ if (isset($_POST['add_ticket_comment'])) {
                     'from_name' => $config_ticket_from_name,
                     'recipient' => $tech_email,
                     'recipient_name' => $tech_name,
+                    'recipient_name_raw' => true,
                     'subject' => $subject,
                     'body' => $body
                 ]
@@ -363,6 +376,7 @@ if (isset($_POST['add_ticket_comment'])) {
 
     } else {
         // The client does not have access to this ticket
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 }
@@ -422,29 +436,60 @@ if (isset($_GET['approve_ticket_task'])) {
 
     $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'"));
 
-    $task_name = nullable_htmlentities($approval_row['task_name']);
-    $scope = nullable_htmlentities($approval_row['approval_scope']);
-    $type = nullable_htmlentities($approval_row['approval_type']);
-    $required_user = intval($approval_row['approval_required_user_id']);
-    $created_by = intval($approval_row['approval_created_by']);
-    $ticket_id = intval($approval_row['task_ticket_id']);
-
+    // IT-RT14: the missing-row check ran AFTER the row was read (warnings, then a notice built from nothing)
     if (!$approval_row) {
         flash_alert("Cannot find/approve that task", 'warning');
         redirect();
         exit;
     }
 
+    // IT-RT15: the person answering must not be the agent who asked for the sign-off, nor an agent account when the requester is a technician below full Support access
+    // (a level-2 technician can name his own address or make himself a department contact). The refusal is audited and the approval stays pending.
+    require_once __DIR__ . '/../includes/portal_approval_guard.php';
+    $raw_contact_email = (string) ($contact['contact_email'] ?? $session_contact_email);   // the raw address (session_contact_email is SQL-escaped)
+    // IT-RT16: ONE rule for the portal and the guest link (clientApprovalAnswerReason): a bound approval is answered by one of its recorded recipients (this contact), whose e-mail and
+    // roles are still the ones at the ask, and who is not the agent who asked; an unbound (pre-2.6.239) approval keeps the identity rule above. Fails closed.
+    $self_signoff = clientApprovalAnswerReason($mysqli, $approval_row, 'portal', ['contact_id' => (int) ($session_contact_id ?? 0), 'contact_email' => $raw_contact_email, 'login_user_id' => (int) $session_user_id, 'client_id' => (int) $session_client_id]);
+    if ($self_signoff !== '') {
+        logAction('Task', 'Blocked', 'Portal approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') by ' . logPlain($session_contact_email) . ' refused: ' . $self_signoff, $session_client_id, $task_id);
+        flash_alert('This approval cannot be answered from your account. Ask another contact of your department to answer it.', 'warning');
+        redirect();
+        exit;
+    }
+
+    $task_name = nullable_htmlentities($approval_row['task_name']);
+    $scope = nullable_htmlentities($approval_row['approval_scope']);
+    $type = nullable_htmlentities($approval_row['approval_type']);
+    $required_user = intval($approval_row['approval_required_user_id']);
+    $created_by = intval($approval_row['approval_created_by']);
+    $ticket_id = intval($approval_row['task_ticket_id']);
+    $project_id = intval($approval_row['task_project_id']);
+
     // Approve
     mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = $session_user_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'");
-
+    // IT-RT15: a click that matched no pending row (another contact, or the link used twice, answered first) must not report success, notify or log 'approved' again
+    if (mysqli_affected_rows($mysqli) < 1) {
+        flash_alert('That task has already been answered', 'warning');
+        redirect();
+        exit;
+    }
 
     // Notify tech
-    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$session_contact_email approved ticket task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id&client_id=$session_client_id', notification_client_id = $session_client_id, notification_user_id = $created_by");
+    // IT-RT15: the notice is stored from the RAW task name (it is escaped where shown; the entity-encoded copy overflowed notifications.notification (1000) after the approval had committed,
+    // 500ing the approver) and cut to fit; type 'Ticket' for project tasks too, like the guest path (no push category maps a 'Task' type).
+    $task_raw = mb_strcut((string) $approval_row['task_name'], 0, 400, 'UTF-8');
+    if ($ticket_id > 0) {
+        $note_text = mysqli_real_escape_string($mysqli, mb_strcut($raw_contact_email . ' approved ticket task ' . $task_raw, 0, 900, 'UTF-8'));
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = 'ticket.php?ticket_id=$ticket_id&client_id=$session_client_id', notification_client_id = $session_client_id, notification_user_id = $created_by");
+    } else {
+        $project_action = $project_id > 0 ? "project_details.php?project_id=$project_id&client_id=$session_client_id" : '';
+        $note_text = mysqli_real_escape_string($mysqli, mb_strcut($raw_contact_email . ' approved project task ' . $task_raw, 0, 900, 'UTF-8'));
+        mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = " . ($project_action !== '' ? "'" . mysqli_real_escape_string($mysqli, $project_action) . "'" : 'NULL') . ", notification_client_id = $session_client_id, notification_user_id = $created_by");
+    }
     // TODO: Email agent
 
     // Logging
-    logAction("Task", "Edit", "Contact $session_contact_email approved task $task_name (approval $approval_id)", $session_client_id, $task_id);
+    logAction("Task", "Edit", "Contact " . logPlain($session_contact_email) . " approved task " . (string) $approval_row['task_name'] . " (approval $approval_id)", $session_client_id, $task_id);
 
     flash_alert("Task Approved");
     redirect();
@@ -481,6 +526,7 @@ if (isset($_POST['add_ticket_feedback'])) {
         redirect();
     } else {
         // The client does not have access to this ticket
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -501,11 +547,24 @@ if (isset($_GET['resolve_ticket'])) {
     // Verify the contact has access to the provided ticket ID
     if (verifyContactTicketAccess($ticket_id, "Open")) {
 
+        // A request still waiting for approval is held by the service desk: the portal cannot release, resolve or close it (IT-DS-124).
+        // Checked only after the contact's access to this ticket is proven, so it reveals nothing about other tickets.
+        require_once __DIR__ . '/../includes/portal_guard.php';
+        if (portalTicketHeldForApproval($mysqli, $ticket_id)) {
+            flash_alert('This request is waiting for approval, so it cannot be changed from the portal yet.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
+
         // Resolved is an immediate alias for Closed everywhere else in this app -
         // match that here too instead of leaving the ticket stuck at status 4
         // relying on the slow cron-based auto-close.
-        $resolved_status_id = resolveTicketStatusId(4);
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $resolved_status_id, ticket_resolved_at = NOW(), ticket_closed_at = NOW() WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        if (ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {   // RR4-2b
+            flash_alert('This ticket is waiting on equipment return paperwork; your technician will close it.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
+        $resolved_status_id = ticketClosedStatusId($mysqli);   // RR4-2: the install's Closed status by name, not the literal id 4
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $resolved_status_id) . " WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
         slaStampResponseIfMissing($mysqli, $ticket_id);
 
         $resolve_status_info = getTicketStatusInfo($mysqli, $resolved_status_id);
@@ -545,6 +604,14 @@ if (isset($_GET['reopen_ticket'])) {
 
     // Verify the contact has access to the provided ticket ID
     if (verifyContactTicketAccess($ticket_id, "Open")) {
+
+        // A request still waiting for approval is held by the service desk: the portal cannot release, resolve or close it (IT-DS-124).
+        // Checked only after the contact's access to this ticket is proven, so it reveals nothing about other tickets.
+        require_once __DIR__ . '/../includes/portal_guard.php';
+        if (portalTicketHeldForApproval($mysqli, $ticket_id)) {
+            flash_alert('This request is waiting for approval, so it cannot be changed from the portal yet.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
 
         // Re-open ticket
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_status = 2, ticket_resolved_at = NULL WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
@@ -587,10 +654,24 @@ if (isset($_GET['close_ticket'])) {
     // Verify the contact has access to the provided ticket ID
     if (verifyContactTicketAccess($ticket_id, "Open")) {
 
-        // Fully close ticket
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_closed_at = NOW() WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
+        // A request still waiting for approval is held by the service desk: the portal cannot release, resolve or close it (IT-DS-124).
+        // Checked only after the contact's access to this ticket is proven, so it reveals nothing about other tickets.
+        require_once __DIR__ . '/../includes/portal_guard.php';
+        if (portalTicketHeldForApproval($mysqli, $ticket_id)) {
+            flash_alert('This request is waiting for approval, so it cannot be changed from the portal yet.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
 
-        $close_status_info = getTicketStatusInfo($mysqli, 5);
+        // Fully close ticket
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        if (ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {   // RR4-2b
+            flash_alert('This ticket is waiting on equipment return paperwork; your technician will close it.', 'warning');
+            redirect("ticket.php?id=" . $ticket_id);
+        }
+        $close_status_id = ticketClosedStatusId($mysqli);
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $close_status_id) . " WHERE ticket_id = $ticket_id AND ticket_client_id = $session_client_id");
+
+        $close_status_info = getTicketStatusInfo($mysqli, $close_status_id);
         publishTicketEvent($ticket_id, 'status', ['status_id' => $close_status_info['id'], 'status_name' => $close_status_info['name'], 'status_color' => $close_status_info['color'], 'by' => $session_contact_name]);
 
         // Add reply
@@ -612,7 +693,12 @@ if (isset($_GET['close_ticket'])) {
     }
 }
 
-if (isset($_GET['logout'])) {
+if (isset($_GET['logout']) || isset($_POST['logout'])) {
+
+    // IT-RT2-AUTH-8: a bare GET from another page must not sign the contact out (token, POST or an own-redirect flag required; else a confirm page).
+    if (!logoutRequestAuthorised()) {
+        logoutConfirmPage();
+    }
 
     setcookie("PHPSESSID", '', time() - 3600, "/");
     unset($_COOKIE['PHPSESSID']);
@@ -636,9 +722,16 @@ if (isset($_POST['edit_profile'])) {
         redirect('profile.php');
     }
 
-    // The current password must be right before it can be replaced (a borrowed, unlocked session should not be enough).
+    // The current password must be right before it can be replaced (a borrowed, unlocked session should not be enough), and the
+    // attempts are throttled so a stolen session cannot guess it (IT-DS-104).
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    if (!portalReauthAllowed((int) $session_user_id)) {
+        flash_alert('Too many attempts. Please wait a few minutes and try again.', 'danger');
+        redirect('profile.php');
+    }
     $pw_check = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id"));
     if (!$pw_check || !password_verify($current_password, (string) $pw_check['user_password'])) {
+        portalReauthFailed((int) $session_user_id, 'portal password change');
         flash_alert('Your current password is not correct.', 'danger');
         redirect('profile.php');
     }
@@ -651,7 +744,11 @@ if (isset($_POST['edit_profile'])) {
     }
 
     $password_hash = mysqli_real_escape_string($mysqli, secPasswordHash($new_password));
-    mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash' WHERE user_id = $session_user_id");
+    mysqli_query($mysqli, "UPDATE users SET user_password = '$password_hash', user_password_reset_token = NULL, user_password_reset_token_expire = NULL WHERE user_id = $session_user_id");
+    // Every other portal session of this login (and its remember-me tokens) ends; this browser stays signed in (IT-DS-118).
+    require_once __DIR__ . '/../includes/security_sessions.php';
+    secSessionsOnPasswordChange($mysqli, $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null);
+    userRevokeBearerCredentials($mysqli, (int) $session_user_id, null, (string) ($session_ip ?? getIP()));   // IT-RT13: the owner's own change from a recognised address keeps them; employee API tokens end with the old password (IT-DS-109, IT-DS-17)
 
     // Logging
     logAction("Contact", "Edit", "Department contact $session_contact_name edited their profile/password in the department portal", $session_client_id, $session_contact_id);
@@ -753,8 +850,8 @@ if (isset($_POST['request_onboarding'])) {
     // No onboarding template chosen (or it is gone): open a ticket with the details instead, once.
     if ($ob_result['needs_ticket']) {
         $ob_subject = sanitizeInput('Onboarding: ' . $ob['clean']['name'] . ' starts ' . $ob['clean']['start_date']);
-        $ob_manager_name = sanitizeInput(getFieldById('contacts', intval($ob['clean']['manager_id']), 'contact_name'));
-        $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars($session_contact_name) . '.</p><ul>'
+        $ob_manager_name = (string) getFieldById('contacts', intval($ob['clean']['manager_id']), 'contact_name', 'raw');   // IT-RT17: raw (it was SQL-escaped twice: 'Mary O\\\'Brien'); htmlspecialchars below is the only encoding
+        $ob_details = '<p>Onboarding requested from the department portal by ' . htmlspecialchars(mailTemplateUndoSqlEscape((string) $session_contact_name)) . '.</p><ul>'
             . '<li>New hire: ' . htmlspecialchars($ob['clean']['name']) . '</li>'
             . '<li>Email: ' . htmlspecialchars($ob['clean']['email']) . '</li>'
             . '<li>Start date: ' . htmlspecialchars($ob['clean']['start_date']) . '</li>'
@@ -774,7 +871,7 @@ if (isset($_POST['request_onboarding'])) {
         $ob_ticket_id = mysqli_insert_id($mysqli);
         require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/ticket_category_rules.php';
         ticketCategoryApplyOnCreate($mysqli, $ob_ticket_id, intval($ob_category));
-        appNotify("Ticket", "$session_contact_name requested onboarding for $ob_name - ticket $config_ticket_prefix$ob_ticket_number", "/agent/ticket.php?ticket_id=$ob_ticket_id&client_id=$session_client_id", $session_client_id, $ob_ticket_id);
+        appNotify("Ticket", mailTemplateUndoSqlEscape((string) $session_contact_name) . " requested onboarding for " . mailTemplateUndoSqlEscape($ob_name) . " - ticket " . mailTemplateUndoSqlEscape((string) $config_ticket_prefix) . $ob_ticket_number, "/agent/ticket.php?ticket_id=$ob_ticket_id&client_id=$session_client_id", $session_client_id, $ob_ticket_id);
         customAction('ticket_create', $ob_ticket_id);
         logAction("Ticket", "Create", "$session_contact_name raised onboarding ticket $config_ticket_prefix$ob_ticket_number for $ob_name from the department portal", $session_client_id, $ob_ticket_id);
         flash_alert('Onboarding requested. The IT team has a ticket for it.');
@@ -849,6 +946,21 @@ if (isset($_POST['enable_portal_mfa'])) {
 
     require_once "../plugins/totp/totp.php";
 
+    // IT-RT2-AUTH: enrolling an authenticator needs the current password (like turning it off, IT-DS-104): a borrowed or hijacked session must not be able
+    // to enrol the attacker's own authenticator and lock the contact into it. The attempts are throttled with the same bucket.
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    if (!portalReauthAllowed((int) $session_user_id)) {
+        flash_alert('Too many attempts. Please wait a few minutes and try again.', 'danger');
+        redirect('profile.php');
+    }
+    $enrol_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id AND user_type = 2"));
+    if (!$enrol_row || !password_verify((string) ($_POST['current_password'] ?? ''), (string) $enrol_row['user_password'])) {
+        portalReauthFailed((int) $session_user_id, 'portal 2FA enrolment');
+        logAction("Department Login", "Edit", "Department contact $session_contact_name failed the password check to enrol 2FA", $session_client_id, $session_user_id);
+        flash_alert('Your current password is not correct. Two-factor authentication was not changed.', 'danger');
+        redirect('profile.php');
+    }
+
     $verify_code = trim((string) ($_POST['verify_code'] ?? ''));
     $secret = $_SESSION['portal_mfa_secret'] ?? '';
 
@@ -858,7 +970,8 @@ if (isset($_POST['enable_portal_mfa'])) {
         require_once __DIR__ . '/../includes/security_crypto.php';
         $secret_sql = mysqli_real_escape_string($mysqli, secUserTotpStore($secret, (int) $session_user_id));
         mysqli_query($mysqli, "UPDATE users SET user_token = '$secret_sql' WHERE user_id = $session_user_id AND user_type = 2");
-        mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+        require_once __DIR__ . '/../includes/security_sessions.php';
+        userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_enabled');   // IT-DS-17, IT-DS-109
         unset($_SESSION['portal_mfa_secret']);
 
         logAction("Department Login", "Edit", "Department contact $session_contact_name enabled 2FA on their login", $session_client_id, $session_user_id);
@@ -882,15 +995,29 @@ if (isset($_POST['disable_portal_mfa'])) {
         redirect('profile.php');
     }
 
-    // Turning it off needs the password again, so a walk-up on an open session can't strip it.
-    $pw_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id AND user_type = 2"));
-    if (!$pw_row || !password_verify((string) ($_POST['current_password'] ?? ''), $pw_row['user_password'])) {
-        flash_alert("Password incorrect. Two-factor authentication was not changed.", 'danger');
+    // Turning it off needs the password again AND a current authenticator code, so neither a walk-up on an open session nor a stolen
+    // session plus a guessed password can strip it. Attempts are throttled (IT-DS-104).
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    require_once __DIR__ . '/../includes/security_crypto.php';
+    require_once __DIR__ . '/../plugins/totp/totp.php';
+    if (!portalReauthAllowed((int) $session_user_id)) {
+        flash_alert("Too many attempts. Please wait a few minutes and try again.", 'danger');
+        redirect('profile.php');
+    }
+    $pw_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password, user_token FROM users WHERE user_id = $session_user_id AND user_type = 2"));
+    $mfa_seed = $pw_row ? secUserTotpSecret($pw_row['user_token'] ?? '', (int) $session_user_id) : '';
+    $mfa_code = trim((string) ($_POST['mfa_code'] ?? ''));
+    $code_ok = $mfa_seed !== '' && strlen($mfa_code) === 6 && ctype_digit($mfa_code) && TokenAuth6238::verify($mfa_seed, $mfa_code);
+    if (!$pw_row || !password_verify((string) ($_POST['current_password'] ?? ''), $pw_row['user_password']) || !$code_ok) {
+        portalReauthFailed((int) $session_user_id, 'turning portal 2FA off');
+        logAction("Department Login", "Edit", "Department contact $session_contact_name failed the password/code check to turn 2FA off", $session_client_id, $session_user_id);
+        flash_alert("Password or code incorrect. Two-factor authentication was not changed.", 'danger');
         redirect('profile.php');
     }
 
     mysqli_query($mysqli, "UPDATE users SET user_token = NULL WHERE user_id = $session_user_id AND user_type = 2");
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+    require_once __DIR__ . '/../includes/security_sessions.php';
+    userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_disabled');   // IT-DS-17
 
     logAction("Department Login", "Edit", "Department contact $session_contact_name disabled 2FA on their login", $session_client_id, $session_user_id);
     flash_alert("Two-factor authentication disabled", 'warning');
@@ -904,6 +1031,7 @@ if (isset($_POST['add_contact'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -932,10 +1060,11 @@ if (isset($_POST['add_contact'])) {
     }
 
     // Check the email isn't already in use (by a login, or by another contact in this department)
-    $sql = mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_email = '$contact_email'");
-    $sql_dup_contact = mysqli_query($mysqli, "SELECT contact_id FROM contacts WHERE contact_email = '$contact_email' AND contact_client_id = $session_client_id AND contact_archived_at IS NULL LIMIT 1");
-    if (($sql && mysqli_num_rows($sql) > 0) || ($sql_dup_contact && mysqli_num_rows($sql_dup_contact) > 0)) {
-        flash_alert("Cannot add contact as that email address is already in use", 'danger');
+    // One generic refusal for every collision (a login, a contact here, a contact in another department), so this is no
+    // existence oracle and a portal user cannot claim an outside person's address (IT-DS-125).
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    if (!portalEmailClaimable($mysqli, $contact_email)) {
+        flash_alert("That email address cannot be used for a new contact. Please use a different one.", 'danger');
         redirect('contact_add.php');
     }
 
@@ -943,7 +1072,7 @@ if (isset($_POST['add_contact'])) {
     $contact_user_id = 0;
     if ($contact_name && $contact_email && $contact_auth_method) {
 
-        $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
+        $password_hash = secPasswordHash(randomString());
 
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 
@@ -972,6 +1101,7 @@ if (isset($_POST['edit_contact'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -1005,8 +1135,18 @@ if (isset($_POST['edit_contact'])) {
     // password reset (client/login_reset.php matches on exactly those two fields) and own the
     // primary account. contact_edit.php only hides the Save button for these cases; the rule has
     // to be enforced here, since the button is not what stops a hand-crafted POST.
-    $sql = mysqli_query($mysqli,"SELECT contact_user_id FROM contacts WHERE contact_id = $contact_id AND contact_client_id = $session_client_id AND contact_archived_at IS NULL AND contact_primary = 0 LIMIT 1");
+    $sql = mysqli_query($mysqli,"SELECT contact_user_id, contact_email, user_auth_method, user_type, user_role_id FROM contacts LEFT JOIN users ON user_id = contact_user_id WHERE contact_id = $contact_id AND contact_client_id = $session_client_id AND contact_archived_at IS NULL AND contact_primary = 0 LIMIT 1");
     $row = mysqli_fetch_assoc($sql);
+
+    // A login that holds an agent role (user_role_id > 0) or is not a plain portal login is staff, not a customer: the portal never edits
+    // it at all, so the primary contact cannot rewrite its email/auth method, pull a reset and take over an account that reaches /agent/
+    // modules (IT-DS-26, the gap left by IT-INJ-1). Role changes are admin-only and are not part of this form.
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    if ($row && portalLoginIsStaff($row)) {
+        logAction("Department Login", "Edit", "Department contact $session_contact_name tried to edit a contact whose login holds a staff role (refused)", $session_client_id, $contact_id);
+        flash_alert("You cannot edit that contact", 'danger');
+        redirect('contacts.php');
+    }
 
     // Reject anything the form would not have offered a Save button for: a contact that isn't ours,
     // is archived, or is the primary - and the editor's own contact, because self-editing here is
@@ -1019,10 +1159,24 @@ if (isset($_POST['edit_contact'])) {
 
     $contact_user_id = intval($row['contact_user_id']);
 
-    // Check the email isn't already in use
-    $sql = mysqli_query($mysqli, "SELECT user_id FROM users WHERE user_email = '$contact_email' AND user_id != $contact_user_id");
-    if ($sql && mysqli_num_rows($sql) > 0) {
-        flash_alert("Cannot update contact as that email address is already in use", 'danger');
+    // Login identity (email, auth method, the login row itself) is account-takeover material: changing a
+    // peer's login email lets the new address pull a password reset (client/login_reset.php) and own that
+    // account. Only the department's primary contact may change it. Any other (technical) contact can still
+    // edit the person's name and Billing/Technical flags, but the email and auth method stay exactly as
+    // stored whatever was posted, and the users row is never written.
+    // ASSUMPTION: a login row (users.user_id) is not shared across departments - one login belongs to exactly one
+    // contact. The same-department rule is enforced through the contact (contact_client_id = session department), so
+    // if two contacts of different departments ever pointed at the same user_id, editing one would also rewrite the
+    // login the other department uses. Nothing in the app creates that state; there is no guard for it here.
+    $can_edit_login = ($session_contact_primary == 1);
+    if (!$can_edit_login) {
+        $contact_email = sanitizeInput($row['contact_email']);
+        $contact_auth_method = sanitizeInput($row['user_auth_method'] ?? '');
+    }
+
+    // Check the email isn't already in use (same generic refusal and cross-department rule as add_contact: IT-DS-125)
+    if ($can_edit_login && $contact_email !== sanitizeInput($row['contact_email']) && !portalEmailClaimable($mysqli, $contact_email, $contact_id, $contact_user_id)) {
+        flash_alert("That email address cannot be used for this contact. Please use a different one.", 'danger');
         redirect('contact_edit.php?id=' . $contact_id);
     }
 
@@ -1030,12 +1184,16 @@ if (isset($_POST['edit_contact'])) {
     // Belt and braces on top of the scoped lookup above: this statement rewrites the login identity
     // (user_email / user_auth_method), so it also refuses to touch an agent account (user_type 2 is
     // a portal contact) or the editor's own user row, whatever contact_user_id happens to hold.
-    if ($contact_user_id > 0) {
-        mysqli_query($mysqli, "UPDATE users SET user_name = '$contact_name', user_email = '$contact_email', user_auth_method = '$contact_auth_method' WHERE user_id = $contact_user_id AND user_type = 2 AND user_id != $session_user_id");
+    if (!$can_edit_login) {
+        // Non-primary editor: no write to the users table at all (see above).
+    } elseif ($contact_user_id > 0) {
+        // user_role_id = 0: belt and braces for the staff-role refusal above (never touch a login that holds an agent role).
+        // The reset token is cleared first (SET is evaluated left to right) when the login identity changes, so a link issued for the old identity dies.
+        mysqli_query($mysqli, "UPDATE users SET user_password_reset_token = IF(user_email != '$contact_email' OR user_auth_method != '$contact_auth_method', NULL, user_password_reset_token), user_name = '$contact_name', user_email = '$contact_email', user_auth_method = '$contact_auth_method' WHERE user_id = $contact_user_id AND user_type = 2 AND user_role_id = 0 AND user_id != $session_user_id");
 
     // Else, create New User
     } elseif ($contact_user_id == 0 && $contact_name && $contact_email && $contact_auth_method) {
-        $password_hash = password_hash(randomString(), PASSWORD_DEFAULT);
+        $password_hash = secPasswordHash(randomString());
         mysqli_query($mysqli, "INSERT INTO users SET user_name = '$contact_name', user_email = '$contact_email', user_password = '$password_hash', user_auth_method = '$contact_auth_method', user_type = 2");
 
         $contact_user_id = mysqli_insert_id($mysqli);
@@ -1059,6 +1217,7 @@ if (isset($_POST['client_add_document'])) {
 
     // Permission check - only primary or technical contacts can create documents
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -1071,6 +1230,11 @@ if (isset($_POST['client_add_document'])) {
     if ($_POST['document_content'] === strip_tags($_POST['document_content'])) {
         $_POST['document_content'] = '<p>' . nl2br(htmlspecialchars($_POST['document_content'], ENT_QUOTES, 'UTF-8')) . '</p>';
     }
+
+    // Never store a contact's raw HTML: purify it and drop external resources, so an agent exporting this document to PDF cannot be made
+    // to fetch attacker-chosen URLs from the server (IT-DS-6).
+    require_once __DIR__ . '/../includes/portal_guard.php';
+    $_POST['document_content'] = portalPurifyDocument((string) $_POST['document_content']);
 
     // Create document
     mysqli_query($mysqli, "INSERT INTO documents SET
@@ -1111,6 +1275,7 @@ if (isset($_POST['client_upload_document'])) {
 
     // Permission check - only primary or technical contacts can upload documents
     if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        logoutAuthorise();
         redirect("post.php?logout");
     }
 
@@ -1122,6 +1287,7 @@ if (isset($_POST['client_upload_document'])) {
     if (!is_dir($client_dir)) {
         mkdir($client_dir, 0755, true);
     }
+    uploadFolderGuard($client_dir);
 
     // Allowed file extensions for documents
     $allowedExtensions = ['pdf', 'doc', 'docx', 'txt', 'md', 'odt', 'rtf'];
@@ -1196,11 +1362,15 @@ if (isset($_POST['client_upload_document'])) {
 
 if (isset($_GET['client_serve_contract_doc'])) {
     validateCSRFToken($_GET['csrf_token']);
+    // Same role gate as the Contracts page that lists these documents (client/contracts.php), and the same archived filter (IT-DS-126).
+    if ($session_contact_primary == 0 && !$session_contact_is_technical_contact) {
+        http_response_code(403); exit('Access denied');
+    }
     $doc_id = intval($_GET['client_serve_contract_doc']);
     $doc = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT d.*, c.contract_client_id FROM contract_documents d
          JOIN contracts c ON d.doc_contract_id = c.contract_id
-         WHERE d.doc_id = $doc_id LIMIT 1"
+         WHERE d.doc_id = $doc_id AND c.contract_archived_at IS NULL LIMIT 1"
     ));
     if (!$doc || intval($doc['contract_client_id']) !== intval($session_client_id)) {
         http_response_code(403); exit('Access denied');

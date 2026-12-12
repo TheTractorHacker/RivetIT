@@ -15,6 +15,12 @@ if (isset($_POST['add_kb_article'])) {
     $title = sanitizeInput($_POST['title']);
     $kb_article_client_id = intval($_POST['client_id'] ?? 0);
     $kb_article_category_id = intval($_POST['category_id'] ?? 0);
+    // IT-RT2: the category must be global or in a department this agent may access (never wipe a hidden one on edit)
+    $kb_article_category_id = kbArticleCategoryResolve($mysqli, (int) $session_user_id, !empty($session_is_admin), $kb_article_category_id, 0);
+    if ($kb_article_category_id === null) {
+        flash_alert("That category belongs to another department", 'error');
+        redirect();
+    }
     $client_visible = intval($_POST['client_visible'] ?? 1);
     $training_visible = empty($_POST['training_visible']) ? 0 : 1;
 
@@ -80,6 +86,12 @@ if (isset($_POST['import_kb_article_docx'])) {
 
     $kb_article_client_id = intval($_POST['client_id'] ?? 0);
     $kb_article_category_id = intval($_POST['category_id'] ?? 0);
+    // IT-RT2: the category must be global or in a department this agent may access (never wipe a hidden one on edit)
+    $kb_article_category_id = kbArticleCategoryResolve($mysqli, (int) $session_user_id, !empty($session_is_admin), $kb_article_category_id, 0);
+    if ($kb_article_category_id === null) {
+        flash_alert("That category belongs to another department", 'error');
+        redirect();
+    }
     $client_visible = intval($_POST['client_visible'] ?? 1);
 
     if ($kb_article_client_id) {
@@ -304,6 +316,12 @@ if (isset($_POST['import_kb_article_pdf'])) {
 
     $kb_article_client_id = intval($_POST['client_id'] ?? 0);
     $kb_article_category_id = intval($_POST['category_id'] ?? 0);
+    // IT-RT2: the category must be global or in a department this agent may access (never wipe a hidden one on edit)
+    $kb_article_category_id = kbArticleCategoryResolve($mysqli, (int) $session_user_id, !empty($session_is_admin), $kb_article_category_id, 0);
+    if ($kb_article_category_id === null) {
+        flash_alert("That category belongs to another department", 'error');
+        redirect();
+    }
     $client_visible = intval($_POST['client_visible'] ?? 1);
 
     if ($kb_article_client_id) {
@@ -521,6 +539,12 @@ if (isset($_POST['import_kb_article_html'])) {
 
     $kb_article_client_id = intval($_POST['client_id'] ?? 0);
     $kb_article_category_id = intval($_POST['category_id'] ?? 0);
+    // IT-RT2: the category must be global or in a department this agent may access (never wipe a hidden one on edit)
+    $kb_article_category_id = kbArticleCategoryResolve($mysqli, (int) $session_user_id, !empty($session_is_admin), $kb_article_category_id, 0);
+    if ($kb_article_category_id === null) {
+        flash_alert("That category belongs to another department", 'error');
+        redirect();
+    }
     $client_visible = intval($_POST['client_visible'] ?? 1);
 
     if ($kb_article_client_id) {
@@ -816,7 +840,11 @@ if (isset($_POST['import_kb_article_html'])) {
 
     require_once $_SERVER['DOCUMENT_ROOT'] . '/plugins/htmlpurifier/HTMLPurifier.standalone.php';
 
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/plugins/htmlpurifier/rivet_html_policy.php';
+
     $html_purifier_config = HTMLPurifier_Config::createDefault();
+
+    rivet_html_policy_apply($html_purifier_config, 'rich');
     $html_purifier_config->set('Cache.DefinitionImpl', null);
     $html_purifier_config->set('URI.AllowedSchemes', ['data' => true, 'src' => true, 'http' => true, 'https' => true]);
     $html_purifier_config->set('Attr.DefaultImageAlt', '');
@@ -926,6 +954,12 @@ if (isset($_POST['edit_kb_article'])) {
     $title = sanitizeInput($_POST['title']);
     $kb_article_client_id = intval($_POST['client_id'] ?? 0);
     $kb_article_category_id = intval($_POST['category_id'] ?? 0);
+    // IT-RT2: the category must be global or in a department this agent may access (never wipe a hidden one on edit)
+    $kb_article_category_id = kbArticleCategoryResolve($mysqli, (int) $session_user_id, !empty($session_is_admin), $kb_article_category_id, intval(getFieldById('kb_articles', $kb_article_id, 'kb_article_category_id')));
+    if ($kb_article_category_id === null) {
+        flash_alert("That category belongs to another department", 'error');
+        redirect();
+    }
     $client_visible = intval($_POST['client_visible'] ?? 1);
     // Only present when the Training module is on; absent means leave the stored value alone.
     $training_visible_sql = isset($_POST['training_visible_present']) ? ', kb_article_training_visible = ' . (empty($_POST['training_visible']) ? 0 : 1) : '';

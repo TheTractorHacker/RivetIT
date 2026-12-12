@@ -302,6 +302,9 @@ CREATE TABLE `asset_interfaces` (
   `interface_ip` varchar(200) DEFAULT NULL,
   `interface_nat_ip` varchar(200) DEFAULT NULL,
   `interface_ipv6` varchar(200) DEFAULT NULL,
+  `interface_subnet` varchar(64) DEFAULT NULL,
+  `interface_gateway` varchar(200) DEFAULT NULL,
+  `interface_dns` varchar(255) DEFAULT NULL,
   `interface_notes` text DEFAULT NULL,
   `interface_primary` tinyint(1) DEFAULT 0,
   `interface_created_at` datetime NOT NULL DEFAULT current_timestamp(),
@@ -351,6 +354,7 @@ CREATE TABLE `asset_rmm_links` (
   `tactical_agent_id` varchar(200) DEFAULT NULL,
   `mesh_node_id` varchar(200) DEFAULT NULL,
   `hostname` varchar(200) DEFAULT NULL,
+  `display_name` varchar(100) DEFAULT NULL,
   `rmm_status` varchar(20) DEFAULT 'unknown',
   `last_seen` datetime DEFAULT NULL,
   `os_name` varchar(200) DEFAULT NULL,
@@ -438,6 +442,7 @@ CREATE TABLE `assets` (
   `asset_location_id` int(11) NOT NULL DEFAULT 0,
   `asset_contact_id` int(11) NOT NULL DEFAULT 0,
   `asset_client_id` int(11) NOT NULL DEFAULT 0,
+  `asset_public_ip` varchar(64) DEFAULT NULL,
   PRIMARY KEY (`asset_id`),
   KEY `idx_assets_client_archived` (`asset_client_id`,`asset_archived_at`),
   KEY `idx_assets_serial` (`asset_serial`)
@@ -822,6 +827,10 @@ CREATE TABLE `companies` (
   `company_default_email_domain` varchar(200) DEFAULT NULL,
   `company_security_contact_email` varchar(200) DEFAULT NULL,
   `company_hr_contact_email` varchar(200) DEFAULT NULL,
+  `company_it_name` varchar(100) DEFAULT NULL,
+  `company_it_phone` varchar(40) DEFAULT NULL,
+  `company_it_email` varchar(200) DEFAULT NULL,
+  `company_it_hours` varchar(200) DEFAULT NULL,
   `company_created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `company_updated_at` datetime DEFAULT NULL ON UPDATE current_timestamp(),
   PRIMARY KEY (`company_id`)
@@ -980,6 +989,9 @@ CREATE TABLE `contacts` (
   `contact_department` varchar(200) DEFAULT NULL,
   `contact_client_id` int(11) NOT NULL DEFAULT 0,
   `contact_portal_role` enum('none','supervisor','manager') NOT NULL DEFAULT 'none',
+  `contact_vetted_by` int(11) DEFAULT NULL,
+  `contact_vetted_hash` char(64) DEFAULT NULL,
+  `contact_vetted_at` datetime DEFAULT NULL,
   PRIMARY KEY (`contact_id`),
   KEY `idx_contacts_client_archived` (`contact_client_id`,`contact_archived_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
@@ -1636,6 +1648,7 @@ CREATE TABLE `endpoint_agent_installer_options` (
   `install_mesh_agent` tinyint(1) NOT NULL DEFAULT 0,
   `device_type` varchar(20) NOT NULL DEFAULT 'auto',
   `created_at` datetime NOT NULL,
+  `managed_externally` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`token_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -2248,6 +2261,7 @@ CREATE TABLE `locations` (
   `location_fax_country_code` varchar(10) DEFAULT NULL,
   `location_fax` varchar(200) DEFAULT NULL,
   `location_hours` text DEFAULT NULL,
+  `location_wan_ip` varchar(255) DEFAULT NULL,
   `location_emergency_contacts` text DEFAULT NULL,
   `location_shipping_instructions` text DEFAULT NULL,
   `location_photo` varchar(200) DEFAULT NULL,
@@ -5013,7 +5027,7 @@ CREATE TABLE `settings` (
   `config_whitelabel_key` text DEFAULT NULL,
   `config_ticket_default_view` tinyint(1) NOT NULL DEFAULT 0,
   `config_ticket_ordering` tinyint(1) NOT NULL DEFAULT 0,
-  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 1,
+  `config_ticket_moving_columns` tinyint(1) NOT NULL DEFAULT 0,
   `config_comet_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `config_comet_server_url` varchar(500) NOT NULL DEFAULT 'http://10.1.0.35:8060',
   `config_comet_admin_user` varchar(200) NOT NULL DEFAULT '',
@@ -5138,6 +5152,7 @@ CREATE TABLE `settings` (
   `config_release_channel` varchar(12) NOT NULL DEFAULT 'production',
   `config_lifecycle_auto_start` tinyint(1) NOT NULL DEFAULT 0,
   `config_workflows_hire_leave` tinyint(1) NOT NULL DEFAULT 0,
+  `config_onboarding_packet_template` text DEFAULT NULL,
   `config_vault_v3_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `config_vault_dek_wrap` text DEFAULT NULL,
   `config_vault_v3_prepared_at` datetime DEFAULT NULL,
@@ -5437,6 +5452,7 @@ CREATE TABLE `task_approvals` (
   `approval_approved_by` varchar(255) DEFAULT NULL,
   `approval_url_key` varchar(200) NOT NULL,
   `approval_task_id` int(11) NOT NULL,
+  `approval_recipient_bound` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`approval_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -5919,6 +5935,7 @@ CREATE TABLE `ticket_statuses` (
   `ticket_status_order` int(11) NOT NULL DEFAULT 0,
   `ticket_status_pauses_sla` tinyint(1) NOT NULL DEFAULT 0,
   `ticket_status_closes_ticket` tinyint(1) NOT NULL DEFAULT 0,
+  `ticket_status_parked` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`ticket_status_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -8292,6 +8309,7 @@ CREATE TABLE `vendors` (
   `vendor_accessed_at` datetime DEFAULT NULL,
   `vendor_client_id` int(11) NOT NULL DEFAULT 0,
   `vendor_template_id` int(11) NOT NULL DEFAULT 0,
+  `vendor_shared` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`vendor_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -10434,6 +10452,7 @@ CREATE TABLE `contact_odoo_links` (
   `updated_at` datetime DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `contact_integration` (`contact_id`,`odoo_integration_id`),
+  UNIQUE KEY `integration_employee` (`odoo_integration_id`,`odoo_employee_id`),
   KEY `odoo_employee_id` (`odoo_employee_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -11199,6 +11218,55 @@ CREATE TABLE IF NOT EXISTS `platform_settings` (
   `setting_value` text DEFAULT NULL,
   `setting_updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`setting_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `user_calendar_tokens` (
+  `user_id` int(11) NOT NULL,
+  `token` char(64) NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`user_id`),
+  UNIQUE KEY `token` (`token`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `totp_replay_steps` (
+  `secret_hash` char(64) NOT NULL,
+  `last_step` bigint(20) NOT NULL DEFAULT 0,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`secret_hash`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `mail_domain_routing` (
+  `routing_id` int(11) NOT NULL AUTO_INCREMENT,
+  `routing_client_id` int(11) NOT NULL,
+  `routing_domain` varchar(190) NOT NULL,
+  `routing_created_by` int(11) NOT NULL DEFAULT 0,
+  `routing_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`routing_id`),
+  UNIQUE KEY `client_domain` (`routing_client_id`,`routing_domain`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `task_approval_recipients` (
+  `recipient_id` int(11) NOT NULL AUTO_INCREMENT,
+  `recipient_approval_id` int(11) NOT NULL,
+  `recipient_contact_id` int(11) NOT NULL,
+  `recipient_email` varchar(255) NOT NULL DEFAULT '',
+  `recipient_primary` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_technical` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_billing` tinyint(1) NOT NULL DEFAULT 0,
+  `recipient_key` varchar(64) DEFAULT NULL,
+  `recipient_created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`recipient_id`),
+  UNIQUE KEY `approval_contact` (`recipient_approval_id`,`recipient_contact_id`),
+  UNIQUE KEY `recipient_key` (`recipient_key`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS `login_recognition` (
+  `user_id` int(11) NOT NULL,
+  `bucket` varchar(64) NOT NULL,
+  `last_seen` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`user_id`,`bucket`),
+  KEY `bucket` (`bucket`),
+  KEY `last_seen` (`last_seen`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
 CREATE TABLE IF NOT EXISTS `asset_sync_state` (

@@ -21,12 +21,16 @@ while ($_st = mysqli_fetch_assoc($_sql_statuses)) $_statuses_list[] = $_st;
 
 // Pre-load all ticket categories for inline category dropdowns
 $_cats_list = [];
-$_sql_cats_g = mysqli_query($mysqli, "SELECT category_id, category_name FROM categories WHERE category_type = 'Ticket' AND category_parent = 0 AND category_archived_at IS NULL ORDER BY category_name");
+$_sql_cats_g = mysqli_query($mysqli, "SELECT category_id, category_name, category_color FROM categories WHERE category_type = 'Ticket' AND category_parent = 0 AND category_archived_at IS NULL ORDER BY category_name");
 $_cat_groups = [];
 while ($_g = mysqli_fetch_assoc($_sql_cats_g)) $_cat_groups[] = $_g;
-$_sql_cats_s = mysqli_query($mysqli, "SELECT category_id, category_name, category_parent FROM categories WHERE category_type = 'Ticket' AND category_parent > 0 AND category_archived_at IS NULL ORDER BY category_name");
+$_sql_cats_s = mysqli_query($mysqli, "SELECT category_id, category_name, category_parent, category_color FROM categories WHERE category_type = 'Ticket' AND category_parent > 0 AND category_archived_at IS NULL ORDER BY category_name");
 $_cat_subs = [];
 while ($_s = mysqli_fetch_assoc($_sql_cats_s)) $_cat_subs[intval($_s['category_parent'])][] = $_s;
+// Category colour by id (Administration > Ticket Categories): the Set Category swatches and the row dot use it, never a default grey.
+$_cat_color_by_id = [];
+foreach ($_cat_groups as $_g) { $_cat_color_by_id[intval($_g['category_id'])] = $_g['category_color'] ?? ''; }
+foreach ($_cat_subs as $_subs) { foreach ($_subs as $_s2) { $_cat_color_by_id[intval($_s2['category_id'])] = $_s2['category_color'] ?? ''; } }
 
 // Map every category id (top-level or sub) to its top-level "Board" name
 $_cat_board_name = [];
@@ -310,7 +314,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 <!-- Category pill -->
                                 <td>
                                     <?php
-                                    $cat_color = ($row['category_color'] ?? '') ?: '#6c757d';
+                                    $cat_color = ($row['category_color'] ?? '') ?: (($_cat_color_by_id[intval($row['ticket_category'] ?? 0)] ?? '') ?: '#6c757d');
                                     $cat_label = $ticket_category_name ?: 'Uncategorized';
                                     if (lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at)) { ?>
                                     <div class="dropdown">
@@ -322,25 +326,25 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                             <h6 class="dropdown-header">Set Category</h6>
                                             <a class="dropdown-item quick-cat-item <?= !$ticket_category_id ? 'active' : '' ?>"
                                                href="#" data-ticket-id="<?= $ticket_id ?>" data-cat-id="0" data-cat-name="Uncategorized" data-cat-color="#6c757d">
-                                               <span class="badge rounded-pill me-2" style="background:#6c757d;color:#fff;">None</span>Uncategorized
+                                               <span class="tk-swatch" style="--sw:#6c757d"></span>Uncategorized
                                             </a>
                                             <div class="dropdown-divider"></div>
                                             <?php foreach ($_cat_groups as $_g) {
                                                 $_gid = intval($_g['category_id']);
                                                 $_gname = nullable_htmlentities($_g['category_name']);
-                                                $_gcolor = $_g['category_color'] ?? '#6c757d';
+                                                $_gcolor = ticketPillColor($_g['category_color'] ?? '');
                                                 if (isset($_cat_subs[$_gid])) {
                                                     echo '<h6 class="dropdown-header">' . $_gname . '</h6>';
                                                     foreach ($_cat_subs[$_gid] as $_s) {
                                                         $active = intval($_s['category_id']) === $ticket_category_id ? ' active' : '';
                                                         echo '<a class="dropdown-item quick-cat-item' . $active . '" href="#" data-ticket-id="' . $ticket_id . '" data-cat-id="' . intval($_s['category_id']) . '" data-cat-name="' . nullable_htmlentities($_s['category_name']) . '" data-cat-color="' . htmlspecialchars($_gcolor) . '">'
-                                                           . '<span class="badge rounded-pill me-2" style="background:' . htmlspecialchars($_gcolor) . ';color:#fff;">&nbsp;</span>' . nullable_htmlentities($_s['category_name'])
+                                                           . '<span class="tk-swatch" style="--sw:' . htmlspecialchars(ticketPillColor(($_s['category_color'] ?? '') ?: $_gcolor)) . '"></span>' . nullable_htmlentities($_s['category_name'])
                                                            . '</a>';
                                                     }
                                                 } else {
                                                     $active = $_gid === $ticket_category_id ? ' active' : '';
                                                     echo '<a class="dropdown-item quick-cat-item' . $active . '" href="#" data-ticket-id="' . $ticket_id . '" data-cat-id="' . $_gid . '" data-cat-name="' . $_gname . '" data-cat-color="' . htmlspecialchars($_gcolor) . '">'
-                                                       . '<span class="badge rounded-pill me-2" style="background:' . htmlspecialchars($_gcolor) . ';color:#fff;">&nbsp;</span>' . $_gname
+                                                       . '<span class="tk-swatch" style="--sw:' . htmlspecialchars($_gcolor) . '"></span>' . $_gname
                                                        . '</a>';
                                                 }
                                             } ?>
@@ -377,7 +381,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                             <?php foreach (['Low'=>'info','Medium'=>'warning','High'=>'danger'] as $_p=>$_pc) {
                                                 $active = $ticket_priority === $_p ? ' active' : '';
                                                 echo '<a class="dropdown-item quick-priority-item' . $active . '" href="#" data-ticket-id="' . $ticket_id . '" data-priority="' . $_p . '" data-color="' . $_pc . '">'
-                                                   . '<span class="badge rounded-pill badge-' . $_pc . ' me-2">&nbsp;</span>' . $_p
+                                                   . '<span class="tk-swatch" style="--sw:' . (['danger' => '#d63939', 'warning' => '#f59f00', 'info' => '#2f8fe6'][$_pc] ?? '#6c757d') . '"></span>' . $_p
                                                    . '</a>';
                                             } ?>
                                         </div>
@@ -431,7 +435,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                             <?php foreach ($_statuses_list as $_st) {
                                                 $active = intval($_st['ticket_status_id']) === $ticket_status_id ? ' active' : '';
                                                 echo '<a class="dropdown-item quick-status-item' . $active . '" href="#" data-ticket-id="' . $ticket_id . '" data-status-id="' . intval($_st['ticket_status_id']) . '" data-status-name="' . nullable_htmlentities($_st['ticket_status_name']) . '" data-status-color="' . htmlspecialchars($_st['ticket_status_color']) . '">'
-                                                   . '<span class="badge rounded-pill me-2" style="background:' . htmlspecialchars($_st['ticket_status_color']) . ';color:#fff;">&nbsp;</span>' . nullable_htmlentities($_st['ticket_status_name'])
+                                                   . '<span class="tk-swatch" style="--sw:' . htmlspecialchars($_st['ticket_status_color']) . '"></span>' . nullable_htmlentities($_st['ticket_status_name'])
                                                    . '</a>';
                                             } ?>
                                         </div>
@@ -461,7 +465,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                             <h6 class="dropdown-header">Assign To</h6>
                                             <a class="dropdown-item quick-assign-item <?= !$ticket_assigned_to ? 'active' : '' ?>"
                                                href="#" data-ticket-id="<?= $ticket_id ?>" data-user-id="0" data-user-name="Unassigned" data-user-color="#adb5bd">
-                                               <span class="badge rounded-pill me-2" style="background:#adb5bd;color:#fff;">&nbsp;</span>Unassigned
+                                               <span class="tk-swatch" style="--sw:#adb5bd"></span>Unassigned
                                             </a>
                                             <div class="dropdown-divider"></div>
                                             <?php foreach ($_techs_list as $_t) {
@@ -470,7 +474,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                                 $_ucolor = $agent_colors[$_uid % count($agent_colors)];
                                                 $active = $_uid === $ticket_assigned_to ? ' active' : '';
                                                 echo '<a class="dropdown-item quick-assign-item' . $active . '" href="#" data-ticket-id="' . $ticket_id . '" data-user-id="' . $_uid . '" data-user-name="' . $_uname . '" data-user-color="' . $_ucolor . '">'
-                                                   . '<span class="badge rounded-pill me-2" style="background:' . $_ucolor . ';color:#fff;">&nbsp;</span>' . $_uname
+                                                   . '<span class="tk-swatch" style="--sw:' . $_ucolor . '"></span>' . $_uname
                                                    . '</a>';
                                             } ?>
                                         </div>

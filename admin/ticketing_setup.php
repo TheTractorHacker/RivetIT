@@ -28,6 +28,7 @@ renderAdminDirectory('Ticketing', 'Set up ticket handling, mail intake, and serv
         'items' => [
             ['Mailboxes', 'Connect inboxes used for support.', 'mailbox.php', 'fa-inbox', true, null, $ts_mail_attention > 0 ? ['warn', $ts_mail_attention . ($ts_mail_attention === 1 ? ' needs' : ' need') . ' attention'] : ['ok', 'Healthy']],
             ['Mail requests', 'Review messages awaiting a ticket.', 'mail_requests.php', 'fa-envelope-open-text'],
+            ['Mail domain routing', 'Which domains file mail straight into a department.', 'mail_domain_routing.php', 'fa-route'],
         ],
     ],
     'service' => [

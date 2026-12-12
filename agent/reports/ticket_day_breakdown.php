@@ -168,7 +168,7 @@ document.addEventListener('DOMContentLoaded', function () {
     new Chart(ctx, {
         type: 'line',
         data: {
-            labels: <?php echo json_encode(array_column($report['days'], 'label')); ?>,
+            labels: <?php echo jsonForScript(array_column($report['days'], 'label')); ?>,
             datasets: [
                 {
                     label: 'Created',
@@ -177,7 +177,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     pointBackgroundColor: '#dc3545',
                     fill: true,
                     tension: 0.3,
-                    data: <?php echo json_encode(array_column($report['days'], 'created')); ?>
+                    data: <?php echo jsonForScript(array_column($report['days'], 'created')); ?>
                 },
                 {
                     label: 'Closed',
@@ -186,7 +186,7 @@ document.addEventListener('DOMContentLoaded', function () {
                     pointBackgroundColor: '#28a745',
                     fill: true,
                     tension: 0.3,
-                    data: <?php echo json_encode(array_column($report['days'], 'closed')); ?>
+                    data: <?php echo jsonForScript(array_column($report['days'], 'closed')); ?>
                 }
             ]
         },

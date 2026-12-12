@@ -24,6 +24,18 @@ if (isset($_POST['add_asset'])) {
 
     enforceClientAccess();
 
+    // Tenant isolation: the department's own vendors and shared central vendors only (includes/vendor_sharing.php)
+    enforceVendorAssignable($vendor, $client_id);
+    // IT-DS-98: contact, location, vendor (central vendors are checked below) and network ids come straight from the form: they must be in this department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
+        'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
+        'network'  => ['networks', 'network_id', 'network_client_id', [$network], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     $alert_extended = "";
 
     mysqli_query($mysqli,"INSERT INTO assets SET asset_name = '$name', asset_tag = '$asset_tag', asset_description = '$description', asset_type = '$type', asset_make = '$make', asset_model = '$model', asset_serial = '$serial', asset_pin = '$pin', asset_os = '$os', asset_uri = '$uri', asset_uri_2 = '$uri_2', asset_uri_client = '$uri_client', asset_anydesk_id = '$anydesk_id', asset_location_id = $location, asset_vendor_id = $vendor, asset_contact_id = $contact, asset_status = '$status', asset_purchase_reference = '$purchase_reference', asset_purchase_date = $purchase_date, asset_warranty_expire = $warranty_expire, asset_install_date = $install_date, asset_physical_location = '$physical_location', asset_notes = '$notes', asset_favorite = $favorite, asset_client_id = $client_id");
@@ -50,7 +62,7 @@ if (isset($_POST['add_asset'])) {
 
             // directory in which the uploaded file will be moved
             if (!file_exists("../uploads/clients/$client_id")) {
-                mkdir("../uploads/clients/$client_id");
+                mkdirMissing("../uploads/clients/$client_id");
             }
             $upload_file_dir = "../uploads/clients/$client_id/";
             $dest_path = $upload_file_dir . $new_file_name;
@@ -65,7 +77,10 @@ if (isset($_POST['add_asset'])) {
 
     // The optional login becomes a Credentials record: only with Credentials edit access (an Assets-only
     // role cannot create one this way - roles audit P4).
-    if (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2) {
+    if (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2 && !vaultIsUnlocked()) {
+        // IT-DS-9: with the vault locked there is no key to seal the login with; save the asset, skip the login, say so.
+        $alert_extended = " (the login was not saved because the credential vault is locked; sign in again with your password and add it from the asset)";
+    } elseif (!empty($_POST['username']) && lookupUserPermission('module_credential') >= 2) {
         $username = trim(mysqli_real_escape_string($mysqli, encryptCredentialEntry($_POST['username'])));
         $password = trim(mysqli_real_escape_string($mysqli, encryptCredentialEntry($_POST['password'])));
 
@@ -132,7 +147,28 @@ if (isset($_POST['edit_asset'])) {
         }
     }
 
+    // IR1: when the asset moves department, the location / network / vendor posted still belong to the OLD department:
+    // clear the ones the new department cannot use instead of refusing the move (the contact is the reason for the move and stays checked).
+    if ($client_id !== $original_client_id) {
+        $location = assetMoveClearForeign($mysqli, $client_id, 'locations', 'location_id', 'location_client_id', intval($location), false);
+        $network  = assetMoveClearForeign($mysqli, $client_id, 'networks', 'network_id', 'network_client_id', intval($network), false);
+        $vendor   = assetMoveClearForeign($mysqli, $client_id, 'vendors', 'vendor_id', 'vendor_client_id', intval($vendor), true);
+    }
+
+    // IT-DS-98: contact, location (own, company-wide or shared site), vendor (global allowed) and network ids come straight from the form: they must be in this department
+    if (($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'contact'  => ['contacts', 'contact_id', 'contact_client_id', [$contact], false],
+        'location' => ['locations', 'location_id', 'location_client_id', [$location], false],
+        'vendor'   => ['vendors', 'vendor_id', 'vendor_client_id', [$vendor], true],
+        'network'  => ['networks', 'network_id', 'network_client_id', [$network], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     $old_primary_vendor = intval(getFieldById('assets', $asset_id, 'asset_vendor_id'));
+    // Leaving the vendor as it is always saves (history, a vendor since un-shared); a changed vendor must be assignable to the final department.
+    enforceVendorAssignable($vendor, $client_id, $client_id === $original_client_id ? $old_primary_vendor : 0);
     mysqli_query($mysqli,"UPDATE assets SET asset_name = '$name', asset_tag = '$asset_tag', asset_description = '$description', asset_type = '$type', asset_make = '$make', asset_model = '$model', asset_serial = '$serial', asset_pin = '$pin', asset_os = '$os', asset_uri = '$uri', asset_uri_2 = '$uri_2', asset_uri_client = '$uri_client', asset_anydesk_id = '$anydesk_id', asset_location_id = $location, asset_vendor_id = $vendor, asset_contact_id = $contact, asset_status = '$status', asset_purchase_reference = '$purchase_reference', asset_purchase_date = $purchase_date, asset_warranty_expire = $warranty_expire, asset_install_date = $install_date, asset_physical_location = '$physical_location', asset_notes = '$notes', asset_favorite = $favorite, asset_client_id = $client_id WHERE asset_id = $asset_id");
     (new \ITFlow\Links\VendorRoles($mysqli))->mirrorPrimary('asset', $asset_id, $old_primary_vendor);
     if ($client_id !== $original_client_id) {
@@ -430,6 +466,22 @@ if (isset($_POST['bulk_transfer_client_asset'])) {
     // Transfer selected asset to new client
     if (isset($_POST['asset_ids'])) {
 
+        // RivetCore 1.0.0-rc.60: an asset that has an endpoint device (agent) is NOT copied and archived: the copy would be a new asset and the device would stay linked to the
+        // archived original, its agent state orphaned in the old department. Each such asset goes through TechnicianActions::transfer() (rmm.device.manage on the old and the new
+        // department, checked by Core), which moves the device and the asset together and keeps the agent's credential. Assets without a device take the path below, unchanged.
+        require_once dirname(__DIR__, 2) . '/includes/rmm_device_actions.php';
+        $device_asset_ids = array_values(array_filter(array_map('intval', (array) $_POST['asset_ids']), static fn (int $i): bool => $i > 0));
+        $device_move = rivetRmmBulkTransferAssets($mysqli, rivetRmmModule($mysqli), rivetRmmPrincipal((int) $session_user_id, (string) $session_name), $device_asset_ids, $new_client_id);
+        $new_client_name = sanitizeInput(getFieldById('clients', $new_client_id, 'client_name'));
+        foreach ($device_move['moved'] as $moved_dev) {
+            $moved_name = sanitizeInput(getFieldById('assets', $moved_dev['asset_id'], 'asset_name'));
+            if ($moved_dev['from_client_id'] !== $new_client_id) {
+                moveAssetPhotoToClient($moved_dev['asset_id'], $moved_dev['from_client_id'], $new_client_id);
+                logAction("Asset", "Transfer", "$session_name moved asset $moved_name (with its endpoint agent) to department $new_client_name", $new_client_id, $moved_dev['asset_id']);
+            }
+        }
+        $_POST['asset_ids'] = $device_move['without_device'];
+
         // Get Count
         $asset_count = count($_POST['asset_ids']);
 
@@ -498,9 +550,26 @@ if (isset($_POST['bulk_transfer_client_asset'])) {
 
         } // End Transfer to Client Loop
 
-        logAction("Asset", "Bulk Transfer", "$session_name transferred $asset_count assets to $new_client_name", $new_client_id);
+        if ($asset_count > 0) {
+            logAction("Asset", "Bulk Transfer", "$session_name transferred $asset_count assets to $new_client_name", $new_client_id);
+            flash_alert("Transferred <strong>$asset_count</strong> assets to <strong>$new_client_name</strong>.");
+        }
 
-        flash_alert("Transferred <strong>$asset_count</strong> assets to <strong>$new_client_name</strong>.");
+        if ($device_move['moved'] || $device_move['refused']) {
+            $moved_n = count($device_move['moved']);
+            logAction("Asset", "Bulk Transfer", "$session_name moved $moved_n assets with an endpoint agent to $new_client_name; " . count($device_move['refused']) . " refused", $new_client_id);
+            if ($moved_n > 0) {
+                flash_alert("Moved <strong>$moved_n</strong> computers with an agent to <strong>$new_client_name</strong> (agent, history and asset together).");
+            }
+            if ($device_move['refused']) {
+                $refused_lines = [];
+                foreach ($device_move['refused'] as $refused) {
+                    $refused_name = nullable_htmlentities((string) getFieldById('assets', $refused['asset_id'], 'asset_name', 'raw'));
+                    $refused_lines[] = "<strong>$refused_name</strong>: " . nullable_htmlentities($refused['reason']);
+                }
+                flash_alert("Not moved (" . count($refused_lines) . "): " . implode('; ', $refused_lines), 'error');
+            }
+        }
     }
 
     redirect();
@@ -529,16 +598,28 @@ if (isset($_POST['bulk_assign_asset_contact'])) {
         // Get Selected Contacts Count
         $asset_count = count($_POST['asset_ids']);
 
+        // Validate EVERY asset first (access + same department as the contact), only then update any of them,
+        // so a mismatch part-way through never leaves a half-applied change.
+        $valid_assets = [];
         foreach($_POST['asset_ids'] as $asset_id) {
             $asset_id = intval($asset_id);
 
-            // Get Asset Details for Logging
             $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
             $row = mysqli_fetch_assoc($sql);
-            $asset_name = sanitizeInput($row['asset_name']);
-            $asset_client_id = intval($row['asset_client_id']);
+            $asset_client_id = intval($row['asset_client_id'] ?? 0);
 
             enforceClientAccess($asset_client_id);
+
+            // The contact must belong to the same department as the asset (no cross-department assignment)
+            if (!$row || $asset_client_id !== $client_id) {
+                flash_alert("Asset #$asset_id is not in the contact's department - nothing was changed", 'error');
+                redirect();
+            }
+
+            $valid_assets[$asset_id] = sanitizeInput($row['asset_name']);
+        }
+
+        foreach($valid_assets as $asset_id => $asset_name) {
 
             mysqli_query($mysqli,"UPDATE assets SET asset_contact_id = $contact_id WHERE asset_id = $asset_id");
 
@@ -1139,7 +1220,7 @@ if (isset($_POST["import_assets_csv"])) {
 
     //(Else)Check column count (name, desc, type, make, model, serial, asset tag, pin, os, purchase date, assigned to, location, physical location, notes)
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 14) {
         $error = true;
         flash_alert("Invalid column count.", 'error');
@@ -1148,10 +1229,10 @@ if (isset($_POST["import_assets_csv"])) {
     //Else, parse the file
     if (!$error) {
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false) {
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false) {
 
             // Default variables (if undefined)
             $description = $type = $make = $model = $serial = $asset_tag = $pin = $os = '';
@@ -1324,7 +1405,7 @@ if (isset($_GET['download_assets_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = strtoAZaz09($client_name) . "-Assets-Template.csv";
 
     //create a file pointer
@@ -1373,7 +1454,7 @@ if (isset($_POST['export_assets_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Assets-" . date('Y-m-d_H-i-s') . ".csv");
 
         //create a file pointer
@@ -1386,7 +1467,7 @@ if (isset($_POST['export_assets_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while ($row = mysqli_fetch_assoc($sql)) {
             $lineData = array($row['asset_name'], $row['asset_description'], $row['asset_type'], $row['asset_make'], $row['asset_model'], $row['asset_serial'], $row['asset_tag'], $row['asset_pin'], $row['asset_os'], $row['asset_purchase_date'], $row['asset_warranty_expire'], $row['asset_install_date'], $row['contact_name'], $row['location_name'], $row['asset_physical_location'], $row['asset_notes']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file
@@ -1445,6 +1526,7 @@ if (isset($_POST['add_asset_interface'])) {
             interface_ip         = '$ip',
             interface_nat_ip     = '$nat_ip',
             interface_ipv6       = '$ipv6',
+            $l3_sql
             interface_notes      = '$notes',
             interface_network_id = $network,
             interface_asset_id   = $asset_id
@@ -1569,6 +1651,7 @@ if (isset($_POST['edit_asset_interface'])) {
             interface_ip         = '$ip',
             interface_nat_ip     = '$nat_ip',
             interface_ipv6       = '$ipv6',
+            $l3_sql
             interface_notes      = '$notes',
             interface_network_id = $network
         WHERE interface_id = $interface_id
@@ -1883,7 +1966,7 @@ if (isset($_POST["import_client_asset_interfaces_csv"])) {
 
     //(Else)Check column count (Name, Description, Type, MAC, IP, NAT IP, IPv6, Network)
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 8) {
         $error = true;
         flash_alert("Bad column count.", 'error');
@@ -1892,10 +1975,10 @@ if (isset($_POST["import_client_asset_interfaces_csv"])) {
     //Else, parse the file
     if (!$error) {
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false) {
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false) {
 
             // Default variables (if undefined)
             $description = $type = $mac = $ip = $nat_ip = $ipv6 = $network = '';
@@ -1973,7 +2056,7 @@ if (isset($_GET['download_client_asset_interfaces_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = strtoAZaz09($asset_name) . "-Asset-Interfaces-Template.csv";
 
     //create a file pointer
@@ -2019,7 +2102,7 @@ if (isset($_POST['export_client_asset_interfaces_csv'])) {
 
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = strtoAZaz09($asset_name) . "-Interfaces-" . date('Y-m-d') . ".csv";
 
         //create a file pointer
@@ -2032,7 +2115,7 @@ if (isset($_POST['export_client_asset_interfaces_csv'])) {
         //output each row of the data, format line as csv and write to file pointer
         while($row = mysqli_fetch_assoc($sql)) {
             $lineData = array($row['interface_name'], $row['interface_description'], $row['interface_type'], $row['interface_mac'], $row['interface_ip'], $row['interface_nat_ip'], $row['interface_ipv6'], $row['network_name']);
-            fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
+            \ITFlow\Reports\ReportExport::putRow($f, $lineData);   // formula guard + empty escape (IT-DS-twin-R21)
         }
 
         //move back to beginning of file

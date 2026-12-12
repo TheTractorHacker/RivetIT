@@ -52,7 +52,9 @@
         if (pillLabel) {
             var pill = document.getElementById('ticketStatusPill');
             pillLabel.textContent = data.status_name;
-            pill.style.backgroundColor = data.status_color;
+            // .tk-pill paints from --pill (!important); an inline background-color is ignored.
+            pill.style.removeProperty('background-color');
+            pill.style.setProperty('--pill', /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3}([0-9a-fA-F]{2})?)?$/.test(String(data.status_color)) ? data.status_color : '#6c757d');
             pill.setAttribute('aria-label', 'Ticket status: ' + data.status_name + '. Change status');
         }
         if (statusText) {

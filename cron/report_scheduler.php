@@ -156,6 +156,16 @@ while ($sched = mysqli_fetch_assoc($res)) {
         continue;
     }
 
+    // This legacy summary email is rendered company-wide (no owner session in cron), so an owner limited to some departments would receive
+    // figures for all of them. Skip and say why instead (IT-DS-129); a data schedule above is rendered with the owner's own scope.
+    require_once dirname(__DIR__) . '/includes/cron_guard.php';
+    if (cronScheduleOwnerIsDepartmentRestricted($mysqli, $owner_id)) {
+        if (function_exists('logApp')) {
+            logApp("Cron", "warning", "Report scheduler skipped summary schedule #$schedule_id: its owner is limited to some departments and this report is company-wide");
+        }
+        continue;
+    }
+
     $rendered = report_render_email_html($mysqli, $report_key);
     if ($rendered === null) {
         // Unknown/removed report key — skip without stamping so a fixed key can resume later.

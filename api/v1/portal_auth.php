@@ -46,44 +46,64 @@ $user = mysqli_fetch_assoc(mysqli_query($mysqli,
      WHERE u.user_email = '$esc_user' AND u.user_type = 2 AND u.user_status = 1 AND u.user_archived_at IS NULL AND u.user_auth_method = 'local'
      LIMIT 1"));
 
-if ($user) {
-    $fail_count = intval($user['user_failed_login_count'] ?? 0);
-    $fail_time = strtotime(($user['user_failed_login_at'] ?? '1970-01-01') . ' UTC');
-    if ($fail_count >= 5 && (time() - $fail_time) < 300) {
-        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
-    }
-    if ($fail_count >= 5) {
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = " . intval($user['user_id']));
-    }
+require_once __DIR__ . '/../../includes/redis_guards.php';
+rivetDbUseCompanyTimezone($mysqli);   // IT-RT2: one clock with the web (see api/v1/auth.php)
+$pa_ip = (string) getIP();
+$pa_uid = $user ? intval($user['user_id']) : 0;
+// IT-RT3: same gate as api/v1/auth.php: the refusal does not depend on whether the typed name is an account (counters keyed on the typed identifier and the
+// address, no shared "unknown names" bucket), and the per-account lock is held only to count and write the reservation row, not across Argon2.
+$pa_reservation = rivetApiSigninGate($mysqli, $pa_ip, $username, $pa_uid, $user ? (string) $user['user_email'] : '', 'password',
+    $user ? "{$user['user_name']} failed password on the employee API" : 'Employee API sign-in failed for an unknown account');
+if ($pa_reservation === 0) {
+    api_error(429, 'Too many failed attempts. Try again in 5 minutes.');
+}
+$pa_silent = $pa_reservation === -2;   // IT-RT6: see api/v1/auth.php: answered as a wrong password without checking it
+if ($pa_reservation < 0 && !$pa_silent) {
+    api_error(429, 'The server is busy. Try again in a moment.');
 }
 
 // Always verify a hash (a dummy one for an unknown login) so a wrong login and a wrong password take the same time.
 $dummy_hash = '$argon2id$v=19$m=65536,t=3,p=1$N1VaRC5XUEdVbnU5Z2UubA$C4R2R3xEKv6O2YVS6Sq6jZL+L90lDoCQBl+nigKL/t8';
-$password_ok = password_verify($password, $user ? (string) $user['user_password'] : $dummy_hash);
+$password_ok = password_verify($password, ($user && !$pa_silent) ? (string) $user['user_password'] : $dummy_hash) && !$pa_silent;
 
 if (!$user || !$password_ok || intval($config_client_portal_enable ?? 0) !== 1) {
-    if ($user && !$password_ok) {
-        mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . intval($user['user_id']));
-    }
+    // IT-RT6: one statement for every refusal (a wrong password, a silent lock, an unknown name: user id 0 matches nothing)
+    mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = " . (($user && !$pa_silent && !$password_ok) ? intval($user['user_id']) : 0));   // IT-RT8: a silent refusal charges nobody (as api/v1/auth.php)
+    // the failure row was written by the gate before the check (rivetApiSigninGate)
     api_error(401, 'Invalid credentials');
 }
+rivetApiSigninSettle($mysqli, $pa_reservation, 'Password OK');   // right password (a disabled portal answered 401 above and keeps the failure row)
 
 $uid = intval($user['user_id']);
 $totp_secret = secUserTotpSecret($user['user_token'] ?? '', $uid);
+// IT-DS-113: 2FA is on when a seed is stored. A seed that cannot be read decrypts to '' and must not mean "no 2FA".
+if (empty($totp_secret) && (string) ($user['user_token'] ?? '') !== '') {
+    api_response(403, ['error' => 'Two-factor authentication is unavailable for this account. Contact an administrator.', 'code' => 'mfa_unavailable']);
+}
 if (!empty($totp_secret)) {
     if ($totp === '') {
         api_response(200, ['requires_2fa' => true]);
     }
+    $pa_mfa_reservation = rivetApiSigninGate($mysqli, $pa_ip, $username, $uid, (string) $user['user_email'], 'mfa', "{$user['user_name']} failed 2FA on the employee API");
+    if ($pa_mfa_reservation === 0) {
+        api_error(429, 'Too many failed attempts. Try again in 5 minutes.');   // IT-RT2: tight account-wide budget for second-factor guesses
+    }
+    if ($pa_mfa_reservation < 0) {
+        api_error(429, 'The server is busy. Try again in a moment.');
+    }
     if (!(strlen($totp) === 6 && ctype_digit($totp) && TokenAuth6238::verifyOnce($totp_secret, $totp, 1))) {
         mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = user_failed_login_count + 1, user_failed_login_at = UTC_TIMESTAMP() WHERE user_id = $uid");
-        api_error(401, 'Invalid 2FA code');
+        api_error(401, 'Invalid 2FA code');   // the 'MFA Failed' row is the gate's reservation
     }
+    rivetApiSigninSettle($mysqli, $pa_mfa_reservation, 'MFA OK');
 } elseif (intval($user['user_config_force_mfa'] ?? 0) === 1) {
     // An administrator requires 2FA and this login has none yet: it must be set up in the web portal first (same gate as the web).
-    api_error(403, 'Two-factor authentication is required. Set it up in the web portal first.');
+    api_response(403, ['error' => 'Two-factor authentication is required. Set it up in the web portal first.', 'code' => 'mfa_required']);   // IT-RT5: the same machine-readable code the employee-token refusal carries
 }
 
 mysqli_query($mysqli, "UPDATE users SET user_failed_login_count = 0 WHERE user_id = $uid");
+// IT-RT2-AUTH-6: a portal bcrypt hash moves to Argon2id now that the password is known to be right (the web sign-in does the same).
+secPasswordRehashIfNeeded($mysqli, $uid, $password, (string) $user['user_password']);
 
 $raw_token = bin2hex(random_bytes(32));
 $esc_hash = mysqli_real_escape_string($mysqli, hash('sha256', $raw_token));
@@ -93,7 +113,7 @@ mysqli_query($mysqli, "INSERT INTO portal_api_tokens (token_hash, token_user_id,
 $session_ip = getIP();
 $session_user_agent = substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250);
 $session_user_id = $uid;
-logAction('Login', 'Success', "{$user['contact_name']} signed in to the employee API", intval($user['contact_client_id']), $uid);
+logAction('Login', 'Success (API)', "{$user['contact_name']} signed in to the employee API", intval($user['contact_client_id']), $uid);
 
 api_response(200, [
     'token' => $raw_token,

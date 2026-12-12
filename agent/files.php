@@ -682,7 +682,7 @@ $num_root_items = intval($row_root_files['num']) + intval($row_root_docs['num'])
                         }
                         ?>
                         <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-                            var files = <?php echo json_encode($files); ?>;
+                            var files = <?php echo json_encode($files, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
                             var currentIndex = 0;
                         </script>
                     </div>

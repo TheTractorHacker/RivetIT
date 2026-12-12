@@ -289,7 +289,13 @@ ob_start();
                     </div>
                 </div>
 
-                <?php if ($config_client_portal_enable == 1) { ?>
+                <?php if ($config_client_portal_enable == 1 && min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) < 3) { ?>   <?php /* IT-RT18: the server's rule is the LOWER of module_client / module_support */ ?>
+                    <?php /* IT-RT14: the portal login (sign-in method, password, e-mail) decides who can answer the client's approvals: a level-3 action; the server ignores these fields below level 3 */ ?>
+                    <input type="hidden" name="auth_method" value="<?php echo $auth_method; ?>">
+                    <p class="text-muted small"><i class="fa fa-fw fa-lock"></i> The department portal login of a contact (create, sign-in method, password, e-mail) can only be changed by a level-3 user.</p>
+                <?php } ?>
+
+                <?php if ($config_client_portal_enable == 1 && min(lookupUserPermission('module_client'), lookupUserPermission('module_support')) >= 3) { ?>
                     <div class="authForm">
                         <div class="form-group">
                             <label>Department Portal</label>
@@ -301,6 +307,9 @@ ob_start();
                                     <option value="">No Access</option>
                                     <option value="local" <?php if ($auth_method == "local") { echo "selected"; } ?>>Using Set Password</option>
                                     <option value="azure" <?php if ($auth_method == "azure") { echo "selected"; } ?>>Using Azure Credentials</option>
+                                    <?php if ($auth_method !== '' && !in_array(strtolower((string) $auth_method), ['local', 'azure'], true)) { /* IT-RT18: oidc / odoo logins: shown as selected so a save keeps them */ ?>
+                                        <option value="<?php echo $auth_method; ?>" selected>Using <?php echo strtoupper($auth_method); ?> sign-in (unchanged)</option>
+                                    <?php } ?>
                                 </select>
                             </div>
                         </div>
@@ -425,6 +434,7 @@ ob_start();
 
     </div>
     <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary me-auto ajax-modal" data-modal-url="modals/relationships/relationships.php?type=contact&id=<?php echo $contact_id; ?>"><i class="fas fa-fw fa-project-diagram me-2"></i>Relationships</button>
         <button type="submit" name="edit_contact" class="btn btn-primary text-bold"><i class="fas fa-check me-2"></i>Save</button>
         <button type="button" class="btn btn-light" data-bs-dismiss="modal"><i class="fa fa-times me-2"></i>Cancel</button>
     </div>
@@ -439,7 +449,7 @@ function generatePassword() {
             get_readable_pass: 'true'
         },
         function(data) {
-            const password = JSON.parse(data);
+            const password = data; // jQuery already parsed the application/json response (IT-DS-3)
             document.getElementById("password").value = password;
         }
     );

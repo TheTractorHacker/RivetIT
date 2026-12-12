@@ -19,6 +19,15 @@ if (isset($_POST['add_credential'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: the linked asset and contact must be in the credential's department
+    if ($client_id && ($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'asset'   => ['assets', 'asset_id', 'asset_client_id', [$asset_id], false],
+        'contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli,"INSERT INTO credentials SET credential_type = '$type', credential_name = '$name', credential_description = '$description', credential_uri = '$uri', credential_uri_2 = '$uri_2', credential_username = '$username', credential_password = '$password', credential_otp_secret = '$otp_secret', credential_note = '$note', credential_favorite = $favorite, credential_folder_id = $folder_id, credential_contact_id = $contact_id, credential_asset_id = $asset_id, credential_client_id = $client_id, credential_rotation_due_at = $rotation_due_at");
 
     $credential_id = mysqli_insert_id($mysqli);
@@ -54,8 +63,17 @@ if (isset($_POST['edit_credential'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: the linked asset and contact must be in the credential's department
+    if ($client_id && ($foreign = referencesOutsideClient($mysqli, $client_id, [
+        'asset'   => ['assets', 'asset_id', 'asset_client_id', [$asset_id], false],
+        'contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false],
+    ])) !== null) {
+        flash_alert("The selected $foreign does not belong to this department", 'error');
+        redirect();
+    }
+
     // Snapshot old values before update (for history tracking)
-    $old_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT credential_type, credential_name, credential_description, credential_uri, credential_username, credential_password, credential_note FROM credentials WHERE credential_id = $credential_id"));
+    $old_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT credential_type, credential_name, credential_description, credential_uri, credential_username, credential_password, credential_otp_secret, credential_note FROM credentials WHERE credential_id = $credential_id"));
     $old_type_h         = $old_row['credential_type'];
     $old_name_h        = $old_row['credential_name'];
     $old_description_h = $old_row['credential_description'];
@@ -63,6 +81,29 @@ if (isset($_POST['edit_credential'])) {
     $old_username_h    = decryptCredentialEntry($old_row['credential_username'], $credential_id, 'username');
     $old_password_h    = decryptCredentialEntry($old_row['credential_password'], $credential_id, 'password');
     $old_note_h        = $old_row['credential_note'];
+
+    // IT-DS-20: the edit form never receives the stored secrets; an untouched field (keep_* still 1) keeps the stored value.
+    $keep_username = ($_POST['keep_username'] ?? '') === '1' && trim((string) ($_POST['username'] ?? '')) === '';
+    $keep_password = ($_POST['keep_password'] ?? '') === '1' && trim((string) ($_POST['password'] ?? '')) === '';
+    $keep_otp      = ($_POST['keep_otp_secret'] ?? '') === '1' && trim((string) ($_POST['otp_secret'] ?? '')) === '';
+    if (($keep_username && !is_string($old_username_h)) || ($keep_password && !is_string($old_password_h))) {
+        flash_alert('The stored username or password could not be decrypted, so it cannot be kept. Type a new value.', 'error');
+        redirect();
+    }
+    if ($keep_username) {
+        $username = encryptCredentialEntry($old_username_h);
+    }
+    if ($keep_password) {
+        $password = encryptCredentialEntry($old_password_h);
+    }
+    if ($keep_otp) {
+        $old_otp_plain = trim((string) ($old_row['credential_otp_secret'] ?? '')) === '' ? '' : decryptOtpSecret((string) $old_row['credential_otp_secret'], $credential_id);
+        if ($old_otp_plain === '' && trim((string) ($old_row['credential_otp_secret'] ?? '')) !== '') {
+            flash_alert('The stored OTP secret could not be decrypted, so it cannot be kept. Type a new value.', 'error');
+            redirect();
+        }
+        $otp_secret = $old_otp_plain === '' ? '' : encryptOtpSecret($old_otp_plain);
+    }
 
     // Determine if the password has actually changed (salt is rotated on all updates, so have to dencrypt both and compare)
     $current_password = $old_password_h;
@@ -177,6 +218,47 @@ if (isset($_POST['move_credential'])) {
     logAction("Credential", "Move", "$session_name moved credential $credential_name to folder $folder_name", $client_id, $credential_id);
 
     flash_alert("Credential <strong>$credential_name</strong> moved to <strong>$folder_name</strong>");
+
+    redirect();
+
+}
+
+if (isset($_POST['move_credentials_department'])) {
+
+    validateCSRFToken($_POST['csrf_token']);
+
+    enforceUserPermission('module_credential', 2);
+
+    $target_id = intval($_POST['department_id'] ?? 0);
+    $ids = array_values(array_unique(array_filter(array_map('intval', (array) ($_POST['credential_ids'] ?? [])))));
+
+    // Target must be a real, active, non-lead department the user may access
+    $target = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT client_name FROM clients WHERE client_id = $target_id AND client_lead = 0 AND client_archived_at IS NULL"));
+    if (!$target_id || !$target || !$ids) {
+        flash_alert("Choose a department and at least one credential", 'error');
+        redirect();
+    }
+    enforceClientAccess($target_id);
+    $target_name = sanitizeInput($target['client_name']);
+
+    $moved = 0;
+    foreach ($ids as $credential_id) {
+        $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT credential_name, credential_client_id FROM credentials WHERE credential_id = $credential_id"));
+        if (!$row) { continue; }
+        $from_id = intval($row['credential_client_id']);
+        if ($from_id === $target_id) { continue; }
+        enforceClientAccess($from_id);
+        $credential_name = sanitizeInput($row['credential_name']);
+
+        mysqli_query($mysqli, "UPDATE credentials SET credential_client_id = $target_id, credential_folder_id = 0, credential_contact_id = 0, credential_asset_id = 0, credential_vendor_id = 0, credential_updated_at = credential_updated_at WHERE credential_id = $credential_id");
+        mysqli_query($mysqli, "DELETE FROM asset_credentials WHERE credential_id = $credential_id");
+        mysqli_query($mysqli, "DELETE FROM contact_credentials WHERE credential_id = $credential_id");
+
+        logAction("Credential", "Move", "$session_name moved credential $credential_name to department $target_name", $target_id, $credential_id);
+        $moved++;
+    }
+
+    flash_alert("Moved <strong>$moved</strong> credential(s) to <strong>$target_name</strong>");
 
     redirect();
 
@@ -590,8 +672,20 @@ if (isset($_POST['export_credentials_csv'])) {
     if ($num_rows > 0) {
         $delimiter = ",";
         $enclosure = '"';
-        $escape    = '\\';   // backslash
+        $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
         $filename = sanitize_filename($file_name_prepend . "Credentials-" . date('Y-m-d_H-i-s') . ".csv");
+
+        // IR2/IR7: gate the WHOLE export once, before the file exists. A refused export never writes placeholder rows
+        // (this file is also the import format) and a permitted one is recorded as a single reveal naming every credential.
+        $export_rows = [];
+        while ($row = mysqli_fetch_assoc($sql)) {
+            $export_rows[] = $row;
+        }
+        $gate_error = vaultBulkExportGate($mysqli, array_map(static fn (array $r): array => ['id' => intval($r['credential_id'] ?? 0), 'client_id' => intval($r['credential_client_id'] ?? 0)], $export_rows), 'credential_csv_export');
+        if ($gate_error !== null) {
+            flash_alert($gate_error, 'error');
+            redirect();
+        }
 
         //create a file pointer
         $f = fopen('php://memory', 'w');
@@ -601,10 +695,15 @@ if (isset($_POST['export_credentials_csv'])) {
         fputcsv($f, $fields, $delimiter, $enclosure, $escape);
 
         //output each row of the data, format line as csv and write to file pointer
-        while($row = mysqli_fetch_assoc($sql)){
+        foreach ($export_rows as $row) {
             $credential_username = decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username');
             $credential_password = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
-            $lineData = array($row['credential_name'], $row['credential_description'], $credential_username, $credential_password, decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null), $row['credential_uri']);
+            // IR29: formula guard on the human-readable columns only (Name, Description, URI), written with the same ReportExport::cell()
+            // convention every other export uses. Username, Password and TOTP stay RAW on purpose: this file is also the import
+            // format, and an apostrophe prefixed to a password that starts with = + - @ would silently change the stored secret.
+            // Tradeoff: a name/description/URI that really starts with one of those characters gains a leading apostrophe after a
+            // round trip; the secret columns never change.
+            $lineData = array(\ITFlow\Reports\ReportExport::cell($row['credential_name']), \ITFlow\Reports\ReportExport::cell($row['credential_description']), $credential_username, $credential_password, decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null), \ITFlow\Reports\ReportExport::cell($row['credential_uri']));
             fputcsv($f, $lineData, $delimiter, $enclosure, $escape);
         }
 
@@ -644,6 +743,8 @@ if (isset($_POST["import_credentials_csv"])) {
         redirect();
     }
 
+    vaultRequireUnlockedOrRefuse();   // IT-DS-9: never encrypt imported values with a missing vault key
+
     //Check file is CSV
     $file_extension = strtolower(end(explode('.',$_FILES['file']['name'])));
     $allowed_file_extensions = array('csv');
@@ -660,7 +761,7 @@ if (isset($_POST["import_credentials_csv"])) {
 
     //(Else)Check column count
     $f = fopen($file_name, "r");
-    $f_columns = fgetcsv($f, 1000, ",");
+    $f_columns = fgetcsv($f, 1000, ",", '"', '');
     if (!$error & count($f_columns) != 6) {
         $error = true;
         flash_alert("Bad column count.", 'error');
@@ -669,11 +770,13 @@ if (isset($_POST["import_credentials_csv"])) {
     //Else, parse the file
     if (!$error){
         $file = fopen($file_name, "r");
-        fgetcsv($file, 1000, ","); // Skip first line
+        fgetcsv($file, 1000, ",", '"', ''); // Skip first line
         $row_count = 0;
         $duplicate_count = 0;
-        while(($column = fgetcsv($file, 1000, ",")) !== false){
+        while(($column = fgetcsv($file, 1000, ",", '"', '')) !== false){
             $duplicate_detect = 0;
+            // IT-DS-95: reset every per-row value so a short row cannot inherit the previous row's fields.
+            $name = ''; $description = ''; $username = ''; $password = ''; $totp = ''; $uri = '';
             // Name
             if (isset($column[0])) {
                 $name = sanitizeInput($column[0]);
@@ -685,20 +788,16 @@ if (isset($_POST["import_credentials_csv"])) {
             if (isset($column[1])) {
                 $description = sanitizeInput($column[1]);
             }
-            // User
-            if (isset($column[2])) {
-                $username = sanitizeInput(encryptCredentialEntry($column[2]));
-            }
+            // User (the vault was checked as unlocked before the file was read: IT-DS-9)
+            $username = sanitizeInput(encryptCredentialEntry($column[2] ?? ''));
             // Pass
-            if (isset($column[3])) {
-                $password = sanitizeInput(encryptCredentialEntry($column[3]));
-            }
-            // OTP
-            if (isset($column[4])) {
-                $totp = sanitizeInput($column[4]);
+            $password = sanitizeInput(encryptCredentialEntry($column[3] ?? ''));
+            // OTP: sealed like every other OTP seed (IT-DS-95)
+            if (isset($column[4]) && trim($column[4]) !== '') {
+                $totp = sanitizeInput(encryptOtpSecret(trim($column[4])));
             }
             // URL
-            if (isset($column[4])) {
+            if (isset($column[5])) {
                 $uri = sanitizeInput($column[5]);
             }
 
@@ -731,7 +830,7 @@ if (isset($_GET['download_credentials_csv_template'])) {
 
     $delimiter = ",";
     $enclosure = '"';
-    $escape    = '\\';
+    $escape    = '';   // RFC 4180, no backslash escape (IT-DS-twin-R21)
     $filename = "Credentials-Template.csv";
 
     //create a file pointer

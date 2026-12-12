@@ -5,6 +5,7 @@
 require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/credential_reveal_markup.php'; // IT-DS-20
 if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0 && lookupUserPermission('module_client') < 1 && itflow_can_assets(1)) {
     unset($_GET['client_id']);
 }
@@ -181,6 +182,7 @@ if (isset($_GET['asset_id'])) {
         // Network Interfaces
         $sql_related_interfaces = mysqli_query($mysqli, "
             SELECT
+                ai.*,
                 ai.interface_id,
                 ai.interface_name,
                 ai.interface_description,
@@ -263,11 +265,13 @@ if (isset($_GET['asset_id'])) {
                 credentials.credential_note,
                 credentials.credential_favorite,
                 credentials.credential_contact_id,
-                credentials.credential_asset_id
+                credentials.credential_asset_id,
+                credentials.credential_client_id
             FROM credentials
             LEFT JOIN credential_tags ON credential_tags.credential_id = credentials.credential_id
             LEFT JOIN tags ON tags.tag_id = credential_tags.tag_id
             WHERE credential_asset_id = $asset_id
+              AND credential_client_id = $client_id
               AND credential_archived_at IS NULL
             GROUP BY credentials.credential_id
             ORDER BY credential_name DESC
@@ -300,6 +304,7 @@ if (isset($_GET['asset_id'])) {
         // RMM module is switched off (answered from the module's state file); null too when the asset has no agent device, the user may not view
         // devices, or the device is outside the user's departments. The vendor RMM card below never shows an agent link: this panel replaces it.
         $rmm_agent_ui = null;
+        if ($config_module_enable_rmm) { $rmm_launch_scripts = true; }   // includes/footer.php links js/rmm_launch.js (the Connect button, also for a vendor-RMM-only asset)
         if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
             require_once dirname(__DIR__) . '/includes/rmm_ui_render.php';
             $rmm_agent_ui = rivetRmmUiPanel($mysqli, $asset_id, (int) $session_user_id, null, null, [   // the Software tab's search state
@@ -345,7 +350,7 @@ if (isset($_GET['asset_id'])) {
                 if ($rmm_link['rmm_status'] === 'online')       { $rmm_badge = 'text-bg-success'; $rmm_border = '#28a745'; }
                 elseif ($rmm_link['rmm_status'] === 'offline')  { $rmm_badge = 'text-bg-danger';  $rmm_border = '#dc3545'; }
                 $rmm_alerts_count = intval((mysqli_fetch_assoc(mysqli_query($mysqli,
-                    "SELECT COUNT(*) as c FROM rmm_alerts WHERE asset_id=$asset_id AND status='new'"
+                    "SELECT COUNT(*) as c FROM rmm_alerts WHERE asset_id=$asset_id AND status IN ('new','ticket_failed')"
                 )) ?: ['c'=>0])['c']);
             }
         }
@@ -468,20 +473,20 @@ if (isset($_GET['asset_id'])) {
                             || $rmm_link['rmm_needs_reboot'] || $rmm_link['rmm_maintenance_mode'] || $rmm_link['rmm_patches_pending']);
                         $rmm_meter = function ($label, $val) {
                             if ($val === null || $val === '') return '';
-                            $val = intval($val);
+                            $val = max(0, min(100, intval($val)));
                             $col = $val >= 90 ? 'danger' : ($val >= 75 ? 'warning' : 'success');
-                            return "<span class='me-3' style='white-space:nowrap'><span class='text-muted'>$label</span> <span class='badge badge-$col'>$val%</span></span>";
+                            return "<div class='dev-meter dev-meter-$col'><span class='dev-meter-label'>$label</span><span class='dev-meter-val'>$val%</span><span class='dev-meter-bar'><i style='width:$val%'></i></span></div>";
                         };
                         if ($rmm_has_health): ?>
-                        <div class="mt-2 small d-flex flex-wrap align-items-center">
+                        <div class="dev-health">
                             <?= $rmm_meter('CPU', $hcpu) ?>
                             <?= $rmm_meter('RAM', $hram) ?>
                             <?= $rmm_meter('Disk', $hdisk) ?>
-                            <?php if ($rmm_link['rmm_needs_reboot']): ?><span class="badge text-bg-warning me-2"><i class="fas fa-power-off me-1"></i>Reboot required</span><?php endif; ?>
-                            <?php if ($rmm_link['rmm_maintenance_mode']): ?><span class="badge text-bg-info me-2"><i class="fas fa-tools me-1"></i>Maintenance</span><?php endif; ?>
-                            <?php if ($rmm_link['rmm_patches_pending']): ?><span class="badge text-bg-secondary me-2"><i class="fas fa-download me-1"></i>Updates pending</span><?php endif; ?>
-                            <?php if ($rmm_link['rmm_last_boot']): ?><span class="text-muted me-2" style="font-size:10px"><i class="fas fa-clock me-1"></i>Booted <?= nullable_htmlentities(substr($rmm_link['rmm_last_boot'], 0, 16)) ?></span><?php endif; ?>
-                            <?php if ($rmm_link['rmm_health_updated_at']): ?><span class="text-muted" style="font-size:10px">as of <?= nullable_htmlentities(substr($rmm_link['rmm_health_updated_at'], 0, 16)) ?></span><?php endif; ?>
+                            <?php if ($rmm_link['rmm_needs_reboot']): ?><span class="badge text-bg-warning"><i class="fas fa-power-off me-1"></i>Reboot required</span><?php endif; ?>
+                            <?php if ($rmm_link['rmm_maintenance_mode']): ?><span class="badge text-bg-info"><i class="fas fa-tools me-1"></i>Maintenance</span><?php endif; ?>
+                            <?php if ($rmm_link['rmm_patches_pending']): ?><span class="badge text-bg-secondary"><i class="fas fa-download me-1"></i>Updates pending</span><?php endif; ?>
+                            <?php if ($rmm_link['rmm_last_boot']): ?><span class="dev-health-note"><i class="fas fa-clock me-1"></i>Booted <?= nullable_htmlentities(substr($rmm_link['rmm_last_boot'], 0, 16)) ?></span><?php endif; ?>
+                            <?php if ($rmm_link['rmm_health_updated_at']): ?><span class="dev-health-note">as of <?= nullable_htmlentities(substr($rmm_link['rmm_health_updated_at'], 0, 16)) ?></span><?php endif; ?>
                         </div>
                         <?php endif; ?>
                     </div>
@@ -800,6 +805,48 @@ if (isset($_GET['asset_id'])) {
                 <?php endif; ?>
 
 
+                <?php
+                // Network: the address this device reaches the internet from (RMM / agent), compared with the location's WAN IP, plus its LAN IP.
+                $asset_public = \ITFlow\Assets\PublicIp::forAsset($mysqli, $asset_id);
+                $net_lan = (!empty($asset_ip) && filter_var(html_entity_decode((string) $asset_ip), FILTER_VALIDATE_IP)) ? $asset_ip : '';
+                if ($asset_public || $net_lan) {
+                    $net_loc_wan = [];
+                    $net_loc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT l.location_wan_ip FROM assets a JOIN locations l ON l.location_id = a.asset_location_id WHERE a.asset_id = $asset_id"));
+                    if ($net_loc) { $net_loc_wan = \ITFlow\Assets\PublicIp::parseList((string) ($net_loc['location_wan_ip'] ?? '')); }
+                ?>
+                <div class="card card-dark">
+                    <div class="card-header">
+                        <h5 class="card-title">Network</h5>
+                    </div>
+                    <div class="card-body">
+                        <?php if ($asset_public) { $net_pub = nullable_htmlentities($asset_public['ip']); ?>
+                            <div class="text-muted small text-uppercase" style="letter-spacing:.4px"><i class="fa fa-fw fa-globe me-1"></i>Public (WAN) IP</div>
+                            <div class="d-flex align-items-center gap-2 mt-1">
+                                <code class="fs-5 user-select-all"><?= $net_pub ?></code>
+                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 net-copy" data-copy="<?= $net_pub ?>" title="Copy" aria-label="Copy public IP"><i class="fa fa-fw fa-copy"></i></button>
+                            </div>
+                            <div class="small text-muted mt-1">Reported by <?= $asset_public['source'] === 'agent' ? 'the RivetIT agent' : 'the RMM' ?>.
+                            <?php if ($net_loc_wan) {
+                                if (in_array($asset_public['ip'], $net_loc_wan, true)) { ?>
+                                    <span class="text-success"><i class="fa fa-fw fa-check-circle"></i>Matches the location's WAN IP.</span>
+                                <?php } else { ?>
+                                    <span class="text-warning"><i class="fa fa-fw fa-exclamation-triangle"></i>Not the location's WAN IP (<?= nullable_htmlentities(implode(', ', $net_loc_wan)) ?>).</span>
+                                <?php }
+                            } ?></div>
+                        <?php } ?>
+                        <?php if ($net_lan) { ?>
+                            <div class="text-muted small text-uppercase<?= $asset_public ? ' mt-3' : '' ?>" style="letter-spacing:.4px"><i class="fa fa-fw fa-network-wired me-1"></i>LAN IP</div>
+                            <code class="user-select-all"><?= $net_lan ?></code>
+                        <?php } ?>
+                    </div>
+                <script nonce="<?= htmlspecialchars($csp_nonce ?? '', ENT_QUOTES) ?>">
+                document.querySelectorAll('.net-copy').forEach(function (b) {
+                    b.addEventListener('click', function () { navigator.clipboard.writeText(b.dataset.copy); b.innerHTML = '<i class="fa fa-fw fa-check"></i>'; });
+                });
+                </script>
+                </div>
+                <?php } ?>
+
                 <div class="card card-dark">
                     <div class="card-header">
                         <h5 class="card-title">Assignment</h5>
@@ -972,6 +1019,14 @@ if (isset($_GET['asset_id'])) {
                                         $rdt = function($lbl,$val){ if(trim(strip_tags($val??''))) echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>$lbl</td><td>$val</td></tr>"; };
                                         if ($asset_tags_display) echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>Tags</td><td>$asset_tags_display</td></tr>";
                                         $rdt('Hostname',   nullable_htmlentities($rmm_link['hostname']));
+                                        require_once dirname(__DIR__) . '/includes/rmm_display_name.php';
+                                        $rmm_can_name = lookupUserPermission('module_rmm') >= 2;
+                                        if ($rmm_can_name) { $rmm_name_scripts = true; }
+                                        if (trim((string) ($rmm_link['display_name'] ?? '')) !== '' || $rmm_can_name) {
+                                            echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>Custom name</td><td>" . nullable_htmlentities((string) ($rmm_link['display_name'] ?? ''))
+                                                . ($rmm_can_name ? ' <button type="button" class="btn btn-link btn-sm p-0 text-muted js-rmm-edit-name" data-link-id="' . intval($rmm_link['id']) . '" data-display-name="' . nullable_htmlentities((string) ($rmm_link['display_name'] ?? '')) . '" data-hostname="' . nullable_htmlentities((string) $rmm_link['hostname']) . '" data-csrf="' . nullable_htmlentities((string) $_SESSION['csrf_token']) . '" title="Set a custom name" aria-label="Edit the custom name"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button>' : '')
+                                                . "</td></tr>";
+                                        }
                                         $rdt('OS',         trim(nullable_htmlentities($rmm_link['os_name']).' '.nullable_htmlentities($rmm_link['os_version'])));
                                         $rdt('Manufacturer', nullable_htmlentities($rmm_link['manufacturer']));
                                         $rdt('Model',      nullable_htmlentities($rmm_link['model']));
@@ -1190,7 +1245,7 @@ if (isset($_GET['asset_id'])) {
                                     <td><span class="badge <?= $ral_status_badge ?>"><?= nullable_htmlentities($ral['status']) ?></span></td>
                                     <td class="text-muted small"><?= nullable_htmlentities(substr($ral['created_at'], 0, 16)) ?></td>
                                     <td class="text-end pe-2">
-                                        <?php if ($ral['status'] === 'new' && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
+                                        <?php if (in_array($ral['status'], ['new', 'ticket_failed'], true) && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
                                         <button class="btn btn-xs btn-warning" data-rmm-action="alert" data-alert-id="<?= $ral_id ?>" data-alert-action="acknowledge">Ack</button>
                                         <?php endif; ?>
                                         <?php if ($ral['status'] !== 'resolved' && lookupUserPermission('module_rmm_alerts_ack') >= 1): ?>
@@ -1286,7 +1341,7 @@ if (isset($_GET['asset_id'])) {
                     <div class="modal-dialog modal-lg">
                         <div class="modal-content">
                             <div class="modal-header py-2">
-                                <h6 class="modal-title mb-0"><i class="fas fa-terminal me-2"></i>Run Command — <?= nullable_htmlentities($rmm_link['hostname'] ?: $asset_name) ?></h6>
+                                <h6 class="modal-title mb-0"><i class="fas fa-terminal me-2"></i>Run Command — <?= nullable_htmlentities(trim((string) ($rmm_link['display_name'] ?? '')) ?: ($rmm_link['hostname'] ?: $asset_name)) ?></h6>
                                 <button type="button" class="close" data-bs-dismiss="modal">&times;</button>
                             </div>
                             <div class="modal-body">
@@ -1454,6 +1509,12 @@ if (isset($_GET['asset_id'])) {
                                         <td class="text-nowrap">
                                             <?= $interface_ip_display; ?>
                                             <div><small class="text-secondary"><?= $interface_ipv6 ?></small></div>
+                                            <?php
+                                            $l3_bits = [];
+                                            if (!empty($row['interface_subnet'])) { $l3_bits[] = 'Mask ' . nullable_htmlentities($row['interface_subnet']); }
+                                            if (!empty($row['interface_gateway'])) { $l3_bits[] = 'GW ' . nullable_htmlentities($row['interface_gateway']); }
+                                            if (!empty($row['interface_dns'])) { $l3_bits[] = 'DNS ' . nullable_htmlentities($row['interface_dns']); }
+                                            if ($l3_bits) { ?><div><small class="text-secondary"><?= implode(' &middot; ', $l3_bits) ?></small></div><?php } ?>
                                         </td>
                                         <td class="text-nowrap"><?= $interface_mac_display; ?></td>
                                         <td><?= $connected_to_display; ?></td>
@@ -1517,15 +1578,8 @@ if (isset($_GET['asset_id'])) {
                                     } else {
                                         $credential_uri_display = "$credential_uri<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_uri'><i class='far fa-copy text-secondary'></i></button><a href='$credential_uri' target='_blank'><i class='fa fa-external-link-alt text-secondary'></i></a>";
                                     }
-                                    $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'username'));
-                                    if (empty($credential_username)) {
-                                        $credential_username_display = "-";
-                                    } else {
-                                        $credential_username_display = "$credential_username<button class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                                    }
-                                    $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'password'));
-                                    $credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null)));
-                                    $credential_id_with_secret = '"' . $row['credential_id'] . '","' . $row['credential_otp_secret'] . '"';
+                                    $credential_username_display = credentialRevealControl($credential_id, 'username');
+                                    $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                                     if (empty($credential_otp_secret)) {
                                         $otp_display = "-";
                                     } else {
@@ -1569,9 +1623,7 @@ if (isset($_GET['asset_id'])) {
                                         </td>
                                         <td><?= $credential_description; ?></td>
                                         <td><?= $credential_username_display; ?></td>
-                                        <td>
-                                            <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?= $credential_password; ?>"><i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i></button><button class="btn btn-sm clipboardjs" data-clipboard-text="<?= $credential_password; ?>"><i class="far fa-copy text-secondary"></i></button>
-                                        </td>
+                                        <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                                         <td><?= $otp_display; ?></td>
                                         <td><?= $credential_uri_display; ?></td>
                                         <td>
@@ -1993,7 +2045,7 @@ if (isset($_GET['asset_id'])) {
                                     }
                                     $ticket_assigned_to = intval($row['ticket_assigned_to']);
                                     if (empty($ticket_assigned_to)) {
-                                        if ($ticket_status_id == 5) {
+                                        if (ticketStatusIsClosedName($mysqli, (int) $ticket_status_id)) {
                                             $ticket_assigned_to_display = "<p>Not Assigned</p>";
                                         } else {
                                             $ticket_assigned_to_display = "<p class='text-danger'>Not Assigned</p>";
@@ -2090,8 +2142,6 @@ if (isset($_GET['asset_id'])) {
 
         </div><!-- /#asset-details-content -->
 
-        <?php $rel_type = 'asset'; $rel_id = $asset_id; require __DIR__ . '/../includes/relationships_card.php'; ?>
-
         <?php
 
         // The share pop-up lists the department's contacts with their emails (People data) and only shares
@@ -2159,14 +2209,8 @@ if ($config_module_enable_rmm && isset($rmm_link) && $rmm_link):
 ?>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 function rmmConnect(linkId, type) {
-    fetch('/agent/post/rmm_remote.php', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'csrf_token=<?= $_SESSION["csrf_token"] ?>&link_id=' + linkId + '&type=' + type
-    }).then(r => r.json()).then(d => {
-        if (d.success && d.url) window.open(d.url, '_blank', 'noopener,noreferrer');
-        else RivetDialog.alert('Connect failed: ' + (d.error || 'Unknown error'));
-    });
+    // js/rmm_launch.js opens the Rivet Console when it is switched on, otherwise the stock tab (a tab opened inside the click, so a browser does not block it).
+    window.RivetRmmLaunch.connect({linkId: linkId, type: type, csrf: '<?= $_SESSION["csrf_token"] ?>'});
 }
 async function rmmUnlink(linkId) {
     if (!(await RivetDialog.confirm(<?= json_encode('Remove this asset from RMM monitoring? The asset will remain in ' . APP_NAME . ', but RMM data, alerts, and remote connect options will be removed.', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>))) return;

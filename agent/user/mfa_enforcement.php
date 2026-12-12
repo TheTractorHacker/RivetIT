@@ -10,6 +10,12 @@ $row = mysqli_fetch_assoc($sql);
 $company_logo = nullable_htmlentities($row['company_logo']);
 
 
+// IT-DS-4: an account that already has MFA is never handed a fresh seed here (it would let a session rider replace the factor)
+if (!empty($session_token)) {
+    header('Location: /agent/user/user_security.php');
+    exit;
+}
+
 // Only generate the token once and store it in session:
 if (empty($_SESSION['mfa_token'])) {
     $token = key32gen();
@@ -19,6 +25,8 @@ $token = $_SESSION['mfa_token'];
 
 // Generate QR Code
 // The label is display-only (the authenticator app shows it); the secret alone drives the codes.
+// IT-DS-103: the QR is rendered in-process (data: URI) so the seed never travels in a URL / access log
+require_once __DIR__ . '/../../includes/qr_data_uri.php';
 $data = "otpauth://totp/" . rawurlencode(APP_NAME) . ":$session_email?secret=$token";
 
 ?>
@@ -136,7 +144,7 @@ $data = "otpauth://totp/" . rawurlencode(APP_NAME) . ":$session_email?secret=$to
                     <form action="post.php" method="post" autocomplete="off">
                         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?>">
 
-                        <img src='../../plugins/barcode/barcode.php?f=png&s=qr&d=<?php echo rawurlencode($data); ?>' data-bs-toggle="tooltip" title="Scan QR code into your MFA App">
+                        <img src="<?php echo htmlspecialchars(qrPngDataUri($data), ENT_QUOTES); ?>" data-bs-toggle="tooltip" title="Scan QR code into your MFA App">
 
                         <p>
                             <small data-bs-toggle="tooltip" title="Can't Scan? Copy and paste this code into your app"><?php echo $token; ?></small>
@@ -152,9 +160,13 @@ $data = "otpauth://totp/" . rawurlencode(APP_NAME) . ":$session_email?secret=$to
                             </div>
                         </div>
 
+                        <div class="input-group mb-3">
+                            <input type="password" class="form-control" name="current_password" autocomplete="current-password" placeholder="Your current password" required>
+                        </div>
+
                         <button type="submit" name="enable_mfa" class="btn btn-primary w-100 mb-3"><i class="fa fa-check me-2"></i>Enable MFA</button>
                     </form>
-                    <a href="/agent/post.php?logout" class="small text-muted">Sign out instead</a>
+                    <a href="<?= nullable_htmlentities(logoutUrl('/agent/user/post.php')) ?>" class="small text-muted">Sign out instead</a>
 
                 </div>
                 <!-- /.card-body -->

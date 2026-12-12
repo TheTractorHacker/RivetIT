@@ -237,6 +237,53 @@ function ticketCategoryApplyOnCategoryChange($mysqli, int $ticket_id, int $old_c
 }
 
 /**
+ * Called when a category's "No SLA" setting is SAVED with a different value, so the tickets already in it follow the category with no
+ * extra click (this category only, never child categories).
+ *   turned ON  : every ticket in the category, open AND closed, becomes no-SLA (counts_sla = 0, due dates and policy cleared). Closed
+ *                tickets are included so a resolved ticket can no longer show as breached.
+ *   turned OFF : every OPEN ticket that was no-SLA starts counting again, with the clock starting now (never backdated, the same as
+ *                moving a ticket out of an exempt category). Closed tickets stay no-SLA so old tickets are not revived as breached.
+ * Billable is not touched here (that stays the opt-in "Apply" button).
+ *
+ * @return int number of tickets changed
+ */
+function ticketCategorySyncSlaExempt($mysqli, int $category_id, bool $now_exempt): int
+{
+    if ($category_id <= 0 || !ticketSlaFlagColumnsExist($mysqli)) {
+        return 0;
+    }
+    require_once __DIR__ . '/sla_functions.php';
+
+    $where = $now_exempt
+        ? "ticket_category = ? AND ticket_counts_sla = 1"
+        : "ticket_category = ? AND ticket_counts_sla = 0 AND ticket_closed_at IS NULL AND ticket_archived_at IS NULL";
+    $stmt = mysqli_prepare($mysqli, "SELECT ticket_id FROM tickets WHERE $where");
+    mysqli_stmt_bind_param($stmt, 'i', $category_id);
+    mysqli_stmt_execute($stmt);
+    $ids = [];
+    $res = mysqli_stmt_get_result($stmt);
+    while ($row = mysqli_fetch_assoc($res)) {
+        $ids[] = (int) $row['ticket_id'];
+    }
+    mysqli_stmt_close($stmt);
+
+    foreach ($ids as $tid) {
+        if ($now_exempt) {
+            mysqli_query($mysqli, "UPDATE tickets SET ticket_counts_sla = 0 WHERE ticket_id = $tid");
+            recalculateTicketSla($mysqli, $tid); // clears due dates + policy
+            slaLogEvent($mysqli, $tid, 'category_exempt', null, null);
+        } else {
+            mysqli_query($mysqli, "UPDATE tickets SET ticket_counts_sla = 1, ticket_sla_started_at = NOW(), ticket_sla_paused_seconds = 0 WHERE ticket_id = $tid");
+            slaSyncPause($mysqli, $tid);
+            recalculateTicketSla($mysqli, $tid);
+            slaLogEvent($mysqli, $tid, 'category_assigned', null, null);
+        }
+    }
+
+    return count($ids);
+}
+
+/**
  * The admin "Apply to existing open tickets" action (category edit form, Ticket categories only): retroactively
  * enforces $category_id's CURRENT saved sla_exempt / non_billable flags on every still-open ticket (ticket_closed_at
  * IS NULL AND ticket_archived_at IS NULL) already in that category that does not already match - same effect as if
