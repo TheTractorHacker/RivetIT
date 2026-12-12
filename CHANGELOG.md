@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+## [26.10.91] - 2026-12-11
+
+- **Fixed: Connect on the RMM Assets list, the asset page and the legacy asset page ignored the Rivet Console** and always opened the MeshCentral web tab. With the Console switched on it now opens the Rivet Console (same single-use link, Download / Open in browser instead / Try again beside it); with it off, or for a device linked through a vendor RMM, nothing changes. `agent/post/rmm_remote.php` returns the console link for endpoint-agent devices.
 - **RMM devices: a custom name (display name) next to the hostname** (DB 2.6.252 adds `asset_rmm_links.display_name`, additive; run Administration > Updates). A pencil beside the device name (RMM Assets list, the asset's RMM panel, the vendor RMM card) sets a friendly name; the list and panel show it in bold with the hostname small under it, search matches either, sort by name uses the shown name, and the dashboard, script picker and ticket asset card show it too. Display only: the computer is not renamed, no agent or vendor sync writes it, and clearing it falls back to the hostname. Needs RMM write access and department access; audited as "Device Custom Name". Up to 100 characters. Docs: user guide, RMM Assets.
 
 ## [26.10.90] - 2026-12-08
