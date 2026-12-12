@@ -427,7 +427,9 @@ function rivetRmmUiStrip(array $vm): string
     }
 
     return '<section class="card card-dark mb-2 rmm-strip rmm-strip-' . $kind . '" aria-label="RMM device status" id="rmm-strip"><div class="card-body py-2 px-3">'
-        . '<div class="d-flex align-items-center flex-wrap rmm-strip-row"><div class="me-auto min-w-0"><strong class="h5 mb-0">' . rmmH($vm['hostname']) . '</strong> '
+        . '<div class="d-flex align-items-center flex-wrap rmm-strip-row"><div class="me-auto min-w-0"><strong class="h5 mb-0" id="rmm-device-name">' . rmmH(rivetRmmDeviceLabel(['display_name' => $vm['display_name'] ?? '', 'hostname' => $vm['hostname']])) . '</strong> '
+        . (!empty($vm['can_name']) ? '<button type="button" class="btn btn-link btn-sm p-0 text-muted js-rmm-edit-name" id="rmm-edit-name" data-csrf="' . rmmH((string) ($_SESSION['csrf_token'] ?? '')) . '" data-link-id="' . (int) $vm['name_link_id'] . '" data-display-name="' . rmmH($vm['display_name'] ?? '') . '" data-hostname="' . rmmH($vm['hostname']) . '" title="Set a custom name" aria-label="Edit the device name"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button> ' : '')
+        . (rivetRmmDeviceSubLabel(['display_name' => $vm['display_name'] ?? '', 'hostname' => $vm['hostname']]) !== '' ? '<span class="text-muted small ms-1" title="Hostname">' . rmmH($vm['hostname']) . '</span> ' : '')
         . '<span class="badge text-bg-' . $col . ' ms-2"><i class="fas ' . $icon . ' me-1" aria-hidden="true"></i>' . rmmH($vm['strip']['label']) . '</span> '
         . '<span class="badge text-bg-light border ms-1"><i class="' . $osIcon . ' me-1" aria-hidden="true"></i>' . $platformName . '</span>'
         . ($vm['pending_approval'] ? ' ' . rivetRmmUiPill('warn', 'Waiting for approval') : '') . ($vm['revoked'] ? ' ' . rivetRmmUiPill('crit', 'Revoked') : '')

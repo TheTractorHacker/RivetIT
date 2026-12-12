@@ -134,5 +134,40 @@
         return true;
     }
 
-    window.RivetRmmLaunch = { begin: begin, link: link, withConsole: withConsole, present: present, consoleOn: consoleOn };
+    // connect({linkId, type, csrf, host?}): the whole "Connect" click for the asset pages that launch through /agent/post/rmm_remote.php (the Assets list, the asset page, the
+    // legacy asset page). Opens the Rivet Console when it is switched on and the device is an endpoint-agent device; otherwise the stock MeshCentral / vendor tab as before.
+    // With no host element the Console panel is a small card at the bottom right of the page (these lists have no spot for it); it can be dismissed.
+    function connect(o) {
+        var tab = begin({console: true});
+        var host = o.host || null, floating = null;
+        function panelHost() {
+            if (host) { return host; }
+            floating = el('div', 'card shadow p-2 rmm-console-float');
+            floating.style.cssText = 'position:fixed;right:16px;bottom:16px;z-index:2000;max-width:min(520px,calc(100vw - 32px))';
+            var x = el('button', 'btn-close position-absolute top-0 end-0 m-2');
+            x.type = 'button'; x.setAttribute('aria-label', 'Dismiss');
+            x.addEventListener('click', function () { if (floating.parentNode) { floating.parentNode.removeChild(floating); } });
+            floating.appendChild(x);
+            document.body.appendChild(floating);
+            return floating;
+        }
+        function fail(text) { tab.close(); if (window.RivetDialog) { window.RivetDialog.alert(text); } else { window.alert(text); } }
+        var body = new URLSearchParams(withConsole({csrf_token: o.csrf, link_id: String(o.linkId), type: o.type || 'tactical'}));
+        return fetch('/agent/post/rmm_remote.php', {method: 'POST', headers: {'Content-Type': 'application/x-www-form-urlencoded'}, body: body.toString()})
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (d.success && d.console && present(d, {host: panelHost(), retry: function () { connect(o); }})) { return; }
+                if (d.success && d.url) {
+                    if (!tab.go(d.url)) {
+                        var h = panelHost(), m = el('div', 'small', 'Your browser blocked the new tab. ');
+                        m.appendChild(link(d.url, 'Open remote session')); h.appendChild(m);
+                    }
+                    return;
+                }
+                fail('Connect failed: ' + (d.error || 'Unknown error'));
+            })
+            .catch(function () { fail('Network error during remote connect.'); });
+    }
+
+    window.RivetRmmLaunch = { begin: begin, link: link, withConsole: withConsole, present: present, connect: connect, consoleOn: consoleOn };
 })();

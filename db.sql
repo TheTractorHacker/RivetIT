@@ -354,6 +354,7 @@ CREATE TABLE `asset_rmm_links` (
   `tactical_agent_id` varchar(200) DEFAULT NULL,
   `mesh_node_id` varchar(200) DEFAULT NULL,
   `hostname` varchar(200) DEFAULT NULL,
+  `display_name` varchar(100) DEFAULT NULL,
   `rmm_status` varchar(20) DEFAULT 'unknown',
   `last_seen` datetime DEFAULT NULL,
   `os_name` varchar(200) DEFAULT NULL,

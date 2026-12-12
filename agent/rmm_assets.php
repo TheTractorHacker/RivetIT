@@ -1,13 +1,17 @@
 <?php
 require_once "includes/inc_all.php";
 enforceUserPermission('module_rmm');
+$rmm_launch_scripts = true;   // includes/footer.php links js/rmm_launch.js (the Connect button opens the Rivet Console or a tab inside the click)
 require_once "../includes/list_ui.php";
 require_once "../includes/rmm_ui_kit.php";
+require_once "../includes/rmm_display_name.php";   // the device custom name (display_name)
+$can_edit_device_name = lookupUserPermission('module_rmm') >= 2;
+$rmm_name_scripts = $can_edit_device_name;   // includes/footer.php links js/rmm_display_name.js
 
 /*
  * RMM Assets: the devices vendor RMM integrations (Tactical RMM, Level, Sophos Central ...) have linked to assets. Everything here is a read of
  * asset_rmm_links joined to assets/clients; the filters below only narrow that read. Filters (all GET, all optional):
- *   q                search hostname, logged-in user, OS, manufacturer, model, department
+ *   q                search custom name, hostname, logged-in user, OS, manufacturer, model, department
  *   integration_id, status, client_id (-1 = no department), seen (1h 24h 7d 30d | stale7 stale30), os, remote, archived
  *   health[]         reboot, patches, maintenance, disk, cpu, ram (disk/cpu/ram = 85% or more)
  *   make, model      manufacturer / model contains
@@ -30,7 +34,7 @@ $f_model   = trim((string) ($_GET['model'] ?? ''));
 $f_model   = function_exists('mb_substr') ? mb_substr($f_model, 0, 100) : substr($f_model, 0, 100);
 $health_choices = ['reboot' => 'Needs a reboot', 'patches' => 'Patches pending', 'maintenance' => 'In maintenance mode', 'disk' => 'Disk 85% or more full', 'cpu' => 'CPU 85% or more', 'ram' => 'Memory 85% or more'];
 $f_health  = array_values(array_intersect(array_map('strval', (array) ($_GET['health'] ?? [])), array_keys($health_choices)));
-$sort_cols = ['status' => 'Status', 'hostname' => 'Hostname', 'client' => 'Department', 'os' => 'OS', 'user' => 'Logged in user', 'seen' => 'Last seen', 'disk' => 'Disk used'];
+$sort_cols = ['status' => 'Status', 'hostname' => 'Name', 'client' => 'Department', 'os' => 'OS', 'user' => 'Logged in user', 'seen' => 'Last seen', 'disk' => 'Disk used'];
 $f_sort    = isset($sort_cols[$_GET['sort'] ?? '']) ? $_GET['sort'] : 'status';
 $f_order   = ($_GET['order'] ?? '') === 'desc' ? 'desc' : 'asc';
 $per_page  = in_array(intval($_GET['per_page'] ?? 50), [25, 50, 100, 250], true) ? intval($_GET['per_page'] ?? 50) : 50;
@@ -52,7 +56,7 @@ if ($f_client === -1) { $where_base .= " AND (a.asset_client_id IS NULL OR a.ass
 if ($f_intg)    { $where_base .= " AND arl.integration_id=$f_intg"; }
 if ($f_q !== '') {
     $lq = $like($f_q);
-    $where .= " AND (arl.hostname LIKE $lq OR arl.logged_in_user LIKE $lq OR arl.os_name LIKE $lq OR arl.manufacturer LIKE $lq OR arl.model LIKE $lq OR c.client_name LIKE $lq)";
+    $where .= " AND (arl.hostname LIKE $lq OR arl.display_name LIKE $lq OR arl.logged_in_user LIKE $lq OR arl.os_name LIKE $lq OR arl.manufacturer LIKE $lq OR arl.model LIKE $lq OR c.client_name LIKE $lq)";
 }
 if ($f_make !== '')  { $where .= " AND arl.manufacturer LIKE " . $like($f_make); }
 if ($f_model !== '') { $where .= " AND arl.model LIKE " . $like($f_model); }
@@ -138,7 +142,7 @@ $rmm_link_rows = array_values($rmm_link_rows);
 $status_rank = ['online' => 0, 'offline' => 1, 'unknown' => 2];
 $sort_key = static function (array $r) use ($f_sort, $status_rank) {
     switch ($f_sort) {
-        case 'hostname': return strtolower((string) $r['hostname']);
+        case 'hostname': return strtolower(rivetRmmDeviceLabel($r));
         case 'client':   return strtolower((string) $r['client_name']);
         case 'os':       return strtolower((string) $r['os_name']);
         case 'user':     return strtolower((string) $r['logged_in_user']);
@@ -149,7 +153,7 @@ $sort_key = static function (array $r) use ($f_sort, $status_rank) {
 };
 usort($rmm_link_rows, function ($a, $b) use ($sort_key, $f_order) {
     $cmp = $sort_key($a) <=> $sort_key($b);
-    if ($cmp === 0) { $cmp = strcasecmp((string) $a['hostname'], (string) $b['hostname']); }
+    if ($cmp === 0) { $cmp = strcasecmp(rivetRmmDeviceLabel($a), rivetRmmDeviceLabel($b)); }
     return $f_order === 'desc' ? -$cmp : $cmp;
 });
 $total_rows = count($rmm_link_rows);
@@ -316,7 +320,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
 <!-- Filters -->
 <form method="get" class="rmmx-toolbar rmm-assets-filter" role="search" aria-label="Filter RMM assets">
     <div class="rmmx-field rmmx-grow"><label for="ra-q">Search</label>
-        <input class="form-control" type="search" id="ra-q" name="q" value="<?= nullable_htmlentities($f_q) ?>" maxlength="100" placeholder="Hostname, user, OS, model or department"></div>
+        <input class="form-control" type="search" id="ra-q" name="q" value="<?= nullable_htmlentities($f_q) ?>" maxlength="100" placeholder="Name, hostname, user, OS, model or department"></div>
     <div class="rmmx-field"><label for="ra-intg">Integration</label>
         <select class="form-select auto-submit-select select2" id="ra-intg" name="integration_id" data-searchable="0"><option value="">All integrations</option>
             <?php foreach ($integrations as $i): ?><option value="<?= intval($i['id']) ?>"<?= $f_intg == $i['id'] ? ' selected' : '' ?>><?= nullable_htmlentities($i['name']) ?></option><?php endforeach; ?>
@@ -490,7 +494,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
                 <tr>
                     <th class="ps-3 checkbox-column"><div class="form-check"><input class="form-check-input" id="selectAllCheckbox" type="checkbox" aria-label="Select all devices on this page"></div></th>
                     <?= $th('status', 'Status') ?>
-                    <?= $th('hostname', 'Hostname') ?>
+                    <?= $th('hostname', 'Name') ?>
                     <?= $th('client', 'Department') ?>
                     <?= $th('os', 'OS / user') ?>
                     <?= $th('disk', 'Health') ?>
@@ -510,13 +514,15 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
             ?>
             <tr>
                 <td class="ps-3 checkbox-column">
-                    <div class="form-check"><input class="form-check-input bulk-select" type="checkbox" name="asset_ids[]" value="<?= intval($row['asset_id']) ?>" data-hostname="<?= nullable_htmlentities($row['hostname']) ?>" aria-label="Select <?= nullable_htmlentities($row['hostname']) ?>"></div>
+                    <div class="form-check"><input class="form-check-input bulk-select" type="checkbox" name="asset_ids[]" value="<?= intval($row['asset_id']) ?>" data-hostname="<?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>" aria-label="Select <?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>"></div>
                 </td>
                 <td><?= '<span class="rmmx-pill rmmx-pill-' . $pill[0] . '">' . $pill[1] . '</span>' ?></td>
                 <td class="rmm-host">
                     <a href="/agent/asset_details.php?client_id=<?= intval($row['asset_client_id']) ?>&asset_id=<?= intval($row['asset_id']) ?>" class="fw-bold">
-                        <?= nullable_htmlentities($row['hostname']) ?>
+                        <?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>
                     </a>
+                    <?php if ($can_edit_device_name): ?><button type="button" class="btn btn-link btn-sm p-0 ms-1 text-muted js-rmm-edit-name" data-link-id="<?= intval($row['id']) ?>" data-display-name="<?= nullable_htmlentities((string) ($row['display_name'] ?? '')) ?>" data-hostname="<?= nullable_htmlentities((string) $row['hostname']) ?>" data-csrf="<?= nullable_htmlentities((string) $_SESSION['csrf_token']) ?>" title="Set a custom name" aria-label="Edit the name of <?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button><?php endif; ?>
+                    <?php if (rivetRmmDeviceSubLabel($row) !== ''): ?><div class="text-muted small"><?= nullable_htmlentities(rivetRmmDeviceSubLabel($row)) ?></div><?php endif; ?>
                     <?php if ($row['manufacturer'] || $row['model']): ?><div class="text-muted small"><?= nullable_htmlentities(trim($row['manufacturer'] . ' ' . $row['model'])) ?></div><?php endif; ?>
                 </td>
                 <td>
@@ -613,14 +619,8 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
 <?php if ($can_rmm_remote_connect): ?>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 function rmmConnect(linkId, type) {
-    fetch('/agent/post/rmm_remote.php', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: 'csrf_token=<?= $_SESSION["csrf_token"] ?>&link_id=' + linkId + '&type=' + type
-    }).then(r => r.json()).then(d => {
-        if (d.success && d.url) window.open(d.url, '_blank', 'noopener,noreferrer');
-        else RivetDialog.alert('Connect failed: ' + (d.error || 'Unknown error'));
-    });
+    // js/rmm_launch.js opens the Rivet Console when it is switched on, otherwise the stock tab (a tab opened inside the click, so a browser does not block it).
+    window.RivetRmmLaunch.connect({linkId: linkId, type: type, csrf: '<?= $_SESSION["csrf_token"] ?>'});
 }
 
 // Delegated wiring (CSP forbids inline onclick= attributes)
@@ -632,6 +632,7 @@ document.addEventListener('click', function (e) {
 });
 </script>
 <?php endif; ?>
+
 
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 // Delegated wiring (CSP forbids inline onclick= attributes).

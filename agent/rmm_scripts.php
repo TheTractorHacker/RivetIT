@@ -1,5 +1,6 @@
 <?php
 require_once "includes/inc_all.php";
+require_once dirname(__DIR__) . '/includes/rmm_display_name.php';
 enforceUserPermission('module_rmm');
 require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__) . '/includes/rmm_scr_ui.php';   // the one Scripts area: tab strip, provider name, the import into the library
@@ -125,7 +126,7 @@ foreach (array_keys($cat_counts) as $existing_cat) {
 
 // Online assets for "Run on Asset" modal
 $sql_online_assets = mysqli_query($mysqli,
-    "SELECT arl.id as link_id, arl.tactical_agent_id, arl.hostname, a.asset_name, a.asset_id, c.client_name
+    "SELECT arl.id as link_id, arl.tactical_agent_id, arl.hostname, arl.display_name, a.asset_name, a.asset_id, c.client_name
      FROM asset_rmm_links arl
      JOIN assets a ON a.asset_id = arl.asset_id
      LEFT JOIN clients c ON c.client_id = a.asset_client_id
@@ -488,7 +489,7 @@ if ($legacy_can_import): ?>
                         <option value="">— Choose asset —</option>
                         <?php while ($oa = mysqli_fetch_assoc($sql_online_assets)): ?>
                         <option value="<?= intval($oa['link_id']) ?>">
-                            <?= nullable_htmlentities($oa['client_name'] ? $oa['client_name'].' — ' : '') ?><?= nullable_htmlentities($oa['hostname'] ?: $oa['asset_name']) ?>
+                            <?= nullable_htmlentities($oa['client_name'] ? $oa['client_name'].' — ' : '') ?><?= nullable_htmlentities(rivetRmmDeviceLabel($oa, (string) $oa['asset_name'])) ?>
                         </option>
                         <?php endwhile; ?>
                     </select>
