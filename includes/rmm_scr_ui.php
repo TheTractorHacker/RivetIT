@@ -188,7 +188,7 @@ function rivetRmmScrNextRun(array $s, ?int $now = null): array
 function rivetRmmScrJobPill(string $state): string
 {
     $m = ['succeeded' => ['ok', 'Succeeded'], 'failed' => ['crit', 'Failed'], 'timed_out' => ['warn', 'Timed out'], 'cancelled' => ['off', 'Cancelled'], 'expired' => ['off', 'Expired'],
-        'refused' => ['crit', 'Refused'], 'running' => ['info', 'Running'], 'queued' => ['info', 'Queued'], 'done' => ['ok', 'Done'], 'missed' => ['warn', 'Missed'], 'deferred' => ['warn', 'Waiting for a maintenance window']][$state] ?? ['off', ucfirst(str_replace('_', ' ', $state))];
+        'refused' => ['crit', 'Refused'], 'running' => ['info', 'In progress'], 'queued' => ['info', 'Queued'], 'done' => ['ok', 'Done'], 'missed' => ['warn', 'Missed'], 'deferred' => ['warn', 'Waiting for a maintenance window']][$state] ?? ['off', ucfirst(str_replace('_', ' ', $state))];
 
     return rivetRmmUiPill($m[0], $m[1]);
 }
