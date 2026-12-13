@@ -13390,3 +13390,14 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         mysqli_query($mysqli, "ALTER TABLE `asset_rmm_links` ADD COLUMN IF NOT EXISTS `display_name` varchar(100) DEFAULT NULL AFTER `hostname`");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.252'");
     }
+
+    if ($rivetit_db_version() == '2.6.252') {
+        // DB 2.6.253: indexes for hot queries found with EXPLAIN on a scratch DB (issue #96): the notification bell (user + not dismissed, newest first) and the ticket list / lookup paths
+        // (assigned technician + open, contact, ticket number). Additive and idempotent (ADD INDEX IF NOT EXISTS); no data changes.
+        mysqli_query($mysqli, "ALTER TABLE `notifications` ADD INDEX IF NOT EXISTS `idx_notifications_user_dismissed` (`notification_user_id`,`notification_dismissed_at`,`notification_timestamp`)");
+        mysqli_query($mysqli, "ALTER TABLE `tickets`
+            ADD INDEX IF NOT EXISTS `idx_tickets_assigned_closed` (`ticket_assigned_to`,`ticket_closed_at`),
+            ADD INDEX IF NOT EXISTS `idx_tickets_contact` (`ticket_contact_id`),
+            ADD INDEX IF NOT EXISTS `idx_tickets_number` (`ticket_number`)");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.253'");
+    }

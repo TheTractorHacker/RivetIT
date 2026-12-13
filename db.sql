@@ -2389,7 +2389,8 @@ CREATE TABLE `notifications` (
   `notification_client_id` int(11) NOT NULL DEFAULT 0,
   `notification_user_id` int(11) NOT NULL DEFAULT 0,
   `notification_entity_id` int(11) DEFAULT 0,
-  PRIMARY KEY (`notification_id`)
+  PRIMARY KEY (`notification_id`),
+  KEY `idx_notifications_user_dismissed` (`notification_user_id`,`notification_dismissed_at`,`notification_timestamp`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -6129,7 +6130,10 @@ CREATE TABLE `tickets` (
   KEY `idx_tickets_problem` (`ticket_problem_id`),
   KEY `idx_tickets_vacation_return` (`ticket_closed_at`,`ticket_contact_id`),
   KEY `idx_tickets_catalog_item` (`ticket_catalog_item_id`,`ticket_created_at`),
-  KEY `idx_ticket_mail_message_id` (`ticket_mail_message_id`)
+  KEY `idx_ticket_mail_message_id` (`ticket_mail_message_id`),
+  KEY `idx_tickets_assigned_closed` (`ticket_assigned_to`,`ticket_closed_at`),
+  KEY `idx_tickets_contact` (`ticket_contact_id`),
+  KEY `idx_tickets_number` (`ticket_number`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
