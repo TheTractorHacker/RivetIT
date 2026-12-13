@@ -3,7 +3,7 @@
  *
  *   RivetDialog.alert(message, {title, variant})                    -> Promise<true>
  *   RivetDialog.confirm(message, {title, okText, cancelText, variant}) -> Promise<boolean>   (Esc / backdrop / Cancel = false)
- *   RivetDialog.prompt(message, {title, defaultValue, type, placeholder, okText}) -> Promise<string|null> (Esc / Cancel = null)
+ *   RivetDialog.prompt(message, {title, defaultValue, type, placeholder, okText, maxLength}) -> Promise<string|null> (Esc / Cancel = null)
  *   RivetDialog.gate(event, el, message, opts) -> true when the caller may let the event run natively now (already approved);
  *        false when it cancelled the event and opened the confirm (a yes re-runs the click / form submit once). Used by data-confirm style handlers.
  *
@@ -71,6 +71,7 @@
             input.type = opts.type === 'password' ? 'password' : 'text';
             input.value = opts.defaultValue === undefined || opts.defaultValue === null ? '' : String(opts.defaultValue);
             if (opts.placeholder) { input.placeholder = String(opts.placeholder); }
+            if (opts.maxLength) { input.maxLength = parseInt(opts.maxLength, 10); }
             input.setAttribute('aria-labelledby', id + '-msg');
             input.autocomplete = 'off';
             body.appendChild(input);
