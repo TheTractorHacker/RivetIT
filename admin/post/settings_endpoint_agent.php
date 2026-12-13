@@ -1165,6 +1165,59 @@ if (isset($_POST['save_remote_settings'])) {
     ea_scale_back('remote-tools');
 }
 
+// ---------------------------------------------------------------- Rivet Console (optional, off by default)
+
+if (isset($_POST['save_console_settings'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    ea_scale_require_admin($rmm, (int) $session_user_id, 'rivet-console');
+    require_once dirname(__DIR__, 2) . '/includes/console_connect.php';
+    $rmm->settings()->refresh();
+    $rmm->consoleSettings()->refresh();
+    $old = ['console_public_url' => (string) ($_POST['console_public_url'] ?? ''), 'console_download_url' => (string) ($_POST['console_download_url'] ?? ''), 'feature_remote_console' => !empty($_POST['feature_remote_console']) ? 1 : 0];
+    $msgs = [];
+    // The download link is this edition's own setting: validate it before anything is written, so a refused form changes nothing.
+    [$dlNew, $dlErr] = rivetConsoleValidateDownloadUrl($old['console_download_url']);
+    if ($dlErr !== null) {
+        rivetRmmScaleMsg('rivet-console', 'error', $dlErr, $old);
+        ea_scale_back('rivet-console');
+    }
+    // The switch and the public address go through RemoteActions::updateSettings(): Core checks the administrator, validates the address (and returns its error text, shown
+    // verbatim) and writes the audit row. Only values that changed are sent.
+    $in = [];
+    $want = !empty($_POST['feature_remote_console']);
+    if ($want !== !empty($rmm->settings()->features()['remote_console'])) {
+        $in['features'] = ['remote_console' => $want];
+    }
+    $pub = trim((string) ($_POST['console_public_url'] ?? ''));
+    if ($pub !== $rmm->consoleSettings()->get()['public_url']) {
+        $in['console_public_url'] = $pub;
+    }
+    if ($in !== []) {
+        $r = $rmm->remoteActions()->updateSettings($ea_who, $in);
+        $rmm->syncState();
+        if (!$r->ok) {
+            rivetRmmScaleMsg('rivet-console', 'error', $r->message, $old);
+            ea_scale_back('rivet-console');
+        }
+        if (isset($in['features'])) {
+            $msgs[] = 'Rivet Console switched ' . ($want ? 'on.' : 'off.');
+        }
+        if (isset($in['console_public_url'])) {
+            $msgs[] = 'Public address saved.';
+        }
+    }
+    if ($dlNew !== \ITFlow\Platform\PlatformSettings::get($mysqli, RIVET_CONSOLE_DOWNLOAD_KEY, '')) {
+        $e = rivetConsoleSaveDownloadUrl($mysqli, (string) $dlNew);
+        if ($e !== null) {
+            rivetRmmScaleMsg('rivet-console', 'error', $e, $old);
+            ea_scale_back('rivet-console');
+        }
+        $msgs[] = 'Download link saved.';
+    }
+    rivetRmmScaleMsg('rivet-console', $msgs === [] ? 'info' : 'success', $msgs === [] ? 'No change to save.' : implode(' ', $msgs));
+    ea_scale_back('rivet-console');
+}
+
 // ---------------------------------------------------------------- File transfer
 
 if (isset($_POST['save_filetransfer_settings'])) {

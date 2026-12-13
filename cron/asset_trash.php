@@ -1,6 +1,6 @@
 <?php
 /*
- * asset_trash.php - the daily Trash job (DB 2.6.251)
+ * asset_trash.php - the daily Trash job (DB 2.6.254)
  *
  *  - an asset archived for 30 days (ASSET_TRASH_DAYS) that is still archived and not in the Trash: its agent device is retired through RivetCore;
  *  - an asset in the Trash for 30 days: its agent device is revoked through RivetCore ("asset in trash for 30 days"), then the asset is deleted for good.

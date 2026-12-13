@@ -143,6 +143,11 @@ if (!empty($rmm_ui_scripts)) {
     $__rmm_js = __DIR__ . '/../js/rmm_panel.js';
     echo '<script src="/js/rmm_panel.js?v=' . (file_exists($__rmm_js) ? filemtime($__rmm_js) : time()) . '" defer></script>' . "\n";
 }
+// js/rmm_display_name.js (the device custom name's pencil): the asset page's RMM panel, the RMM Assets list and the vendor RMM card draw it.
+if (!empty($rmm_ui_scripts) || !empty($rmm_name_scripts)) {
+    $__rmm_name_js = __DIR__ . '/../js/rmm_display_name.js';
+    echo '<script src="/js/rmm_display_name.js?v=' . (file_exists($__rmm_name_js) ? filemtime($__rmm_name_js) : time()) . '" defer></script>' . "\n";
+}
 // js/rmm_device_move.js ("Move to Department", RivetCore 1.0.0-rc.60): the asset page's RMM panel draws the button, so it loads with the panel script.
 if (!empty($rmm_ui_scripts) || !empty($rmm_move_scripts)) {
     $__rmm_move_js = __DIR__ . '/../js/rmm_device_move.js';
@@ -152,7 +157,9 @@ if (!empty($rmm_ui_scripts) || !empty($rmm_move_scripts)) {
 // legacy asset page) all load it before their own script. Pages that do not launch a session never request it.
 if (!empty($rmm_ui_scripts) || !empty($rmm_rem_scripts) || !empty($rmm_launch_scripts)) {
     $__rmm_launch_js = __DIR__ . '/../js/rmm_launch.js';
-    echo '<script src="/js/rmm_launch.js?v=' . (file_exists($__rmm_launch_js) ? filemtime($__rmm_launch_js) : time()) . '" defer></script>' . "\n";
+    // Optional Rivet Console: the tag carries data-console / data-console-download only while the administrator has the switch on (includes/console_connect.php); with it off the tag is exactly as before.
+    require_once __DIR__ . '/console_connect.php';
+    echo '<script src="/js/rmm_launch.js?v=' . (file_exists($__rmm_launch_js) ? filemtime($__rmm_launch_js) : time()) . '"' . rivetConsoleScriptAttrs($mysqli ?? null) . ' defer></script>' . "\n";
 }
 // js/rmm_automation.js (RMM Phase 2 and 3 pages: policies, script library, schedules, approvals, fields, alerts, maintenance, escalation): only a page that set $rmm_auto_scripts.
 if (!empty($rmm_auto_scripts)) {

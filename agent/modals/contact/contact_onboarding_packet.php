@@ -78,7 +78,7 @@ ob_start();
                         <option value="<?= $obpk_did ?>" <?= $obpk_did === intval($client_id) ? 'selected' : '' ?>><?= nullable_htmlentities($obpk_d['client_name']) ?></option>
                     <?php } ?>
                 </select>
-                <?php if ($ticket_mode) { ?><small class="text-muted">Changing it moves the saved Logins to that department; the copy can only be attached to this ticket in the ticket's own department.</small><?php } ?>
+                <?php if ($ticket_mode) { ?><small class="text-muted">Changing it moves the saved Logins to that department; the attached copy still goes on this ticket.</small><?php } ?>
             </div>
         </div>
         <div class="row">

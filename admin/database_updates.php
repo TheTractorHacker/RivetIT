@@ -13371,7 +13371,28 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
     }
 
     if ($rivetit_db_version() == '2.6.250') {
-        // DB 2.6.251: the asset Trash. asset_trashed_at = when the asset was deleted into the Trash (it is purged ASSET_TRASH_DAYS later; a trashed asset also has
+        // DB 2.6.251: RivetCore 1.0.0-rc.82 (remote access provider seam, Rivet Console redeem path). Runs CoreMigrations::all() (idempotent) BEFORE the new code needs it:
+        // 0058_rmm_client_remote_provider (one new table, no row means mesh). Nothing is switched on: the Rivet Console switch (remote_console) and the remote_providers switch stay
+        // off, and with them off every launch and every redeem behaves exactly as before. Version is NOT advanced when rivet/rivet-core is not installed yet, so the step retries.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.251') {
+        // DB 2.6.252: a technician-set "custom name" (display name) for an RMM device, on its asset_rmm_links row. Display only: the hostname stays beside it and no sync writes this column.
+        // Additive and idempotent (ADD COLUMN IF NOT EXISTS).
+        mysqli_query($mysqli, "ALTER TABLE `asset_rmm_links` ADD COLUMN IF NOT EXISTS `display_name` varchar(100) DEFAULT NULL AFTER `hostname`");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.252'");
+    }
+
+    if ($rivetit_db_version() == '2.6.253') {
+        // DB 2.6.254: the asset Trash. asset_trashed_at = when the asset was deleted into the Trash (it is purged ASSET_TRASH_DAYS later; a trashed asset also has
         // asset_archived_at set, so every list that hides archived assets hides it too). asset_lc_wait / asset_lc_wait_at = why the daily job could not
         // retire (archived 30 days) or purge (trashed 30 days) the asset's device yet, and when it last tried (it retries once a day). Additive and idempotent.
         mysqli_query($mysqli, "ALTER TABLE `assets`
@@ -13380,5 +13401,5 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             ADD COLUMN IF NOT EXISTS `asset_lc_wait_at` datetime DEFAULT NULL AFTER `asset_lc_wait`");
         mysqli_query($mysqli, "ALTER TABLE `assets` ADD INDEX IF NOT EXISTS `idx_assets_trashed` (`asset_trashed_at`)");
         mysqli_query($mysqli, "ALTER TABLE `assets` ADD INDEX IF NOT EXISTS `idx_assets_archived` (`asset_archived_at`)");
-        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.254'");
     }

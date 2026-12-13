@@ -520,8 +520,8 @@ function rivetRmmRemMeshHtml(array $v): string
     if ($views === []) {
         return $o . '<p class="mb-0 text-muted">Your role cannot open remote sessions.</p>';
     }
-    $defs = ['desktop' => ['Desktop', 'desktop', 'success'], 'terminal' => ['Terminal', 'terminal', 'primary'], 'files' => ['Files', 'folder-open', 'primary']];
-    $o .= '<div class="d-flex flex-wrap gap-2">';
+    $defs = ['desktop' => ['Desktop', 'desktop', 'success'], 'terminal' => ['Terminal', 'terminal', 'success'], 'files' => ['Files', 'folder-open', 'success']];
+    $o .= '<div class="d-flex flex-wrap gap-2 mt-3">';
     foreach ($defs as $view => [$label, $icon, $cls]) {
         if (in_array($view, $views, true)) {
             $o .= '<button type="button" class="btn btn-' . $cls . ' btn-sm" data-rem-mesh="' . $view . '"><i class="fas fa-' . $icon . ' me-1" aria-hidden="true"></i>' . $label . '<span class="visually-hidden"> (opens MeshCentral in a new tab)</span></button>';

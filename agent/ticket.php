@@ -1235,8 +1235,9 @@ if (isset($_GET['ticket_id'])) {
                             <?php
                             // RMM status for the primary asset (Syncro-Beta)
                             if ($config_module_enable_rmm && lookupUserPermission("module_rmm") >= 1) {
+                                require_once dirname(__DIR__) . '/includes/rmm_display_name.php';
                                 $rmm_tklink = mysqli_fetch_assoc(mysqli_query($mysqli,
-                                    "SELECT arl.id, arl.rmm_status, arl.hostname, arl.last_seen, arl.os_name, arl.logged_in_user
+                                    "SELECT arl.id, arl.rmm_status, arl.hostname, arl.display_name, arl.last_seen, arl.os_name, arl.logged_in_user
                                       FROM asset_rmm_links arl WHERE arl.asset_id=$asset_id LIMIT 1"
                                 ));
                                 if ($rmm_tklink) {
@@ -1245,7 +1246,7 @@ if (isset($_GET['ticket_id'])) {
                                     <div class="mt-2 pt-2 border-top small">
                                         <div class="d-flex align-items-center mb-1">
                                             <i class="fas fa-fw fa-server text-secondary me-2"></i>
-                                            <span class="me-2"><?= nullable_htmlentities($rmm_tklink['hostname']) ?></span>
+                                            <span class="me-2"><?= nullable_htmlentities(rivetRmmDeviceLabel($rmm_tklink)) ?></span>
                                             <span class="badge <?= $rmm_badge ?>"><?= ucfirst($rmm_tklink['rmm_status']) ?></span>
                                         </div>
                                         <div class="text-muted">
@@ -2733,8 +2734,10 @@ $(document).on('click', '.reply-status-submit', function(e) {
     function setPill(name, color) {
         var pill = document.getElementById('ticketStatusPill');
         if (!pill) { return; }
-        pill.style.backgroundColor = color;
-        pill.style.color = readableOn(color);
+        // The pill takes its fill, text and border from --pill (.tk-pill, !important), so an inline background-color would never show.
+        pill.style.removeProperty('background-color');
+        pill.style.removeProperty('color');
+        pill.style.setProperty('--pill', /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3}([0-9a-fA-F]{2})?)?$/.test(String(color)) ? color : '#6c757d');
         pill.querySelector('.ticket-status-label').textContent = name;
         pill.setAttribute('aria-label', 'Ticket status: ' + name + '. Change status');
     }

@@ -397,10 +397,14 @@ final class PacketPdf
         $rows = [];
         if ($l['kind'] === 'computer' && $l['name'] !== '') {
             $rows[] = ['Name', $l['name'], 'text'];
-        } elseif ($l['kind'] === 'email' && $l['name'] !== '') {
-            $rows[] = ['Address', $l['name'], 'text'];
+        } elseif ($l['kind'] === 'email') {
+            // One "Email" row: the address is the sign-in name, so it is not repeated as a Username (a different username still prints).
+            $addr = $l['name'] !== '' ? $l['name'] : $l['username'];
+            if ($addr !== '') {
+                $rows[] = ['Email', $addr, 'text'];
+            }
         }
-        if ($l['username'] !== '') {
+        if ($l['username'] !== '' && !($l['kind'] === 'email' && ($l['username'] === $l['name'] || $l['name'] === ''))) {
             $rows[] = ['Username', $l['username'], 'text'];
         }
         if ($l['password'] !== '') {
