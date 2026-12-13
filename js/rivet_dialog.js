@@ -71,7 +71,8 @@
             input.type = opts.type === 'password' ? 'password' : 'text';
             input.value = opts.defaultValue === undefined || opts.defaultValue === null ? '' : String(opts.defaultValue);
             if (opts.placeholder) { input.placeholder = String(opts.placeholder); }
-            if (opts.maxLength) { input.maxLength = parseInt(opts.maxLength, 10); }
+            var ml = parseInt(opts.maxLength, 10);
+            if (ml > 0) { input.maxLength = ml; }
             input.setAttribute('aria-labelledby', id + '-msg');
             input.autocomplete = 'off';
             body.appendChild(input);
