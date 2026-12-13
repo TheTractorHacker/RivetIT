@@ -11,7 +11,7 @@
         e.preventDefault();
         var host = btn.getAttribute('data-hostname') || '';
         RivetDialog.prompt('Shown instead of the hostname' + (host ? ' (' + host + ')' : '') + '. This does not rename the computer. Leave empty to use the hostname.',
-            { title: 'Custom name', defaultValue: btn.getAttribute('data-display-name') || '', placeholder: host, okText: 'Save' }).then(function (v) {
+            { title: 'Custom name', defaultValue: btn.getAttribute('data-display-name') || '', placeholder: host, okText: 'Save', maxLength: 100 }).then(function (v) {
             if (v === null) { return; }
             var body = new URLSearchParams({ csrf_token: btn.getAttribute('data-csrf') || '', link_id: btn.getAttribute('data-link-id') || '', display_name: v });
             fetch('/agent/post/rmm_display_name.php', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() })
