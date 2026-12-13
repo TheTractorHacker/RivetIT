@@ -149,6 +149,7 @@ if (isset($options['update_db'])) {
     }
     if (!$core_migrations['ok']) {
         fwrite(STDERR, $core_migrations['message'] . "\n");
+        $core_migrations_failed = true;
     }
 
     // After database_updates.php has done its job, fetch the updated current DB version again
@@ -162,4 +163,10 @@ if (isset($options['update_db'])) {
     } else {
         echo "Database is already at the latest version ($latest_db_version). No updates were applied.\n";
     }
+}
+
+// A failed Core migration must not look like a successful update to whatever ran this (cron, a deploy script).
+if (!empty($core_migrations_failed)) {
+    fwrite(STDERR, "The database update did not finish: a RivetCore migration failed.\n");
+    exit(1);
 }
