@@ -4,7 +4,7 @@
  * js/rmm_panel.js fetches the cells here once the card is visible, so building the page no longer reads up to 20 check histories first.
  * A read-only JSON endpoint on the session, like agent/rmm_job_output.php.
  *
- *   GET /agent/rmm_check_trends.php?device_id=ID&keys[]=KEY&keys[]=KEY ...   (at most RIVET_RMM_UI_TREND_MAX keys)
+ *   GET /agent/rmm_check_trends.php?device_id=ID&keys[]=KEY&keys[]=KEY ...   (1 to RIVET_RMM_UI_TREND_MAX keys of letters, digits and _ . : -; anything else is 400)
  *
  * Authorization is RivetCore's: the device must be visible to the user (outside their departments looks exactly like missing: 404). The module being
  * off answers 404 without a query. History is read per device and key, so an unknown key just comes back as "no history yet".
@@ -29,6 +29,10 @@ $fail = static function (int $code, string $error): void {
     exit;
 };
 
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
+    header('Allow: GET');
+    $fail(405, 'Use GET.');
+}
 if (!rivetRmmEnabled($mysqli) || lookupUserPermission('module_rmm') < 1) {
     $fail(404, 'Not found.');
 }
@@ -36,6 +40,17 @@ $uid = (int) $session_user_id;
 $deviceId = intval($_GET['device_id'] ?? 0);
 if ($deviceId <= 0) {
     $fail(404, 'Not found.');
+}
+$keys = $_GET['keys'] ?? null;
+if (!is_array($keys) || $keys === [] || count($keys) > RIVET_RMM_UI_TREND_MAX) {
+    $fail(400, 'Ask for 1 to ' . RIVET_RMM_UI_TREND_MAX . ' check keys.');
+}
+$want = [];
+foreach ($keys as $k) {
+    if (!is_string($k) || preg_match('/^[A-Za-z0-9_.:-]{1,100}$/', $k) !== 1) {
+        $fail(400, 'A check key is not valid.');
+    }
+    $want[$k] = true;
 }
 $rmm = rivetRmmModule($mysqli);
 if ($rmm->technician()->visibleDevice($uid, $deviceId) === null) {
@@ -47,12 +62,6 @@ if ($days <= 0) {
     exit;
 }
 $hours = max(1, min(24, $days * 24));
-$want = [];
-foreach ((array) ($_GET['keys'] ?? []) as $k) {
-    if (is_string($k) && $k !== '' && strlen($k) <= 100 && count($want) < RIVET_RMM_UI_TREND_MAX) {
-        $want[$k] = true;
-    }
-}
 $read = $rmm->readModel();
 $now = time();
 $cells = [];

@@ -235,6 +235,54 @@ function rivetRmmAutoScopeData(\mysqli $mysqli, int $userId): array
     return $out;
 }
 
+/**
+ * The choices of ONE scope type for the lazy pickers (agent/rmm_scope_options.php), filtered by what was typed, at most $limit of them. Same visibility rules
+ * as rivetRmmAutoScopeData(), but only the asked-for list is read (the whole picker used to be built on every page load).
+ *
+ * @return array{options:list<array{id:int,name:string}>,more:bool}
+ */
+function rivetRmmAutoScopeOptions(\mysqli $mysqli, int $userId, string $type, string $q = '', int $limit = 100): array
+{
+    $rmm = rivetRmmModule($mysqli);
+    $visible = $rmm->authorizer()->visibleClientIds($userId);
+    $read = $rmm->readModel();
+    $q = trim(mb_substr($q, 0, 100));
+    $like = '%' . addcslashes($mysqli->real_escape_string($q), '%_') . '%';
+    $scope = '';
+    if ($visible !== null) {
+        $scope = $visible === [] ? ' AND 1 = 0' : ' AND %s IN (' . implode(',', array_map('intval', $visible)) . ')';
+    }
+    $rows = [];
+    if ($type === 'client') {
+        $r = mysqli_query($mysqli, 'SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL' . sprintf($scope, 'client_id') . ($q !== '' ? " AND client_name LIKE '$like'" : '') . ' ORDER BY client_name LIMIT ' . ($limit + 1));
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $rows[] = ['id' => (int) $row['client_id'], 'name' => (string) $row['client_name']];
+        }
+    } elseif ($type === 'site') {
+        $r = mysqli_query($mysqli, 'SELECT l.location_id, l.location_name, c.client_name FROM locations l JOIN clients c ON c.client_id = l.location_client_id WHERE l.location_archived_at IS NULL'
+            . sprintf($scope, 'l.location_client_id') . ($q !== '' ? " AND (l.location_name LIKE '$like' OR c.client_name LIKE '$like')" : '') . ' ORDER BY c.client_name, l.location_name LIMIT ' . ($limit + 1));
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $rows[] = ['id' => (int) $row['location_id'], 'name' => (string) $row['client_name'] . ' / ' . (string) $row['location_name']];
+        }
+    } elseif ($type === 'group' || $type === 'tag') {
+        $all = $type === 'group' ? $read->groups($visible) : $read->tags($visible);
+        foreach ($all as $g) {
+            $name = (string) $g['name'];
+            if ($q === '' || mb_stripos($name, $q) !== false) {
+                $rows[] = ['id' => (int) $g[$type . '_id'], 'name' => $name];
+            }
+        }
+        usort($rows, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+    } elseif ($type === 'device') {
+        foreach (rivetRmmExcludePanelDevices($read->listDevices($q !== '' ? ['q' => $q] : [], $visible, $limit + 1, 0, false)['items']) as $d) {
+            $rows[] = ['id' => (int) $d['device_id'], 'name' => (string) $d['hostname']];
+        }
+    }
+    $more = count($rows) > $limit;
+
+    return ['options' => array_slice($rows, 0, $limit), 'more' => $more];
+}
+
 /** Text for a scope: "All devices", "Department Acme", "Tag VIP", "Device WIN1" ... Unknown ids read as "#id". */
 function rivetRmmAutoScopeLabel(string $type, int $id, array $data): string
 {

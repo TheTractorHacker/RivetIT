@@ -658,32 +658,44 @@ function rivetRmmPolEditor(array $vm, string $csrf): string
         . '<input type="hidden" name="action" value="save_policy"><input type="hidden" name="policy_id" value="' . (int) ($p['policy_id'] ?? 0) . '">'
         . '<div class="row g-3 mb-3"><div class="col-md-5"><label class="form-label" for="pol_name">Name</label><input type="text" class="form-control" id="pol_name" name="name" maxlength="100" required value="' . rmmH($name) . '"></div>'
         . '<div class="col-md-7"><label class="form-label" for="pol_desc">Description</label><input type="text" class="form-control" id="pol_desc" name="description" maxlength="300" value="' . rmmH($desc) . '"></div>'
-        . '<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="pol_enabled" name="enabled" value="1"' . ($enabled ? ' checked' : '') . '><label class="form-check-label" for="pol_enabled">Policy is on (a policy that is off keeps its assignments but reaches no device)</label></div></div></div>';
+        . '<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="pol_enabled" name="enabled" value="1"' . ($enabled ? ' checked' : '') . '><label class="form-check-label" for="pol_enabled">Policy is on <span class="text-muted">(off: it keeps its assignments but reaches no device)</span></label></div></div></div>';
 
-    // intervals
-    $o .= '<fieldset class="mb-3"><legend class="h6">How often the agent talks to the server</legend><div class="row g-3">';
-    foreach (['ci' => ['Check-in interval', 60, 3600, 'Seconds between check-ins. Kept between 60 and 3600; the global setting is used where this is not set.'],
-              'co' => ['Collection interval', 30, 3600, 'Seconds between readings. Kept between 30 and 3600; the global setting is used where this is not set.']] as $p2 => [$label, $min, $max, $help]) {
-        $o .= '<div class="col-md-6"><label class="form-label" for="pol_' . $p2 . '_mode">' . $label . '</label><div class="row g-2"><div class="col-6"><select class="form-select select2" id="pol_' . $p2 . '_mode" name="' . $p2 . '_mode">'
-            . '<option value=""' . ($m[$p2 . '_mode'] === '' ? ' selected' : '') . '>Not set</option><option value="override"' . ($m[$p2 . '_mode'] === 'override' ? ' selected' : '') . '>Set</option>'
-            . '<option value="disable"' . ($m[$p2 . '_mode'] === 'disable' ? ' selected' : '') . '>Turn off (use the less specific or global value)</option></select></div>'
+    $g = (array) ($vm['global'] ?? []);
+    $src = static function (string $forId, string $state): string {
+        $map = ['inherit' => ['Inherited', 'text-bg-light border'], 'set' => ['Set by this policy', 'text-bg-primary'], 'off' => ['Not used by this policy', 'text-bg-secondary']];
+
+        return ' <span class="badge ' . $map[$state][1] . ' fw-normal pol-src" data-pol-src="#' . $forId . '">' . $map[$state][0] . '</span>';
+    };
+    // schedule
+    $o .= '<fieldset class="mb-4"><legend class="h6 mb-0">Reporting schedule</legend><p class="form-text mt-0">How often the agents on the devices this policy reaches check in and take readings.</p><div class="row g-3">';
+    foreach (['ci' => ['Check-in interval', 60, 3600, 'How often the agent reports to the server', $g['check_in_s'] ?? null],
+              'co' => ['Reading interval', 30, 3600, 'How often the agent collects its readings', $g['collect_s'] ?? null]] as $p2 => [$label, $min, $max, $what, $glob]) {
+        $st = $m[$p2 . '_mode'] === 'override' ? 'set' : ($m[$p2 . '_mode'] === 'disable' ? 'off' : 'inherit');
+        $o .= '<div class="col-md-6"><label class="form-label" for="pol_' . $p2 . '_mode">' . $label . $src('pol_' . $p2 . '_mode', $st) . '</label><div class="row g-2"><div class="col-6"><select class="form-select select2" id="pol_' . $p2 . '_mode" name="' . $p2 . '_mode">'
+            . '<option value=""' . ($m[$p2 . '_mode'] === '' ? ' selected' : '') . '>Not set (inherit)</option><option value="override"' . ($m[$p2 . '_mode'] === 'override' ? ' selected' : '') . '>Set a value</option>'
+            . '<option value="disable"' . ($m[$p2 . '_mode'] === 'disable' ? ' selected' : '') . '>Do not use (ignore this setting here)</option></select></div>'
             . '<div class="col-6" data-rmm-when="#pol_' . $p2 . '_mode=override"><label class="visually-hidden" for="pol_' . $p2 . '_value">' . $label . ' in seconds</label><div class="input-group"><input type="number" step="1" min="' . $min . '" max="' . $max . '" class="form-control" id="pol_' . $p2 . '_value" name="' . $p2 . '_value" value="' . rmmH($m[$p2 . '_value']) . '"><span class="input-group-text">seconds</span></div></div></div>'
-            . '<div class="form-text">' . rmmH($help) . '</div></div>';
+            . '<div class="form-text">' . rmmH($what) . ', between ' . $min . ' and ' . $max . ' seconds. Not set: devices use the next less specific policy' . ($glob !== null ? ', or the global setting (' . (int) $glob . ' seconds)' : ', or the global setting') . '.</div></div>';
     }
     $o .= '</div></fieldset>';
 
-    // features and ring
-    $o .= '<fieldset class="mb-3"><legend class="h6">Features and updates</legend><p class="form-text">A policy can only narrow what the instance allows: "On" does not switch on a feature the instance has turned off in Administration.</p><div class="row g-3">';
+    // features
+    $featHelp = ['software_inventory' => 'The agent reports the list of installed software.', 'script_checks' => 'Checks that run a script on the device are allowed to run.', 'checks' => 'The agent runs its list of checks.'];
+    $o .= '<fieldset class="mb-4"><legend class="h6 mb-0">Features</legend><p class="form-text mt-0">Switch agent features on or off for the devices this policy reaches. A policy can only narrow what an administrator allowed under Endpoint agent settings: On does not switch on a feature that is off there.</p><div class="row g-3">';
     foreach (RIVET_RMM_POL_FEATURES as $f => $label) {
         $cur = $m['ft'][$f] ?? '';
-        $o .= '<div class="col-md-4"><label class="form-label" for="pol_ft_' . $f . '">' . $label . '</label><select class="form-select select2" id="pol_ft_' . $f . '" name="ft_' . $f . '"><option value=""' . ($cur === '' ? ' selected' : '') . '>Not set</option>'
-            . '<option value="on"' . ($cur === 'on' ? ' selected' : '') . '>On</option><option value="off"' . ($cur === 'off' ? ' selected' : '') . '>Off</option></select></div>';
+        $o .= '<div class="col-md-4"><label class="form-label" for="pol_ft_' . $f . '">' . $label . $src('pol_ft_' . $f, $cur === '' ? 'inherit' : 'set') . '</label><select class="form-select select2" id="pol_ft_' . $f . '" name="ft_' . $f . '"><option value=""' . ($cur === '' ? ' selected' : '') . '>Not set (inherit)</option>'
+            . '<option value="on"' . ($cur === 'on' ? ' selected' : '') . '>On</option><option value="off"' . ($cur === 'off' ? ' selected' : '') . '>Off</option></select><div class="form-text">' . rmmH($featHelp[$f] ?? '') . '</div></div>';
     }
-    $o .= '<div class="col-md-4"><label class="form-label" for="pol_ring">Update ring</label><select class="form-select select2" id="pol_ring" name="ring"><option value=""' . ($m['ring'] === '' ? ' selected' : '') . '>Not set</option>'
-        . '<option value="stable"' . ($m['ring'] === 'stable' ? ' selected' : '') . '>Stable</option><option value="pilot"' . ($m['ring'] === 'pilot' ? ' selected' : '') . '>Pilot (gets new releases first)</option></select></div></div></fieldset>';
+    $o .= '</div></fieldset>';
+
+    // update ring
+    $o .= '<fieldset class="mb-4"><legend class="h6 mb-0">Update ring</legend><p class="form-text mt-0">Which group of devices gets new agent releases first.</p><div class="row g-3">'
+        . '<div class="col-md-6"><label class="form-label" for="pol_ring">Ring' . $src('pol_ring', $m['ring'] === '' ? 'inherit' : 'set') . '</label><select class="form-select select2" id="pol_ring" name="ring"><option value=""' . ($m['ring'] === '' ? ' selected' : '') . '>Not set (inherit)</option>'
+        . '<option value="stable"' . ($m['ring'] === 'stable' ? ' selected' : '') . '>Stable (gets a release after it is rolled out)</option><option value="pilot"' . ($m['ring'] === 'pilot' ? ' selected' : '') . '>Pilot (gets new releases first)</option></select></div></div></fieldset>';
 
     // check templates
-    $o .= '<fieldset class="mb-3"><legend class="h6">Checks</legend><p class="form-text">A check the policy sets replaces a check with the same key in the global list, or adds a new one. Whole numbers only.</p>'
+    $o .= '<fieldset class="mb-3"><legend class="h6 mb-0">Checks</legend><p class="form-text mt-0">Checks this policy adds to the devices it reaches. A check with the same key as one in the global list replaces it. Whole numbers only.</p>'
         . '<div id="pol-checks" data-rmm-repeat="1" data-rmm-max="50"><div data-rmm-rows="1">';
     foreach ($m['checks'] as $n => $row) {
         $o .= rivetRmmPolCheckRow((string) $n, $row, $catalog);
@@ -761,7 +773,7 @@ function rivetRmmPolPoliciesView(array $ctx, array $get): array
 {
     $mysqli = $ctx['mysqli'];
     $vm = ['mode' => 'list', 'perm' => $ctx['perm'], 'error' => '', 'policies' => [], 'assignments' => [], 'labels' => [], 'users' => [], 'catalog' => [], 'draft' => null,
-        'policy' => null, 'versions' => [], 'scope_data' => null, 'explain' => null, 'explain_device' => 0, 'capped' => false];
+        'policy' => null, 'versions' => [], 'scope_data' => null, 'global' => [], 'explain' => null, 'explain_device' => 0, 'capped' => false];
     $policyId = isset($get['policy_id']) ? (int) $get['policy_id'] : 0;
     if ($policyId <= 0 && empty($get['new'])) {
         $r = rivetRmmPolCall($ctx, 'GET', ['policies']);
@@ -811,9 +823,19 @@ function rivetRmmPolPoliciesView(array $ctx, array $get): array
     $vm['versions'] = array_values((array) ($v['data']['data'] ?? []));
     $vm['catalog'] = $ctx['perm']['admin'] ? rivetRmmPolCatalog($ctx) : [];
     $vm['draft'] = rivetRmmPolTakeDraft($policyId);
-    $vm['scope_data'] = rivetRmmAutoScopeData($mysqli, (int) $ctx['uid']);   // the picker of "Assign to", the labels and the "Explain a device" select
-    $vm['users'] = rivetRmmPolUserNames($mysqli, array_merge([(int) $vm['policy']['updated_by']], array_column($vm['versions'], 'changed_by')));
+    // Only the names of what this page shows (the assignments and the device being explained): the pickers read their choices when they are used (agent/rmm_scope_options.php)
     $dev = isset($get['explain_device']) ? (int) $get['explain_device'] : 0;
+    $pairs = [];
+    foreach ($vm['assignments'][$policyId] as $a) {
+        $pairs[] = [(string) $a['scope_type'], (int) $a['scope_id']];
+    }
+    if ($dev > 0) {
+        $pairs[] = ['device', $dev];
+    }
+    $vm['scope_data'] = rivetRmmPolSparseScopeData($mysqli, $pairs);
+    $gcfg = rivetRmmModule($mysqli)->settings()->get();
+    $vm['global'] = ['check_in_s' => isset($gcfg['check_in_interval_s']) ? (int) $gcfg['check_in_interval_s'] : null, 'collect_s' => isset($gcfg['collect_interval_s']) ? (int) $gcfg['collect_interval_s'] : null];
+    $vm['users'] = rivetRmmPolUserNames($mysqli, array_merge([(int) $vm['policy']['updated_by']], array_column($vm['versions'], 'changed_by')));
     if ($dev > 0) {
         $vm['explain_device'] = $dev;
         $vm['explain'] = rivetRmmPolEffectiveView($ctx, $dev);
@@ -1008,16 +1030,31 @@ function rivetRmmPolChecksTable(array $eff, array $e, bool $policyOn): string
 function rivetRmmPolExplainBox(array $vm): string
 {
     $pid = (int) $vm['policy']['policy_id'];
-    $o = '<form method="get" action="/agent/rmm_policies.php" class="row g-2 align-items-end mb-3"><input type="hidden" name="policy_id" value="' . $pid . '">'
-        . '<div class="col-sm-8 col-md-6"><label class="form-label" for="pol_explain_dev">Device</label><select class="form-select select2" id="pol_explain_dev" name="explain_device"><option value="">Choose a device</option>';
-    foreach ((array) ($vm['scope_data']['devices'] ?? []) as $id => $host) {
-        $o .= '<option value="' . (int) $id . '"' . ((int) $id === (int) $vm['explain_device'] ? ' selected' : '') . '>' . rmmH($host) . '</option>';
-    }
-    $o .= '</select></div><div class="col-auto"><button type="submit" class="btn btn-outline-primary"><i class="fas fa-search me-1" aria-hidden="true"></i>Show its effective policy</button></div></form>'
-        . '<p class="text-muted small">There is no list of every device a policy reaches; pick a device to see which policies reach it and what it ends up with.</p>';
+    $sel = (int) $vm['explain_device'];
+    $selName = $sel > 0 ? (string) ($vm['scope_data']['devices'][$sel] ?? ('#' . $sel)) : '';
+    $o = '<form method="get" action="/agent/rmm_policies.php" class="mb-3"><input type="hidden" name="policy_id" value="' . $pid . '">'
+        . '<p class="text-muted small mb-2">See which policies reach one device and what it ends up with. Type part of its name, pick it, then show.</p>'
+        . '<div class="row g-2 align-items-end"><div class="col-sm-8 col-md-6">' . rivetRmmPolLazyPick('explain', 'device', 'explain_device', $sel, $selName, 'Device') . '</div>'
+        . '<div class="col-auto"><button type="submit" class="btn btn-outline-primary"><i class="fas fa-search me-1" aria-hidden="true"></i>Show its effective policy</button></div></div></form>';
     if ($vm['explain'] !== null) {
         $o .= '<div id="pol-explain" aria-live="polite">' . rivetRmmPolEffectiveHtml($vm['explain']) . '</div>';
     }
+
+    return $o;
+}
+
+/**
+ * A search box plus a list that fills from agent/rmm_scope_options.php when the page is used (js/rmm_pol_picker.js). `$type` is fixed ('device') or, for the
+ * Assign panel, '' and then follows the checked radio of name `$typeFrom`. The select carries `$name` (or `as_id_<type>` for the Assign panel).
+ */
+function rivetRmmPolLazyPick(string $id, string $type, string $name, int $selId, string $selName, string $label, string $typeFrom = ''): string
+{
+    $o = '<div class="pol-pick" data-pol-pick="1" data-type="' . rmmH($type) . '" data-name="' . rmmH($name) . '"' . ($typeFrom !== '' ? ' data-type-from="' . rmmH($typeFrom) . '"' : '') . '>'
+        . '<label class="form-label" for="' . rmmH($id) . '_q">' . rmmH($label) . '</label>'
+        . '<input type="search" class="form-control mb-1" id="' . rmmH($id) . '_q" placeholder="Type to search" autocomplete="off" data-pol-q="1">'
+        . '<select class="form-select" id="' . rmmH($id) . '_sel" name="' . rmmH($name) . '" size="5" aria-label="' . rmmH($label) . '" data-pol-sel="1">'
+        . ($selId > 0 ? '<option value="' . $selId . '" selected>' . rmmH($selName) . '</option>' : '') . '</select>'
+        . '<div class="form-text" data-pol-note="1" aria-live="polite"></div></div>';
 
     return $o;
 }
@@ -1030,27 +1067,97 @@ function rivetRmmPolAssignments(array $vm, string $csrf): string
     $admin = !empty($vm['perm']['admin']);
     $ret = '/agent/rmm_policies.php?policy_id=' . $pid;
     $labels = $vm['scope_data'];
-    $o = '<p class="small text-muted">The more specific scope wins: global, then department, site, group, tag and device (the device is the most specific). A setting marked "enforce" wins over everything more specific; inside one scope a higher priority number wins.</p>';
+    $icons = ['global' => ['fa-globe', 'Everything'], 'client' => ['fa-building', 'Department'], 'site' => ['fa-map-marker-alt', 'Site'], 'group' => ['fa-layer-group', 'Group'], 'tag' => ['fa-tag', 'Tag'], 'device' => ['fa-desktop', 'Device']];
+    $o = '<p class="small text-muted">Where this policy applies. When two policies set the same thing, the more specific place wins: everything, then department, site, group, tag, and a single device last. '
+        . 'Within the same place a higher priority number wins. An enforced assignment cannot be overridden by anything more specific.</p>';
     $rows = (array) ($vm['assignments'][$pid] ?? []);
     if ($rows === []) {
-        $o .= '<p class="text-muted">This policy is not assigned to anything, so it reaches no device.</p>';
+        $o .= '<div class="alert alert-warning py-2" role="alert"><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>This policy is not assigned to anything yet, so it reaches no device. Use <strong>Assign</strong> below.</div>';
     } else {
-        $o .= '<div class="table-responsive"><table class="table table-sm"><caption class="visually-hidden">Where this policy is assigned</caption>' . rivetRmmUiThead(array_merge(['Applies to', 'Priority', 'Enforce', 'Changes'], $admin ? ['Actions'] : [])) . '<tbody>';
+        $o .= '<div class="table-responsive"><table class="table table-sm"><caption class="visually-hidden">Where this policy is assigned</caption>' . rivetRmmUiThead(array_merge(['Applies to', 'Priority', 'Enforced', 'Changes here'], $admin ? ['Actions'] : [])) . '<tbody>';
         foreach ($rows as $a) {
             $ov = is_array($a['overrides'] ?? null) ? count($a['overrides']) : 0;
-            $o .= '<tr><td>' . rmmH(rivetRmmAutoScopeLabel((string) $a['scope_type'], (int) $a['scope_id'], $labels)) . '</td><td>' . (int) $a['priority'] . '</td><td>'
+            $ic = $icons[(string) $a['scope_type']] ?? ['fa-circle', ucfirst((string) $a['scope_type'])];
+            $name = (string) $a['scope_type'] === 'global' ? 'All devices' : preg_replace('/^[A-Za-z]+ /', '', rivetRmmAutoScopeLabel((string) $a['scope_type'], (int) $a['scope_id'], $labels));
+            $o .= '<tr><td><span class="badge text-bg-light border fw-normal me-1"><i class="fas ' . $ic[0] . ' me-1" aria-hidden="true"></i>' . rmmH($ic[1]) . '</span>' . rmmH((string) $name) . '</td><td>' . (int) $a['priority'] . '</td><td>'
                 . (!empty($a['enforce']) ? rivetRmmUiPill('warn', 'Enforced') : '<span class="text-muted">no</span>') . '</td><td>' . ($ov > 0 ? $ov . ' setting' . ($ov === 1 ? '' : 's') . ' changed here' : '<span class="text-muted">none</span>') . '</td>'
                 . ($admin ? '<td class="rmm-table-actions">' . rivetRmmAutoActionForm('rmm_automation_pol', 'unassign_policy', ['policy_id' => $pid, 'assignment_id' => (int) $a['assignment_id']], $csrf, $ret,
-                    '<i class="fas fa-times me-1" aria-hidden="true"></i>Remove', 'btn btn-sm btn-outline-danger', 'Remove this assignment? Devices that only got settings through it fall back to the next policy or the global configuration.', 'Remove this assignment') . '</td>' : '') . '</tr>';
+                    '<i class="fas fa-times me-1" aria-hidden="true"></i>Remove', 'btn btn-sm btn-outline-danger', 'Remove this assignment? Devices that only got settings through it fall back to the next policy or the global configuration.') . '</td>' : '') . '</tr>';
         }
         $o .= '</tbody></table></div>';
     }
     if ($admin) {
         $o .= '<form method="post" action="/agent/post/rmm_automation_pol.php" class="border-top pt-3" data-rmm-once="1">' . rivetRmmAutoHidden($csrf, $ret) . '<input type="hidden" name="action" value="assign_policy"><input type="hidden" name="policy_id" value="' . $pid . '">'
-            . '<h6 class="mb-2">Assign to</h6><div class="row g-3"><div class="col-md-5">' . rivetRmmAutoScopePicker('as', ['global', 'client', 'site', 'group', 'tag', 'device'], 'client', 0, $labels, 'Assign this policy to') . '</div>'
-            . '<div class="col-sm-6 col-md-3"><label class="form-label" for="as_priority">Priority (0 to 1000000)</label><input type="number" step="1" min="0" max="1000000" class="form-control" id="as_priority" name="priority" value="100"></div>'
-            . '<div class="col-sm-6 col-md-4"><div class="form-check mt-md-4 pt-md-2"><input class="form-check-input" type="checkbox" id="as_enforce" name="enforce" value="1"><label class="form-check-label" for="as_enforce">Enforce (nothing more specific may change these settings)</label></div></div></div>'
+            . '<h6 class="mb-2">Assign this policy</h6><div class="mb-2"><span class="form-label d-block" id="as_type_label">1. Choose what it applies to</span>'
+            . '<div class="btn-group flex-wrap" role="group" aria-labelledby="as_type_label">';
+        foreach ($icons as $t => $ic) {
+            $o .= '<input type="radio" class="btn-check" name="as_type" id="as_type_' . $t . '" value="' . $t . '" autocomplete="off"' . ($t === 'group' ? ' checked' : '') . '><label class="btn btn-outline-primary" for="as_type_' . $t . '"><i class="fas ' . $ic[0] . ' me-1" aria-hidden="true"></i>' . $ic[1] . '</label>';
+        }
+        $o .= '</div></div><div class="row g-3"><div class="col-md-6" data-pol-target="1">' . rivetRmmPolLazyPick('as', '', 'as_id_group', 0, '', '2. Choose which one', 'as_type') . '</div>'
+            . '<div class="col-sm-6 col-md-3"><label class="form-label" for="as_priority">Priority</label><input type="number" step="1" min="0" max="1000000" class="form-control" id="as_priority" name="priority" value="100" aria-describedby="as_priority_help"><div class="form-text" id="as_priority_help">0 to 1000000. A higher number wins inside the same place.</div></div>'
+            . '<div class="col-sm-6 col-md-3"><div class="form-check mt-md-4 pt-md-2"><input class="form-check-input" type="checkbox" id="as_enforce" name="enforce" value="1" aria-describedby="as_enforce_help"><label class="form-check-label" for="as_enforce">Enforce</label></div><div class="form-text" id="as_enforce_help">Nothing more specific may change these settings.</div></div></div>'
             . '<div class="mt-3"><button type="submit" class="btn btn-primary"><i class="fas fa-link me-1" aria-hidden="true"></i>Assign</button></div></form>';
+    }
+
+    return $o;
+}
+
+/**
+ * "What this policy does" in plain sentences, from the stored settings and the assignments of the policy page (read only, nothing is decided here).
+ *
+ * @param array<string,mixed> $vm rivetRmmPolPoliciesView() of one policy
+ */
+function rivetRmmPolSummary(array $vm): string
+{
+    $p = $vm['policy'];
+    $g = (array) ($vm['global'] ?? []);
+    $li = static fn (string $icon, string $html): string => '<li class="mb-1"><i class="fas ' . $icon . ' fa-fw me-2 text-secondary" aria-hidden="true"></i>' . $html . '</li>';
+    $items = [];
+    foreach ((array) ($p['settings'] ?? []) as $key => $e) {
+        if (!is_array($e) || ($e['mode'] ?? '') === 'inherit') {
+            continue;
+        }
+        $mode = (string) ($e['mode'] ?? '');
+        $val = $e['value'] ?? null;
+        $key = (string) $key;
+        if ($key === 'interval.check_in_s' || $key === 'interval.collect_s') {
+            $what = $key === 'interval.check_in_s' ? 'check in with the server' : 'take their readings';
+            $glob = $key === 'interval.check_in_s' ? ($g['check_in_s'] ?? null) : ($g['collect_s'] ?? null);
+            $items[] = $mode === 'override'
+                ? $li('fa-clock', 'Devices ' . $what . ' every <strong>' . (int) $val . ' seconds</strong>' . ($glob !== null ? ' (the global setting is ' . (int) $glob . ')' : '') . '.')
+                : $li('fa-clock', 'Does not set how often devices ' . $what . '; they use the next policy or the global setting.');
+        } elseif (str_starts_with($key, 'feature.')) {
+            $f = rmmH(RIVET_RMM_POL_FEATURES[substr($key, 8)] ?? substr($key, 8));
+            $items[] = $mode === 'override'
+                ? $li($val === true ? 'fa-toggle-on' : 'fa-toggle-off', ($val === true ? 'Turns <strong>' . $f . '</strong> on' : 'Turns <strong>' . $f . '</strong> off') . '.')
+                : $li('fa-toggle-off', 'Does not decide <strong>' . $f . '</strong>; devices use the next policy or the global setting.');
+        } elseif ($key === 'agent.ring') {
+            $items[] = $li('fa-sync-alt', $mode === 'override' ? 'Puts the devices on the <strong>' . rmmH((string) $val) . '</strong> update ring.' : 'Does not choose an update ring.');
+        } elseif (str_starts_with($key, 'check.')) {
+            $ck = rmmH(substr($key, 6));
+            if ($mode === 'disable') {
+                $items[] = $li('fa-heartbeat', 'Turns off the check <code>' . $ck . '</code>.');
+            } else {
+                $v = is_array($val) ? $val : [];
+                $items[] = $li('fa-heartbeat', 'Runs the check <code>' . $ck . '</code>' . (isset($v['type']) ? ' (' . rmmH(str_replace('_', ' ', (string) $v['type'])) . (isset($v['interval_s']) && $v['interval_s'] !== '' ? ', every ' . (int) $v['interval_s'] . ' seconds' : '') . ')' : '')
+                    . ((string) ($v['os'] ?? '') === 'windows' || (string) ($v['os'] ?? '') === 'linux' ? ' on ' . ucfirst((string) $v['os']) . ' devices only' : '') . '.');
+            }
+        }
+    }
+    $o = '<ul class="list-unstyled mb-3">' . ($items === [] ? $li('fa-minus-circle', '<span class="text-muted">This policy does not change anything yet. Open Settings below and set what it should do.</span>') : implode('', $items)) . '</ul>';
+    $rows = (array) ($vm['assignments'][(int) $p['policy_id']] ?? []);
+    if (!$p['enabled']) {
+        $o .= '<div class="alert alert-secondary py-2 mb-2" role="status"><i class="fas fa-power-off me-1" aria-hidden="true"></i>The policy is <strong>off</strong>: it reaches no device until it is turned on.</div>';
+    }
+    if ($rows === []) {
+        $o .= '<div class="small"><i class="fas fa-link fa-fw me-2 text-secondary" aria-hidden="true"></i><strong>Not assigned</strong>, so it reaches no device. Assign it below.</div>';
+    } else {
+        $word = ['client' => 'department', 'site' => 'site', 'group' => 'group', 'tag' => 'tag', 'device' => 'device'];
+        $names = array_map(static fn (array $a): string => (string) $a['scope_type'] === 'global' ? 'all devices'
+            : (string) preg_replace('/^[A-Za-z]+ /', '', rivetRmmAutoScopeLabel((string) $a['scope_type'], (int) $a['scope_id'], (array) $vm['scope_data'])) . ' (' . ($word[(string) $a['scope_type']] ?? (string) $a['scope_type']) . ')', $rows);
+        $enf = count(array_filter($rows, static fn (array $a): bool => !empty($a['enforce'])));
+        $o .= '<div class="small"><i class="fas fa-link fa-fw me-2 text-secondary" aria-hidden="true"></i>Applies to <strong>' . count($rows) . ' place' . (count($rows) === 1 ? '' : 's') . '</strong>: ' . rmmH(implode(', ', array_slice($names, 0, 4)))
+            . (count($names) > 4 ? ' and ' . (count($names) - 4) . ' more' : '') . ($enf > 0 ? '. ' . $enf . ' enforced' : '') . '.</div>';
     }
 
     return $o;
@@ -1139,7 +1246,9 @@ function rivetRmmPolPoliciesPage(array $vm, array $ctx): string
     $descPlain = rivetRmmPackStrip((string) $p['description'])['text'];
     $o .= rivetRmmAutoHeader((string) $p['name'], 'sliders-h', $acts, ($descPlain !== '' ? rtrim($descPlain, '. ') . '. ' : '') . 'Version ' . (int) $p['version'] . '. ' . ($p['enabled'] ? 'On.' : 'Off: it reaches no device until it is turned on.'));
     $settingsBody = $admin ? rivetRmmPolEditor($vm, $csrf) : rivetRmmPolSettingsTable((array) $p['settings'], 'Settings of this policy');
-    $o .= rivetRmmUiCard('Settings', 'sliders-h', $settingsBody, '', $admin ? '' : '<span class="small text-muted">Read only: only administrators change policies</span>', false, 'pol-settings')
+    $GLOBALS['rmm_auto_extra_js'] = array_merge((array) ($GLOBALS['rmm_auto_extra_js'] ?? []), ['rmm_pol_picker.js']);
+    $o .= rivetRmmUiCard('What this policy does', 'list-ul', rivetRmmPolSummary($vm), '', '', false, 'pol-summary')
+        . rivetRmmUiCard('Settings', 'sliders-h', $settingsBody, '', $admin ? '' : '<span class="small text-muted">Read only: only administrators change policies</span>', false, 'pol-settings')
         . rivetRmmUiCard('Assignments', 'link', rivetRmmPolAssignments($vm, $csrf), '', '', false, 'pol-assignments')
         . rivetRmmUiCard('Versions', 'history', rivetRmmPolVersions($vm), '', '', false, 'pol-versions')
         . rivetRmmUiCard('Explain a device', 'search', rivetRmmPolExplainBox($vm), '', '', false, 'pol-explain-card');
