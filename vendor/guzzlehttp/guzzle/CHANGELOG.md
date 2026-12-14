@@ -3,6 +3,202 @@
 Please refer to [UPGRADING](UPGRADING.md) guide for upgrading to a major version.
 
 
+## 8.7.0 - 2026-12-10
+
+### Added
+
+- Add `crypto_groups` request option to restrict TLS key exchange groups
+
+### Changed
+
+- Classify cURL responses cut off inside the header block as `NetworkException`
+- Classify unanswered stream handler requests as `NetworkException`
+- Reject stream handler response headers cut off by a closed connection
+- Stop the cURL handlers returning an earlier response when the next is cut off
+- Reject whitespace between a response header name and the colon
+- Allow TLS 1.3 for stream handler HTTPS requests sent through a proxy
+- Redact the request body in stream handler exception traces on PHP 8.2+
+- Redact the URL credentials in the cURL handlers' `on_stats` handler statistics
+- Stop the cURL handlers keeping an earlier response when the next never arrives
+- Stop treating the `101` of libcurl's cleartext HTTP/2 upgrade as the response
+- Redact the URL credentials in the stream handler's `debug` output
+- Fail `CurlMultiHandler` transfers in flight when a throwable interrupts them
+
+### Fixed
+
+- Stop libcurl resending streamed request bodies without rewinding them
+- Fix the stream handler returning an interim response as the final response
+- Stop reusing cURL connections after a 417 response to `Expect: 100-continue`
+- Stop reusing cURL connections when a 2xx response precedes the request body
+- Free `CurlHandler` transfers when a raw cURL callback throws
+
+
+## 8.6.5 - 2026-12-09
+
+### Fixed
+
+- Fix every later request failing with cURL error 65 on libcurl 8.14 and 8.15
+- Reject a TLS 1.3 `crypto_method` on the stream handler when PHP lacks TLS 1.3
+- Stop the stream handler mistaking `getaddrinfo` in a URL for a DNS failure
+- Hide the request URI query in stream handler errors when PHP rewrites the URL
+
+
+## 8.6.4 - 2026-12-07
+
+### Security
+
+- Prevent folded or malformed response header lines from being parsed as headers (GHSA-q8xj-qg45-4pvq)
+
+
+## 8.6.3 - 2026-12-07
+
+### Fixed
+
+- Stop the cURL handlers replaying requests when a response header block is cut off
+- Decode stream handler gzip and deflate bodies regardless of case
+- Stop the cURL handlers adding a stale `Content-Length` to decoded responses
+- Stop the cURL handlers replaying unanswered tunneled requests
+
+### Changed
+
+- Adjusted `guzzlehttp/psr7` version constraint to `^3.6.1`
+
+
+## 8.6.2 - 2026-12-01
+
+### Fixed
+
+- Stop libcurl replaying `Expect: 100-continue` requests after a 417 response
+- Ignore `Name` and `Value` attributes when parsing `Set-Cookie` headers
+
+
+## 8.6.1 - 2026-12-01
+
+### Security
+
+- Prevent stream handler proxy credentials from reaching tunneled origins (GHSA-fhrc-5gm6-wm85)
+
+
+## 8.6.0 - 2026-11-22
+
+### Changed
+
+- Adjusted `guzzlehttp/promises` version constraint to `^3.2`
+- Adjusted `guzzlehttp/psr7` version constraint to `^3.6`
+- Remove every case variant when the cURL handlers remove a request header
+- Reject third-party URIs whose string form is malformed or names another origin
+- Reject request header names that are not HTTP tokens in the built-in handlers
+- Reject request methods that are not HTTP tokens in the built-in handlers
+- Redact proxy credentials that libcurl cuts off in cURL errors
+- Redact proxy credentials that libcurl names as the proxy host in cURL errors
+- Decode percent-encoded proxy credentials in the stream handler
+- Allow the raw cURL `CURLOPT_SSL_OPTIONS` option on libcurl 7.83.1 or newer
+- Convert internationalized hosts while parsing URI strings
+
+### Deprecated
+
+- Deprecated request URIs and `base_uri` values that start with a host and port
+- Deprecated `proxy` URLs whose host has non-ASCII data
+
+### Fixed
+
+- Reject cURL multi handler waits with `HandlerClosedException` after its destructor has run
+
+
+## 8.5.6 - 2026-11-21
+
+### Fixed
+
+- Wrap redirect URIs that `guzzlehttp/psr7` rejects in `BadResponseException`
+
+
+## 8.5.5 - 2026-11-21
+
+### Security
+
+- Reject hosts that `idn_conversion` converts to an invalid host (GHSA-2g6w-c7gx-fxj8)
+- Reject invalid hosts before parsing a URI string again (GHSA-2g6w-c7gx-fxj8)
+
+
+## 8.5.4 - 2026-11-20
+
+### Security
+
+- Reject proxy credentials with percent-encoded control characters in the cURL handlers (GHSA-q8h8-pjjq-cq2h)
+- Reject malformed proxy URLs that older libcurl silently skips or misreads (GHSA-q8h8-pjjq-cq2h)
+
+
+## 8.5.3 - 2026-11-20
+
+### Fixed
+
+- Reject hosts longer than 4096 bytes when `idn_conversion` is enabled
+- Fix `idn_conversion` failures escaping as `IntlException` or a PSR-7 exception
+- Stop servers from raising the `guzzlehttp/psr7` host deprecation
+
+### Changed
+
+- Adjusted `guzzlehttp/promises` version constraint to `^3.1.1`
+- Adjusted `guzzlehttp/psr7` version constraint to `^3.5.1`
+
+
+## 8.5.2 - 2026-11-17
+
+### Security
+
+- Exclude URI fragments from stream handler request targets (GHSA-gqx6-m769-3x35)
+
+
+## 8.5.1 - 2026-11-17
+
+### Fixed
+
+- Cancel cURL multi transfers whose synchronous wait throws instead of leaving them running
+- Reject CR, LF, and NUL in request header fields in the built-in handlers
+- Reject CR, LF, and NUL in request methods in the built-in handlers
+
+
+## 8.5.0 - 2026-11-13
+
+### Added
+
+- Add `Utils::setDefaultHandlerFactory()` to replace the default handler
+
+### Changed
+
+- Adjusted `guzzlehttp/psr7` version constraint to `^3.4`
+
+### Deprecated
+
+- Deprecated `Utils::defaultUserAgent()` in favor of `ClientInterface::MAJOR_VERSION`
+- Deprecated `Utils::headersFromLines()`, `Utils::normalizeHeaderKeys()`, `Utils::debugResource()`, and `Utils::normalizeProtocols()`
+
+
+## 8.4.0 - 2026-11-12
+
+### Added
+
+- Add `max_idle_handles` client and cURL handler option to limit idle handles
+
+### Changed
+
+- Adjusted `guzzlehttp/psr7` version constraint to `^3.3`
+- Send longer-path cookies first in the `Cookie` header, like browsers and libcurl
+- Replace stored cookies in place so a refreshed cookie keeps its position in the `Cookie` header
+
+### Fixed
+
+- Fix overlapping stream handler transfers swallowing and mixing up PHP errors
+- Fix the stream handler sending an empty `From` header with no `from` ini set
+
+
+## 8.3.2 - 2026-11-12
+
+### Fixed
+
+- Fix overlapping stream handler transfers leaving the `from` ini setting blank
+
+
 ## 8.3.1 - 2026-10-25
 
 ### Fixed

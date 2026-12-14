@@ -174,7 +174,7 @@ function rivetRmmExecContextField(string $idp, array $offered, string $selected 
     $showSession = $selected === 'current_user';
 
     return '<div class="' . rmmH($colClass) . ' rmm-exec-context" data-rmm-exec-context="' . rmmH($idp) . '"><label class="form-label" for="' . rmmH($idp) . '_ctx">' . rmmH($label) . '</label>'
-        . '<select class="form-select" id="' . rmmH($idp) . '_ctx" name="' . rmmH($name) . '" data-rmm-exec-select="' . rmmH($idp) . '">' . $opts . '</select>'
+        . '<select class="form-select select2" id="' . rmmH($idp) . '_ctx" name="' . rmmH($name) . '" data-rmm-exec-select="' . rmmH($idp) . '">' . $opts . '</select>'
         . (in_array('current_user', $offered, true)
             ? '<div class="mt-2" id="' . rmmH($idp) . '_sess_wrap"' . ($showSession ? '' : ' hidden') . '><label class="form-label small" for="' . rmmH($idp) . '_sess">Session (optional)</label>'
                 . '<input class="form-control" type="text" maxlength="64" id="' . rmmH($idp) . '_sess" name="user_session" value="' . rmmH($session) . '" placeholder="empty = the one signed-in user" autocomplete="off">'

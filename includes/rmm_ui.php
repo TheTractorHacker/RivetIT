@@ -23,6 +23,7 @@ require_once __DIR__ . '/rmm_bootstrap.php';
 require_once __DIR__ . '/rmm_mesh_push.php';   // rc.16: push the MeshCentral agent to an enrolled device (state, buttons, dialogs, the fleet's bulk dialog)
 
 require_once __DIR__ . '/rmm_ui_kit.php';
+require_once __DIR__ . '/rmm_display_name.php';   // rivetRmmDeviceLabel(): the device's custom name
 use RivetCore\Rmm\Authz\RmmAbility;
 
 // ------------------------------------------------------------------ constants and tiny formatters
@@ -457,6 +458,13 @@ function rivetRmmUiPanel(\mysqli $mysqli, int $assetId, int $userId, ?int $devic
     }
     $usable = $dev['revoked_at'] === null && $dev['retired_at'] === null && $dev['link_state'] === 'linked';
 
+    // the custom name lives on the device's link row (asset_rmm_links.tactical_agent_id = 'rivetit:<device id>'); a missing column (DB 2.6.252 not applied) reads as no name
+    $nameLink = ['id' => 0, 'display_name' => ''];
+    $nlr = mysqli_query($mysqli, "SELECT id, display_name FROM asset_rmm_links WHERE asset_id = $assetId AND tactical_agent_id = 'rivetit:" . $deviceId . "' ORDER BY id DESC LIMIT 1");
+    if ($nlr && ($nlrow = mysqli_fetch_assoc($nlr))) {
+        $nameLink = ['id' => (int) $nlrow['id'], 'display_name' => trim((string) $nlrow['display_name'])];
+    }
+
     return [
         'device_id' => $deviceId,
         'asset_id' => $assetId,
@@ -465,6 +473,9 @@ function rivetRmmUiPanel(\mysqli $mysqli, int $assetId, int $userId, ?int $devic
         // RMM Phase 2 and 3 sub-switches (RivetCore 1.0.0-rc.10), from the module's state file: the asset page shows the Policy and Alerting tabs only for these
         'features' => ['policies' => $rmm->featureOn('policies'), 'scripts' => $rmm->featureOn('scripts'), 'alerting' => $rmm->featureOn('alerting'), 'remote_tools' => $rmm->featureOn('remote_tools'), 'patching' => $rmm->featureOn('patching'), 'software_deploy' => $rmm->featureOn('software_deploy'), 'change_monitor' => $rmm->featureOn('change_monitor')],
         'hostname' => (string) $dev['hostname'],
+        'display_name' => $nameLink['display_name'],   // the technician's custom name (asset_rmm_links, DB 2.6.252), '' when none
+        'name_link_id' => $nameLink['id'],
+        'can_name' => $nameLink['id'] > 0 && lookupUserPermission('module_rmm') >= 2,
         'platform' => $platform,
         'os_label' => (string) ($dev['os_version'] ?? ''),
         'arch' => (string) ($dev['arch'] ?? ''),

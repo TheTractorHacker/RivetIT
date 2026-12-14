@@ -18,7 +18,7 @@ function rivetCsScriptRow(string $i, string $name, string $body, int $timeout): 
     $o = '<div class="border rounded p-2 mb-2 cs-script-row">'
         . '<div class="row g-2 align-items-end"><div class="col-sm-6"><label class="form-label small mb-1" for="cs_sn_' . $i . '">Name</label>'
         . '<input type="text" class="form-control form-control-sm" id="cs_sn_' . $i . '" name="cs[scripts][' . $i . '][name]" maxlength="100" value="' . rivetCsH($name) . '" placeholder="for example check_backup_share" autocomplete="off"></div>'
-        . '<div class="col-sm-4"><label class="form-label small mb-1" for="cs_st_' . $i . '">Give up after</label><select class="form-select form-select-sm" id="cs_st_' . $i . '" name="cs[scripts][' . $i . '][timeout_s]">';
+        . '<div class="col-sm-4"><label class="form-label small mb-1" for="cs_st_' . $i . '">Give up after</label><select class="form-select form-select-sm select2" id="cs_st_' . $i . '" name="cs[scripts][' . $i . '][timeout_s]">';
     $opts = RIVET_CS_SCRIPT_TIMEOUTS;
     if (!isset($opts[$timeout])) {
         $opts[$timeout] = $timeout . ' seconds (current)';
@@ -65,7 +65,7 @@ function rivetCsRender(array $st): string
         . '<input type="checkbox" class="form-check-input" id="cs_disk_on" name="cs[disk_on]" value="1"' . ($st['disk']['on'] ? ' checked' : '') . ' aria-describedby="cs_disk_h">'
         . '<label class="form-check-label fw-semibold" for="cs_disk_on">Low disk space</label></div>'
         . '<p class="small text-muted mb-2" id="cs_disk_h">Warns when a disk is running out of room' . ($st['disk']['mount'] !== '' ? ' (watching ' . rivetCsH($st['disk']['mount']) . ' only)' : ' (every disk on the device)') . ', and turns critical at half that much free space.</p>'
-        . '<label class="form-label small mb-1" for="cs_disk_warn">Warn me when less than this is free</label><select class="form-select form-select-sm w-auto mw-100" id="cs_disk_warn" name="cs[disk_warn]">';
+        . '<label class="form-label small mb-1" for="cs_disk_warn">Warn me when less than this is free</label><select class="form-select form-select-sm w-auto mw-100 select2" id="cs_disk_warn" name="cs[disk_warn]">';
     foreach ($warnOpts as $v) {
         $o .= '<option value="' . $v . '"' . ($v === $w ? ' selected' : '') . '>' . $v . '% free' . (in_array($v, RIVET_CS_DISK_CHOICES, true) ? '' : ' (current)') . '</option>';
     }
@@ -114,12 +114,12 @@ function rivetCsRender(array $st): string
     $o .= '</div><label class="form-label small mb-1 mt-2" for="cs_svc_extra">Add another service</label>'
         . '<textarea class="form-control form-control-sm" id="cs_svc_extra" name="cs[svc_extra]" rows="2" maxlength="4000" spellcheck="false" placeholder="One service name per line, for example Spooler or nginx">' . rivetCsH(implode("\n", $others)) . '</textarea>'
         . '<div class="d-flex flex-wrap align-items-center gap-2 mt-1"><label class="small mb-0" for="cs_svc_extra_os">A new service runs on</label>'
-        . '<select class="form-select form-select-sm w-auto" id="cs_svc_extra_os" name="cs[svc_extra_os]"><option value="windows" selected>Windows devices</option><option value="linux">Linux devices</option></select></div>'
+        . '<select class="form-select form-select-sm w-auto select2" id="cs_svc_extra_os" name="cs[svc_extra_os]"><option value="windows" selected>Windows devices</option><option value="linux">Linux devices</option></select></div>'
         . '<div class="form-text">Use the short service name (in Windows, the "Service name" shown in Services; in Linux, the name <code>systemctl</code> uses). A name you add is sent only to devices of the OS chosen here; to change the OS of one already listed, put <code>windows:</code> or <code>linux:</code> in front of its name. One already listed with no OS goes to both.</div></div></div>';
 
     // How often
     $o .= '<div class="col-lg-6"><div class="border rounded p-3 h-100"><label class="fw-semibold mb-1" for="cs_interval">How often to check</label>'
-        . '<p class="small text-muted mb-2" id="cs_iv_h">Shorter means problems show up sooner, longer means less load on the devices and the server.</p><select class="form-select form-select-sm w-auto mw-100" id="cs_interval" name="cs[interval]" aria-describedby="cs_iv_h">';
+        . '<p class="small text-muted mb-2" id="cs_iv_h">Shorter means problems show up sooner, longer means less load on the devices and the server.</p><select class="form-select form-select-sm w-auto mw-100 select2" id="cs_interval" name="cs[interval]" aria-describedby="cs_iv_h">';
     foreach (RIVET_CS_INTERVALS as $s => $l) {
         $o .= '<option value="' . $s . '"' . ((string) $s === $st['interval'] ? ' selected' : '') . '>' . $l . '</option>';
     }

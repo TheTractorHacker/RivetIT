@@ -13360,3 +13360,33 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.249'");
         }
     }
+
+    if ($rivetit_db_version() == '2.6.249') {
+        // DB 2.6.250: subnet, default gateway and DNS servers on a network interface (asset_interfaces), filled by hand or by an RMM that reports them. Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `asset_interfaces`
+            ADD COLUMN IF NOT EXISTS `interface_subnet` varchar(64) DEFAULT NULL AFTER `interface_ipv6`,
+            ADD COLUMN IF NOT EXISTS `interface_gateway` varchar(200) DEFAULT NULL AFTER `interface_subnet`,
+            ADD COLUMN IF NOT EXISTS `interface_dns` varchar(255) DEFAULT NULL AFTER `interface_gateway`");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.250'");
+    }
+
+    if ($rivetit_db_version() == '2.6.250') {
+        // DB 2.6.251: RivetCore 1.0.0-rc.82 (remote access provider seam, Rivet Console redeem path). Runs CoreMigrations::all() (idempotent) BEFORE the new code needs it:
+        // 0058_rmm_client_remote_provider (one new table, no row means mesh). Nothing is switched on: the Rivet Console switch (remote_console) and the remote_providers switch stay
+        // off, and with them off every launch and every redeem behaves exactly as before. Version is NOT advanced when rivet/rivet-core is not installed yet, so the step retries.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.251'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.251') {
+        // DB 2.6.252: a technician-set "custom name" (display name) for an RMM device, on its asset_rmm_links row. Display only: the hostname stays beside it and no sync writes this column.
+        // Additive and idempotent (ADD COLUMN IF NOT EXISTS).
+        mysqli_query($mysqli, "ALTER TABLE `asset_rmm_links` ADD COLUMN IF NOT EXISTS `display_name` varchar(100) DEFAULT NULL AFTER `hostname`");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.252'");
+    }

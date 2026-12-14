@@ -1526,6 +1526,7 @@ if (isset($_POST['add_asset_interface'])) {
             interface_ip         = '$ip',
             interface_nat_ip     = '$nat_ip',
             interface_ipv6       = '$ipv6',
+            $l3_sql
             interface_notes      = '$notes',
             interface_network_id = $network,
             interface_asset_id   = $asset_id
@@ -1650,6 +1651,7 @@ if (isset($_POST['edit_asset_interface'])) {
             interface_ip         = '$ip',
             interface_nat_ip     = '$nat_ip',
             interface_ipv6       = '$ipv6',
+            $l3_sql
             interface_notes      = '$notes',
             interface_network_id = $network
         WHERE interface_id = $interface_id

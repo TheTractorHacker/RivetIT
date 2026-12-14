@@ -163,14 +163,14 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
     <form id="ea-job-form" class="row g-2 mb-3" autocomplete="off">
         <input type="hidden" name="csrf_token" value="<?= $h($_SESSION['csrf_token']) ?>"><input type="hidden" name="device_id" value="<?= $device_id ?>">
         <div class="col-md-3"><label class="form-label small" for="ea-type">Job</label>
-            <select class="form-select form-select-sm" id="ea-type" name="type">
+            <select class="form-select form-select-sm select2" id="ea-type" name="type">
                 <?php if ($can_script) { echo '<option value="powershell">PowerShell script</option>'; } ?>
                 <?php if ($saved) { echo '<option value="saved">Saved script</option>'; } ?>
                 <?php if ($can_saved) { echo '<option value="collect">Collect inventory now</option>'; } ?>
                 <?php if ($can_reboot) { echo '<option value="reboot">Reboot</option>'; } ?>
             </select></div>
         <div class="col-md-5 d-none" id="ea-saved-wrap"><label class="form-label small" for="ea-saved">Saved script</label>
-            <select class="form-select form-select-sm" id="ea-saved" name="script_id"><?php foreach ($saved as $s) { echo '<option value="' . (int) $s['id'] . '">' . $h($s['name']) . '</option>'; } ?></select></div>
+            <select class="form-select form-select-sm select2" id="ea-saved" name="script_id"><?php foreach ($saved as $s) { echo '<option value="' . (int) $s['id'] . '">' . $h($s['name']) . '</option>'; } ?></select></div>
         <div class="col-md-2"><label class="form-label small" for="ea-timeout">Timeout (s)</label><input class="form-control form-control-sm" type="number" id="ea-timeout" name="timeout_s" min="1" max="<?= (int) $cfg['job_max_timeout_s'] ?>" value="<?= (int) $cfg['job_default_timeout_s'] ?>"></div>
         <div class="col-md-12" id="ea-script-wrap"><label class="form-label small" for="ea-script">Script (runs as SYSTEM, output is limited to <?= (int) $cfg['job_output_max_bytes'] ?> bytes and has credentials redacted)</label>
             <textarea class="form-control font-monospace" id="ea-script" name="script" rows="6" spellcheck="false" placeholder="Get-Service | Where-Object Status -eq 'Running' | Select-Object -First 10"></textarea></div>
@@ -243,8 +243,13 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
     var r = document.getElementById('ea-remote');
     // The tab is opened inside the click (a browser blocks one opened after the asynchronous launch call: js/rmm_launch.js), then sent to the session when the launch answers.
     var launch = function (force) {
-        var L = window.RivetRmmLaunch, tab = L.begin();
-        post('remote', force ? {force: '1'} : {}).then(function (d) {
+        var L = window.RivetRmmLaunch, tab = L.begin({console: true});
+        post('remote', L.withConsole(force ? {force: '1'} : {})).then(function (d) {
+            if (d.success && d.console) {
+                // Optional Rivet Console (js/rmm_launch.js): msg() rewrites the line, the panel is appended after it.
+                msg('Remote session ready.', true);
+                if (L.present(d, {host: document.getElementById('ea-msg'), retry: function () { launch(false); }})) { return; }
+            }
             if (d.success && d.url) {
                 if (tab.go(d.url)) { msg('Remote session opened.', true); return; }
                 msg('Your browser blocked the new tab. ', false); document.getElementById('ea-msg').appendChild(L.link(d.url, 'Open remote session'));

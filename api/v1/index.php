@@ -145,6 +145,13 @@ if ($resource === 'openapi' || $resource === 'docs') {
     exit;
 }
 
+// Rivet Console (optional desktop app) public routes: /api/v1/endpoint_console/redeem and /events. Public like the device endpoints (no session, no token row, no CORS), so they sit
+// above the Bearer parsing and the pre-auth body read; the body is a credential and is read only by RivetCore's ConsoleApi (bounded). See api/v1/endpoint_console.php.
+if ($resource === 'endpoint_console') {
+    require __DIR__ . '/endpoint_console.php';
+    exit;
+}
+
 // Device-credential endpoints: the built-in endpoint agent (enroll / check-in / jobs / update download, file transfer chunks, log batches, plus the token-gated installer download). Routed here, above the Bearer parsing and
 // above the pre-auth JSON body read below, because a device credential is not an api_tokens row and that body read has no size
 // ceiling. Each handler authenticates its caller, bounds its own body read and rate-limits itself (agent_device_api.php).

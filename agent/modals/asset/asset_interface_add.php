@@ -164,6 +164,29 @@ ob_start();
                     </div>
                 </div>
 
+                <!-- Subnet / Gateway / DNS -->
+                <div class="form-group">
+                    <label>Subnet Mask</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-project-diagram"></i></span></div>
+                        <input type="text" class="form-control" name="subnet" placeholder="e.g. 255.255.255.0 or /24" maxlength="64" value="">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Default Gateway</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-route"></i></span></div>
+                        <input type="text" class="form-control" name="gateway" placeholder="e.g. 10.1.1.1" maxlength="200" value="">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>DNS Servers</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-server"></i></span></div>
+                        <input type="text" class="form-control" name="dns" placeholder="e.g. 10.1.1.1, 1.1.1.1" maxlength="255" value="">
+                    </div>
+                </div>
+
                 <!-- NAT IP -->
                 <div class="form-group">
                     <label>NAT Address</label>

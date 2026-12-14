@@ -509,10 +509,12 @@ $swLive = $swNum('software_live_install', 0) === 1;
 // Each part is off by default and is guarded so this page still loads on a database that has not been updated yet.
 $rmm_scale_scripts = true;
 $scaleCtx = ['csrf' => $csrf, 'module_on' => $moduleOn, 'features' => (array) $cfg['features'], 'msg' => [], 'old' => []];
-foreach (['remote-tools', 'file-transfer', 'log-collection', 'scale', 'partitioning', 'ext-store', 'datastore'] as $__card) {
+foreach (['remote-tools', 'rivet-console', 'file-transfer', 'log-collection', 'scale', 'partitioning', 'ext-store', 'datastore'] as $__card) {
     [$scaleCtx['msg'][$__card], $scaleCtx['old'][$__card]] = rivetRmmScaleTake($__card);
 }
 $scaleCtx['rs'] = $rmm->remoteSettings()->summary();
+require_once dirname(__DIR__) . '/includes/console_connect.php';
+$scaleCtx['console'] = ['public_url' => $rmm->consoleSettings()->get()['public_url'], 'download_url' => \ITFlow\Platform\PlatformSettings::get($mysqli, RIVET_CONSOLE_DOWNLOAD_KEY, '')];
 $scaleCtx['is_admin'] = $rmm->authorizer()->check((int) $session_user_id, \RivetCore\Rmm\Authz\RmmAbility::ADMIN, 0, false) === null;   // the log-preset baseline button
 $__lvl3 = @mysqli_fetch_row(@mysqli_query($mysqli, 'SELECT config_rmm_remote_manage_lvl3 FROM settings WHERE company_id = 1'));
 $scaleCtx['lvl3'] = (int) ($__lvl3[0] ?? 0) === 1;
@@ -588,7 +590,7 @@ if ($__flags['enabled']) {
 }
 $scaleCtx['ext'] = ['flags' => $__flags, 'buffer' => $__buf];
 foreach (preg_split('/(?=<div class="card mb-3 rmm-scale-card" id=")/', rivetRmmUiScaleCards($scaleCtx), -1, PREG_SPLIT_NO_EMPTY) as $__chunk) {
-    $eaTab(preg_match('/id="(remote-tools|file-transfer)"/', $__chunk) ? 'remote' : 'inventory');
+    $eaTab(preg_match('/id="(remote-tools|rivet-console|file-transfer)"/', $__chunk) ? 'remote' : 'inventory');
     echo $__chunk;
 }
 

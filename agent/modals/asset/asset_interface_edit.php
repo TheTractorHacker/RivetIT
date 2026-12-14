@@ -28,6 +28,9 @@ $interface_mac = nullable_htmlentities($row['interface_mac']);
 $interface_ip = nullable_htmlentities($row['interface_ip']);
 $interface_nat_ip = nullable_htmlentities($row['interface_nat_ip']);
 $interface_ipv6 = nullable_htmlentities($row['interface_ipv6']);
+$interface_subnet = nullable_htmlentities($row['interface_subnet'] ?? '');
+$interface_gateway = nullable_htmlentities($row['interface_gateway'] ?? '');
+$interface_dns = nullable_htmlentities($row['interface_dns'] ?? '');
 $interface_primary = intval($row['interface_primary']);
 $interface_notes = nullable_htmlentities($row['interface_notes']);
 
@@ -251,6 +254,29 @@ ob_start();
                             maxlength="200"
                             value="<?php echo $interface_ipv6; ?>"
                         >
+                    </div>
+                </div>
+
+                <!-- Subnet / Gateway / DNS -->
+                <div class="form-group">
+                    <label>Subnet Mask</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-project-diagram"></i></span></div>
+                        <input type="text" class="form-control" name="subnet" placeholder="e.g. 255.255.255.0 or /24" maxlength="64" value="<?php echo $interface_subnet; ?>">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>Default Gateway</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-route"></i></span></div>
+                        <input type="text" class="form-control" name="gateway" placeholder="e.g. 10.1.1.1" maxlength="200" value="<?php echo $interface_gateway; ?>">
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>DNS Servers</label>
+                    <div class="input-group">
+                        <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-server"></i></span></div>
+                        <input type="text" class="form-control" name="dns" placeholder="e.g. 10.1.1.1, 1.1.1.1" maxlength="255" value="<?php echo $interface_dns; ?>">
                     </div>
                 </div>
 

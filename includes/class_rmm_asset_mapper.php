@@ -697,6 +697,24 @@ class RmmAssetMapper {
                 }
             }
 
+            // Subnet / gateway / DNS as the RMM reports them (Win32_NetworkAdapterConfiguration: IPSubnet and DefaultIPGateway are arrays, one entry per address)
+            $subnet = ''; $gateway = ''; $dnsList = [];
+            $subs = (array) ($nic['IPSubnet'] ?? []);
+            foreach ((array) $ips as $i => $ip) {
+                if (!str_contains((string) $ip, ':') && isset($subs[$i]) && is_string($subs[$i])) { $subnet = $subs[$i]; break; }
+            }
+            foreach ((array) ($nic['DefaultIPGateway'] ?? []) as $g) {
+                if (is_string($g) && filter_var($g, FILTER_VALIDATE_IP)) { $gateway = $g; break; }
+            }
+            foreach ((array) ($nic['DNSServerSearchOrder'] ?? []) as $d) {
+                if (is_string($d) && filter_var($d, FILTER_VALIDATE_IP)) { $dnsList[] = $d; }
+            }
+            $l3 = '';
+            if (function_exists('assetInterfaceHasL3Columns') && assetInterfaceHasL3Columns()) {
+                $l3 = ", interface_subnet='" . mysqli_real_escape_string($m, substr($subnet, 0, 64)) . "', interface_gateway='" . mysqli_real_escape_string($m, $gateway)
+                    . "', interface_dns='" . mysqli_real_escape_string($m, substr(implode(', ', array_slice($dnsList, 0, 4)), 0, 255)) . "'";
+            }
+
             $name = preg_replace('/^\[\d+\]\s*/', '', $caption);
             $name = mysqli_real_escape_string($m, substr($name, 0, 200));
             $type_esc = mysqli_real_escape_string($m, $type);
@@ -724,7 +742,7 @@ class RmmAssetMapper {
                      interface_type='$type_esc',
                      interface_mac='$mac_esc',
                      interface_ip='$ipv4_esc',
-                     interface_ipv6='$ipv6_esc'
+                     interface_ipv6='$ipv6_esc'$l3
                      WHERE interface_id={$existing['interface_id']}"
                 );
             } else {
@@ -735,7 +753,7 @@ class RmmAssetMapper {
                      interface_type='$type_esc',
                      interface_mac='$mac_esc',
                      interface_ip='$ipv4_esc',
-                     interface_ipv6='$ipv6_esc',
+                     interface_ipv6='$ipv6_esc'$l3,
                      interface_primary=0"
                 );
             }

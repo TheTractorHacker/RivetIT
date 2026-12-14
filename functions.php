@@ -6677,3 +6677,31 @@ function formatLocationHoursDisplay(?string $raw): string {
     return implode(' &bull; ', $parts);
 }
 
+/** Subnet / gateway / DNS of an interface: "255.255.255.0", "/24" or "192.168.1.0/24"; one gateway IP; up to 4 comma-separated DNS server IPs. Returns an error string or ''. */
+function validateAssetInterfaceL3($subnet, $gateway, $dns) {
+    if ($subnet !== '' && !preg_match('~^(/?\d{1,3}|(\d{1,3}\.){3}\d{1,3}(/\d{1,2})?|[0-9A-Fa-f:]+/\d{1,3})$~', $subnet)) {
+        return "Subnet is not valid (use e.g. 255.255.255.0, /24 or 192.168.1.0/24)";
+    }
+    if ($gateway !== '' && !filter_var($gateway, FILTER_VALIDATE_IP)) {
+        return "Gateway is not a valid IP address";
+    }
+    if ($dns !== '') {
+        $list = array_filter(array_map('trim', explode(',', $dns)), 'strlen');
+        if (count($list) > 4) { return "DNS: list at most 4 servers, separated by commas"; }
+        foreach ($list as $d) {
+            if (!filter_var($d, FILTER_VALIDATE_IP)) { return "DNS server \"" . $d . "\" is not a valid IP address"; }
+        }
+    }
+    return '';
+}
+
+/** True when asset_interfaces has the subnet/gateway/DNS columns (DB 2.6.147). The save handlers skip them until Update Database has run, instead of failing the whole save. */
+function assetInterfaceHasL3Columns() {
+    global $mysqli;
+    static $has = null;
+    if ($has === null) {
+        $r = mysqli_query($mysqli, "SHOW COLUMNS FROM asset_interfaces LIKE 'interface_gateway'");
+        $has = $r && mysqli_num_rows($r) > 0;
+    }
+    return $has;
+}
