@@ -62,6 +62,9 @@ jobs:
           tools: composer:v2
 
       # vendor/ is only partly committed (packages added after the first commit are installed from composer.lock at deploy time), so install it here too.
+      - name: Install poppler-utils (the KB PDF converter test needs pdftotext)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
       - name: Install the edition's dependencies
         run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
 

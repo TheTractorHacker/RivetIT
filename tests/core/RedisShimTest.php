@@ -16,6 +16,7 @@ final class RedisShimTest extends TestCase
         putenv('RIVETIT_REDIS_HOST=127.0.0.1');
         putenv('RIVETIT_REDIS_PORT=' . $port);
         require_once dirname(__DIR__, 2) . '/includes/redis_functions.php';
+        require_once dirname(__DIR__, 2) . '/includes/redis_guards.php';
         getRedisClient()->flushdb();
     }
 
@@ -25,7 +26,7 @@ final class RedisShimTest extends TestCase
         $b = \ITFlow\Redis\Lock::acquire('shim-job', 30);
         $this->assertTrue($a->held());
         $this->assertFalse($b->held());
-        $this->assertSame(1, (int) getRedisClient()->exists('rivetit:lock:shim-job'));
+        $this->assertSame(1, (int) getRedisClient()->exists(rivetRedisKeyPrefix() . 'lock:shim-job'));
         $a->release();
         [$ran, $v] = \ITFlow\Redis\Lock::run('shim-run', 30, fn () => 7);
         $this->assertTrue($ran);
@@ -36,7 +37,7 @@ final class RedisShimTest extends TestCase
     {
         $this->assertTrue(\ITFlow\Redis\RateLimit::hit('shim', 1, 60)['allowed']);
         $this->assertFalse(\ITFlow\Redis\RateLimit::hit('shim', 1, 60)['allowed']);
-        $this->assertSame(1, (int) getRedisClient()->exists('rivetit:rl:shim'));
+        $this->assertSame(1, (int) getRedisClient()->exists(rivetRedisKeyPrefix() . 'rl:shim'));
     }
 
     public function testRedisSettingsDelegatesStillWork(): void
