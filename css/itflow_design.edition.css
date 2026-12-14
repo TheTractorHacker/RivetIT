@@ -291,3 +291,7 @@ form:has(#scr_from) .btn { height: 2.4rem; display: inline-flex; align-items: ce
 
 /* A single picker's blinking caret only shows once something is typed (the chosen value is hidden then, so the caret sits at the start); before that it sat far to the right of the value. */
 .ts-wrapper.single:not(.ts-typing) > .ts-control > input { caret-color: transparent !important; }
+
+/* RMM Assets: a long custom device name is cut with an ellipsis (full name in the tooltip) instead of widening the table and pushing the row buttons out of view. */
+.rmm-host-name { display: inline-block; max-width: min(15rem, 100%); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+td.rmm-host { max-width: 19rem; }
