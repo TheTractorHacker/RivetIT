@@ -829,7 +829,8 @@ function rivetRmmPolPoliciesView(array $ctx, array $get): array
     foreach ($vm['assignments'][$policyId] as $a) {
         $pairs[] = [(string) $a['scope_type'], (int) $a['scope_id']];
     }
-    if ($dev > 0) {
+    // The explained device's name is only looked up for a device this user may see (the same rule as Core's own 404); any other id stays "#id"
+    if ($dev > 0 && rivetRmmModule($mysqli)->technician()->visibleDevice((int) $ctx['uid'], $dev) !== null) {
         $pairs[] = ['device', $dev];
     }
     $vm['scope_data'] = rivetRmmPolSparseScopeData($mysqli, $pairs);
