@@ -9,6 +9,7 @@ continues unchanged.
 - **Task pop-up opens read-only first.** Opening an existing project task shows its fields as plain values (name, description, priority, status, labels, milestone, assignees, dates, estimate, progress, reminder, repeat, colour) with an Edit button; Save and Cancel go back to the view. The checklist, subtasks, comments and files stay usable without editing, and people who cannot edit tasks get no Edit button. The Reminder and Repeat fields now sit on their own rows, so the repeat number shows three digits and the unit is not clipped (phone width included). No database change.
 
 ### Changed
+- **Agent updates: the ring drop-down in each release row is wide enough.** "pilot" no longer runs into the select arrow.
 - **Indexes for the notification bell and the ticket list (DB 2.6.254, issue #96).** Adds `idx_notifications_user_dismissed` on notifications and `idx_tickets_assigned_closed`, `idx_tickets_contact` and `idx_tickets_number` on tickets. Additive and idempotent; no data changes.
 
 ### Added
