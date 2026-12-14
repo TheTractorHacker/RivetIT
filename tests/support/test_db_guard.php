@@ -16,7 +16,7 @@ if (!function_exists('rivetitTestHostDbReason')) {
     {
         $ids = [];
         foreach (['/run/mysqld/mysqld.sock', '/var/run/mysqld/mysqld.sock', '/run/mysqld/mariadb.sock', '/run/mysqld/mysql.sock', '/tmp/mysql.sock', '/var/lib/mysql/mysql.sock', '/var/lib/mysql/mysqld.sock'] as $s) {
-            $st = @stat($s);
+            $st = file_exists($s) ? stat($s) : false;
             if ($st !== false) {
                 $ids[$st['dev'] . ':' . $st['ino']] = true;
             }
@@ -38,7 +38,7 @@ if (!function_exists('rivetitTestHostDbReason')) {
             if ($eff === '') {
                 return 'no socket was given and mysqli.default_socket is empty, so the connection would go to the host\'s default socket';
             }
-            $st = @stat($eff);
+            $st = file_exists($eff) ? stat($eff) : false;
             if ($st === false) {
                 return null;   // nothing there: the connect will simply fail
             }

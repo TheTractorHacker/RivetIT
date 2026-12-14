@@ -61,7 +61,13 @@ jobs:
           extensions: mysqli, openssl, mbstring, gd, curl
           tools: composer:v2
 
-      # vendor/ is committed to this repository, so the edition itself needs no composer install.
+      # vendor/ is only partly committed (packages added after the first commit are installed from composer.lock at deploy time), so install it here too.
+      - name: Install poppler-utils (the KB PDF converter test needs pdftotext)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      - name: Install the edition's dependencies
+        run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
+
       - name: Resolve the rivet-core ref under test
         id: ref
         # core_ref is a workflow_dispatch input - a free-text field a caller controls. Passed through env: (the
