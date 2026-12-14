@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Added
+- **Asset page: Archive, Unarchive, Delete, Retire device and Revoke device.** A new Manage menu in the asset page header. Archive and Delete use the same permission levels as the assets list; an asset with a computer agent is never archived or deleted while its agent is still live: Archive retires the device first, Delete revokes it first (reason "asset deleted by <user>"), and if RivetCore refuses (no device permission, remote management off) the asset is left alone and the reason is shown. Unarchive never brings a retired or revoked device back (re-enrol needed). Retire device (for a decommissioned computer whose record you keep) and Revoke device (with a reason, for a lost or compromised one) show only to people who may manage devices in that department; assets without a computer agent get only Archive and Delete. Delete asks you to type the asset name. No database change.
+
 ## [26.10.91] - 2026-12-11
 
 - **Fixed: Connect on the RMM Assets list, the asset page and the legacy asset page ignored the Rivet Console** and always opened the MeshCentral web tab. With the Console switched on it now opens the Rivet Console (same single-use link, Download / Open in browser instead / Try again beside it); with it off, or for a device linked through a vendor RMM, nothing changes. `agent/post/rmm_remote.php` returns the console link for endpoint-agent devices.
