@@ -80,6 +80,8 @@
         return v.toFixed(p);
     }
 
+    var TOOLTIP_MAX = 8;   // most series a chart tooltip lists
+
     /* One formatter for tiles, chart readouts, tooltips and axis ticks, so the same
      * number never appears in two different shapes on the same screen. */
     function fmtValue(value, unit, precision) {
@@ -535,7 +537,19 @@
                     // stay readable with sixteen CPU cores in it.
                     legend: { display: false },
                     tooltip: {
+                        // Sixteen cores made the tooltip taller than the chart and cut it off: show the busiest few, busiest first.
+                        itemSort: function (a, b) { return (b.parsed.y || 0) - (a.parsed.y || 0); },
+                        filter: function (item, index, items) {
+                            if (items.length <= TOOLTIP_MAX) { return true; }
+                            var higher = 0;
+                            items.forEach(function (o) { if ((o.parsed.y || 0) > (item.parsed.y || 0)) { higher++; } });
+                            return higher < TOOLTIP_MAX;
+                        },
                         callbacks: {
+                            footer: function (items) {
+                                var total = items.length ? items[0].chart.data.datasets.length : 0;
+                                return total > TOOLTIP_MAX ? '+ ' + (total - TOOLTIP_MAX) + ' more (see the legend)' : '';
+                            },
                             title: function (items) {
                                 return items.length ? (titles[items[0].dataIndex] || '') : '';
                             },
