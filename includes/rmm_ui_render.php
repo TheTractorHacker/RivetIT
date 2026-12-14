@@ -839,7 +839,7 @@ function rivetRmmUiJobs(array $vm, array $userNames): string
 {
     $perm = $vm['perm'];
     $states = ['succeeded' => ['ok', 'Succeeded'], 'failed' => ['crit', 'Failed'], 'timed_out' => ['warn', 'Timed out'], 'cancelled' => ['off', 'Cancelled'], 'expired' => ['off', 'Expired'],
-        'running' => ['info', 'Running'], 'queued' => ['info', 'Queued'], 'refused' => ['crit', 'Refused']];
+        'running' => ['info', 'In progress'], 'queued' => ['info', 'Queued'], 'refused' => ['crit', 'Refused']];
     $rows = '';
     foreach ($vm['jobs'] as $j) {
         $s = $states[$j['state']] ?? ['off', ucfirst((string) $j['state'])];

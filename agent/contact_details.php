@@ -786,7 +786,7 @@ if (isset($_GET['contact_id'])) {
                                                         <i class="fas fa-fw fa-archive me-2"></i>Archive
                                                     </a>
                                                     <a class="dropdown-item text-danger text-bold" href="post.php?delete_asset=<?=  $asset_id ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
-                                                        <i class="fas fa-fw fa-trash me-2"></i>Delete
+                                                        <i class="fas fa-fw fa-trash me-2"></i>Move to Trash
                                                     </a>
                                                 <?php } ?>
                                             </div>

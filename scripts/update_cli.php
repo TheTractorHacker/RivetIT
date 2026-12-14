@@ -141,6 +141,17 @@ if (isset($options['update_db'])) {
     // Now include the update logic
     require_once "../admin/database_updates.php";
 
+    // RivetCore's own migrations (issue #95): only the pending ones run, with or without a numbered step in database_updates.php.
+    require_once "../includes/core_migrations.php";
+    $core_migrations = rivetitRunCoreMigrations($mysqli);
+    if ($core_migrations['applied'] !== []) {
+        echo "RivetCore migrations applied: " . implode(', ', $core_migrations['applied']) . ".\n";
+    }
+    if (!$core_migrations['ok']) {
+        fwrite(STDERR, $core_migrations['message'] . "\n");
+        $core_migrations_failed = true;
+    }
+
     // After database_updates.php has done its job, fetch the updated current DB version again
     $result = mysqli_query($mysqli, "SELECT config_current_database_version FROM settings LIMIT 1");
     $row = mysqli_fetch_assoc($result);
@@ -152,4 +163,10 @@ if (isset($options['update_db'])) {
     } else {
         echo "Database is already at the latest version ($latest_db_version). No updates were applied.\n";
     }
+}
+
+// A failed Core migration must not look like a successful update to whatever ran this (cron, a deploy script).
+if (!empty($core_migrations_failed)) {
+    fwrite(STDERR, "The database update did not finish: a RivetCore migration failed.\n");
+    exit(1);
 }

@@ -82,6 +82,7 @@ switch ($f_os) {
 if ($f_remote === 'tactical') { $where .= " AND arl.tactical_agent_id IS NOT NULL AND arl.tactical_agent_id <> ''"; }
 if ($f_remote === 'mesh')     { $where .= " AND arl.mesh_node_id IS NOT NULL AND arl.mesh_node_id <> ''"; }
 if ($f_remote === 'none')     { $where .= " AND (arl.tactical_agent_id IS NULL OR arl.tactical_agent_id = '') AND (arl.mesh_node_id IS NULL OR arl.mesh_node_id = '')"; }
+$where_base .= " AND a.asset_trashed_at IS NULL";   // assets in the Trash are only listed on the Trash page
 if ($f_arch === 'no')   { $where_base .= " AND a.asset_archived_at IS NULL"; }
 if ($f_arch === 'only') { $where_base .= " AND a.asset_archived_at IS NOT NULL"; }
 foreach ($f_health as $h) {
@@ -518,7 +519,7 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
                 </td>
                 <td><?= '<span class="rmmx-pill rmmx-pill-' . $pill[0] . '">' . $pill[1] . '</span>' ?></td>
                 <td class="rmm-host">
-                    <a href="/agent/asset_details.php?client_id=<?= intval($row['asset_client_id']) ?>&asset_id=<?= intval($row['asset_id']) ?>" class="fw-bold">
+                    <a href="/agent/asset_details.php?client_id=<?= intval($row['asset_client_id']) ?>&asset_id=<?= intval($row['asset_id']) ?>" class="fw-bold rmm-host-name" title="<?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>" aria-label="<?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>">
                         <?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>
                     </a>
                     <?php if ($can_edit_device_name): ?><button type="button" class="btn btn-link btn-sm p-0 ms-1 text-muted js-rmm-edit-name" data-link-id="<?= intval($row['id']) ?>" data-display-name="<?= nullable_htmlentities((string) ($row['display_name'] ?? '')) ?>" data-hostname="<?= nullable_htmlentities((string) $row['hostname']) ?>" data-csrf="<?= nullable_htmlentities((string) $_SESSION['csrf_token']) ?>" title="Set a custom name" aria-label="Edit the name of <?= nullable_htmlentities(rivetRmmDeviceLabel($row)) ?>"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button><?php endif; ?>
@@ -585,11 +586,11 @@ $th = static function (string $key, string $label) use ($f_sort, $f_order, $self
                                 <a class="dropdown-item text-info" href="post.php?restore_asset=<?= intval($row['asset_id']) ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
                                     <i class="fas fa-fw fa-redo me-2"></i>Restore
                                 </a>
-                                <a class="dropdown-item text-danger text-bold confirm-link" data-confirm="Permanently delete <?= nullable_htmlentities($row['hostname']) ?>?" href="post.php?delete_asset=<?= intval($row['asset_id']) ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
-                                    <i class="fas fa-fw fa-trash me-2"></i>Delete
+                                <a class="dropdown-item text-danger text-bold confirm-link" data-confirm="Move <?= nullable_htmlentities($row['hostname']) ?> to the Trash?" href="post.php?delete_asset=<?= intval($row['asset_id']) ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
+                                    <i class="fas fa-fw fa-trash me-2"></i>Move to Trash
                                 </a>
                                 <?php else: ?>
-                                <a class="dropdown-item text-danger confirm-link" data-confirm="Archive <?= nullable_htmlentities($row['hostname']) ?>?" href="post.php?archive_asset=<?= intval($row['asset_id']) ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
+                                <a class="dropdown-item text-danger confirm-link" data-confirm="Archive <?= nullable_htmlentities($row['hostname']) ?>? Its agent keeps working for 30 days, then is retired." href="post.php?archive_asset=<?= intval($row['asset_id']) ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>">
                                     <i class="fas fa-fw fa-archive me-2"></i>Archive
                                 </a>
                                 <?php endif; ?>
