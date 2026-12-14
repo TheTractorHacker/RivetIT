@@ -12,9 +12,13 @@ declare(strict_types=1);
  * DELETE, the same asset_history row, the same logAction), with the same permission levels (passed in as $caps so a test can call it without a session).
  *
  * The rules, in order of importance:
- *  - an asset is never archived or deleted while a LIVE agent device still points at it (archive retires it first, delete revokes it first; if Core refuses, the
- *    asset is left alone and Core's message is shown);
- *  - unarchive never brings a retired or revoked device back (that stays Core's decision, a re-enrolment);
+ *  - ARCHIVE hides the asset at once but does not touch its device: the agent keeps working. ASSET_TRASH_DAYS days after asset_archived_at the daily job
+ *    (cron/asset_trash.php, includes/asset_trash.php) retires the device if the asset is still archived and not in the Trash. Unarchive cancels that.
+ *  - DELETE is a soft delete into the Trash: asset_trashed_at is set (and asset_archived_at, so every list that hides archived assets hides it). Nothing is
+ *    revoked at once. ASSET_TRASH_DAYS days later the daily job revokes the device through Core and only then deletes the asset for good; if Core refuses
+ *    the asset stays in the Trash and the reason is shown (fail closed). "Delete permanently" in the Trash revokes the device first, as the old delete did.
+ *  - "Retire device now" / "Revoke device now" stay available for an immediate cut;
+ *  - restoring or unarchiving never brings a retired or revoked device back (that stays Core's decision, a re-enrolment);
  *  - an asset with no endpoint device (vendor RMM only, or none) gets only the ordinary asset actions.
  */
 
@@ -24,20 +28,24 @@ use RivetCore\Rmm\Authz\RmmAbility;
 use RivetCore\Rmm\Authz\RmmPrincipal;
 use RivetCore\Rmm\RmmModule;
 
-const RIVET_ASSET_LC_DO = ['archive', 'restore', 'delete', 'retire', 'revoke'];
+/** Days an asset stays archived before its agent device is retired, and in the Trash before the device is revoked and the asset deleted for good. Defined once, on purpose not a setting. */
+const ASSET_TRASH_DAYS = 30;
+
+/** archive / restore (unarchive) / delete (move to the Trash) / retire / revoke act on a live asset; trash_restore / purge act on an asset in the Trash. */
+const RIVET_ASSET_LC_DO = ['archive', 'restore', 'delete', 'retire', 'revoke', 'trash_restore', 'purge'];
 const RIVET_ASSET_LC_HANDLER = '/agent/post/rmm_asset_lifecycle.php';
 
 /**
  * The asset and the endpoint device behind it (null when there is none).
  *
- * @return array{asset:array{asset_id:int,asset_name:string,asset_client_id:int,archived:bool},device:array{device_id:int,client_id:int,hostname:string,retired:bool,revoked:bool}|null}|null
+ * @return array{asset:array{asset_id:int,asset_name:string,asset_client_id:int,archived:bool,trashed:bool},device:array{device_id:int,client_id:int,hostname:string,retired:bool,revoked:bool}|null}|null
  */
 function rivetAssetLcLoad(\mysqli $db, int $assetId): ?array
 {
     if ($assetId <= 0) {
         return null;
     }
-    $stmt = mysqli_prepare($db, 'SELECT asset_id, asset_name, asset_client_id, asset_archived_at FROM assets WHERE asset_id = ?');
+    $stmt = mysqli_prepare($db, 'SELECT asset_id, asset_name, asset_client_id, asset_archived_at, asset_trashed_at FROM assets WHERE asset_id = ?');
     if (!$stmt) {
         return null;
     }
@@ -61,7 +69,7 @@ function rivetAssetLcLoad(\mysqli $db, int $assetId): ?array
         }
     }
 
-    return ['asset' => ['asset_id' => (int) $a['asset_id'], 'asset_name' => (string) $a['asset_name'], 'asset_client_id' => (int) $a['asset_client_id'], 'archived' => $a['asset_archived_at'] !== null],
+    return ['asset' => ['asset_id' => (int) $a['asset_id'], 'asset_name' => (string) $a['asset_name'], 'asset_client_id' => (int) $a['asset_client_id'], 'archived' => $a['asset_archived_at'] !== null, 'trashed' => $a['asset_trashed_at'] !== null],
         'device' => $device];
 }
 
@@ -90,16 +98,20 @@ function rivetAssetLcItems(array $st, array $caps, ?RmmModule $rmm, int $userId)
         $items[] = ['do' => $do, 'label' => $label, 'icon' => $icon, 'enabled' => $enabled, 'reason' => $reason, 'danger' => $danger];
     };
     $archived = (bool) $st['asset']['archived'];
+    $trashed = !empty($st['asset']['trashed']);
     $dev = $st['device'];
-    if (!empty($caps['edit'])) {
+    if (!empty($caps['edit']) && !$trashed) {
         $archived ? $add('restore', 'Unarchive asset', 'fa-box-open', true, '', false) : $add('archive', 'Archive asset', 'fa-archive', true, '', false);
+    }
+    if ($trashed && !empty($caps['delete'])) {
+        $add('trash_restore', 'Restore from Trash', 'fa-trash-restore', true, '', false);
     }
     if ($dev !== null && rivetAssetLcCanManage($rmm, $userId, (int) $dev['client_id'])) {
         $add('retire', 'Retire device', 'fa-power-off', !$dev['retired'], 'Already retired', false);
         $add('revoke', 'Revoke device', 'fa-ban', !$dev['revoked'], $dev['retired'] ? 'Already retired' : 'Already revoked', true);
     }
     if (!empty($caps['delete'])) {
-        $add('delete', 'Delete asset', 'fa-trash', true, '', true);
+        $trashed ? $add('purge', 'Delete permanently', 'fa-trash', true, '', true) : $add('delete', 'Move to Trash', 'fa-trash', true, '', true);
     }
 
     return $items;
@@ -118,7 +130,9 @@ function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule 
         return '';
     }
     $pills = '';
-    if ($st['asset']['archived']) {
+    if (!empty($st['asset']['trashed'])) {
+        $pills .= '<span class="badge text-bg-danger" data-lc-pill="trashed"><i class="fas fa-trash me-1" aria-hidden="true"></i>In the Trash</span> ';
+    } elseif ($st['asset']['archived']) {
         $pills .= '<span class="badge text-bg-secondary" data-lc-pill="archived"><i class="fas fa-archive me-1" aria-hidden="true"></i>Archived</span> ';
     }
     if ($withDevicePills && $st['device'] !== null) {
@@ -146,7 +160,7 @@ function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule 
         }
     }
     $drop = $menu === '' ? '' : '<div class="dropdown asset-lifecycle-menu"><button type="button" class="btn btn-outline-secondary ' . rivetAssetLcH($buttonSize) . '" data-bs-toggle="dropdown" data-boundary="window" data-bs-boundary="window"'
-        . ' aria-label="Archive, delete and device actions" title="Archive, delete and device actions"><i class="fas fa-ellipsis-v me-1" aria-hidden="true"></i>Manage</button>'
+        . ' aria-label="Archive, trash and device actions" title="Archive, trash and device actions"><i class="fas fa-ellipsis-v me-1" aria-hidden="true"></i>Manage</button>'
         . '<div class="dropdown-menu dropdown-menu-end dropdown-menu-right" style="max-width:calc(100vw - 2rem);white-space:normal">' . $menu . '</div></div>';
 
     return $pills === '' && $drop === '' ? '' : '<div class="d-inline-flex align-items-center asset-lifecycle ' . rivetAssetLcH($wrapClass) . '" style="gap:6px">' . $pills . $drop . '</div>';
@@ -184,13 +198,82 @@ function rivetAssetLcHistory(\mysqli $db, int $assetId, string $status, string $
     }
 }
 
+/** "Re-enrol needed" sentence for a restored asset whose device was retired or revoked meanwhile (restoring never brings a device back). */
+function rivetAssetLcReenrolNote(?array $dev): string
+{
+    return $dev !== null && ($dev['retired'] || $dev['revoked'])
+        ? ' Its computer agent stays ' . ($dev['retired'] ? 'retired' : 'revoked') . ' (re-enrol needed): the computer must be enrolled again before it is managed.' : '';
+}
+
+/**
+ * Soft delete: into the Trash. asset_archived_at is set too (kept if already set) so everything that hides archived assets hides this one. Only an asset
+ * that is not in the Trash yet is touched, so a second call changes nothing. Shared by the page, the lists, the API and the bulk actions.
+ */
+function rivetAssetLcMoveToTrash(\mysqli $db, int $assetId): bool
+{
+    $stmt = mysqli_prepare($db, 'UPDATE assets SET asset_trashed_at = NOW(), asset_archived_at = COALESCE(asset_archived_at, NOW()), asset_lc_wait = NULL, asset_lc_wait_at = NULL WHERE asset_id = ? AND asset_trashed_at IS NULL');
+    if (!$stmt) {
+        return false;
+    }
+    mysqli_stmt_bind_param($stmt, 'i', $assetId);
+    $ok = mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) === 1;
+    mysqli_stmt_close($stmt);
+
+    return $ok;
+}
+
+/** The one permanent delete (same statement the old delete used; dependent rows go with it through the foreign keys). Only an asset that is in the Trash. */
+function rivetAssetLcDeleteRow(\mysqli $db, int $assetId): bool
+{
+    $stmt = mysqli_prepare($db, 'DELETE FROM assets WHERE asset_id = ? AND asset_trashed_at IS NOT NULL');
+    if (!$stmt) {
+        return false;
+    }
+    mysqli_stmt_bind_param($stmt, 'i', $assetId);
+    $ok = mysqli_stmt_execute($stmt) && mysqli_stmt_affected_rows($stmt) === 1;
+    mysqli_stmt_close($stmt);
+
+    return $ok;
+}
+
+/** The signed-in user's asset permission level check: RivetIT's Assets module (or Tickets/assets/docs), RivetMSP's Tickets/assets/docs module. */
+function rivetAssetLcLevel(int $level): bool
+{
+    return function_exists('itflow_can_assets') ? itflow_can_assets($level) : lookupUserPermission('module_support') >= $level;
+}
+
+/**
+ * rivetAssetLcApply() as the signed-in user: caps from the session, RivetCore module when remote management is on. For agent/post/*.php and the lists.
+ *
+ * @param array{reason?:string,confirm_name?:string,confirmed?:bool} $in
+ * @return array{ok:bool,http:int,message:string,to:string,asset_id:int,client_id:int}
+ */
+function rivetAssetLcApplyAsSession(\mysqli $db, string $do, int $assetId, array $in = []): array
+{
+    global $session_user_id, $session_name, $session_is_admin;
+    $uid = (int) $session_user_id;
+    $caps = [
+        'edit' => rivetAssetLcLevel(2),
+        'delete' => rivetAssetLcLevel(3),
+        'client_ok' => static fn (int $cid): bool => rivetAssetLcClientOk($db, $uid, (bool) $session_is_admin, $cid),
+    ];
+    $rmm = null;
+    try {
+        $rmm = rivetRmmEnabled($db) ? rivetRmmModule($db) : null;
+    } catch (\Throwable $e) {
+        $rmm = null;
+    }
+
+    return rivetAssetLcApply($db, $rmm, rivetRmmPrincipal($uid, (string) $session_name), $caps, $do, $assetId, $in);
+}
+
 /**
  * Do one lifecycle action. $caps: edit (asset edit level), delete (asset delete level), client_ok (callable int client id -> bool: the user's departments).
  * $in: reason (revoke), confirm_name (delete). The result's `message` is plain text (the caller escapes it); `to` says where to go next:
- * `asset` (stay on the asset page) or `list` (the assets list of its department).
+ * `asset` (stay on the asset page), `list` (the assets list of its department) or `trash` (the Trash page).
  *
  * @param array{edit:bool,delete:bool,client_ok:callable(int):bool} $caps
- * @param array{reason?:string,confirm_name?:string} $in
+ * @param array{reason?:string,confirm_name?:string,confirmed?:bool} $in `confirmed` is only ever set by server code that already asked the user (never from a form field)
  * @return array{ok:bool,http:int,message:string,to:string,asset_id:int,client_id:int}
  */
 function rivetAssetLcApply(\mysqli $db, ?RmmModule $rmm, RmmPrincipal $who, array $caps, string $do, int $assetId, array $in = []): array
@@ -216,19 +299,13 @@ function rivetAssetLcApply(\mysqli $db, ?RmmModule $rmm, RmmPrincipal $who, arra
                 return $fail(403, 'You do not have permission to archive assets.', $cid);
             }
             if ($a['archived']) {
-                return $fail(409, "Asset $name is already archived.", $cid);
+                return $fail(409, $a['trashed'] ? "Asset $name is in the Trash." : "Asset $name is already archived.", $cid);
             }
-            $note = '';
-            if ($dev !== null && !$dev['retired']) {
-                $r = rivetAssetLcDevice($rmm, $who, $dev, 'retire');
-                if (!$r['ok']) {
-                    return $fail($r['http'], 'The asset was not archived because its computer agent could not be retired: ' . $r['message'], $cid);
-                }
-                $note = ' Its computer agent was retired.';
-            }
-            mysqli_query($db, 'UPDATE assets SET asset_archived_at = NOW() WHERE asset_id = ' . $assetId);
+            mysqli_query($db, 'UPDATE assets SET asset_archived_at = NOW(), asset_lc_wait = NULL, asset_lc_wait_at = NULL WHERE asset_id = ' . $assetId);
             rivetAssetLcHistory($db, $assetId, 'Archived', "$who_name archived $name");
             logAction('Asset', 'Archive', "$who_name archived asset $name", $cid, $assetId);
+            $note = $dev !== null && !$dev['retired'] && !$dev['revoked']
+                ? ' Its computer agent keeps working and is retired automatically after ' . ASSET_TRASH_DAYS . ' days unless the asset is unarchived (or use Retire device now).' : '';
 
             return $ok("Asset $name archived." . $note, 'list');
 
@@ -236,38 +313,75 @@ function rivetAssetLcApply(\mysqli $db, ?RmmModule $rmm, RmmPrincipal $who, arra
             if (empty($caps['edit'])) {
                 return $fail(403, 'You do not have permission to unarchive assets.', $cid);
             }
+            if ($a['trashed']) {
+                return $fail(409, "Asset $name is in the Trash. Restore it from the Trash.", $cid);
+            }
             if (!$a['archived']) {
                 return $fail(409, "Asset $name is not archived.", $cid);
             }
-            mysqli_query($db, 'UPDATE assets SET asset_archived_at = NULL WHERE asset_id = ' . $assetId);
+            mysqli_query($db, 'UPDATE assets SET asset_archived_at = NULL, asset_lc_wait = NULL, asset_lc_wait_at = NULL WHERE asset_id = ' . $assetId);
             rivetAssetLcHistory($db, $assetId, 'Restored', "$who_name restored $name");
             logAction('Asset', 'Restore', "$who_name restored asset $name", $cid, $assetId);
-            $note = $dev !== null && ($dev['retired'] || $dev['revoked'])
-                ? ' Its computer agent stays ' . ($dev['retired'] ? 'retired' : 'revoked') . ' (re-enrol needed): the computer must be enrolled again before it is managed.' : '';
 
-            return $ok("Asset $name unarchived." . $note);
+            return $ok("Asset $name unarchived." . rivetAssetLcReenrolNote($dev), 'asset');
 
-        case 'delete':
+        case 'delete':   // soft delete: into the Trash. The typed name is still required (unless a server-side caller says the user already confirmed in the list).
             if (empty($caps['delete'])) {
                 return $fail(403, 'You do not have permission to delete assets.', $cid);
             }
-            if (!hash_equals($name, trim((string) ($in['confirm_name'] ?? '')))) {
+            if ($a['trashed']) {
+                return $fail(409, "Asset $name is already in the Trash.", $cid);
+            }
+            if (empty($in['confirmed']) && !hash_equals($name, trim((string) ($in['confirm_name'] ?? '')))) {
+                return $fail(422, 'Type the asset name exactly to confirm. Nothing was moved to the Trash.', $cid);
+            }
+            if (!rivetAssetLcMoveToTrash($db, $assetId)) {
+                return $fail(500, 'The asset could not be moved to the Trash.', $cid);
+            }
+            rivetAssetLcHistory($db, $assetId, 'Trashed', "$who_name moved $name to the Trash");
+            logAction('Asset', 'Trash', "$who_name moved asset $name to the Trash", $cid, $assetId);
+            $note = $dev !== null && !$dev['retired'] && !$dev['revoked']
+                ? ' Its computer agent keeps working until then, and is revoked when the asset is deleted (or use Revoke device now).' : '';
+
+            return $ok("Asset $name moved to the Trash. It is deleted for good after " . ASSET_TRASH_DAYS . ' days; restore it from the Trash until then.' . $note, 'list');
+
+        case 'trash_restore':
+            if (empty($caps['delete'])) {
+                return $fail(403, 'You do not have permission to restore assets from the Trash.', $cid);
+            }
+            if (!$a['trashed']) {
+                return $fail(409, "Asset $name is not in the Trash.", $cid);
+            }
+            mysqli_query($db, 'UPDATE assets SET asset_trashed_at = NULL, asset_archived_at = NULL, asset_lc_wait = NULL, asset_lc_wait_at = NULL WHERE asset_id = ' . $assetId);
+            rivetAssetLcHistory($db, $assetId, 'Restored', "$who_name restored $name from the Trash");
+            logAction('Asset', 'Restore', "$who_name restored asset $name from the Trash", $cid, $assetId);
+
+            return $ok("Asset $name restored from the Trash." . rivetAssetLcReenrolNote($dev), 'asset');
+
+        case 'purge':   // permanent delete, from the Trash only: the device is revoked first, as the old delete did
+            if (empty($caps['delete'])) {
+                return $fail(403, 'You do not have permission to delete assets.', $cid);
+            }
+            if (!$a['trashed']) {
+                return $fail(409, "Asset $name is not in the Trash.", $cid);
+            }
+            if (empty($in['confirmed']) && !hash_equals($name, trim((string) ($in['confirm_name'] ?? '')))) {
                 return $fail(422, 'Type the asset name exactly to confirm the delete. Nothing was deleted.', $cid);
             }
             $note = '';
             if ($dev !== null) {
                 $r = rivetAssetLcDevice($rmm, $who, $dev, 'revoke', "asset deleted by $who_name");
                 if (!$r['ok']) {
-                    return $fail($r['http'], 'The asset was not deleted because its computer agent could not be revoked: ' . $r['message'], $cid);
+                    return $fail($r['http'], "The asset was not deleted (it stays in the Trash) because its computer agent could not be revoked: " . $r['message'], $cid);
                 }
                 $note = $r['did'] ? ' Its computer agent was revoked.' : '';
             }
-            if (!mysqli_query($db, 'DELETE FROM assets WHERE asset_id = ' . $assetId)) {
+            if (!rivetAssetLcDeleteRow($db, $assetId)) {
                 return $fail(500, 'The asset could not be deleted.' . ($note !== '' ? ' Its computer agent was already revoked.' : ''), $cid);
             }
-            logAction('Asset', 'Delete', "$who_name deleted asset $name", $cid, $assetId);
+            logAction('Asset', 'Delete', "$who_name permanently deleted asset $name from the Trash", $cid, $assetId);
 
-            return $ok("Asset $name deleted." . $note, 'list');
+            return $ok("Asset $name deleted permanently." . $note, 'trash');
 
         case 'retire':
         case 'revoke':

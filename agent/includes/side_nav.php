@@ -18,7 +18,7 @@ $section_pages = [
     'work'          => ['projects.php', 'project_details.php', 'calendar.php'],
     'knowledge'     => ['kb_articles.php', 'kb_article.php', 'kb_article_versions.php', 'credentials.php', 'printers.php', 'network_drives.php'],
     'training'      => ['training.php', 'training_courses.php', 'training_course.php', 'training_quiz.php', 'training_banks.php', 'training_paths.php', 'training_achievements.php', 'training_cover_library.php', 'training_preview.php', 'training_dashboard.php', 'training_reports.php', 'training_transcript.php', 'training_assignments.php', 'training_rule.php', 'training_records.php', 'training_record.php', 'training_session.php', 'training_people.php', 'training_item_analysis.php', 'training_revision_compare.php'],
-    'infrastructure'=> ['assets.php', 'asset_details.php', 'locations.php', 'vendors.php', 'software.php', 'domains.php', 'certificates.php', 'price_quotes.php', 'price_quote.php'],
+    'infrastructure'=> ['assets.php', 'asset_details.php', 'asset_trash.php', 'locations.php', 'vendors.php', 'software.php', 'domains.php', 'certificates.php', 'price_quotes.php', 'price_quote.php'],
     'endpoint'      => ['intune_devices.php', 'mdm_devices.php', 'rmm_dashboard.php', 'rmm_fleet.php', 'rmm_add_device.php', 'rmm_groups.php', 'rmm_device_approvals.php', 'rmm_assets.php', 'rmm_asset.php', 'rmm_alerts.php', 'rmm_scripts.php', 'rmm_checks.php', 'network.php', 'firewalls.php',
         // RMM Phase 2 and 3 pages (shown only while the module and the sub-switch are on)
         'rmm_policies.php', 'rmm_script_library.php', 'rmm_schedules.php', 'rmm_approvals.php', 'rmm_exec_control.php', 'rmm_exec_audit.php', 'rmm_fields.php', 'rmm_agent_alerts.php', 'rmm_maintenance.php', 'rmm_escalations.php',
@@ -386,6 +386,12 @@ foreach ($section_pages as $key => $pages) {
                             <span class="dropdown-item-icon"><i class="fas fa-desktop"></i></span>
                             <span class="text-truncate">Assets</span>
                         </a>
+                        <?php if (itflow_can_assets(3)) { ?>
+                        <a href="/agent/asset_trash.php" class="dropdown-item<?php if ($current_page == "asset_trash.php") { echo " active"; } ?>">
+                            <span class="dropdown-item-icon"><i class="fas fa-trash"></i></span>
+                            <span class="text-truncate">Asset Trash</span>
+                        </a>
+                        <?php } ?>
                     </div>
                 </li>
                 <?php } ?>
@@ -401,6 +407,12 @@ foreach ($section_pages as $key => $pages) {
                             <span class="dropdown-item-icon"><i class="fas fa-desktop"></i></span>
                             <span class="text-truncate">Assets</span>
                         </a>
+                        <?php if (itflow_can_assets(3)) { ?>
+                        <a href="/agent/asset_trash.php" class="dropdown-item<?php if ($current_page == "asset_trash.php") { echo " active"; } ?>">
+                            <span class="dropdown-item-icon"><i class="fas fa-trash"></i></span>
+                            <span class="text-truncate">Asset Trash</span>
+                        </a>
+                        <?php } ?>
                         <a href="/agent/locations.php" class="dropdown-item<?php if ($current_page == "locations.php") { echo " active"; } ?>">
                             <span class="dropdown-item-icon"><i class="fas fa-map-marker-alt"></i></span>
                             <span class="text-truncate">Locations</span>
@@ -489,6 +501,7 @@ foreach ($section_pages as $key => $pages) {
                                 }
                             }
                             $nav_add('devices', '/agent/rmm_assets.php', 'Assets', 'fa-desktop', ['rmm_assets.php', 'rmm_asset.php']);
+                            if (itflow_can_assets(3)) { $nav_add('devices', '/agent/asset_trash.php', 'Asset Trash', 'fa-trash', ['asset_trash.php']); }
                             if (empty($nav_scripts_unified)) { $nav_add('automation', '/agent/rmm_scripts.php', 'Scripts', 'fa-code', ['rmm_scripts.php']); }
                             $nav_add('automation', '/agent/rmm_checks.php', 'Check Policies', 'fa-heartbeat', ['rmm_checks.php']);
                             $nav_add('devices', '/agent/network.php', 'Network', 'fa-network-wired', ['network.php', 'firewalls.php']);
