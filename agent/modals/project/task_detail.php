@@ -10,7 +10,7 @@ require_once '../../../includes/project_task_panels.php';
 
 $task_id = intval($_GET['id'] ?? 0);
 
-$ctx = projectTaskContext($mysqli, $task_id);
+$ctx = taskEnforceAccess($mysqli, $task_id);   // IT-RT3-TASK-ACCESS
 if (!$ctx) {
     http_response_code(404);
     header('Content-Type: application/json');
@@ -18,11 +18,9 @@ if (!$ctx) {
     exit;
 }
 $row = $ctx['row'];
-$task_project_id = $ctx['project_id'];
+$task_project_hidden = projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx);   // IT-RT8: decided on the real project, before it is replaced by 0
+$task_project_id = projectTaskVisibleProjectId($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx['project_id']);   // IT-RT3: not another department's project via a global ticket
 $client_id = $ctx['client_id'];
-if ($client_id) {
-    enforceClientAccess($client_id);
-}
 
 $task_name = nullable_htmlentities($row['task_name']);
 $task_priority = projectTaskNormalizePriority($row['task_priority'] ?? 0);
@@ -36,6 +34,9 @@ $can_delete = lookupUserPermission('module_support') >= 3;
 $can_write = lookupUserPermission('module_support') >= 2;
 $ready = projectTaskPhase1Ready($mysqli);
 $labels = $ready ? (projectTaskLabelsByTask($mysqli, [$task_id])[$task_id] ?? []) : [];
+if ($task_project_hidden) {   // IT-RT9: the labels of another department's project are that department's: only the global ones show
+    $labels = array_values(array_filter($labels, static fn($l) => ($l['label_project_id'] ?? null) === null));
+}
 
 // Other (open) projects the person may move this task to
 $move_targets = [];
@@ -83,7 +84,7 @@ ob_start();
             <span class="text-secondary small ms-auto">Created <?= nullable_htmlentities($row['task_created_at']) ?></span>
         </div>
 
-        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row]); ?>
+        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => $task_project_hidden]); ?>
 
         <?php /* Checklist, subtasks, comments, files (DB 2.6.208 / 2.6.209): their own buttons, saved as you go, separate from the form's Save */ ?>
         <?= projectTaskRenderPanels($mysqli, $ctx, ['write' => $can_write, 'user_id' => intval($session_user_id), 'is_admin' => !empty($session_is_admin), 'can_delete_file' => $can_delete || !empty($session_is_admin)]) ?>

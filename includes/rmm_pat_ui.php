@@ -406,12 +406,12 @@ function rivetRmmPatDeviceHtml(array $vm, array $dv): string
     foreach ($assetBase as $k => $v) {
         $filter .= '<input type="hidden" name="' . rmmH($k) . '" value="' . (int) $v . '">';
     }
-    $filter .= '<div class="col-sm-4 col-md-3"><label class="form-label small mb-0" for="pt_status">Show</label><select class="form-select form-select-sm" id="pt_status" name="pt_status">';
+    $filter .= '<div class="col-sm-4 col-md-3"><label class="form-label small mb-0" for="pt_status">Show</label><select class="form-select form-select-sm select2" id="pt_status" name="pt_status">';
     $st = ['missing' => 'Everything still missing'] + RIVET_RMM_PAT_STATUSES + ['all' => 'All'];
     foreach ($st as $k => $w) {
         $filter .= '<option value="' . rmmH($k) . '"' . ($f['status'] === $k ? ' selected' : '') . '>' . rmmH($w) . '</option>';
     }
-    $filter .= '</select></div><div class="col-sm-4 col-md-3"><label class="form-label small mb-0" for="pt_kind">Kind</label><select class="form-select form-select-sm" id="pt_kind" name="pt_kind"><option value="">Any kind</option>';
+    $filter .= '</select></div><div class="col-sm-4 col-md-3"><label class="form-label small mb-0" for="pt_kind">Kind</label><select class="form-select form-select-sm select2" id="pt_kind" name="pt_kind"><option value="">Any kind</option>';
     foreach (RIVET_RMM_PAT_KINDS as $k => $w) {
         $filter .= '<option value="' . rmmH($k) . '"' . ($f['kind'] === $k ? ' selected' : '') . '>' . rmmH($w) . '</option>';
     }
@@ -489,7 +489,7 @@ function rivetRmmPatDecisionButtons(array $perm, array $vm, string $self): strin
     if ($perm['install']) {
         $o .= '<details class="w-100 mt-2"><summary class="small fw-semibold">Install now</summary><div class="pt-2 d-flex flex-wrap align-items-end" style="gap:10px">'
             . '<p class="small text-muted w-100 mb-0" id="pat_now_note">Installs the ticked approved updates (or every approved update) on <strong>' . rmmH($vm['hostname']) . '</strong> only, right now. This does not need the live-installs switch in Administration: that switch only lets the scheduler install by itself on many devices. You confirm each install and it is written to the audit log.</p>'
-            . '<div><label class="form-label small mb-0" for="pat_rb">After a clean install</label><select class="form-select form-select-sm" id="pat_rb" name="reboot_policy"><option value="never">Never restart the device</option><option value="if_required_defer">Report that a restart is needed</option>'
+            . '<div><label class="form-label small mb-0" for="pat_rb">After a clean install</label><select class="form-select form-select-sm select2" id="pat_rb" name="reboot_policy"><option value="never">Never restart the device</option><option value="if_required_defer">Report that a restart is needed</option>'
             . ($perm['reboot'] ? '<option value="if_required_now">Restart the device if needed (5 minutes later)</option>' : '') . '</select></div>'
             . ($perm['reboot'] ? '<div class="form-check mb-1" data-rmm-when="#pat_rb=if_required_now"><input class="form-check-input" type="checkbox" id="pat_rbc" name="confirm_reboot" value="1"><label class="form-check-label small" for="pat_rbc">I confirm the device may restart by itself</label></div>' : '')
             . '<div class="form-check mb-1"><input class="form-check-input" type="checkbox" id="pat_conf" name="confirm" value="1"><label class="form-check-label small" for="pat_conf">I confirm these updates may be installed on ' . rmmH($vm['hostname']) . ' now</label></div>'
@@ -595,12 +595,12 @@ function rivetRmmPatFleetPage(array $vm): string
     $d = $vm['data'];
     $sum = (array) $d['summary'];
     $o .= '<form method="get" action="/agent/rmm_patches.php" class="card card-dark mb-3"><div class="card-body"><div class="row g-2 align-items-end">'
-        . '<div class="col-md-3"><label class="form-label" for="pf_client">Department</label><select class="form-select" id="pf_client" name="client_id"><option value="">All I can see</option>';
+        . '<div class="col-md-3"><label class="form-label" for="pf_client">Department</label><select class="form-select select2" id="pf_client" name="client_id"><option value="">All I can see</option>';
     foreach ($vm['clients'] as $id => $name) {
         $o .= '<option value="' . (int) $id . '"' . ($f['client_id'] === (int) $id ? ' selected' : '') . '>' . rmmH($name) . '</option>';
     }
-    $o .= '</select></div><div class="col-md-2"><label class="form-label" for="pf_os">System</label><select class="form-select" id="pf_os" name="os"><option value="">Any</option><option value="windows"' . ($f['os'] === 'windows' ? ' selected' : '') . '>Windows</option><option value="linux"' . ($f['os'] === 'linux' ? ' selected' : '') . '>Linux</option></select></div>'
-        . '<div class="col-md-2"><label class="form-label" for="pf_by">Group by</label><select class="form-select" id="pf_by" name="group_by">';
+    $o .= '</select></div><div class="col-md-2"><label class="form-label" for="pf_os">System</label><select class="form-select select2" id="pf_os" name="os"><option value="">Any</option><option value="windows"' . ($f['os'] === 'windows' ? ' selected' : '') . '>Windows</option><option value="linux"' . ($f['os'] === 'linux' ? ' selected' : '') . '>Linux</option></select></div>'
+        . '<div class="col-md-2"><label class="form-label" for="pf_by">Group by</label><select class="form-select select2" id="pf_by" name="group_by">';
     foreach (['client' => 'Department', 'site' => 'Site', 'group' => 'Group'] as $k => $w) {
         $o .= '<option value="' . $k . '"' . ($f['group_by'] === $k ? ' selected' : '') . '>' . $w . '</option>';
     }
@@ -758,13 +758,13 @@ function rivetRmmPatUpdatesPage(array $vm): string
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
     $f = $vm['filters'];
-    $o .= '<form method="get" action="' . $self . '" class="card card-dark mb-3"><div class="card-body"><div class="row g-2 align-items-end"><div class="col-md-4"><label class="form-label" for="pu_status">Show updates that are</label><select class="form-select" id="pu_status" name="status">';
+    $o .= '<form method="get" action="' . $self . '" class="card card-dark mb-3"><div class="card-body"><div class="row g-2 align-items-end"><div class="col-md-4"><label class="form-label" for="pu_status">Show updates that are</label><select class="form-select select2" id="pu_status" name="status">';
     foreach (RIVET_RMM_PAT_STATUSES as $k => $w) {
         if ($k !== 'installed') {
             $o .= '<option value="' . $k . '"' . ($f['status'] === $k ? ' selected' : '') . '>' . rmmH($w) . '</option>';
         }
     }
-    $o .= '</select></div><div class="col-md-4"><label class="form-label" for="pu_client">Department</label><select class="form-select" id="pu_client" name="client_id"><option value="">All I can see</option>';
+    $o .= '</select></div><div class="col-md-4"><label class="form-label" for="pu_client">Department</label><select class="form-select select2" id="pu_client" name="client_id"><option value="">All I can see</option>';
     foreach ($vm['clients'] as $id => $name) {
         $o .= '<option value="' . (int) $id . '"' . ($f['client_id'] === (int) $id ? ' selected' : '') . '>' . rmmH($name) . '</option>';
     }
@@ -867,7 +867,7 @@ function rivetRmmPatPoliciesView(array $ctx, array $get): array
 /** One tri-state select for a setting: not set, or a value from the list. @param array<string,string> $opts */
 function rivetRmmPatSelect(string $id, string $name, array $opts, ?string $cur, string $unsetLabel = 'Not set (a broader policy or the safe default decides)'): string
 {
-    $o = '<select class="form-select" id="' . rmmH($id) . '" name="' . rmmH($name) . '"><option value=""' . ($cur === null ? ' selected' : '') . '>' . rmmH($unsetLabel) . '</option>';
+    $o = '<select class="form-select select2" id="' . rmmH($id) . '" name="' . rmmH($name) . '"><option value=""' . ($cur === null ? ' selected' : '') . '>' . rmmH($unsetLabel) . '</option>';
     foreach ($opts as $k => $w) {
         $o .= '<option value="' . rmmH($k) . '"' . ($cur === (string) $k ? ' selected' : '') . '>' . rmmH($w) . '</option>';
     }
@@ -1134,7 +1134,7 @@ function rivetRmmPatRulesCard(array $vm): string
             . '<div class="col-md-4"><label class="form-label small" for="ru_name">Name</label><input class="form-control form-control-sm" id="ru_name" name="name" maxlength="100" required value="' . rmmH($v('name')) . '"></div>'
             . '<div class="col-md-2"><label class="form-label small" for="ru_days">Approve after (days)</label><input class="form-control form-control-sm" type="number" min="0" max="365" id="ru_days" name="after_days" required value="' . (int) $v('after_days', 3) . '"></div>'
             . '<div class="col-md-3"><label class="form-label small" for="ru_ring">Ring (adds its delay)</label>' . str_replace('class="form-select"', 'class="form-select form-select-sm"', rivetRmmPatSelect('ru_ring', 'ring', $ringOpts, $v('ring', '') === '' || $v('ring', '') === null ? null : (string) $v('ring'), 'No ring')) . '</div>'
-            . '<div class="col-md-3"><label class="form-label small" for="ru_client">Applies to</label><select class="form-select form-select-sm" id="ru_client" name="client_id">' . $co . '</select></div>'
+            . '<div class="col-md-3"><label class="form-label small" for="ru_client">Applies to</label><select class="form-select form-select-sm select2" id="ru_client" name="client_id">' . $co . '</select></div>'
             . '<div class="col-12"><span class="form-label small d-block" id="ru_kh">Kinds (none ticked: any)</span><div role="group" aria-labelledby="ru_kh">' . $kb . '</div></div>'
             . '<div class="col-12"><span class="form-label small d-block" id="ru_sh">Severities (none ticked: any)</span><div role="group" aria-labelledby="ru_sh">' . $sb . '</div></div>'
             . '<div class="col-12"><div class="form-check form-switch"><input class="form-check-input" type="checkbox" id="ru_en" name="enabled" value="1"' . ($d !== null ? (!empty($d['enabled']) ? ' checked' : '') : ($e === null || !isset($e['enabled']) || !empty($e['enabled']) ? ' checked' : '')) . '><label class="form-check-label" for="ru_en">Rule is on</label></div></div></div>'

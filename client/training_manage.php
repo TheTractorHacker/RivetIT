@@ -27,31 +27,23 @@ if (!$tp_show_team) {
 }
 
 if (isset($_GET['export']) && $_GET['export'] === 'csv') {
-    $csvSafe = static function ($v): string {
-        $v = (string) $v;
-        return ($v !== '' && strpbrk($v[0], "=+-@\t\r") !== false) ? "'" . $v : $v;
-    };
-    ob_end_clean();
-    header('Content-Type: text/csv; charset=utf-8');
-    header('Content-Disposition: attachment; filename="training-' . date('Y-m-d') . '.csv"');
-    header('X-Content-Type-Options: nosniff');
-    $out = fopen('php://output', 'w');
-    fputcsv($out, ['Person', 'Title', 'Course', 'Required', 'Status', 'Due / expires']);
+    // Training's own CSV writer: RFC 4180 quoting with no backslash escape (a value containing \" used to break out of its cell and start a
+    // new one that began with "="), and the same formula guard everywhere (IT-DS-45).
+    $csvRows = [];
     foreach ($tp_team as $p) {
         if (!isset($tp_team_people[$p['contact_id']])) {
             continue;
         }
-        fputcsv($out, [
-            $csvSafe($tp_team_people[$p['contact_id']]['name'] ?? ''),
-            $csvSafe($tp_team_people[$p['contact_id']]['title'] ?? ''),
-            $csvSafe($p['course']['name']),
+        $csvRows[] = [
+            $tp_team_people[$p['contact_id']]['name'] ?? '',
+            $tp_team_people[$p['contact_id']]['title'] ?? '',
+            $p['course']['name'],
             ($p['required'] && !$p['waived']) ? 'Yes' : 'No',
-            $csvSafe($p['waived'] ? 'Waived' : ($p['label'] !== '' ? $p['label'] : $p['status'])),
-            $csvSafe($tp_when($p)),
-        ]);
+            $p['waived'] ? 'Waived' : ($p['label'] !== '' ? $p['label'] : $p['status']),
+            $tp_when($p),
+        ];
     }
-    fclose($out);
-    exit();
+    \ITFlow\Training\Core\Csv::send('training-' . date('Y-m-d') . '.csv', ['Person', 'Title', 'Course', 'Required', 'Status', 'Due / expires'], $csvRows);
 }
 ?>
 

@@ -63,9 +63,10 @@
 #
 # Rate limiting: `limit_req_zone` MUST live in nginx's http{} context, which
 # this file (a server{} block pair) is not - install.sh must additionally
-# drop the single line
-#   limit_req_zone $binary_remote_addr zone=itflow_login:10m rate=5r/m;
-# into a top-level file under /etc/nginx/conf.d/ (e.g.
+# drop the map + zone (text: deploy/lib/nginx_login_limit.sh, rivetit_login_limit_conf)
+#   map $request_method $itflow_login_key { default ""; POST $binary_remote_addr; }
+#   limit_req_zone $itflow_login_key zone=itflow_login:10m rate=5r/m;
+# (only POST requests are counted, per client address) into a top-level file under /etc/nginx/conf.d/ (e.g.
 # /etc/nginx/conf.d/itflow-rate-limit.conf) once per box, shared by every
 # RivetIT vhost on it - defining the same zone name twice across included
 # files is an nginx startup error, so install.sh should check for an
@@ -112,6 +113,10 @@ server {
     absolute_redirect off;
     port_in_redirect off;
     server_name_in_redirect off;
+    # IT-DS-29: behind the proxy, nginx must see the real client address (login rate limit, access log, fail2ban). The installer
+    # replaces the next line with the real-IP rules for the configured proxy range, or deletes it
+    # when no trusted proxy range was given (X-Forwarded-For is never trusted from an unknown source).
+    # __REAL_IP_RULES__
     # END PROXY-MODE ONLY
 
     ssl_certificate ${SSL_CERT_PATH};

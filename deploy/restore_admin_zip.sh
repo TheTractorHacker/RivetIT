@@ -147,6 +147,7 @@ ADMIN_USER=""
 ADMIN_PASSWORD_FILE=""
 CONFIRM_RESTORE=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
+STRICT_SAFETY_BACKUP=0
 UNATTENDED=0
 
 # Populated later by read_app_config() / extract_zip() / import_database().
@@ -170,6 +171,8 @@ ADMIN_AUTH_VERIFIED=0
 
 PHP_ADMIN_AUTH_SHIM="${SCRIPT_DIR}/lib/admin_auth_check.php"
 PHP_SAFE_ZIP_EXTRACT="${SCRIPT_DIR}/lib/safe_zip_extract.php"
+PHP_INTEGRITY_VERIFY="${SCRIPT_DIR}/lib/backup_integrity_verify.php"
+ALLOW_UNSIGNED=0
 
 print_help() {
     cat <<'EOF'
@@ -221,9 +224,22 @@ Other options:
                               current state before overwriting it. Without
                               this flag a safety backup always runs, using
                               --passphrase-file if given or otherwise a
-                              freshly generated one-off passphrase this
-                              script prints and saves next to that backup.
+                              freshly generated one-off passphrase that
+                              is saved next to that backup (<archive>.passphrase,
+                              600, root-only; it is NOT printed). If it cannot
+                              be saved the safety backup counts as unusable
+                              (--strict-safety-backup then stops the restore).
+  --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
+                              reports a problem with it (exit 3-6, e.g. 5 = its database dump would
+                              be refused). Default: warn loudly and go on (the archive is kept).
   --unattended                 Cron-friendly: log file only, no terminal echo.
+  --allow-unsigned             Restore a zip whose signature is missing or does not verify (zips made before backup signing existed, or
+                              signed under a key you do not have). NEVER the default: only after verifying where the zip came from.
+                              Every other zip is refused before anything is imported (IT-DS-8).
+  --skip-test-import           Do not test-import the dump on an isolated database server before touching the
+                              target. Default: a private temporary server is started for it (or the one named
+                              by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
+                              but fails in the server is refused before anything is dropped.
   --help                       Show this help and exit.
 
 Steps performed, in order: verify --admin-user (if given) against --app-dir's
@@ -258,7 +274,10 @@ parse_args() {
             --admin-password-file=*)  ADMIN_PASSWORD_FILE="${arg#*=}" ;;
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
+            --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
             --unattended)               UNATTENDED=1 ;;
+            --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
+            --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -323,9 +342,11 @@ validate_args() {
 
     command_exists openssl || die "openssl is required (manifest decryption / the pre-restore safety backup) but is not on PATH."
     command_exists mysql || die "The mysql client is required to import the database dump but is not on PATH."
+    mysql_require_sandbox
     command_exists rsync || die "rsync is required to restore uploads/ but is not on PATH. Install it: apt-get install rsync"
     command_exists php || die "php is required (safe zip extraction, manifest parsing, and --admin-user's auth/key-recovery shim) but is not on PATH."
     [[ -f "${PHP_SAFE_ZIP_EXTRACT}" ]] || die "Internal error: ${PHP_SAFE_ZIP_EXTRACT} is missing."
+    [[ -f "${PHP_INTEGRITY_VERIFY}" ]] || die "Internal error: ${PHP_INTEGRITY_VERIFY} is missing."
     php -r 'exit(class_exists("ZipArchive") ? 0 : 1);' || die "PHP's ZipArchive class is not available (php-zip extension missing) — required to safely extract --backup. Install it: apt-get install php-zip"
 }
 
@@ -381,8 +402,9 @@ verify_admin_auth() {
     local out_file err_file
     out_file="$(mktemp)"; register_tmpfile "${out_file}"
     err_file="$(mktemp)"; register_tmpfile "${err_file}"
-    php "${PHP_ADMIN_AUTH_SHIM}" verify "${APP_DIR}" "${ADMIN_USER}" "${ADMIN_PASSWORD_RESOLVED_FILE}" \
-        1>"${out_file}" 2>"${err_file}" || rc=$?
+    # Runs as the web user (it loads the app's config.php/functions.php); the password goes in on stdin because only root can read its file.
+    as_app_user "${APP_DIR}" php "${PHP_ADMIN_AUTH_SHIM}" verify "${APP_DIR}" "${ADMIN_USER}" - \
+        <"${ADMIN_PASSWORD_RESOLVED_FILE}" 1>"${out_file}" 2>"${err_file}" || rc=$?
     local shim_stderr
     shim_stderr="$(cat "${err_file}" 2>/dev/null || true)"
 
@@ -417,8 +439,8 @@ recover_master_key_via_admin() {
     local out_file err_file
     out_file="$(mktemp)"; register_tmpfile "${out_file}"
     err_file="$(mktemp)"; register_tmpfile "${err_file}"
-    php "${PHP_ADMIN_AUTH_SHIM}" recover "${APP_DIR}" "${ADMIN_USER}" "${ADMIN_PASSWORD_RESOLVED_FILE}" \
-        1>"${out_file}" 2>"${err_file}" || rc=$?
+    as_app_user "${APP_DIR}" php "${PHP_ADMIN_AUTH_SHIM}" recover "${APP_DIR}" "${ADMIN_USER}" - \
+        <"${ADMIN_PASSWORD_RESOLVED_FILE}" 1>"${out_file}" 2>"${err_file}" || rc=$?
     local shim_stderr
     shim_stderr="$(cat "${err_file}" 2>/dev/null || true)"
 
@@ -462,40 +484,66 @@ run_pre_restore_backup() {
         generated_passphrase=1
     fi
 
-    local dest="${APP_DIR}/backups"
-    local before_sentinel
-    before_sentinel="$(mktemp)"
-    register_tmpfile "${before_sentinel}"
+    # IT-RT16: the archive is learned from backup.sh itself (--result-file, written inside a root-only directory) and NEVER by scanning
+    # ${APP_DIR}/backups, which the web user can write (a planted decoy archive + a symlink at <decoy>.passphrase made root overwrite any file).
+    local result_dir result_file stage_root
+    # IT-RT17: not inside "$(...)": a die() there only ended the substitution subshell and mktemp then fell back to $TMPDIR or /tmp
+    stage_root="$(rivetit_stage_root)" || die "No trusted root-only staging directory is available (see above); refusing to stage the safety backup's result elsewhere."
+    [[ -n "${stage_root}" ]] || die "No trusted root-only staging directory is available; refusing to stage the safety backup's result elsewhere."
+    result_dir="$(mktemp -d -p "${stage_root}" .restore-result.XXXXXXXX)" || die "Could not create a private result directory in ${stage_root}."
+    chmod 700 "${result_dir}"
+    register_tmpfile "${result_dir}"
+    result_file="${result_dir}/published-archive"
 
     announce "Taking a safety backup of ${APP_DIR}'s CURRENT state via deploy/backup.sh before overwriting anything."
-    if ! "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${safety_passphrase_file}"; then
-        die "Pre-restore safety backup failed (see deploy/backup.sh's output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
-    fi
-    success "Pre-restore safety backup completed successfully."
-
+    local brc=0 verdict
+    "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${safety_passphrase_file}" --result-file="${result_file}" --no-retention || brc=$?
+    verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
+    # IT-RT15: whenever an archive was written (anything but a hard failure) its auto-generated passphrase is saved FIRST, before any verdict can end the run:
+    # it used to be shredded with the tmpfile when the exit-5 abort fired, leaving a written archive nobody could open
+    local passphrase_unsaved=0
     if [[ "${generated_passphrase}" -eq 1 ]]; then
-        local newest
-        newest="$(find "${dest}" -maxdepth 1 -type f -name 'backup-*.tar.gz.enc' -newer "${before_sentinel}" -print 2>/dev/null | sort | tail -n1)"
-        if [[ -n "${newest}" ]]; then
-            local saved="${newest}.passphrase"
-            cp "${safety_passphrase_file}" "${saved}"
-            chmod 600 "${saved}"
-            chown root:root "${saved}"
-            warn "This safety backup's passphrase was auto-generated (no --passphrase-file was given) and saved to ${saved} (600, root-only) — that file is the ONLY copy. Move it somewhere durable if you want to keep this safety backup usable; it will NOT survive past this script's cleanup otherwise being findable only via that saved copy."
-        else
-            warn "Could not identify the safety backup's own output file to save its auto-generated passphrase next to. The passphrase itself was only ever held in a tmpfile that has now been shredded — that safety backup is effectively unrecoverable. Re-run with --passphrase-file next time to avoid this."
+        local newest="" saved
+        if [[ -f "${result_file}" && ! -L "${result_file}" ]]; then newest="$(head -n1 "${result_file}")"; fi
+        if [[ -n "${newest}" ]] && rivetit_safety_archive_ok "${newest}" "${APP_DIR}/backups"; then
+            saved="${newest}.passphrase"
+            # published by rename/link from a root-only staged copy: a symlink or decoy at the final name is replaced, never followed
+            cp -- "${safety_passphrase_file}" "${result_dir}/passphrase.stage"
+            chmod 600 "${result_dir}/passphrase.stage"
+            ( rivetit_publish "${result_dir}/passphrase.stage" "${saved}" ) || warn "Could not save the safety backup's passphrase next to it (${saved}); it is shredded with this run's temp files."
+            if [[ ! -f "${saved}" || -L "${saved}" ]]; then passphrase_unsaved=1; fi   # IT-RT17: an archive nobody can open is no safety net
+            if [[ -f "${saved}" && ! -L "${saved}" ]]; then
+                warn "This safety backup's passphrase was auto-generated (no --passphrase-file was given) and saved to ${saved} (600, root-only) — that file is the ONLY copy. Move it somewhere durable if you want to keep this safety backup usable; it will NOT survive past this script's cleanup otherwise being findable only via that saved copy."
+            fi
+        elif [[ "${verdict}" != "fail" ]]; then
+            passphrase_unsaved=1
+            warn "Could not identify the safety backup's own output file to save its auto-generated passphrase next to. The passphrase itself was only ever held in a tmpfile that has now been shredded — that safety backup is effectively unrestorable. Re-run with --passphrase-file next time to avoid this."
         fi
+    fi
+    if [[ "${passphrase_unsaved}" -eq 1 && "${verdict}" != "fail" ]]; then
+        # IT-RT17: the archive was written but its generated passphrase was not saved anywhere: nobody can open it, so it is NOT a safety net
+        if [[ "${STRICT_SAFETY_BACKUP}" -eq 1 ]]; then
+            die "The pre-restore safety backup was written, but its auto-generated passphrase could not be saved, so nobody can open it (--strict-safety-backup). Aborting the restore entirely; ${APP_DIR} was NOT touched. Re-run with --passphrase-file, or fix what blocks the save."
+        fi
+        warn "The pre-restore safety backup is NOT usable: its auto-generated passphrase could not be saved (see above). Continuing with the restore; there is no way back to the current state. Re-run with --passphrase-file next time."
+    fi
+    if [[ "${verdict}" == "fail" ]]; then
+        die "Pre-restore safety backup failed (deploy/backup.sh exited ${brc}; see its output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
+    elif [[ "${verdict}" == "warn" ]]; then
+        warn "The pre-restore safety backup was written but deploy/backup.sh exited ${brc} (5 = the restore tools would refuse its database dump, 6 = that check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing with the restore; treat that safety archive as possibly NOT restorable. Re-run with --strict-safety-backup to stop in this case."
+    elif [[ "${passphrase_unsaved}" -eq 0 ]]; then
+        success "Pre-restore safety backup completed successfully."
     fi
 }
 
 extract_zip() {
-    announce "Extracting ${BACKUP_FILE} (boundary/symlink-checked via setup_functions.php's safeExtractZip())..."
+    announce "Extracting ${BACKUP_FILE} (boundary/symlink-checked by the root-owned safe_zip_extract.php)..."
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"
 
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${APP_DIR}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
         die "Safe extraction of ${BACKUP_FILE} failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt, contain a path-traversal or symlink entry (rejected for safety), or not actually be an admin-panel backup zip."
     fi
 
@@ -519,18 +567,32 @@ extract_zip() {
 # migration applied after this backup was taken, manual cruft, etc.) — a
 # plain `mysql < db.sql` would silently leave those behind, which is not
 # "an entire 1 to 1 copy".
-import_database() {
-    announce "Importing $(basename "${EXTRACT_DIR}/db.sql") into database '${DB_NAME}'. Every existing table in '${DB_NAME}' is dropped first, then everything db.sql contains is created and loaded."
-    local defaults_file
-    defaults_file="$(mktemp)"
-    chmod 600 "${defaults_file}"
-    register_tmpfile "${defaults_file}"
-    cat > "${defaults_file}" <<EOF
+# restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
+RESTORE_DEFAULTS_FILE=""
+restore_defaults_file() {
+    [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
+    RESTORE_DEFAULTS_FILE="$(mktemp)"
+    chmod 600 "${RESTORE_DEFAULTS_FILE}"
+    register_tmpfile "${RESTORE_DEFAULTS_FILE}"
+    cat > "${RESTORE_DEFAULTS_FILE}" <<EOF
 [client]
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
 EOF
+}
+
+# preflight_database(): IT-RT5 - the statement allowlist and the isolated test import run BEFORE the pre-restore safety backup (a refused dump no
+# longer writes a full backup first). Nothing in the target is touched.
+preflight_database() {
+    restore_defaults_file
+    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${EXTRACT_DIR}/db.sql" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+}
+
+import_database() {
+    announce "Importing $(basename "${EXTRACT_DIR}/db.sql") into database '${DB_NAME}'. Every existing table in '${DB_NAME}' is dropped first, then everything db.sql contains is created and loaded."
+    restore_defaults_file
+    local defaults_file="${RESTORE_DEFAULTS_FILE}"
 
     # Tables AND views (both live in information_schema.tables, VIEWS included — a
     # plain DROP TABLE IF EXISTS on a view name is a no-op in MySQL/MariaDB, so views
@@ -553,14 +615,14 @@ EOF
         drop_count="$(printf '%s\n' "${drop_sql}" | grep -c '^DROP' || true)"
         info "Dropping ${drop_count} existing table(s)/view(s)/routine(s) in '${DB_NAME}' before import..."
         if ! { printf 'SET FOREIGN_KEY_CHECKS = 0;\n%s\nSET FOREIGN_KEY_CHECKS = 1;\n' "${drop_sql}" \
-            | mysql --defaults-extra-file="${defaults_file}" "${DB_NAME}"; }; then
+            | mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}"; }; then
             die "Failed while dropping ${DB_NAME}'s existing tables/views/routines ahead of import. The database may now be partially dropped — investigate manually, or restore the pre-restore safety backup taken at the start of this run."
         fi
     else
         info "No existing tables, views or routines in '${DB_NAME}' to drop."
     fi
 
-    if ! mysql --defaults-extra-file="${defaults_file}" "${DB_NAME}" < "${EXTRACT_DIR}/db.sql"; then
+    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}/db.sql"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored (every old table was already dropped), and no pre-restore safety backup was taken. Investigate manually before running the app."
         else
@@ -571,7 +633,7 @@ EOF
 }
 
 restore_uploads() {
-    announce "Extracting the backup's uploads.zip (boundary/symlink-checked via setup_functions.php's safeExtractZip()) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
+    announce "Extracting the backup's uploads.zip (boundary/symlink-checked by the root-owned safe_zip_extract.php) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
     local uploads_extract
     uploads_extract="$(mktemp -d)"
     register_tmpfile "${uploads_extract}"
@@ -586,23 +648,11 @@ restore_uploads() {
     # extension/content/size checks are deliberately NOT used here.
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${APP_DIR}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
         die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). The database has already been imported at this point — investigate the uploads mismatch manually."
     fi
 
-    mkdir -p "${APP_DIR}/uploads"
-    if ! rsync -a --delete "${uploads_extract}/" "${APP_DIR}/uploads/"; then
-        die "rsync failed while restoring uploads/. The database has already been imported at this point — investigate the uploads/ mismatch manually."
-    fi
-
-    info "Restoring ownership (www-data:www-data) and permissions under ${APP_DIR}/uploads..."
-    chown -R www-data:www-data "${APP_DIR}/uploads"
-    find "${APP_DIR}/uploads" -type d -exec chmod 750 {} +
-    find "${APP_DIR}/uploads" -type f -exec chmod 640 {} +
-    # Same widening install.sh/restore.sh apply: uploads/ needs to stay
-    # writable by the www-data group for the app to save new files into it.
-    chmod -R u+rwX,g+rwX "${APP_DIR}/uploads"
-    success "uploads/ restored."
+    rivetit_sync_uploads "${uploads_extract}" "${APP_DIR}"
 }
 
 # read_manifest_or_skip(): calls lib/common.sh's read_manifest_dir(), except
@@ -643,9 +693,13 @@ main() {
         verify_admin_auth
     fi
 
-    run_pre_restore_backup
     extract_zip
     read_manifest_or_skip
+    # IT-DS-8: nothing from the zip is imported before its signature checks out (candidate keys: the one read from the operator's key file or
+    # the passphrase-opened manifest, then this target's own).
+    rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
+    preflight_database
+    run_pre_restore_backup
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"

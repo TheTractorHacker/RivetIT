@@ -6,12 +6,20 @@ $kb_category_id = intval($_GET['id']);
 
 $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM kb_categories WHERE kb_category_id = $kb_category_id LIMIT 1"));
 
+// IT-RT-IT-TENANT-6: a category of a department this agent may not open is not shown (or its parent / name revealed)
+if (!$row) {
+    http_response_code(404);
+    echo json_encode(['ok' => false, 'error' => 'Category not found.']);
+    exit;
+}
+enforceClientAccess(intval($row['kb_category_client_id']));
+
 $kb_category_name = nullable_htmlentities($row['kb_category_name']);
 $kb_category_parent_id = intval($row['kb_category_parent_id']);
 $kb_category_client_id = intval($row['kb_category_client_id']);
 
 $sql_client_select = mysqli_query($mysqli, "SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL $access_permission_query ORDER BY client_name ASC");
-$sql_parent_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL AND kb_category_id != $kb_category_id ORDER BY kb_category_name ASC");
+$sql_parent_select = mysqli_query($mysqli, "SELECT kb_category_id, kb_category_name FROM kb_categories WHERE kb_category_archived_at IS NULL AND kb_category_id != $kb_category_id" . clientAccessScopeSql('kb_category_client_id') . " ORDER BY kb_category_name ASC");
 
 ob_start();
 

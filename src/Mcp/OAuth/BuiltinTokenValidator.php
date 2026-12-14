@@ -53,11 +53,14 @@ final class BuiltinTokenValidator implements AuthorizationTokenValidatorInterfac
         if (!in_array(OAuthConfig::SCOPE, $scopes, true)) {
             return AuthorizationResult::forbidden('insufficient_scope', 'The token does not carry ' . OAuthConfig::SCOPE . '.', [OAuthConfig::SCOPE]);
         }
-        try {
-            $this->store->touchGrant((int) $row['grant_id']);
-        } catch (\Throwable) { /* bookkeeping only */ }
-
         $userId = (int) $row['user_id'];
+        // IT-RT5: only a use that will be served counts as "last used": a blocked agent's polling client (McpIdentityMiddleware answers 403 mfa_required) kept the consent
+        // looking active in the admin list.
+        try {
+            if ($this->store->userMayUseMcp($userId)) {
+                $this->store->touchGrant((int) $row['grant_id']);
+            }
+        } catch (\Throwable) { /* bookkeeping only */ }
         // Display only; the database already decided. Seconds left come from the database clock, never from parsing a stored time here.
         $exp = time() + max(1, min((int) $row['ttl_left'], OAuthConfig::ACCESS_TTL));
 

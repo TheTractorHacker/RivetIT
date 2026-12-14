@@ -1,6 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
+require_once '../../../includes/credential_reveal_markup.php';
 
 enforceAssetPermission(1);   // Assets (module_assets, DB 2.6.95+) or Tickets, assets & docs (roles audit P4)
 
@@ -147,6 +148,7 @@ $sql_related_credentials = mysqli_query($mysqli, "
         credentials.credential_username,
         credentials.credential_password,
         credentials.credential_otp_secret,
+        credentials.credential_client_id,
         credentials.credential_note,
         credentials.credential_favorite,
         credentials.credential_contact_id,
@@ -155,6 +157,7 @@ $sql_related_credentials = mysqli_query($mysqli, "
     LEFT JOIN credential_tags ON credential_tags.credential_id = credentials.credential_id
     LEFT JOIN tags ON tags.tag_id = credential_tags.tag_id
     WHERE credential_asset_id = $asset_id
+      AND credential_client_id = $client_id   -- IR26: only this department's credentials (same scope as agent/asset_details.php)
       AND credential_archived_at IS NULL
     GROUP BY credentials.credential_id
     ORDER BY credential_name DESC
@@ -539,15 +542,8 @@ ob_start();
                         } else {
                             $credential_uri_display = "$credential_uri";
                         }
-                        $credential_username = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'username'));
-                        if (empty($credential_username)) {
-                            $credential_username_display = "-";
-                        } else {
-                            $credential_username_display = "$credential_username <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>";
-                        }
-                        $credential_password = nullable_htmlentities(decryptCredentialEntry($row['credential_password'], ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null), 'password'));
-                        $credential_otp_secret = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null)));
-                        $credential_id_with_secret = '"' . $row['credential_id'] . '","' . decryptOtpSecret($row['credential_otp_secret'] ?? '', ($row['credentials_credential_id'] ?? $row['credential_id'] ?? null)) . '"';
+                        $credential_username_display = credentialRevealControl($credential_id, 'username');
+                        $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
                         if (empty($credential_otp_secret)) {
                             $otp_display = "-";
                         } else {
@@ -587,10 +583,7 @@ ob_start();
                                 <?php echo $credential_name; ?>
                             </td>
                             <td><?php echo $credential_username_display; ?></td>
-                            <td>
-                                <button class="btn p-0" type="button" data-bs-toggle="popover" data-trigger="focus" data-placement="top" data-content="<?php echo $credential_password; ?>"><i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i></button>
-                                <button type='button' class='btn btn-sm clipboardjs' data-clipboard-text='<?php echo $credential_password; ?>'><i class='far fa-copy text-secondary'></i></button>
-                            </td>
+                            <td><?= credentialRevealControl($credential_id, 'password') ?></td>
                             <td><?php echo $otp_display; ?></td>
                             <td><?php echo $credential_uri_display; ?></td>
                         </tr>
@@ -659,7 +652,7 @@ ob_start();
                         }
                         $ticket_assigned_to = intval($row['ticket_assigned_to']);
                         if (empty($ticket_assigned_to)) {
-                            if ($ticket_status_id == 5) {
+                            if (ticketStatusIsClosedName($mysqli, (int) $ticket_status_id)) {
                                 $ticket_assigned_to_display = "<p>Not Assigned</p>";
                             } else {
                                 $ticket_assigned_to_display = "<p class='text-danger'>Not Assigned</p>";

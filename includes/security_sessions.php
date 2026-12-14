@@ -117,7 +117,12 @@ if (!function_exists('secSessionLimits')) {
 
                     return true;
                 }
-                // row deleted, or it belongs to someone else: fall through and register afresh
+                if (!$r) {
+                    // IT-DS-142: the row this session was registered under is gone (revoked, then purged by the nightly
+                    // secSessionPurge). Fail closed: re-registering would silently revive a session that was signed out.
+                    return false;
+                }
+                // the row belongs to someone else: fall through and register afresh
             }
 
             secSessionRegister($mysqli, $userId);
@@ -206,6 +211,15 @@ if (!function_exists('secSessionLimits')) {
             @mysqli_query($mysqli, "UPDATE user_sessions SET session_revoked_at = COALESCE(session_revoked_at, NOW()), session_revoked_reason = COALESCE(session_revoked_reason, '$why') WHERE session_row_id = $rowId");
         }
         $notice = ['idle' => 'You were signed out after a period of inactivity.', 'absolute' => 'Your session reached its maximum length. Please sign in again.', 'revoked' => 'This session was signed out from another place.'][$reason] ?? '';
+        if ($reason === 'revoked' && !empty($_COOKIE['rememberme']) && is_string($_COOKIE['rememberme'])) {
+            // IT-DS-143: revoking a session must also cut this device's remember-me token, or auth_check.php signs it straight back in.
+            $rmHash = hash('sha256', $_COOKIE['rememberme']);
+            @mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_token = '$rmHash'");
+            if (!headers_sent()) {
+                setcookie('rememberme', '', time() - 3600, '/', '', true, true);
+            }
+            unset($_COOKIE['rememberme']);
+        }
         $_SESSION = [];
         if (session_status() === PHP_SESSION_ACTIVE) {
             session_regenerate_id(true);

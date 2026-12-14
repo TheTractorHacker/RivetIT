@@ -150,6 +150,28 @@ if (!function_exists('itflow_role_catalog')) {
                     1 => 'Open remote sessions, reboot devices and run commands.',
                 ],
             ],
+            'module_rmm_exec_final' => [
+                'group' => 'it',
+                'label' => 'RMM final approval',
+                'about' => 'The last approval of a System script run asked for by a technician (administrators always may).',
+                'flag' => true,
+                'sub' => true,
+                'levels' => [
+                    0 => 'Can\'t give the final approval.',
+                    1 => 'Give the final approval of script runs.',
+                ],
+            ],
+            'module_rmm_exec_control' => [
+                'group' => 'it',
+                'label' => 'RMM execution control',
+                'about' => 'Read the script execution audit trail and suspend script execution (the emergency stop).',
+                'sub' => true,
+                'levels' => [
+                    0 => 'No audit trail, no suspension.',
+                    1 => 'Read the execution audit trail.',
+                    2 => 'Read the audit trail and suspend or resume execution.',
+                ],
+            ],
 
             // ---- Business ----
             'module_sales' => [

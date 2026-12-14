@@ -1,5 +1,7 @@
 # RivetIT + RivetMSP roadmap (DRAFT)
 
+> Latest status: see **Status update, 2026-12-07** below the table.
+
 Drafted 2026-10-04. **Draft status:** the port list (§2) comes from a directory diff of `agent/` and `api/v1/`
 between the two trees. The competitor matrix (§3) comes from general product knowledge, not a fresh review of each
 vendor, and the "have it?" column for RivetMSP is mostly inferred from file names. Treat every cell marked `?` as
@@ -15,6 +17,56 @@ needing a check before it becomes a ticket.
 
 Because there is no shared history, **every port is a patch, not a merge** (see `MSP_DESIGN_PORT_PLAN.md`). The
 MSP is live and its cron sends client mail, so each port ships behind a settings toggle, default off.
+
+---
+
+## Status update, 2026-12-07
+
+This section is newer than the rest of the document. The sections below were drafted 2026-10-04 and have not been fully
+re-checked; where they disagree with this section, this section wins. Items marked **planned** have no code yet.
+
+### Direction changes
+
+1. **Native remote access (planned, assessment in progress).** Build a first-party remote desktop, terminal and file
+   transfer inside the existing Go endpoint agent, signalled through RivetCore, so MeshCentral stops being a hard
+   dependency. MeshCentral stays as a selectable provider (existing installs keep working, with a documented migration
+   and rollback path). Nothing is production-ready until it passes lab tests on Windows, Linux and macOS; Windows
+   secure-desktop, Wayland and macOS permission limits will be documented, not hidden. Phase 1 (architecture
+   assessment, licence review, ADR, threat model) comes first and needs approval before any build.
+2. **Mesh companion agent and edition "Connect" prompts are on hold** until the assessment decides whether native
+   replaces them. The Rivet Console (Windows technician app) may be reused as the native viewer.
+3. **Enterprise hardening of the credential vault and sign-in (planned).** Order of work:
+   1. passkey-accepted vault step-up with a sliding re-check window;
+   2. durable PHP session storage so staff are not signed out unexpectedly;
+   3. finish the vault v3 migration and retire the legacy master key;
+   4. external KMS wrapping of the vault data key (AWS KMS, Azure Key Vault or HashiCorp Vault);
+   5. SSO gaps: group-to-role mapping, provisioning and deprovisioning, and how an SSO-only agent unlocks the vault.
+   The vault stays in the main application; a separate credentials service is revisited only for multi-tenant hosting.
+4. **Agent SSO exists.** OpenID Connect sign-in for staff is built (off by default, linked accounts only, administrators
+   excluded, local two-factor still applies, vault stays locked after SSO). Tested against Authentik, Keycloak and Ory
+   Hydra. Group mapping and automatic offboarding are not built.
+
+### Recently done (details in CHANGELOG.md)
+
+- RivetCore 1.0 release-candidate line through rc.81, including job-state hardening and an RMM job state table
+  (`docs/rmm/JOB_STATES.md`) used as the authority for state transitions.
+- Encrypted in-app backups, restore drill, and automatic UniFi and Google Workspace sync.
+- RivetDocs integration removed (it was an optional add-on that was never completed).
+
+### In review or prepared, not yet merged
+
+- RivetCore Dec-6 red-team fixes (medium and high findings in the exec, agent and mesh areas): prepared on a branch,
+  seven review rounds done, waiting on a release decision. Windows changes are unverified.
+- Asset lifecycle and Trash work in both editions.
+- Database index migration for the hottest tables (notifications, tickets); measured on a scratch database, not yet
+  written as a migration.
+
+### Known gaps carried forward
+
+- The RivetIT Update App does not run Composer or Core migrations when the Core version changes.
+- Several RMM wishlist items: patch compliance buckets, CVE view, bulk update deployment, per-endpoint tabs, RMM
+  dashboard, storage tab (RivetCore #149).
+- RivetMSP still pins an older RivetCore and lacks the patch UI.
 
 ---
 

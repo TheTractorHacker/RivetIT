@@ -124,11 +124,11 @@ ob_start();
 </form>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 (function () {
-    var EXISTING_CONDITIONS = <?= json_encode($conditions) ?>;
-    var EXISTING_ACTIONS    = <?= json_encode($actions) ?>;
-    var CATEGORIES = <?= json_encode($categories) ?>;
-    var WORKSHEET_TEMPLATES = <?= json_encode($worksheet_templates) ?>;
-    var SCRIPTS = <?= json_encode($scripts) ?>;
+    var EXISTING_CONDITIONS = <?= json_encode($conditions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var EXISTING_ACTIONS    = <?= json_encode($actions, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var CATEGORIES = <?= json_encode($categories, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var WORKSHEET_TEMPLATES = <?= json_encode($worksheet_templates, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
+    var SCRIPTS = <?= json_encode($scripts, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
 
     var FIELD_OPTIONS = {
         schedule: [

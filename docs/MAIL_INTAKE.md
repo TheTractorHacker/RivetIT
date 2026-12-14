@@ -168,3 +168,12 @@ Admin > Mailboxes > **Mail intake settings** (stored in `mail_intake_settings`, 
 
 - `php tests/mail_intake_parser.php` - golden `.eml` tests (`tests/fixtures/mail/*.eml`, expected results in `tests/fixtures/mail/expected/*.json`; `UPDATE_GOLDEN=1` regenerates them), no database or mailbox needed.
 - `RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=<scratch> php tests/mail_intake_db.php` - migration, dedupe, threading, poison counter, the real `processInboundMessage()` glue, queue reaper / back-off / rate limit, health alerts, and real `cron/mail_queue.php` runs against a local SMTP sink. Scratch databases only.
+
+## Inbound sender verification (IT-DS-47)
+
+Each inbound message is checked with the receiving server's Authentication-Results (only for the authserv-ids listed under Admin > Mailboxes), our own DKIM check, and, when the MX is declared trusted, our own SPF check. What happens when nothing aligned passed depends on the From domain's DMARC policy:
+
+- **p=quarantine / reject:** a failed check holds the mail under Mail requests (Failed authentication); mail nobody vouched for is held too (Unauthenticated).
+- **p=none or no DMARC record:** the mail is processed normally. When a DKIM or SPF check *failed* (a mailing-list footer, Safe Links rewriting or Exchange re-encoding breaks valid signatures), the ticket gets an internal System note "Sender not verified: DKIM signature did not validate" and unknown-sender requests show a "Sender not verified" badge. The Mailbox setting "Hold the mail under Mail requests when its DKIM or SPF check failed" (`mail_auth_hold_unenforced_failures`, off by default) holds those too.
+- Only an SPF failure for an envelope domain aligned with the From domain counts as a failure; an unaligned one (ESP, forwarding) is ignored.
+- **DNS error:** when the DMARC lookup itself fails the mail is held with the reason "DNS error", the administrators are alerted (at most once an hour) and the mail cron re-checks the held messages when DNS answers again: they are released from the hold or kept with their true reason. A held message can also be converted from Mail requests at any time.

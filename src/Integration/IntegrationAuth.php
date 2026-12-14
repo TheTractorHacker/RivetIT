@@ -236,6 +236,40 @@ final class IntegrationAuth
         return rivetitApiKeyIpAllowed($allowlist, $ip);
     }
 
+    /**
+     * IT-RT9: true when the client has an address allow-list and $ip is on it. Such a request comes from an address the administrator named, so it is throttled on its
+     * EXACT address and not on the shared bucket (an IPv6 /64, or a hosting network): a stranger in the same /64 who spends the bucket's failure budget must not lock the
+     * integration out. A stranger cannot be on the list, so for him nothing changes.
+     */
+    public static function listedAddress(?string $allowlist, string $ip): bool
+    {
+        if ($allowlist === null || trim($allowlist) === '' || !self::ipAllowed($allowlist, $ip)) {
+            return false;
+        }
+        // IT-RT10: only an entry that names ONE address counts. Anywhere inside a CIDR range ("2001:db8:1::/64", "10.0.0.0/8") is not "the address the administrator named":
+        // every address of the range would get a fresh per-address counter, i.e. unlimited guesses for a host inside a wide range.
+        $want = @inet_pton($ip);
+        if ($want === false) {
+            return false;
+        }
+        foreach (preg_split('/[\s,;]+/', trim($allowlist), -1, PREG_SPLIT_NO_EMPTY) ?: [] as $entry) {
+            $addr = $entry;
+            if (str_contains($entry, '/')) {
+                [$addr, $len] = explode('/', $entry, 2);
+                $max = str_contains($addr, ':') ? 128 : 32;
+                if (!ctype_digit($len) || (int) $len !== $max) {
+                    continue;   // a real range
+                }
+            }
+            $bin = @inet_pton($addr);
+            if ($bin !== false && $bin === $want) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // ---- client / secret management (admin page) ----------------------------------------------------------------------
 
     public static function newSecret(): string
@@ -390,8 +424,8 @@ final class IntegrationAuth
      */
     public static function authenticate(\mysqli $db, string $clientUid, string $secret, string $ip): ?array
     {
-        static $dummy = null;
-        $dummy ??= password_hash('dummy-secret-for-timing', PASSWORD_DEFAULT);
+        // IT-RT6: a precomputed hash (bcrypt, the cost PASSWORD_DEFAULT gives real secrets): hashing a fresh dummy on every request doubled the cost of each refusal
+        $dummy = '$2y$12$JIlvHGfgGl2sY95rz3Zya.GAT0B6Ewtp5zSOnDI.pMHHVHSSW8DbO';
         $client = preg_match('/^ic_[0-9a-f]{20}$/D', $clientUid) === 1
             ? self::one($db, "SELECT * FROM integration_clients WHERE client_uid = ?", 's', [$clientUid]) : null;
         $secrets = $client === null ? [] : self::all($db, "SELECT secret_id, secret_hash FROM integration_client_secrets
@@ -413,19 +447,33 @@ final class IntegrationAuth
         return [$client, $matched];
     }
 
-    /** Failed token requests from this IP (optionally for one client) in the last 10 minutes; the throttle reads the audit log. */
+    /**
+     * Failed token requests from this address BUCKET (an IPv4 address, or an IPv6 /64) in the last 10 minutes, optionally for one client; the throttle reads
+     * the audit log. IT-RT6: $ip is the raw address or the bucket key; rows are matched by bucket, not by exact address.
+     */
     public static function recentFailures(\mysqli $db, string $ip, ?int $clientId): int
     {
-        $sql = "SELECT COUNT(*) AS n FROM logs WHERE log_type = 'Integration Token' AND log_action = 'Failed' AND log_ip = ?
-            AND log_created_at > (NOW() - INTERVAL 10 MINUTE)";
-        $types = 's';
-        $p = [substr($ip, 0, 45)];
+        $bucket = function_exists('rivetAddressBucket') ? rivetAddressBucket($ip) : $ip;
+        $floor = function_exists('rivetLogsFloorIdSince') ? rivetLogsFloorIdSince($db, 600) : 0;
+        // IT-RT7: the address bucket is matched in SQL (rivetBucketSql), so one row comes back whatever the number of failing addresses
+        $bucketSql = function_exists('rivetBucketSql') ? rivetBucketSql($bucket) : '1';
+        $sql = "SELECT COUNT(*) AS n FROM logs WHERE log_id > ? AND log_type = 'Integration Token' AND log_action = 'Failed'
+            AND log_created_at > (" . self::logNow($db) . " - INTERVAL 10 MINUTE) AND " . $bucketSql;
+        $types = 'i';
+        $p = [$floor];
         if ($clientId !== null) {
             $sql .= ' AND log_entity_id = ?';
             $types .= 'i';
             $p[] = $clientId;
         }
-        return (int) (self::one($db, $sql, $types, $p)['n'] ?? 0);
+        $n = (int) (self::one($db, $sql, $types, $p)['n'] ?? 0);
+        return $n;
+    }
+
+    /** "now" on the clock the log rows are stamped with (the company zone), or NOW() when that cannot be resolved. */
+    private static function logNow(\mysqli $db): string
+    {
+        return function_exists('rivetGuardNow') ? rivetGuardNow($db) : 'NOW()';
     }
 
     /** One audit line (logs table plus the structured audit trail when available). Never put a secret or token in $description. */
@@ -435,7 +483,8 @@ final class IntegrationAuth
         $ua = substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250);
         $ip = substr($ip, 0, 45);
         try {
-            $st = $db->prepare('INSERT INTO logs SET log_type = ?, log_action = ?, log_description = ?, log_ip = ?, log_user_agent = ?, log_entity_id = ?');
+            // IT-RT5: stamped on the company clock like every other log row (rivetLogClockSql), not the connection's zone: the sign-in counters search the log by time.
+            $st = $db->prepare('INSERT INTO logs SET log_type = ?, log_action = ?, log_description = ?, log_ip = ?, log_user_agent = ?, log_entity_id = ?' . (function_exists('rivetLogClockSql') ? rivetLogClockSql($db) : ''));
             $st->bind_param('sssssi', $type, $action, $desc, $ip, $ua, $clientId);
             $st->execute();
             $st->close();

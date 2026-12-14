@@ -89,6 +89,12 @@ if (!$request['ok']) {
     if (isset($request['fatal'])) {
         $render_error($request['fatal'], (int) ($request['status'] ?? 400));
     }
+    // IT-DS-61: only an administrator-added client is trusted with an automatic redirect, and only that. A client that registered itself
+    // (dynamic registration) or is named by a metadata document is "registered" but not trusted, and this runs before anyone signs in, so
+    // redirecting would make this host a bounce to any address an unknown party registered (RFC 9700 4.11.2): show the error here instead.
+    if (($request['registration_type'] ?? '') !== 'manual') {
+        $render_error((string) ($request['description'] ?? 'The request is not valid.'), 400);
+    }
     // The client and redirect URI are verified: report the error to the client (RFC 6749 4.1.2.1), with state and iss.
     header('Location: ' . $service->redirectUrl($request['redirect_uri'], ['error' => $request['error'], 'error_description' => $request['description']], $request['state']));
     http_response_code(302);

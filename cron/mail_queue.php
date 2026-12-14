@@ -85,7 +85,9 @@ if ($config_enable_cron == 0) {
     exit("Cron: is not enabled -- Quitting..");
 }
 
-if (empty($config_smtp_provider)) {
+// IT-RT11: mailConfigured() (includes/project_tasks.php) says mail is on when a host OR a provider is set; an older install with only a host (provider NULL) sends as standard SMTP below
+// ($config_smtp_provider ?: 'standard_smtp'), so it must not be skipped here (approval mail was queued as "sent" and never left)
+if (empty($config_smtp_provider) && empty($config_smtp_host)) {
     logApp("Cron-Mail-Queue", "info", "SMTP sending skipped: provider not configured.");
     exit(0);
 }
@@ -449,6 +451,8 @@ function deliverQueueRow(array $row): bool {
         );
 
         mysqli_query($mysqli, "UPDATE email_queue SET email_status = 3, email_sent_at = NOW(), email_started_at = NULL, email_attempts = $email_attempts WHERE email_id = $email_id");
+        // IT-DS-84: a credential share link carries its decryption key in the fragment; do not keep it once the mail is out.
+        mailQueueScrubSentShareKey($mysqli, (int) $email_id, (string) $row['email_content']);
         // The message is out: its attachment copies are not kept (they are only needed to send it).
         if ($queue_attachments) {
             mysqli_query($mysqli, "DELETE FROM email_queue_attachments WHERE attachment_email_id = $email_id");
@@ -468,6 +472,15 @@ function deliverQueueRow(array $row): bool {
 /** =======================================================================
  *  SEND: status = 0 (Queued)
  * ======================================================================= */
+// IT-RT12: a host-only install (host set, provider empty) used to quit above without sending, while every caller kept queueing; since IT-RT11 it sends. Whatever has waited
+// there unsent for more than 48 hours (ticket notices, approval links, login alerts for contacts or departments that may have changed since) is cancelled, not delivered
+// months late. Only for host-only installs: with a provider set the queue was being worked and an old row is a real retry.
+if (empty($config_smtp_provider) && !empty($config_smtp_host)) {
+    mysqli_query($mysqli, "UPDATE email_queue SET email_status = 2, email_attempts = " . MailQueuePolicy::PERMANENT . ", email_failed_at = NOW() WHERE email_status = 0 AND email_queued_at < (NOW() - INTERVAL 48 HOUR)");
+    if (mysqli_affected_rows($mysqli) > 0) {
+        logApp("Cron-Mail-Queue", "warning", "Host-only mail settings: cancelled " . mysqli_affected_rows($mysqli) . " queued message(s) older than 48 hours that were never sent (the cron did not send without a provider before this update).");
+    }
+}
 $sql_queue = mysqli_query($mysqli, "SELECT * FROM email_queue WHERE email_status = 0 AND email_queued_at <= NOW() ORDER BY email_id");
 
 if (mysqli_num_rows($sql_queue) > 0) {

@@ -469,7 +469,7 @@ function portalPreviewHandleExitRequest(): void
     }
 
     $exit_requested   = isset($_GET['exit_portal_preview']) || isset($_POST['exit_portal_preview']);
-    $logout_requested = isset($_GET['logout']);
+    $logout_requested = isset($_GET['logout']) || isset($_POST['logout']);
 
     if (!$exit_requested && !$logout_requested) {
         return;

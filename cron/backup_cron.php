@@ -121,8 +121,14 @@ try {
     exit(1);
 }
 prune_backups($backup_dir, $config_backup_retain_count);
-logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
-appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
+if (empty($result['restorable'])) {
+    // IT-RT13: written, but the restore tools would refuse its db.sql (BackupStatus recorded the run as failed): never announce it as a plain success
+    logApp('Backup', 'error', "Auto-backup {$result['name']} would be refused by the restore tools: " . (string) ($result['restorable_reason'] ?? ''));
+    appNotify('Backup', "Auto-backup {$result['name']} was written, but its database dump would be refused when you restore it. See Admin > Backup.", '/admin/backup.php');
+} else {
+    logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
+    appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
+}
 
 // Remote (S3-compatible) upload, if configured - see Admin > Backup > Remote Storage.
 $s3_uploaded = null;
@@ -130,6 +136,6 @@ if (function_exists('backup_upload_to_s3')) {
     $s3_uploaded = backup_upload_to_s3($result['path'], $result['name']);
 }
 
-echo gmdate('Y-m-d\TH:i:s\Z') . " backup_cron: built {$result['name']}"
+echo gmdate('Y-m-d\TH:i:s\Z') . " backup_cron: built {$result['name']}" . (empty($result['restorable']) ? ' (WOULD BE REFUSED BY THE RESTORE TOOLS)' : '')
     . ($s3_uploaded === null ? '' : ($s3_uploaded ? ', uploaded to S3' : ', S3 upload FAILED'))
     . "\n";

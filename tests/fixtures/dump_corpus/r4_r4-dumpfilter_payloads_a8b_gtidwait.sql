@@ -1,0 +1,2 @@
+CREATE TABLE tv8 (a int, value int);
+INSERT INTO tv8 SET a = MASTER_GTID_WAIT('0-1-999999999', 100000) + value;

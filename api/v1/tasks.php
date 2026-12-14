@@ -58,6 +58,20 @@ function api_task_payload(mysqli $mysqli, int $task_id): ?array
     ));
     if (!$t) return null;
 
+    // IT-RT9: a task of a project of ANOTHER department (a global ticket's checklist item linked into it) shows that department's milestone and project labels to nobody
+    // outside it: the web modal hides them, and so does the API
+    $hidden = false;
+    $ptx = projectTaskContext($mysqli, $task_id);
+    $pid = intval($ptx['project_id'] ?? 0);
+    if ($pid > 0) {
+        $pc = intval(getFieldById('projects', $pid, 'project_client_id'));
+        $hidden = $pc > 0 ? !api_client_scope_ok($pc) : !api_internal_records_ok();
+    }
+    $labels_by_task = projectTaskLabelsByTask($mysqli, [$task_id]);
+    if ($hidden) {
+        $labels_by_task[$task_id] = array_values(array_filter($labels_by_task[$task_id] ?? [], static fn($l) => ($l['label_project_id'] ?? null) === null));
+    }
+
     return [
         'id'           => intval($t['task_id']),
         'name'         => $t['task_name'],
@@ -65,11 +79,11 @@ function api_task_payload(mysqli $mysqli, int $task_id): ?array
         'progress'     => intval($t['task_progress']),
         'due_at'       => $t['task_due'],
         'start_at'     => $t['task_start'],
-        'milestone_id' => $t['task_milestone_id'] !== null ? intval($t['task_milestone_id']) : null,
+        'milestone_id' => !$hidden && $t['task_milestone_id'] !== null ? intval($t['task_milestone_id']) : null,
         'completed_at' => $t['task_completed_at'],
         'assigned_to'  => $t['assigned_to_name'],
         'ticket_number'=> $t['ticket_number'] !== null ? $t['ticket_prefix'] . $t['ticket_number'] : null,
-    ] + projectTaskApiExtras($t, projectTaskLabelsByTask($mysqli, [$task_id])) + (projectTaskApiExtras2($mysqli, [$t])[$task_id] ?? []);
+    ] + projectTaskApiExtras($t, $labels_by_task) + (projectTaskApiExtras2($mysqli, [$t])[$task_id] ?? []);
 }
 
 /** Client that owns a task (via its project, else its ticket), checked against the caller's department scope. Returns the task context. */
@@ -77,7 +91,18 @@ function api_task_context(mysqli $mysqli, int $task_id): array
 {
     $ctx = projectTaskContext($mysqli, $task_id);
     if (!$ctx) api_error(404, 'Task not found');
-    if ($ctx['client_id'] !== 0 && !api_client_scope_ok($ctx['client_id'])) api_error(403, 'Access denied');
+    // IT-RT4: the same rule as the web (taskEnforceAccess): the departments that govern the task (its ticket's and its project's) decide;
+    // client_id is for display and logging only. A task with no governing department is internal (a global ticket's checklist).
+    if (!$ctx['access_client_ids'] && !api_internal_records_ok()) api_error(403, 'Access denied');
+    // IT-RT3-TASK-ACCESS: a task also belongs to its ticket's and its project's departments; an orphan (deleted ticket/project) is not reachable
+    foreach ($ctx['access_client_ids'] as $cid) {
+        if (!api_client_scope_ok($cid)) api_error(403, 'Access denied');
+    }
+    // IT-RT4: the web lets an administrator reach an orphan (projectTaskContext(): "only an administrator may"); the API answered 404 to admins too
+    if (!empty($ctx['orphan'])) {
+        require_once __DIR__ . '/includes/api_mobile.php';
+        if (!api_mobile_is_admin()) api_error(404, 'Task not found');
+    }
 
     return $ctx;
 }
@@ -99,6 +124,32 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
     if (array_key_exists('name', $body)) {
         $name = sanitizeInput(mb_substr((string) $body['name'], 0, 255));
         if ($name === '') api_error(400, 'name cannot be empty');
+        // IT-RT16: a client approval is an answer to THIS task text: below Service Desk level 3 a task that has one (pending or answered) is not renamed (PATCH with a level-2 token renamed
+        // an approved task, which agent/post/task.php edit_project_task already refuses). The shared helper is used when it is loaded; the one-line query is the fallback, and fails closed.
+        if (!$is_create && !api_has_module_permission($mysqli, $uid, 'module_support', 3)) {
+            $cur = mysqli_query($mysqli, "SELECT task_name FROM tasks WHERE task_id = $task_id");
+            $curRow = $cur ? mysqli_fetch_assoc($cur) : null;
+            if ($curRow && $name !== sanitizeInput((string) $curRow['task_name'])) {
+                if (!function_exists('taskNameLockedByClientApproval') && is_file(dirname(__DIR__, 2) . '/includes/task_approval_guard.php')) {
+                    require_once dirname(__DIR__, 2) . '/includes/task_approval_guard.php';
+                }
+                if (function_exists('taskNameLockedByClientApproval')) {
+                    $locked = taskNameLockedByClientApproval($mysqli, $task_id);
+                } else {
+                    $q = mysqli_query($mysqli, "SELECT 1 FROM task_approvals WHERE approval_task_id = $task_id AND approval_scope = 'client' LIMIT 1");
+                    $locked = $q === false || (bool) mysqli_fetch_row($q);
+                }
+                if ($locked) {
+                    // IT-RT17: api_error() ends the request and the shutdown hook rolls the open transaction back, the refusal row with it: end the transaction first, then write the row
+                    if (!empty($GLOBALS['api_task_tx_open'])) {
+                        @mysqli_rollback($mysqli);
+                        $GLOBALS['api_task_tx_open'] = false;
+                    }
+                    logAction('Task', 'Modify', 'API tried to rename task ' . logPlain((string) $curRow['task_name']) . ' that has a client approval, without Service Desk level 3 (refused)', 0, $task_id);
+                    api_error(403, 'This task has a client approval, which was given for its current wording. Only a level 3 user can rename it.');
+                }
+            }
+        }
         $sets[] = "task_name = '$name'";
     }
     if (array_key_exists('progress', $body)) {
@@ -187,9 +238,15 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
         }
     }
 
+    // IT-RT12: a task created on the web has no status (NULL), and GET shows that as null: a client that sends the whole object back (status null) is not refused, the null / empty
+    // status is simply "no change" (it answered 400 'status must be one of' for every web-created checklist task)
+    if (array_key_exists('status', $body) && ($body['status'] === null || $body['status'] === '')) {
+        unset($body['status']);
+    }
     if (array_key_exists('status', $body)) {
         $sql = projectTaskStatusSql($mysqli, (string) $body['status'], $uid);
         if ($sql === '') api_error(400, 'status must be one of: ' . implode(', ', projectTaskLanes()));
+        if ((string) $body['status'] === 'Done' && projectTaskDoneBlocked($mysqli, $task_id)) api_error(409, 'This task is waiting for approval (or was declined) and cannot be completed.');   // IR20
         $was_done = (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_id = $task_id AND task_completed_at IS NOT NULL"));
         mysqli_query($mysqli, "UPDATE tasks SET $sql WHERE task_id = $task_id");
         if ((string) $body['status'] === 'Done' && !$was_done) projectTaskCompleted($mysqli, $task_id, $uid);
@@ -199,7 +256,23 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
         $ids = is_array($body['label_ids'] ?? null) ? $body['label_ids'] : [];
         foreach ((is_array($body['labels'] ?? null) ? $body['labels'] : []) as $lab) {
             $lname = sanitizeInput(mb_substr(is_array($lab) ? (string) ($lab['name'] ?? '') : (string) $lab, 0, 100));
+            // IT-RT9: ONE rule for the writer and the unreachable-project comparator below: an object with a name is that name; an object with no name but an id / label_id is
+            // that existing label (projectTaskSetLabels keeps only labels that are global or the project's own). It used to be dropped here, so {id: N} silently cleared the labels.
+            if ($lname === '' && is_array($lab)) {
+                $given = intval($lab['id'] ?? ($lab['label_id'] ?? 0));
+                if ($given > 0) { $ids[] = $given; }
+                continue;
+            }
             if ($lname === '') continue;
+            // IT-RT12: the object GET returned ({id, name, color}) goes back as it came: an id that names an existing label reachable here (global, or this project's own) whose NAME
+            // is the one sent IS that label. By name alone a global label was looked up in the task's project scope only and became a project-local duplicate on every round trip.
+            if (is_array($lab)) {
+                $given = intval($lab['id'] ?? ($lab['label_id'] ?? 0));
+                if ($given > 0) {
+                    $chk = mysqli_query($mysqli, "SELECT 1 FROM task_labels WHERE label_id = $given AND label_name = '$lname' AND (label_project_id IS NULL" . ($project_id ? " OR label_project_id = " . intval($project_id) : '') . ") LIMIT 1");
+                    if ($chk && mysqli_fetch_row($chk)) { $ids[] = $given; continue; }
+                }
+            }
             $lid = projectTaskCreateLabel($mysqli, $lname, is_array($lab) ? ($lab['color'] ?? null) : null, $project_id ?: null);
             if ($lid) $ids[] = $lid;
         }
@@ -215,6 +288,7 @@ if ($method === 'POST' && $id !== null && $sub === 'toggle') {
 
     $now_completed = $ctx['row']['task_completed_at'] === null;
     if ($now_completed) {
+        if (projectTaskDoneBlocked($mysqli, $id)) api_error(409, 'This task is waiting for approval (or was declined) and cannot be completed.');   // IR20 / IT-DS-99
         mysqli_query($mysqli, "UPDATE tasks SET task_completed_at = NOW(), task_completed_by = $uid, task_progress = 100 WHERE task_id = $id");
         projectTaskCompleted($mysqli, $id, $uid);
     } else {
@@ -261,7 +335,7 @@ if ($id !== null && in_array($sub, ['checklist', 'subtasks', 'comments', 'attach
         if ($method === 'POST' && $sub_id === null) {
             $new = projectTaskAddSubtask($mysqli, $ctx, (string) ($body['name'] ?? ''));
             if (!$new) api_error(400, 'name is required (and a subtask cannot have subtasks)');
-            logAction('Task', 'Create', 'API added a subtask to task ' . $tname, $ctx['client_id'], $new);
+            logAction('Task', 'Create', 'API added a subtask to task ' . logPlain($tname), $ctx['client_id'], $new);
             api_response(201, api_task_payload($mysqli, $new));
         }
     } elseif ($sub === 'comments') {
@@ -269,7 +343,7 @@ if ($id !== null && in_array($sub, ['checklist', 'subtasks', 'comments', 'attach
         if ($method === 'POST' && $sub_id === null) {
             $new = projectTaskCommentAdd($mysqli, $id, $uid, (string) ($body['body'] ?? ''));
             if (!$new) api_error(400, 'body is required');
-            logAction('Task', 'Edit', 'API commented on task ' . $tname, $ctx['client_id'], $id);
+            logAction('Task', 'Edit', 'API commented on task ' . logPlain($tname), $ctx['client_id'], $id);
             api_response(201, ['id' => $new]);
         }
         if (in_array($method, ['PATCH', 'PUT'], true) && $sub_id !== null) {
@@ -293,7 +367,7 @@ if ($id !== null && in_array($sub, ['checklist', 'subtasks', 'comments', 'attach
             if (projectTaskPostTooLarge()) api_error(413, 'That upload is larger than the server allows (the limit is ' . projectTaskHumanBytes(projectTaskUploadLimit()) . ')');
             $res = projectTaskAttachmentStore($mysqli, $ctx, $_FILES['file'] ?? [], $uid);
             if (!$res['ok']) api_error(400, $res['error']);
-            logAction('Task', 'Edit', 'API attached a file to task ' . $tname, $ctx['client_id'], $id);
+            logAction('Task', 'Edit', 'API attached a file to task ' . logPlain($tname), $ctx['client_id'], $id);
             api_response(201, ['id' => $res['id']]);
         }
         if ($method === 'DELETE' && $sub_id !== null) {
@@ -328,7 +402,7 @@ if ($method === 'POST' && $id === null && $sub === null) {
     $project = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_id, project_client_id FROM projects WHERE project_id = $project_id LIMIT 1"));
     if (!$project) api_error(404, 'Project not found');
     $owner = intval($project['project_client_id']);
-    if ($owner !== 0 && !api_client_scope_ok($owner)) api_error(403, 'Access denied');
+    if (!api_client_scope_or_internal_ok($owner)) api_error(403, 'Access denied');
 
     // A subtask must be valid BEFORE anything is created (same project, a project task, not itself a subtask)
     if (!empty($body['parent_id']) && projectTaskPhase2Ready($mysqli)) {
@@ -357,11 +431,52 @@ if (($method === 'PATCH' || $method === 'PUT') && $id !== null && $sub === null)
     $body = json_decode(file_get_contents('php://input'), true);
     if (!is_array($body)) api_error(400, 'JSON body required');
 
+    // IT-RT4-TASK-PROJECT-WRITE: a global ticket's task inside a department project the caller cannot open keeps its milestone and labels
+    $scope_project = intval($ctx['project_id']);
+    if ($scope_project && !api_client_scope_or_internal_ok(intval(getFieldById('projects', $scope_project, 'project_client_id')))) {
+        $scope_project = 0;
+        // IT-RT5: say so instead of answering 200 for an edit that was not saved (the app showed it as saved): nothing is written, and the code is machine-readable.
+        // IT-RT6: only for a value that would CHANGE something: a client that reads the task and sends the whole object back (same milestone_id, same labels) is
+        // not refused, the unchanged keys are simply dropped.
+        // IT-RT10: compared against what GET shows this caller (the hidden project's milestone is null, its project labels are gone), so a read -> PATCH round trip changes nothing
+        $cur_ms = 0;
+        $cur_labels = array_values(array_filter(projectTaskLabelsByTask($mysqli, [$id])[$id] ?? [], static fn($l) => ($l['label_project_id'] ?? null) === null));
+        $cur_ids = array_map(fn($l) => intval($l['label_id']), $cur_labels);
+        $cur_names = array_map(fn($l) => mb_strtolower((string) $l['label_name']), $cur_labels);
+        $changes = array_key_exists('milestone_id', $body) && intval($body['milestone_id'] ?? 0) !== $cur_ms;
+        if (!$changes && (array_key_exists('labels', $body) || array_key_exists('label_ids', $body))) {
+            $want_ids = [];
+            foreach ((is_array($body['label_ids'] ?? null) ? $body['label_ids'] : []) as $lid) {
+                $want_ids[] = intval($lid);
+            }
+            foreach ((is_array($body['labels'] ?? null) ? $body['labels'] : []) as $lab) {
+                // IT-RT8: judged the way the writer reads it (api_task_apply uses the NAME of an object and ignores its id): a name wins over an id
+                if (is_array($lab) && trim((string) ($lab['name'] ?? '')) === '' && isset($lab['id']) && intval($lab['id']) > 0) {
+                    $want_ids[] = intval($lab['id']);
+                } elseif (is_array($lab) && trim((string) ($lab['name'] ?? '')) === '' && isset($lab['label_id']) && intval($lab['label_id']) > 0) {
+                    $want_ids[] = intval($lab['label_id']);
+                } else {
+                    $lname = mb_strtolower(trim(is_array($lab) ? (string) ($lab['name'] ?? '') : (string) $lab));
+                    $pos = $lname === '' ? false : array_search($lname, $cur_names, true);
+                    if ($lname !== '') {
+                        if ($pos === false) { $changes = true; } else { $want_ids[] = $cur_ids[$pos]; }
+                    }
+                }
+            }
+            $a = array_values(array_unique($want_ids)); $b = array_values(array_unique($cur_ids));
+            sort($a); sort($b);
+            $changes = $changes || $a !== $b;
+        }
+        if ($changes) {
+            api_response(403, ['error' => "This task's project belongs to a department you cannot open, so its milestone and labels cannot be changed.", 'code' => 'project_not_accessible']);
+        }
+        unset($body['milestone_id'], $body['labels'], $body['label_ids']);
+    }
     api_task_tx_begin($mysqli);
-    api_task_apply($mysqli, $id, $ctx['project_id'], $body, $uid, false);
+    api_task_apply($mysqli, $id, $scope_project, $body, $uid, false);
     api_task_tx_commit($mysqli);
 
-    logAction('Task', 'Edit', 'API edited task ' . sanitizeInput($ctx['row']['task_name']), $ctx['client_id'], $id);
+    logAction('Task', 'Edit', 'API edited task ' . logPlain(sanitizeInput($ctx['row']['task_name'])), $ctx['client_id'], $id);
 
     api_response(200, api_task_payload($mysqli, $id));
 }
@@ -373,7 +488,7 @@ if ($method === 'DELETE' && $id !== null && $sub === null) {
     $ctx = api_task_context($mysqli, $id);
     projectTaskDelete($mysqli, $id);
 
-    logAction('Task', 'Delete', 'API deleted task ' . sanitizeInput($ctx['row']['task_name']), $ctx['client_id'], $id);
+    logAction('Task', 'Delete', 'API deleted task ' . logPlain(sanitizeInput($ctx['row']['task_name'])), $ctx['client_id'], $id);
 
     api_response(200, ['deleted' => true, 'id' => $id]);
 }

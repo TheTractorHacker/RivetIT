@@ -75,6 +75,35 @@ function api_client_scope_sql(string $client_id_column): string {
 }
 
 /**
+ * IT-RT3-NOTIF-SCOPE: the notification rows one API caller may see or dismiss. Their own rows, plus the legacy broadcast rows
+ * (notification_user_id = 0, written before IT-DS-30 and still by the mail-failure notices) only when the caller could open the
+ * row's department: a row for a department needs that department in the caller's scope, a department-less broadcast (no client id)
+ * is for unrestricted callers only (it carries contact addresses of any department). The web bell already shows own rows only.
+ */
+function api_notification_scope_sql(int $uid): string {
+    $uid = intval($uid);
+    $unrestricted = "NOT EXISTS (SELECT 1 FROM user_client_permissions WHERE user_id = $uid LIMIT 1)";
+    $global_ok = api_key_allowed_client_ids() === null ? $unrestricted : '1 = 0';
+    return "(notification_user_id = $uid OR (notification_user_id = 0 AND ("
+        . "(notification_client_id > 0 AND " . api_client_scope_sql('notification_client_id') . ")"
+        . " OR (notification_client_id = 0 AND $global_ok))))";
+}
+
+/**
+ * IT-RT4-NOTIF-DISMISS: the rows a read / read-all call may dismiss. A broadcast row (user 0) has one shared dismissed flag, so a technician
+ * dismissing it cleared it for every user; only an administrator (who owns the shared inbox) may dismiss a broadcast row in scope. Everyone
+ * dismisses their own rows.
+ */
+function api_notification_dismiss_scope_sql(int $uid): string {
+    global $mysqli;
+    $uid = intval($uid);
+    $admin = (bool) mysqli_fetch_row(mysqli_query($mysqli,
+        "SELECT 1 FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE u.user_id = $uid AND r.role_is_admin = 1 LIMIT 1"));
+
+    return $admin ? api_notification_scope_sql($uid) : "notification_user_id = $uid";
+}
+
+/**
  * The departments the current legacy API key is limited to: null = unrestricted (or not a legacy key),
  * otherwise a list of client ids (possibly empty = nothing). Uses the $api_key_client_ids set by index.php;
  * if only $api_key_client_id is present it is honoured, and any value below zero (the "several departments"
@@ -139,4 +168,19 @@ function api_client_scope_ok(int $client_id): bool {
             NOT EXISTS (SELECT 1 FROM user_client_permissions WHERE user_id = $uid LIMIT 1)
             OR EXISTS (SELECT 1 FROM user_client_permissions WHERE user_id = $uid AND client_id = $client_id LIMIT 1)"
     ));
+}
+
+/**
+ * May the caller see department-less records (client 0 / NULL: internal projects, their tasks and milestones, alerts of no department)?
+ * Yes for a staff token (the web carve-out for restricted agents) and for an integration client limited to NO department list
+ * (all departments). No for an integration client limited to one, several, or no departments: its documented contract is that it sees
+ * only its own departments, and "None" sees nothing (IT-DS-115).
+ */
+function api_internal_records_ok(): bool {
+    return api_key_allowed_client_ids() === null;
+}
+
+/** api_client_scope_ok() that treats client 0 (department-less) through api_internal_records_ok(). */
+function api_client_scope_or_internal_ok(int $client_id): bool {
+    return $client_id === 0 ? api_internal_records_ok() : api_client_scope_ok($client_id);
 }

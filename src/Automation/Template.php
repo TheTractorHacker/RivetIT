@@ -16,11 +16,11 @@ final class Template
     public static function render(string $template, array $context, string $mode = 'text'): string
     {
         return (string) preg_replace_callback('/\{([A-Za-z0-9_.]{1,100})\}/', static function (array $m) use ($context, $mode): string {
-            $value = mb_substr((string) ($context[$m[1]] ?? ''), 0, self::MAX_VALUE);
+            $value = mb_scrub(mb_substr((string) ($context[$m[1]] ?? ''), 0, self::MAX_VALUE), 'UTF-8');
 
             return $mode === 'html'
                 ? htmlspecialchars($value, ENT_QUOTES, 'UTF-8')
-                : trim((string) preg_replace('/[\x00-\x1F\x7F]+/', ' ', $value));
+                : trim((string) preg_replace('/[\x00-\x1F\x7F]+|[\x{2028}\x{2029}\x{0085}]+/u', ' ', $value));
         }, $template);
     }
 

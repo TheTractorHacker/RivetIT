@@ -20,8 +20,8 @@ directly. `tests/shim_deprecations.php` fails if a shim loses its `@deprecated` 
 | `ITFlow\Jobs\JobQueue` | `RivetCore\Jobs\JobQueue` | Construct with `MysqliDatabaseAdapter`. |
 | `ITFlow\Webhooks\WebhookDispatcher` | `RivetCore\Webhooks\WebhookDispatcher` | The shim supplies the `webhooks` table subscriptions and the `X-ITFlow` / `X-RivetIT` header prefixes. |
 | `ITFlow\Automation\AutomationRuleEvaluator` | `RivetCore\Automation\AutomationRuleEvaluator` | Construct with `MysqliDatabaseAdapter`. |
-| `ITFlow\Redis\Lock` | `RivetCore\Redis\LockManager` | `new LockManager(new GlobalRedisClientProvider(), 'rivetit:')`. |
-| `ITFlow\Redis\RateLimit` | `RivetCore\Redis\RateLimiter` | `new RateLimiter(new GlobalRedisClientProvider(), 'rivetit:')`. |
+| `ITFlow\Redis\Lock` | `RivetCore\Redis\LockManager` | `new LockManager(new GlobalRedisClientProvider(), rivetRedisKeyPrefix())`. |
+| `ITFlow\Redis\RateLimit` | `RivetCore\Redis\RateLimiter` | `new RateLimiter(new GlobalRedisClientProvider(), rivetRedisKeyPrefix())`. |
 
 Not shims (RivetIT's own code that merely uses RivetCore, so not deprecated): `ITFlow\Cron\JobCatalog` (the job list is
 edition data), `ITFlow\Knowledge\CredentialReferenceRenderer` (edition UI), `ITFlow\Mcp\McpConfig` / `McpDiagnostics` / `McpIdentityLinks` (map this edition's settings and users onto Core), `ITFlow\Redis\RedisSettings`,

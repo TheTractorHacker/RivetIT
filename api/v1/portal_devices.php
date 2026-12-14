@@ -9,7 +9,7 @@ require_once $DOCUMENT_ROOT . '/src/Portal/EmployeeHome.php';
 
 portal_api_get_only();
 $me = portal_api_require_employee();
-$devices = (new \ITFlow\Portal\EmployeeHome($mysqli))->myDeviceDetails($me['contact_id'], $me['client_id']);
+$devices = !portal_api_section_on('devices') ? [] : (new \ITFlow\Portal\EmployeeHome($mysqli))->myDeviceDetails($me['contact_id'], $me['client_id']);
 
 if ($id !== null) {
     foreach ($devices as $d) {

@@ -74,7 +74,11 @@ while ($crm_activity = mysqli_fetch_assoc($crm_reminder_result)) {
     if ($crm_owner > 0 && function_exists('notifyUser')) {
         notifyUser($crm_owner, "CRM Follow-up", $crm_details, $crm_action, $crm_client_id, $crm_activity_id);
     } else {
-        appNotify("CRM Follow-up", $crm_details, $crm_action, $crm_client_id, $crm_activity_id);
+        // "all admins" means administrators, not every agent (appNotify() reaches all of them): same rule as IT-DS-138.
+        $crm_admins = mysqli_query($mysqli, "SELECT u.user_id FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE r.role_is_admin = 1 AND u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL");
+        while ($crm_admins && ($crm_admin = mysqli_fetch_assoc($crm_admins))) {
+            notifyUser((int) $crm_admin['user_id'], "CRM Follow-up", $crm_details, $crm_action, $crm_client_id, $crm_activity_id);
+        }
     }
 
     // Mark reminded so it never fires again.

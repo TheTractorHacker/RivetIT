@@ -1,0 +1,3 @@
+CREATE TABLE trg_t3 (a int);
+CREATE TRIGGER p3 BEFORE INSERT ON trg_t3 FOR EACH ROW INSERT INTO 1db.users VALUES (103,'p3-digit-schema');
+INSERT INTO trg_t3 VALUES (1);

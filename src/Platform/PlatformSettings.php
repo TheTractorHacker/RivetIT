@@ -19,6 +19,9 @@ final class PlatformSettings
         'audit_chain_seal_enabled' => '1',
         'doc_review_reminders' => '1',
         'rmm_allow_linux' => '1',              // endpoint agent: Linux devices may enroll (on by default; config.php EA_ALLOW_NON_WINDOWS = true forces it on)
+        'mail_auth_authserv_ids' => '',        // inbound mail: authserv-ids (comma separated) of the Authentication-Results headers written by OUR receiving hop; only these may vouch for a sender
+        'mail_auth_mx_trusted' => '0',         // inbound mail: 1 = the topmost Received header is written by our own MX, so its connecting IP is used for the SPF check
+        'mail_auth_hold_unenforced_failures' => '0',   // inbound mail: 1 = hold a message whose DKIM/SPF check FAILED even when the From domain publishes no enforcing DMARC policy; 0 = process it and flag it as not verified
         'panel_enabled' => '0',                // RivetPanel device-token API: off until an administrator turns it on (Admin > RivetPanel)
     ];
 

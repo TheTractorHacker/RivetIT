@@ -57,7 +57,7 @@ function kbMediaFail(int $status, string $message): void
  * Composer autoloader (functions.php:3 -> includes/redis_functions.php:10), so
  * the class is loadable from every caller of this file.
  *
- * Deliberately the PERMISSIVE form. checkFileUpload() names files
+ * Deliberately the PERMISSIVE form. checkFileUpload() named files (before IT-DATA-1; legacy files keep these names)
  * md5 . randomString(2) . '.' . ext, and randomString() (functions.php:12) is
  * base64url, so '-' and '_' genuinely occur - measured 1-(62/64)^2 = 6.15% of
  * uploads. The SERVE path must be permissive or it would refuse to hand back
@@ -91,9 +91,13 @@ function kbMediaValidReferenceName(string $reference_name): bool
  * Ends the request on any failure rather than returning false, so a caller
  * physically cannot forget to check the return value.
  */
-function kbMediaResolve(string $relative_path): string
+function kbMediaResolve(string $relative_path, string $uploads_subdir = 'kb'): string
 {
-    $uploads_root = realpath($_SERVER['DOCUMENT_ROOT'] . '/uploads/kb');
+    // $uploads_subdir is a constant chosen by the caller ('kb', 'tickets'), never request input; refuse anything else anyway.
+    if (!preg_match('/^[a-z]+$/', $uploads_subdir)) {
+        kbMediaFail(404, 'Not found');
+    }
+    $uploads_root = realpath($_SERVER['DOCUMENT_ROOT'] . '/uploads/' . $uploads_subdir);
     if ($uploads_root === false) {
         kbMediaFail(404, 'Not found');
     }
@@ -112,6 +116,52 @@ function kbMediaResolve(string $relative_path): string
     }
 
     return $file_path;
+}
+
+/**
+ * Parse an HTTP Range header (RFC 9110 section 14) against a file of $size bytes.
+ *
+ * Only a single "bytes=" range is honoured. Returns:
+ *   null          - no usable Range: serve the whole file with 200 (header absent, not "bytes=",
+ *                   malformed, multi-range, or the file is empty - all of which the RFC says to ignore)
+ *   false         - syntactically valid but unsatisfiable: answer 416
+ *   [start, end]  - inclusive byte offsets, end clamped to size-1
+ * Pure function so it can be tested without a web server.
+ */
+function kbMediaParseRange(?string $header, int $size)
+{
+    if ($header === null || $header === '' || $size < 1) {
+        return null;
+    }
+    if (!preg_match('/^bytes=(\d*)-(\d*)$/i', trim($header), $m)) {
+        return null;   // other unit, malformed, or "a-b,c-d" (multi-range is deliberately not supported)
+    }
+    [$first, $last] = [$m[1], $m[2]];
+    if ($first === '' && $last === '') {
+        return null;
+    }
+    if ($first === '') {                       // suffix: the last N bytes
+        if (strlen($last) > 18) {
+            return null;
+        }
+        $n = (int) $last;
+        if ($n === 0) {
+            return false;
+        }
+        return [max(0, $size - $n), $size - 1];
+    }
+    if (strlen($first) > 18 || strlen($last) > 18) {
+        return null;
+    }
+    $start = (int) $first;
+    $end   = $last === '' ? $size - 1 : (int) $last;
+    if ($last !== '' && $end < $start) {
+        return null;                            // "last < first" is invalid, so the header is ignored
+    }
+    if ($start >= $size) {
+        return false;
+    }
+    return [$start, min($end, $size - 1)];
 }
 
 /**
@@ -188,6 +238,12 @@ function kbMediaServe(string $file_path, string $download_name, bool $force_down
         'image/bmp',
         'image/x-ms-bmp',
         'image/avif',
+        // Video: browsers play these in a media document with no script capability. Allow-listed by the
+        // type libmagic reads from the BYTES, never the extension. Needed by ticket attachments (phone videos).
+        'video/mp4',
+        'video/webm',
+        'video/ogg',
+        'video/quicktime',
     ];
 
     // Belt and braces on top of the allow-list. These are the types that turn an
@@ -260,9 +316,31 @@ function kbMediaServe(string $file_path, string $download_name, bool $force_down
 
     $file_size = filesize($file_path);
 
+    // Single-range support so video can seek and Safari will play at all (it refuses a media response with no 206).
+    $range = kbMediaParseRange($_SERVER['HTTP_RANGE'] ?? null, (int) $file_size);
+    if ($range === false) {
+        fclose($handle);
+        http_response_code(416);
+        header('Content-Range: bytes */' . $file_size);
+        header('Content-Type: text/plain; charset=utf-8');
+        header('X-Content-Type-Options: nosniff');
+        header('Cache-Control: private, no-store');
+        exit;
+    }
+    header('Accept-Ranges: bytes');
+    if ($range !== null) {
+        http_response_code(206);
+        header('Content-Range: bytes ' . $range[0] . '-' . $range[1] . '/' . $file_size);
+        $send_from = $range[0];
+        $send_len  = $range[1] - $range[0] + 1;
+    } else {
+        $send_from = 0;
+        $send_len  = (int) $file_size;
+    }
+
     header('Content-Type: ' . $mime_type);
     header('Content-Disposition: ' . $content_disposition);
-    header('Content-Length: ' . $file_size);
+    header('Content-Length: ' . $send_len);
     // Always. Without it a browser may sniff past the type above and reach its own
     // conclusion - which would undo the entire allow-list.
     header('X-Content-Type-Options: nosniff');
@@ -277,7 +355,11 @@ function kbMediaServe(string $file_path, string $download_name, bool $force_down
        every PDF regardless, so headless proves nothing here), but it was not tested
        against Firefox's pdf.js, and breaking preview is the one thing this endpoint
        exists to fix. */
-    header("Content-Security-Policy: default-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    // The one relaxation: the browser builds a <video> element for a standalone video response, and that element's own load is governed by THIS policy
+    // (measured in Chromium: default-src 'none' blocks it, leaving a black player that never loads). media-src 'self' lets it fetch this very response and
+    // nothing else; it grants no script, frame or network capability, and is only added for an inline video (never for a download).
+    $csp_media = ($disposition === 'inline' && strncmp($mime_type_bare, 'video/', 6) === 0) ? "; media-src 'self'" : '';
+    header("Content-Security-Policy: default-src 'none'; script-src 'none'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'" . $csp_media);
 
     /* NEW, not in the original reference implementation. agent/kb_media.php can be
        reached with a capability token in the QUERY STRING (?s=<hmac>), because the
@@ -306,7 +388,27 @@ function kbMediaServe(string $file_path, string $download_name, bool $force_down
         ob_end_clean();
     }
 
-    fpassthru($handle);
+    // Release the session lock: a long video stream would otherwise block every other request of this user.
+    if (function_exists('session_status') && session_status() === PHP_SESSION_ACTIVE) {
+        session_write_close();
+    }
+    @set_time_limit(0);
+
+    if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'HEAD') {
+        if ($send_from > 0) {
+            fseek($handle, $send_from);
+        }
+        $remaining = $send_len;
+        while ($remaining > 0 && !feof($handle) && !connection_aborted()) {
+            $chunk = fread($handle, min(65536, $remaining));
+            if ($chunk === false || $chunk === '') {
+                break;
+            }
+            echo $chunk;
+            $remaining -= strlen($chunk);
+            flush();
+        }
+    }
     fclose($handle);
     exit;
 }

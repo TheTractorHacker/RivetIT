@@ -13,13 +13,13 @@ $user_filter_sql = match ($user_filter) {
     'disabled' => "AND user_status = 0",
     'invited' => "AND user_status = 2",
     'nomfa' => "AND (user_token IS NULL OR user_token = '')",
-    'never' => "AND NOT EXISTS (SELECT 1 FROM logs WHERE log_user_id = users.user_id AND log_type = 'Login')",
+    'never' => "AND NOT EXISTS (SELECT 1 FROM logs WHERE log_user_id = users.user_id AND log_type = 'Login' AND log_action IN ('Success','Success (API)'))",
     default => '',
 };
 $user_counts = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS total,
     SUM(user_status = 1) AS active, SUM(user_status = 0) AS disabled, SUM(user_status = 2) AS invited,
     SUM(user_token IS NULL OR user_token = '') AS nomfa,
-    SUM(NOT EXISTS (SELECT 1 FROM logs WHERE log_user_id = users.user_id AND log_type = 'Login')) AS never
+    SUM(NOT EXISTS (SELECT 1 FROM logs WHERE log_user_id = users.user_id AND log_type = 'Login' AND log_action IN ('Success','Success (API)'))) AS never
     FROM users WHERE user_type = 1 AND user_$archive_query"));
 
 $sql = mysqli_query(
@@ -162,7 +162,7 @@ require "includes/users_toggle.php";
                     $sql_last_login = mysqli_query(
                         $mysqli,
                         "SELECT * FROM logs
-                        WHERE log_user_id = $user_id AND log_type = 'Login'
+                        WHERE log_user_id = $user_id AND log_type = 'Login' AND log_action IN ('Success','Success (API)')
                         ORDER BY log_id DESC LIMIT 1"
                     );
                     if (mysqli_num_rows($sql_last_login) == 0) {

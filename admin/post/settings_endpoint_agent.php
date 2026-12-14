@@ -8,6 +8,7 @@ defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
  * settings, binaries, releases, installers and signing key, TechnicianActions for devices and enrollment tokens.
  */
 
+require_once dirname(__DIR__, 2) . '/includes/rmm_device_actions.php';   // rc.60: rivetRmmManagedExternallyPosted()
 require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__, 2) . '/includes/rmm_check_schedule.php';
 require_once dirname(__DIR__, 2) . '/includes/rmm_mesh_cards.php';   // RIVET_RMM_MESH_PLATFORMS (26.10.53)
@@ -201,14 +202,14 @@ if (isset($_POST['agent_feed'])) {
 
         case 'step':
             $asset = is_string($_POST['asset'] ?? null) ? trim($_POST['asset']) : '';
-            $lk = mysqli_query($mysqli, "SELECT GET_LOCK('" . RIVET_AGENT_FEED_LOCK . "', 0)");
+            $lk = mysqli_query($mysqli, "SELECT GET_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ", 0)");
             if (!$lk || (int) mysqli_fetch_row($lk)[0] !== 1) {
                 $af_reply(false, 'Another publish is running. Wait for it to finish.', ['status' => 'refused', 'asset' => $asset], 409);
             }
             try {
                 $sr = rivetAgentFeedStep($mysqli, $rmm, $ea_who, $af_tag, $asset, $af_opt);
             } finally {
-                mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . RIVET_AGENT_FEED_LOCK . "')");
+                mysqli_query($mysqli, "SELECT RELEASE_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ")");
             }
             $af_reply($sr['ok'], $sr['message'], ['status' => $sr['status'], 'asset' => $sr['asset']], $sr['ok'] ? 200 : ($sr['status'] === 'failed' ? 502 : 422));
 
@@ -835,7 +836,8 @@ if (isset($_POST['download_installer']) || isset($_POST['show_deploy_commands'])
         ea_flash_result(ActionResult::fail(422, 'invalid', 'Choose the installer format: exe or msi.'));
     }
     $args = [intval($_POST['client_id'] ?? 0), intval($_POST['location_id'] ?? 0), (string) ($_POST['ring'] ?? 'stable'), ea_post_int('ttl_hours', 1, 720, 72),
-        ea_post_int('max_uses', 1, 5000, 25), trim((string) ($_POST['label'] ?? '')), $arch, ($_POST['install_mesh_agent'] ?? '') === '1', $format];   // last two: also install the MeshCentral agent (rc.12), the installer format (rc.16)
+        ea_post_int('max_uses', 1, 5000, 25), trim((string) ($_POST['label'] ?? '')), $arch, ($_POST['install_mesh_agent'] ?? '') === '1', $format,   // also install the MeshCentral agent (rc.12), the installer format (rc.16)
+        [], 'auto', rivetRmmManagedExternallyPosted($_POST)];   // no catalog apps, automatic device type; last: "managed by another RMM" (rc.59, off unless ticked)
     if (isset($_POST['show_deploy_commands'])) {
         $r = $ea_admin->deploymentCommands($ea_who, ...$args);
         if (!$r->ok) {
@@ -875,7 +877,7 @@ if (isset($_POST['rotate_signing_key'])) {
 if (isset($_POST['create_enroll_token'])) {
     validateCSRFToken($_POST['csrf_token']);
     $r = $ea_tech->createToken($ea_who, intval($_POST['client_id'] ?? 0), intval($_POST['location_id'] ?? 0), (string) ($_POST['ring'] ?? 'stable'),
-        ea_post_int('ttl_hours', 1, 720, 24), ea_post_int('max_uses', 1, 5000, 1), trim((string) ($_POST['label'] ?? '')));
+        ea_post_int('ttl_hours', 1, 720, 24), ea_post_int('max_uses', 1, 5000, 1), trim((string) ($_POST['label'] ?? '')), rivetRmmManagedExternallyPosted($_POST));
     if ($r->ok) {
         $_SESSION['ea_new_token'] = ['token' => $r->data['token'], 'id' => $r->data['token_id']];   // shown once, on the next page load
     }
@@ -1017,6 +1019,15 @@ if (isset($_POST['save_mesh_settings']) || isset($_POST['test_mesh']) || isset($
     if ($probing) {
         $in['mesh_probe_pin'] = true;
     }
+    // IT-DS-35: a stored MeshCentral login key was entered for the old address; it is never sent to a new one (also by "Test"). Type it again.
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
+    $ea_mesh_cur = $rmm->readModel()->settingsSummary();
+    if (isset($in['mesh_url']) && trim((string) ($in['mesh_login_key'] ?? '')) === '' && !empty($ea_mesh_cur['mesh_login_key_set'])
+        && integrationRetargeted((string) ($ea_mesh_cur['mesh_url'] ?? ''), (string) $in['mesh_url'])) {
+        $_SESSION['ea_mesh_keep'] = $keep + ['mesh_url' => $in['mesh_url']];
+        flash_alert('The MeshCentral address changed, so the stored login key cannot be reused: enter the login key again. Nothing was saved.', 'warning');
+        ea_scale_back('mesh');
+    }
     $r = $ea_admin->saveMesh($ea_who, $in, isset($_POST['test_mesh']));
     $rmm->syncState();   // the remote sub-switch follows mesh_enabled
     if (!$r->ok && $keep !== []) {
@@ -1152,6 +1163,59 @@ if (isset($_POST['save_remote_settings'])) {
     $rmm->syncState();
     rivetRmmScaleMsg('remote-tools', $msgs === [] ? 'info' : 'success', $msgs === [] ? 'No change to save.' : implode(' ', $msgs));
     ea_scale_back('remote-tools');
+}
+
+// ---------------------------------------------------------------- Rivet Console (optional, off by default)
+
+if (isset($_POST['save_console_settings'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    ea_scale_require_admin($rmm, (int) $session_user_id, 'rivet-console');
+    require_once dirname(__DIR__, 2) . '/includes/console_connect.php';
+    $rmm->settings()->refresh();
+    $rmm->consoleSettings()->refresh();
+    $old = ['console_public_url' => (string) ($_POST['console_public_url'] ?? ''), 'console_download_url' => (string) ($_POST['console_download_url'] ?? ''), 'feature_remote_console' => !empty($_POST['feature_remote_console']) ? 1 : 0];
+    $msgs = [];
+    // The download link is this edition's own setting: validate it before anything is written, so a refused form changes nothing.
+    [$dlNew, $dlErr] = rivetConsoleValidateDownloadUrl($old['console_download_url']);
+    if ($dlErr !== null) {
+        rivetRmmScaleMsg('rivet-console', 'error', $dlErr, $old);
+        ea_scale_back('rivet-console');
+    }
+    // The switch and the public address go through RemoteActions::updateSettings(): Core checks the administrator, validates the address (and returns its error text, shown
+    // verbatim) and writes the audit row. Only values that changed are sent.
+    $in = [];
+    $want = !empty($_POST['feature_remote_console']);
+    if ($want !== !empty($rmm->settings()->features()['remote_console'])) {
+        $in['features'] = ['remote_console' => $want];
+    }
+    $pub = trim((string) ($_POST['console_public_url'] ?? ''));
+    if ($pub !== $rmm->consoleSettings()->get()['public_url']) {
+        $in['console_public_url'] = $pub;
+    }
+    if ($in !== []) {
+        $r = $rmm->remoteActions()->updateSettings($ea_who, $in);
+        $rmm->syncState();
+        if (!$r->ok) {
+            rivetRmmScaleMsg('rivet-console', 'error', $r->message, $old);
+            ea_scale_back('rivet-console');
+        }
+        if (isset($in['features'])) {
+            $msgs[] = 'Rivet Console switched ' . ($want ? 'on.' : 'off.');
+        }
+        if (isset($in['console_public_url'])) {
+            $msgs[] = 'Public address saved.';
+        }
+    }
+    if ($dlNew !== \ITFlow\Platform\PlatformSettings::get($mysqli, RIVET_CONSOLE_DOWNLOAD_KEY, '')) {
+        $e = rivetConsoleSaveDownloadUrl($mysqli, (string) $dlNew);
+        if ($e !== null) {
+            rivetRmmScaleMsg('rivet-console', 'error', $e, $old);
+            ea_scale_back('rivet-console');
+        }
+        $msgs[] = 'Download link saved.';
+    }
+    rivetRmmScaleMsg('rivet-console', $msgs === [] ? 'info' : 'success', $msgs === [] ? 'No change to save.' : implode(' ', $msgs));
+    ea_scale_back('rivet-console');
 }
 
 // ---------------------------------------------------------------- File transfer

@@ -275,6 +275,12 @@ if (isset($_POST['move_document'])) {
 
     enforceClientAccess();
 
+    // IR19: the folder must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['folder' => ['folders', 'folder_id', 'folder_client_id', [$folder_id], false]]) !== null) {
+        flash_alert("That folder does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Folder Name for logging
     $sql_folder = mysqli_query($mysqli,"SELECT folder_name FROM folders WHERE folder_id = $folder_id");
     $row = mysqli_fetch_assoc($sql_folder);
@@ -345,11 +351,16 @@ if (isset($_POST['bulk_move_document'])) {
 
         foreach($_POST['document_ids'] as $document_id) {
             $document_id = intval($document_id);
+            // IT-DS-98: only documents of the folder's own department can be moved into it
+            if (referencesOutsideClient($mysqli, $client_id, ['document' => ['documents', 'document_id', 'document_client_id', [$document_id], false]]) !== null) {
+                $count--;
+                continue;
+            }
             // Get document name for logging
             $document_name = sanitizeInput(getFieldById('documents', $document_id, 'document_name'));
 
             // Document move query
-            mysqli_query($mysqli,"UPDATE documents SET document_folder_id = $folder_id, document_updated_at = document_updated_at WHERE document_id = $document_id");
+            mysqli_query($mysqli,"UPDATE documents SET document_folder_id = $folder_id, document_updated_at = document_updated_at WHERE document_id = $document_id AND document_client_id = $client_id");
 
             logAction("Document", "Move", "$session_name moved document $document_name to folder $folder_name", $client_id, $document_id);
         }
@@ -379,6 +390,12 @@ if (isset($_POST['link_file_to_document'])) {
     $client_id = intval($row['document_client_id']);
 
     enforceClientAccess();
+
+    // IT-DS-98: the linked file must be in the document's department
+    if (referencesOutsideClient($mysqli, $client_id, ['file' => ['files', 'file_id', 'file_client_id', [$file_id], false]]) !== null) {
+        flash_alert("That file does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get File Name for logging
     $file_name = sanitizeInput(getFieldById('files', $file_id, 'file_name'));
@@ -440,6 +457,13 @@ if (isset($_POST['link_vendor_to_document'])) {
     $client_id = intval($row['document_client_id']);
 
     enforceClientAccess();
+
+    // Tenant isolation: the department's own vendors and shared central vendors only (includes/vendor_sharing.php)
+    if ($vendor_id <= 0) {
+        flash_alert('That vendor is not available for this department.', 'error');
+        redirect();
+    }
+    enforceVendorAssignable($vendor_id, $client_id);
 
     // Get Vendor Name for logging
     $vendor_name = sanitizeInput(getFieldById('vendors', $vendor_id, 'vendor_name'));
@@ -503,6 +527,12 @@ if (isset($_POST['link_contact_to_document'])) {
 
     enforceClientAccess();
 
+    // IT-DS-98: the linked contact must be in the document's department
+    if (referencesOutsideClient($mysqli, $client_id, ['contact' => ['contacts', 'contact_id', 'contact_client_id', [$contact_id], false]]) !== null) {
+        flash_alert("That contact does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Contact Name for logging
     $contact_name = sanitizeInput(getFieldById('contacts', $contact_id, 'contact_name'));
 
@@ -564,6 +594,12 @@ if (isset($_POST['link_asset_to_document'])) {
 
     enforceClientAccess();
 
+    // IR19: the asset must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['asset' => ['assets', 'asset_id', 'asset_client_id', [$asset_id], false]]) !== null) {
+        flash_alert("That asset does not belong to this department", 'error');
+        redirect();
+    }
+
     // Get Asset Name for logging
     $asset_name = sanitizeInput(getFieldById('assets', $asset_id, 'asset_name'));
 
@@ -623,6 +659,12 @@ if (isset($_POST['link_software_to_document'])) {
     $client_id = intval($row['document_client_id']);
 
     enforceClientAccess();
+
+    // IR19: the software must be in the same department as the record it is linked to (checked before its name is looked up or echoed)
+    if (referencesOutsideClient($mysqli, $client_id, ['software' => ['software', 'software_id', 'software_client_id', [$software_id], false]]) !== null) {
+        flash_alert("That software does not belong to this department", 'error');
+        redirect();
+    }
 
     // Get Software Name for logging
     $software_name = sanitizeInput(getFieldById('software', $software_id, 'software_name'));
@@ -735,7 +777,10 @@ if (isset($_GET['export_document'])) {
     $pdf->SetFont('helvetica', '', 12);
 
     // Write HTML content to the PDF
-    $pdf->writeHTML($document_content, true, false, true, false, '');
+    // TCPDF fetches whatever URL it finds (<img src>, <link href>, CSS url()); stored HTML may come from a portal contact or predate the
+    // portal purifier, so it is rebuilt from the parsed document with an allow-list first (IT-DS-twin-R8 / R28).
+    require_once __DIR__ . '/../../includes/pdf_safe_html.php';
+    $pdf->writeHTML(rivetPdfSafeHtml((string) $document_content), true, false, true, false, '');
 
     // Output PDF to browser
     $pdf->Output("$document_name.pdf", 'I'); // 'I' for inline display, 'D' for download

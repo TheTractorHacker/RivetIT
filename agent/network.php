@@ -37,8 +37,8 @@ $sql_devices = mysqli_query($mysqli,
             arl.last_seen, arl.integration_id,
             ri.name AS integration_name,
             COALESCE(arl.model, a.asset_model) AS display_model,
-            (SELECT COUNT(*) FROM rmm_alerts WHERE asset_id=a.asset_id AND status='new') AS alert_count,
-            (SELECT ticket_id FROM rmm_alerts WHERE asset_id=a.asset_id AND status='new'
+            (SELECT COUNT(*) FROM rmm_alerts WHERE asset_id=a.asset_id AND status IN ('new','ticket_failed')) AS alert_count,
+            (SELECT ticket_id FROM rmm_alerts WHERE asset_id=a.asset_id AND status IN ('new','ticket_failed')
              AND ticket_id IS NOT NULL ORDER BY created_at DESC LIMIT 1) AS open_alert_ticket_id,
             ai.interface_ip
      FROM assets a
@@ -59,7 +59,7 @@ $cnt = mysqli_fetch_assoc(mysqli_query($mysqli,
        SUM(a.asset_type='Firewall/Router') AS fw_count,
        SUM(a.asset_type='Switch')          AS sw_count,
        SUM(a.asset_type='Access Point')    AS ap_count,
-       SUM((SELECT COUNT(*) FROM rmm_alerts WHERE asset_id=a.asset_id AND status='new') > 0) AS with_alerts
+       SUM((SELECT COUNT(*) FROM rmm_alerts WHERE asset_id=a.asset_id AND status IN ('new','ticket_failed')) > 0) AS with_alerts
      FROM assets a
      LEFT JOIN asset_rmm_links arl ON arl.asset_id = a.asset_id
      WHERE a.asset_type IN ('Firewall/Router','Switch','Access Point') AND a.asset_archived_at IS NULL"

@@ -320,10 +320,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'bar',
             data: {
-                labels: <?php echo json_encode($dist_labels); ?>,
+                labels: <?php echo jsonForScript($dist_labels); ?>,
                 datasets: [{
                     label: 'Ratings',
-                    data: <?php echo json_encode($dist_data); ?>,
+                    data: <?php echo jsonForScript($dist_data); ?>,
                     backgroundColor: ['#dc2626', '#f97316', '#f5a623', '#84cc16', '#059669']
                 }]
             },
@@ -347,10 +347,10 @@ document.addEventListener('DOMContentLoaded', function () {
         new Chart(ctx, {
             type: 'line',
             data: {
-                labels: <?php echo json_encode($trend_labels); ?>,
+                labels: <?php echo jsonForScript($trend_labels); ?>,
                 datasets: [{
                     label: 'Avg Rating',
-                    data: <?php echo json_encode($trend_avg); ?>,
+                    data: <?php echo jsonForScript($trend_avg); ?>,
                     borderColor: '#f5a623',
                     backgroundColor: 'rgba(245,166,35,.15)',
                     spanGaps: true,

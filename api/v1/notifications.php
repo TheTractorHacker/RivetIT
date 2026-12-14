@@ -3,6 +3,7 @@
 // POST /api/v1/notifications/{id}/read     mark read
 // POST /api/v1/notifications/read-all      mark all read
 defined('FROM_API') || die();
+require_once __DIR__ . '/includes/api_permissions.php';
 
 $uid = $api_user_id;
 
@@ -17,13 +18,13 @@ if ($method === 'GET') {
 
     $total = intval(mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT COUNT(*) AS c FROM notifications
-         WHERE (notification_user_id = $uid OR notification_user_id = 0)
+         WHERE " . api_notification_scope_sql($uid) . "
          AND notification_dismissed_at IS NULL $notif_types_sql"))['c']);
 
     $notifs = [];
     $sql    = mysqli_query($mysqli,
         "SELECT * FROM notifications
-         WHERE (notification_user_id = $uid OR notification_user_id = 0)
+         WHERE " . api_notification_scope_sql($uid) . "
          AND notification_dismissed_at IS NULL $notif_types_sql
          ORDER BY notification_timestamp DESC LIMIT $limit OFFSET $offset"
     );
@@ -51,8 +52,8 @@ if ($method === 'POST') {
     if ($sub === 'read-all' || (isset($segments[1]) && $segments[1] === 'read-all')) {
         mysqli_query($mysqli,
             "UPDATE notifications SET notification_dismissed_at = NOW(), notification_dismissed_by = $uid
-             WHERE (notification_user_id = $uid OR notification_user_id = 0)
-             AND notification_dismissed_at IS NULL"
+             WHERE " . api_notification_dismiss_scope_sql($uid) . "
+             AND notification_dismissed_at IS NULL $notif_types_sql"
         );
         api_response(200, ['ok' => true]);
     }
@@ -60,7 +61,7 @@ if ($method === 'POST') {
     if ($id !== null && $sub === 'read') {
         mysqli_query($mysqli,
             "UPDATE notifications SET notification_dismissed_at = NOW(), notification_dismissed_by = $uid
-             WHERE notification_id = $id AND (notification_user_id = $uid OR notification_user_id = 0)"
+             WHERE notification_id = $id AND " . api_notification_dismiss_scope_sql($uid) . " $notif_types_sql"
         );
         api_response(200, ['ok' => true]);
     }

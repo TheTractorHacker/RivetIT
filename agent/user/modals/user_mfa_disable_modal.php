@@ -1,4 +1,5 @@
 <?php
+if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(403); exit; }   // IT-RT-IT-TENANT-11: a template included by a page, never a request target
 /*
  * Confirms disabling MFA with a step-up check - the current TOTP code or a recovery code - instead of trusting
  * the session alone. Without this, anyone who rides an already-authenticated session (a stolen session cookie,

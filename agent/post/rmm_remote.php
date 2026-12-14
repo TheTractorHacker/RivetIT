@@ -55,9 +55,17 @@ if (($ea_type['type'] ?? '') === 'rivetit_agent') {
     require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
     $ea_device = (int) preg_replace('/^rivetit:/', '', (string) $link['tactical_agent_id']);
-    $ea = rivetRmmModule()->technician()->launchRemote(rivetRmmPrincipal((int) $session_user_id, (string) $session_name), $ea_device, !empty($_POST['force']),
-        (string) ($_SERVER['REMOTE_ADDR'] ?? ''), (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''));
-    echo json_encode($ea->ok ? ['success' => true, 'url' => $ea->data['url'] ?? ''] : ['success' => false, 'error' => $ea->message, 'code' => $ea->code]);
+    require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/console_connect.php';
+    $ea_who = rivetRmmPrincipal((int) $session_user_id, (string) $session_name);
+    $ea_ip = (string) ($_SERVER['REMOTE_ADDR'] ?? '');
+    $ea_ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
+    // Optional Rivet Console (off by default): same call and checks, plus a single-use rivetconsole:// link in the answer (includes/console_connect.php).
+    $ea = rivetConsoleWanted($mysqli)
+        ? rivetRmmModule()->technician()->launchRemote($ea_who, $ea_device, !empty($_POST['force']), $ea_ip, $ea_ua, 'desktop', true)
+        : rivetRmmModule()->technician()->launchRemote($ea_who, $ea_device, !empty($_POST['force']), $ea_ip, $ea_ua);
+    $ea_body = $ea->ok ? ['success' => true, 'url' => $ea->data['url'] ?? ''] : ['success' => false, 'error' => $ea->message, 'code' => $ea->code];
+    if ($ea->ok && ($ea_c = rivetConsolePick($ea->data)) !== null) { $ea_body['console'] = $ea_c; }
+    echo json_encode($ea_body);
     exit;
 }
 

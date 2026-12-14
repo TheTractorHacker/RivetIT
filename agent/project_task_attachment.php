@@ -30,7 +30,7 @@ $ctx = projectTaskContext($mysqli, $task_id);
 if (!$ctx || !projectTaskIsProjectTask($ctx)) {
     ptDownloadFail(404, 'Not found.');
 }
-if (!projectTaskClientAccessOk($mysqli, intval($session_user_id), !empty($session_is_admin), intval($ctx['client_id']))) {
+if (!projectTaskAccessOk($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx)) {
     ptDownloadFail(403, 'You do not have access to that department.');
 }
 $row = projectTaskAttachmentRow($mysqli, $task_id, $attachment_id);

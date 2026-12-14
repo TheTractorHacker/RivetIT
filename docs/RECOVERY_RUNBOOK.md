@@ -83,6 +83,23 @@ It **always** drops the scratch database and deletes its temp files, records the
 `restore_drill.failed` on a failure. It **never** starts the application against the scratch database and never runs integration
 syncs, cron jobs, mail or webhooks against it: it uses plain SQL reads and the `mysql` client.
 
+### What the restore-time dump checks do and do not prove (IT-RT13)
+`deploy/lib/sql_dump_filter.php` reads `db.sql` before anything is dropped and refuses what it does not recognise (other schemas, GRANT / USE / LOAD, wait
+functions, a DEFINER the restore account cannot use, a trigger the binary-log gate would stop ...). It runs at backup time too (in-app and `backup.sh`; the CLI
+backup passes the restore's own context: schemas, account privileges, DEFINER, binary-log gate), so a dump the restore would refuse is reported as a failed
+backup run the same night. The **test import** on a throwaway server (restore scripts and the drill) is *advisory*: it catches syntax and object errors, but it
+cannot be a perfect replica of the target. A dump whose trigger or view body branches on the clock, `RAND()`, a UUID, the character-set / collation mapping of the
+target or other state of the real server can behave differently there; the checker refuses the functions that read that state directly (`DATABASE()`, `USER()`,
+`CONNECTION_ID()`, `VERSION()`, `COLLATION()`, lock and binlog state, `@@` reads other than the pinned session variables) and in `CREATE TABLE` expressions, but
+the clock / random / UUID class is accepted by design. The only function of that kind allowed in a view is `CONVERT_TZ(column, 'Zone/Name', 'UTC')` with two literal
+zone strings (RivetIT's own reporting views use it when the company time zone is not UTC), and only inside a statement whose head parses as `CREATE [OR REPLACE] [ALGORITHM] [DEFINER] [SQL SECURITY] VIEW`; a trigger or routine may not call it, and the checker also refuses a trigger or routine that names a view known to call it (the check follows view names it saw in the dump; unusual spellings are being tightened, so treat it as a safety net, not a proof). Be aware that a view is evaluated whenever something reads it, including during the import if a trigger or routine of the dump selects from it, and that the environment functions above (`DATABASE()`, `USER()`, ...) are refused everywhere a body is checked: in views, triggers, routines and `CREATE TABLE` expressions. Keep the test import advisory.
+A restore that passes the checks can still fail on the target for reasons that only show in the real import; the pre-restore safety backup is the way back.
+
+**A foreign DEFINER is refused, not stripped (IT-RT17).** If an object in the dump was created with `DEFINER=other@host` and the restore runs as another account, the dump filter refuses it before anything is dropped. Run the restore as the account named in the DEFINER, or as a server-wide account with `RIVETIT_RESTORE_ALLOW_PRIVILEGED=1`. The in-app backup cannot know the restore account, so it only writes a log line when a definer differs from its own account.
+
+### `backup.sh` exit codes and the dump-check timeout (IT-RT17)
+`deploy/backup.sh` ends with 0 (ok), 3 (the off-site copy failed), 4 (no table snapshot), 5 (the restore tools would REFUSE the database dump: the archive is written and marked `<archive>.unrestorable`, fix the object the message names and back up again), 6 (the dump check did NOT complete: it could not run or hit its time limit, so the archive is neither proven restorable nor proven refused: test it with the restore drill) or any other value (a failed backup). The check's limit is `RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT` seconds (default 1800); a very large dump needs a larger value in the environment of the timer or cron job, or every run ends in exit 6 and `update.sh` stops with "the dump check did not complete". `update.sh` stops on exit 5 ("would be REFUSED") and on exit 6 ("did not complete"); with `--accept-unverified-backup` it goes on after 3, 4 or 6, never after 5. `restore.sh` and `restore_admin_zip.sh` warn and continue after a 3-6 safety backup unless `--strict-safety-backup` is given. Retention (local keeps the newest archive without an `.unrestorable` marker; off-site prunes by age only) is described in decision 16 of docs/FINDINGS-DECISIONS.md.
+
 ### Setup (once)
 The drill uses its own database account, which can create and fill only databases named `drill_*`. It has no rights on the live
 database, so a mistake cannot touch live data. As the database administrator:
@@ -153,9 +170,14 @@ services, verification before anything talks to the outside world.
    backup passphrase, the settings key and `config.php` from escrow (section 8). Verify the archive first: `sha256sum -c <file>.sha256`.
 2. **Provision a clean host** of the same or newer PHP/MariaDB generation: `sudo deploy/install.sh --domain=<name> ...` (see
    [DEPLOYMENT.md](DEPLOYMENT.md)). With the encrypted archive you can do steps 3 to 5 in one go with `--restore-from=<archive>
-   --restore-passphrase-file=<file>`.
-3. **Restore the database.** Encrypted archive: `sudo deploy/restore.sh --app-dir=<app> --backup=<file.enc> --passphrase-file=<pp>
-   --confirm-restore`. In-app zip: `sudo deploy/restore_admin_zip.sh --app-dir=<app> --backup=<zip> --confirm-restore`.
+   --restore-passphrase-file=<file>` (the in-app zip also works with `--restore-from=<zip>`; add `--settings-key-file=<file>` when no
+   `.settings-key` sits next to the archive, `--allow-unauthenticated` for a `backup.sh` archive from before IT-DS-8, `--allow-unsigned` for a
+   zip made before backup signing; the last two only after verifying where the file came from).
+3. **Restore the database.** Encrypted archive: `sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=<app> --backup=<file.enc> --passphrase-file=<pp>
+   --confirm-restore`. In-app zip: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=<app> --backup=<zip> --passphrase-file=<pp> --confirm-restore`
+   (one master-key option is required: `--passphrase-file`, `--key-file`/`--settings-key-file` or `--admin-user`). The scripts refuse unauthenticated or
+   unsigned archives by default: an old `backup.sh` archive needs `--allow-unauthenticated`, a zip signed under a key you lack or made before signing
+   needs `--allow-unsigned` (and `--settings-key-file=<file>` supplies the original settings key). Use those two only after verifying the file's origin.
 4. **Restore `uploads/`** (the same scripts do it; check that `uploads/` has files and is owned by the web user).
 5. **Config and keys.** Put `config.php` (or at least `$config_settings_enc_key` and `$installation_id`) from escrow in place **before the
    application serves a request**. If the key is missing the restore "works" but every stored secret reads as empty.

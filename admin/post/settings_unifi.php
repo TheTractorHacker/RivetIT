@@ -41,13 +41,23 @@ if (isset($_POST['save_unifi_integration'])) {
 
     if ($integration_id > 0) {
         $set = "name='$name', type='$type_esc', host='$host_esc', port=$port, verify_ssl=$verify_ssl, enabled=$enabled";
+        $key_dropped = false;
         if (!empty($api_key)) {
             $enc = mysqli_real_escape_string($mysqli, encryptSetting($api_key));
             $set .= ", api_key_enc='$enc'";
+        } else {
+            // IT-DS-35: the stored API key belongs to the controller (or cloud connection) it was entered for. When the host, the port or the connection
+            // type changes it is not sent to the new address: it is removed and the connection is switched off until the key is typed again.
+            require_once __DIR__ . '/../../includes/integration_retarget.php';
+            $old_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT type, host, port, api_key_enc FROM unifi_integrations WHERE id=$integration_id"));
+            if ($old_row && ($old_row['api_key_enc'] ?? '') !== '' && ((string) $old_row['type'] !== $type || integrationRetargeted((string) $old_row['host'], (string) $host, (int) $old_row['port'], (int) $port))) {
+                $set .= ", api_key_enc='', enabled=0";
+                $key_dropped = true;
+            }
         }
         mysqli_query($mysqli, "UPDATE unifi_integrations SET $set WHERE id=$integration_id");
-        logAction('UniFi Settings', 'Edit', "$session_name updated UniFi $type $name");
-        flash_alert("$kind updated");
+        logAction('UniFi Settings', 'Edit', "$session_name updated UniFi $type $name" . ($key_dropped ? ' (address changed: stored API key removed)' : ''));
+        flash_alert($key_dropped ? "$kind updated. The address changed, so the stored API key was removed and the connection switched off: enter the API key again." : "$kind updated", $key_dropped ? 'warning' : 'success');
     } else {
         if (empty($api_key)) {
             flash_alert('API key is required for new connections', 'warning');

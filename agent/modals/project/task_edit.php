@@ -6,26 +6,19 @@ require_once '../../../includes/project_task_form.php';
 
 $task_id = intval($_GET['id']);
 
-$sql = mysqli_query($mysqli, "SELECT * FROM tasks WHERE task_id = $task_id LIMIT 1");
-$row = mysqli_fetch_assoc($sql);
+// IT-RT3-TASK-ACCESS: the same department gate as the save handlers and task_detail (ticket, project and the ticket's project)
+$ctx = taskEnforceAccess($mysqli, $task_id);
+if (!$ctx) {
+    http_response_code(404);
+    exit;
+}
+$row = $ctx['row'];
 $task_name = nullable_htmlentities($row['task_name']);
-$task_project_id = intval($row['task_project_id']);
+$task_project_id = $ctx['project_id'];
 $task_ticket_id = intval($row['task_ticket_id']);
-
-// Resolve client for access control (mirrors agent/post/task.php's edit_project_task/edit_ticket_task handlers)
-if ($task_project_id) {
-    $client_id = intval(getFieldById('projects', $task_project_id, 'project_client_id'));
-} else {
-    $client_id = intval(getFieldById('tickets', $task_ticket_id, 'ticket_client_id'));
-}
-if ($client_id) {
-    enforceClientAccess($client_id);
-}
-
-// Resolve the owning project (project-only tasks use task_project_id, ticket tasks inherit via their ticket)
-if (!$task_project_id) {
-    $task_project_id = intval(getFieldById('tickets', $task_ticket_id, 'ticket_project_id'));
-}
+// A global ticket that sits in a department project: never list that project's milestones to someone who cannot open the project
+$task_project_hidden = projectTaskProjectHidden($mysqli, intval($session_user_id), !empty($session_is_admin), $ctx);   // IT-RT8: decided on the real project, before it is replaced by 0
+$task_project_id = projectTaskVisibleProjectId($mysqli, intval($session_user_id), !empty($session_is_admin), $task_project_id);
 
 // Generate the HTML form content using output buffering.
 ob_start();
@@ -43,7 +36,7 @@ ob_start();
     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
     <input type="hidden" name="task_id" value="<?php echo $task_id; ?>">
     <div class="modal-body">
-        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row]); ?>
+        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => $task_project_hidden]); ?>
     </div>
     <div class="modal-footer">
         <button type="submit" name="edit_project_task" class="btn btn-primary text-bold">

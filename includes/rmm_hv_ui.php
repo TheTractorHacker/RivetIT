@@ -115,8 +115,8 @@ function rivetRmmHvHostsPage(array $vm, array $ctx): string
     $platform = is_string($_GET['platform'] ?? null) ? $_GET['platform'] : '';
     $q = is_string($_GET['q'] ?? null) ? $_GET['q'] : '';
     $o .= '<form method="get" class="rmmx-toolbar" role="search" aria-label="Filter hosts"><div class="rmmx-field rmmx-grow"><label for="hv-q">Search</label><input class="form-control" type="search" id="hv-q" name="q" value="' . $h($q) . '" placeholder="Host name"></div>'
-        . '<div class="rmmx-field"><label for="hv-platform">Platform</label><select class="form-select" id="hv-platform" name="platform" data-searchable="0"><option value="">Any platform</option><option value="proxmox"' . ($platform === 'proxmox' ? ' selected' : '') . '>Proxmox VE</option><option value="hyperv"' . ($platform === 'hyperv' ? ' selected' : '') . '>Hyper-V</option></select></div>'
-        . '<div class="rmmx-field"><label for="hv-problems">Status</label><select class="form-select" id="hv-problems" name="problems" data-searchable="0"><option value="">All hosts</option><option value="1"' . (($_GET['problems'] ?? '') === '1' ? ' selected' : '') . '>Problems only</option></select></div>'
+        . '<div class="rmmx-field"><label for="hv-platform">Platform</label><select class="form-select select2" id="hv-platform" name="platform" data-searchable="0"><option value="">Any platform</option><option value="proxmox"' . ($platform === 'proxmox' ? ' selected' : '') . '>Proxmox VE</option><option value="hyperv"' . ($platform === 'hyperv' ? ' selected' : '') . '>Hyper-V</option></select></div>'
+        . '<div class="rmmx-field"><label for="hv-problems">Status</label><select class="form-select select2" id="hv-problems" name="problems" data-searchable="0"><option value="">All hosts</option><option value="1"' . (($_GET['problems'] ?? '') === '1' ? ' selected' : '') . '>Problems only</option></select></div>'
         . '<div class="rmmx-actions"><button class="btn btn-primary" type="submit"><i class="fas fa-filter" aria-hidden="true"></i>Apply</button><a class="btn btn-outline-secondary" href="?">Reset</a></div></form>';
     $chips = [];
     if ($q !== '') { $chips['Search: ' . $q] = $qs(array_filter(['platform' => $platform, 'problems' => $_GET['problems'] ?? ''])); }
@@ -257,7 +257,7 @@ function rivetRmmHvHostPage(array $vm, array $ctx): string
     $stateOpts = implode('', array_map(static fn (string $st): string => '<option value="' . $st . '"' . (($_GET['state'] ?? '') === $st ? ' selected' : '') . '>' . ucfirst($st) . '</option>', ['running', 'stopped', 'paused', 'suspended', 'transitioning', 'error']));
     $filter = '<form method="get" class="hvx-filter" role="search" aria-label="Filter virtual machines"><input type="hidden" name="host_id" value="' . (int) $hst['device_id'] . '">'
         . '<input class="form-control form-control-sm" type="search" name="q" value="' . $h($_GET['q'] ?? '') . '" placeholder="Search VMs" aria-label="Search VMs">'
-        . '<select class="form-select form-select-sm" name="state" aria-label="State" data-searchable="0"><option value="">Any state</option>' . $stateOpts . '</select>'
+        . '<select class="form-select form-select-sm select2" name="state" aria-label="State" data-searchable="0"><option value="">Any state</option>' . $stateOpts . '</select>'
         . '<button class="btn btn-sm btn-primary" type="submit"><i class="fas fa-filter me-1" aria-hidden="true"></i>Filter</button>'
         . (($_GET['q'] ?? '') !== '' || ($_GET['state'] ?? '') !== '' ? '<a class="btn btn-sm btn-outline-secondary" href="?host_id=' . (int) $hst['device_id'] . '">Reset</a>' : '') . '</form>';
     $vrows = '';

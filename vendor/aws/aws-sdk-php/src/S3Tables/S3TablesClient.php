@@ -77,6 +77,10 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result deleteNamespace(array{tableBucketARN?: string, namespace?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise deleteNamespaceAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise deleteNamespaceAsync(array{tableBucketARN?: string, namespace?: string, ...} $args = [])
+ * @method \Aws\Result deleteStorageLensConfiguration(array $args = [])
+ * @phpstan-method \Aws\Result deleteStorageLensConfiguration(array{storageLensId?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise deleteStorageLensConfigurationAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise deleteStorageLensConfigurationAsync(array{storageLensId?: string, ...} $args = [])
  * @method \Aws\Result deleteTable(array $args = [])
  * @phpstan-method \Aws\Result deleteTable(array{tableBucketARN?: string, namespace?: string, name?: string, versionToken?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise deleteTableAsync(array $args = [])
@@ -109,10 +113,22 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result deleteTableReplication(array{tableArn?: string, versionToken?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise deleteTableReplicationAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise deleteTableReplicationAsync(array{tableArn?: string, versionToken?: string, ...} $args = [])
+ * @method \Aws\Result disassociateTableReplication(array $args = [])
+ * @phpstan-method \Aws\Result disassociateTableReplication(array{tableArn?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise disassociateTableReplicationAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise disassociateTableReplicationAsync(array{tableArn?: string, ...} $args = [])
+ * @method \Aws\Result getChannel(array $args = [])
+ * @phpstan-method \Aws\Result getChannel(array{tableARN?: string, channelId?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise getChannelAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise getChannelAsync(array{tableARN?: string, channelId?: string, ...} $args = [])
  * @method \Aws\Result getNamespace(array $args = [])
  * @phpstan-method \Aws\Result getNamespace(array{tableBucketARN?: string, namespace?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getNamespaceAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise getNamespaceAsync(array{tableBucketARN?: string, namespace?: string, ...} $args = [])
+ * @method \Aws\Result getStorageLensConfiguration(array $args = [])
+ * @phpstan-method \Aws\Result getStorageLensConfiguration(array{storageLensId?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise getStorageLensConfigurationAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise getStorageLensConfigurationAsync(array{storageLensId?: string, ...} $args = [])
  * @method \Aws\Result getTable(array $args = [])
  * @phpstan-method \Aws\Result getTable(array{tableBucketARN?: string, namespace?: string, name?: string, tableArn?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getTableAsync(array $args = [])
@@ -125,6 +141,10 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result getTableBucketEncryption(array{tableBucketARN?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getTableBucketEncryptionAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise getTableBucketEncryptionAsync(array{tableBucketARN?: string, ...} $args = [])
+ * @method \Aws\Result getTableBucketLogging(array $args = [])
+ * @phpstan-method \Aws\Result getTableBucketLogging(array{tableBucketARN?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise getTableBucketLoggingAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise getTableBucketLoggingAsync(array{tableBucketARN?: string, ...} $args = [])
  * @method \Aws\Result getTableBucketMaintenanceConfiguration(array $args = [])
  * @phpstan-method \Aws\Result getTableBucketMaintenanceConfiguration(array{tableBucketARN?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getTableBucketMaintenanceConfigurationAsync(array $args = [])
@@ -193,6 +213,10 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result listNamespaces(array{tableBucketARN?: string, prefix?: string, continuationToken?: string, maxNamespaces?: int, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise listNamespacesAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise listNamespacesAsync(array{tableBucketARN?: string, prefix?: string, continuationToken?: string, maxNamespaces?: int, ...} $args = [])
+ * @method \Aws\Result listStorageLensConfigurations(array $args = [])
+ * @phpstan-method \Aws\Result listStorageLensConfigurations(array{nextToken?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise listStorageLensConfigurationsAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise listStorageLensConfigurationsAsync(array{nextToken?: string, ...} $args = [])
  * @method \Aws\Result listTableBuckets(array $args = [])
  * @phpstan-method \Aws\Result listTableBuckets(array{prefix?: string, continuationToken?: string, maxBuckets?: int, type?: 'aws'|'customer', ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise listTableBucketsAsync(array $args = [])
@@ -243,6 +267,58 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result listTagsForResource(array{resourceArn?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise listTagsForResourceAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise listTagsForResourceAsync(array{resourceArn?: string, ...} $args = [])
+ * @method \Aws\Result putRows(array $args = [])
+ * @phpstan-method \Aws\Result putRows(array{
+ *     tableARN?: string,
+ *     channelId?: string,
+ *     payload?: string|resource|\Psr\Http\Message\StreamInterface,
+ *     payloadFormat?: 'AVRO'|'JSON',
+ *     checksumAlgorithm?: 'CRC32'|'CRC32C'|'CRC64NVME'|'SHA1'|'SHA256',
+ *     ...,
+ * } $args = [])
+ * @method \GuzzleHttp\Promise\Promise putRowsAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise putRowsAsync(array{
+ *     tableARN?: string,
+ *     channelId?: string,
+ *     payload?: string|resource|\Psr\Http\Message\StreamInterface,
+ *     payloadFormat?: 'AVRO'|'JSON',
+ *     checksumAlgorithm?: 'CRC32'|'CRC32C'|'CRC64NVME'|'SHA1'|'SHA256',
+ *     ...,
+ * } $args = [])
+ * @method \Aws\Result putStorageLensConfiguration(array $args = [])
+ * @phpstan-method \Aws\Result putStorageLensConfiguration(array{
+ *     storageLensId?: string,
+ *     storageLensConfiguration?: array{
+ *         id?: string,
+ *         advancedMetricsCategories?: list<'ActivityMetrics'|'MaintenanceMetrics'|'StorageMetrics'>,
+ *         include?: array{tableBuckets?: list<string>, regions?: list<string>, ...},
+ *         exclude?: array{tableBuckets?: list<string>, regions?: list<string>, ...},
+ *         dataExport?: array{cloudWatchMetrics?: array, s3BucketDestination?: array, storageLensTableDestination?: array, ...},
+ *         isEnabled?: bool,
+ *         awsOrg?: array{arn?: string, ...},
+ *         storageLensArn?: string,
+ *         ...,
+ *     },
+ *     tags?: array<string, string>,
+ *     ...,
+ * } $args = [])
+ * @method \GuzzleHttp\Promise\Promise putStorageLensConfigurationAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise putStorageLensConfigurationAsync(array{
+ *     storageLensId?: string,
+ *     storageLensConfiguration?: array{
+ *         id?: string,
+ *         advancedMetricsCategories?: list<'ActivityMetrics'|'MaintenanceMetrics'|'StorageMetrics'>,
+ *         include?: array{tableBuckets?: list<string>, regions?: list<string>, ...},
+ *         exclude?: array{tableBuckets?: list<string>, regions?: list<string>, ...},
+ *         dataExport?: array{cloudWatchMetrics?: array, s3BucketDestination?: array, storageLensTableDestination?: array, ...},
+ *         isEnabled?: bool,
+ *         awsOrg?: array{arn?: string, ...},
+ *         storageLensArn?: string,
+ *         ...,
+ *     },
+ *     tags?: array<string, string>,
+ *     ...,
+ * } $args = [])
  * @method \Aws\Result putTableBucketEncryption(array $args = [])
  * @phpstan-method \Aws\Result putTableBucketEncryption(array{
  *     tableBucketARN?: string,
@@ -253,6 +329,24 @@ use Aws\AwsClient;
  * @phpstan-method \GuzzleHttp\Promise\Promise putTableBucketEncryptionAsync(array{
  *     tableBucketARN?: string,
  *     encryptionConfiguration?: array{sseAlgorithm?: 'AES256'|'aws:kms', kmsKeyArn?: string, ...},
+ *     ...,
+ * } $args = [])
+ * @method \Aws\Result putTableBucketLogging(array $args = [])
+ * @phpstan-method \Aws\Result putTableBucketLogging(array{
+ *     tableBucketARN?: string,
+ *     tableBucketLoggingStatus?: array{
+ *         loggingEnabled?: array{targetBucket?: string, targetPrefix?: string, targetObjectKeyFormat?: array, ...},
+ *         ...,
+ *     },
+ *     ...,
+ * } $args = [])
+ * @method \GuzzleHttp\Promise\Promise putTableBucketLoggingAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise putTableBucketLoggingAsync(array{
+ *     tableBucketARN?: string,
+ *     tableBucketLoggingStatus?: array{
+ *         loggingEnabled?: array{targetBucket?: string, targetPrefix?: string, targetObjectKeyFormat?: array, ...},
+ *         ...,
+ *     },
  *     ...,
  * } $args = [])
  * @method \Aws\Result putTableBucketMaintenanceConfiguration(array $args = [])

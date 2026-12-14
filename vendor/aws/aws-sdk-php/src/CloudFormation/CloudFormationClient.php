@@ -287,6 +287,9 @@ use Aws\AwsClient;
  *     CallAs?: 'DELEGATED_ADMIN'|'SELF',
  *     ClientRequestToken?: string,
  *     ManagedExecution?: array{Active?: bool, ...},
+ *     ExecutionRoleTemplateBody?: string,
+ *     ExecutionRoleTemplateUrl?: string,
+ *     StackSetOutputBucket?: string,
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise createStackSetAsync(array $args = [])
@@ -306,6 +309,9 @@ use Aws\AwsClient;
  *     CallAs?: 'DELEGATED_ADMIN'|'SELF',
  *     ClientRequestToken?: string,
  *     ManagedExecution?: array{Active?: bool, ...},
+ *     ExecutionRoleTemplateBody?: string,
+ *     ExecutionRoleTemplateUrl?: string,
+ *     StackSetOutputBucket?: string,
  *     ...,
  * } $args = [])
  * @method \Aws\Result deactivateOrganizationsAccess(array $args = [])
@@ -713,6 +719,7 @@ use Aws\AwsClient;
  *     TypeArn?: string,
  *     Status?: 'HOOK_COMPLETE_FAILED'|'HOOK_COMPLETE_SUCCEEDED'|'HOOK_FAILED'|'HOOK_IN_PROGRESS',
  *     NextToken?: string,
+ *     HookCategory?: 'CUSTOM'|'MANAGED',
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise listHookResultsAsync(array $args = [])
@@ -722,6 +729,7 @@ use Aws\AwsClient;
  *     TypeArn?: string,
  *     Status?: 'HOOK_COMPLETE_FAILED'|'HOOK_COMPLETE_SUCCEEDED'|'HOOK_FAILED'|'HOOK_IN_PROGRESS',
  *     NextToken?: string,
+ *     HookCategory?: 'CUSTOM'|'MANAGED',
  *     ...,
  * } $args = [])
  * @method \Aws\Result listImports(array $args = [])
@@ -943,7 +951,7 @@ use Aws\AwsClient;
  *     DeprecatedStatus?: 'DEPRECATED'|'LIVE',
  *     Type?: 'HOOK'|'MODULE'|'RESOURCE',
  *     Filters?: array{
- *         Category?: 'ACTIVATED'|'AWS_TYPES'|'REGISTERED'|'THIRD_PARTY',
+ *         Category?: 'ACTIVATED'|'AWS_MANAGED'|'AWS_TYPES'|'REGISTERED'|'THIRD_PARTY',
  *         PublisherId?: string,
  *         TypeNamePrefix?: string,
  *         ...,
@@ -959,7 +967,7 @@ use Aws\AwsClient;
  *     DeprecatedStatus?: 'DEPRECATED'|'LIVE',
  *     Type?: 'HOOK'|'MODULE'|'RESOURCE',
  *     Filters?: array{
- *         Category?: 'ACTIVATED'|'AWS_TYPES'|'REGISTERED'|'THIRD_PARTY',
+ *         Category?: 'ACTIVATED'|'AWS_MANAGED'|'AWS_TYPES'|'REGISTERED'|'THIRD_PARTY',
  *         PublisherId?: string,
  *         TypeNamePrefix?: string,
  *         ...,
@@ -1018,6 +1026,10 @@ use Aws\AwsClient;
  *     ClientRequestToken?: string,
  *     ...,
  * } $args = [])
+ * @method \Aws\Result removeAlias(array $args = [])
+ * @phpstan-method \Aws\Result removeAlias(array{AliasName?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise removeAliasAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise removeAliasAsync(array{AliasName?: string, ...} $args = [])
  * @method \Aws\Result rollbackStack(array $args = [])
  * @phpstan-method \Aws\Result rollbackStack(array{
  *     StackName?: string,
@@ -1036,6 +1048,10 @@ use Aws\AwsClient;
  *     DeploymentConfig?: array{Mode?: 'EXPRESS'|'STANDARD', DisableRollback?: bool, ...},
  *     ...,
  * } $args = [])
+ * @method \Aws\Result setAlias(array $args = [])
+ * @phpstan-method \Aws\Result setAlias(array{StackName?: string, AliasName?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise setAliasAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise setAliasAsync(array{StackName?: string, AliasName?: string, ...} $args = [])
  * @method \Aws\Result setStackPolicy(array $args = [])
  * @phpstan-method \Aws\Result setStackPolicy(array{StackName?: string, StackPolicyBody?: string, StackPolicyURL?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise setStackPolicyAsync(array $args = [])
@@ -1250,6 +1266,10 @@ use Aws\AwsClient;
  *     Regions?: list<string>,
  *     CallAs?: 'DELEGATED_ADMIN'|'SELF',
  *     ManagedExecution?: array{Active?: bool, ...},
+ *     ExecutionRoleTemplateBody?: string,
+ *     ExecutionRoleTemplateUrl?: string,
+ *     UseAdminExecutionRole?: bool,
+ *     StackSetOutputBucket?: string,
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise updateStackSetAsync(array $args = [])
@@ -1288,6 +1308,10 @@ use Aws\AwsClient;
  *     Regions?: list<string>,
  *     CallAs?: 'DELEGATED_ADMIN'|'SELF',
  *     ManagedExecution?: array{Active?: bool, ...},
+ *     ExecutionRoleTemplateBody?: string,
+ *     ExecutionRoleTemplateUrl?: string,
+ *     UseAdminExecutionRole?: bool,
+ *     StackSetOutputBucket?: string,
  *     ...,
  * } $args = [])
  * @method \Aws\Result updateTerminationProtection(array $args = [])

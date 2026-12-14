@@ -4,7 +4,14 @@
  * RivetIT - Logout
  */
 
-if (isset($_GET['logout'])) {
+if (isset($_GET['logout']) || isset($_POST['logout'])) {
+
+    // IT-RT2-AUTH-8: a bare GET (an <img>, a link on another site) must not end the session. A POST with the session's CSRF token, or a GET carrying
+    // it (the Sign out links), signs out; anything else gets a one-button confirmation page, so an old bookmark or link still works.
+    if (!logoutRequestAuthorised()) {
+        logoutConfirmPage();
+    }
+    $presented_login_key = !empty($_SESSION['login_key_presented']);
 
     // Logging
     logAction("Logout", "Success", "$session_name logged out");
@@ -40,7 +47,14 @@ if (isset($_GET['logout'])) {
     session_destroy();
 
     if ($config_login_key_required == 1) {
-        header('Location: ../../login.php?key=' . $config_login_key_secret);
+        // IT-RT-IT-AUTH-8: the key stays out of the URL; a short-lived HttpOnly cookie tells login.php the key was presented.
+        // IT-RT2-AUTH-8: only a session that itself presented the key at sign-in (a flag set by login.php) gets the pass, never a
+        // remember-me restore or a department login that never needed the key.
+        require_once __DIR__ . '/../includes/security_policy.php';
+        if ($presented_login_key) {
+            secLoginKeyPassSet((string) $config_login_key_secret);
+        }
+        header('Location: ../../login.php');
     } else {
         header('Location: ../../login.php');
     }

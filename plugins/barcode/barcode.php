@@ -30,19 +30,13 @@ DEALINGS IN THE SOFTWARE.
 $testGD = get_extension_funcs("gd");
 if (!$testGD){ echo "The GD extension is not installed, please install using 'apt install php-gd', restart Apache, and try again"; exit; }
 
-if (realpath(__FILE__) == realpath($_SERVER['SCRIPT_FILENAME'])) {
-	if (isset($_POST['s']) && isset($_POST['d'])) {
-		$generator = new barcode_generator();
-		$format = (isset($_POST['f']) ? $_POST['f'] : 'png');
-		$generator->output_image($format, $_POST['s'], $_POST['d'], $_POST);
-		exit(0);
-	}
-	if (isset($_GET['s']) && isset($_GET['d'])) {
-		$generator = new barcode_generator();
-		$format = (isset($_GET['f']) ? $_GET['f'] : 'png');
-		$generator->output_image($format, $_GET['s'], $_GET['d'], $_GET);
-		exit(0);
-	}
+// This file is a LIBRARY (includes/qr_data_uri.php and includes/portal_guard.php render QR codes in-process). It used to answer
+// unauthenticated GET/POST requests too; nothing requests it over HTTP any more (the MFA/portal QR is a data: URI, IT-DS-103), and a public
+// image generator is an unthrottled CPU/memory amplifier. Requested directly it now answers 404 and does nothing (review IR43).
+if (PHP_SAPI !== 'cli' && isset($_SERVER['SCRIPT_FILENAME']) && realpath(__FILE__) == realpath($_SERVER['SCRIPT_FILENAME'])) {
+	http_response_code(404);
+	header('Cache-Control: private, no-store');
+	exit(0);
 }
 
 class barcode_generator {
@@ -114,7 +108,7 @@ class barcode_generator {
 		if ($bgcolor) {
 			$svg .= '<rect x="0" y="0"';
 			$svg .= ' width="' . $width . '" height="' . $height . '"';
-			$svg .= ' fill="' . htmlspecialchars($bgcolor) . '"/>';
+			$svg .= ' fill="' . htmlspecialchars(self::svg_color($bgcolor, 'white'), ENT_QUOTES) . '"/>';
 		}
 		$colors = array(
 			(isset($options['cs']) ? $options['cs'] : ''),
@@ -128,6 +122,9 @@ class barcode_generator {
 			(isset($options['c8']) ? $options['c8'] : 'white'),
 			(isset($options['c9']) ? $options['c9'] : 'black'),
 		);
+		foreach ($colors as $i => $c) {
+			$colors[$i] = self::svg_color($c, $i === 0 ? '' : 'black');
+		}
 		$svg .= $this->dispatch_render_svg(
 			$code, $x, $y, $w, $h, $colors, $widths, $options
 		);
@@ -137,37 +134,53 @@ class barcode_generator {
 
 	/* - - - - INTERNAL FUNCTIONS - - - - */
 
+	// Only a hex colour (with or without #) is ever written into the SVG;
+	// anything else falls back to the default (IT-DS-1).
+	private static function svg_color($c, $default) {
+		if (is_string($c) && preg_match('/^#?([0-9A-Fa-f]{3,8})$/', $c, $m) && in_array(strlen($m[1]), array(3, 4, 6, 8), true)) {
+			return '#' . $m[1];
+		}
+		if ($c === '' ) {
+			return '';
+		}
+		return $default;
+	}
+
+	private static function clamp_num($v, $min, $max) {
+		return max($min, min($max, $v));
+	}
+
 	private function encode_and_calculate_size($symbology, $data, $options) {
 		$code = $this->dispatch_encode($symbology, $data, $options);
 		$widths = array(
-			(isset($options['wq']) ? (int)$options['wq'] : 1),
-			(isset($options['wm']) ? (int)$options['wm'] : 1),
-			(isset($options['ww']) ? (int)$options['ww'] : 3),
-			(isset($options['wn']) ? (int)$options['wn'] : 1),
-			(isset($options['w4']) ? (int)$options['w4'] : 1),
-			(isset($options['w5']) ? (int)$options['w5'] : 1),
-			(isset($options['w6']) ? (int)$options['w6'] : 1),
-			(isset($options['w7']) ? (int)$options['w7'] : 1),
-			(isset($options['w8']) ? (int)$options['w8'] : 1),
-			(isset($options['w9']) ? (int)$options['w9'] : 1),
+			(isset($options['wq']) ? self::clamp_num((int)$options['wq'], 1, 10) : 1),
+			(isset($options['wm']) ? self::clamp_num((int)$options['wm'], 1, 10) : 1),
+			(isset($options['ww']) ? self::clamp_num((int)$options['ww'], 1, 10) : 3),
+			(isset($options['wn']) ? self::clamp_num((int)$options['wn'], 1, 10) : 1),
+			(isset($options['w4']) ? self::clamp_num((int)$options['w4'], 1, 10) : 1),
+			(isset($options['w5']) ? self::clamp_num((int)$options['w5'], 1, 10) : 1),
+			(isset($options['w6']) ? self::clamp_num((int)$options['w6'], 1, 10) : 1),
+			(isset($options['w7']) ? self::clamp_num((int)$options['w7'], 1, 10) : 1),
+			(isset($options['w8']) ? self::clamp_num((int)$options['w8'], 1, 10) : 1),
+			(isset($options['w9']) ? self::clamp_num((int)$options['w9'], 1, 10) : 1),
 		);
 		$size = $this->dispatch_calculate_size($code, $widths, $options);
 		$dscale = ($code && isset($code['g']) && $code['g'] == 'm') ? 4 : 1;
-		$scale = (isset($options['sf']) ? (float)$options['sf'] : $dscale);
-		$scalex = (isset($options['sx']) ? (float)$options['sx'] : $scale);
-		$scaley = (isset($options['sy']) ? (float)$options['sy'] : $scale);
+		$scale = (isset($options['sf']) ? self::clamp_num((float)$options['sf'], 0.1, 20) : $dscale);
+		$scalex = (isset($options['sx']) ? self::clamp_num((float)$options['sx'], 0.1, 20) : $scale);
+		$scaley = (isset($options['sy']) ? self::clamp_num((float)$options['sy'], 0.1, 20) : $scale);
 		$dpadding = ($code && isset($code['g']) && $code['g'] == 'm') ? 0 : 10;
-		$padding = (isset($options['p']) ? (int)$options['p'] : $dpadding);
-		$vert = (isset($options['pv']) ? (int)$options['pv'] : $padding);
-		$horiz = (isset($options['ph']) ? (int)$options['ph'] : $padding);
-		$top = (isset($options['pt']) ? (int)$options['pt'] : $vert);
-		$left = (isset($options['pl']) ? (int)$options['pl'] : $horiz);
-		$right = (isset($options['pr']) ? (int)$options['pr'] : $horiz);
-		$bottom = (isset($options['pb']) ? (int)$options['pb'] : $vert);
+		$padding = (isset($options['p']) ? self::clamp_num((int)$options['p'], 0, 100) : $dpadding);
+		$vert = (isset($options['pv']) ? self::clamp_num((int)$options['pv'], 0, 100) : $padding);
+		$horiz = (isset($options['ph']) ? self::clamp_num((int)$options['ph'], 0, 100) : $padding);
+		$top = (isset($options['pt']) ? self::clamp_num((int)$options['pt'], 0, 100) : $vert);
+		$left = (isset($options['pl']) ? self::clamp_num((int)$options['pl'], 0, 100) : $horiz);
+		$right = (isset($options['pr']) ? self::clamp_num((int)$options['pr'], 0, 100) : $horiz);
+		$bottom = (isset($options['pb']) ? self::clamp_num((int)$options['pb'], 0, 100) : $vert);
 		$dwidth = ceil($size[0] * $scalex) + $left + $right;
 		$dheight = ceil($size[1] * $scaley) + $top + $bottom;
-		$iwidth = (isset($options['w']) ? (int)$options['w'] : $dwidth);
-		$iheight = (isset($options['h']) ? (int)$options['h'] : $dheight);
+		$iwidth = (isset($options['w']) ? self::clamp_num((int)$options['w'], 1, 1024) : min($dwidth, 2048));
+		$iheight = (isset($options['h']) ? self::clamp_num((int)$options['h'], 1, 1024) : min($dheight, 2048));
 		$swidth = $iwidth - $left - $right;
 		$sheight = $iheight - $top - $bottom;
 		return array(
@@ -326,8 +339,8 @@ class barcode_generator {
 	private function linear_render_image(
 		$image, $code, $x, $y, $w, $h, $colors, $widths, $options
 	) {
-		$textheight = (isset($options['th']) ? (int)$options['th'] : 10);
-		$textsize = (isset($options['ts']) ? (int)$options['ts'] : 1);
+		$textheight = (isset($options['th']) ? self::clamp_num((int)$options['th'], 0, 100) : 10);
+		$textsize = (isset($options['ts']) ? self::clamp_num((int)$options['ts'], 1, 5) : 1);
 		$textcolor = (isset($options['tc']) ? $options['tc'] : '000');
 		$textcolor = $this->allocate_color($image, $textcolor);
 		$width = 0;
@@ -376,10 +389,10 @@ class barcode_generator {
 	private function linear_render_svg(
 		$code, $x, $y, $w, $h, $colors, $widths, $options
 	) {
-		$textheight = (isset($options['th']) ? (int)$options['th'] : 10);
+		$textheight = (isset($options['th']) ? self::clamp_num((int)$options['th'], 0, 100) : 10);
 		$textfont = (isset($options['tf']) ? $options['tf'] : 'monospace');
-		$textsize = (isset($options['ts']) ? (int)$options['ts'] : 10);
-		$textcolor = (isset($options['tc']) ? $options['tc'] : 'black');
+		$textsize = (isset($options['ts']) ? self::clamp_num((int)$options['ts'], 1, 100) : 10);
+		$textcolor = self::svg_color((isset($options['tc']) ? $options['tc'] : 'black'), 'black');
 		$width = 0;
 		foreach ($code['b'] as $block) {
 			foreach ($block['m'] as $module) {
@@ -462,7 +475,7 @@ class barcode_generator {
 		$image, $code, $x, $y, $w, $h, $colors, $widths, $options
 	) {
 		$shape = (isset($options['ms']) ? strtolower($options['ms']) : '');
-		$density = (isset($options['md']) ? (float)$options['md'] : 1);
+		$density = (isset($options['md']) ? self::clamp_num((float)$options['md'], 0.1, 1) : 1);
 		list($width, $height) = $this->matrix_calculate_size($code, $widths);
 		if ($width && $height) {
 			$scale = min($w / $width, $h / $height);
@@ -493,7 +506,7 @@ class barcode_generator {
 		$code, $x, $y, $w, $h, $colors, $widths, $options
 	) {
 		$shape = (isset($options['ms']) ? strtolower($options['ms']) : '');
-		$density = (isset($options['md']) ? (float)$options['md'] : 1);
+		$density = (isset($options['md']) ? self::clamp_num((float)$options['md'], 0.1, 1) : 1);
 		list($width, $height) = $this->matrix_calculate_size($code, $widths);
 		if ($width && $height) {
 			$scale = min($w / $width, $h / $height);

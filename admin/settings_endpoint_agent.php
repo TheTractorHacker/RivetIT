@@ -509,10 +509,12 @@ $swLive = $swNum('software_live_install', 0) === 1;
 // Each part is off by default and is guarded so this page still loads on a database that has not been updated yet.
 $rmm_scale_scripts = true;
 $scaleCtx = ['csrf' => $csrf, 'module_on' => $moduleOn, 'features' => (array) $cfg['features'], 'msg' => [], 'old' => []];
-foreach (['remote-tools', 'file-transfer', 'log-collection', 'scale', 'partitioning', 'ext-store', 'datastore'] as $__card) {
+foreach (['remote-tools', 'rivet-console', 'file-transfer', 'log-collection', 'scale', 'partitioning', 'ext-store', 'datastore'] as $__card) {
     [$scaleCtx['msg'][$__card], $scaleCtx['old'][$__card]] = rivetRmmScaleTake($__card);
 }
 $scaleCtx['rs'] = $rmm->remoteSettings()->summary();
+require_once dirname(__DIR__) . '/includes/console_connect.php';
+$scaleCtx['console'] = ['public_url' => $rmm->consoleSettings()->get()['public_url'], 'download_url' => \ITFlow\Platform\PlatformSettings::get($mysqli, RIVET_CONSOLE_DOWNLOAD_KEY, '')];
 $scaleCtx['is_admin'] = $rmm->authorizer()->check((int) $session_user_id, \RivetCore\Rmm\Authz\RmmAbility::ADMIN, 0, false) === null;   // the log-preset baseline button
 $__lvl3 = @mysqli_fetch_row(@mysqli_query($mysqli, 'SELECT config_rmm_remote_manage_lvl3 FROM settings WHERE company_id = 1'));
 $scaleCtx['lvl3'] = (int) ($__lvl3[0] ?? 0) === 1;
@@ -588,7 +590,7 @@ if ($__flags['enabled']) {
 }
 $scaleCtx['ext'] = ['flags' => $__flags, 'buffer' => $__buf];
 foreach (preg_split('/(?=<div class="card mb-3 rmm-scale-card" id=")/', rivetRmmUiScaleCards($scaleCtx), -1, PREG_SPLIT_NO_EMPTY) as $__chunk) {
-    $eaTab(preg_match('/id="(remote-tools|file-transfer)"/', $__chunk) ? 'remote' : 'inventory');
+    $eaTab(preg_match('/id="(remote-tools|rivet-console|file-transfer)"/', $__chunk) ? 'remote' : 'inventory');
     echo $__chunk;
 }
 
@@ -760,6 +762,7 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
             <div class="col-12" id="dp_mesh_col"><div class="form-check"><input class="form-check-input" type="checkbox" id="dp_mesh" name="install_mesh_agent" value="1" aria-describedby="dp_mesh_help"><label class="form-check-label" for="dp_mesh">Also install the MeshCentral agent (after the device is approved)</label></div>
                 <div class="form-text" id="dp_mesh_help"><?= $depMesh['ready'] ? ('The Mesh agent installs after you approve the device: once it is linked, ' . htmlspecialchars(APP_NAME) . ' pushes it from your own Mesh server and device group. A Mesh failure never affects the ' . htmlspecialchars(APP_NAME) . ' agent. The installer and its commands carry nothing of Mesh.') : 'Not ready yet: ' . $h($depMesh['hint']) . ' <a href="#mesh">Open the MeshCentral settings below</a>.' ?></div></div>
             <?php } ?>
+            <?= rivetRmmManagedExternallyField('dp_managed') ?>
             <div class="col-12 small text-muted" id="dp_format_help" aria-live="polite">The .exe is the default. The MSI is a stamped copy of the published MSI template for Intune, Group Policy or any tool that installs .msi packages. <?= $msiCur['amd64'] === null ? 'No MSI template is published for x64 yet (<a href="#msi-templates">upload one under MSI template</a>).' : 'Current x64 template: ' . $h($msiCur['amd64']) . '.' ?></div>
             <div class="col-12 d-flex flex-wrap gap-2 mt-2">
                 <button type="submit" name="download_installer" class="btn btn-primary"><i class="fas fa-download me-1"></i>Download installer</button>
@@ -854,6 +857,7 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
             <div class="col-lg-1"><label class="form-label" for="et_ttl">Hours</label><input type="number" class="form-control" id="et_ttl" name="ttl_hours" min="1" max="<?= (int) $cfg['enroll_max_ttl_h'] ?>" value="24"></div>
             <div class="col-lg-1"><label class="form-label" for="et_uses">Uses</label><input type="number" class="form-control" id="et_uses" name="max_uses" min="1" max="5000" value="1"></div>
             <div class="col-lg-2"><label class="form-label" for="et_label">Label</label><input type="text" class="form-control" id="et_label" name="label" maxlength="100"></div>
+            <?= rivetRmmManagedExternallyField('et_managed') ?>
             <div class="col-lg-1"><button type="submit" name="create_enroll_token" class="btn btn-primary w-100">Create</button></div>
         </form>
         <div class="table-responsive"><table class="table table-sm table-striped align-middle mb-0">

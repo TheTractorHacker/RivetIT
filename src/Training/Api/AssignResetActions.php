@@ -28,6 +28,7 @@ final class AssignResetActions
     public static function reset(Ctx $c, ApiContext $a): array
     {
         $id = self::scoped($c, $a);
+        self::notOwn($c, $a, $id); // IT-DS-163
         $r = (new AssignmentReset($c))->resetProgress($id, (int) $a->int('run_id', true, 1), (string) $a->str('reason', 500), $a->date('due_on', false));
         $summary = 'Reset kiosk progress on training assignment #' . $id . ' (contact #' . $r['contact_id'] . ', course #' . $r['course_id'] . ')'
             . ($r['due_changed'] ? ', due ' . $r['assignment']['due_on'] : '');
@@ -42,6 +43,7 @@ final class AssignResetActions
     public static function retake(Ctx $c, ApiContext $a): array
     {
         $id = self::scoped($c, $a);
+        self::notOwn($c, $a, $id); // IT-DS-163
         $r = (new AssignmentReset($c))->retake($id, (string) $a->str('reason', 500), (string) $a->date('due_on'));
         $summary = 'Reset training assignment #' . $id . ' to take again: voided record ' . ($r['cert_number'] ?? ('#' . ($r['previous']['completion_id'] ?? '?')))
             . ($r['assignment'] !== null ? ', new assignment #' . $r['assignment']['id'] . ' due ' . $r['assignment']['due_on'] : ', new assignment pending');
@@ -57,6 +59,7 @@ final class AssignResetActions
     public static function unwaive(Ctx $c, ApiContext $a): array
     {
         $id = self::scoped($c, $a);
+        self::notOwn($c, $a, $id); // IT-DS-163
         $r = (new AssignmentReset($c))->unwaive($id, (string) $a->str('reason', 500), $a->date('due_on', false));
         $summary = 'Ended the waiver on training assignment #' . $id . match ($r['outcome']) {
             'reopened' => ', reopened, due ' . $r['assignment']['due_on'],
@@ -70,6 +73,13 @@ final class AssignResetActions
              'open_assignment_id' => in_array($r['outcome'], ['reopened', 'replaced', 'open_exists'], true) ? $r['assignment']['id'] : null]);
         unset($r['contact_id'], $r['course_id']);
         return $r;
+    }
+
+    /** IT-DS-163: nobody resets, retakes or un-waives their own assignment (level 3 needs a note: the reason). */
+    private static function notOwn(Ctx $c, ApiContext $a, int $assignmentId): void
+    {
+        $row = (new AssignmentService($c))->get($assignmentId, Scope::forCtx($c));
+        \ITFlow\Training\Records\RecordRules::notOwn($c, $c->db, (int) ($row['person']['contact_id'] ?? 0), (string) $a->str('reason', 500));
     }
 
     /** The assignment id, after the caller's scope check (404 when missing or outside their departments). */

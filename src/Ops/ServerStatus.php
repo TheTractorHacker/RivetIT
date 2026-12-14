@@ -9,6 +9,9 @@ namespace ITFlow\Ops;
  */
 final class ServerStatus
 {
+    /** Where the root-owned copy of the deploy tooling lives (deploy/install-trusted-tooling.sh). */
+    public const TOOLING_DIR = '/usr/local/lib/rivetit';
+
     public function __construct(
         private \mysqli $db,
         private string $appRoot,
@@ -235,6 +238,16 @@ final class ServerStatus
     {
         $q = static fn(string $v) => preg_match('~^[A-Za-z0-9_./=-]+$~', $v) ? $v : escapeshellarg($v);
         $app = $q($this->appRoot);
+        // The root-run tools come from the root-owned copy of deploy/ (installed once by install.sh or the host step below), never from the app folder:
+        // they refuse to run as root from a folder the web user can write (review IR39).
+        $tool = self::TOOLING_DIR . '/deploy';
+        $web = 'www-data';
+        if (function_exists('posix_geteuid') && function_exists('posix_getpwuid')) {
+            $pw = posix_getpwuid(posix_geteuid());
+            if (is_array($pw) && preg_match('/^[a-z_][a-z0-9_-]{0,31}$/', (string) ($pw['name'] ?? '')) === 1 && $pw['name'] !== 'root') {
+                $web = $pw['name'];
+            }
+        }
         $extra = $this->cronConfigUnreadable() ? [['title' => 'Let the web server read the Cron Manager registration', 'why' => 'Schedules cannot be edited in the browser until the web server can read the folder that registers this install with the Cron Manager helper. The installer makes it world-readable; here it is root-only.',
                 'command' => 'sudo chmod 755 ' . $this->cronConfigDir, 'caution' => '']] : [];
         if ($this->webRoutes !== null) {
@@ -242,16 +255,18 @@ final class ServerStatus
                 'command' => $this->webRoutes->command(), 'caution' => ''];
         }
         return array_merge($extra, [
+            ['title' => 'Install the root-owned tooling copy (once, then after a release that changes deploy/)', 'why' => 'The backup, restore, update and drill scripts run as root, so they refuse to run from this web folder (the web user could rewrite them). This copies deploy/ to ' . self::TOOLING_DIR . '/deploy (root-owned), records the account PHP runs as, and points the nightly backup units at the copy. Do it from a checkout you own and have reviewed if you can (sudo ~/RivetIT/deploy/install-trusted-tooling.sh ...); the command below uses this folder, so only run it if you trust what is in it. Later refreshes: sudo ' . $tool . '/update.sh --app-dir=' . $app . ' --refresh-tooling --trust-commit=<40-character commit id you verified>.',
+                'command' => "sudo bash $app/deploy/install-trusted-tooling.sh --web-user=$web --app-dir=$app --repoint-units\nsudo systemctl daemon-reload", 'caution' => 'The copy is taken from the folder you run it from. Review it first.'],
             ['title' => 'Create the backup passphrase file (once)', 'why' => 'The encrypted backup and the safe update both read their passphrase from a private file. Choose a long passphrase and store a copy somewhere safe: without it the archives cannot be opened.',
                 'command' => "sudo install -m 600 /dev/null /root/rivetit-backup.pass\nsudoedit /root/rivetit-backup.pass", 'caution' => ''],
             ['title' => 'Encrypted disaster-recovery backup', 'why' => 'Database, uploads and the encryption key in one encrypted archive, written to the backups folder. Copy the newest file off this server afterwards.',
-                'command' => "sudo bash $app/deploy/backup.sh --app-dir=$app --passphrase-file=/root/rivetit-backup.pass", 'caution' => ''],
+                'command' => "sudo bash $tool/backup.sh --app-dir=$app --passphrase-file=/root/rivetit-backup.pass", 'caution' => ''],
             ['title' => 'Update with a backup first', 'why' => 'Takes an encrypted backup, updates the code as the owning user, refreshes dependencies and runs database updates. The Update page in the browser does the same update without the root-level backup.',
-                'command' => "sudo bash $app/deploy/update.sh --app-dir=$app --passphrase-file=/root/rivetit-backup.pass", 'caution' => ''],
+                'command' => "sudo bash $tool/update.sh --app-dir=$app --passphrase-file=/root/rivetit-backup.pass", 'caution' => ''],
             ['title' => 'Preview server hardening (changes nothing)', 'why' => 'Lists every hardening step it would apply to PHP, MariaDB, nginx, the firewall and unattended upgrades.',
-                'command' => "sudo bash $app/deploy/harden.sh --dry-run", 'caution' => ''],
+                'command' => "sudo bash $tool/harden.sh --dry-run", 'caution' => ''],
             ['title' => 'Restore an encrypted backup', 'why' => 'Rebuilds this install from a backup archive.',
-                'command' => "sudo bash $app/deploy/restore.sh --app-dir=$app --backup=$app/backups/backup-NAME.tar.gz.enc --passphrase-file=/root/rivetit-backup.pass --confirm-restore",
+                'command' => "sudo bash $tool/restore.sh --app-dir=$app --backup=$app/backups/backup-NAME.tar.gz.enc --passphrase-file=/root/rivetit-backup.pass --confirm-restore",
                 'caution' => 'This REPLACES the database and uploads with the backup. It cannot be done from the browser, on purpose.'],
         ]);
     }

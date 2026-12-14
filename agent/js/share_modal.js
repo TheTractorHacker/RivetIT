@@ -50,8 +50,14 @@ function generateShareLink() {
             {share_generate_link: 'true', csrf_token: csrf_token, client_id: client_id, type: item_type, id: item_ref_id, note: item_note ,views: item_views, expires: item_expires, contact_email},
             function(data) {
 
-                // If we get a response from ajax.php, parse it as JSON
-                const response = JSON.parse(data);
+                // ajax.php answers application/json, so jQuery has ALREADY decoded the body: share_generate_link returns the URL as a plain
+                // string. Never JSON.parse it again (that throws on "https://..." before the link is shown: IR3/IR17).
+                const response = data;
+                if (typeof response !== "string" || response === "") {
+                    const msg = (response && response.error) || 'The share link could not be created.';
+                    if (window.RivetDialog && RivetDialog.alert) { RivetDialog.alert(msg); } else { alert(msg); }
+                    return;
+                }
 
                 // Hide the div/form & button used to generate the link
                 document.getElementById("div_share_link_form").hidden = true;
@@ -64,7 +70,12 @@ function generateShareLink() {
                 // Copy link to clipboard
                 navigator.clipboard.writeText(response);
             }
-        );
+        ).fail(function (xhr) {
+            // IT-DS-20: the server refuses until the vault step-up is done (or the reveal cap resets)
+            let msg = 'The share link could not be created.';
+            try { msg = (xhr.responseJSON && xhr.responseJSON.error) || msg; } catch (e) { /* keep the generic text */ }
+            if (window.RivetDialog && RivetDialog.alert) { RivetDialog.alert(msg); } else { alert(msg); }
+        });
     }
 }
 

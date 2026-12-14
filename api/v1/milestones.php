@@ -17,7 +17,7 @@ $row = mysqli_fetch_assoc(mysqli_query($mysqli,
 if (!$row) api_error(404, 'Milestone not found');
 
 $owner_client_id = $row['project_client_id'] !== null ? intval($row['project_client_id']) : 0;
-if ($owner_client_id !== 0 && !api_client_scope_ok($owner_client_id)) api_error(403, 'Access denied');
+if (!api_client_scope_or_internal_ok($owner_client_id)) api_error(403, 'Access denied');
 
 $now_completed = $row['milestone_status'] !== 'completed';
 if ($now_completed) {

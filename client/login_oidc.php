@@ -19,6 +19,7 @@ if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
 }
 
 if (session_status() !== PHP_SESSION_ACTIVE) {
+    ini_set('session.use_strict_mode', '1');   // IT-RT-IT-AUTH-9: never adopt a session id the browser made up
     session_set_cookie_params([
         'secure' => true,
         'httponly' => true,
@@ -57,6 +58,14 @@ try {
         $audience = (($_GET['as'] ?? '') === 'agent') ? 'agent' : 'portal';
         if (($audience === 'agent' && !$agentEnabled) || ($audience === 'portal' && !$portalEnabled)) {
             throw new RuntimeException('disabled');
+        }
+        // IT-DS-179: an anonymous GET starts a transaction; cap how often one address may (the discovery document is cached too)
+        require_once __DIR__ . '/../includes/redis_guards.php';
+        $oidcInitLimit = rivetRateLimit('oidc:init:' . (string) getIP(), 20, 60, false, true);
+        if (!$oidcInitLimit['allowed']) {
+            http_response_code(429);
+            header('Retry-After: ' . max(1, (int) $oidcInitLimit['retry_after']));
+            throw new RuntimeException('rate_limited');
         }
         $document = portalOidcDiscovery($issuer);
         $state = portalOidcBase64Url(random_bytes(32));
@@ -116,9 +125,13 @@ try {
         || strcasecmp($token['token_type'], 'Bearer') !== 0) {
         throw new RuntimeException('invalid_token_response');
     }
-    $keys = portalOidcHttp($document['jwks_uri']);
-    $subject = portalOidcValidateToken($token['id_token'], $keys, $issuer, $clientId,
-        $pending['nonce'], $token['access_token']);
+    // IT-DS-179: signing keys come from the 10 minute cache; one refetch when the cached set does not verify this token (key rotation)
+    $keys = portalOidcJwks($document['jwks_uri']);
+    try {
+        $subject = portalOidcValidateToken($token['id_token'], $keys, $issuer, $clientId, $pending['nonce'], $token['access_token']);
+    } catch (Throwable $e) {
+        $subject = portalOidcValidateToken($token['id_token'], portalOidcJwks($document['jwks_uri'], true), $issuer, $clientId, $pending['nonce'], $token['access_token']);
+    }
     $userinfo = portalOidcHttp($document['userinfo_endpoint'], null, $token['access_token']);
     if (($userinfo['sub'] ?? null) !== $subject) {
         throw new RuntimeException('userinfo_mismatch');
@@ -185,9 +198,13 @@ try {
     $detail = ($error instanceof RuntimeException || strpos(get_class($error), 'Firebase\\JWT\\') === 0
         || $error instanceof UnexpectedValueException || $error instanceof DomainException)
         ? substr(preg_replace('/[^A-Za-z0-9 .,:_()\/-]/', '', $error->getMessage()), 0, 200) : '';
-    logAction('Client Login', 'Failed', 'OpenID Connect sign-in failed: '
-        . (in_array($reason, $safeReasons, true) || strpos($reason, 'account_ineligible: ') === 0 ? $reason
-            : 'provider_or_validation_error' . ($detail !== '' ? " ($detail)" : '')));
+    // IT-RT4: at most 10 failure rows per address per five minutes (every anonymous GET used to write one, ~367 rows/s from one address)
+    require_once __DIR__ . '/../includes/redis_guards.php';
+    if (rivetLogRoom($mysqli, 'Client Login', 'Failed', (string) $session_ip, 10, 300)) {
+        logAction('Client Login', 'Failed', 'OpenID Connect sign-in failed: '
+            . (in_array($reason, $safeReasons, true) || strpos($reason, 'account_ineligible: ') === 0 ? $reason
+                : 'provider_or_validation_error' . ($detail !== '' ? " ($detail)" : '')));
+    }
     $_SESSION['oidc_login_error'] = 'Single sign-on could not complete. Please try again or contact your administrator.';
     header('Location: /login.php', true, 303);
     exit;

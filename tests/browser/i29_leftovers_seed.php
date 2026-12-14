@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Seeds a THROWAWAY install for tests/i29_leftovers.php and tests/browser/i29_leftovers_smoke.mjs (issue #29 leftovers). Fictional data only.
  * Refuses any database whose name does not contain "scratch". WIPES the tables it fills. Needs the install's own setup (scripts/setup_cli.php)

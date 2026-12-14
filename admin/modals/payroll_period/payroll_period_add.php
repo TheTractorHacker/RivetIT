@@ -1,8 +1,8 @@
 <?php
 require_once '../../../includes/modal_header.php';
 
-$suggest_start = sanitizeInput($_GET['suggest_start'] ?? date('Y-m-d'));
-$suggest_end = sanitizeInput($_GET['suggest_end'] ?? date('Y-m-d'));
+$suggest_start = nullable_htmlentities($_GET['suggest_start'] ?? date('Y-m-d'));
+$suggest_end = nullable_htmlentities($_GET['suggest_end'] ?? date('Y-m-d'));
 
 ob_start();
 ?>

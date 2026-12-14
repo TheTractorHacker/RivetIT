@@ -1,3 +1,4 @@
+<?php if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(403); exit; }   // IT-RT-IT-TENANT-11: a template included by a page, never a request target ?>
 <div class="modal" id="addCalendarEventModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">
@@ -131,7 +132,7 @@
                                             <option value="">Department</option>
                                             <?php
 
-                                            $sql = mysqli_query($mysqli, "SELECT * FROM clients LEFT JOIN contacts ON clients.client_id = contacts.contact_client_id AND contact_primary = 1 ORDER BY client_name ASC");
+                                            $sql = mysqli_query($mysqli, "SELECT * FROM clients LEFT JOIN contacts ON clients.client_id = contacts.contact_client_id AND contact_primary = 1 WHERE 1 = 1 $access_permission_query ORDER BY client_name ASC");
                                             while ($row = mysqli_fetch_assoc($sql)) {
                                                 $client_id = intval($row['client_id']);
                                                 $client_name = nullable_htmlentities($row['client_name']);
@@ -146,7 +147,7 @@
 
                             <?php } ?>
 
-                            <?php if (!empty($config_smtp_host)) { ?>
+                            <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
                                 <div class="form-group">
                                     <div class="form-check form-check">
                                         <input type="checkbox" class="form-check-input" id="emailEventCheckbox" name="email_event" value="1" >

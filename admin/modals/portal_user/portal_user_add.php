@@ -143,7 +143,7 @@ $people = mysqli_query($mysqli, "SELECT contact_id, contact_name, contact_email,
             if (!btn) { return; }
             var input = btn.closest('.input-group').querySelector('input[name="password"], input[name="new_password"]');
             if (input) {
-                jQuery.get("/agent/ajax.php", { get_readable_pass: 'true' }, function (data) { input.value = JSON.parse(data); });
+                jQuery.get("/agent/ajax.php", { get_readable_pass: 'true' }, function (data) { input.value = data; });
             }
         });
     }

@@ -3,6 +3,7 @@
 namespace ITFlow\Automation\Actions;
 
 use ITFlow\Automation\CoreRmmScriptDispatcher;
+use ITFlow\Automation\RmmAuthorScope;
 use ITFlow\Automation\RmmScriptDispatcher;
 use ITFlow\Workflow\ActionGateway;
 
@@ -86,6 +87,17 @@ final class RunScriptAction extends AbstractAction
         return $cfg;
     }
 
+    /** @return never */
+    private function refuse(\mysqli $mysqli, ActionGateway $gateway, array $rule, int $device, string $why): void
+    {
+        $msg = "Rule '" . $rule['name'] . "': script on device #$device refused: $why";
+        if (function_exists('logAction')) {
+            logAction('Automation', 'Refused', mb_substr($msg, 0, 480), 0, 0);
+        }
+        $gateway->audit('automation.run_script', null, 'rmm_device', $device, 'refused', mb_substr($msg, 0, 480), ['rule_id' => (int) ($rule['rule_id'] ?? 0)]);
+        throw new \RuntimeException('refused: ' . $why);
+    }
+
     public function execute(\mysqli $mysqli, ActionGateway $gateway, array $config, array $context, array $rule, bool $dry): string
     {
         if (!self::enabled($mysqli)) {
@@ -101,6 +113,20 @@ final class RunScriptAction extends AbstractAction
         }
         $d = self::$dispatcher ?? new CoreRmmScriptDispatcher($mysqli);
         $script = (int) $config['script_id'];
+        // IT-DS-156: the run is the INTERSECTION of the run-as technician and the administrator who saved the rule. The author must be a current
+        // administrator (a rule with no recorded author is refused: save it again), must see the script, and (live) hold the run-script ability for the
+        // device's department. Otherwise a rule could queue a job in B's name that A then approves, defeating the two-person approval.
+        $authorId = (int) ($config['_author_user_id'] ?? 0);
+        if (($why = $this->authorRefusal($mysqli, $config, 0, true)) !== null) {
+            $this->refuse($mysqli, $gateway, $rule, $device, $why);
+        }
+        $author = $this->agent($mysqli, $authorId);
+        if ($author['user_id'] !== $agent['user_id'] && $d instanceof RmmAuthorScope && !$d->authorMayRun($author['user_id'], $device)) {
+            $this->refuse($mysqli, $gateway, $rule, $device, $author['user_name'] . ' (who saved this rule) may not run scripts on this device');
+        }
+        if ($d->scriptName($author['user_id'], $author['user_name'], $script) === null) {
+            $this->refuse($mysqli, $gateway, $rule, $device, "library script #$script does not exist or {$author['user_name']} (who saved this rule) may not see it");
+        }
         $name = $d->scriptName($agent['user_id'], $agent['user_name'], $script);
         if ($name === null) {
             throw new \RuntimeException("library script #$script does not exist or {$agent['user_name']} may not see it");

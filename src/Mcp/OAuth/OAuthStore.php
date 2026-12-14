@@ -386,6 +386,23 @@ final class OAuthStore
         $this->exec('UPDATE mcp_oauth_grants SET last_used_at = UTC_TIMESTAMP() WHERE grant_id = ? AND (last_used_at IS NULL OR last_used_at < UTC_TIMESTAMP() - INTERVAL 60 SECOND)', 'i', [$id]);
     }
 
+    /**
+     * IT-RT4: an MCP token or refresh is honoured only for an agent who is not blocked by MFA enforcement (the web confines such an account to the enrolment
+     * pages; api/v1, api/v2, KB media and push already refuse it). A consent given in the grace period used to keep read access to tickets, assets and
+     * contacts after the grace ended, and the refresh grant kept renewing it.
+     */
+    public function userMayUseMcp(int $userId): bool
+    {
+        if (!$this->userIsActiveAgent($userId)) {
+            return false;
+        }
+        if (!function_exists('secMfaEnforcementState')) {
+            require_once __DIR__ . '/../../../includes/security_policy.php';
+        }
+
+        return !secMfaEnforcementState($this->db, $userId)['blocked'];
+    }
+
     public function userIsActiveAgent(int $userId): bool
     {
         return $this->row('SELECT user_id FROM users WHERE user_id = ? AND user_type = 1 AND user_status = 1 AND user_archived_at IS NULL', 'i', [$userId]) !== null;

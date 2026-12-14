@@ -4,6 +4,7 @@ use Mcp\Capability\Attribute\McpTool;
 use Mcp\Server\RequestContext;
 
 require_once __DIR__ . '/../includes/module_access.php';
+require_once __DIR__ . '/../includes/ticket_parked.php';
 
 /** Raised inside a tool body when the requested record does not exist or is outside the caller's scope. */
 final class McpNotFound extends \RivetCore\Mcp\NotFoundException {}
@@ -53,13 +54,21 @@ final class RivetITMcpReadTools
 
     private ?\RivetCore\Mcp\ToolPipeline $pipeline = null;
 
+    /** IT-RT6: the per-install Redis namespace (rivetRedisKeyPrefix); installs sharing one Redis server must not share the per-user read limits. */
+    private static function redisPrefix(): string
+    {
+        require_once __DIR__ . '/../includes/redis_guards.php';
+
+        return rivetRedisKeyPrefix();
+    }
+
     /** The shared pipeline (rate limit -> permission -> scoped read -> audit -> envelope) lives in RivetCore. */
     private function pipeline(): \RivetCore\Mcp\ToolPipeline
     {
         $request = new \ITFlow\Core\Adapter\Http\ServerRequestContext();
 
         return $this->pipeline ??= new \RivetCore\Mcp\ToolPipeline(
-            new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), 'rivetit:'),
+            new \RivetCore\Redis\RateLimiter(new \ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider(), self::redisPrefix()),
             new \RivetCore\Audit\AuditService(new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($this->db), $request),
             $request,
             self::RATE_LIMIT,
@@ -163,6 +172,11 @@ final class RivetITMcpReadTools
             $types = 'ii';
             $params = [$uid, $uid];
             if ($openOnly) $where[] = 't.ticket_resolved_at IS NULL';
+            // The "recent open tickets" queue (no search text) leaves out Parked statuses; a search by text finds them.
+            if ($openOnly && trim($query) === '') {
+                $notParked = ticketNotParkedSql($this->db, 't.ticket_status');
+                if ($notParked !== '') $where[] = substr($notParked, 5);
+            }
             if (trim($query) !== '') {
                 $where[] = "(t.ticket_subject LIKE ? OR t.ticket_details LIKE ? OR CONCAT(IFNULL(t.ticket_prefix,''), t.ticket_number) LIKE ?)";
                 $like = self::like($query);

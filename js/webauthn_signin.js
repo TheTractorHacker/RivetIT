@@ -32,6 +32,12 @@
         if (el) el.textContent = '';
     }
 
+    // IT-DS-147: forward the page's ?key= (the login key) so the passkey endpoints can check it
+    function keyQuery() {
+        var k = new URLSearchParams(window.location.search).get('key');
+        return k ? '?key=' + encodeURIComponent(k) : '';
+    }
+
     // ── sign-in ───────────────────────────────────────────────────────────────
     async function passkeySignIn() {
         clearError();
@@ -40,7 +46,7 @@
 
         try {
             // 1. Get challenge — discoverable (no email, no allowCredentials)
-            var beginResp = await fetch('passkey_auth_begin.php', { method: 'POST' });
+            var beginResp = await fetch('passkey_auth_begin.php' + keyQuery(), { method: 'POST' });
             var options   = await beginResp.json();
             if (options.error) { showError(options.error); return; }
 
@@ -74,7 +80,7 @@
                 },
             };
 
-            var completeResp = await fetch('passkey_auth_complete.php', {
+            var completeResp = await fetch('passkey_auth_complete.php' + keyQuery(), {
                 method:  'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body:    JSON.stringify(payload),

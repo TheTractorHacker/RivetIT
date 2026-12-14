@@ -11,7 +11,21 @@ require_once __DIR__ . '/includes/webauthn.php';
 require_once __DIR__ . '/includes/load_global_settings.php';
 ob_end_clean();
 
+// IT-DS-147: passkey sign-in honours the login key like the password form (the page JS forwards ?key=)
+require_once __DIR__ . '/includes/load_global_settings.php';
+require_once __DIR__ . '/includes/security_policy.php';
+if (!secLoginKeyAllowsWeb(secLoginKeyFromRequest())) {
+    header('Content-Type: application/json');
+    http_response_code(403);
+    echo json_encode(['ok' => false, 'error' => 'Passkey sign-in is not available here']);
+    exit;
+}
+
 header('Content-Type: application/json');
+
+// IT-RT3: this connection stamps times in the company zone, like login.php and the API do; the failure row below used to carry the database server's
+// own clock (6 hours off with a UTC database and a US company zone), so it counted toward the sign-in lockouts for six hours instead of five minutes.
+require_once __DIR__ . '/includes/inc_set_timezone.php';
 
 $body = json_decode(file_get_contents('php://input'), true);
 if (!$body) { echo json_encode(['ok' => false, 'error' => 'Invalid request']); exit; }
@@ -67,6 +81,8 @@ if (!$userRow) {
 }
 
 // ── Verify assertion ──────────────────────────────────────────────────────────
+$session_ip         = sanitizeInput(getIP());   // IT-RT3: set before the try, so the failure row carries the address (it was blank on a failure)
+$session_user_agent = sanitizeInput($_SERVER['HTTP_USER_AGENT'] ?? '');
 try {
     $newSignCount = wa_verify_assertion(
         $credId,
@@ -90,6 +106,11 @@ try {
     $_SESSION['logged']     = true;
     $_SESSION['agent_auth_time'] = time();   // see login.php: the SSO provider asks for a fresh sign-in once this is old
     $_SESSION['agent_amr']       = 'hwk';
+    // IT-RT3: this request passed secLoginKeyAllows() above (the key or a valid pass). Remember that, as the password sign-in does, so signing out hands
+    // the person the post-sign-out pass cookie and a passkey-only agent can sign back in without retyping the secret URL.
+    if (!empty($config_login_key_required)) {
+        $_SESSION['login_key_presented'] = true;
+    }
     session_regenerate_id(true);
 
     $user_name  = sanitizeInput($userRow['user_name']);
@@ -100,23 +121,27 @@ try {
 
     $ip_prev = intval(mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT COUNT(log_id) AS c FROM logs
-         WHERE log_type='Login' AND log_action='Success'
+         WHERE log_type='Login' AND log_action IN ('Success','Success (API)')
            AND log_ip='$session_ip' AND log_user_id=$userId"
     ))['c']);
     $ua_prev = intval(mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT COUNT(log_id) AS c FROM logs
-         WHERE log_type='Login' AND log_action='Success'
+         WHERE log_type='Login' AND log_action IN ('Success','Success (API)')
            AND log_user_agent='$session_user_agent' AND log_user_id=$userId"
     ))['c']);
 
-    if ($ip_prev === 0 && $ua_prev === 0 && !empty($config_smtp_host)) {
+    if ($ip_prev === 0 && $ua_prev === 0 && (!empty($config_smtp_host) || !empty($config_smtp_provider))) {   // IT-RT14: an OAuth-provider mailbox sends too (same gate as login.php)
+        // IT-RT13: the queue binds its values, so they go in RAW (the $user_name / $session_* copies are SQL-escaped: O\'Neil); only the HTML body is escaped, once, per sink
+        $rawName = (string) $userRow['user_name'];
+        $rawUa = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
         $data = [[
             'from'           => $config_mail_from_email,
-            'from_name'      => $config_mail_from_name,
-            'recipient'      => $user_email,
-            'recipient_name' => $user_name,
+            'from_name'      => (string) $config_mail_from_name,   // IT-RT14: load_global_settings.php gives the raw value (login.php sanitizes it, this file does not): nothing to undo
+            'recipient'      => (string) $userRow['user_email'],
+            'recipient_name' => $rawName,
+            'recipient_name_raw' => true,   // IT-RT14: the name is raw; without this the queue un-escapes it a second time (DOMAIN\nina -> line feed)
             'subject'        => 'New login to your ' . APP_NAME . ' account',
-            'body'           => "Hi $user_name,<br><br>A passkey sign-in was detected from a new device or location.<br><br>IP: $session_ip<br>Browser: $session_user_agent<br><br>If this was not you, please contact your administrator immediately.",
+            'body'           => 'Hi ' . htmlspecialchars($rawName, ENT_QUOTES, 'UTF-8') . ',<br><br>A passkey sign-in was detected from a new device or location.<br><br>IP: ' . htmlspecialchars((string) getIP(), ENT_QUOTES, 'UTF-8') . '<br>Browser: ' . htmlspecialchars($rawUa, ENT_QUOTES, 'UTF-8') . '<br><br>If this was not you, please contact your administrator immediately.',
         ]];
         addToMailQueue($data);
     }

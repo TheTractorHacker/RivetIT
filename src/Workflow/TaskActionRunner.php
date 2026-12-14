@@ -189,6 +189,9 @@ class TaskActionRunner
         $contact = self::loadContact($this->mysqli, (int) $task['contact_id']) ?? [];
         $answers = json_decode((string) ($task['run_variables'] ?? ''), true);
         $ctx = self::contextFor($contact + ['contact_id' => (int) $task['contact_id']], (string) $task['template_name'], (string) $task['title'], $runId, $runTaskId, is_array($answers) ? $answers : []);
+        if (method_exists($this->gateway, 'bindContact')) {
+            $this->gateway->bindContact((int) $task['contact_id']);   // IR9: directory actions are tied to this person's identity link
+        }
         $type = (string) $task['action_type'];
         $config = json_decode((string) $task['action_config'], true);
         $config = is_array($config) ? $config : [];

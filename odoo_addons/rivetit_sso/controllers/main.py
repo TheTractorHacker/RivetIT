@@ -203,11 +203,11 @@ class RivetITSSOController(http.Controller):
         # both succeed; PostgreSQL rechecks the predicate after a row lock wait.
         request.env.cr.execute('''
             UPDATE rivetit_sso_code
-               SET consumed_at = NOW()
+               SET consumed_at = (NOW() AT TIME ZONE 'UTC')
              WHERE code_hash = %s AND integration_id = %s
                AND callback_url = %s AND issuer_url = %s AND database_name = %s
                AND consumed_at IS NULL
-               AND expires_at > NOW()
+               AND expires_at > (NOW() AT TIME ZONE 'UTC')
          RETURNING id
         ''', (code_hash, integration.id, callback, integration.issuer_url, request.env.cr.dbname))
         claimed = request.env.cr.fetchone()

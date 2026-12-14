@@ -29,6 +29,8 @@ if ($rec_ready) {
 $rec_enabled = RecoverySettings::get($mysqli, 'drill_enabled') === '1';
 $rec_cfg = (new RestoreDrill($mysqli, dirname(__DIR__), ['live_user' => $dbusername ?? '']))->configuration();
 $rec_badge = fn (string $s) => ['pass' => 'success', 'warn' => 'warning', 'fail' => 'danger', 'error' => 'danger', 'not_configured' => 'secondary', 'running' => 'info', 'skip' => 'secondary'][$s] ?? 'secondary';
+// The running pill is Bootstrap's info colour, which is dark text on a mid blue here: give it a deeper blue with white text (readable in both themes).
+$rec_badge_style = fn (string $s) => $s === 'running' ? ' style="background-color:#1b5e9b !important;color:#fff !important"' : '';
 $rec_ago = function (?int $sec): string {
     if ($sec === null) { return 'never'; }
     return $sec < 5400 ? max(1, (int) round($sec / 60)) . ' min ago' : ($sec < 172800 ? round($sec / 3600, 1) . ' h ago' : round($sec / 86400, 1) . ' days ago');
@@ -44,18 +46,18 @@ $rec_ago = function (?int $sec): string {
         <?php if (!$rec_ready): ?>
             <div class="alert alert-warning mb-0">The recovery tables are not in this database yet. Run the database update (Admin &gt; Update) to switch on backup status, alerts and the restore drill.</div>
         <?php else: ?>
-        <div class="row text-center">
-            <div class="col-md-4 mb-2">
-                <div class="text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Newest good backup</div>
-                <div class="fw-bold mt-1">
+        <div class="row g-3 rec-tiles">
+            <div class="col-md-4"><div class="rec-tile">
+                <div class="rec-tile-label">Newest good backup</div>
+                <div class="rec-tile-value">
                     <span class="badge text-bg-<?= $rec_state === 'ok' ? 'success' : 'danger' ?>"><?= $rec_state === 'ok' ? 'Fresh' : ($rec_state === 'none' ? 'None' : 'Stale') ?></span>
                     <?= $rec_age === null ? 'no backup yet' : nullable_htmlentities($rec_ago($rec_age)) ?>
                 </div>
                 <small class="text-muted">alerts after <?= $rec_stale_h ?> h</small>
-            </div>
-            <div class="col-md-4 mb-2">
-                <div class="text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Last backup run</div>
-                <div class="fw-bold mt-1">
+            </div></div>
+            <div class="col-md-4"><div class="rec-tile">
+                <div class="rec-tile-label">Last backup run</div>
+                <div class="rec-tile-value">
                     <?php if ($rec_last_run): ?>
                         <span class="badge text-bg-<?= $rec_last_run['run_ok'] ? 'success' : 'danger' ?>"><?= $rec_last_run['run_ok'] ? 'OK' : 'Failed' ?></span>
                         <?= nullable_htmlentities($rec_ago((int) $rec_last_run['age_seconds'])) ?>
@@ -65,19 +67,23 @@ $rec_ago = function (?int $sec): string {
                         <span class="text-muted">none recorded yet</span>
                     <?php endif; ?>
                 </div>
-            </div>
-            <div class="col-md-4 mb-2">
-                <div class="text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.5px;">Last restore drill</div>
-                <div class="fw-bold mt-1">
+            </div></div>
+            <div class="col-md-4"><div class="rec-tile">
+                <div class="rec-tile-label">Last restore drill</div>
+                <div class="rec-tile-value">
                     <?php if ($rec_drill): ?>
-                        <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"><?= nullable_htmlentities(str_replace('_', ' ', $rec_drill['drill_status'])) ?></span>
-                        <?= $rec_drill['age_s'] !== null ? nullable_htmlentities($rec_ago((int) $rec_drill['age_s'])) : 'running now' ?>
+                        <?php if ($rec_drill['age_s'] === null): ?>
+                            <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"<?= $rec_badge_style($rec_drill['drill_status']) ?>><span class="spinner-border spinner-border-sm me-1" style="width:.7rem;height:.7rem" aria-hidden="true"></span>Running now</span>
+                        <?php else: ?>
+                            <span class="badge text-bg-<?= $rec_badge($rec_drill['drill_status']) ?>"<?= $rec_badge_style($rec_drill['drill_status']) ?>><?= nullable_htmlentities(ucfirst(str_replace('_', ' ', $rec_drill['drill_status']))) ?></span>
+                            <span class="rec-tile-when"><?= nullable_htmlentities($rec_ago((int) $rec_drill['age_s'])) ?></span>
+                        <?php endif; ?>
                         <?php if ($rec_drill['drill_restore_seconds'] !== null): ?><small class="text-muted d-block">measured restore time (RTO evidence): <?= nullable_htmlentities(DrillVerifier::duration((float) $rec_drill['drill_restore_seconds'])) ?></small><?php endif; ?>
                     <?php else: ?>
                         <span class="text-muted">never run</span>
                     <?php endif; ?>
                 </div>
-            </div>
+            </div></div>
         </div>
         <?php endif; ?>
     </div>
@@ -168,7 +174,7 @@ $rec_ago = function (?int $sec): string {
                 <?php foreach ($rec_history as $h): $checks = json_decode((string) $h['drill_checks'], true)['checks'] ?? []; ?>
                     <tr>
                         <td class="text-nowrap"><?= nullable_htmlentities($h['drill_started_at']) ?> <small class="text-muted">(<?= nullable_htmlentities($h['drill_trigger']) ?>)</small></td>
-                        <td><span class="badge text-bg-<?= $rec_badge($h['drill_status']) ?>"><?= nullable_htmlentities(str_replace('_', ' ', $h['drill_status'])) ?></span></td>
+                        <td><span class="badge text-bg-<?= $rec_badge($h['drill_status']) ?>"<?= $rec_badge_style($h['drill_status']) ?>><?= nullable_htmlentities(str_replace('_', ' ', $h['drill_status'])) ?></span></td>
                         <td><?= nullable_htmlentities((string) $h['drill_backup_file']) ?></td>
                         <td><?= $h['drill_restore_seconds'] !== null ? nullable_htmlentities(DrillVerifier::duration((float) $h['drill_restore_seconds'])) : '-' ?></td>
                         <td>
@@ -177,7 +183,7 @@ $rec_ago = function (?int $sec): string {
                                 <details><summary class="small text-muted">checks</summary>
                                     <ul class="small mb-0">
                                     <?php foreach ($checks as $c): ?>
-                                        <li><span class="badge text-bg-<?= $rec_badge($c['status']) ?>"><?= nullable_htmlentities($c['status']) ?></span> <strong><?= nullable_htmlentities($c['label']) ?></strong>: <?= nullable_htmlentities($c['detail']) ?></li>
+                                        <li><span class="badge text-bg-<?= $rec_badge($c['status']) ?>"<?= $rec_badge_style($c['status']) ?>><?= nullable_htmlentities($c['status']) ?></span> <strong><?= nullable_htmlentities($c['label']) ?></strong>: <?= nullable_htmlentities($c['detail']) ?></li>
                                     <?php endforeach; ?>
                                     </ul>
                                 </details>

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Event rules UI helpers against the REAL src/Automation code:
  *   RuleSummary (the plain-English sentence), RuleForm (form <-> condition model <-> stored config round trips), RuleRecipes (every recipe

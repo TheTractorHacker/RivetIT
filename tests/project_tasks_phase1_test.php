@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Project tasks, phase 1 (DB 2.6.207): priority, description, colour, labels, task detail pop-up, delete / duplicate / move, API fields.
  * Scratch database only (refuses unless the name contains "scratch"); starts and stops its own php -S server.
@@ -60,7 +62,8 @@ function q1(mysqli $db, string $sql)
 }
 $PORT = getenv('RIVETIT_TEST_PORT') ?: '8098';
 $BASE = "http://127.0.0.1:$PORT";
-$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '/home/sysadmin/demos/mysqlroot.sh';
+$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '';
+if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases). Exiting 77 = SKIPPED, not passed.\n"); exit(77); }
 
 /** @return array{0:int,1:string,2:array} status, body, lowercase headers */
 function http(string $method, string $url, array $headers = [], $body = null, ?string $jar = null, bool $follow = false): array
@@ -275,6 +278,7 @@ $rootRun = function (string $sql, ?string $file = null) use ($ROOTCMD): string {
     $cmd = escapeshellarg($ROOTCMD) . ($file ? ' ' . escapeshellarg($sql) . ' < ' . escapeshellarg($file) : ' -e ' . escapeshellarg($sql)) . ' 2>&1';
     return (string) shell_exec($cmd);
 };
+register_shutdown_function(static function () use ($rootRun, $freshDb): void { $rootRun("DROP DATABASE IF EXISTS `$freshDb`;"); });   // IT-RT18: a failed or killed run no longer leaks the scratch database
 $rootRun("DROP DATABASE IF EXISTS `$freshDb`; CREATE DATABASE `$freshDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;");
 $rootRun($freshDb, $ROOT . '/db.sql');
 // Compare via the root helper (the test user has no rights on the fresh database)

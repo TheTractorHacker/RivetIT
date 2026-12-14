@@ -50,7 +50,7 @@ if (isset($_POST['edit_campaign'])) {
 
     // Sent campaigns are locked to preserve an accurate send record.
     $existing = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT campaign_status FROM crm_campaigns WHERE campaign_id = $campaign_id"));
-    if ($existing && $existing['campaign_status'] === 'sent') {
+    if ($existing && in_array($existing['campaign_status'], ['sent', 'sending'], true)) {
         flash_alert("Sent campaigns cannot be edited", "warning");
         redirect("campaigns.php?campaign_id=$campaign_id");
     }
@@ -91,7 +91,7 @@ if (isset($_POST['send_campaign'])) {
         redirect("campaigns.php");
     }
 
-    if ($campaign['campaign_status'] === 'sent') {
+    if (in_array($campaign['campaign_status'], ['sent', 'sending'], true)) {
         flash_alert("This campaign has already been sent", "warning");
         redirect("campaigns.php?campaign_id=$campaign_id");
     }
@@ -104,6 +104,12 @@ if (isset($_POST['send_campaign'])) {
 
     if (empty($config_mail_from_email)) {
         flash_alert("No outbound 'from' email is configured (Settings &gt; Mail). Campaign not sent.", "error");
+        redirect("campaigns.php?campaign_id=$campaign_id");
+    }
+
+    // IT-DS-91: claim the campaign before any recipient is materialised; a second concurrent send loses the claim.
+    if (!campaignClaimForSending($mysqli, $campaign_id)) {
+        flash_alert("This campaign is already being sent", "warning");
         redirect("campaigns.php?campaign_id=$campaign_id");
     }
 

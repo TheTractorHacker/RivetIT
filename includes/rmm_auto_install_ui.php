@@ -164,10 +164,10 @@ function rivetRmmAutoInstPolicyForm(array $vm): string
     $sel = static fn (string $v) => $scope === $v ? ' selected' : '';
     $body .= '<form method="post" action="/agent/post/' . RIVET_RMM_AUTOINST_HANDLER . '.php" class="p-3 border-top" id="auto-form" data-rmm-once="1">' . rivetRmmAutoHidden((string) $vm['csrf'], $self . '#autoinstall')
         . '<input type="hidden" name="action" value="set_auto"><input type="hidden" name="package_id" value="' . $pid . '"><div class="row g-3">'
-        . '<div class="col-md-4"><label class="form-label small" for="au_scope">Install on</label><select class="form-select form-select-sm" id="au_scope" name="scope">'
+        . '<div class="col-md-4"><label class="form-label small" for="au_scope">Install on</label><select class="form-select form-select-sm select2" id="au_scope" name="scope">'
         . '<option value="off"' . $sel('off') . '>Off</option><option value="all"' . $sel('all') . '>Every new device</option><option value="os"' . $sel('os') . '>Every new device of one operating system</option>'
         . '<option value="clients"' . $sel('clients') . '>Chosen departments</option></select></div>'
-        . '<div class="col-md-3" data-rmm-when="#au_scope=os"><label class="form-label small" for="au_os">Operating system</label><select class="form-select form-select-sm" id="au_os" name="os">'
+        . '<div class="col-md-3" data-rmm-when="#au_scope=os"><label class="form-label small" for="au_os">Operating system</label><select class="form-select form-select-sm select2" id="au_os" name="os">'
         . '<option value="windows"' . ((string) $auto['os_filter'] === 'windows' ? ' selected' : '') . '>Windows</option><option value="linux"' . ((string) $auto['os_filter'] === 'linux' ? ' selected' : '') . '>Linux</option></select></div>'
         . '<div class="col-md-5" data-rmm-when="#au_scope=clients"><label class="form-label small" for="au_clients">Department ids, comma separated</label>'
         . '<input class="form-control form-control-sm rmm-mono" id="au_clients" name="clients_csv" value="' . rmmH(implode(',', array_map(static fn (array $c): string => (string) $c['client_id'], (array) $auto['clients']))) . '" placeholder="12,47">'
@@ -220,8 +220,8 @@ function rivetRmmAutoInstParamsPanel(array $vm): string
         }
         $form = '<form method="post" action="/agent/post/' . RIVET_RMM_AUTOINST_HANDLER . '.php" class="p-3 border-top" id="param-form" data-rmm-once="1">' . rivetRmmAutoHidden((string) $vm['csrf'], $self . '#params')
             . '<input type="hidden" name="action" value="set_param"><input type="hidden" name="package_id" value="' . $pid . '"><h6 class="mb-2">Set or clear a value</h6>'
-            . '<div class="row g-2 align-items-end"><div class="col-md-3"><label class="form-label small" for="pm_name">Name</label><select class="form-select form-select-sm" id="pm_name" name="name">' . $opts . '</select></div>'
-            . '<div class="col-md-3"><label class="form-label small" for="pm_scope">Scope</label><select class="form-select form-select-sm" id="pm_scope" name="scope"><option value="global">Global (every department)</option>'
+            . '<div class="row g-2 align-items-end"><div class="col-md-3"><label class="form-label small" for="pm_name">Name</label><select class="form-select form-select-sm select2" id="pm_name" name="name">' . $opts . '</select></div>'
+            . '<div class="col-md-3"><label class="form-label small" for="pm_scope">Scope</label><select class="form-select form-select-sm select2" id="pm_scope" name="scope"><option value="global">Global (every department)</option>'
             . '<option value="client">One department</option></select></div>'
             . '<div class="col-md-2" data-rmm-when="#pm_scope=client"><label class="form-label small" for="pm_scope_id">Department id</label><input class="form-control form-control-sm" type="number" min="1" id="pm_scope_id" name="scope_id"></div>'
             . '<div class="col-md-4"><label class="form-label small" for="pm_value">Value</label><input class="form-control form-control-sm rmm-mono" type="password" autocomplete="off" id="pm_value" name="value" maxlength="128" placeholder="never shown again once saved">'

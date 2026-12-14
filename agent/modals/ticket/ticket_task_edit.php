@@ -4,15 +4,16 @@ require_once '../../../includes/modal_header.php';
 
 $task_id = intval($_GET['id']);
 
-$sql = mysqli_query($mysqli, "SELECT * FROM tasks
-    LEFT JOIN tickets ON ticket_id = task_ticket_id
-    WHERE task_id = $task_id
-    LIMIT 1"
-);
+require_once '../../../includes/project_tasks.php';
 
-$row = mysqli_fetch_assoc($sql);
-$client_id = intval($row['ticket_client_id']);
-enforceClientAccess($client_id);
+// IT-RT2: department from the task's ticket AND project (a project-only task has no ticket)
+$ctx = taskEnforceAccess($mysqli, $task_id);
+if (!$ctx) {
+    flash_alert("That task no longer exists", 'error');
+    redirect();
+}
+$row = $ctx['row'];
+$client_id = $ctx['client_id'];
 $task_name = nullable_htmlentities($row['task_name']);
 $task_completion_estimate = intval($row['task_completion_estimate']);
 $task_completed_at = nullable_htmlentities($row['task_completed_at']);
@@ -89,7 +90,7 @@ ob_start();
                         <tr>
                             <td><?= ucfirst($approval_scope) ?></td>
                             <td><?= ucfirst($approval_type) ?> <?php if (!empty($approval_user_name)) { echo " - $approval_user_name"; } ?></td>
-                            <td><?= ucfirst($approval_status) ?></td>
+                            <td><?= ucfirst($approval_status) ?><?= $approval_status === 'declined' && strpos((string) $row['approval_approved_by'], 'withdrawn') === 0 ? ' (withdrawn: ticket closed)' : '' ?></td>
                             <td>
                                 <?php if ($approval_status !== 'approved') { ?>
                                     <a class="text-danger js-confirm-native"

@@ -22,7 +22,7 @@ foreach ($eh->myOpenRequests($me['contact_id'], $me['client_id'], 10) as $r) {
         'updated_at' => $r['last_update'] ?: null,
     ];
 }
-$kb = intval($config_module_enable_kb ?? 0) === 1
+$kb = intval($config_module_enable_kb ?? 0) === 1 && portal_api_section_on('kb')
     ? [
         'popular' => array_map(static fn($a) => ['id' => intval($a['kb_article_id']), 'title' => (string) $a['kb_article_title'], 'reads' => intval($a['read_count'])], $eh->popularArticles($me['client_id'], 5, 30)),
         'recent' => array_map(static fn($a) => ['id' => intval($a['kb_article_id']), 'title' => (string) $a['kb_article_title'], 'changed_at' => $a['changed_at']], $eh->recentArticles($me['client_id'], 5)),
@@ -31,11 +31,11 @@ $kb = intval($config_module_enable_kb ?? 0) === 1
 
 api_response(200, [
     'contact' => ['id' => $me['contact_id'], 'name' => $me['contact_name'], 'department_id' => $me['client_id']],
-    'announcements' => array_map('portal_api_announcement', (new \ITFlow\Portal\Announcements($mysqli))->visibleFor($me['client_id'], 5)),
-    'open_requests' => $requests,
-    'devices' => $eh->myDeviceDetails($me['contact_id'], $me['client_id']),
-    'approvals_waiting' => count($eh->waitingOnMe($me['contact_id'], $me['client_id'])),
-    'checklist' => portal_api_checklist($eh->myChecklist($me['contact_id'], $me['client_id'])),
+    'announcements' => !portal_api_section_on('announcements') ? [] : array_map('portal_api_announcement', (new \ITFlow\Portal\Announcements($mysqli))->visibleFor($me['client_id'], 5)),
+    'open_requests' => portal_api_section_on('requests') ? $requests : [],
+    'devices' => portal_api_section_on('devices') ? $eh->myDeviceDetails($me['contact_id'], $me['client_id']) : [],
+    'approvals_waiting' => portal_api_section_on('approvals') ? count($eh->waitingOnMe($me['contact_id'], $me['client_id'])) : 0,
+    'checklist' => portal_api_section_on('onboarding') ? portal_api_checklist($eh->myChecklist($me['contact_id'], $me['client_id'])) : null,
     'kb' => $kb,
     'unread_notifications' => (new \ITFlow\Portal\PortalFeed($mysqli))->unreadCount($me['contact_id'], $me['client_id']),
 ]);

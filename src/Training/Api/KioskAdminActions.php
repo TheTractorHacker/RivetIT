@@ -62,11 +62,21 @@ final class KioskAdminActions
             LEFT JOIN clients cl ON cl.client_id = k.kiosk_default_client_id
             WHERE k.kiosk_hidden_at_utc IS NULL AND (k.kiosk_enroll_method IS NULL OR k.kiosk_enroll_method <> 'portal') AND NOT (k.kiosk_enroll_method = 'fleet' AND k.kiosk_status = 'pending') AND (k.kiosk_status IN ('active','pending') OR k.kiosk_revoked_at_utc >= ?)
             ORDER BY FIELD(k.kiosk_status, 'active', 'pending', 'revoked'), k.kiosk_label, k.kiosk_id", 's', [KTime::plus(-30 * 86400)]);
+        // IT-DS-161: a department-scoped user lists only the devices of their departments (null scope = every department)
+        $scope = \ITFlow\Training\Kiosk\Pin\Seam::scopeClientIds($c);
+        if ($scope !== null) {
+            $rows = array_values(array_filter($rows, static function (array $r) use ($scope): bool {
+                $dept = (int) $r['kiosk_default_client_id'] > 0 ? (int) $r['kiosk_default_client_id'] : (int) ($r['asset_client_id'] ?? 0);
+
+                return $dept > 0 && in_array($dept, $scope, true);
+            }));
+        }
         $open = [];
         foreach (Db::all($db, 'SELECT ksess_kiosk_id, ksess_role FROM training_kiosk_sessions WHERE ksess_open_guard = 1') as $s) {
             $open[(int) $s['ksess_kiosk_id']] = (string) $s['ksess_role'];
         }
         $out = [];
+        $canAssets = Access::canAssets();   // IT-RT16: asset name/serial/owner name are Assets data; a kiosk-only role sees the device label and type only
         foreach ($rows as $r) {
             $id = (int) $r['kiosk_id'];
             $why = $r['kiosk_status'] === 'active' ? KioskAuth::invalidReason($db, $r) : null;
@@ -80,15 +90,15 @@ final class KioskAdminActions
                 'unlisted' => $unlisted,
                 'asset' => $unlisted ? null : [
                     'id' => (int) $r['kiosk_asset_id'],
-                    'name' => (string) ($r['asset_name'] ?? ''),
-                    'serial' => (string) ($r['asset_serial'] ?? $r['kiosk_asset_serial'] ?? ''),
+                    'name' => $canAssets ? (string) ($r['asset_name'] ?? '') : '',
+                    'serial' => $canAssets ? (string) ($r['asset_serial'] ?? $r['kiosk_asset_serial'] ?? '') : '',
                     'type' => (string) ($r['asset_type'] ?? $r['kiosk_asset_type']),
                     'archived' => $r['asset_archived_at'] !== null || $r['asset_row_id'] === null,
                 ],
                 'temporary' => $r['kiosk_expires_at_utc'] !== null,
                 'expires_at' => self::iso($r['kiosk_expires_at_utc']),
                 'expired' => DeviceLifecycle::isExpired($r['kiosk_expires_at_utc']),
-                'personal' => $r['kiosk_personal_contact_id'] !== null ? ['id' => (int) $r['kiosk_personal_contact_id'], 'name' => (string) ($r['personal_name'] ?? '')] : null,
+                'personal' => $r['kiosk_personal_contact_id'] !== null ? ['id' => (int) $r['kiosk_personal_contact_id'], 'name' => $canAssets ? (string) ($r['personal_name'] ?? '') : ''] : null,
                 'forced_shared' => (int) ($r['kiosk_force_shared'] ?? 0) === 1,
                 'assignment_ok' => $why !== 'assignment_changed' && $why !== 'owner_ineligible',
                 'default_department' => (string) ($r['default_client_name'] ?? ''),
@@ -107,7 +117,7 @@ final class KioskAdminActions
             ];
         }
         // ManageEngine MDM status of each device's asset, when the MDM sync is on and has linked it (read-only, no user data; empty otherwise).
-        if (Access::canAssets()) {
+        if ($canAssets) {
             $mdm = \ITFlow\Integrations\ManageEngine\MdmDeviceStatus::forAssets($db, array_map(static fn (array $k): int => (int) ($k['asset']['id'] ?? 0), $out));
             foreach ($out as $i => $k) {
                 if ($k['asset'] !== null && isset($mdm[$k['asset']['id']])) {
@@ -228,7 +238,7 @@ final class KioskAdminActions
     {
         Access::apiKiosk(3);
         $r = (new DeviceEnrollment($c, self::keys()))->setForcedShared((int) $a->int('kiosk_id', true, 1), (bool) $a->bool('forced_shared', true));
-        return ['label' => $r['label'], 'forced_shared' => $r['forced_shared'], 'personal' => $r['personal']];
+        return ['label' => $r['label'], 'forced_shared' => $r['forced_shared'], 'personal' => self::scrubPersonal($r['personal'])];
     }
 
     /** POST kiosk_revoke {kiosk_id, reason} (kiosk 3). */
@@ -258,8 +268,18 @@ final class KioskAdminActions
     {
         Access::apiKiosk(3);
         $r = (new DeviceEnrollment($c, self::keys()))->reissue((int) $a->int('kiosk_id', true, 1));
-        return ['start_url' => $r['start_url'], 'open_url' => $r['open_url'], 'label' => $r['label'], 'personal' => $r['personal'],
+        return ['start_url' => $r['start_url'], 'open_url' => $r['open_url'], 'label' => $r['label'], 'personal' => self::scrubPersonal($r['personal']),
                 'unlisted' => $r['unlisted'], 'device_expires_at' => self::iso($r['expires_at_utc'])];
+    }
+
+    /** IT-RT17: the device owner's name is Assets data (as in kiosk_list): a role without Assets access gets the contact id only. @param ?array{id:int,name:string} $p */
+    private static function scrubPersonal(?array $p): ?array
+    {
+        if ($p === null || Access::canAssets()) {
+            return $p;
+        }
+
+        return ['id' => (int) ($p['id'] ?? 0), 'name' => ''];
     }
 
     /** POST kiosk_clear_cooldown {kiosk_id, reason} (kiosk >= 2). */
@@ -278,6 +298,7 @@ final class KioskAdminActions
     public static function pinClearPause(Ctx $c, ApiContext $a): array
     {
         Access::apiKiosk(2);
+        self::requireUnscoped($c);
         $reason = self::reason($a);
         if ((new PinAdmin($c, self::keys()))->clearPause($reason)) {
             self::audit($c, 'training.kiosk_cooldown_cleared', 'settings', 1, 'clear_pause', 'Cleared the system-wide training sign-in pause', ['reason' => $reason]);
@@ -292,7 +313,16 @@ final class KioskAdminActions
     {
         Access::apiKiosk(3);
         $f = new FleetLinks($c);
-        return ['links' => $f->listLinks(), 'pending' => $f->pending(), 'can_assets' => Access::canAssets()];
+        $pending = $f->pending();
+        if (!Access::canAssets()) {
+            // IT-RT17: the asset a pending fleet device matched is Assets data: a role without Assets access sees the device (label, serial, note), not the asset's name
+            foreach ($pending as $i => $p) {
+                if (is_array($p['asset'] ?? null)) {
+                    $pending[$i]['asset']['name'] = '';
+                }
+            }
+        }
+        return ['links' => $f->listLinks(), 'pending' => $pending, 'can_assets' => Access::canAssets()];
     }
 
     /**
@@ -552,6 +582,7 @@ final class KioskAdminActions
     public static function pinSourcesRefresh(Ctx $c, ApiContext $a): array
     {
         Access::apiKiosk(2);
+        self::requireUnscoped($c);
         try {
             $r = (new PinAdmin($c, self::keys()))->refreshSources();
         } catch (\RuntimeException $e) {
@@ -569,6 +600,9 @@ final class KioskAdminActions
         Access::apiKiosk(3);
         $reason = self::reason($a);
         $r = (new PinAdmin($c, self::keys()))->bulkUnblockOdoo($reason);
+        foreach ($r['trainers'] as $tid) {
+            KioskAlerts::notify($c->db, 'trainer_slip', (int) $tid);   // IT-RT15: same alert as the single-person action
+        }
         if ($r['unblocked'] > 0) {
             self::audit($c, 'training.pin_odoo_unblocked', 'settings', 1, 'pin_odoo_bulk_unblock', 'Confirmed ' . $r['unblocked'] . ' Odoo links for PIN sign-in', ['reason' => $reason]);
         }
@@ -603,6 +637,14 @@ final class KioskAdminActions
         }
         $preset = (string) ($a->enum('expires', DeviceLifecycle::PRESETS, false) ?? 'keep');
         return [$assetId, DeviceLifecycle::expiryFor($preset, $a->str('expires_until', 20, false))];
+    }
+
+    /** IT-RT15: install-wide controls (the system-wide pause, the PIN source refresh) are not department-scoped: a department-scoped user cannot use them. */
+    private static function requireUnscoped(Ctx $c): void
+    {
+        if (Seam::scopeClientIds($c) !== null) {
+            throw ApiException::forbidden('This applies to every department, so it needs an administrator who is not limited to some departments.');
+        }
     }
 
     /** An active trainer target needs module_training level 3 or admin (403); true when the target is a trainer. */

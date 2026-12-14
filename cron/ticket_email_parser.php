@@ -27,6 +27,7 @@ require_once "../functions.php";
 
 // Only one copy at a time (Redis lock through RivetCore; skipped if Redis is down).
 require_once dirname(__DIR__) . '/includes/redis_guards.php';
+require_once dirname(__DIR__) . '/includes/mail_routing_guard.php';
 rivetCronGuard('ticket_email_parser', 300);
 
 // Get settings for the "default" company
@@ -299,12 +300,14 @@ function processInboundMessage(
     $mail_log_ticket_id = null;
     $mail_log_mail_request_id = null;
 
+    $sender_unverified = false;   // RR3-1: processed, but the sender's DKIM/SPF check failed on a domain with no enforcing DMARC policy
+
     $norm = $intake['norm'] ?? null;
     $prep = $intake['prep'] ?? null;
     $mail_message_id = (string) ($norm['message_id'] ?? '');
 
     $from_domain = explode("@", $from_email);
-    $from_domain = sanitizeInput(end($from_domain));
+    $from_domain = mailPlainText((string) end($from_domain));
 
     // Body used when the message is a reply: quoted history removed (text part preferred), never emptied.
     $reply_body = $message_body;
@@ -346,6 +349,44 @@ function processInboundMessage(
     if ($norm !== null) {
         $store = new IntakeStore($mysqli);
         $route = InboundRouter::preRoute($store, $norm, ['rate_cap' => MailSettings::int($mysqli, 'rate_cap_per_hour')]);
+
+        // IT-DS-47: the From address is an identity only when the sender is authenticated. The verdict comes from the receiving server's
+        // Authentication-Results (only when its authserv-id is one the administrator listed as ours), our own DKIM check of the raw message, and
+        // (when the install says its MX is trusted) our own SPF check. When the From domain publishes DMARC quarantine/reject and nothing aligned
+        // passed, the mail is not matched to a contact, not threaded into a ticket, not filed: it is held under Mail requests (reason auth_failed
+        // when something proved the sender wrong, unauthenticated when nothing vouched for it) for a person to judge. Never dropped.
+        if (!in_array($route['action'], ['duplicate', 'suppressed', 'dsn', 'rate_limited'], true)) {
+            $auth_raw = '';
+            $auth_path = realpath(__DIR__ . '/../uploads/tmp') . '/' . basename($original_message_file);
+            if ($original_message_file !== '' && is_file($auth_path) && filesize($auth_path) <= \ITFlow\Mail\DkimVerifier::MAX_MESSAGE_BYTES) {
+                $auth_raw = (string) file_get_contents($auth_path);
+            }
+            $sender_auth = new \ITFlow\Mail\SenderAuth(new \ITFlow\Mail\SystemDnsResolver());
+            $auth_verdict = $sender_auth->evaluate(
+                $auth_raw,
+                $from_email,
+                \ITFlow\Mail\SenderAuth::parseIdList(\ITFlow\Platform\PlatformSettings::get($mysqli, 'mail_auth_authserv_ids')),
+                \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_mx_trusted'),
+                \ITFlow\Platform\PlatformSettings::bool($mysqli, 'mail_auth_hold_unenforced_failures')
+            );
+            if ($auth_verdict === 'fail' || $auth_verdict === 'unauthenticated' || $auth_verdict === 'dns_error') {
+                $hold_reason = ['fail' => 'auth_failed', 'unauthenticated' => 'unauthenticated', 'dns_error' => 'dns_error'][$auth_verdict];
+                $hold_label = ['fail' => 'Sender failed authentication', 'unauthenticated' => 'Sender could not be authenticated', 'dns_error' => 'Sender could not be verified (DNS error)'][$auth_verdict];
+                $quarantine_id = null;
+                if ($store->quarantinedForSender($from_email) < 50) {
+                    $quarantine_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, substr($message_body, 0, 20000), [], $original_message_file, $mail_message_id, $hold_reason);
+                }
+                $why = $sender_auth->lastDetail()['detail'];
+                if ($auth_verdict === 'dns_error') {
+                    // RR3-3: a resolver outage must not silently hold every inbound message: tell the administrators (at most once an hour)
+                    // and let the cron re-check the held mail when DNS recovers (\ITFlow\Mail\DnsErrorRecheck).
+                    MailHealth::alert($mysqli, 'sender_auth_dns_error', 'Sender verification DNS errors', 'Inbound mail is being held under Mail requests (reason: DNS error) because the sender domain DMARC lookups are failing (resolver outage or a broken sender DNS). Held messages are re-checked automatically when DNS recovers. Latest: ' . $from_email, '/admin/mail_requests.php', 1);
+                }
+                logMailEvent($mailbox_id, $from_email, $from_name, $subject, 'mail_request', $hold_label . ' (DKIM/SPF/DMARC): held for review, not matched to any contact. ' . mb_substr($why, 0, 300), null, $quarantine_id);
+                return true;
+            }
+            $sender_unverified = $auth_verdict === 'unverified';
+        }
 
         switch ($route['action']) {
             case 'duplicate':
@@ -392,8 +433,9 @@ function processInboundMessage(
 
         // First: check if sender is a registered contact
         $from_email_esc = mysqli_real_escape_string($mysqli, $from_email);
-        $contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL LIMIT 1");
-        $contact_row = mysqli_fetch_assoc($contact_sql);
+        // The SQL match ignores case AND accents; only an exact address is a known contact (IT-DS-47)
+        $contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL ORDER BY contact_id");
+        $contact_row = mailPickExactContact($contact_sql, $from_email);
 
         if ($contact_row) {
             $contact_id = intval($contact_row['contact_id']);
@@ -404,7 +446,7 @@ function processInboundMessage(
             $domain_sql = mysqli_query($mysqli, "SELECT * FROM domains WHERE domain_name = '$from_domain_esc' AND domain_archived_at IS NULL LIMIT 1");
             $domain_row = mysqli_fetch_assoc($domain_sql);
 
-            if ($domain_row && $from_domain == $domain_row['domain_name']) {
+            if ($domain_row && $from_domain == $domain_row['domain_name'] && mailDomainRoutingAllowed($mysqli, intval($domain_row['domain_client_id']), (string) $from_domain)) {
                 $client_id = intval($domain_row['domain_client_id']);
             }
         }
@@ -437,13 +479,13 @@ function processInboundMessage(
     // 3. A known, registered contact?
     if (!$email_processed) {
         $from_email_esc = mysqli_real_escape_string($mysqli, $from_email);
-        $any_contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL LIMIT 1");
-        $rowc = mysqli_fetch_assoc($any_contact_sql);
+        $any_contact_sql = mysqli_query($mysqli, "SELECT * FROM contacts WHERE contact_email = '$from_email_esc' AND contact_archived_at IS NULL ORDER BY contact_id");
+        $rowc = mailPickExactContact($any_contact_sql, $from_email);   // accent/case-folded SQL matches are not the same address (IT-DS-47)
 
         if ($rowc) {
-            $contact_name  = sanitizeInput($rowc['contact_name']);
+            $contact_name  = (string) $rowc['contact_name'];    // raw: addTicket() escapes (IT-DS-10)
             $contact_id    = intval($rowc['contact_id']);
-            $contact_email = sanitizeInput($rowc['contact_email']);
+            $contact_email = (string) $rowc['contact_email'];
             $client_id     = intval($rowc['contact_client_id']);
 
             $email_processed = addTicket($contact_id, $contact_name, $contact_email, $client_id, $date, $subject, $message_body, $attachments, $original_message_file, $ccs, $mailbox_id, $mail_message_id);
@@ -461,7 +503,9 @@ function processInboundMessage(
         $domain_sql = mysqli_query($mysqli, "SELECT * FROM domains WHERE domain_name = '$from_domain_esc' AND domain_archived_at IS NULL LIMIT 1");
         $rowd = mysqli_fetch_assoc($domain_sql);
 
-        if ($rowd && $from_domain == $rowd['domain_name']) {
+        // Auto-filing by domain only for a department an administrator explicitly allowed for this domain, never a public mailbox provider.
+        // Otherwise the sender is unknown and falls through to the review queue below (IT-DS-27).
+        if ($rowd && $from_domain == $rowd['domain_name'] && mailDomainRoutingAllowed($mysqli, intval($rowd['domain_client_id']), (string) $from_domain)) {
             $client_id = intval($rowd['domain_client_id']);
 
             // Create a new contact
@@ -489,7 +533,7 @@ function processInboundMessage(
         if (!preg_match($bad_from_pattern, $from_email)) {
             // Queue for review instead of ticketing immediately - see admin/mail_requests.php.
             // The mailbox's default client (if any) is applied later, at convert time.
-            $new_mail_request_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, $message_body, $attachments, $original_message_file, $mail_message_id, 'unknown_sender');
+            $new_mail_request_id = createMailRequestFromInbound($mailbox_id, $from_email, $from_name, $subject, $ccs, $date, $message_body, $attachments, $original_message_file, $mail_message_id, $sender_unverified ? 'unverified' : 'unknown_sender');
             $email_processed = (bool) $new_mail_request_id;
             if ($email_processed) {
                 $mail_log_outcome = 'mail_request';
@@ -512,6 +556,13 @@ function processInboundMessage(
             : 'Unknown sender - mailbox does not queue unknown senders';
     }
 
+    // RR3-1: the mail was processed although its DKIM/SPF check failed on a domain without an enforcing DMARC policy: say so, internally.
+    if ($sender_unverified && $email_processed && $mail_log_ticket_id) {
+        $unverified_note = mysqli_real_escape_string($mysqli, \ITFlow\Mail\SenderAuth::unverifiedNote());
+        mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$unverified_note', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($mail_log_ticket_id));
+        $mail_log_detail = trim((string) $mail_log_detail . ' (sender not verified: flagged on the ticket)');
+    }
+
     logMailEvent($mailbox_id, $from_email, $from_name, $subject, $mail_log_outcome, $mail_log_detail, $mail_log_ticket_id, $mail_log_mail_request_id);
 
     return $email_processed;
@@ -528,6 +579,7 @@ function handleInboundNdr(array $raw_parts, string $subject, string $message_bod
     $diagnostic_code   = null;
     $status_code       = null;
     $original_subject  = null;
+    $original_message_id = '';
 
     // DSN info shows up as regular attachment/part entries, not the visible body
     foreach ($raw_parts as $attachment) {
@@ -557,6 +609,9 @@ function handleInboundNdr(array $raw_parts, string $subject, string $message_bod
             if (preg_match('/^Subject:\s*(.+)$/mi', $body, $m)) {
                 $original_subject = sanitizeInput(trim($m[1]));
             }
+            if ($original_message_id === '' && preg_match('/^Message-ID:\s*(<[^>\r\n]{1,500}>)/mi', $body, $m)) {
+                $original_message_id = $m[1];
+            }
         }
     }
 
@@ -581,13 +636,13 @@ function handleInboundNdr(array $raw_parts, string $subject, string $message_bod
         0
     );
 
-    // If the original subject has a ticket, leave a system note there (not a client reply: the sender is a mail server)
-    if (preg_match("/\[$config_ticket_prefix(\d+)\]/", $original_subject, $ticket_number_matches)) {
-        $ticket_number = intval($ticket_number_matches[1]);
-        $t = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_number = $ticket_number LIMIT 1"));
-        if ($t) {
+    // IT-DS-47: a bounce is only believed about OUR mail. The system note goes on the ticket whose outgoing message carries the Message-ID quoted inside
+    // the bounce (email_queue.email_message_id), never on whatever [PREFIX-N] a stranger typed into a fake DSN's subject.
+    if ($original_message_id !== '') {
+        $hit = (new \ITFlow\Mail\IntakeStore($mysqli))->resolveThread([$original_message_id]);
+        if ($hit && $hit['via'] === 'outbound mail') {
             $note = mysqli_real_escape_string($mysqli, "Email delivery failed.<br>Recipient: $failed_recipient<br>Status: $status_code<br>Diagnostic: $diagnostic_code");
-            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$note', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($t['ticket_id']));
+            mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$note', ticket_reply_type = 'System', ticket_reply_time_worked = '00:00:00', ticket_reply_by = 0, ticket_reply_ticket_id = " . intval($hit['ticket_id']));
         }
     }
 
@@ -626,10 +681,11 @@ function mailIntakeLimits(): array {
 // Normalise + prepare one fetched message, give it a stand-in Message-ID when it has none, and run processInboundMessage().
 // Returns whether it was handled. Throws on a genuine failure (the caller counts it toward quarantine).
 function intakeHandleNormalized(int $mailbox_id, int $default_client_id, int $parse_unknown, array $norm, string $original_message_file): bool {
-    $subject = sanitizeInput($norm['subject']);
-    $from_email = sanitizeInput($norm['from_email']);
-    $from_name = sanitizeInput($norm['from_name']);
-    $date = sanitizeInput($norm['date']);
+    // Plain text, escaped once at each sink (IT-DS-10): sanitizeInput() here made every later escape double up (O'Brien -> O\'Brien).
+    $subject = mailPlainText((string) $norm['subject']);
+    $from_email = mailPlainText((string) $norm['from_email']);
+    $from_name = mailPlainText((string) $norm['from_name']);
+    $date = mailPlainText((string) $norm['date']);
 
     $prep = InboundPreparer::prepare($norm, mailIntakeLimits());
     if ($norm['message_id'] === '') {
@@ -909,7 +965,9 @@ function pollMailboxMicrosoftGraph(array $mailbox): array {
     }
 
     $graph_base = "https://graph.microsoft.com/v1.0/users/" . rawurlencode($user);
-    $folder_id = graphFindOrCreateItflowFolder($graph_base, $access_token);
+    // Resolved lazily: an empty inbox (almost every one-minute poll) needs no folder, and the lookup was an extra Graph
+    // call per poll that tripped ErrorDirectoryConcurrencyLimit (HTTP 503) for no reason.
+    $folder_id = null;
 
     $processed_count = 0;
     $unprocessed_count = 0;
@@ -930,6 +988,10 @@ function pollMailboxMicrosoftGraph(array $mailbox): array {
         $resp = microsoftGraphRequest('GET', $url, $access_token);
         if (!$resp['ok']) {
             throw new \RuntimeException("Microsoft Graph: failed to list messages (HTTP {$resp['code']}): " . ($resp['json']['error']['message'] ?? $resp['error'] ?? 'unknown error'));
+        }
+
+        if ($folder_id === null && !empty($resp['json']['value'])) {
+            $folder_id = graphFindOrCreateItflowFolder($graph_base, $access_token);
         }
 
         foreach (($resp['json']['value'] ?? []) as $msg) {
@@ -989,7 +1051,15 @@ function graphFindOrCreateItflowFolder(string $graph_base, string $access_token,
         return $create['json']['id'];
     }
 
-    throw new \RuntimeException("Microsoft Graph: could not find or create the $name mail folder.");
+    // Say WHY (HTTP status and Graph error code of both calls, never a token or the response body) so the mailbox alert is actionable:
+    // 401/403 = consent or permission, 404 ErrorInvalidUser/MailboxNotEnabledForRESTAPI = mailbox, 429/503 = Microsoft throttling or an outage.
+    $why = static function (array $r): string {
+        $code = (string) ($r['code'] ?? 0);
+        $gc = is_array($r['json'] ?? null) ? (string) ($r['json']['error']['code'] ?? '') : '';
+        $net = ($r['code'] ?? 0) == 0 && !empty($r['error']) ? ' network: ' . substr(preg_replace('/[^\x20-\x7e]/', '', (string) $r['error']), 0, 80) : '';
+        return 'HTTP ' . $code . ($gc !== '' ? ' ' . preg_replace('/[^A-Za-z0-9_.-]/', '', $gc) : '') . $net;
+    };
+    throw new \RuntimeException("Microsoft Graph: could not find or create the $name mail folder (lookup: " . $why($resp) . "; create: " . $why($create) . ").");
 }
 
 // Fetches, normalizes, classifies, and marks read/moves (or flags) a single Graph message.
@@ -1104,6 +1174,13 @@ foreach ($mailboxes as $mailbox) {
         logApp("Cron-Email-Parser", "error", $err_message);
         MailHealth::recordPollFailure($mysqli, $mailbox_id, $e->getMessage());
     }
+}
+
+// RR3-3: mail held for a DNS error is re-checked here, so it is released (or kept, with its true reason) once DNS answers again.
+try {
+    \ITFlow\Mail\DnsErrorRecheck::run($mysqli, static fn () => new \ITFlow\Mail\SystemDnsResolver());   // a factory: every message gets its own lookup budget (RR4-4)
+} catch (\Throwable $e) {
+    logApp("Cron-Email-Parser", "warning", "DNS-error re-check failed: " . $e->getMessage());
 }
 
 // Standing mail checks (mailbox unreachable N times, poller silent, exhausted outbound retries). Never allowed to break polling.

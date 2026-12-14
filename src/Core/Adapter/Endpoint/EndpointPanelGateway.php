@@ -272,6 +272,7 @@ final class EndpointPanelGateway implements PanelTicketGatewayInterface
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
         }
+        $this->guardUploadFolder($dir);
         foreach ($attachments as $a) {
             $filename = (string) ($a['filename'] ?? '');
             $bytes = (string) ($a['bytes'] ?? '');
@@ -290,6 +291,27 @@ final class EndpointPanelGateway implements PanelTicketGatewayInterface
             file_put_contents($dir . '/' . $ref, $bytes);
             $this->insert('INSERT INTO ticket_attachments SET ticket_attachment_name = ?, ticket_attachment_reference_name = ?, ticket_attachment_ticket_id = ?, ticket_attachment_reply_id = ?',
                 [mb_substr($filename, 0, 255), $ref, $ticketId, $replyId]);
+        }
+    }
+
+    /**
+     * IT-RT3-PANEL-GUARD: every folder the app creates under uploads/ carries an empty index.php, so a web server with directory listing on
+     * shows a blank page instead of the (random) attachment names (IT-DELTA-13). This panel path used to create the folder bare.
+     * Uses the app's own uploadFolderGuard() when functions.php is loaded; otherwise writes the index.php itself, in the ticket folder and
+     * in uploads/tickets (never above it).
+     */
+    private function guardUploadFolder(string $dir): void
+    {
+        if (!is_dir($dir)) {
+            return;
+        }
+        if (function_exists('uploadFolderGuard')) {
+            \uploadFolderGuard($dir);
+        }
+        foreach ([$dir, dirname($dir)] as $d) {
+            if (is_dir($d) && !is_file($d . '/index.php') && ($d === $dir || basename($d) === 'tickets')) {
+                @file_put_contents($d . '/index.php', '');
+            }
         }
     }
 

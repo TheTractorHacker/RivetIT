@@ -49,7 +49,7 @@ ob_start();
                 <label>Billing Value ($)</label>
                 <div class="input-group">
                     <div class="input-group-prepend"><span class="input-group-text"><i class="fa fa-fw fa-dollar-sign"></i></span></div>
-                    <input type="number" step="0.01" class="form-control" name="contract_value" value="<?= $row['contract_value'] ?>">
+                    <input type="number" step="0.01" class="form-control" name="contract_value" value="<?= nullable_htmlentities($row['contract_value']) ?>">
                 </div>
             </div>
             <div class="form-group col-md-6">

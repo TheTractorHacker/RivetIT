@@ -37,6 +37,8 @@ if (isset($_POST['save_mdm_connection'])) {
         'default_client_id' => $default_client, 'auto_create_assets' => $auto_create, 'stale_retire_enabled' => $retire, 'stale_retire_days' => $retire_days];
     $changed = [];
     $clear_token = false;
+    $secret_dropped = false;
+    require_once __DIR__ . '/../../includes/integration_retarget.php';
 
     if ($edition === 'onprem') {
         $vet = MdmClientFactory::vetServerUrl($mysqli, (string) ($_POST['server_url'] ?? ''));
@@ -54,7 +56,19 @@ if (isset($_POST['save_mdm_connection'])) {
             flash_alert('Enter the API key expiry as a date.', 'error');
             redirect();
         }
+        // IT-DS-35: the stored API key belongs to the server it was entered for. A different server URL (or coming from the cloud edition) means it is typed again.
+        if ($api_key === '' && $existing && !empty($existing['api_key_enc'])
+            && (MdmClientFactory::edition($existing) !== 'onprem' || integrationRetargeted((string) ($existing['server_url'] ?? ''), (string) $vet['url']))) {
+            $cols['api_key_enc'] = null;
+            $existing['api_key_enc'] = null;
+            $clear_token = true;
+            $secret_dropped = true;
+        }
         $has_key = $api_key !== '' || ($existing && !empty($existing['api_key_enc']));
+        if ($enabled && !$has_key && $secret_dropped) {
+            $enabled = 0;
+            $cols['enabled'] = 0;
+        }
         if ($enabled && !$has_key) {
             flash_alert('Enter the API key before switching the integration on.', 'error');
             redirect();
@@ -109,8 +123,26 @@ if (isset($_POST['save_mdm_connection'])) {
             \ITFlow\Audit\AuditService::record('integration.manageengine_mdm.code_exchange', $session_user_id, 'manageengine_mdm_integration', intval($existing['id'] ?? 0), 'success', null);
         }
 
+        // IT-DS-35: the client secret and refresh token belong to one client id at one data center (or to the cloud edition). When either changed they are
+        // not reused: the ones not typed again are removed.
+        if ($existing && (MdmClientFactory::edition($existing) !== 'cloud' || (string) ($existing['data_center'] ?? '') !== $data_center || (string) ($existing['client_id'] ?? '') !== $client_id)) {
+            if ($secret === '' && !empty($existing['client_secret_enc'])) {
+                $cols['client_secret_enc'] = null;
+                $existing['client_secret_enc'] = null;
+                $secret_dropped = true;
+            }
+            if ($refresh === '' && !empty($existing['refresh_token_enc'])) {
+                $cols['refresh_token_enc'] = null;
+                $existing['refresh_token_enc'] = null;
+                $secret_dropped = true;
+            }
+        }
         $has_secret = $secret !== '' || ($existing && !empty($existing['client_secret_enc']));
         $has_refresh = $refresh !== '' || ($existing && !empty($existing['refresh_token_enc']));
+        if ($enabled && $secret_dropped && ($client_id === '' || !$has_secret || !$has_refresh)) {
+            $enabled = 0;
+            $cols['enabled'] = 0;
+        }
         if ($enabled && ($client_id === '' || !$has_secret || !$has_refresh)) {
             flash_alert('Enter a client id, client secret and refresh token before switching the integration on.', 'error');
             redirect();
@@ -166,7 +198,7 @@ if (isset($_POST['save_mdm_connection'])) {
     // Only fact names go in the audit trail: which fields changed, never their values.
     logAction("Settings", "Edit", "$session_name saved the ManageEngine MDM integration (" . ($enabled ? 'enabled' : 'disabled') . ", $edition edition" . ($msp ? ', MSP' : '') . ($edition === 'cloud' ? ", data center $data_center_log" : '') . ($changed ? '; replaced ' . implode(' and ', $changed) : '') . ")");
     \ITFlow\Audit\AuditService::record('integration.manageengine_mdm.save', $session_user_id, 'manageengine_mdm_integration', $id, 'success', ($enabled ? 'enabled' : 'disabled') . ', ' . $edition . ($changed ? '; replaced ' . implode(' and ', $changed) : ''));
-    flash_alert('ManageEngine MDM settings saved');
+    flash_alert($secret_dropped ? 'ManageEngine MDM settings saved. The server, data center or client changed, so the stored credentials that were not re-entered were removed: enter them again before switching the integration on.' : 'ManageEngine MDM settings saved', $secret_dropped ? 'warning' : 'success');
     redirect();
 }
 

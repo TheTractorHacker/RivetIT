@@ -89,7 +89,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if ($schema === null) {
             rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => 'Script or version not found.'], '', $ret);
         }
-        $body = ['library_script_id' => $sid, 'params' => (object) rivetRmmScrReadParams($schema), 'confirm' => !empty($_POST['confirm'])];
+        $body = ['library_script_id' => $sid, 'params' => (object) rivetRmmScrReadParams($schema), 'confirm' => !empty($_POST['confirm'])] + rivetRmmExecReadPost();
         if ($ver > 0) {
             $body['script_version'] = $ver;
         }
@@ -134,7 +134,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         $sc = rivetRmmAutoReadScope('tgt', RIVET_RMM_SCR_TARGETS);
         $paramVals = rivetRmmScrReadParams($schema);
         $body = ['name' => rivetRmmAutoStr('name', 200), 'library_script_id' => $scriptId, 'params' => (object) $paramVals, 'target' => ['type' => $sc['type'], 'id' => $sc['id']],
-            'overlap' => rivetRmmAutoStr('overlap', 8), 'jitter_s' => max(0, ($id('jitter_min')) * 60), 'enabled' => !empty($_POST['enabled']), 'confirm' => !empty($_POST['confirm'])];
+            'overlap' => rivetRmmAutoStr('overlap', 8), 'jitter_s' => max(0, ($id('jitter_min')) * 60), 'enabled' => !empty($_POST['enabled']), 'confirm' => !empty($_POST['confirm'])] + rivetRmmExecReadPost();
         if ($ver > 0) {
             $body['script_version'] = $ver;
         }

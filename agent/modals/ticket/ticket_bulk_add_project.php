@@ -34,7 +34,7 @@ ob_start();
                     <?php
                     $sql_projects_select = mysqli_query($mysqli, "SELECT project_id, project_name, project_prefix, project_number FROM projects
                         WHERE project_archived_at IS NULL
-                        AND project_completed_at IS NULL
+                        AND project_completed_at IS NULL" . clientAccessScopeSql('project_client_id') . "
                         ORDER BY project_name DESC"
                     );
                     while ($row = mysqli_fetch_assoc($sql_projects_select)) {

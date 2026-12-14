@@ -8,7 +8,9 @@ $sql = mysqli_query($mysqli, "SELECT * FROM canned_responses WHERE canned_respon
 $row = mysqli_fetch_assoc($sql);
 
 $canned_response_name = nullable_htmlentities($row['canned_response_name']);
-$canned_response_message = $row['canned_response_message'];
+// IT-DS-58: the stored message is HTML; inside the <textarea> it must be entity-encoded (TinyMCE reads it back as HTML), otherwise a
+// stored "</textarea><script>" breaks out of the field.
+$canned_response_message = nullable_htmlentities($row['canned_response_message']);
 
 ob_start();
 

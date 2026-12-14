@@ -159,14 +159,33 @@ if (isset($_POST['edit_security_settings'])) {
     $config_proxy_hops_sql = ($proxy_hops_raw === '' || !ctype_digit($proxy_hops_raw)) ? 'NULL' : max(0, min(10, intval($proxy_hops_raw)));
     $config_behind_cloudflare = intval($_POST['config_behind_cloudflare'] ?? 0) === 1 ? 1 : 0;
 
+    // The typed secret is always encrypted as typed: a value that already looks wrapped (v3:, ENC:, ENC2:) is refused instead of being
+    // stored as-is, and the login key is only required when the stored value decrypts back to what was typed (IT-DS-77).
+    require_once __DIR__ . '/../../includes/security_crypto.php';
+    $login_key_typed = trim(strip_tags((string) ($_POST['config_login_key_secret'] ?? '')));
+    $login_key_ok = $login_key_typed === '' || (preg_match('/^\w{3,99}$/', $login_key_typed) === 1 && !secIsWrapped($login_key_typed));
+    if (!$login_key_ok) {
+        flash_alert('The login key secret must be 3 to 99 letters, digits or underscores. Nothing was changed.', 'error');
+        redirect();
+    }
+    $config_login_key_secret_stored_plain = '';
+    if ($login_key_typed !== '') {
+        try {
+            $config_login_key_secret_stored_plain = encryptSetting($login_key_typed);
+            if (decryptSetting($config_login_key_secret_stored_plain) !== $login_key_typed) {
+                throw new \RuntimeException('round trip failed');
+            }
+        } catch (\Throwable $e) {
+            $config_login_key_secret_stored_plain = '';
+            $login_key_typed = '';
+            flash_alert('The login key secret could not be stored encrypted, so the login key was NOT turned on.', 'error');
+        }
+    }
     // Disallow turning on login key without a secret
-    if (empty($config_login_key_secret)) {
+    if ($login_key_typed === '') {
         $config_login_key_required = 0;
     }
-
-    // The login key secret is stored wrapped (encryptSetting); an empty one stays empty.
-    require_once __DIR__ . '/../../includes/security_crypto.php';
-    $config_login_key_secret_stored = mysqli_real_escape_string($mysqli, secWrapIfPlain(trim(strip_tags((string) ($_POST['config_login_key_secret'] ?? '')))));
+    $config_login_key_secret_stored = mysqli_real_escape_string($mysqli, $config_login_key_secret_stored_plain);
 
     mysqli_query($mysqli,"UPDATE settings SET config_login_message = '$config_login_message', config_login_key_required = '$config_login_key_required', config_login_key_secret = '$config_login_key_secret_stored', config_login_remember_me_expire = $config_login_remember_me_expire, config_login_session_lifetime = $config_login_session_lifetime, config_log_retention = $config_log_retention" . ($net_posted ? ", config_proxy_hops = $config_proxy_hops_sql, config_behind_cloudflare = $config_behind_cloudflare" : '') . " WHERE company_id = 1");
 

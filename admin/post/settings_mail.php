@@ -16,6 +16,8 @@ if (isset($_POST['oauth_connect_microsoft_mail'])) {
     // currently stored value", not "clear it". $config_mail_oauth_client_secret /
     // _refresh_token / _access_token are already populated (decrypted) by
     // includes/load_global_settings.php, so we only touch them when a new value was typed.
+    $old_oauth_client_id = (string) ($config_mail_oauth_client_id ?? '');
+    $old_oauth_tenant_id = (string) ($config_mail_oauth_tenant_id ?? '');
     $config_imap_provider = sanitizeInput($_POST['config_imap_provider'] ?? '');
     $config_imap_username = sanitizeInput($_POST['config_imap_username'] ?? '');
     $config_mail_oauth_client_id = sanitizeInput($_POST['config_mail_oauth_client_id'] ?? '');
@@ -44,6 +46,23 @@ if (isset($_POST['oauth_connect_microsoft_mail'])) {
         $config_mail_oauth_access_token = $oauth_access_token_raw;
         $oauth_access_token_esc = mysqli_real_escape_string($mysqli, encryptSetting($oauth_access_token_raw));
         $oauth_access_token_sql = ", config_mail_oauth_access_token = '$oauth_access_token_esc'";
+    }
+
+    // IT-DS-35: the stored client secret and tokens belong to one tenant and application. When either changes they are not reused for the new ones: the
+    // ones not typed again are removed.
+    if ($old_oauth_client_id !== '' && (strcasecmp($old_oauth_client_id, $config_mail_oauth_client_id) !== 0 || strcasecmp($old_oauth_tenant_id, $config_mail_oauth_tenant_id) !== 0)) {
+        if ($oauth_client_secret_raw === '') {
+            $config_mail_oauth_client_secret = '';
+            $oauth_client_secret_sql = ", config_mail_oauth_client_secret = NULL";
+        }
+        if ($oauth_refresh_token_raw === '') {
+            $config_mail_oauth_refresh_token = '';
+            $oauth_refresh_token_sql = ", config_mail_oauth_refresh_token = NULL";
+        }
+        if ($oauth_access_token_raw === '') {
+            $config_mail_oauth_access_token = '';
+            $oauth_access_token_sql = ", config_mail_oauth_access_token = NULL";
+        }
     }
 
     mysqli_query($mysqli, "UPDATE settings SET
@@ -129,6 +148,15 @@ if (isset($_POST['edit_mail_smtp_settings'])) {
     if ($config_smtp_password_raw !== '') {
         $config_smtp_password = mysqli_real_escape_string($mysqli, encryptSetting($config_smtp_password_raw));
         $smtp_password_sql = ", config_smtp_password = '$config_smtp_password'";
+    } else {
+        // IT-DS-35: the stored password was entered for the old server; it is never sent to a different host/port. Type it again.
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_smtp = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_smtp_host, config_smtp_port FROM settings WHERE company_id = 1"));
+        if ($old_smtp && (integrationRetargeted((string) $old_smtp['config_smtp_host'], $config_smtp_host, (int) $old_smtp['config_smtp_port'], $config_smtp_port)
+            && $config_smtp_host !== '')) {
+            $smtp_password_sql = ", config_smtp_password = ''";
+            $_SESSION['mail_retarget_note'] = 'smtp';
+        }
     }
 
     // NOTE: the shared OAuth fields (Client ID/Secret/Tenant/Refresh/Access token) are
@@ -151,7 +179,8 @@ if (isset($_POST['edit_mail_smtp_settings'])) {
 
     logAction("Settings", "Edit", "$session_name edited SMTP settings");
     
-    flash_alert("SMTP Mail Settings updated");
+    flash_alert(isset($_SESSION['mail_retarget_note']) ? "SMTP Mail Settings updated. The server changed, so the stored password was removed; enter it again." : "SMTP Mail Settings updated", isset($_SESSION['mail_retarget_note']) ? 'warning' : 'success');
+    unset($_SESSION['mail_retarget_note']);
     
     redirect();
 
@@ -179,6 +208,14 @@ if (isset($_POST['edit_mail_imap_settings'])) {
     if ($config_imap_password_raw !== '') {
         $config_imap_password = mysqli_real_escape_string($mysqli, encryptSetting($config_imap_password_raw));
         $imap_password_sql = ", config_imap_password = '$config_imap_password'";
+    } else {
+        // IT-DS-35: same rule as SMTP: a new IMAP host/port never receives the stored password
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_imap = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT config_imap_host, config_imap_port FROM settings WHERE company_id = 1"));
+        if ($old_imap && $config_imap_host !== '' && integrationRetargeted((string) $old_imap['config_imap_host'], $config_imap_host, (int) $old_imap['config_imap_port'], $config_imap_port)) {
+            $imap_password_sql = ", config_imap_password = ''";
+            $_SESSION['mail_retarget_note'] = 'imap';
+        }
     }
 
     $oauth_client_secret_raw = trim($_POST['config_mail_oauth_client_secret'] ?? '');
@@ -220,7 +257,8 @@ if (isset($_POST['edit_mail_imap_settings'])) {
 
     logAction("Settings", "Edit", "$session_name edited IMAP settings");
     
-    flash_alert("IMAP Mail Settings updated");
+    flash_alert(isset($_SESSION['mail_retarget_note']) ? "IMAP Mail Settings updated. The server changed, so the stored password was removed; enter it again." : "IMAP Mail Settings updated", isset($_SESSION['mail_retarget_note']) ? 'warning' : 'success');
+    unset($_SESSION['mail_retarget_note']);
     
     redirect();
 
@@ -454,13 +492,14 @@ if (isset($_POST['test_email_imap'])) {
 
     $remote_socket = $transport . '://' . $host . ':' . $port;
 
-    // Stream context (you can tighten these if you want strict validation)
+    // The test sends the saved mailbox password / OAuth token, so the server certificate and name are always verified (IT-DS-37).
     $context_options = [];
     if (in_array($encryption, ['ssl', 'tls'], true)) {
         $context_options['ssl'] = [
-            'verify_peer' => false,
-            'verify_peer_name' => false,
-            'allow_self_signed' => true,
+            'verify_peer' => true,
+            'verify_peer_name' => true,
+            'allow_self_signed' => false,
+            'peer_name' => $host,
         ];
     }
 
@@ -492,8 +531,9 @@ if (isset($_POST['test_email_imap'])) {
             fclose($fp);
             throw new Exception("Invalid IMAP greeting: " . trim((string) $greeting));
         }
-        // If you really want STARTTLS for "tls" (port 143), you can do it here
-        if ($encryption === 'tls' && stripos($greeting, 'STARTTLS') !== false) {
+        // 'tls' always upgrades with STARTTLS and aborts when that fails: the greeting text is not evidence the server lacks it,
+        // and credentials must never be sent in clear because it was not advertised there (IT-DS-37).
+        if ($encryption === 'tls') {
             fwrite($fp, "A0001 STARTTLS\r\n");
             $line = fgets($fp, 1024);
             if ($line === false || stripos($line, 'A0001 OK') !== 0) {

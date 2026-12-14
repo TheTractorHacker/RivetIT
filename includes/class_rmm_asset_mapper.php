@@ -195,12 +195,20 @@ class RmmAssetMapper {
         $asset_id  = intval($ticket['ticket_asset_id']);
         $tref      = $ticket['ticket_prefix'] . $ticket['ticket_number'];
 
+        // RR4-2b: an unsigned outtake form / unfinalized outtake worksheet: left open with ONE internal note (checked before the activity guard, so a
+        // repeat run neither duplicates the note nor treats it as human activity).
+        require_once __DIR__ . '/ticket_outtake_gate.php';
+        if (ticketSystemCloseBlocked($m, (int) $ticket_id)) {
+            return;   // RR4-2b: unsigned outtake form / unfinalized outtake worksheet: left open, one internal note
+        }
+
         // Conservative guard: has anyone actually worked this ticket? Any reply
         // that isn't a System note counts as human activity.
         $non_system = intval(mysqli_fetch_assoc(mysqli_query($m,
             "SELECT COUNT(*) AS c FROM ticket_replies
              WHERE ticket_reply_ticket_id=$ticket_id
                AND ticket_reply_type <> 'System'
+               AND ticket_reply NOT LIKE 'Auto-close skipped:%'
                AND ticket_reply_archived_at IS NULL"
         ))['c']);
 
@@ -218,13 +226,10 @@ class RmmAssetMapper {
             return;
         }
 
-        // No human activity → auto-close (status 5 = Closed), system-attributed.
+        // No human activity → auto-close (the install's Closed status, by name), system-attributed.
+        require_once __DIR__ . '/ticket_outtake_gate.php';
         mysqli_query($m,
-            "UPDATE tickets SET
-             ticket_status = 5,
-             ticket_resolved_at = NOW(),
-             ticket_closed_at = NOW(),
-             ticket_closed_by = 0
+            "UPDATE tickets SET " . ticketCloseSetSql($m, 0) . "
              WHERE ticket_id = $ticket_id
                AND ticket_resolved_at IS NULL AND ticket_closed_at IS NULL"
         );
@@ -381,6 +386,13 @@ class RmmAssetMapper {
             $outcome = 'matched';
             $matched_row = mysqli_fetch_assoc(mysqli_query($m, "SELECT asset_client_id FROM assets WHERE asset_id=$asset_id"));
             $this->backfillClientId($asset_id, intval($matched_row['asset_client_id']), $resolved_client_id);
+        }
+
+        // The public (WAN) address the device reports (Tactical sends public_ip). Stored only when it really is a public address.
+        $public_ip = trim($str($agent['public_ip'] ?? ''));
+        if ($public_ip !== '' && \ITFlow\Assets\PublicIp::isPublic($public_ip)) {
+            $public_ip_sql = mysqli_real_escape_string($m, $public_ip);
+            mysqli_query($m, "UPDATE assets SET asset_public_ip='$public_ip_sql' WHERE asset_id=$asset_id");
         }
 
         // ----- Step 4: Insert or update the link row -----
@@ -685,6 +697,24 @@ class RmmAssetMapper {
                 }
             }
 
+            // Subnet / gateway / DNS as the RMM reports them (Win32_NetworkAdapterConfiguration: IPSubnet and DefaultIPGateway are arrays, one entry per address)
+            $subnet = ''; $gateway = ''; $dnsList = [];
+            $subs = (array) ($nic['IPSubnet'] ?? []);
+            foreach ((array) $ips as $i => $ip) {
+                if (!str_contains((string) $ip, ':') && isset($subs[$i]) && is_string($subs[$i])) { $subnet = $subs[$i]; break; }
+            }
+            foreach ((array) ($nic['DefaultIPGateway'] ?? []) as $g) {
+                if (is_string($g) && filter_var($g, FILTER_VALIDATE_IP)) { $gateway = $g; break; }
+            }
+            foreach ((array) ($nic['DNSServerSearchOrder'] ?? []) as $d) {
+                if (is_string($d) && filter_var($d, FILTER_VALIDATE_IP)) { $dnsList[] = $d; }
+            }
+            $l3 = '';
+            if (function_exists('assetInterfaceHasL3Columns') && assetInterfaceHasL3Columns()) {
+                $l3 = ", interface_subnet='" . mysqli_real_escape_string($m, substr($subnet, 0, 64)) . "', interface_gateway='" . mysqli_real_escape_string($m, $gateway)
+                    . "', interface_dns='" . mysqli_real_escape_string($m, substr(implode(', ', array_slice($dnsList, 0, 4)), 0, 255)) . "'";
+            }
+
             $name = preg_replace('/^\[\d+\]\s*/', '', $caption);
             $name = mysqli_real_escape_string($m, substr($name, 0, 200));
             $type_esc = mysqli_real_escape_string($m, $type);
@@ -712,7 +742,7 @@ class RmmAssetMapper {
                      interface_type='$type_esc',
                      interface_mac='$mac_esc',
                      interface_ip='$ipv4_esc',
-                     interface_ipv6='$ipv6_esc'
+                     interface_ipv6='$ipv6_esc'$l3
                      WHERE interface_id={$existing['interface_id']}"
                 );
             } else {
@@ -723,7 +753,7 @@ class RmmAssetMapper {
                      interface_type='$type_esc',
                      interface_mac='$mac_esc',
                      interface_ip='$ipv4_esc',
-                     interface_ipv6='$ipv6_esc',
+                     interface_ipv6='$ipv6_esc'$l3,
                      interface_primary=0"
                 );
             }

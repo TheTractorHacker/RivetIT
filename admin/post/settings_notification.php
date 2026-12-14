@@ -54,7 +54,22 @@ if (isset($_POST['save_firebase_config'])) {
     }
 
     $config_path = __DIR__ . '/../../config/firebase_service_account.json';
-    if (file_put_contents($config_path, json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)) === false) {
+    // The service-account key must never be world-readable or web-served (IT-DS-15): private directory, deny-all .htaccess for
+    // Apache (nginx has its own /config/ deny), file mode 0600.
+    $config_dir = dirname($config_path);
+    $old_umask = umask(0077);
+    if (!is_dir($config_dir)) {
+        @mkdir($config_dir, 0750, true);
+    }
+    if (is_dir($config_dir) && !file_exists($config_dir . '/.htaccess')) {
+        @file_put_contents($config_dir . '/.htaccess', "<IfModule mod_authz_core.c>\n    Require all denied\n</IfModule>\n<IfModule !mod_authz_core.c>\n    Order deny,allow\n    Deny from all\n</IfModule>\n");
+    }
+    $firebase_written = @file_put_contents($config_path, json_encode($decoded, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), LOCK_EX);
+    umask($old_umask);
+    if ($firebase_written !== false) {
+        @chmod($config_path, 0600);
+    }
+    if ($firebase_written === false) {
         flash_alert("Could not write configuration file — check server file permissions on config/.", "error");
         redirect();
     }

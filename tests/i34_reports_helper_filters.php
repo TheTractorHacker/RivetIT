@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * The universal filters reach the EXISTING shared report helpers in functions.php (getServiceDeskReport, getTicketDayBreakdownReport,
  * getTechnicianPerformanceReport, getCsatReport) through ReportScope::clause(), without those helpers changing. Scratch database.

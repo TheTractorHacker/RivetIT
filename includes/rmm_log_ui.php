@@ -489,7 +489,7 @@ function rivetRmmLogFilterForm(array $f, string $action, bool $deviceScope, arra
     $p = (string) $f['prefix'];
     $id = static fn (string $k): string => 'lg-' . ($p === '' ? '' : 'a-') . $k;
     $sel = static function (string $k, string $label, array $opts, string $cur, string $col = 'col-6 col-md-2') use ($p, $id): string {
-        $o = '<div class="' . $col . '"><label class="form-label small mb-1" for="' . $id($k) . '">' . rmmH($label) . '</label><select class="form-select form-select-sm" id="' . $id($k) . '" name="' . rmmH($p . $k) . '">';
+        $o = '<div class="' . $col . '"><label class="form-label small mb-1" for="' . $id($k) . '">' . rmmH($label) . '</label><select class="form-select form-select-sm select2" id="' . $id($k) . '" name="' . rmmH($p . $k) . '">';
         foreach ($opts as $v => $t) {
             $o .= '<option value="' . rmmH((string) $v) . '"' . ((string) $v === $cur ? ' selected' : '') . '>' . rmmH($t) . '</option>';
         }
@@ -853,17 +853,17 @@ function rivetRmmLogRuleForm(array $vm): string
     $o = '<form method="post" action="/agent/post/' . RIVET_RMM_LOG_HANDLER . '.php" class="rmm-alr-form" id="lr-form" novalidate>' . rivetRmmAutoHidden($csrf, $id > 0 ? '/agent/rmm_log_rules.php?rule_id=' . $id : '/agent/rmm_log_rules.php?new=1')
         . '<input type="hidden" name="action" value="save_rule"><input type="hidden" name="rule_id" value="' . $id . '"><div class="row g-3">'
         . '<div class="col-12 col-md-6"><label class="form-label" for="lr-name">Name</label><input class="form-control" id="lr-name" name="name" maxlength="100" required value="' . rmmH((string) $f['name']) . '"><div class="form-text">Shown in the alert, for example &ldquo;Failed logons&rdquo;.</div></div>'
-        . '<div class="col-6 col-md-3"><label class="form-label" for="lr-client">Applies to</label><select class="form-select" id="lr-client" name="client_id">' . $clients . '</select></div>'
+        . '<div class="col-6 col-md-3"><label class="form-label" for="lr-client">Applies to</label><select class="form-select select2" id="lr-client" name="client_id">' . $clients . '</select></div>'
         . '<div class="col-6 col-md-3 d-flex align-items-end"><div class="form-check form-switch mb-2"><input class="form-check-input" type="checkbox" role="switch" id="lr-enabled" name="enabled" value="1"' . (!empty($f['enabled']) ? ' checked' : '') . '><label class="form-check-label" for="lr-enabled">Rule is on</label></div></div>'
         . '<div class="col-12"><h6 class="mb-0">A line matches when</h6></div>'
-        . '<div class="col-6 col-md-3"><label class="form-label" for="lr-min_level">Level</label><select class="form-select" id="lr-min_level" name="min_level">' . $levels . '</select><div class="form-text">This level or worse.</div></div>'
+        . '<div class="col-6 col-md-3"><label class="form-label" for="lr-min_level">Level</label><select class="form-select select2" id="lr-min_level" name="min_level">' . $levels . '</select><div class="form-text">This level or worse.</div></div>'
         . '<div class="col-6 col-md-3"><label class="form-label" for="lr-source_contains">Source contains</label><input class="form-control" id="lr-source_contains" name="source_contains" maxlength="100" value="' . rmmH((string) $f['source_contains']) . '"><div class="form-text">Optional. For example <code>Security</code> or <code>sshd</code>.</div></div>'
         . '<div class="col-6 col-md-2"><label class="form-label" for="lr-code">Event id</label><input class="form-control" id="lr-code" name="code" inputmode="numeric" pattern="[0-9]*" maxlength="10" value="' . rmmH($f['code'] === null ? '' : (string) $f['code']) . '"><div class="form-text">Optional.</div></div>'
         . '<div class="col-12 col-md-4"><label class="form-label" for="lr-contains">Phrase</label><input class="form-control" id="lr-contains" name="contains" maxlength="200" value="' . rmmH((string) $f['contains']) . '" aria-describedby="lr-contains-h"><div class="form-text" id="lr-contains-h">Optional. Plain text, <strong>not a regular expression</strong>: <code>.</code>, <code>*</code> and <code>[</code> mean themselves. Upper and lower case are the same.</div></div>'
         . '<div class="col-12"><h6 class="mb-0">Then</h6></div>'
         . $num('threshold', 'Matches needed', (int) $f['threshold'], 1, 1000, 'Alert once this many lines match.')
         . $num('window_min', 'Within (minutes)', (int) $f['window_min'], 1, 1440, 'Only used when more than 1 match is needed.')
-        . '<div class="col-6 col-md-3"><label class="form-label" for="lr-severity">Alert severity</label><select class="form-select" id="lr-severity" name="severity"><option value="warn"' . ((string) $f['severity'] === 'warn' ? ' selected' : '') . '>Warning</option><option value="fail"' . ((string) $f['severity'] === 'fail' ? ' selected' : '') . '>Critical (failure)</option></select></div>'
+        . '<div class="col-6 col-md-3"><label class="form-label" for="lr-severity">Alert severity</label><select class="form-select select2" id="lr-severity" name="severity"><option value="warn"' . ((string) $f['severity'] === 'warn' ? ' selected' : '') . '>Warning</option><option value="fail"' . ((string) $f['severity'] === 'fail' ? ' selected' : '') . '>Critical (failure)</option></select></div>'
         . $num('resolve_after_min', 'Resolve after (minutes)', (int) $f['resolve_after_min'], 1, 10080, 'Close the alert after this long without a match.')
         . '</div><div class="mt-3 d-flex flex-wrap" style="gap:6px"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>Save rule</button>'
         . '<a class="btn btn-outline-secondary" href="/agent/rmm_log_rules.php">Cancel</a></div></form>';

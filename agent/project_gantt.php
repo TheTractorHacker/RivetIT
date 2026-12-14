@@ -95,7 +95,7 @@ $page_title = $row['project_name'];
         <div id="gantt-summary" class="d-flex flex-wrap align-items-center gap-3 mb-3 small text-secondary" style="display:none;"></div>
         <div id="project-gantt"></div>
         <div id="gantt-empty" class="text-center text-secondary py-5" style="display:none;">
-            <i class="fas fa-fw fa-stream fa-2x mb-3 d-block"></i>
+            <i class="fas fa-stream fa-2x mb-3 d-block text-center"></i>
             No scheduled tasks yet. Add a <strong>start</strong> and <strong>due</strong> date to a task to see it on the timeline.
         </div>
     </div>
@@ -106,7 +106,7 @@ $page_title = $row['project_name'];
 <script src="/js/frappe-gantt.js?v=<?= file_exists(__DIR__ . '/../js/frappe-gantt.js') ? filemtime(__DIR__ . '/../js/frappe-gantt.js') : time() ?>"></script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 (function () {
-    var CSRF = <?= json_encode($_SESSION['csrf_token']) ?>;
+    var CSRF = <?= jsonForScript($_SESSION['csrf_token']) ?>;
     var PROJECT_ID = <?= $project_id ?>;
     var target = document.getElementById('project-gantt');
     var empty = document.getElementById('gantt-empty');

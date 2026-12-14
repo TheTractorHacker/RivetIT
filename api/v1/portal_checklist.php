@@ -8,4 +8,4 @@ require_once $DOCUMENT_ROOT . '/src/Portal/EmployeeHome.php';
 
 portal_api_get_only();
 $me = portal_api_require_employee();
-api_response(200, ['checklist' => portal_api_checklist((new \ITFlow\Portal\EmployeeHome($mysqli))->myChecklist($me['contact_id'], $me['client_id']))]);
+api_response(200, ['checklist' => !portal_api_section_on('onboarding') ? null : portal_api_checklist((new \ITFlow\Portal\EmployeeHome($mysqli))->myChecklist($me['contact_id'], $me['client_id']))]);
