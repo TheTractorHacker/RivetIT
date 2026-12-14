@@ -449,6 +449,17 @@ final class SessionBridge
                 Db::exec($db, "UPDATE training_session_attendees SET tattendee_practical = 'not_evaluated' WHERE tattendee_id = ?", 'i', [(int) $a['tattendee_id']]);
             }
         }
+        // IT-DS-162: scope is re-checked for every present attendee at finalize (fail-closed, like the trainer-side actions).
+        [$present, $outOfScope] = $this->splitByTrainerScope($present, $trainerContactId);
+        if ($outOfScope !== []) {
+            $outSet = array_flip($outOfScope);
+            $atts = array_map(static function ($a) use ($outSet) {
+                if (isset($outSet[(int) $a['tattendee_contact_id']])) {
+                    $a['tattendee_removed_at_utc'] = 'x';
+                }
+                return $a;
+            }, $atts);
+        }
         if ($present === []) {
             throw new ApiException(422, 'validation', 'Check in at least one person, or mark someone present, before finishing.', ['attendees' => 'Nobody is present.']);
         }
@@ -534,6 +545,12 @@ final class SessionBridge
         $issued = [];
         $completions = [];
         $pending = [];
+        if ($outOfScope !== []) {
+            $oosNames = self::names($db, $outOfScope);
+            foreach ($outOfScope as $cid) {
+                $pending[] = ['contact_id' => $cid, 'name' => $oosNames[$cid] ?? '', 'reason' => 'outside_department_scope'];
+            }
+        }
         $completionEvents = [];
         foreach ($present as $a) {
             $cid = (int) $a['tattendee_contact_id'];
@@ -603,6 +620,44 @@ final class SessionBridge
             'events' => $events,
             'opaque' => ['issued' => $issued, 'present' => array_map(static fn($a) => (int) $a['tattendee_contact_id'], $present)],
         ];
+    }
+
+    /**
+     * IT-DS-162: splits the present attendees into those inside the finalizing trainer's department scope and those outside it (or
+     * whose trainer record is missing/inactive: fail-closed). Someone who joined from outside the scope gets no completion: their
+     * row is taken off the frozen roster (removed, reason outside_department_scope) and finalize lists them as pending. Inside the
+     * caller's tx.
+     *
+     * @param list<array> $present attendee rows
+     * @return array{0:list<array>,1:list<int>} [in-scope rows, out-of-scope contact ids]
+     */
+    public function splitByTrainerScope(array $present, int $trainerContactId): array
+    {
+        if ($present === []) {
+            return [[], []];
+        }
+        $db = $this->c->db;
+        $tb = new TrainerBridge($db);
+        $trainerRec = $tb->trainer($trainerContactId);
+        $ids = array_map(static fn($a) => (int) $a['tattendee_contact_id'], $present);
+        $in = implode(',', array_fill(0, count($ids), '?'));
+        $clientOf = [];
+        foreach (Db::all($db, "SELECT contact_id, contact_client_id FROM contacts WHERE contact_id IN ($in)", str_repeat('i', count($ids)), $ids) as $cr) {
+            $clientOf[(int) $cr['contact_id']] = (int) $cr['contact_client_id'];
+        }
+        $kept = [];
+        $out = [];
+        foreach ($present as $a) {
+            $cid = (int) $a['tattendee_contact_id'];
+            if ($trainerRec !== null && $tb->inScope($trainerRec, $clientOf[$cid] ?? 0)) {
+                $kept[] = $a;
+                continue;
+            }
+            Db::exec($db, 'UPDATE training_session_attendees SET tattendee_removed_at_utc = ?, tattendee_removed_reason = ? WHERE tattendee_id = ?',
+                'ssi', [KTime::now(), 'outside_department_scope', (int) $a['tattendee_id']]);
+            $out[] = $cid;
+        }
+        return [$kept, $out];
     }
 
     /** After COMMIT of finalize(): Phase 2's afterCommit per completion (reconcile suppressed), then ONE reconcile. Best-effort. */

@@ -971,7 +971,11 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/ProjectTask'}
         '400': {$ref: '#/components/responses/BadRequest'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+        '403':
+          description: 'Forbidden. Also code project_not_accessible when milestone_id or labels would CHANGE on a task whose project belongs to a department the caller cannot open (unchanged values are ignored)'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
         '404': {$ref: '#/components/responses/NotFound'}
     put:
       tags: [Projects]
@@ -4183,8 +4187,10 @@ components:
         manager: {type: string, nullable: true}
         ticket_count: {type: integer}
         ticket_closed_count: {type: integer}
-        task_count: {type: integer}
+        task_count: {type: integer, description: 'Every task of the project (the same totals the web shows)'}
         task_completed_count: {type: integer}
+        ticket_hidden_count: {type: integer, description: 'Tickets of the project in departments the caller cannot open (0 for a client limited to departments)'}
+        task_hidden_count: {type: integer, description: 'Tasks of the project in departments the caller cannot open (0 for a client limited to departments)'}
     ProjectMilestone:
       type: object
       properties:
@@ -4344,6 +4350,8 @@ components:
         milestones: {type: array, items: {$ref: '#/components/schemas/ProjectMilestone'}}
         tasks: {type: array, items: {$ref: '#/components/schemas/ProjectTask'}}
         tickets: {type: array, items: {$ref: '#/components/schemas/ProjectTicket'}}
+        ticket_hidden_count: {type: integer, description: 'Tickets of the project in departments the caller cannot open (rows not listed)'}
+        task_hidden_count: {type: integer, description: 'Tasks of the project in departments the caller cannot open (rows not listed)'}
     ContractListItem:
       type: object
       properties:

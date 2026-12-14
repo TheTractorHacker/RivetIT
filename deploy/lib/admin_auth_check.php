@@ -53,7 +53,11 @@
  *   php admin_auth_check.php verify  <app_dir> <email> <password_file>
  *   php admin_auth_check.php recover <app_dir> <email> <password_file>
  *
- * <password_file> must be a 600-permission file holding the plaintext
+ * IT-DS-28: this shim requires the app's config.php and functions.php, which the web user can rewrite, so restore_admin_zip.sh NEVER runs
+ * it as root: it runs it as the web user (as_app_user) from the root-owned tooling copy. Because the web user cannot read the operator's
+ * root-only password file, <password_file> may be "-": the password is then read from STDIN (restore_admin_zip.sh feeds it the file).
+ *
+ * <password_file> is otherwise a 600-permission file holding the plaintext
  * password (restore_admin_zip.sh's convention for every secret it handles —
  * never passed as a bare CLI arg, which would sit in `ps` output / shell
  * history for any other process on the box to read while this runs).
@@ -97,11 +101,11 @@ if (!in_array($mode, ['verify', 'recover'], true)) {
     exit(2);
 }
 
-if (!is_file($passwordFile)) {
+if ($passwordFile !== '-' && !is_file($passwordFile)) {
     fwrite(STDERR, "Password file '$passwordFile' does not exist.\n");
     exit(2);
 }
-$password = file_get_contents($passwordFile);
+$password = $passwordFile === '-' ? stream_get_contents(STDIN) : file_get_contents($passwordFile);
 if ($password === false) {
     fwrite(STDERR, "Could not read password file '$passwordFile'.\n");
     exit(2);

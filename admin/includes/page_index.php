@@ -9,7 +9,7 @@ $page_index_nonce = htmlspecialchars($csp_nonce ?? '', ENT_QUOTES);
 <?php require __DIR__ . '/jump_bar_css.php'; ?>
 <script nonce="<?= $page_index_nonce ?>">
 (function(){
-  var sel=<?= json_encode($page_index_selector) ?>;
+  var sel=<?= jsonForScript($page_index_selector) ?>;
   var heads=[].slice.call(document.querySelectorAll(sel)).filter(function(h){return h.offsetParent!==null && h.textContent.trim().length;});
   if(heads.length<3)return;
   var nav=document.createElement('nav');nav.className='page-index';nav.setAttribute('aria-label','On this page');

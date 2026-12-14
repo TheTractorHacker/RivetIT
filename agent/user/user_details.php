@@ -173,12 +173,12 @@ document.addEventListener('change', function (e) {
 // then replaces whatever is currently in the signature editor.
 (function () {
     var companyData = {
-        name: <?= json_encode((string) $session_company_name) ?>,
-        logoUrl: <?= json_encode($company_logo_url) ?>,
-        phone: <?= json_encode((string) $company_phone_formatted) ?>,
-        website: <?= json_encode((string) $company_website) ?>
+        name: <?= jsonForScript((string) $session_company_name) ?>,
+        logoUrl: <?= jsonForScript($company_logo_url) ?>,
+        phone: <?= jsonForScript((string) $company_phone_formatted) ?>,
+        website: <?= jsonForScript((string) $company_website) ?>
     };
-    var avatarUrl = <?= json_encode($avatar_url) ?>;
+    var avatarUrl = <?= jsonForScript($avatar_url) ?>;
 
     function escapeHtml(str) {
         var div = document.createElement('div');

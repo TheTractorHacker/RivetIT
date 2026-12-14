@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Employee lifecycle automation (issue #31, DB 2.6.213 / 2.6.214): role-change and transfer workflows and events, device actions,
  * delayed (scheduled) tasks, conditional tasks, onboarding form variables, directory-sync events, bulk onboarding, built-in presets,
@@ -89,15 +91,28 @@ class MockOdoo implements \ITFlow\Integrations\Odoo\OdooConnectorInterface
 {
     public array $calls = [];
     public array $employees = [];
+    public $dept = false;
     public function call(string $model, string $method, array $args = [], array $kwargs = [], array $opts = []): mixed
     {
         $this->calls[] = [$model, $method, $kwargs];
         if ($method === 'search_read') {
             $email = '';
-            foreach ($kwargs['domain'] as $d) { if ($d[0] === 'work_email') { $email = $d[2]; } }
-            return array_values(array_filter($this->employees, fn ($e) => strcasecmp($e['work_email'], $email) === 0));
+            foreach ($kwargs['domain'] as $d) {
+                if ($d[0] === 'id') { return array_values(array_filter($this->employees, fn ($e) => $e['id'] === $d[2])); }   // IR9: the linked employee is read by id
+                if ($d[0] === 'work_email') { $email = $d[2]; }
+            }
+            // emulate =ilike: unescaped % and _ are wildcards, backslash escapes (IT-DS-164)
+            $re = '';
+            for ($i = 0, $n = strlen($email); $i < $n; $i++) {
+                $ch = $email[$i];
+                if ($ch === '\\' && $i + 1 < $n) { $re .= preg_quote($email[++$i], '/'); }
+                elseif ($ch === '%') { $re .= '.*'; }
+                elseif ($ch === '_') { $re .= '.'; }
+                else { $re .= preg_quote($ch, '/'); }
+            }
+            return array_values(array_filter($this->employees, fn ($e) => preg_match('/^' . $re . '$/is', $e['work_email']) === 1));
         }
-        if ($method === 'create') { $v = $kwargs['vals_list'][0]; $id = 100 + count($this->employees); $this->employees[] = ['id' => $id, 'active' => true, 'work_email' => $v['work_email']]; return [$id]; }
+        if ($method === 'create') { $v = $kwargs['vals_list'][0]; $id = 100 + count($this->employees); $this->employees[] = ['id' => $id, 'active' => true, 'work_email' => $v['work_email'], 'department_id' => $this->dept]; return [$id]; }
         if ($method === 'write') { foreach ($this->employees as &$e) { if ($e['id'] === $kwargs['ids'][0]) { $e['active'] = $kwargs['vals']['active']; } } return true; }
         return null;
     }
@@ -125,8 +140,10 @@ function taskStatus(mysqli $db, int $runId, string $title): ?string { return q1(
 section('Schema: this scratch DB is at the base version, then the lifecycle migration upgrades it');
 $suffix = substr(md5((string) getmypid() . microtime()), 0, 6);
 $SKIP_MIG = getenv('RIVETIT_TEST_SKIP_MIGRATION') === '1'; // loading two full db.sql copies is slow on a busy server; run the full test before release
+if ($SKIP_MIG) { fwrite(STDERR, "SKIP: migration section skipped by RIVETIT_TEST_SKIP_MIGRATION=1 (the rest of the test ran); run it without the variable before a release.\n"); echo "SKIP: migration section skipped by RIVETIT_TEST_SKIP_MIGRATION=1\n"; }
 if (!$SKIP_MIG) {
-$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '/home/sysadmin/demos/mysqlroot.sh';
+$ROOTCMD = getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '';
+if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a root-mysql command for a PRIVATE test server; this test no longer defaults to the host server (it creates and drops databases). Exiting 77 = SKIPPED, not passed.\n"); exit(77); }
 $rootRun = static function (string $sql) use ($ROOTCMD): string { return (string) shell_exec('printf %s ' . escapeshellarg($sql) . ' | ' . escapeshellcmd($ROOTCMD) . ' 2>/dev/null'); };
 $oldDb = "i31_scratch_old_$suffix";
 $freshDb = "i31_scratch_fresh_$suffix";
@@ -134,6 +151,7 @@ $base = shell_exec('git show origin/beta:db.sql 2>/dev/null');
 ok(is_string($base) && strlen($base) > 100000, 'base db.sql (origin/beta) is readable');
 $tmp = sys_get_temp_dir() . "/i31_base_$suffix.sql";
 file_put_contents($tmp, $base);
+register_shutdown_function(static function () use ($rootRun, $oldDb, $freshDb): void { $rootRun("DROP DATABASE IF EXISTS `$oldDb`; DROP DATABASE IF EXISTS `$freshDb`;"); });   // IT-RT18: a failed or killed run no longer leaks the scratch databases
 $rootRun("CREATE DATABASE `$oldDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE DATABASE `$freshDb` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; GRANT ALL ON `$oldDb`.* TO '$dbusername'@'localhost'; GRANT ALL ON `$freshDb`.* TO '$dbusername'@'localhost';");
 shell_exec(escapeshellcmd($ROOTCMD) . " $oldDb < " . escapeshellarg($tmp) . ' 2>/dev/null');
 shell_exec(escapeshellcmd($ROOTCMD) . " $freshDb < " . escapeshellarg($ROOT . '/db.sql') . ' 2>/dev/null');
@@ -166,7 +184,7 @@ ok($cols && (int) $cols[0]['ORDINAL_POSITION'] > 0 && str_contains($posFresh, (s
 $runUpgrade($old);
 ok(q1($old, 'SELECT COUNT(*) FROM workflow_templates') === '1', 'rerunning the upgrade is a no-op that keeps data');
 $old->close();
-$rootRun("DROP DATABASE `$oldDb`; DROP DATABASE `$freshDb`;");
+$rootRun("DROP DATABASE IF EXISTS `$oldDb`; DROP DATABASE IF EXISTS `$freshDb`;");
 }
 
 // ===================================================================================================================================
@@ -358,6 +376,7 @@ ok(taskStatus($db, $rn2, 'Give laptop') === 'action_failed' && str_contains((str
 // ===================================================================================================================================
 section('Odoo actions (mock connector only; off by default)');
 $odoo = new MockOdoo();
+$odoo->dept = [7, 'Sales ' . $suffix]; // the department the mock employees sit in
 $og = new RecGw($db, ['odoo_connector' => $odoo]);
 ok(!$og->odooActionsAllowed(), 'default: lifecycle Odoo actions are OFF');
 $ot = newTemplate($db, 'Odoo on ' . $suffix, 'onboarding');
@@ -374,14 +393,29 @@ ok($odoo->calls === [], 'dry run calls nothing');
 $db->query("UPDATE settings SET config_lifecycle_odoo_actions = 1 WHERE company_id = 1");
 $owf->retryAction((int) q1($db, "SELECT run_task_id FROM workflow_run_tasks WHERE run_id=$ro"), 1);
 ok(taskStatus($db, $ro, 'Odoo create') === 'completed' && count($odoo->employees) === 1, 'setting on: hr.employee created via the mock');
+$db->query("INSERT INTO contact_odoo_links SET contact_id=$o1, odoo_integration_id=1, odoo_employee_id=" . (int) $odoo->employees[0]['id']);   // IR9: the person is linked to that employee by the Odoo sync
 ok(end($odoo->calls)[1] === 'create' && end($odoo->calls)[2]['vals_list'][0]['job_title'] === 'Buyer', 'create carries name, work email and job title');
 $odoo->calls = [];
 $og->odooProvisionEmployee(['name' => 'Olga Odoo', 'email' => "olga.$suffix@example.test", 'title' => 'Buyer'], 1);
 ok(count($odoo->employees) === 1 && !in_array('create', array_column($odoo->calls, 1), true), 'an existing Odoo employee is not created twice');
+// IT-DS-164: the Odoo employee must be in the contact's department; '_' and '%' in an email are not wildcards
+$odoo->employees[] = ['id' => 500, 'active' => true, 'work_email' => "victim.$suffix@example.test", 'department_id' => [8, 'Finance']];
+$mis = newContact($db, 'Mallory', "victim.$suffix@example.test", $deptSales);
+$rm = $owf->startRun($ot2, $mis, null);
+ok(taskStatus($db, $rm, 'Odoo archive') === 'action_failed' && end($odoo->employees)['active'] === true && str_contains((string) q1($db, "SELECT last_error FROM workflow_run_tasks WHERE run_id=$rm"), 'not linked'), 'IR9: a contact that is only e-mail-matched (no Odoo link) cannot archive someone else\'s employee, even with the right department name');
+$db->query("INSERT INTO contact_odoo_links SET contact_id=$mis, odoo_integration_id=1, odoo_employee_id=500");
+$odoo->employees[count($odoo->employees) - 1]['department_id'] = [8, 'Finance'];
+$mgrOk = true;
+$owf->retryAction((int) q1($db, "SELECT run_task_id FROM workflow_run_tasks WHERE run_id=$rm"), 1);
+ok(taskStatus($db, $rm, 'Odoo archive') === 'action_failed' && end($odoo->employees)['active'] === true && str_contains((string) q1($db, "SELECT last_error FROM workflow_run_tasks WHERE run_id=$rm"), 'department'), 'IT-DS-164: an Odoo employee of another department is not archived');
+$wild = newContact($db, 'Wild', "vic_im.$suffix@example.test", $deptFinanceName ?? $deptSales);
+$wc = $og->odooProvisionEmployee(['name' => 'W', 'email' => "vic_im.$suffix@example.test", 'title' => 't'], 1);
+ok(str_contains($wc, 'created in Odoo'), 'IT-DS-164: an email with an underscore does not match a different employee as a wildcard');
 $ro2 = $owf->startRun($ot2, $o1, null);
 ok(taskStatus($db, $ro2, 'Odoo archive') === 'completed' && $odoo->employees[0]['active'] === false, 'archive sets active=false (never unlink)');
 ok(!in_array('unlink', array_column($odoo->calls, 1), true), 'no unlink call was ever made');
 $o2 = newContact($db, 'Ghost Odoo', "ghost.$suffix@example.test", $deptSales);
+$db->query("INSERT INTO contact_odoo_links SET contact_id=$o2, odoo_integration_id=1, odoo_employee_id=9999");
 $ro3 = $owf->startRun($ot2, $o2, null);
 ok(taskStatus($db, $ro3, 'Odoo archive') === 'action_failed', 'an employee missing in Odoo is a failure, not a silent success');
 $db->query("UPDATE settings SET config_lifecycle_odoo_actions = 0 WHERE company_id = 1");
@@ -422,9 +456,11 @@ $sku = '11111111-2222-3333-4444-555555555555';
 file_put_contents($store, json_encode([['id' => 'u-1', 'userPrincipalName' => "eve.$suffix@example.test", 'mail' => "eve.$suffix@example.test", 'displayName' => 'Eve', 'accountEnabled' => true, 'department' => 'Sales ' . $suffix],
     ['id' => 'u-2', 'userPrincipalName' => "nina.$suffix@example.test", 'mail' => "nina.$suffix@example.test", 'displayName' => 'Nina', 'accountEnabled' => true, 'department' => 'Elsewhere']]));
 @unlink($glog);
-$proc = proc_open(['php', '-S', "127.0.0.1:$port", $ROOT . '/tests/support/graph_mock_router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $ROOT, ['GRAPH_MOCK_STORE' => $store, 'GRAPH_MOCK_LOG' => $glog, 'PATH' => getenv('PATH')]);
+$proc = proc_open(['php', '-S', "127.0.0.1:$port", $ROOT . '/tests/support/graph_mock_router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $ROOT, ['GRAPH_MOCK_STORE' => $store, 'GRAPH_MOCK_LOG' => $glog, 'PATH' => getenv('PATH')] + rivetitTestRedisEnv());
 usleep(600000);
 $db->query("INSERT INTO microsoft_integrations SET tenant_id='tenant-x', client_id='client-x', client_secret_enc='" . $db->real_escape_string(encryptSetting('not-a-real-secret')) . "', enabled=1");
+$mi = (int) $db->insert_id;
+$db->query("INSERT INTO microsoft_directory_users SET microsoft_integration_id=$mi, entra_id='u-1', contact_id=$emp, last_seen_at=NOW()");   // IR9: the directory sync linked this account to the person
 $gopts = ['graph_base' => "http://127.0.0.1:$port/v1.0", 'authority' => "http://127.0.0.1:$port", 'sleep' => static function ($s) {}];
 $mt = newTemplate($db, 'M365 ' . $suffix, 'onboarding');
 $svc->add($mt, ['title' => 'Give licence', 'task_type' => 'action', 'action_type' => 'entra_assign_license', 'action_config' => ['skus' => $sku]]);

@@ -147,6 +147,13 @@ Full reference: `sudo deploy/install.sh --help`. The ones worth knowing up front
   editable later under Admin > Security > Network path, which also shows a self-check of the address
   the app sees. After the app is set up the installer also runs `scripts/update_cli.php --update_db`
   until the schema is current (db.sql is an older snapshot).
+- `--proxy-cidr=<list>` (with `--proxy-mode`; `harden.sh --proxy-cidr <list>`) — address(es) or CIDR range(s) of the
+  reverse proxy(ies) that connect to this box, e.g. `10.0.0.5` or `10.0.0.0/24`. Written into the vhost as nginx
+  `set_real_ip_from` + `real_ip_header X-Forwarded-For` + `real_ip_recursive on`, so the login rate limit (5 POSTs a
+  minute per client, GETs are never counted) and fail2ban see the real client instead of the proxy. Without it, or
+  with `--local-proxies=0`, no real_ip rules are written (X-Forwarded-For is never trusted from an unknown source) and
+  the limit is one bucket for everybody. `0.0.0.0/0` and IPv4 prefixes shorter than /8 are refused. An existing
+  `itflow-rate-limit.conf` written by an earlier installer is upgraded in place; a hand-edited one is left alone.
 - `--skip-dependencies` — don't install nginx, PHP, MariaDB, Redis or cron, and don't ask about it
   either. Use this when they're already provisioned the way you want (a different PHP build, a managed
   database, etc.) and you only want install.sh's other steps (app code, vhost, TLS, hardening, cron,
@@ -166,6 +173,14 @@ Full reference: `sudo deploy/install.sh --help`. The ones worth knowing up front
   only needed if that specific backup had one set) or an encrypted `backup.sh` archive (see
   `restore.sh` below, which always needs `--restore-passphrase-file=<path>`) — picked by the file
   extension you give.
+- `--allow-unsigned` (`.zip` only), `--settings-key-file=<path>` and `--allow-unauthenticated`
+  (`backup-*.tar.gz.enc` only) — passed straight through to `restore_admin_zip.sh` / `restore.sh`
+  for backups those scripts now refuse by default: an in-app zip made before backup signing (or by an
+  install whose settings key was empty) needs `--allow-unsigned`; a `backup.sh` archive from before
+  IT-DS-8 (unauthenticated format) needs `--allow-unauthenticated`; `--settings-key-file` names the file
+  holding the original `config_settings_enc_key` when no `.settings-key` sidecar sits next to the archive.
+  Use the unsafe two only after verifying where the file came from. `full-restore-deploy.sh` forwards
+  all three unchanged. Giving one with the wrong backup format, or without `--restore-from`, is refused.
 
 ### Worked example 1 — fresh dedicated box
 
@@ -287,9 +302,12 @@ right next to it.
 
 ### Archive key derivation and the settings-key file
 
-`backup.sh` encrypts each archive with `openssl enc -aes-256-cbc -pbkdf2 -iter 600000` (OpenSSL's own default
-is only 10000 iterations). `restore.sh` tries 600000 first and falls back to the old default, so archives made
-by earlier versions still restore with no flag.
+`backup.sh` writes **authenticated** archives (IT-DS-8): AES-256-CBC encrypt-then-MAC, with an HMAC-SHA256 over the whole
+ciphertext (`deploy/lib/backup_ae.php`; format magic `RIVETIT-BACKUP-AE2`). The encryption and MAC keys are derived separately from
+the passphrase (PBKDF2, 600000 iterations, then HKDF). `restore.sh` and `restore_drill.sh` verify the tag in constant time **before**
+decrypting or extracting anything, so a tampered, truncated or wrong-passphrase archive is refused. Archives made by earlier versions
+(unauthenticated `openssl enc` CBC) are refused unless you pass `--allow-unauthenticated`, which prints a loud warning; take a fresh
+backup after restoring one.
 
 The archive **no longer contains `config_settings_enc_key`**. That key unlocks every stored SMTP/IMAP password,
 RMM/webhook secret and the wrapped credential-vault master key in the dump, so it must not sit in the same file as
@@ -316,7 +334,7 @@ sudo systemctl enable --now itflow-backup.timer
 sudo systemctl list-timers itflow-backup.timer     # confirm the next scheduled run
 ```
 
-Run `deploy/backup.sh` once by hand first (`sudo deploy/backup.sh`) to confirm it succeeds and to see
+Run `deploy/backup.sh` once by hand first (`sudo /usr/local/lib/rivetit/deploy/backup.sh`) to confirm it succeeds and to see
 where it writes output, before trusting the timer to run it unattended.
 
 One app-specific wrinkle worth knowing: credential vault data in the database is encrypted with each
@@ -347,7 +365,7 @@ it into an already-installed instance (run `install.sh` first on a fresh box —
 `--restore-from`/`--restore-passphrase-file` to do both in one step, see below).
 
 ```bash
-sudo deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/path/to/backup-itflow-20260101T000000Z.tar.gz.enc \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -366,6 +384,9 @@ to garbage under a *different* instance's own randomly-generated key. A pre-exis
 this shipped has no manifest; `restore.sh` warns loudly and leaves those secrets for you to re-enter by
 hand instead of silently producing an instance with broken integrations.
 
+Archives written before IT-DS-8 are in the old unauthenticated format and are refused unless you pass
+`--allow-unauthenticated` (a warning is printed; only for archives whose origin you have verified).
+
 **Standing up a brand-new server straight from a backup** (the disaster-recovery scenario this exists
 for): `install.sh` accepts the same restore in one step instead of its normal fresh-company setup:
 
@@ -378,6 +399,43 @@ sudo deploy/install.sh --domain=rivetit.example.com \
 This skips every company/localization/admin-user prompt (the restored data already has all of that) —
 `install.sh` provisions the box and an empty database exactly as it normally would, then hands off to
 `restore.sh` to fill it in.
+
+**What is checked before anything is dropped (both restore scripts).** The dump goes through `lib/sql_dump_filter.php`, an exact
+allowlist: anything it does not recognise (a comment that is not a plain `-- ` line or one of the executable comments mysqldump writes, a
+backslash command, a `DELIMITER` that is not on its own line, `SET` with hex values, `CREATE TABLE ... AS SELECT`, `ALTER ... RENAME`, a body
+that names another schema on the server, ...) is refused. Then the dump is **test-imported** on an isolated database server, so a dump that
+passes the filter but fails in the server never reaches the target: by default a private temporary `mariadbd` is started on a unix socket
+under `RIVETIT_RESTORE_TMPDIR` (default `/var/tmp`) and removed again on exit, interrupt and termination;
+`RIVETIT_RESTORE_SCRATCH_DEFAULTS=<mysql defaults file>` names your own isolated server instead (a root-owned file; the server must hold no
+schemas of its own and must not be the target or a replica of it); `--skip-test-import` goes without, with a warning. The statement filter is
+defence in depth: the real isolation is the sandboxed client (`--sandbox --binary-mode --local-infile=0`), the test import, and a restore
+account that has rights on the target schema only.
+
+The temporary server needs the database **server** package on the restoring host (`mariadbd` and `mariadb-install-db`; a host with only the client
+cannot start one). As root it is started **as** an unprivileged system account (privileges are dropped with `setpriv` before the server and
+`mariadb-install-db` start; `--user` is never passed, which would hand the live server's PAM helper folder to that account and cannot work under
+AppArmor). The account is `rivetit-restore` (created on demand; override with `RIVETIT_RESTORE_TEMP_USER`) and is refused when it is root, the
+web user, the owner of the live data directory or the application folder, or has a login shell; there is no fallback to `nobody`. Once the server is up its folder is
+taken back by root (mode `0700`, so no other account can reach the socket) and its SQL `root` is **socket-authenticated** (`--auth-root-authentication-method=socket`:
+only the OS account that runs the restore maps to it, so there is no password and no passwordless window; a server without that option falls back to a
+random root password sent on stdin, never in a command line). The wait for the server's socket is `RIVETIT_RESTORE_TEMP_START_TIMEOUT` seconds (default 180). It runs in a root-only work folder under `/var/tmp` or `/tmp` (an AppArmor-confined mariadbd may not use
+other places). On a client-only host (the Docker image, a remote database) set `RIVETIT_RESTORE_SCRATCH_DEFAULTS` to an isolated server, or
+skip the test import with `--skip-test-import` or `RIVETIT_RESTORE_SKIP_TEST_IMPORT=1` (the Docker entrypoint does this by itself when the image has
+no server binary). Every connection of the restore is **pinned** (`--default-character-set=utf8mb4`, a plain `sql_mode`, and on MariaDB a
+per-statement `max_statement_time` (set inside a MariaDB-only executable comment, so a MySQL server ignores it), `RIVETIT_RESTORE_STATEMENT_TIMEOUT`, default 900 s; the test import has an overall limit,
+`RIVETIT_RESTORE_TEST_IMPORT_TIMEOUT`, default 7200 s, and so does the real import, `RIVETIT_RESTORE_IMPORT_TIMEOUT`, default 14400 s; a trigger or routine body
+may not `SET` anything but `NEW.column`, `@user_variables`, its parameters and variables it declared, so it cannot lift these limits or change the session), so a target whose `sql_mode` contains `NO_BACKSLASH_ESCAPES` or `ANSI_QUOTES`, or a
+client defaults file with a multi-byte character set, cannot change how the dump is read; the dump may only restore those values from the user
+variable it saved them in (`SET @OLD_SQL_MODE=@@SQL_MODE` ... `SET SQL_MODE=@OLD_SQL_MODE`), which no trigger/routine body may touch. The restore
+account must be confined to the target schema: `SHOW GRANTS` must be only `USAGE ON *.*` and grants on that exact schema (a role, a wildcard schema,
+another schema, the `mysql` schema or `GRANT OPTION` is refused, as is a session that can see other schemas or has a role;
+`RIVETIT_RESTORE_ALLOW_PRIVILEGED=1` accepts it knowingly). A dump whose triggers, views or routines carry another DEFINER than the restoring account
+(needs `SET USER`), or that need `TRIGGER` / `CREATE VIEW` / `CREATE ROUTINE` the account lacks, is refused up front, before anything is dropped; grant those
+privileges on the application schema or restore as a privileged account. `/*M!100616` executable comments are trusted only when the target is MariaDB 10.6.16
+or newer (older MariaDB and MySQL ignore them); otherwise only the two exact `NOTE_VERBOSITY` lines mariadb-dump writes are accepted, and no executable
+comment is accepted inside a view, trigger or routine body. The dump
+(statement allowlist, scratch test import) is checked **before** the pre-restore safety backup is taken. The scratch-defaults file is an
+allowlist (client groups and connection options only; no `!include`, no `loose-`/`enable-` forms).
 
 **Testing a restore without touching a real instance:** point `--app-dir` at a disposable one instead —
 either `install.sh --domain=restore-test.local --skip-tls --skip-firewall --skip-fail2ban` on a spare box
@@ -400,7 +458,7 @@ backup of the target's current state by default, root-required). It replaces the
 setup_functions.php`'s `safeExtractZip()`) rather than reimplementing it.
 
 ```bash
-sudo deploy/restore_admin_zip.sh --app-dir=/var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=/var/www/rivetit.example.com \
     --backup=/var/www/rivetit.example.com/backups/itflow_20260101000001_auto.zip \
     --passphrase-file=/etc/itflow/backup-passphrase \
     --confirm-restore
@@ -431,7 +489,7 @@ against the fingerprint). Pass `--no-pre-restore-backup-confirmed` to skip the a
 `restore.sh`.
 
 Full flag reference, exact steps performed and in what order, and what each master-key-recovery mode can
-and cannot guarantee: `sudo deploy/restore_admin_zip.sh --help`, and the doc comments at the top of
+and cannot guarantee: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --help`, and the doc comments at the top of
 `restore_admin_zip.sh` and `deploy/lib/admin_auth_check.php` themselves.
 
 **Standing up a brand-new server straight from an in-app backup:** `install.sh --restore-from` accepts a
@@ -452,8 +510,46 @@ the quickest) and inspect/throw it away afterward.
 ## update.sh
 
 ```bash
-sudo deploy/update.sh
+sudo /usr/local/lib/rivetit/deploy/update.sh
 ```
+
+> **REQUIRED host step after updating to a version with the root-owned tooling copy (IT-DS-28).**
+> `backup.sh`, `restore_drill.sh`, `restore.sh` and `restore_admin_zip.sh` now **refuse to run as root from a folder the web user can
+> write** (exit 1, a `rivetit-deploy` syslog line at `auth.err`, a `[REFUSED]` line in their `/var/log/itflow-*.log`, and, for the
+> backup, a FAILED backup run in Administration > Backup). The systemd backup and restore-drill units installed by older versions
+> still point into the web folder, so **the nightly backup stops until you do this once on the server**:
+>
+> ```bash
+> sudo deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
+> sudo systemctl daemon-reload
+> ```
+>
+> `deploy/update.sh` (run it from `/usr/local/lib/rivetit/deploy/update.sh`: as root it **refuses to run from the web folder**) detects units that
+> still point into the app tree, prints a loud warning and repoints them at the root-owned copy. The in-app **Update App** page cannot do this (it runs as the web user), so after an in-app update run the two
+> commands above. After a release that changes `deploy/`, refresh the copy from the **commit you verified**, never from the web folder: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app> --refresh-tooling --trust-commit=<40-char id>` (or add `--trust-commit` to a normal update). It reads `deploy/` of that commit from the git object database (the checkout's config, hooks and working tree are never read), prints the commit, and runs that commit's own installer. Without the flag update.sh copies nothing and warns that the copy may be stale. Run manual
+> backups and restores from `/usr/local/lib/rivetit/deploy/`.
+
+> **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
+> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
+> without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
+> git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
+> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
+> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
+> **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
+> `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
+> needs the installation name in `/etc/rivetit/cron-manager-<site>.json`. Until the step below is run on each existing host, the Cron page
+> refuses schedule edits (the old registration lacks the name) and the old wildcard sudoers rule stays in place. This applies only the Cron
+> Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
+>
+> ```bash
+> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
+> sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
+> ```
+> 
+> `<site>` is the domain the instance was installed with and `<path>` its application directory; both are required.
 
 Wraps `scripts/update_cli.php`: pulls application code updates, then runs any pending database
 migrations from `admin/database_updates.php` up to `includes/database_version.php`'s

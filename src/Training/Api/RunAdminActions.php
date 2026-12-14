@@ -109,6 +109,7 @@ final class RunAdminActions
             throw ApiException::notFound('That course run was not found.');
         }
         (new RecordsBridge($c))->assertContactInScope($c, (int) $run['trun_contact_id']);
+        \ITFlow\Training\Records\RecordRules::notOwn($c, $db, (int) $run['trun_contact_id'], $reason); // IT-DS-163
         $res = RunService::unlockAs($db, $runId, $mode, $extra, $reason, [
             'actor_type' => 'user', 'actor_user_id' => $c->userId, 'user_agent' => $c->userAgent,
         ]);

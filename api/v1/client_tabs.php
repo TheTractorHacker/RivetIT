@@ -75,11 +75,13 @@ switch ($sub) {
         if ($legacy_api_key_auth) { api_error(403, 'Credentials endpoint requires a user API token'); }
         api_require_module_permission($mysqli, $uid, 'module_credential');
         $rows = []; $sql = mysqli_query($mysqli,
-            "SELECT credential_id, credential_name, credential_username, credential_uri
+            "SELECT credential_id, credential_name, credential_uri
              FROM credentials WHERE credential_client_id = $id AND credential_archived_at IS NULL ORDER BY credential_name ASC");
         while ($r = mysqli_fetch_assoc($sql)) {
+            // IT-DS-173: credential_username is stored encrypted; this list used to hand the ciphertext out as 'username'. Like
+            // GET /api/v1/credentials it carries no username (the key stays, empty): the real one comes from the step-up-gated detail call.
             $rows[] = ['id'=>intval($r['credential_id']),'name'=>$r['credential_name'],
-                'username'=>$r['credential_username'],'uri'=>$r['credential_uri']];
+                'username'=>'','uri'=>$r['credential_uri']];
         }
         api_response(200, $rows);
 

@@ -37,9 +37,17 @@ if (isset($_POST['save_worksheet']) || isset($_POST['complete_worksheet'])) {
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess();
 
-    $sql_ws = mysqli_query($mysqli, "SELECT worksheet_template_id, worksheet_is_outtake FROM ticket_worksheets WHERE worksheet_id = $worksheet_id LIMIT 1");
-    $ws = mysqli_fetch_assoc($sql_ws);
-    $template_id = intval($ws['worksheet_template_id']);
+    // IT-DS-22: the worksheet must belong to the ticket access was checked on, and a signed worksheet is read-only.
+    $ws = worksheetForTicket($mysqli, $worksheet_id, $ticket_id);
+    if (!$ws) {
+        flash_alert("Worksheet not found on that ticket.", 'error');
+        redirect();
+    }
+    if ($ws['signed']) {
+        flash_alert("This worksheet has been signed by the customer and can no longer be changed.", 'error');
+        redirect();
+    }
+    $template_id = $ws['template_id'];
 
     $fields = mysqli_query($mysqli, "SELECT field_id FROM worksheet_template_fields WHERE field_template_id = $template_id ORDER BY field_order");
     while ($f = mysqli_fetch_assoc($fields)) {
@@ -75,6 +83,11 @@ if (isset($_GET['unfinalize_worksheet'])) {
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess();
 
+    if (!worksheetForTicket($mysqli, $worksheet_id, $ticket_id)) {   // IT-DS-22
+        flash_alert("Worksheet not found on that ticket.", 'error');
+        redirect();
+    }
+
     mysqli_query($mysqli, "UPDATE ticket_worksheets SET worksheet_completed_at = NULL WHERE worksheet_id = $worksheet_id AND worksheet_signed_at IS NULL");
 
     logAction("Worksheet", "Unfinalize", "Unfinalized worksheet #$worksheet_id on ticket $ticket_id", $client_id, $ticket_id);
@@ -93,6 +106,17 @@ if (isset($_GET['delete_ticket_worksheet'])) {
     // Derive client from the ticket itself, not the (client-supplied) URL param
     $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
     enforceClientAccess();
+
+    // IT-DS-22: only this ticket's own worksheet, and never a signed one.
+    $ws = worksheetForTicket($mysqli, $worksheet_id, $ticket_id);
+    if (!$ws) {
+        flash_alert("Worksheet not found on that ticket.", 'error');
+        redirect();
+    }
+    if ($ws['signed']) {
+        flash_alert("A worksheet signed by the customer cannot be deleted.", 'error');
+        redirect();
+    }
 
     mysqli_query($mysqli, "DELETE FROM ticket_worksheet_responses WHERE response_worksheet_id = $worksheet_id");
     mysqli_query($mysqli, "DELETE FROM ticket_worksheets WHERE worksheet_id = $worksheet_id");

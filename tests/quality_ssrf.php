@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * QMS address vetting (issue #52) WITHOUT the loopback test seam: run as its own process by tests/quality_module.php, or directly:
  *   RIVETIT_TEST_DB=1 php tests/quality_ssrf.php

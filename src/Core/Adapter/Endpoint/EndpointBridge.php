@@ -154,6 +154,11 @@ final class EndpointBridge implements RmmBridgeInterface
         $this->database->execute("UPDATE rmm_alerts SET client_id = ? WHERE asset_id = ? AND integration_id = ? AND status <> 'resolved'", [$clientId, $assetId, $integrationId]);
     }
 
+    /**
+     * The text of a saved (legacy) PowerShell script. ONLY Core's TechnicianActions::submitJob() may call this: it freezes the text in the approval request and runs
+     * it through the execution gate (abilities, context, chain, suspension, audit). Never execute the returned text anywhere else (RivetCore 1.0.0-rc.80,
+     * docs/rmm/EXEC_EDITION_ADOPTION.md step 4; tests/exec_hardening_rc80.php fails when another caller appears).
+     */
     public function savedPowerShellScript(int $scriptId): ?string
     {
         $row = $this->database->fetchOne('SELECT script_body, script_type FROM rmm_scripts WHERE id = ? AND enabled = 1', [$scriptId]);

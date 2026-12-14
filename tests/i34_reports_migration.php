@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Issue #34 migrations 2.6.223 (email_queue_attachments) and 2.6.224 (report_recipient_groups, report_schedule_targets), on scratch databases.
  * Needs TWO scratch databases: RIVETIT_TEST_DB_NAME = loaded from the NEW db.sql (this branch), RIVETIT_TEST_DB_OLD = loaded from the db.sql

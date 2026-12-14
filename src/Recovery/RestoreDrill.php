@@ -559,11 +559,97 @@ final class RestoreDrill
         return hash_final($h);
     }
 
+    /** Copies a dump line by line, removing DEFINER=`user`@`host` from CREATE VIEW/TRIGGER/PROCEDURE/FUNCTION/EVENT statements and versioned comments. */
+    public static function stripDefiners(string $in, string $out): void
+    {
+        $r = fopen($in, 'rb');
+        $w = fopen($out, 'wb');
+        if (!$r || !$w) {
+            throw new \RuntimeException('cannot prepare the dump for import');
+        }
+        @chmod($out, 0600);
+        $re = '/\sDEFINER\s*=\s*(?:`[^`]*`|\'[^\']*\'|"[^"]*"|[\w$.-]+)@(?:`[^`]*`|\'[^\']*\'|"[^"]*"|[\w$.%:-]+)/i';
+        while (($line = fgets($r)) !== false) {
+            if (stripos($line, 'DEFINER') !== false && preg_match('/^\s*(CREATE\b|\/\*!\d+\s+(CREATE|DEFINER))/i', $line)) {
+                $line = preg_replace($re, '', $line, 1) ?? $line;
+            }
+            fwrite($w, $line);
+        }
+        fclose($r);
+        fclose($w);
+    }
+
     // -- import / scratch --------------------------------------------------------------------------------------------------
+
+    /**
+     * IT-RT3 (#47): db.sql comes out of an archive; the drill is scoped to drill_%, but the file is still untrusted input to a SQL client. It goes
+     * through the same exact-allowlist checker the restore scripts use (deploy/lib/sql_dump_filter.php); a refusal fails the drill.
+     */
+    private function checkDump(string $sqlFile): void
+    {
+        $filter = $this->appRoot . '/deploy/lib/sql_dump_filter.php';
+        if (!is_file($filter)) {
+            throw new \RuntimeException('the dump checker (deploy/lib/sql_dump_filter.php) is missing, so db.sql is not imported');
+        }
+        require_once $filter;
+        $deny = [];
+        $res = $this->d ? $this->d->query('SHOW DATABASES') : false;
+        while ($res && ($row = $res->fetch_row())) {
+            $deny[] = (string) $row[0];
+        }
+        $fh = @fopen($sqlFile, 'rb');
+        if (!$fh) {
+            throw new \RuntimeException('cannot read db.sql');
+        }
+        try {
+            // IT-RT6: the server's version decides whether "/*M!100616" comments are executed (MariaDB >= 10.6.16) or ignored; unknown = only the exact header lines
+            (new \RivetSqlDumpFilter($deny, $this->d ? (string) $this->d->server_info : ''))->run($fh);
+        } catch (\RuntimeException $e) {
+            throw new \RuntimeException('db.sql was refused by the dump checker: ' . substr($e->getMessage(), 0, 300));
+        } finally {
+            fclose($fh);
+        }
+    }
+
+    /**
+     * The client flags that stop a dump from being a program for the client: no file-system commands (--sandbox, or --commands=OFF on MySQL), every
+     * other client command parsed as SQL (--binary-mode) and no LOAD DATA LOCAL (--local-infile=0). Same set as deploy/lib/common.sh. Fails closed.
+     *
+     * @return list<string>
+     */
+    private function clientFlags(string $bin): array
+    {
+        $help = (string) @shell_exec(escapeshellarg($bin) . ' --help 2>/dev/null');
+        if (str_contains($help, '--sandbox')) {
+            $flags = ['--sandbox'];
+        } elseif (str_contains($help, '--commands')) {
+            $flags = ['--commands=OFF'];
+        } else {
+            throw new \RuntimeException('this mysql client has neither --sandbox nor --commands=OFF, so it cannot import an untrusted dump safely');
+        }
+        if (!str_contains($help, '--binary-mode')) {
+            throw new \RuntimeException('this mysql client has no --binary-mode, so it cannot import an untrusted dump safely');
+        }
+
+        // IT-RT5: a PINNED session (same as deploy/lib/common.sh): utf8mb4 and a plain sql_mode beat the server's own defaults, so the filter's model of
+        // quotes and backslashes is the one the client and server really use; MariaDB also gets a per-statement time limit (a looping trigger ends).
+        $mode = "SET SESSION sql_mode='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION', time_zone='+00:00', div_precision_increment=4, lc_time_names='en_US', default_week_format=0, group_concat_max_len=1048576, collation_connection='utf8mb4_general_ci' /*M!110200 , character_set_collations='utf8mb4=utf8mb4_general_ci' */";   // IT-RT16/17: same pins as deploy/lib/common.sh (character_set_collations: the dump's SET NAMES utf8mb4 would otherwise reset the collation to the server default)
+        if (in_array('--sandbox', $flags, true)) {
+            // IT-RT6: in a MariaDB-only executable comment (a MySQL SERVER behind a MariaDB client ignores it instead of failing every connection); 900 s
+            $mode .= ' /*M!100108 , max_statement_time=900 */';
+        }
+
+        return array_merge($flags, ['--binary-mode', '--local-infile=0', '--default-character-set=utf8mb4', '--init-command=' . $mode]);
+    }
 
     private function import(string $sqlFile): void
     {
         $bin = $this->mysqlBin();
+        if ($bin === null) {
+            throw new \RuntimeException('no mysql client found');
+        }
+        $this->checkDump($sqlFile);
+        $flags = $this->clientFlags($bin);
         $c = $this->credentials();
         $esc = fn (string $v) => '"' . str_replace(['\\', '"'], ['\\\\', '\\"'], $v) . '"';
         $cnf = $this->work . '/client.cnf';
@@ -579,8 +665,12 @@ final class RestoreDrill
         file_put_contents($cnf, implode("\n", $lines) . "\n");
         @chmod($cnf, 0600);
         $errFile = $this->work . '/import.err';
-        $cmd = [$bin, '--defaults-extra-file=' . $cnf, '--default-character-set=utf8mb4', '--database=' . $this->scratch];
-        $proc = proc_open($cmd, [0 => ['file', $sqlFile, 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $errFile, 'w']], $pipes);
+        // The scoped drill account cannot create objects "as" another user, so views/triggers/routines dumped with DEFINER=`app`@`host` would
+        // fail the whole import. Strip the DEFINER clause into a working copy (the backup itself is never changed); they then belong to the drill account.
+        $cleanFile = $this->work . '/db.nodefiner.sql';
+        self::stripDefiners($sqlFile, $cleanFile);
+        $cmd = array_merge([$bin, '--defaults-extra-file=' . $cnf], $flags, ['--database=' . $this->scratch]);
+        $proc = proc_open($cmd, [0 => ['file', $cleanFile, 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', $errFile, 'w']], $pipes);
         if (!is_resource($proc)) {
             throw new \RuntimeException('cannot start the mysql client');
         }
@@ -593,6 +683,7 @@ final class RestoreDrill
             if (microtime(true) > $deadline) {
                 proc_terminate($proc, 9);
                 proc_close($proc);
+                $this->killScratchThreads();
                 throw new \RuntimeException('the import did not finish within the time limit');
             }
             usleep(100_000);
@@ -600,9 +691,40 @@ final class RestoreDrill
         $exit = $st['exitcode'];
         proc_close($proc);
         @unlink($cnf);
+        @unlink($cleanFile);
         if ($exit !== 0) {
             $err = trim((string) @file_get_contents($errFile));
             throw new \RuntimeException('importing db.sql failed: ' . substr(preg_replace('/\s+/', ' ', $err), 0, 300));
+        }
+    }
+
+    /**
+     * IT-RT9: killing the client does not end the statement it started; the server thread of a looping trigger (or a wait function on a server with no
+     * statement limit) spins on and holds the metadata locks, so the cleanup's DROP DATABASE would wait for it. Same as deploy/lib/common.sh: KILL what the
+     * drill account still runs in the scratch database (the control connection is excluded; the account is the drill's own, so nothing else is hit).
+     */
+    private function killScratchThreads(): void
+    {
+        if (!($this->d instanceof \mysqli) || !preg_match(self::SCRATCH_RE, $this->scratch)) {
+            return;
+        }
+        for ($round = 0; $round < 3; $round++) {
+            $ids = [];
+            try {
+                $res = $this->d->query("SELECT ID FROM information_schema.PROCESSLIST WHERE DB = '" . $this->d->real_escape_string($this->scratch) . "' AND ID <> CONNECTION_ID()");
+                while ($res && ($row = $res->fetch_row())) {
+                    $ids[] = (int) $row[0];
+                }
+                foreach ($ids as $id) {
+                    $this->d->query('KILL CONNECTION ' . $id);
+                }
+            } catch (\Throwable $e) {
+                return;
+            }
+            if ($ids === []) {
+                return;
+            }
+            usleep(300_000);
         }
     }
 
@@ -759,7 +881,7 @@ final class RestoreDrill
      */
     private function acquireLock(): bool
     {
-        $r = @$this->live->query("SELECT GET_LOCK('rivetit_restore_drill', 0)");
+        $r = @$this->live->query("SELECT GET_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()),1,12), ':rivetit_restore_drill'), 0)");
         $row = $r ? $r->fetch_row() : null;
         $this->lock = $row && (int) $row[0] === 1;
 
@@ -769,7 +891,7 @@ final class RestoreDrill
     private function releaseLock(): void
     {
         if ($this->lock) {
-            @$this->live->query("DO RELEASE_LOCK('rivetit_restore_drill')");
+            @$this->live->query("DO RELEASE_LOCK(CONCAT(SUBSTR(SHA1(DATABASE()),1,12), ':rivetit_restore_drill'))");
             $this->lock = false;
         }
     }

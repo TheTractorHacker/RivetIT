@@ -16,7 +16,31 @@
         if (btn.getAttribute('data-rmm-confirmed') === '1') { btn.removeAttribute('data-rmm-confirmed'); return; }
         e.preventDefault();
         pending = btn;
-        document.getElementById('rmmAutoConfirmText').textContent = btn.getAttribute('data-rmm-confirm');
+        var textEl = document.getElementById('rmmAutoConfirmText');
+        textEl.textContent = btn.getAttribute('data-rmm-confirm');
+        // Optional structured layout: data-rmm-confirm-facts='[["Script","x"],["Runs on","y"]]' is drawn as a label/value list, with the
+        // data-rmm-confirm-note text under it as a quiet paragraph. Without them the plain sentence above is shown as before.
+        try {
+            var facts = JSON.parse(btn.getAttribute('data-rmm-confirm-facts') || 'null');
+            if (Array.isArray(facts) && facts.length) {
+                textEl.textContent = '';
+                var dl = document.createElement('dl');
+                dl.className = 'rmm-confirm-facts';
+                facts.forEach(function (f) {
+                    var dt = document.createElement('dt'); dt.textContent = f[0];
+                    var dd = document.createElement('dd'); dd.textContent = f[1];
+                    dl.appendChild(dt); dl.appendChild(dd);
+                });
+                textEl.appendChild(dl);
+                var note = btn.getAttribute('data-rmm-confirm-note');
+                if (note) {
+                    var np = document.createElement('div');
+                    np.className = 'rmm-confirm-note';
+                    np.textContent = note;
+                    textEl.appendChild(np);
+                }
+            }
+        } catch (err) { /* plain sentence */ }
         var extra = btn.getAttribute('data-rmm-confirm-check');
         var holder = document.getElementById('rmmAutoConfirmCheckWrap');
         if (holder) { holder.remove(); }

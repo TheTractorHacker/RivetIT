@@ -62,7 +62,8 @@ if ($f['source'] !== 'all') { $chips['Source: ' . $srcLabels[$f['source']]] = $u
 if ($f['status'] !== 'new') { $chips['State: ' . $statusLabels[$f['status']]] = $url(['status' => 'new']); }
 if ($f['severity'] !== '') { $chips['Severity: ' . ucfirst($f['severity'])] = $url(['severity' => '']); }
 if ($f['client'] > 0 && $clientName !== '') { $chips['Department: ' . $clientName] = $url(['client_id' => '']); }
-if ($f['asset'] > 0) { $an = ''; $ar = mysqli_query($mysqli, 'SELECT asset_name FROM assets WHERE asset_id = ' . (int) $f['asset']); if ($ar && ($x = mysqli_fetch_assoc($ar))) { $an = $x['asset_name']; } $chips['Device: ' . ($an ?: '#' . $f['asset'])] = $url(['asset_id' => '']); }
+// IT-DS-86: the device name is only looked up inside the agent's departments
+if ($f['asset'] > 0) { $an = ''; $ar = mysqli_query($mysqli, 'SELECT asset_name FROM assets WHERE asset_id = ' . (int) $f['asset'] . clientAccessScopeSql('asset_client_id')); if ($ar && ($x = mysqli_fetch_assoc($ar))) { $an = $x['asset_name']; } $chips['Device: ' . ($an ?: '#' . $f['asset'])] = $url(['asset_id' => '']); }
 if ($f['q'] !== '') { $chips['Search: ' . $f['q']] = $url(['q' => '']); }
 
 $endpointFor = ['agent' => '/agent/post/rmm_automation_alr.php', 'rmm' => '/agent/post/rmm_alert.php', 'network' => '/agent/post/rmm_alert.php', 'backup' => '/agent/post/comet_alert.php'];
@@ -182,7 +183,7 @@ if ($f['group'] !== '') {
                 <td style="min-width:9rem"><?php if ($a['subject_url']) { ?><a href="<?= rmmxH($a['subject_url']) ?>" class="rmmx-mono"><?= rmmxH($a['subject']) ?></a><?php } elseif ($a['subject']) { ?><span class="rmmx-mono"><?= rmmxH($a['subject']) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
                 <td><?php if ($a['client_id']) { ?><a href="/agent/client_overview.php?client_id=<?= (int) $a['client_id'] ?>"><?= rmmxH($a['client_name']) ?></a><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
                 <td><?php if ($checkOf($a) !== '') { ?><span class="rmmx-tag rmmx-mono"><?= rmmxH($checkOf($a)) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                <td class="rmmx-msg" title="<?= rmmxH($a['message']) ?>"><?= rmmxH(mb_strimwidth($msg, 0, 160, '…')) ?></td>
+                <td class="rmmx-msg" title="<?= rmmxH($a['message']) ?>"><?= rmmxH(mb_strimwidth($msg, 0, 160, '…')) ?><?php if (!empty($a['auto_ticket_failed'])) { ?> <span class="rmmx-tag" title="Automatic ticket creation failed for this alert. Use Ticket to retry, or Acknowledge it."><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Auto-ticket failed</span><?php } ?></td>
                 <td><?= rmmxWhen($a['created_at']) ?></td>
                 <td><span class="rmmx-tag" title="<?= rmmxH($src) ?>"><i class="fas <?= $icon ?>" aria-hidden="true"></i><span class="alert-src-label ms-1"><?= rmmxH(mb_strimwidth($src, 0, 22, '…')) ?></span></span></td>
                 <td class="text-end text-nowrap">
@@ -231,7 +232,7 @@ if ($f['group'] !== '') {
     .rmmx-scroll td.text-end .btn { padding-left: .5rem; padding-right: .5rem; }
     @media (max-width: 1699px) { #alertsTable td.text-end { white-space: normal !important; min-width: 9rem; } #alertsTable td.text-end .btn { margin: 0 0 .25rem .25rem !important; } }
 </style>
-<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.ALERT_ENDPOINTS = <?= json_encode($endpointFor) ?>;</script>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.ALERT_ENDPOINTS = <?= jsonForScript($endpointFor) ?>;</script>
 <script src="/agent/js/alerts_central.js?v=<?= filemtime(__DIR__ . '/js/alerts_central.js') ?>"></script>
 
 <?php require_once "../includes/footer.php"; ?>

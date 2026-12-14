@@ -116,6 +116,13 @@ $client->request('GET', 'https://example.com');
 The convenience methods such as `$client->get()`, `$client->post()`, and their
 async variants continue to use uppercase standard methods.
 
+#### Request Method Validation
+
+The built-in cURL and stream handlers reject a request whose method is not an
+HTTP token, whichever PSR-7 implementation created the request. Guzzle 7
+handlers reject only a method that contains a carriage return, line feed, or NUL
+byte.
+
 #### Auth Request Option Changes
 
 Digest authentication is no longer implemented with cURL `CURLOPT_HTTPAUTH` and
@@ -378,10 +385,12 @@ and is used when an explicitly closed `CurlMultiHandler` rejects transfers that
 are still pending, including delayed transfers. Existing Guzzle 7.x code should
 not normally see this exception just by upgrading. Guzzle 7.x did not have this
 exception or a public cURL handler `close()` method, and destructor cleanup did
-not reject pending promises. If you add deterministic cleanup with
-`CurlMultiHandler::close()`, wait for or cancel outstanding transfers first, or
-handle `HandlerClosedException` or `TransferException` for pending promises you
-may still observe.
+not reject pending promises. Waiting on such a promise afterwards rejects it
+with `RequestException` in Guzzle 7.x and with `HandlerClosedException` in
+Guzzle 8. If you add deterministic cleanup with `CurlMultiHandler::close()`,
+wait for or cancel outstanding transfers first, or handle
+`HandlerClosedException` or `TransferException` for pending promises you may
+still observe.
 
 When updating catch blocks for Guzzle 8.0, catch the more specific no-response
 and response-aware failures before `RequestException`:
@@ -415,7 +424,8 @@ as `RequestException` or `ConnectException`:
 
 - Connection-establishment failures (DNS and proxy resolution, TCP connect, TLS
   setup, and QUIC connect) are `ConnectException`.
-- Other failures with no response, such as send and receive errors and
+- Other failures with no response, such as send and receive errors, a
+  connection that closes before the response headers are complete, and
   no-response HTTP/2 and HTTP/3 protocol errors, are `NetworkException`.
 - Response-transfer failures after response headers were received are
   `ResponseTransferException`. This includes response-aware cURL connection,
@@ -442,7 +452,14 @@ Guzzle now reports a no-response failure such as `NetworkException` instead of a
 previously caught this path with `RequestException` or
 `RequestExceptionInterface` should catch `NetworkExceptionInterface` or
 `TransferException` instead. `101 Switching Protocols` is unchanged and is still
-surfaced as a response.
+surfaced as a response, except the `101` that answers libcurl's own upgrade of
+an HTTP/2 request over `http://`.
+
+The built-in cURL and stream handlers now reject a response that has a space or
+tab between a header name and the colon, such as `X-Foo : bar`, and raise
+`RequestException`. Guzzle 7 accepts such a line as that header, except through
+the stream handler on PHP 8.1.32+, 8.2.28+, 8.3.19+, and 8.4.5+, where PHP
+rejects the response itself.
 
 The built-in cURL and stream handlers now reject a response subject to body
 framing when its `Content-Length` is malformed, conflicting, or present with
@@ -592,7 +609,7 @@ expected types.
 A few build- or version-specific rejections that previously threw
 `InvalidArgumentException` now throw `RequestException`, matching how the
 HTTP-version capability checks already behave: requesting `crypto_method` TLS
-1.3 on a libcurl built without it, and a stream-handler proxy whose raw
+1.3 on a libcurl or PHP built without it, and a stream-handler proxy whose raw
 transport this PHP build's `stream_get_transports()` does not provide (for
 example `tls://` on a build without OpenSSL). The same input works on another
 build, so it is a request failure rather than a caller error; a scheme invalid
@@ -703,10 +720,9 @@ values are still honoured, and requests sent directly through a client are
 unaffected.
 
 The built-in handlers invoke `on_headers` for the final response headers and for
-`101 Switching Protocols`, but not for other informational `1xx` responses such
-as `100 Continue` or `103 Early Hints`. Guzzle does not expose a separate Early
-Hints API; a dedicated interim-response hook may be added in a future minor
-release.
+`101 Switching Protocols`, except the `101` that answers libcurl's own upgrade
+of an HTTP/2 request over `http://`, but not for other informational `1xx`
+responses such as `100 Continue` or `103 Early Hints`.
 
 #### No-Content Response Bodies
 
@@ -719,8 +735,8 @@ callback) complete successfully; the `sink` option is not opened or written
 rather than the live transport stream. In particular, `stream => true` no longer
 exposes the live transport for a 2xx CONNECT response. Per RFC 9110 these
 responses cannot carry content, so any bytes a misbehaving server sends after
-the header section are never read. The cURL handler already behaved this way via
-libcurl.
+the header section are never read. The cURL handlers already ignored such bytes
+via libcurl.
 
 #### HTTP/2 Multiplexing
 
@@ -982,12 +998,11 @@ environment variables are resolved only under the CLI SAPI. Guzzle 7's stream
 handler never consulted the environment; it honored only the explicit `proxy`
 option.
 
-Because the stream handler cannot tunnel or speak TLS to a proxy, an
+Because the stream handler cannot execute an `https://` or SOCKS proxy URL, an
 `https_proxy` or `all_proxy` set to an `https://` or SOCKS URL now throws
 `InvalidArgumentException`, exactly as the same value passed through the `proxy`
-option already does, instead of connecting directly. An environment `http://`
-proxy used for an "https" request still fails at connect time, because the
-handler cannot open a CONNECT tunnel.
+option already does, instead of connecting directly. An "https" request sent
+through an environment `http://` proxy is tunneled with CONNECT.
 
 To ignore the proxy environment variables for a request or client, set the
 `proxy` option to `''`: an explicit option decision is final, so this forces a
@@ -1006,6 +1021,10 @@ credentials, progress/debug callbacks, sink handling, cookies, protocols,
 connection coalescing, or cURL share handles. Use first-class Guzzle request
 options for those settings. Allowed raw cURL header-list options, such as
 `CURLOPT_PROXYHEADER`, now accept only strings or stringable objects as entries.
+
+From Guzzle 8.6, raw `CURLOPT_SSL_OPTIONS` is accepted on libcurl 7.83.1 or
+newer and rejected with a `RequestException` on older libcurl. Guzzle 7 passes
+it through on every libcurl version.
 
 The cURL handlers also reject stream-only `stream_context` options, but accept
 `read_timeout` without effect. The stream handler rejects cURL-only options it

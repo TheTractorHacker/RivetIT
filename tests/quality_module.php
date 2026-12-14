@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Quality module (issue #52) end-to-end tests: module switch, QMS client against a MOCK QMS, per-user context, events (outbound queue, inbound receiver), portal pages,
  * admin page, SSO policy hook. Needs the scratch environment:

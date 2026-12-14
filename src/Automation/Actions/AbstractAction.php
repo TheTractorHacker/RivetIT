@@ -68,6 +68,58 @@ abstract class AbstractAction implements ActionInterface
         return $row ? ['user_id' => (int) $row['user_id'], 'user_name' => (string) $row['user_name'], 'user_email' => (string) $row['user_email']] : null;
     }
 
+    /**
+     * IT-DS-155: may this agent open tickets of this department? A technician with no user_client_permissions rows is unrestricted; a
+     * restricted one only has their listed departments (agent/ticket.php: ticket_client_id IN (0, <their departments>)). Department 0 is open.
+     */
+    protected function agentMayWorkClient(\mysqli $mysqli, int $userId, int $clientId): bool
+    {
+        if ($clientId <= 0) {
+            return true;
+        }
+        $stmt = mysqli_prepare($mysqli, 'SELECT COUNT(*) AS n, SUM(client_id = ?) AS hit FROM user_client_permissions WHERE user_id = ?');
+        mysqli_stmt_bind_param($stmt, 'ii', $clientId, $userId);
+        mysqli_stmt_execute($stmt);
+        $r = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+        mysqli_stmt_close($stmt);
+
+        return (int) ($r['n'] ?? 0) === 0 || (int) ($r['hit'] ?? 0) > 0;
+    }
+
+    /**
+     * IT-DS-156: the effective permission of a rule action is the INTERSECTION of the technician it acts for and the administrator who saved the rule
+     * (config `_author_user_id`, stamped by RuleEngine::save). Returns null when the author may do it, else the reason to refuse. A rule saved before the
+     * stamp existed has no author (0) and is checked against the technician only, unless $requireAuthor is set (actions that act AS another technician).
+     */
+    protected function authorRefusal(\mysqli $mysqli, array $config, int $clientId, bool $requireAuthor = false): ?string
+    {
+        $author = (int) ($config['_author_user_id'] ?? 0);
+        if ($author <= 0) {
+            return $requireAuthor ? 'this rule has no recorded author; open it and save it again so the administrator who owns it is recorded' : null;
+        }
+        $a = $this->agent($mysqli, $author);
+        if ($a === null) {
+            return 'the administrator who saved this rule is no longer an active technician; save the rule again';
+        }
+        $stmt = mysqli_prepare($mysqli, 'SELECT r.role_is_admin FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE u.user_id = ?');
+        $isAdmin = false;
+        if ($stmt) {
+            mysqli_stmt_bind_param($stmt, 'i', $author);
+            mysqli_stmt_execute($stmt);
+            $row = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
+            mysqli_stmt_close($stmt);
+            $isAdmin = $row && (int) $row['role_is_admin'] === 1;
+        }
+        if (!$isAdmin) {
+            return $a['user_name'] . ' (who saved this rule) is no longer an administrator; save the rule again';
+        }
+        if (!$this->agentMayWorkClient($mysqli, $author, $clientId)) {
+            return $a['user_name'] . ' (who saved this rule) cannot access this department';
+        }
+
+        return null;
+    }
+
     protected function ticketRef(array $t): string
     {
         return $t['ticket_prefix'] . $t['ticket_number'];

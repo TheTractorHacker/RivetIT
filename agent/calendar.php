@@ -8,7 +8,8 @@ if (isset($_GET['client_id'])) {
     $client_url = "&client_id=$client_id";
 } else {
     require_once "includes/inc_all.php";
-    $client_event_query = '';
+    // IT-DS-87: events of a department the agent cannot open are not drawn (company-wide events, client id 0, stay)
+    $client_event_query = 'WHERE 1 = 1' . clientAccessScopeSql('event_client_id');
     $client_query = 'WHERE 1 = 1';
     $client_url = '';
 }
@@ -93,10 +94,12 @@ if (isset($_GET['calendar_id'])) {
 
         <!-- Outlook / Calendar Sync -->
         <?php
-        // Stable per-user calendar token — HMAC of user_id with installation_id as key
-        $cal_token  = hash_hmac('sha256', $session_user_id, $installation_id);
+        // IT-DS-88: random per-user secret (created on first view), not a hash of the guessable user id
+        require_once dirname(__DIR__) . '/includes/calendar_token.php';
+        $cal_token  = calendarFeedToken($mysqli, (int) $session_user_id);
         $feed_url   = "https://$config_base_url/agent/calendar_feed.php?token=$cal_token";
         $webcal_url = "webcal://$config_base_url/agent/calendar_feed.php?token=$cal_token";
+        if ($cal_token === '') { $feed_url = $webcal_url = 'Calendar link unavailable: run the database update (Admin > Updates)'; }
         ?>
         <div class="card">
             <div class="card-header" role="button" tabindex="0" data-bs-toggle="collapse" data-bs-target="#calSyncBody" aria-expanded="false" aria-controls="calSyncBody" style="cursor:pointer;">
@@ -130,7 +133,14 @@ if (isset($_GET['calendar_id'])) {
                         <button class="btn btn-outline-secondary copy-btn" type="button" data-target="cal_https_url">Copy</button>
                     </div>
                 </div>
-                <p class="text-muted mb-0" style="font-size:.8rem;">Settings &rarr; Add calendar &rarr; From URL &rarr; paste above</p>
+                <p class="text-muted mb-3" style="font-size:.8rem;">Settings &rarr; Add calendar &rarr; From URL &rarr; paste above</p>
+
+                <!-- IT-DS-88: the link is a password for your schedule; regenerating it stops every calendar app that still uses the old one -->
+                <form action="post.php" method="post" data-confirm-submit="Regenerate your calendar link? Every calendar app subscribed with the current link stops updating until you paste the new one.">
+                    <input type="hidden" name="csrf_token" value="<?= nullable_htmlentities($_SESSION['csrf_token']) ?>">
+                    <button type="submit" name="regenerate_calendar_link" class="btn btn-sm btn-outline-danger btn-block"><i class="fas fa-redo me-1"></i>Regenerate calendar link</button>
+                </form>
+                <p class="text-muted mt-1 mb-0" style="font-size:.75rem;">Anyone with this link can read your scheduled tickets. Regenerate it if it was shared or leaked.</p>
             </div>
         </div>
     </div>
@@ -252,12 +262,12 @@ while ($row = mysqli_fetch_assoc($sql)) {
             $sql = mysqli_query($mysqli, "SELECT * FROM calendar_events LEFT JOIN calendars ON event_calendar_id = calendar_id $client_event_query");
             while ($row = mysqli_fetch_assoc($sql)) {
                 $event_id = intval($row['event_id']);
-                $event_title = json_encode($row['event_title']);
-                $event_start = json_encode($row['event_start']);
-                $event_end = json_encode($row['event_end']);
+                $event_title = jsonForScript($row['event_title']);
+                $event_start = jsonForScript($row['event_start']);
+                $event_end = jsonForScript($row['event_end']);
                 $calendar_id = intval($row['calendar_id']);
-                $calendar_name = json_encode($row['calendar_name']);
-                $calendar_color = json_encode($row['calendar_color']);
+                $calendar_name = jsonForScript($row['calendar_name']);
+                $calendar_color = jsonForScript($row['calendar_color']);
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, end: $event_end, color: $calendar_color, extendedProps: { src: 'cal-$calendar_id' } },";
             }
@@ -281,8 +291,8 @@ while ($row = mysqli_fetch_assoc($sql)) {
                     $username = "[". substr($row['user_name'], 0, 9) . "...]";
                 }
 
-                $event_title = json_encode($row['ticket_prefix'] . $row['ticket_number'] . " created - " . $row['ticket_subject'] . " " . $username . "{" . $ticket_status_name . "}");
-                $event_start = json_encode($row['ticket_created_at']);
+                $event_title = jsonForScript($row['ticket_prefix'] . $row['ticket_number'] . " created - " . $row['ticket_subject'] . " " . $username . "{" . $ticket_status_name . "}");
+                $event_start = jsonForScript($row['ticket_created_at']);
 
                 if ($ticket_status == 1) {
                     $event_color = "red";
@@ -315,8 +325,8 @@ while ($row = mysqli_fetch_assoc($sql)) {
                     $username = "[". substr($row['user_name'], 0, 9) . "...]";
                 }
 
-                $event_title = json_encode("R Ticket ($frequency) - " . $row['recurring_ticket_subject'] . " " . $username);
-                $event_start = json_encode($row['recurring_ticket_next_run']);
+                $event_title = jsonForScript("R Ticket ($frequency) - " . $row['recurring_ticket_subject'] . " " . $username);
+                $event_start = jsonForScript($row['recurring_ticket_next_run']);
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, color: '$event_color', extendedProps: { src: 'recurring' }, url: 'recurring_tickets.php?client_id=$client_id$client_url' },";
             }
@@ -347,9 +357,9 @@ while ($row = mysqli_fetch_assoc($sql)) {
                 }
 
                 $ticket_status = strval($row['ticket_status_name']);
-                $event_title = json_encode($row['ticket_prefix'] . $row['ticket_number'] . " scheduled - " . $row['ticket_subject'] . " [" . $username . "]{" . $ticket_status . "}");
-                $event_start = json_encode($row['ticket_schedule']);
-                $event_end   = $row['ticket_schedule_end'] ? json_encode($row['ticket_schedule_end']) : 'null';
+                $event_title = jsonForScript($row['ticket_prefix'] . $row['ticket_number'] . " scheduled - " . $row['ticket_subject'] . " [" . $username . "]{" . $ticket_status . "}");
+                $event_start = jsonForScript($row['ticket_schedule']);
+                $event_end   = $row['ticket_schedule_end'] ? jsonForScript($row['ticket_schedule_end']) : 'null';
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, end: $event_end, color: '$event_color', extendedProps: { src: 'scheduled' }, url: 'ticket.php?ticket_id=$event_id$client_url' },";
             }
@@ -375,9 +385,9 @@ while ($row = mysqli_fetch_assoc($sql)) {
                     $event_color = 'grey';
                 }
                 $tkt_status  = strval($row['ticket_status_name']);
-                $event_title = json_encode($row['ticket_prefix'] . $row['ticket_number'] . ' scheduled - ' . $row['ticket_subject'] . ($tech_name ? ' [' . $tech_name . ']' : '') . '{' . $tkt_status . '}');
-                $event_start = json_encode($row['schedule_start']);
-                $event_end   = $row['schedule_end'] ? json_encode($row['schedule_end']) : 'null';
+                $event_title = jsonForScript($row['ticket_prefix'] . $row['ticket_number'] . ' scheduled - ' . $row['ticket_subject'] . ($tech_name ? ' [' . $tech_name . ']' : '') . '{' . $tkt_status . '}');
+                $event_start = jsonForScript($row['schedule_start']);
+                $event_end   = $row['schedule_end'] ? jsonForScript($row['schedule_end']) : 'null';
                 $ticket_id_link = intval($row['ticket_id']);
                 echo "{ id: $event_id, title: $event_title, start: $event_start, end: $event_end, color: '$event_color', extendedProps: { src: 'scheduled' }, url: 'ticket.php?ticket_id=$ticket_id_link$client_url' },";
             }
@@ -387,19 +397,19 @@ while ($row = mysqli_fetch_assoc($sql)) {
             while ($sql && $row = mysqli_fetch_assoc($sql)) {
                 $event_id = intval($row['vendor_id']);
                 $client_id = intval($row['client_id']);
-                $event_title = json_encode("Vendor : '" . $row['vendor_name'] . "' created");
-                $event_start = json_encode($row['vendor_created_at']);
+                $event_title = jsonForScript("Vendor : '" . $row['vendor_name'] . "' created");
+                $event_start = jsonForScript($row['vendor_created_at']);
 
                 echo "{ id: $event_id, title: $event_title, start: $event_start, color: 'brown', extendedProps: { src: 'vendors' }, url: 'vendors.php?$client_url' },";
             }
 
             if (!isset($_GET['client_id']) && $cal_feed_clients) {
                 //Clients Added
-                $sql = mysqli_query($mysqli, "SELECT * FROM clients");
+                $sql = mysqli_query($mysqli, "SELECT * FROM clients WHERE 1 = 1 $access_permission_query");
                 while ($row = mysqli_fetch_assoc($sql)) {
                     $event_id = intval($row['client_id']);
-                    $event_title = json_encode("Department: '" . $row['client_name'] . "' created");
-                    $event_start = json_encode($row['client_created_at']);
+                    $event_title = jsonForScript("Department: '" . $row['client_name'] . "' created");
+                    $event_start = jsonForScript($row['client_created_at']);
 
                     echo "{ id: $event_id, title: $event_title, start: $event_start, color: 'brown', extendedProps: { src: 'departments' }, url: 'client_overview.php?client_id=$event_id' },";
                 }
@@ -420,7 +430,7 @@ while ($row = mysqli_fetch_assoc($sql)) {
         calendar.render();
 
         // Legend check boxes show/hide a calendar's events; the choice is remembered in this browser only.
-        var hiddenKey = 'rivetit_calendar_hidden_' + <?= json_encode((string) $session_user_id) ?>;
+        var hiddenKey = 'rivetit_calendar_hidden_' + <?= jsonForScript((string) $session_user_id) ?>;
         var hidden = [];
         try { hidden = JSON.parse(localStorage.getItem(hiddenKey) || '[]') || []; } catch (e) { hidden = []; }
         function applyHidden() {

@@ -302,9 +302,13 @@ final class KioskAuth
         if ($row['contact_archived_at'] !== null || !Eligibility::isEligible($k->db(), $cid, $k->core)) {
             return 'contact_ineligible';
         }
-        $cred = Db::one($k->db(), 'SELECT tcred_hard_locked FROM training_learner_credentials WHERE tcred_contact_id = ?', 'i', [$cid]);
-        if ($cred !== null && (int) $cred['tcred_hard_locked'] === 1) {
-            return 'pin_locked';
+        // IT-DS-70: only a LEARNER session depends on the learner PIN. Trainer, check-in and hand-off sessions use the trainer's own credential
+        // (TrainerPinService ends those on a trainer hard lock), so a learner-PIN lock must not end them.
+        if ((string) $row['ksess_role'] === 'learner') {
+            $cred = Db::one($k->db(), 'SELECT tcred_hard_locked FROM training_learner_credentials WHERE tcred_contact_id = ?', 'i', [$cid]);
+            if ($cred !== null && (int) $cred['tcred_hard_locked'] === 1) {
+                return 'pin_locked';
+            }
         }
         return null;
     }

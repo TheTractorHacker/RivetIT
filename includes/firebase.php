@@ -5,7 +5,7 @@ function _firebase_b64u(string $data): string {
 }
 
 function firebase_load_sa(): ?array {
-    $sa_file = $_SERVER['DOCUMENT_ROOT'] . '/config/firebase_service_account.json';
+    $sa_file = dirname(__DIR__) . '/config/firebase_service_account.json';
     if (!file_exists($sa_file)) return null;
     $sa = json_decode(file_get_contents($sa_file), true);
     return (is_array($sa) && !empty($sa['project_id']) && !empty($sa['private_key'])) ? $sa : null;
@@ -88,6 +88,11 @@ function firebase_send_push(string $fcm_token, string $title, string $body, arra
 function firebase_send_push_to_user(int $user_id, string $title, string $body, array $data = []): void {
     global $mysqli;
     $uid = intval($user_id);
+    // IT-RT3: no pushes (ticket titles, message previews) to the devices of a user the API now refuses with 403 mfa_required
+    require_once __DIR__ . '/security_policy.php';
+    if (secMfaEnforcementState($mysqli, $uid)['blocked']) {
+        return;
+    }
     $sql = mysqli_query($mysqli, "SELECT token_fcm_token FROM api_tokens WHERE token_user_id = $uid AND token_fcm_token IS NOT NULL");
     while ($row = mysqli_fetch_assoc($sql)) {
         firebase_send_push($row['token_fcm_token'], $title, $body, $data);

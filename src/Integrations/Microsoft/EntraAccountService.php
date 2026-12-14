@@ -20,6 +20,9 @@ final class EntraAccountService
     /** @var callable(string $secret): bool */
     private $storeSecret;
 
+    /** @var (callable(ExternalUser, string): void)|null IR9: refuses (throws) unless the account is the directory-linked account of the person the run is for */
+    private $targetVerifier = null;
+
     /**
      * @param callable $audit        (event, action, summary, metadata) => void
      * @param callable $storeSecret  (secret) => bool; true when it was saved for the technician
@@ -28,6 +31,19 @@ final class EntraAccountService
     {
         $this->audit = $audit;
         $this->storeSecret = $storeSecret;
+    }
+
+    /** @param callable(ExternalUser, string): void $verifier throws when the account is not the directory identity linked to the person the action runs for */
+    public function setTargetVerifier(callable $verifier): void
+    {
+        $this->targetVerifier = $verifier;
+    }
+
+    private function verifyTarget(ExternalUser $user, string $email): void
+    {
+        if ($this->targetVerifier !== null) {
+            ($this->targetVerifier)($user, $email);
+        }
     }
 
     /** 20 characters from all four classes, so it meets any default Entra password policy. */
@@ -90,6 +106,7 @@ final class EntraAccountService
             throw new \RuntimeException("no Entra account found for $email; nothing was disabled");
         }
         self::assertSameDepartment($user, $expectedDepartment, $email);
+        $this->verifyTarget($user, $email);
         $parts = [];
         if ($user->enabled) {
             $this->graph->setAccountEnabled($user->externalId, false);
@@ -151,6 +168,7 @@ final class EntraAccountService
             throw new \RuntimeException("no Entra account found for $email; nothing was added to groups");
         }
         self::assertSameDepartment($user, $expectedDepartment, $email);
+        $this->verifyTarget($user, $email);
 
         return "$email: " . $this->addGroups($user->externalId, $email, $groupIds);
     }
@@ -163,6 +181,7 @@ final class EntraAccountService
             throw new \RuntimeException("no Entra account found for $email; no licence was changed");
         }
         self::assertSameDepartment($user, $expectedDepartment, $email);
+        $this->verifyTarget($user, $email);
         $add = self::cleanGroupIds($addSkus);   // SKU ids are GUIDs too
         $remove = self::cleanGroupIds($removeSkus);
         if (!$add && !$remove) {
@@ -181,6 +200,7 @@ final class EntraAccountService
             throw new \RuntimeException("no Entra account found for $email; the automatic reply was not set");
         }
         self::assertSameDepartment($user, $expectedDepartment, $email);
+        $this->verifyTarget($user, $email);
         $this->graph->setAutomaticReply($user->externalId, $message);
         ($this->audit)('entra.auto_reply_set', 'updated', "Mailbox automatic reply turned on for $email", ['target' => $email]);
 

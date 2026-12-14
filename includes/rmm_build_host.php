@@ -983,7 +983,7 @@ function rivetBuildHostPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm, int $jobI
     if ($j === null || !in_array($j['state'], ['verifying', 'built'], true)) {
         return ['ok' => false, 'message' => 'That build cannot be published.'];
     }
-    $lk = mysqli_query($mysqli, "SELECT GET_LOCK('" . (defined('RIVET_AGENT_FEED_LOCK') ? RIVET_AGENT_FEED_LOCK : 'rivet_agent_feed') . "', 0)");
+    $lk = mysqli_query($mysqli, "SELECT GET_LOCK(" . (defined('RIVET_AGENT_FEED_LOCK_SQL') ? RIVET_AGENT_FEED_LOCK_SQL : "CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivet_agent_feed')") . ", 0)");
     if (!$lk || (int) mysqli_fetch_row($lk)[0] !== 1) {
         return ['ok' => false, 'busy' => true, 'message' => 'Another publish is running. Try again in a minute.'];
     }
@@ -1052,17 +1052,6 @@ function rivetBuildHostPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm, int $jobI
             }
             $lxIds[] = (int) $lr['file_id'];
         }
-        foreach ($bad !== null ? [] : ['rivetit-agent-linux-amd64' => 'amd64', 'rivetit-agent-linux-arm64' => 'arm64'] as $ln => $arch) {
-            if (!isset($paths[$ln]) || !is_file($paths[$ln])) {
-                continue;   // optional, additive: an old build host may send no Linux binaries at all
-            }
-            $r = $admin->uploadBinary($who, $paths[$ln], (string) $j['version'], $arch, ['os' => 'linux', 'activate' => $o['activate'], 'release_ring' => $o['offer'] ? $o['ring'] : null, 'rollout_pct' => $o['pct'], 'notes' => $notesText]);
-            if (!$r->ok) {
-                $bad = $ln . ': ' . $r->message;
-                break;
-            }
-            $notes[] = $ln;
-        }
         foreach ($bad !== null ? [] : ['rivetit-agent-windows-amd64.exe' => 'amd64', 'rivetit-agent-windows-arm64.exe' => 'arm64'] as $n => $arch) {
             $r = $admin->uploadBinary($who, $paths[$n], (string) $j['version'], $arch, ['activate' => $o['activate'], 'release_ring' => $o['offer'] ? $o['ring'] : null, 'rollout_pct' => $o['pct'], 'notes' => $notesText]);
             if (!$r->ok) {
@@ -1076,6 +1065,19 @@ function rivetBuildHostPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm, int $jobI
             if (!$r->ok) {
                 $bad = 'rivetit-agent-windows-amd64.msi: ' . $r->message;
             }
+        }
+        // IT-DS-141: the Linux self-update release goes out only after both Windows files and the MSI are stored, so a later
+        // failure can never leave Linux devices on a version whose job is marked failed and whose files were purged.
+        foreach ($bad !== null ? [] : ['rivetit-agent-linux-amd64' => 'amd64', 'rivetit-agent-linux-arm64' => 'arm64'] as $ln => $arch) {
+            if (!isset($paths[$ln]) || !is_file($paths[$ln])) {
+                continue;   // optional, additive: an old build host may send no Linux binaries at all
+            }
+            $r = $admin->uploadBinary($who, $paths[$ln], (string) $j['version'], $arch, ['os' => 'linux', 'activate' => $o['activate'], 'release_ring' => $o['offer'] ? $o['ring'] : null, 'rollout_pct' => $o['pct'], 'notes' => $notesText]);
+            if (!$r->ok) {
+                $bad = $ln . ': ' . $r->message;
+                break;
+            }
+            $notes[] = $ln;
         }
         if ($bad === null && $o['activate']) {
             foreach ($lxIds as $lid) {
@@ -1096,6 +1098,6 @@ function rivetBuildHostPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm, int $jobI
 
         return ['ok' => true, 'message' => 'Version ' . $j['version'] . ' is published.'];
     } finally {
-        mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . (defined('RIVET_AGENT_FEED_LOCK') ? RIVET_AGENT_FEED_LOCK : 'rivet_agent_feed') . "')");
+        mysqli_query($mysqli, "SELECT RELEASE_LOCK(" . (defined('RIVET_AGENT_FEED_LOCK_SQL') ? RIVET_AGENT_FEED_LOCK_SQL : "CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':rivet_agent_feed')") . ")");
     }
 }

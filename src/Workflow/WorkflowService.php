@@ -610,6 +610,15 @@ class WorkflowService
         if (!$this->canDecide($runTaskId, $userId)) {
             throw new \DomainException('You are not an approver for this task.');
         }
+        // IT-DS-165: the person who started the run does not approve its gate when anyone else can (same rule as catalog requests);
+        // when they are the only possible approver the run would otherwise be stuck, so they may.
+        if ((int) ($t['started_by'] ?? 0) === $userId) {
+            $contact = TaskActionRunner::loadContact($this->mysqli, (int) $t['contact_id']) ?? [];
+            $others = array_diff(array_merge($this->approverUserIds($t, $contact), $this->adminUserIds()), [$userId]);
+            if ($others) {
+                throw new \DomainException('You started this workflow, so someone else has to approve this step.');
+            }
+        }
 
         return $t;
     }

@@ -75,8 +75,18 @@ final class RecordRules
         if ($c->userId < 1) {
             return;   // system and kiosk contexts record for people, never "for themselves"
         }
-        $row = Db::one($db, 'SELECT contact_user_id FROM contacts WHERE contact_id = ?', 'i', [$contactId]);
-        if ($row === null || (int) ($row['contact_user_id'] ?? 0) !== $c->userId) {
+        $row = Db::one($db, 'SELECT contact_user_id, contact_email FROM contacts WHERE contact_id = ?', 'i', [$contactId]);
+        if ($row === null) {
+            return;
+        }
+        // IT-DS-163: an agent (user_type 1) is never linked through contact_user_id (that column is for department/portal logins), so
+        // the person's own employee contact is also recognised by the same email address.
+        $own = (int) ($row['contact_user_id'] ?? 0) === $c->userId;
+        if (!$own && trim((string) ($row['contact_email'] ?? '')) !== '') {
+            $u = Db::one($db, 'SELECT user_email FROM users WHERE user_id = ?', 'i', [$c->userId]);
+            $own = $u !== null && strcasecmp(trim((string) $u['user_email']), trim((string) $row['contact_email'])) === 0;
+        }
+        if (!$own) {
             return;
         }
         $level = $c->isAdmin ? 3 : $c->level;

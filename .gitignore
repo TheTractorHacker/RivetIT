@@ -71,4 +71,13 @@ api/v1/custom/*
 __pycache__/
 *.pyc
 tests/core/.phpunit.result.cache
-/tests/
+# Tests are not part of a release, but the helpers they all load are tracked, so a fresh checkout / worktree has them (IT-RT3):
+/tests/*
+!/tests/support/
+!/tests/dsF_lib.php
+!/tests/i34_bootstrap.php
+!/tests/core/
+!/tests/fixtures/
+
+# RMM module state written at runtime (EndpointModuleState); never commit it
+**/rmm_state.json

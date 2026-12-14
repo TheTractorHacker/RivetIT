@@ -55,6 +55,9 @@ function rivetRmmAutoApi(\mysqli $mysqli, int $userId, string $userName, string 
         rewind($stream);
         $len = strlen($json);
     }
+    if (rivetRmmScriptCreateBlocked($mysqli, $userId, $method, $segments)) { // IT-RMM-4 interim guard
+        return ['status' => 403, 'ok' => false, 'data' => [], 'error' => 'Library scripts are fleet-wide: a client-restricted account cannot create them.', 'code' => 'forbidden'];
+    }
     $req = new RmmRequest(strtoupper($method), 'endpoint_devices', array_map('strval', $segments), $query, ['content-type' => 'application/json'],
         function_exists('getIP') ? (string) getIP() : '127.0.0.1', isset($_SERVER['HTTP_USER_AGENT']) ? (string) $_SERVER['HTTP_USER_AGENT'] : null, true, $len, $stream);
     $resp = rivetRmmModule($mysqli)->technicianApi()->handle($req, rivetRmmPrincipal($userId, $userName));
@@ -100,7 +103,7 @@ function rivetRmmAutoPage(\mysqli $mysqli, string $feature, int $userId, string 
 
         return null;
     }
-    if (!rivetRmmFeatureOn($feature, $mysqli)) {
+    if ($feature !== '' && !rivetRmmFeatureOn($feature, $mysqli)) {   // '' = a page of the core device module that has no sub-switch (device groups, device approvals)
         itflow_render_denied((RIVET_RMM_AUTO_FEATURES[$feature] ?? 'This part of the endpoint agent') . ' is switched off. An administrator can turn it on under Administration > Endpoint agent > ' . ($feature === 'patching' ? 'Patch management' : ($feature === 'software_deploy' ? 'Software deployment' : 'Policies, scripts and alerting')) . '.',
             'Switched off');
 
@@ -248,6 +251,19 @@ function rivetRmmAutoScopeLabel(string $type, int $id, array $data): string
     };
 }
 
+/** "Create one" link for an empty group / policy list of a scope picker, shown only when the page exists for the viewer (the menu's own rule). */
+function rivetRmmAutoNoneLink(string $type): string
+{
+    if ($type === 'group') {
+        return ' <a href="/agent/rmm_groups.php">Device groups</a> are managed on their own page.';
+    }
+    if ($type === 'policy' && rivetRmmFeatureOn('policies')) {
+        return ' <a href="/agent/rmm_policies.php">Policies</a> are managed on their own page.';
+    }
+
+    return '';
+}
+
 /**
  * A scope picker: a "Applies to" select plus the matching list (department, site, group, tag, device, policy). Field names are `{prefix}_type` and
  * `{prefix}_id_{type}`; read it back with rivetRmmAutoReadScope(). js/rmm_automation.js shows only the list that matches the type (without JavaScript all are
@@ -261,7 +277,7 @@ function rivetRmmAutoScopePicker(string $prefix, array $types, string $selType, 
     $words = ['all' => 'All devices', 'global' => 'Everything', 'client' => 'A department', 'site' => 'A site', 'group' => 'A group', 'tag' => 'A tag', 'device' => 'One device', 'policy' => 'Devices of a policy'];
     $lists = ['client' => 'clients', 'site' => 'sites', 'group' => 'groups', 'tag' => 'tags', 'device' => 'devices', 'policy' => 'policies'];
     $o = '<div class="rmm-scope" data-rmm-scope="' . rmmH($prefix) . '"><label class="form-label" for="' . rmmH($prefix) . '_type">' . rmmH($label) . '</label>'
-        . '<select class="form-select mb-2" id="' . rmmH($prefix) . '_type" name="' . rmmH($prefix) . '_type" data-rmm-scope-type="1">';
+        . '<select class="form-select select2 mb-2" data-searchable="0" id="' . rmmH($prefix) . '_type" name="' . rmmH($prefix) . '_type" data-rmm-scope-type="1">';
     foreach ($types as $t) {
         $o .= '<option value="' . rmmH($t) . '"' . ($t === $selType ? ' selected' : '') . '>' . rmmH($words[$t] ?? $t) . '</option>';
     }
@@ -274,9 +290,9 @@ function rivetRmmAutoScopePicker(string $prefix, array $types, string $selType, 
         $id = $prefix . '_id_' . $t;
         $o .= '<div data-rmm-scope-for="' . rmmH($t) . '"><label class="visually-hidden" for="' . rmmH($id) . '">' . rmmH($words[$t] ?? $t) . '</label>';
         if ($opts === [] && $t !== 'device') {
-            $o .= '<div class="form-text">None exist yet (or none you can see).</div>';
+            $o .= '<div class="form-text">None exist yet (or none you can see).' . rivetRmmAutoNoneLink($t) . '</div>';
         } else {
-            $o .= '<select class="form-select" id="' . rmmH($id) . '" name="' . rmmH($id) . '">';
+            $o .= '<select class="form-select select2" id="' . rmmH($id) . '" name="' . rmmH($id) . '">';
             foreach ($opts as $oid => $oname) {
                 $o .= '<option value="' . (int) $oid . '"' . ($t === $selType && $oid === $selId ? ' selected' : '') . '>' . rmmH($oname) . '</option>';
             }
@@ -369,8 +385,8 @@ function rivetRmmAutoPostBegin(\mysqli $mysqli, string $feature, int $userId, st
     if (!isset($_POST['csrf_token']) || !validateCSRFToken($_POST['csrf_token'])) {
         exit;   // validateCSRFToken() already redirected with the standard message
     }
-    if (!rivetRmmEnabled($mysqli) || !rivetRmmFeatureOn($feature, $mysqli)) {
-        rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => (RIVET_RMM_AUTO_FEATURES[$feature] ?? 'This part of the endpoint agent') . ' is switched off.'], '', $return);
+    if (!rivetRmmEnabled($mysqli) || ($feature !== '' && !rivetRmmFeatureOn($feature, $mysqli))) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => ($feature === '' ? 'Remote management' : (RIVET_RMM_AUTO_FEATURES[$feature] ?? 'This part of the endpoint agent')) . ' is switched off.'], '', $return);
     }
 
     return ['uid' => $userId, 'name' => $userName, 'return' => $return, 'perm' => rivetRmmAutoPerm($mysqli, $userId)];

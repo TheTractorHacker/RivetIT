@@ -25,7 +25,7 @@ if (!empty($_SESSION['alert_message'])) {
         /* Options are set once in js/app.js so every toast path shares them -
            including the AJAX ones, which never reached this file. */
 
-        toastr[<?php echo json_encode($toastr_type); ?>](<?php echo json_encode($_SESSION['alert_message']); ?>)
+        toastr[<?php echo json_encode($toastr_type, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>](<?php echo json_encode($_SESSION['alert_message'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>)
 
     </script>
 

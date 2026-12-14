@@ -1,3 +1,4 @@
+<?php if (realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) { http_response_code(403); exit; }   // IT-RT-IT-TENANT-11: a template included by a page, never a request target ?>
 <div class="modal" id="addMultipleAssetInterfacesModal" tabindex="-1">
     <div class="modal-dialog">
         <div class="modal-content">

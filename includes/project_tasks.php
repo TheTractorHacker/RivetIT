@@ -24,6 +24,8 @@
  * Phases 2 and 3 (DB 2.6.208 / 2.6.209: checklists, subtasks, comments, several assignees, attachments, reminders, repeating tasks)
  * live in includes/project_task_extras.php, loaded below; projectTaskPhase2Ready() / projectTaskPhase3Ready() are their switches.
  */
+require_once __DIR__ . '/task_approval_guard.php';   // IT-RT17: approvalRotateKey(), approvalRecipientsPurge() (a handler that loads this file alone, like delete_project, needs them)
+
 require_once __DIR__ . '/project_task_extras.php';
 
 /** Lanes of the project Kanban, in order. task_status holds one of these names (or NULL/other = derived). */
@@ -136,12 +138,13 @@ function projectTaskLabelsByTask($mysqli, array $task_ids): array
     }
     $list = implode(',', $task_ids);
     $out = [];
-    $res = mysqli_query($mysqli, "SELECT l.task_id, t.label_id, t.label_name, t.label_color FROM task_label_links l JOIN task_labels t ON t.label_id = l.label_id WHERE l.task_id IN ($list) ORDER BY t.label_name ASC");
+    $res = mysqli_query($mysqli, "SELECT l.task_id, t.label_id, t.label_name, t.label_color, t.label_project_id FROM task_label_links l JOIN task_labels t ON t.label_id = l.label_id WHERE l.task_id IN ($list) ORDER BY t.label_name ASC");
     while ($r = mysqli_fetch_assoc($res)) {
         $out[intval($r['task_id'])][] = [
             'label_id' => intval($r['label_id']),
             'label_name' => (string) $r['label_name'],
             'label_color' => (string) $r['label_color'],
+            'label_project_id' => $r['label_project_id'] === null ? null : intval($r['label_project_id']),   // IT-RT9: null = a global label
         ];
     }
 
@@ -212,32 +215,136 @@ function projectTaskSetLabels($mysqli, int $task_id, int $project_id, array $lab
  * The task row plus where it lives, for access checks and logging. A task belongs to a project directly (task_project_id) or through a
  * project ticket (tickets.ticket_project_id); client_id comes from the project, else from the ticket (same rule the edit handlers use).
  * Returns null when the task does not exist.
- * @return array{row:array, project_id:int, client_id:int}|null
+ *
+ * IT-RT3-TASK-ACCESS: also carries
+ *  - access_client_ids: every department that governs the task, never 0: the department of its own project (task_project_id) and of its
+ *    ticket. A global ticket (client 0) that merely sits in a department project stays global: tech who can open the ticket can use its
+ *    checklist (the same rule complete_all_tasks, add_task and the approval handlers always applied), so project_id/client_id (display,
+ *    logging, milestones) may name a department that is NOT in this list;
+ *  - orphan: the task names a ticket or a project that no longer exists. An orphan is nobody's department, so only an administrator may
+ *    reach it (it used to read as a global task that every department could edit and approve).
+ * @return array{row:array, project_id:int, client_id:int, access_client_ids:int[], orphan:bool}|null
  */
 function projectTaskContext($mysqli, int $task_id): ?array
 {
-    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tasks.*, tickets.ticket_client_id, tickets.ticket_project_id FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tasks.task_id = $task_id LIMIT 1"));
+    $row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT tasks.*, tickets.ticket_id AS ticket_row_id, tickets.ticket_client_id, tickets.ticket_project_id FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tasks.task_id = $task_id LIMIT 1"));
     if (!$row) {
         return null;
     }
+    $orphan = false;
+    $access = [];
+    $ticket_client = intval($row['ticket_client_id'] ?? 0);
+    if (intval($row['task_ticket_id'] ?? 0) > 0) {
+        if ($row['ticket_row_id'] === null) {
+            $orphan = true;
+        } elseif ($ticket_client > 0) {
+            $access[] = $ticket_client;
+        }
+    }
     $project_id = intval($row['task_project_id']);
     if ($project_id) {
-        $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
+        $prow = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT project_client_id FROM projects WHERE project_id = $project_id LIMIT 1"));
+        if (!$prow) {
+            $orphan = true;
+            $client_id = 0;
+        } else {
+            $client_id = intval($prow['project_client_id']);
+            if ($client_id > 0) {
+                $access[] = $client_id;
+            }
+        }
     } else {
         $project_id = intval($row['ticket_project_id'] ?? 0);
-        $client_id = intval($row['ticket_client_id'] ?? 0);
+        $client_id = $ticket_client;
         if (!$client_id && $project_id) {
             $client_id = intval(getFieldById('projects', $project_id, 'project_client_id'));
         }
     }
 
-    return ['row' => $row, 'project_id' => $project_id, 'client_id' => $client_id];
+    return ['row' => $row, 'project_id' => $project_id, 'client_id' => $client_id, 'access_client_ids' => array_values(array_unique($access)), 'orphan' => $orphan];
+}
+
+/** Non-redirecting department check for a task context (AJAX, downloads, API): every governing department, and no orphan for a non-admin. */
+function projectTaskAccessOk($mysqli, int $user_id, bool $is_admin, array $ctx): bool
+{
+    if ($is_admin) {
+        return true;
+    }
+    if (!empty($ctx['orphan'])) {
+        return false;
+    }
+    foreach ((array) ($ctx['access_client_ids'] ?? []) as $cid) {
+        if (!projectTaskClientAccessOk($mysqli, $user_id, false, intval($cid))) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+/** The project id to show (milestones, fields) for a task: 0 when the project's own department is one the caller cannot open. */
+function projectTaskVisibleProjectId($mysqli, int $user_id, bool $is_admin, int $project_id): int
+{
+    if ($project_id <= 0) {
+        return 0;
+    }
+
+    return projectTaskClientAccessOk($mysqli, $user_id, $is_admin, intval(getFieldById('projects', $project_id, 'project_client_id'))) ? $project_id : 0;
+}
+
+/**
+ * IT-RT4-TASK-PROJECT-WRITE: true when the task sits in a project whose department the caller cannot open. That happens for a global
+ * ticket (client 0) linked into a department project: the checklist stays usable (access_client_ids is empty) but the project's
+ * milestones, labels and task list are that department's, so no project-scoped write (milestone, labels, copy, move) may go there.
+ */
+function projectTaskProjectHidden($mysqli, int $user_id, bool $is_admin, array $ctx): bool
+{
+    $pid = intval($ctx['project_id'] ?? 0);
+
+    return $pid > 0 && projectTaskVisibleProjectId($mysqli, $user_id, $is_admin, $pid) === 0;
+}
+
+/** True when $milestone_id is a milestone of $project_id. */
+function projectTaskMilestoneInProject($mysqli, int $milestone_id, int $project_id): bool
+{
+    return $milestone_id > 0 && $project_id > 0 && (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM project_milestones WHERE milestone_id = $milestone_id AND milestone_project_id = $project_id LIMIT 1"));
+}
+
+/**
+ * IT-RT2: department gate for ANY task handler. A task belongs to a department through its ticket, its project, or both;
+ * check every one that resolves (a project-only task has no ticket, so reading only the ticket treats it as global).
+ * Returns projectTaskContext() or null when the task does not exist (or is an orphan and the caller is not an administrator).
+ * A caller without access is bounced by enforceClientAccess().
+ */
+function taskEnforceAccess($mysqli, int $task_id): ?array
+{
+    global $session_is_admin;
+    $ctx = projectTaskContext($mysqli, $task_id);
+    if (!$ctx) {
+        return null;
+    }
+    if (!empty($ctx['orphan']) && empty($session_is_admin)) {
+        return null;
+    }
+    foreach ($ctx['access_client_ids'] as $cid) {
+        enforceClientAccess($cid);
+    }
+
+    return $ctx;
 }
 
 /**
  * SET fragment (no leading comma) that moves a task into a lane with the same rules as the Kanban drag in agent/ajax.php:
  * Done completes it (keeping an earlier completion time/author), any other lane clears completion. Returns '' for an unknown lane.
  */
+/** IR20 / IT-DS-99: true when this task has a pending or declined approval, so no path may complete it. */
+function projectTaskDoneBlocked($mysqli, int $task_id): bool
+{
+    require_once __DIR__ . '/task_approval_guard.php';
+
+    return taskApprovalBlocks($mysqli, $task_id);
+}
+
 function projectTaskStatusSql($mysqli, string $status, int $user_id): string
 {
     if (!in_array($status, projectTaskLanes(), true)) {
@@ -271,9 +378,32 @@ function projectTaskDelete($mysqli, int $task_id): bool
     if ($dep && mysqli_num_rows($dep) > 0) {
         mysqli_query($mysqli, "DELETE FROM project_task_dependencies WHERE task_id = $task_id OR predecessor_id = $task_id");
     }
+    mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_task_id = $task_id");   // IT-RT4: no approval outlives its task
+    approvalRecipientsPurge($mysqli);   // IT-RT17: nor do its recipient rows (contact e-mails, link keys)
     mysqli_query($mysqli, "DELETE FROM tasks WHERE task_id = $task_id");
 
     return mysqli_affected_rows($mysqli) > 0;
+}
+
+/**
+ * IT-RT3-TICKET-TASKS: remove a deleted ticket's checklist tasks with their approvals, attachments and children. Without it the tasks
+ * outlived the ticket and read as department-less (global) rows that any department could edit and approve.
+ */
+function ticketTasksPurge($mysqli, int $ticket_id): int
+{
+    if ($ticket_id <= 0) {
+        return 0;
+    }
+    $n = 0;
+    $res = mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_ticket_id = $ticket_id");
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $tid = intval($r['task_id']);
+        if (projectTaskDelete($mysqli, $tid)) {
+            $n++;
+        }
+    }
+
+    return $n;
 }
 
 /**
@@ -372,11 +502,50 @@ function projectTaskDuplicate($mysqli, array $ctx): int
 }
 
 /**
+ * IT-RT14: the client approval links of project-only tasks stop working when the tasks change department (edit_project) or project (move_project_task): the links are
+ * unauthenticated and key-only, so the OLD department's contact could still approve the new department's task. Every client-scope approval of $task_ids gets a new random
+ * key (answered ones too); nothing is re-sent. A PENDING one is then withdrawn by a level-3 user (deleting an approval is a level-3 action; nobody can answer it any more and
+ * the project page has no list to clear it), and kept (re-keyed) for a level-3 user otherwise. Used by both paths so they never drift apart.
+ * @param list<int> $task_ids
+ * @return array{rekeyed:int, pending:int, withdrawn_ids:list<int>, kept:int}
+ */
+function projectTaskRekeyApprovals($mysqli, array $task_ids, bool $can_withdraw): array
+{
+    $out = ['rekeyed' => 0, 'pending' => 0, 'withdrawn_ids' => [], 'kept' => 0];
+    $task_ids = array_values(array_filter(array_map('intval', $task_ids)));
+    if (!$task_ids) {
+        return $out;
+    }
+    $res = mysqli_query($mysqli, "SELECT approval_id, approval_status FROM task_approvals WHERE approval_scope = 'client' AND approval_task_id IN (" . implode(',', $task_ids) . ")");
+    $rows = [];
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        $rows[] = [intval($r[0]), (string) $r[1]];
+    }
+    foreach ($rows as [$id, $status]) {
+        approvalRotateKey($mysqli, $id);   // IT-RT16: also retires the per-recipient e-mailed links
+        $out['rekeyed']++;
+        if ($status !== 'pending') {
+            continue;
+        }
+        $out['pending']++;
+        if ($can_withdraw) {
+            mysqli_query($mysqli, "DELETE FROM task_approvals WHERE approval_id = $id AND approval_status = 'pending'");
+            approvalRecipientsPurge($mysqli);   // IT-RT17
+            $out['withdrawn_ids'][] = $id;
+        } else {
+            $out['kept']++;
+        }
+    }
+
+    return $out;
+}
+
+/**
  * Move a project task to another project (and optionally a milestone of that project). A ticket-linked checklist item is not movable
  * (it belongs to its ticket). Labels that are scoped to the old project are dropped (global ones stay); schedule dependencies are
  * dropped because their other end stays behind. Returns '' on success or an error message.
  */
-function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $target_milestone_id): string
+function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $target_milestone_id, ?array &$rekey = null): string
 {
     $task_id = intval($ctx['row']['task_id']);
     if (intval($ctx['row']['task_ticket_id'])) {
@@ -406,6 +575,15 @@ function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $targe
         }
     }
     $moving_list = implode(',', $moving);
+    // IT-RT15: THE sign-off rule (approvalGateLockedFor): below level 3 a task with a pending client approval does not change department (a move to a project of another department)
+    if ($target_project_id !== intval($ctx['project_id']) && function_exists('approvalGateLockedFor')
+        && intval(getFieldById('projects', intval($ctx['project_id']), 'project_client_id')) !== intval(getFieldById('projects', $target_project_id, 'project_client_id'))
+        && approvalGateLockedFor($mysqli, ['tasks' => $moving])) {
+        global $session_name;
+        logAction('Task', 'Modify', ($session_name ?? '') . " tried to move task #$task_id to a project of another department while a client sign-off approval is pending, without the level-3 permission (refused)", intval($ctx['client_id'] ?? 0), $task_id);
+
+        return 'A client sign-off approval is pending on this task: only a level-3 user can move it to another department.';
+    }
     if ($target_project_id !== intval($ctx['project_id'])) {
         if (projectTaskLabelTablesExist($mysqli)) {
             mysqli_query($mysqli, "DELETE l FROM task_label_links l JOIN task_labels t ON t.label_id = l.label_id WHERE l.task_id IN ($moving_list) AND t.label_project_id IS NOT NULL AND t.label_project_id <> $target_project_id");
@@ -418,6 +596,12 @@ function projectTaskMove($mysqli, array $ctx, int $target_project_id, int $targe
     mysqli_query($mysqli, "UPDATE tasks SET task_project_id = $target_project_id, task_milestone_id = $milestone_sql, task_order = $order WHERE task_id = $task_id");
     if (count($moving) > 1) {
         mysqli_query($mysqli, "UPDATE tasks SET task_project_id = $target_project_id, task_milestone_id = $milestone_sql WHERE task_parent_id = $task_id");
+    }
+    // IT-RT14: a task that moves to a project of ANOTHER department changes department with it: the client approval links e-mailed for it must stop working (see
+    // projectTaskRekeyApprovals). A move inside one department keeps its links: the same contacts still answer them.
+    if ($target_project_id !== intval($ctx['project_id'])
+        && intval(getFieldById('projects', intval($ctx['project_id']), 'project_client_id')) !== intval(getFieldById('projects', $target_project_id, 'project_client_id'))) {
+        $rekey = projectTaskRekeyApprovals($mysqli, $moving, function_exists('lookupUserPermission') && lookupUserPermission('module_support') >= 3);
     }
 
     return '';
@@ -452,7 +636,8 @@ function projectTaskApplyPostedExtras($mysqli, int $task_id, int $project_id, in
     }
     // Only a lane the person actually changed is applied (an untouched lane must not undo a progress they typed)
     $became_done = false;
-    if (!empty($_POST['status']) && (string) $_POST['status'] !== (string) ($_POST['status_orig'] ?? '')) {
+    if (!empty($_POST['status']) && (string) $_POST['status'] !== (string) ($_POST['status_orig'] ?? '')
+        && !((string) $_POST['status'] === 'Done' && projectTaskDoneBlocked($mysqli, $task_id))) {   // IR20: a task waiting for approval is not completed from the form
         $status_sql = projectTaskStatusSql($mysqli, (string) $_POST['status'], $user_id);
         if ($status_sql !== '') {
             mysqli_query($mysqli, "UPDATE tasks SET $status_sql WHERE task_id = $task_id");
@@ -531,4 +716,241 @@ function projectTaskApiExtras(array $row, array $labels_by_task): array
         'color' => projectTaskNormalizeColor($row['task_color'] ?? ''),
         'labels' => $labels,
     ];
+}
+
+/**
+ * IT-RT10: SQL condition (starts with " AND") for "this contact can sign in to the client portal right now": the portal is switched on and the contact's linked login
+ * is an active, unarchived department login of a department that is not archived (the same gate as client/includes/check_login.php, which also refuses an archived department). IT-RT11: the department check; the column must belong to the `contacts` table of the query.
+ */
+function taskPortalLoginSql(string $userIdColumn): string
+{
+    return " AND (SELECT config_client_portal_enable FROM settings WHERE company_id = 1 LIMIT 1) = 1 AND EXISTS (SELECT 1 FROM users pu WHERE pu.user_id = $userIdColumn AND pu.user_type = 2 AND pu.user_status = 1 AND pu.user_archived_at IS NULL) AND EXISTS (SELECT 1 FROM clients pc WHERE pc.client_id = contacts.contact_client_id AND pc.client_archived_at IS NULL)";
+}
+
+/**
+ * IT-RT9: the recipients of a department (client-scope) technical / billing approval: the department's FLAGGED contacts (not archived, valid e-mail); only when
+ * none of them can be reached, its primary contacts as the fallback. (IT-RT8 sent to flagged AND primary contacts, which widened who could act on the link.)
+ * @return list<array{contact_id:int,contact_name:string,contact_email:string}> raw database values (escape on output)
+ */
+function taskClientApprovalRecipients($mysqli, string $type, int $contactsClientId, bool $portalOnly = false, int $ticketContactId = 0): array
+{
+    if (($type !== 'technical' && $type !== 'billing') || $contactsClientId < 1) {
+        return [];
+    }
+    $flag = $type === 'technical' ? 'contact_technical' : 'contact_billing';
+    foreach (["$flag = 1", 'contact_primary = 1'] as $cond) {
+        $out = [];
+        // $portalOnly (no outgoing mail configured): only a contact who can really sign in to the portal and open the ticket can ever see the approval, and no e-mail address
+        // is needed. IT-RT10: that is an ACTIVE, unarchived department login (user_type 2) with the portal switched on, and, for billing, a contact the portal lets open the
+        // ticket (primary, technical, or the ticket's own contact: client/ticket.php), not any billing-flagged login.
+        $portalWhere = $portalOnly ? taskPortalLoginSql('contacts.contact_user_id') . ($type === 'billing' ? ' AND (contact_primary = 1 OR contact_technical = 1 OR contact_id = ' . max(0, $ticketContactId) . ')' : '') : " AND contact_email IS NOT NULL AND contact_email != ''";
+        $res = mysqli_query($mysqli, "SELECT contact_id, contact_name, contact_email FROM contacts WHERE contact_client_id = $contactsClientId AND $cond AND contact_archived_at IS NULL" . $portalWhere . ' LIMIT 200');
+        while ($res && ($r = mysqli_fetch_assoc($res))) {
+            if ($portalOnly || filter_var((string) $r['contact_email'], FILTER_VALIDATE_EMAIL) !== false) {
+                $out[] = ['contact_id' => (int) $r['contact_id'], 'contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email']];
+            }
+        }
+        if ($out !== []) {
+            return $out;
+        }
+    }
+
+    return [];
+}
+
+/**
+ * IT-RT10: is outgoing mail configured? ONE predicate for "mail is on", used by the approval reachability check AND by every place that sends an approval mail
+ * (agent/post/task.php used to test only smtp_host while reachability also counted smtp_provider, so on Microsoft 365 / Google OAuth installs an approval was accepted
+ * as reachable and never mailed). cron/mail_queue.php sends when a provider is set as well as when a host is (IT-RT11: it used to exit on an empty provider, so a host-only install that never re-saved its mail settings accepted approvals that were never mailed; it now treats a host alone as standard SMTP, which is what the sender below already did).
+ */
+function mailConfigured($mysqli): bool
+{
+    $set = mysqli_fetch_assoc(mysqli_query($mysqli, 'SELECT config_smtp_host, config_smtp_provider FROM settings WHERE company_id = 1')) ?: [];
+
+    return !empty($set['config_smtp_host']) || !empty($set['config_smtp_provider']);
+}
+
+/**
+ * IT-RT8: could a department (client-scope) approval of this type ever reach somebody? 'any' goes to the ticket's own contact (not archived, with a valid
+ * e-mail); technical / billing go to the department's flagged contacts, or its primary contacts when none is flagged (taskClientApprovalRecipients). Used by the save handler and
+ * the modal, so the form offers only what can be answered.
+ */
+function taskClientApprovalReachable($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket = true, bool $portalOnly = false): bool
+{
+    if ($type !== 'technical' && $type !== 'billing' && $type !== 'any') {
+        return false;
+    }
+    // IT-RT9: with no outgoing mail configured nothing is e-mailed: the approval is reachable only through the department portal, which lists approvals per TICKET
+    // (never for a project-only task) and only for a contact that has a portal login
+    // IT-RT12: $portalOnly = nothing will be e-mailed (a department move re-keys the links and re-sends nothing): judge by the portal login whatever the mail setting
+    $mailOn = !$portalOnly && mailConfigured($mysqli);
+    if ($type !== 'any') {
+        if (!$mailOn && !$taskHasTicket) {
+            return false;
+        }
+        return taskClientApprovalRecipients($mysqli, $type, $contactsClientId, !$mailOn, $ticketContactId) !== [];
+    }
+    $where = 'contact_id = ' . $ticketContactId;
+    if (!$mailOn) {
+        if (!$taskHasTicket) {
+            return false;
+        }
+        $portal = taskPortalLoginSql('contacts.contact_user_id');
+        // IT-RT13: the portal is wider than the ticket's own contact: a primary or technical contact sees every ticket of the department (client/ticket.php) and is offered Approve on
+        // an 'any' approval, so one of them with a portal login can answer it too (a department move with no contact would otherwise call it unanswerable while the portal shows it).
+        $where = '(' . $where . ($contactsClientId > 0 ? ' OR (contact_client_id = ' . $contactsClientId . ' AND (contact_primary = 1 OR contact_technical = 1))' : '') . ')' . $portal;
+    }
+    $res = mysqli_query($mysqli, "SELECT contact_email FROM contacts WHERE $where AND contact_archived_at IS NULL" . ($mailOn ? " AND contact_email IS NOT NULL AND contact_email != ''" : '') . " LIMIT 200");
+    while ($res && ($r = mysqli_fetch_row($res))) {
+        if (!$mailOn) {
+            return true;   // a portal login is enough: nothing is mailed
+        }
+        if (filter_var((string) $r[0], FILTER_VALIDATE_EMAIL) !== false) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+/**
+ * IT-RT16 (DB 2.6.239): is the recipient table there? Before the update an approval is asked unbound (the old shared link and the old identity rule).
+ */
+function taskApprovalRecipientsAvailable($mysqli): bool
+{
+    static $known = null;
+    if ($known === null) {
+        $res = mysqli_query($mysqli, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approvals' AND COLUMN_NAME = 'approval_recipient_bound'");
+        $t = mysqli_query($mysqli, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'task_approval_recipients'");
+        $known = $res && $t && (int) mysqli_fetch_row($res)[0] === 1 && (int) mysqli_fetch_row($t)[0] === 1;
+    }
+
+    return $known;
+}
+
+/**
+ * IT-RT16: WHO a department (client-scope) approval is asked of, resolved at ask time. The union of
+ *   - the contacts that are MAILED (valid e-mail, mail configured): 'any' = the ticket's own contact; technical / billing = taskClientApprovalRecipients(); each gets its own link;
+ *   - the contacts that can answer in the signed-in portal (an active department login; client/ticket.php offers Approve to a primary contact for every type, to a technical /
+ *     billing contact for its own type, and to the ticket's own contact for 'any'; a technical contact also sees an 'any' approval of any ticket of the department).
+ * @return list<array{contact_id:int,contact_name:string,contact_email:string,primary:int,technical:int,billing:int,mail:bool}>
+ */
+function taskClientApprovalRecipientSet($mysqli, string $type, int $contactsClientId, int $ticketContactId, bool $taskHasTicket): array
+{
+    if ($type !== 'any' && $type !== 'technical' && $type !== 'billing') {
+        return [];
+    }
+    $mailOn = mailConfigured($mysqli);
+    $ids = [];
+    $mailIds = [];
+    if ($mailOn) {
+        if ($type === 'any') {
+            if ($taskHasTicket && $ticketContactId > 0) {
+                $res = mysqli_query($mysqli, "SELECT contact_id, contact_email FROM contacts WHERE contact_id = $ticketContactId AND contact_archived_at IS NULL AND contact_email IS NOT NULL AND contact_email != ''");
+                while ($res && ($r = mysqli_fetch_row($res))) {
+                    if (filter_var((string) $r[1], FILTER_VALIDATE_EMAIL) !== false) { $ids[] = $mailIds[] = (int) $r[0]; }
+                }
+            }
+        } else {
+            foreach (taskClientApprovalRecipients($mysqli, $type, $contactsClientId) as $rc) { $ids[] = $mailIds[] = (int) $rc['contact_id']; }
+        }
+    }
+    if ($taskHasTicket) {
+        $portal = taskPortalLoginSql('contacts.contact_user_id');
+        $roleSql = $type === 'technical' ? 'contact_primary = 1 OR contact_technical = 1' : ($type === 'billing' ? 'contact_primary = 1 OR contact_billing = 1' : 'contact_primary = 1 OR contact_technical = 1' . ($ticketContactId > 0 ? ' OR contact_id = ' . $ticketContactId : ''));
+        $res = mysqli_query($mysqli, "SELECT contact_id FROM contacts WHERE contact_client_id = $contactsClientId AND contact_archived_at IS NULL AND ($roleSql)" . $portal . ' LIMIT 200');
+        while ($res && ($r = mysqli_fetch_row($res))) { $ids[] = (int) $r[0]; }
+    }
+    $ids = array_values(array_unique(array_filter($ids)));
+    if ($ids === []) {
+        return [];
+    }
+    $out = [];
+    $res = mysqli_query($mysqli, 'SELECT contact_id, contact_name, contact_email, contact_primary, contact_technical, contact_billing FROM contacts WHERE contact_id IN (' . implode(',', $ids) . ')');
+    while ($res && ($r = mysqli_fetch_assoc($res))) {
+        $out[] = ['contact_id' => (int) $r['contact_id'], 'contact_name' => (string) $r['contact_name'], 'contact_email' => (string) $r['contact_email'],
+            'primary' => (int) $r['contact_primary'], 'technical' => (int) $r['contact_technical'], 'billing' => (int) $r['contact_billing'], 'mail' => in_array((int) $r['contact_id'], $mailIds, true)];
+    }
+
+    return $out;
+}
+
+/**
+ * IT-RT17: what the level-3 asker is SHOWN (and confirms) before a client approval is asked: the recipient set (taskClientApprovalRecipientSet) plus, per contact, who changed the
+ * contact last and when (the newest Contact Create / Edit / Modify audit row of that contact; contact_updated_at when the log has none). A recipient staged by a level-2 user shows
+ * his name here. No migration: the audit log already carries it.
+ * @param list<array<string,mixed>> $set taskClientApprovalRecipientSet() rows
+ * @return list<array<string,mixed>> the same rows + last_by (string), last_at (string), has_login (bool), last_below3 (bool), agent_below3 (bool: the address is a low-level agent's), is_ticket_contact (bool)
+ */
+function taskApprovalRecipientReview($mysqli, array $set, int $ticketContactId = 0): array
+{
+    require_once __DIR__ . '/portal_approval_guard.php';
+    $out = [];
+    foreach ($set as $r) {
+        $cid = (int) $r['contact_id'];
+        $lastBy = '';
+        $lastAt = '';
+        $lastUid = 0;
+        $res = mysqli_query($mysqli, "SELECT l.log_created_at, COALESCE(u.user_name, ''), l.log_user_id FROM logs l LEFT JOIN users u ON u.user_id = l.log_user_id WHERE l.log_type = 'Contact' AND l.log_action IN ('Create', 'Edit', 'Modify') AND l.log_entity_id = $cid ORDER BY l.log_id DESC LIMIT 1");
+        if ($res && ($lr = mysqli_fetch_row($res))) {
+            $lastAt = (string) $lr[0];
+            $lastBy = (string) $lr[1];
+            $lastUid = (int) $lr[2];
+        }
+        $cu = mysqli_query($mysqli, "SELECT contact_updated_at, contact_user_id FROM contacts WHERE contact_id = $cid");
+        $crow = $cu ? mysqli_fetch_row($cu) : null;
+        if ($lastAt === '' && $crow) {
+            $lastAt = (string) $crow[0];
+        }
+        // IT-RT18: the asker is told when the last change came from a user BELOW level 3 (who may have staged the address) and that the ticket contact is set on the ticket, not vetted here
+        $below3 = false;
+        if ($lastUid > 0) {
+            try { $below3 = portalApprovalRequesterLevel($mysqli, $lastUid) < 3; } catch (\Throwable $e) { $below3 = true; }
+        }
+        $vet = approvalContactVetting($mysqli, $cid);   // IT-RT20: asked once per recipient
+        $out[] = $r + ['last_by' => $lastBy, 'last_at' => $lastAt, 'has_login' => $crow && (int) $crow[1] > 0, 'last_below3' => $below3, 'unvetted' => !$vet['vetted'], 'unvetted_reason' => $vet['reason'], 'agent_below3' => approvalEmailIsLowAgent($mysqli, (string) $r['contact_email']), 'is_ticket_contact' => $ticketContactId > 0 && $cid === $ticketContactId];
+    }
+
+    return $out;
+}
+
+/** IT-RT17: a fingerprint of a recipient set (contact, e-mail, flags, mailed): the form carries it, the handler recomputes it, so a list that changed after the asker looked is refused. */
+function taskApprovalRecipientDigest(array $set): string
+{
+    $lines = [];
+    foreach ($set as $r) {
+        $lines[] = (int) $r['contact_id'] . '|' . strtolower(trim((string) $r['contact_email'])) . '|' . (int) $r['primary'] . (int) $r['technical'] . (int) $r['billing'] . '|' . (!empty($r['mail']) ? 1 : 0);
+    }
+    sort($lines);
+
+    return hash('sha256', implode("\n", $lines));
+}
+
+/**
+ * IT-RT16: record the recipients of an approval (inside the ask transaction) and mark it bound. Each MAILED recipient gets its own random link key. Throws on a database error
+ * (the ask rolls back). @param list<array<string,mixed>> $recipients taskClientApprovalRecipientSet() rows
+ * @return array<int,string> contact_id => recipient link key ('' for a portal-only recipient)
+ */
+function taskApprovalRecordRecipients($mysqli, int $approvalId, array $recipients): array
+{
+    $keys = [];
+    mysqli_query($mysqli, "DELETE FROM task_approval_recipients WHERE recipient_approval_id = $approvalId");   // an auto-increment id that was handed out before leaves nothing behind
+    foreach ($recipients as $r) {
+        $cid = (int) $r['contact_id'];
+        $key = !empty($r['mail']) ? randomString(32) : '';
+        $keys[$cid] = $key;
+        $stmt = $mysqli->prepare('INSERT INTO task_approval_recipients (recipient_approval_id, recipient_contact_id, recipient_email, recipient_primary, recipient_technical, recipient_billing, recipient_key) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $email = (string) $r['contact_email'];
+        $kk = $key !== '' ? $key : null;
+        $p = (int) $r['primary']; $t = (int) $r['technical']; $b = (int) $r['billing'];
+        $stmt->bind_param('iisiiis', $approvalId, $cid, $email, $p, $t, $b, $kk);
+        $stmt->execute();
+        $stmt->close();
+    }
+    if ($recipients !== []) {
+        mysqli_query($mysqli, "UPDATE task_approvals SET approval_recipient_bound = 1 WHERE approval_id = $approvalId");
+    }
+
+    return $keys;
 }

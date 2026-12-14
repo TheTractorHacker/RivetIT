@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 // Router for `php -S` in the SSO provider tests: the same mapping the nginx routes file does (deploy/templates/rivetit-locations.conf).
 $path = (string) parse_url((string) $_SERVER['REQUEST_URI'], PHP_URL_PATH);
 $root = dirname(__DIR__, 2);

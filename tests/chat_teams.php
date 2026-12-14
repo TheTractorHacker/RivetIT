@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Microsoft Teams bot (issue #36) against the REAL src/Chat code, a scratch database and LOCAL mocks of the Bot Framework (tests/mock/chat_platforms.php).
  * UNVERIFIED LIVE: a locally generated RSA key stands in for the Bot Framework signing key and a mock JWKS endpoint serves it; the token endpoint and the
@@ -78,7 +80,7 @@ $ok($val($hs)['ok'] === false, 'algorithm confusion (HS256 signed with the publi
 $ok($val($tok(['exp' => null]))['ok'] === false, 'a token without an expiry is refused');
 
 // ======================================================= 2. keys: fetch, cache, rate limit, host restriction
-$port = random_int(20000, 40000);
+$port = rivetitTestFreePort(20000, 40000);
 $mlog = sys_get_temp_dir() . '/chat_teams_mock_' . getmypid() . '.jsonl'; $jfile = sys_get_temp_dir() . '/chat_teams_jwks_' . getmypid() . '.json';
 file_put_contents($jfile, json_encode(['keys' => [$jwk($K1, 'kid1')]]));
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", __DIR__ . '/mock/chat_platforms.php'], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, null, ['MOCK_LOG' => $mlog, 'MOCK_JWKS' => $jfile] + $_ENV + ['PATH' => getenv('PATH')]);
@@ -132,6 +134,8 @@ $ml = $mockLog(); $tokenCalls = array_filter($ml, fn ($m) => $m['path'] === '/te
 $ok($r1['ok'] && $r2['ok'] && count($tokenCalls) === 1 && count($acts) === 2 && $acts[0]['auth'] === 'Bearer mock-bot-token', 'connector: one token request for two sends, token sent as a bearer header');
 $tc = array_values($tokenCalls)[0]; parse_str($tc['body'], $tf);
 $ok($tf['grant_type'] === 'client_credentials' && $tf['client_id'] === $APP && $tf['client_secret'] === 'client-secret-value-123' && $tf['scope'] === 'https://api.botframework.com/.default', 'token request is a client-credentials grant for the bot scope');
+$plain = TeamsCards::textActivity('Created TCK-1001 (Printer): Approved. a_b <at>x</at>');
+$ok(!str_contains($plain['text'], '\\') && str_contains($plain['text'], 'TCK-1001 (Printer)') && !str_contains($plain['text'], '<at>'), 'IT-DS-181: plain Teams text carries no literal backslash escapes, and still no live <at> mention');
 $a0 = json_decode($acts[0]['body'], true);
 $ok(str_contains($a0['text'], '\\<') === false && !str_contains($a0['text'], '<at>') , 'outgoing text has no live <at> mention (Markdown / mention neutralised)');
 $ok(str_contains((string) $one("SELECT kv_value FROM chat_kv WHERE kv_key = 'teams_token'"), 'mock-bot-token') && !str_contains((string) $one("SELECT kv_value FROM chat_kv WHERE kv_key = 'teams_token'"), 'client-secret'), 'the cached token never contains the client secret');
@@ -286,8 +290,8 @@ if (!(is_file($cfgFile) && str_contains((string) file_get_contents($cfgFile), ge
     $realEnc = fn (string $v): string => trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__DIR__ . '/support/chat_enc.php') . ' ' . escapeshellarg($v)));
     $setCfg(['config_teams_app_secret' => $realEnc('client-secret-value-123'), 'config_teams_bot_enabled' => 1, 'config_chat_commands_enabled' => 1]);
     $q("DELETE FROM chat_kv"); $q("DELETE FROM slack_interactive_seen");
-    $hp = random_int(41000, 49000);
-    $hproc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$prep", '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH')]);
+    $hp = rivetitTestFreePort(41000, 49000);
+    $hproc = proc_open([PHP_BINARY, '-d', "auto_prepend_file=$prep", '-S', "127.0.0.1:$hp", '-t', realpath(__DIR__ . '/..')], [1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $hp2, realpath(__DIR__ . '/..'), ['PATH' => getenv('PATH')] + rivetitTestRedisEnv());
     register_shutdown_function(function () use ($hproc, $prep) { proc_terminate($hproc); @unlink($prep); });
     for ($i = 0; $i < 50; $i++) { if (@fsockopen('127.0.0.1', $hp)) break; usleep(100000); }
     $post = function (array $a, ?string $auth) use ($hp): int {

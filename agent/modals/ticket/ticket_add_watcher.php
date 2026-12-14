@@ -5,6 +5,11 @@ require_once '../../../includes/modal_header.php';
 $ticket_id = intval($_GET['ticket_id']);
 $client_id = intval(getFieldById('tickets', $ticket_id, 'ticket_client_id'));
 
+// The list below is this department's contact names + emails: a restricted agent must not get another department's.
+if ($client_id) {
+    enforceClientAccess($client_id);
+}
+
 ob_start();
 
 ?>
@@ -44,7 +49,7 @@ ob_start();
             </div>
         </div>
 
-        <?php if (!empty($config_smtp_host)) { ?>
+        <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
             <div class="form-group">
                 <div class="form-check">
                     <input class="form-check-input" type="checkbox" name="watcher_notify" value="1" id="checkNotifyWatcher">

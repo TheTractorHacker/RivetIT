@@ -25,7 +25,7 @@ $(function() {
     $.ajax({
         url: 'ajax.php?ai_ticket_summary',
         method: 'POST',
-        data: { ticket_id: <?php echo $ticket_id; ?>, csrf_token: <?= json_encode($_SESSION['csrf_token'] ?? '') ?> },
+        data: { ticket_id: <?php echo $ticket_id; ?>, csrf_token: <?= json_encode($_SESSION['csrf_token'] ?? '', JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?> },
         success: function(response) {
             $('#summaryContent').html(response);
         },

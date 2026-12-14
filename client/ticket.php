@@ -18,8 +18,11 @@ require_once "includes/inc_all.php";
 
 //Initialize the HTML Purifier to prevent XSS
 require "../plugins/htmlpurifier/HTMLPurifier.standalone.php";
+require_once "../plugins/htmlpurifier/rivet_html_policy.php";
 
 $purifier_config = HTMLPurifier_Config::createDefault();
+
+rivet_html_policy_apply($purifier_config, 'strict');
 $purifier_config->set('Cache.DefinitionImpl', null); // Disable cache by setting a non-existent directory or an invalid one
 $purifier_config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
 $purifier = new HTMLPurifier($purifier_config);
@@ -85,7 +88,7 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
 
         // Get pending task approvals
         $sql_task_approvals = mysqli_query($mysqli,"
-            SELECT task_id, task_name, approval_id, approval_scope, approval_type, approval_required_user_id, approval_status, approval_url_key
+            SELECT task_id, task_name, approval_id, approval_scope, approval_type, approval_required_user_id, approval_status, approval_url_key, approval_created_by
             FROM tasks
             LEFT JOIN task_approvals ON task_id = task_approvals.approval_task_id
             WHERE task_ticket_id = $ticket_id AND task_completed_at IS NULL AND approval_scope = 'client' AND approval_status = 'pending'
@@ -111,7 +114,7 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                 <div class="card-tools">
                     <?php
                     if (empty($ticket_resolved_at) && $task_count == $completed_task_count) { ?>
-                        <a href="post.php?resolve_ticket=<?php echo $ticket_id; ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>" class="btn btn-sm btn-outline-success float-end text-white confirm-link" data-confirm-message="Mark this ticket as resolved? It will be closed. Raise a new ticket if the problem comes back."><i class="fas fa-fw fa-check text-success"></i> Resolve ticket</a>
+                        <a href="post.php?resolve_ticket=<?php echo $ticket_id; ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>" class="btn btn-sm btn-outline-success float-end text-white confirm-link" data-confirm-message="Mark this ticket as resolved? It will be closed. Submit a new ticket if the problem comes back."><i class="fas fa-fw fa-check text-success"></i> Resolve ticket</a>
                     <?php } ?>
                 </div>
             </div>
@@ -141,8 +144,8 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                 <?php
                 while ($ticket_attachment = mysqli_fetch_assoc($sql_ticket_attachments)) {
                     $name = nullable_htmlentities($ticket_attachment['ticket_attachment_name']);
-                    $ref_name = nullable_htmlentities($ticket_attachment['ticket_attachment_reference_name']);
-                    echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='../uploads/tickets/$ticket_id/$ref_name' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' href='../uploads/tickets/$ticket_id/$ref_name'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
+                    $att_link_id = intval($ticket_attachment['ticket_attachment_id']);
+                    echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='ticket_attachment.php?id=$att_link_id&amp;download=1' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' rel='noopener' href='ticket_attachment.php?id=$att_link_id'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
                 }
                 ?>
             </div>
@@ -189,12 +192,19 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                                 $contact_can_approve = true;
                             }
 
+                            // IT-RT18: the link is offered only to someone the answer rule would accept (a recorded recipient of a bound approval), not to every department contact
+                            if ($contact_can_approve) {
+                                require_once __DIR__ . '/../includes/portal_approval_guard.php';
+                                $contact_can_approve = clientApprovalAnswerReason($mysqli, ['approval_id' => $approval_id, 'approval_created_by' => intval($approvals['approval_created_by'] ?? 0), 'approval_task_id' => $task_id], 'portal',
+                                    ['contact_id' => (int) ($session_contact_id ?? 0), 'contact_email' => (string) ($session_contact_email ?? ''), 'login_user_id' => (int) $session_user_id, 'client_id' => (int) $session_client_id]) === '';
+                            }
+
                             ?>
 
                             <li>
                                 <?php echo $task_name;
                                 if ($contact_can_approve) { ?> - <a href="post.php?approve_ticket_task=<?= $task_id ?>&approval_id=<?= $approval_id ?>&approval_url_key=<?= $approval_url_key ?>&csrf_token=<?= $_SESSION['csrf_token'] ?>" class="confirm-link">Approve task</a> <?php }
-                                else {?> - Please ask your <?= $approval_type ?> contact to approve this task <?php } ?>
+                                else {?> - Waiting for an authorised <?= $approval_type ?> contact to approve this task <?php } ?>
                             </li>
 
                         <?php } ?>
@@ -407,8 +417,8 @@ if (isset($_GET['id']) && intval($_GET['id'])) {
                     <?php
                     while ($ticket_attachment = mysqli_fetch_assoc($sql_ticket_reply_attachments)) {
                         $name = nullable_htmlentities($ticket_attachment['ticket_attachment_name']);
-                        $ref_name = nullable_htmlentities($ticket_attachment['ticket_attachment_reference_name']);
-                        echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='../uploads/tickets/$ticket_id/$ref_name' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' href='../uploads/tickets/$ticket_id/$ref_name'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
+                        $att_link_id = intval($ticket_attachment['ticket_attachment_id']);
+                        echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='ticket_attachment.php?id=$att_link_id&amp;download=1' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' rel='noopener' href='ticket_attachment.php?id=$att_link_id'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
                     }
                     ?>
                 </div>

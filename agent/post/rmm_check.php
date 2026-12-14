@@ -23,6 +23,10 @@ if ($action === 'push_policy') {
     // Bulk cross-client deployment - the blanket module_rmm check above only
     // requires read access, raise to write level for this specific action.
     enforceUserPermission('module_rmm', 2);
+    // IT-DS-97: these act on every agent of the integration in every department, so a department-restricted agent may not run them.
+    if (!userIsDepartmentUnrestricted($mysqli, (int) $session_user_id, (bool) $session_is_admin)) {
+        echo json_encode(['success' => false, 'error' => 'Department-restricted accounts cannot deploy or remove policies across all departments']); exit;
+    }
 
     $integration_id = intval($_POST['integration_id'] ?? $config_rmm_default_integration_id);
     if (!$policy_id || !$integration_id) {
@@ -127,6 +131,10 @@ if ($action === 'push_policy') {
 // ---- Remove policy from all agents ----
 if ($action === 'remove_policy') {
     enforceUserPermission('module_rmm', 2);
+    // IT-DS-97: these act on every agent of the integration in every department, so a department-restricted agent may not run them.
+    if (!userIsDepartmentUnrestricted($mysqli, (int) $session_user_id, (bool) $session_is_admin)) {
+        echo json_encode(['success' => false, 'error' => 'Department-restricted accounts cannot deploy or remove policies across all departments']); exit;
+    }
     $integration_id = intval($_POST['integration_id'] ?? $config_rmm_default_integration_id);
     if (!$policy_id) { echo json_encode(['success' => false, 'error' => 'Missing policy_id']); exit; }
 
@@ -212,6 +220,10 @@ if ($action === 'save_policy') {
 // remove_failed) so nothing is orphaned silently; send force=1 ("Delete anyway") to delete the policy regardless, with the left-over check ids logged.
 if ($action === 'delete_policy') {
     enforceUserPermission('module_rmm', 2);
+    // IT-DS-97: these act on every agent of the integration in every department, so a department-restricted agent may not run them.
+    if (!userIsDepartmentUnrestricted($mysqli, (int) $session_user_id, (bool) $session_is_admin)) {
+        echo json_encode(['success' => false, 'error' => 'Department-restricted accounts cannot deploy or remove policies across all departments']); exit;
+    }
     if (!$policy_id) { echo json_encode(['success' => false, 'error' => 'Missing policy_id']); exit; }
     require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_policy_cleanup.php';
     $force = !empty($_POST['force']);

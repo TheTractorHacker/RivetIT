@@ -7,9 +7,16 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/session_init.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/webauthn.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_policy.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_sessions.php';
 ob_end_clean();
 
 header('Content-Type: application/json');
+
+// IT-DS-23: session idle/absolute/revocation enforcement
+if (!empty($_SESSION['logged'])) {
+    secSessionEnforce($mysqli);
+}
 
 if (empty($_SESSION['logged']) || empty($_SESSION['user_id'])) {
     echo json_encode(['ok' => false, 'error' => 'Not authenticated']);
@@ -60,6 +67,7 @@ try {
     ");
 
     logAction("Passkey", "Register", "$session_name registered passkey $name", 0, $uid);
+    userRevokeOtherLogins($mysqli, (int) $uid, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'passkey_added');   // IT-DS-17: a new permanent credential re-validates every other login
 
     // Seed the passkey-stored encryption key from this (password-authenticated)
     // session's true master key, so the first passkey login never needs to self-heal.

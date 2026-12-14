@@ -131,6 +131,15 @@ if (isset($_POST['save_okta_settings'])) {
     } elseif ($token !== '') {
         $token_sql = ", config_lifecycle_okta_token = '" . mysqli_real_escape_string($mysqli, encryptSetting($token)) . "'";
         $token_note = 'replaced';
+    } elseif (!empty($before['t']) && $domain !== '') {
+        // IT-DS-35: the stored Okta API token belongs to the Okta domain it was created in. A different domain never receives it: it is removed, the Okta
+        // actions are switched off, and the token is typed again.
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        if (integrationRetargeted((string) ($before['d'] ?? ''), $domain)) {
+            $token_sql = ", config_lifecycle_okta_token = NULL";
+            $token_note = 'removed (domain changed)';
+            $on = 0;
+        }
     }
     $domain_sql = mysqli_real_escape_string($mysqli, $domain);
     mysqli_query($mysqli, "UPDATE settings SET config_lifecycle_okta_actions = $on, config_lifecycle_okta_domain = " . ($domain === '' ? 'NULL' : "'$domain_sql'") . "$token_sql WHERE company_id = 1");

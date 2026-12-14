@@ -12,7 +12,10 @@ api_require_module_permission($mysqli, $uid, 'module_support');
 // project_client_id = 0 ("internal project", no department) carve-out that
 // agent/projects.php also applies, so scoped API callers don't lose visibility
 // into internal projects they can see on the web.
-$project_client_scope_clause = '(' . api_client_scope_sql('p.project_client_id') . ' OR p.project_client_id = 0)';
+// IT-DS-115: the carve-out is for staff tokens and all-department integration clients only; a client limited to departments (or to none) sees no internal projects.
+$project_client_scope_clause = api_internal_records_ok()
+    ? '(' . api_client_scope_sql('p.project_client_id') . ' OR p.project_client_id = 0)'
+    : api_client_scope_sql('p.project_client_id');
 
 if ($id !== null) {
     $project_access_check = mysqli_fetch_assoc(mysqli_query($mysqli,
@@ -46,18 +49,30 @@ if ($id === null) {
          LEFT JOIN users u ON u.user_id = p.project_manager
          WHERE $where_sql"))['c']);
 
+    // IT-RT6: ONE rule for the counts here and on the web (agent/projects.php, project_details.php): the totals count EVERY ticket and task of the project, so the
+    // mobile app draws the same progress as the web (a restricted agent used to see 100% where the web shows 67%); ticket_hidden_count / task_hidden_count say how
+    // many of them sit in departments the caller cannot open (the rows themselves stay scoped). A client limited to departments (not api_internal_records_ok())
+    // gets neither the global-ticket carve-out nor the hidden totals: its counts are exactly the rows it can read.
+    $int_ok  = api_internal_records_ok();
+    $vis_t   = '(' . ($int_ok ? 'ticket_client_id IS NULL OR ticket_client_id = 0 OR ' : '') . api_client_scope_sql('ticket_client_id') . ')';
+    $vis_tt  = '(' . ($int_ok ? 'tickets.ticket_id IS NULL OR tickets.ticket_client_id IS NULL OR tickets.ticket_client_id = 0 OR ' : 'tickets.ticket_id IS NULL OR ') . api_client_scope_sql('tickets.ticket_client_id') . ')';
+    $cnt_t   = $int_ok ? '1=1' : $vis_t;
+    $cnt_tt  = $int_ok ? '1=1' : $vis_tt;
     $projects = [];
     $sql = mysqli_query($mysqli,
         "SELECT p.project_id, p.project_prefix, p.project_number, p.project_name,
                 p.project_due, p.project_created_at, p.project_completed_at, p.project_archived_at,
                 c.client_name, u.user_name AS manager_name,
-                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id) AS ticket_count,
-                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND ticket_closed_at IS NOT NULL) AS ticket_closed_count,
+                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND $cnt_t) AS ticket_count,
+                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND ticket_closed_at IS NOT NULL AND $cnt_t) AS ticket_closed_count,
+                (SELECT COUNT(*) FROM tickets WHERE ticket_project_id = p.project_id AND $vis_t) AS ticket_visible_count,
                 (SELECT COUNT(*) FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
-                    WHERE tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id) AS task_count,
+                    WHERE (tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id) AND $cnt_tt) AS task_count,
                 (SELECT COUNT(*) FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
                     WHERE (tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id)
-                      AND tasks.task_completed_at IS NOT NULL) AS task_completed_count
+                      AND tasks.task_completed_at IS NOT NULL AND $cnt_tt) AS task_completed_count,
+                (SELECT COUNT(*) FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id
+                    WHERE (tickets.ticket_project_id = p.project_id OR tasks.task_project_id = p.project_id) AND $vis_tt) AS task_visible_count
          FROM projects p
          LEFT JOIN clients c ON c.client_id = p.project_client_id
          LEFT JOIN users u ON u.user_id = p.project_manager
@@ -81,6 +96,9 @@ if ($id === null) {
             'ticket_closed_count' => intval($row['ticket_closed_count']),
             'task_count'          => intval($row['task_count']),
             'task_completed_count'=> intval($row['task_completed_count']),
+            // IT-RT6: additive: rows of the project in departments the caller cannot open (0 for a client limited to departments)
+            'ticket_hidden_count' => max(0, intval($row['ticket_count']) - intval($row['ticket_visible_count'])),
+            'task_hidden_count'   => max(0, intval($row['task_count']) - intval($row['task_visible_count'])),
         ];
     }
     api_response(200, ['data' => $projects, 'total' => $total, 'page' => $page, 'limit' => $limit]);
@@ -113,6 +131,7 @@ while ($m = mysqli_fetch_assoc($sql)) {
     ];
 }
 
+// IT-RT6: a client limited to departments gets no global-ticket carve-out in the rows either (IT-DS-115)
 $tasks = [];
 $sql = mysqli_query($mysqli,
     "SELECT tasks.*,
@@ -120,7 +139,8 @@ $sql = mysqli_query($mysqli,
      FROM tasks
      LEFT JOIN tickets tt ON tt.ticket_id = tasks.task_ticket_id
      LEFT JOIN users u ON u.user_id = tasks.task_assigned_to
-     WHERE tt.ticket_project_id = $id OR tasks.task_project_id = $id
+     WHERE (tt.ticket_project_id = $id OR tasks.task_project_id = $id)
+       AND (tt.ticket_id IS NULL OR " . (api_internal_records_ok() ? 'tt.ticket_client_id IS NULL OR tt.ticket_client_id = 0 OR ' : '') . api_client_scope_sql('tt.ticket_client_id') . ")
      ORDER BY tasks.task_order ASC, tasks.task_created_at ASC"
 );
 $task_rows = [];
@@ -155,6 +175,7 @@ $sql = mysqli_query($mysqli,
      LEFT JOIN ticket_statuses ts ON t.ticket_status = ts.ticket_status_id
      LEFT JOIN users u ON t.ticket_assigned_to = u.user_id
      WHERE t.ticket_project_id = $id
+       AND (" . (api_internal_records_ok() ? 't.ticket_client_id IS NULL OR t.ticket_client_id = 0 OR ' : '') . api_client_scope_sql('t.ticket_client_id') . ")
      ORDER BY t.ticket_created_at DESC"
 );
 while ($t = mysqli_fetch_assoc($sql)) {
@@ -169,6 +190,11 @@ while ($t = mysqli_fetch_assoc($sql)) {
         'assigned_to'  => $t['assigned_to_name'],
     ];
 }
+
+// IT-RT6: totals and hidden counts of the detail follow the list rule (see above)
+$d_int_ok = api_internal_records_ok();
+$d_tickets_all = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS c FROM tickets WHERE ticket_project_id = $id"))['c'] ?? 0);
+$d_tasks_all = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS c FROM tasks LEFT JOIN tickets ON tickets.ticket_id = tasks.task_ticket_id WHERE tickets.ticket_project_id = $id OR tasks.task_project_id = $id"))['c'] ?? 0);
 
 api_response(200, [
     'id'               => intval($row['project_id']),
@@ -190,4 +216,6 @@ api_response(200, [
     'milestones'       => $milestones,
     'tasks'            => $tasks,
     'tickets'          => $tickets,
+    'ticket_hidden_count' => $d_int_ok ? max(0, $d_tickets_all - count($tickets)) : 0,
+    'task_hidden_count'   => $d_int_ok ? max(0, $d_tasks_all - count($tasks)) : 0,
 ]);

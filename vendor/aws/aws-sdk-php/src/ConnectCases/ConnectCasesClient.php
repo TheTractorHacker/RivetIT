@@ -273,6 +273,10 @@ use Aws\AwsClient;
  * @phpstan-method \Aws\Result getLayout(array{domainId?: string, layoutId?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getLayoutAsync(array $args = [])
  * @phpstan-method \GuzzleHttp\Promise\Promise getLayoutAsync(array{domainId?: string, layoutId?: string, ...} $args = [])
+ * @method \Aws\Result getMergeCasesStatus(array $args = [])
+ * @phpstan-method \Aws\Result getMergeCasesStatus(array{domainId?: string, caseId?: string, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise getMergeCasesStatusAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise getMergeCasesStatusAsync(array{domainId?: string, caseId?: string, ...} $args = [])
  * @method \Aws\Result getTemplate(array $args = [])
  * @phpstan-method \Aws\Result getTemplate(array{domainId?: string, templateId?: string, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise getTemplateAsync(array $args = [])
@@ -409,6 +413,26 @@ use Aws\AwsClient;
  *     filters?: list<array{contact?: array, comment?: array, file?: array, sla?: array, connectCase?: array, custom?: array, ...}>,
  *     ...,
  * } $args = [])
+ * @method \Aws\Result startMergeCases(array $args = [])
+ * @phpstan-method \Aws\Result startMergeCases(array{
+ *     domainId?: string,
+ *     caseId?: string,
+ *     secondaryCaseIds?: list<string>,
+ *     fieldsConfiguration?: list<array{fieldIds?: list<array>, sourceCaseId?: string, ...}>,
+ *     relatedItemsConfiguration?: array{comment?: bool, connectCase?: bool, contact?: bool, custom?: bool, ...},
+ *     performedBy?: array{userArn?: string, customEntity?: string, ...},
+ *     ...,
+ * } $args = [])
+ * @method \GuzzleHttp\Promise\Promise startMergeCasesAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise startMergeCasesAsync(array{
+ *     domainId?: string,
+ *     caseId?: string,
+ *     secondaryCaseIds?: list<string>,
+ *     fieldsConfiguration?: list<array{fieldIds?: list<array>, sourceCaseId?: string, ...}>,
+ *     relatedItemsConfiguration?: array{comment?: bool, connectCase?: bool, contact?: bool, custom?: bool, ...},
+ *     performedBy?: array{userArn?: string, customEntity?: string, ...},
+ *     ...,
+ * } $args = [])
  * @method \Aws\Result tagResource(array $args = [])
  * @phpstan-method \Aws\Result tagResource(array{arn?: string, tags?: array<string, string>, ...} $args = [])
  * @method \GuzzleHttp\Promise\Promise tagResourceAsync(array $args = [])
@@ -503,6 +527,7 @@ use Aws\AwsClient;
  *     content?: array{
  *         comment?: array{body?: string, contentType?: 'Text/Plain', ...},
  *         custom?: array{fields?: list<array>, ...},
+ *         sla?: array{slaUpdateConfiguration?: array, ...},
  *         ...,
  *     },
  *     performedBy?: array{userArn?: string, customEntity?: string, ...},
@@ -516,6 +541,7 @@ use Aws\AwsClient;
  *     content?: array{
  *         comment?: array{body?: string, contentType?: 'Text/Plain', ...},
  *         custom?: array{fields?: list<array>, ...},
+ *         sla?: array{slaUpdateConfiguration?: array, ...},
  *         ...,
  *     },
  *     performedBy?: array{userArn?: string, customEntity?: string, ...},

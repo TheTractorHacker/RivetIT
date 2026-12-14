@@ -1,6 +1,8 @@
 <?php
 /* Department Portal OpenID Connect authorization-code client. */
 
+require_once __DIR__ . '/../vendor/autoload.php';
+
 use Firebase\JWT\JWK;
 use Firebase\JWT\JWT;
 
@@ -28,8 +30,151 @@ function portalOidcEndpointValid(string $endpoint, string $issuer): bool
         && !isset($b['user']) && !isset($b['pass']) && !isset($b['fragment']);
 }
 
+/*
+ * IT-DS-179: every outbound request of the OpenID Connect client (discovery, JWKS, token, userinfo) goes to a vetted address. The host is resolved
+ * here, every address must be public (no loopback, private, link-local, carrier-grade NAT, metadata or reserved range, IPv4-mapped IPv6 included),
+ * and the connection is PINNED to the vetted address(es) with CURLOPT_RESOLVE, so a second DNS answer cannot redirect it. Redirects are never followed.
+ * An internal identity provider is allowed only when an administrator listed its exact host in the platform setting 'oidc_private_hosts_allow'
+ * (Administration > Identity provider; one host per line or comma-separated); it is still pinned.
+ */
+function portalOidcIpIsPublic(string $ip): bool
+{
+    if (filter_var($ip, FILTER_VALIDATE_IP) === false) {
+        return false;
+    }
+    $packed = inet_pton($ip);
+    if ($packed !== false && strlen($packed) === 16) {
+        // IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible and NAT64 (64:ff9b::/96): judge the embedded IPv4 address
+        if (substr($packed, 0, 12) === "\0\0\0\0\0\0\0\0\0\0\xff\xff" || substr($packed, 0, 12) === str_repeat("\0", 12) || substr($packed, 0, 12) === "\x00\x64\xff\x9b" . str_repeat("\0", 8)) {
+            return portalOidcIpIsPublic(inet_ntop(substr($packed, 12)) ?: '0.0.0.0');
+        }
+    }
+    if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        return false;
+    }
+    if ($packed !== false && strlen($packed) === 4) {
+        $n = unpack('N', $packed)[1];
+        foreach ([[0x64400000, 0xFFC00000], [0xC0000000, 0xFFFFFF00], [0xC6120000, 0xFFFE0000], [0xA9FE0000, 0xFFFF0000]] as [$net, $mask]) {   // 100.64/10, 192.0.0/24, 198.18/15, 169.254/16
+            if (($n & $mask) === $net) {
+                return false;
+            }
+        }
+    }
+
+    return true;
+}
+
+/** Addresses of a host. A stub can be set for tests: $GLOBALS['portal_oidc_resolver'] = fn (string $host): array => [...]. @return list<string> */
+function portalOidcResolve(string $host): array
+{
+    if (filter_var($host, FILTER_VALIDATE_IP) !== false) {
+        return [$host];
+    }
+    if (isset($GLOBALS['portal_oidc_resolver']) && is_callable($GLOBALS['portal_oidc_resolver'])) {
+        return array_values(array_map('strval', (array) $GLOBALS['portal_oidc_resolver']($host)));
+    }
+    $ips = [];
+    foreach ((array) @dns_get_record($host, DNS_A | DNS_AAAA) as $r) {
+        if (!empty($r['ip'])) {
+            $ips[] = $r['ip'];
+        } elseif (!empty($r['ipv6'])) {
+            $ips[] = $r['ipv6'];
+        }
+    }
+
+    return array_values(array_unique($ips));
+}
+
+/** Hosts an administrator allowed to be internal (the platform setting). @return list<string> */
+function portalOidcAllowedPrivateHosts(): array
+{
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!isset($GLOBALS['portal_oidc_allow_override']) && !($db instanceof mysqli)) {
+        return [];
+    }
+    $raw = $GLOBALS['portal_oidc_allow_override'] ?? \ITFlow\Platform\PlatformSettings::get($db, 'oidc_private_hosts_allow', '');
+
+    return array_values(array_filter(array_map(static fn ($h) => strtolower(trim($h)), preg_split('/[\s,]+/', (string) $raw) ?: [])));
+}
+
+/**
+ * The addresses the connection to $host may use, or an exception. @return list<string>
+ */
+function portalOidcVetHost(string $host): array
+{
+    $host = strtolower(trim($host, '[]'));
+    $ips = portalOidcResolve($host);
+    if (!$ips) {
+        throw new RuntimeException('The identity provider host could not be resolved.');
+    }
+    $allowed = in_array($host, portalOidcAllowedPrivateHosts(), true);
+    $good = [];
+    foreach ($ips as $ip) {
+        if ($allowed ? filter_var($ip, FILTER_VALIDATE_IP) !== false : portalOidcIpIsPublic($ip)) {
+            $good[] = $ip;
+        }
+    }
+    if (!$good || (!$allowed && count($good) !== count($ips))) {
+        // all-or-nothing: a name that also answers with an internal address is refused, not "filtered"
+        throw new RuntimeException('The identity provider host resolves to an address that is not allowed (internal addresses need an administrator allow-list entry).');
+    }
+
+    return $good;
+}
+
+/** Discovery document and JWKS are cached briefly: no outbound request per anonymous GET. 10 minutes. */
+const PORTAL_OIDC_CACHE_TTL = 600;
+
+function portalOidcCacheGet(string $url): ?array
+{
+    $db = $GLOBALS['mysqli'] ?? null;
+    if (!($db instanceof mysqli)) {
+        return null;
+    }
+    $raw = \ITFlow\Platform\PlatformSettings::get($db, 'oidc_cache_' . substr(sha1($url), 0, 30), '');
+    $e = $raw === '' ? null : json_decode($raw, true);
+    if (is_array($e) && isset($e['t'], $e['d']) && is_array($e['d']) && (int) $e['t'] > time() - PORTAL_OIDC_CACHE_TTL) {
+        return $e['d'];
+    }
+
+    return null;
+}
+
+function portalOidcCachePut(string $url, array $data): void
+{
+    $db = $GLOBALS['mysqli'] ?? null;
+    if ($db instanceof mysqli) {
+        \ITFlow\Platform\PlatformSettings::set($db, 'oidc_cache_' . substr(sha1($url), 0, 30), (string) json_encode(['t' => time(), 'd' => $data]));
+    }
+}
+
+/** A GET of a public document (discovery, JWKS) through the cache. $fresh skips the cache read (the admin save, a retry after an unknown key). */
+function portalOidcCachedGet(string $url, bool $fresh = false): array
+{
+    if (!$fresh && ($hit = portalOidcCacheGet($url)) !== null) {
+        return $hit;
+    }
+    $doc = portalOidcHttp($url);
+    portalOidcCachePut($url, $doc);
+
+    return $doc;
+}
+
+/** The provider's signing keys (cached 10 minutes; $fresh refetches, e.g. when a token names a key that is not in the cached set). */
+function portalOidcJwks(string $jwksUri, bool $fresh = false): array
+{
+    return portalOidcCachedGet($jwksUri, $fresh);
+}
+
 function portalOidcHttp(string $url, ?array $post = null, ?string $bearer = null, ?array $basic = null): array
 {
+    $u = parse_url($url);
+    if (!is_array($u) || ($u['scheme'] ?? '') !== 'https' || empty($u['host']) || isset($u['user']) || isset($u['pass'])) {
+        throw new RuntimeException('The identity provider address is not a plain https address.');
+    }
+    $vetted = portalOidcVetHost((string) $u['host']);   // IT-DS-179
+    $pinHost = strtolower(trim((string) $u['host'], '[]'));
+    $pinPort = (int) ($u['port'] ?? 443);
     $ch = curl_init($url);
     $headers = ['Accept: application/json'];
     if ($bearer !== null) {
@@ -50,7 +195,13 @@ function portalOidcHttp(string $url, ?array $post = null, ?string $bearer = null
         CURLOPT_SSL_VERIFYHOST => 2,
         CURLOPT_HTTPHEADER => $headers,
         CURLOPT_MAXREDIRS => 0,
+        CURLOPT_PROTOCOLS => CURLPROTO_HTTPS,
+        CURLOPT_REDIR_PROTOCOLS => 0,
     ]);
+    if (filter_var($pinHost, FILTER_VALIDATE_IP) === false) {
+        // pin the connection to the vetted addresses (no second DNS lookup can move it)
+        curl_setopt($ch, CURLOPT_RESOLVE, [$pinHost . ':' . $pinPort . ':' . implode(',', array_map(static fn ($ip) => str_contains($ip, ':') ? '[' . $ip . ']' : $ip, $vetted))]);
+    }
     if ($post !== null) {
         curl_setopt($ch, CURLOPT_POST, true);
         curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post, '', '&', PHP_QUERY_RFC3986));
@@ -77,12 +228,13 @@ function portalOidcHttp(string $url, ?array $post = null, ?string $bearer = null
     return $json;
 }
 
-function portalOidcDiscovery(string $issuer): array
+function portalOidcDiscovery(string $issuer, bool $fresh = false): array
 {
     if (!portalOidcIssuerValid($issuer)) {
         throw new RuntimeException('Invalid identity provider issuer.');
     }
-    $document = portalOidcHttp(rtrim($issuer, '/') . '/.well-known/openid-configuration');
+    // cached 10 minutes (IT-DS-179); the document is validated after every read, cached or not
+    $document = portalOidcCachedGet(rtrim($issuer, '/') . '/.well-known/openid-configuration', $fresh);
     if (($document['issuer'] ?? null) !== $issuer) {
         throw new RuntimeException('Identity provider issuer mismatch.');
     }
@@ -287,9 +439,9 @@ function agentOidcSignIn(array $account): void
 
     // New-device notice, same rule as a password or passkey sign-in.
     $ip_prev = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(log_id) AS c FROM logs
-        WHERE log_type = 'Login' AND log_action = 'Success' AND log_ip = '$session_ip' AND log_user_id = $user_id"))['c'] ?? 0);
+        WHERE log_type = 'Login' AND log_action IN ('Success','Success (API)') AND log_ip = '$session_ip' AND log_user_id = $user_id"))['c'] ?? 0);
     $ua_prev = intval(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(log_id) AS c FROM logs
-        WHERE log_type = 'Login' AND log_action = 'Success' AND log_user_agent = '$session_user_agent' AND log_user_id = $user_id"))['c'] ?? 0);
+        WHERE log_type = 'Login' AND log_action IN ('Success','Success (API)') AND log_user_agent = '$session_user_agent' AND log_user_id = $user_id"))['c'] ?? 0);
     if ((!empty($config_smtp_host) || !empty($config_smtp_provider)) && $ip_prev === 0 && $ua_prev === 0) {
         addToMailQueue([[
             'from' => $config_mail_from_email, 'from_name' => $config_mail_from_name,

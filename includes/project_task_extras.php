@@ -308,6 +308,9 @@ function projectTaskReleaseSubtasks($mysqli, int $parent_id): void
 /** Complete (true) or re-open (false) a task by the same rules as the Kanban lanes; completing runs the repeat hook. Returns the id of a repeated copy, 0 if none. */
 function projectTaskSetDone($mysqli, int $task_id, bool $done, int $user_id): int
 {
+    if ($done && projectTaskDoneBlocked($mysqli, $task_id)) {
+        return 0;   // IR20: pending / declined approval
+    }
     $sql = projectTaskStatusSql($mysqli, $done ? 'Done' : 'To Do', $user_id);
     mysqli_query($mysqli, "UPDATE tasks SET $sql WHERE task_id = $task_id");
 
@@ -669,6 +672,7 @@ function projectTaskAttachmentStore($mysqli, array $ctx, array $file, int $user_
     if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
         return ['ok' => false, 'error' => 'The upload folder could not be created.'];
     }
+    if (function_exists('uploadFolderGuard')) { uploadFolderGuard($dir); }
     $reference = bin2hex(random_bytes(20));
     if (!move_uploaded_file($file['tmp_name'], $dir . $reference)) {
         return ['ok' => false, 'error' => 'The file could not be saved.'];
@@ -826,11 +830,15 @@ function projectTaskProcessReminders($mysqli, ?callable $notify = null): int
     if (!projectTaskPhase3Ready($mysqli)) {
         return 0;
     }
-    $notify = $notify ?? function (?int $user_id, string $type, string $details, string $action, int $client_id, int $task_id): void {
+    $notify = $notify ?? function (?int $user_id, string $type, string $details, string $action, int $client_id, int $task_id) use ($mysqli): void {
         if ($user_id) {
             notifyUser($user_id, $type, $details, $action, $client_id, $task_id);
         } else {
-            appNotify($type, $details, $action, $client_id, $task_id);
+            // IT-DS-138: "administrators" means administrators, not every agent (appNotify() reaches all of them).
+            $admins = mysqli_query($mysqli, "SELECT u.user_id FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE r.role_is_admin = 1 AND u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL");
+            while ($admins && ($a = mysqli_fetch_assoc($admins))) {
+                notifyUser((int) $a['user_id'], $type, $details, $action, $client_id, $task_id);
+            }
         }
     };
     $sent = 0;

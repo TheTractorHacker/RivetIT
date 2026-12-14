@@ -46,7 +46,7 @@ $ctx = projectTaskContext($mysqli, $task_id);
 if (!$ctx) {
     ptAjaxFail(404, 'That task no longer exists.');
 }
-if (!projectTaskClientAccessOk($mysqli, $user_id, $is_admin, intval($ctx['client_id']))) {
+if (!projectTaskAccessOk($mysqli, $user_id, $is_admin, $ctx)) {
     logAction('Department', 'Access', "$session_name was denied permission from accessing department", intval($ctx['client_id']), intval($ctx['client_id']));
     ptAjaxFail(403, 'You do not have access to that department.');
 }

@@ -445,6 +445,13 @@ function rivetAgentBuildAutoPublish($mysqli, \RivetCore\Rmm\RmmModule $rmm): arr
         return ['done' => false, 'message' => ''];
     }
     $e = static fn (string $s): string => mysqli_real_escape_string($mysqli, $s);
+    // IT-DS-140: the build ran in build_repo; the release list and downloads below come from the CURRENTLY configured repository.
+    // If the repository was changed in between, nothing may be published automatically from the new one.
+    if ((string) $row['build_repo'] !== '' && strcasecmp((string) $row['build_repo'], rivetAgentFeedRepo($mysqli)) !== 0) {
+        mysqli_query($mysqli, "UPDATE endpoint_agent_build SET auto_state = 'failed', auto_note = '" . $e('The release repository was changed after this build started, so nothing was published automatically. Publish it by hand if it is still wanted.') . "' WHERE id = 1 AND auto_state = 'pending'");
+
+        return ['done' => true, 'message' => 'The release repository changed after the build started; not published.'];
+    }
     $tag = 'agent-v' . $row['build_version'];
     $rel = rivetAgentFeedFindRelease($mysqli, $tag);
     if ($rel === null) {

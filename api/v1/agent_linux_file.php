@@ -34,7 +34,7 @@ if ($method !== 'GET' && $method !== 'HEAD') {
     lx_reply(405, ['error' => 'GET only.', 'code' => 'method'], ['Allow: GET, HEAD']);
 }
 // per address first, before any database work
-if (!api_rate_limit('lx_ip:' . $session_ip, 60, 60)) {
+if (!api_rate_limit('lx_ip:' . rivetAddressBucket((string) $session_ip), 60, 60, false, true)) {   // IT-RT9: per address BUCKET (an IPv6 client owns its /64) and counted locally when Redis is down
     lx_reply(429, ['error' => 'Rate limit exceeded.', 'code' => 'rate_limited'], ['Retry-After: ' . api_rate_limit_retry_after()]);
 }
 try {
@@ -55,16 +55,23 @@ if ($lx_cred === '' && preg_match('/^Bearer\s+(rvdl1\.\S+)$/i', (string) ($_SERV
 $lx_cred = trim($lx_cred);
 if (!is_string($lx_name) || !is_string($lx_version) || rivetLxParseName($lx_name) === null || preg_match(RIVET_LX_VERSION_RE, $lx_version) !== 1 || strlen($lx_cred) > 200) {
     // a malformed request is counted like a bad key so the answer is the same and guessing is slow
-    api_rate_limit('lx_fail:' . $session_ip, 10, 600);
+    api_rate_limit('lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600, false, true);
     lx_reply(401, ['error' => 'A valid install key is required.', 'code' => 'invalid_key']);
 }
 if (!rivetLxReady($mysqli)) {
     lx_reply(503, ['error' => 'Not available.', 'code' => 'unavailable']);
 }
+// IT-RT10: the failure budget is looked at BEFORE a failure is recorded (a peek, nothing spent): once an address bucket has used up its 10 failures in 10 minutes no more
+// failures are counted or written for it. IT-RT12: a VALID credential is still served (the verification is one indexed lookup and an HMAC, no bcrypt), so a neighbour on the
+// same NAT address or /64 (or one broken host) can no longer lock a whole fleet's installs out for the window; only a failing request is answered 429.
+$lx_spent = rivetRateLimitSpent('api:lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600);
 $lx_v = rivetLxVerifyCredential($mysqli, $lx_cred, $lx_name, $lx_version);
+if (!$lx_v['ok'] && $lx_spent) {
+    lx_reply(429, ['error' => 'Too many failed attempts. Try again later.', 'code' => 'rate_limited'], ['Retry-After: 60']);
+}
 if (!$lx_v['ok']) {
-    $lx_ok = api_rate_limit('lx_fail:' . $session_ip, 10, 600);
-    if ($lx_v['reason'] !== 'malformed' || $lx_cred !== '') {
+    $lx_ok = api_rate_limit('lx_fail:' . rivetAddressBucket((string) $session_ip), 10, 600, false, true);   // IT-RT8: per address bucket; the row below is written only inside the budget and the room
+    if ($lx_ok && ($lx_v['reason'] !== 'malformed' || $lx_cred !== '') && rivetLogRoom($mysqli, 'Endpoint Agent', 'Linux File Download Refused', (string) $session_ip, 10, 600, null, 300)) {
         logAction('Endpoint Agent', 'Linux File Download Refused', 'Download of ' . $lx_name . ' ' . $lx_version . ' refused (' . $lx_v['reason'] . ') from ' . $session_ip . ($lx_v['selector'] !== '' ? ' using token ' . $lx_v['selector'] : ''));
     }
     if (!$lx_ok) {

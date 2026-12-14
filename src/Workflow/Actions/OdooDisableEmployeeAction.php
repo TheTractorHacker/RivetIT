@@ -43,6 +43,6 @@ class OdooDisableEmployeeAction extends AbstractLifecycleAction
             throw new \RuntimeException('the person has no usable email address for Odoo');
         }
 
-        return $g->odooDisableEmployee($email, (int) ($ctx['run_task_id'] ?? 0));
+        return $g->odooDisableEmployee($email, (int) ($ctx['run_task_id'] ?? 0), (string) ($ctx['vars']['department'] ?? ''));
     }
 }

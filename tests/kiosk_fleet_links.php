@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Training kiosk fleet links (DB 2.6.151, issue #43): token lifecycle, expiry, max uses, revocation / rotation, approval vs auto-enroll,
  * serial matching (within the link's department only), input validation, "no data before approval", scope, the Web Clip profile and the
@@ -322,6 +324,18 @@ $e = $thrown(fn() => $redeem($rot['token'], 'PAUSE000001'));
 $ok($e !== null && $e->http === 429 && $e->errCode === 'enroll_paused', 'the global enrollment pause also stops fleet enrollment');
 $q("UPDATE settings SET config_training_enroll_pause_until_utc=NULL WHERE company_id=1");
 
+
+// IT-DS-71: an already-enrolled tablet is answered during the setup-code pause, and junk tokens cannot exhaust the bucket valid links use
+$devRow = ['kiosk_id' => 1, 'kiosk_label' => 'Enrolled tablet'];
+$q("UPDATE settings SET config_training_enroll_pause_until_utc='" . KTime::plus(600) . "' WHERE company_id=1");
+$ok($redeem('x', null, $devRow)['already'] === true, 'IT-DS-71: an enrolled device is answered while enrollment is paused');
+$q("UPDATE settings SET config_training_enroll_pause_until_utc=NULL WHERE company_id=1");
+$q("DELETE FROM training_rate_buckets");
+$ok1 = $fleet->create('Flood link', 1, 'require', in_days(5), 5);
+for ($i = 0; $i < 320; $i++) { $thrown(fn() => $redeem('junk' . $i)); }
+$e = $thrown(fn() => $redeem($ok1['token'], 'FLOOD000001'));
+$ok($e === null, 'IT-DS-71: a valid fleet link is not refused by the pre-validation global bucket');
+
 // ---------------------------------------------------------------- Apple Web Clip profile
 $wc = $fleet->create('Web clip link', 1, 'require', in_days(5), 5);
 $icon = file_get_contents($root . '/kiosk/icons/apple-touch-icon.png');
@@ -418,7 +432,7 @@ $ok($res['state'] === 'enrolled' && (int) $one('SELECT COUNT(*) FROM training_ki
 // ---------------------------------------------------------------- the kiosk entry over real HTTP: /kiosk/?e=... -> 302 to the fragment form
 $q("UPDATE settings SET config_module_enable_training = 1 WHERE company_id = 1");
 $port = 0;
-for ($try = 0; $try < 20 && !$port; $try++) { $p = random_int(20000, 60000); $s = @stream_socket_server("tcp://127.0.0.1:$p"); if ($s) { fclose($s); $port = $p; } }
+for ($try = 0; $try < 20 && !$port; $try++) { $p = rivetitTestFreePort(20000, 60000); $s = @stream_socket_server("tcp://127.0.0.1:$p"); if ($s) { fclose($s); $port = $p; } }
 $proc = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', $root], [0 => ['file', '/dev/null', 'r'], 1 => ['file', '/dev/null', 'w'], 2 => ['file', '/dev/null', 'w']], $pipes, $root);
 $up = false;
 for ($i = 0; $i < 50 && !$up; $i++) { usleep(100000); $c = @fsockopen('127.0.0.1', $port, $en, $es, 0.2); if ($c) { fclose($c); $up = true; } }

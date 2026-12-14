@@ -1,0 +1,3 @@
+DELIMITER $$
+SET @x$= 1 $$
+DELIMITER ;

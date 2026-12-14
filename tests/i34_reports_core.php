@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Issue #34, no seeded data needed: universal filters (ReportFilters, ReportScope hook, ReportCatalog validation), the report PDF writer,
  * and registration of the new reports. Scratch database only (bootstrap refuses anything else).

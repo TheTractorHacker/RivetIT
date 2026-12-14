@@ -3,7 +3,7 @@ name: Core conformance
 # Runs the RivetCore adapter conformance kit (rivet-core docs/conformance.md) against RivetIT's adapters in tests/core/:
 # ServerRequestContext, GlobalRedisClientProvider, WebhooksTableSubscriptions, TicketsProblemLink and UsersAgentDirectory.
 # The kit ships with rivet-core >= 1.0.0-rc.1. While the version pinned in composer.lock is older, the *ConformanceTest
-# classes skip with a message ("conformance kit not available") and the job stays green; --fail-on-skipped is therefore
+# classes skip with a message ("conformance kit not available") and the job stays green; --fail-on-skip is therefore
 # NOT used. Once the pin carries the kit, add it (a skipped rule is an unverified rule).
 #
 # Release gate for rivet-core: run this workflow by hand with core_ref set to the release candidate.
@@ -61,7 +61,13 @@ jobs:
           extensions: mysqli, openssl, mbstring, gd, curl
           tools: composer:v2
 
-      # vendor/ is committed to this repository, so the edition itself needs no composer install.
+      # vendor/ is only partly committed (packages added after the first commit are installed from composer.lock at deploy time), so install it here too.
+      - name: Install poppler-utils (the KB PDF converter test needs pdftotext)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils
+
+      - name: Install the edition's dependencies
+        run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
+
       - name: Resolve the rivet-core ref under test
         id: ref
         # core_ref is a workflow_dispatch input - a free-text field a caller controls. Passed through env: (the

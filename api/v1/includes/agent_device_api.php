@@ -15,6 +15,7 @@ defined('FROM_API') || die();
 
 require_once dirname(__DIR__, 3) . '/vendor/autoload.php';
 require_once dirname(__DIR__, 3) . '/includes/rmm_bootstrap.php';
+require_once dirname(__DIR__, 3) . '/includes/rmm_longpoll_guard.php';
 
 function ea_dispatch(string $endpoint): void
 {
@@ -24,6 +25,9 @@ function ea_dispatch(string $endpoint): void
     $session_ip = getIP();
     $session_user_agent = substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 250);
     mysqli_report(MYSQLI_REPORT_OFF);
+
+    // IT-RMM-7: one concurrent long poll per device credential.
+    rivetRmmLongPollGate($endpoint, (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), rivetRmmRawAuthorization());
 
     try {
         // Compatibility answer: a disabled service still answers 403 forbidden here, as it always did (agents in the field). The 503 module_disabled

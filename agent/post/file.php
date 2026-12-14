@@ -26,6 +26,7 @@ if (isset($_POST['upload_files'])) {
     if (!is_dir($client_dir)) {
         mkdir($client_dir, 0755, true);
     }
+    uploadFolderGuard($client_dir);
 
     // Allowed file extensions list
     $allowedExtensions = [

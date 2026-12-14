@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * Local stand-in for Entra (token endpoint) and Microsoft Graph (users, managedDevices, organization). Run as a router:
  *   MOCK_STATE=/path/state.json php -S 127.0.0.1:PORT tests/mock/graph_mock.php

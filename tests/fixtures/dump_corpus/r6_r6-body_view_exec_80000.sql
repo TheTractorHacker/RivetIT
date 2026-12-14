@@ -1,0 +1,1 @@
+CREATE VIEW v AS SELECT 1 /*!80000 + 1 */;

@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Automation engine against the REAL src/Automation code on a scratch database:
  *   conditions (every operator, AND/OR groups, legacy rows, malformed input), each new action incl. dry-run purity (nothing written,
@@ -207,6 +209,15 @@ $tid = $mkTicket();
 $engine->run($ids['assign_ticket'], 'ticket.created', $ctxFor($tid));
 $ok((int) $one("SELECT ticket_assigned_to FROM tickets WHERE ticket_id=$tid") === 900, 'a technician who became inactive is skipped in the rotation');
 $q("UPDATE users SET user_status = 1 WHERE user_id = 901");
+// IT-DS-155: a department-restricted technician is never assigned another department's ticket
+$q("INSERT INTO user_client_permissions SET user_id = 901, client_id = 999");
+$tRS = [$mkTicket(), $mkTicket(), $mkTicket()]; $got = [];
+foreach ($tRS as $tid) { $engine->run($ids['assign_ticket'], 'ticket.created', $ctxFor($tid)); $got[] = (int) $one("SELECT ticket_assigned_to FROM tickets WHERE ticket_id=$tid"); }
+$ok($got === [900, 900, 900], 'IT-DS-155: round robin skips a technician restricted to another department: ' . implode(',', $got));
+$tid = $mkTicket();
+$res = $engine->run($rule('assign_ticket', ['mode' => 'user', 'user_id' => 901], 'ticket.created', ['name' => 'restricted']), 'ticket.created', $ctxFor($tid));
+$ok((int) $one("SELECT ticket_assigned_to FROM tickets WHERE ticket_id=$tid") === 0, 'IT-DS-155: a fixed restricted assignee is refused for another department\'s ticket');
+$q("DELETE FROM user_client_permissions WHERE user_id = 901");
 $tid = $mkTicket(['status' => 1]);
 $engine->run($rule('assign_ticket', ['mode' => 'user', 'user_id' => 901], 'ticket.created', ['name' => 'single']), 'ticket.created', $ctxFor($tid));
 $ok((int) $one("SELECT ticket_assigned_to FROM tickets WHERE ticket_id=$tid") === 901 && (int) $one("SELECT ticket_status FROM tickets WHERE ticket_id=$tid") === 9, 'assign_ticket to one technician moves a New ticket to Assigned (looked up by name)');

@@ -271,3 +271,20 @@ if (isset($_GET['delete_event'])) {
     redirect();
 
 }
+
+if (isset($_POST['regenerate_calendar_link'])) {
+
+    validateCSRFToken($_POST['csrf_token']);
+
+    // IT-DS-88: replaces the caller's own feed token only (session user, never a posted id); the old URL stops working immediately
+    require_once dirname(__DIR__, 2) . '/includes/calendar_token.php';
+    if (calendarFeedRotate($mysqli, (int) $session_user_id) === '') {
+        flash_alert("Could not regenerate the calendar link (has the database update been run?)", 'error');
+    } else {
+        logAction("Calendar", "Edit", "$session_name regenerated their calendar subscription link");
+        flash_alert("Calendar link regenerated. Re-subscribe your calendar apps with the new link.");
+    }
+
+    redirect();
+
+}

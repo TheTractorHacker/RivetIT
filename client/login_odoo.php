@@ -17,6 +17,7 @@ if (empty($_SERVER['HTTPS']) || $_SERVER['HTTPS'] === 'off') {
     }
 }
 if (session_status() !== PHP_SESSION_ACTIVE) {
+    ini_set('session.use_strict_mode', '1');   // IT-RT-IT-AUTH-9: never adopt a session id the browser made up
     session_set_cookie_params(['secure' => true, 'httponly' => true, 'samesite' => 'Lax']);
     session_start();
 }
@@ -106,6 +107,10 @@ try {
     $_SESSION['login_method'] = 'odoo';
     $_SESSION['portal_auth_time'] = time();   // read by the SSO provider (oidc/authorize.php) to enforce its maximum sign-in age
     $_SESSION['portal_amr'] = 'fed';
+    // IT-DS-twin-R31: fresh idle/absolute clocks for this sign-in (the session keeps the previous person's otherwise)
+    unset($_SESSION['sec_row'], $_SESSION['sec_seen_db']);
+    $_SESSION['sec_created'] = time();
+    $_SESSION['sec_last']    = time();
     $session_user_id = (int) $account['user_id'];
     $session_ip = sanitizeInput(getIP());
     $session_user_agent = sanitizeInput($_SERVER['HTTP_USER_AGENT'] ?? '');
@@ -125,8 +130,12 @@ try {
     $safeReasons = ['disabled', 'invalid_request', 'browser_binding', 'provider_denied',
         'invalid_config', 'provider_unavailable', 'provider_rejected', 'invalid_provider_response',
         'identity_mismatch', 'account_ineligible'];
-    logAction('Client Login', 'Failed', 'Odoo sign-in failed (' . $correlationId . '): '
-        . (in_array($reason, $safeReasons, true) ? $reason : 'provider_or_validation_error'));
+    // IT-RT4: at most 10 failure rows per address per five minutes (every anonymous GET used to write one, ~367 rows/s from one address)
+    require_once __DIR__ . '/../includes/redis_guards.php';
+    if (rivetLogRoom($mysqli, 'Client Login', 'Failed', (string) $session_ip, 10, 300)) {
+        logAction('Client Login', 'Failed', 'Odoo sign-in failed (' . $correlationId . '): '
+            . (in_array($reason, $safeReasons, true) ? $reason : 'provider_or_validation_error'));
+    }
     $_SESSION['odoo_login_error'] = match ($reason) {
         'browser_binding', 'provider_denied', 'provider_rejected' =>
             'Odoo sign-in expired or was interrupted. Start again from Odoo in this browser.',

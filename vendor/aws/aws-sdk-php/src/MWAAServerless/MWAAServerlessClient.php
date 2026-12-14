@@ -5,6 +5,10 @@ use Aws\AwsClient;
 
 /**
  * This client is used to interact with the **AmazonMWAAServerless** service.
+ * @method \Aws\Result createAirflowUiUrl(array $args = [])
+ * @phpstan-method \Aws\Result createAirflowUiUrl(array{ExpiresInSeconds?: int, SessionDurationInSeconds?: int, ...} $args = [])
+ * @method \GuzzleHttp\Promise\Promise createAirflowUiUrlAsync(array $args = [])
+ * @phpstan-method \GuzzleHttp\Promise\Promise createAirflowUiUrlAsync(array{ExpiresInSeconds?: int, SessionDurationInSeconds?: int, ...} $args = [])
  * @method \Aws\Result createWorkflow(array $args = [])
  * @phpstan-method \Aws\Result createWorkflow(array{
  *     Name?: string,
@@ -20,6 +24,7 @@ use Aws\AwsClient;
  *     Environment?: array{Variables?: array<string, string>, ...},
  *     Tags?: array<string, string>,
  *     TriggerMode?: string,
+ *     OnBehalfOf?: 'EXECUTION_ROLE'|'ORIGIN_IDENTITY',
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise createWorkflowAsync(array $args = [])
@@ -37,6 +42,7 @@ use Aws\AwsClient;
  *     Environment?: array{Variables?: array<string, string>, ...},
  *     Tags?: array<string, string>,
  *     TriggerMode?: string,
+ *     OnBehalfOf?: 'EXECUTION_ROLE'|'ORIGIN_IDENTITY',
  *     ...,
  * } $args = [])
  * @method \Aws\Result deleteWorkflow(array $args = [])
@@ -115,6 +121,7 @@ use Aws\AwsClient;
  *     NetworkConfiguration?: array{SecurityGroupIds?: list<string>, SubnetIds?: list<string>, ...},
  *     Environment?: array{Variables?: array<string, string>, ...},
  *     TriggerMode?: string,
+ *     OnBehalfOf?: 'EXECUTION_ROLE'|'ORIGIN_IDENTITY',
  *     ...,
  * } $args = [])
  * @method \GuzzleHttp\Promise\Promise updateWorkflowAsync(array $args = [])
@@ -129,6 +136,7 @@ use Aws\AwsClient;
  *     NetworkConfiguration?: array{SecurityGroupIds?: list<string>, SubnetIds?: list<string>, ...},
  *     Environment?: array{Variables?: array<string, string>, ...},
  *     TriggerMode?: string,
+ *     OnBehalfOf?: 'EXECUTION_ROLE'|'ORIGIN_IDENTITY',
  *     ...,
  * } $args = [])
  */

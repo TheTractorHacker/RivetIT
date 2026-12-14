@@ -116,6 +116,7 @@ Endpoints → **Assets** lists every linked device.
 1. Use **(1)** to show one integration and **(2)** to show **Online**, **Offline** or **Unknown** devices. The counters above the list filter too. **Unknown** means the RMM has not reported a status yet.
 2. Choose one integration in **(1)** and a **Sync from ...** button appears at the top. It syncs just that integration.
 3. Click a hostname **(3)** or the blue button **(4)** to open the asset page.
+4. **Custom name.** Click the small pencil beside a device's name (needs write access to RMM) to give it a friendly name such as "Front desk". The list then shows that name in bold with the real hostname in small grey text under it, the search box finds devices by either, and sorting by name uses the name you see. The same pencil is on the asset's RMM panel. It is a display name only: the computer is not renamed, and the RMM or agent never overwrites it. Save it empty to go back to the hostname.
 
 Endpoints → **RMM Alerts** is the same alert list as the Alerts page, limited to RMM alerts. The **Settings** button at the top right of RMM Assets (and of Network and Intune Devices) opens Administration → Integrations.
 

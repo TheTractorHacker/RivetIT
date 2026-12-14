@@ -518,6 +518,19 @@ final class DestinationConfig
             $map = ['token' => 'auth_token', 'username' => 'auth_username', 'password' => 'auth_password', 'header_name' => 'auth_header_name', 'header_value' => 'auth_header_value'];
             $secretKeys = ['token', 'password', 'header_value'];
             $keep = $mode === ($authStored['mode'] ?? '');
+            // IT-DS-35: stored credentials (bearer token, basic password, header value) were entered for the old address; they are never sent to a
+            // different host. When the URL moves to another destination they must be typed again.
+            if ($keep && $editing && !$keepUrl && (string) ($existing['webhook_url'] ?? '') !== '') {
+                require_once dirname(__DIR__, 2) . '/includes/integration_retarget.php';
+                try {
+                    $oldUrl = decryptSetting((string) $existing['webhook_url']);
+                } catch (\Throwable) {
+                    $oldUrl = '';
+                }
+                if ($oldUrl === '' || \integrationRetargeted($oldUrl, $urlStored)) {
+                    $keep = false;
+                }
+            }
             foreach ($map as $key => $field) {
                 $v = isset($post[$field]) && is_scalar($post[$field]) ? (string) $post[$field] : '';
                 $v = in_array($key, ['username', 'header_name'], true) ? trim($v) : $v;

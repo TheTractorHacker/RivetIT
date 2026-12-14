@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
 /*
  * A MOCK quality management system for tests/quality_module.php. It stands in for Datum and knows only what docs/QUALITY_CONTRACT.md says:
  *

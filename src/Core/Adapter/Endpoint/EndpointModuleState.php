@@ -27,9 +27,17 @@ final class EndpointModuleState implements RmmModuleStateInterface
     public static function directory(): ?string
     {
         if (defined('RMM_STATE_DIR')) {
-            $dir = (string) constant('RMM_STATE_DIR');
+            $dir = trim((string) constant('RMM_STATE_DIR'));
+            // IT-DS-182: '' and the usual "off" words disable the fast path; a relative path is anchored to the install root, never to
+            // whichever entry point's working directory happens to be current (that wrote a different state file per entry point).
+            if ($dir === '' || in_array(strtolower($dir), ['none', 'off', 'false', 'null', '0', 'disabled'], true)) {
+                return null;
+            }
+            if ($dir[0] !== '/') {
+                return dirname(__DIR__, 4) . '/' . $dir;
+            }
 
-            return $dir === '' ? null : $dir;
+            return $dir;
         }
 
         return dirname(__DIR__, 4) . '/backups/rmm-state';

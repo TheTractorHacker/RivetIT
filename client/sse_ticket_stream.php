@@ -27,4 +27,4 @@ if (!$ticket_id || !$row || !($session_contact_id == $row['ticket_contact_id'] |
 // on session_start() for up to $max_runtime seconds while this connection is open.
 session_write_close();
 
-require '../includes/sse_ticket_stream.php';
+require __DIR__ . '/includes/sse_portal_stream.php';   // portal copy of the loop: filters internal-note events (IT-DS-127)

@@ -4,6 +4,7 @@ require_once "../config.php";
 require_once "../functions.php";
 require_once "../includes/load_global_settings.php";
 
+ini_set('session.use_strict_mode', '1');   // IT-RT2-AUTH-9: never adopt a session id the browser made up
 session_start();
 
 require_once "../includes/inc_set_timezone.php"; // Must be included after session_start to work
@@ -46,7 +47,13 @@ if (isset($_POST['close_ticket'], $_POST['url_key'])) {
     if (mysqli_num_rows($sql) == 1) {
 
         // Update the ticket
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 5, ticket_closed_at = NOW() WHERE ticket_id = $ticket_id AND ticket_url_key = '$url_key'");
+        require_once __DIR__ . '/../includes/ticket_outtake_gate.php';
+        if (ticketOuttakeBlockReason($mysqli, $ticket_id) !== null) {   // RR4-2b
+            flash_alert('This ticket is waiting on equipment return paperwork; your technician will close it.', 'warning');
+            redirect();
+        }
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli) . " WHERE ticket_id = $ticket_id AND ticket_url_key = '$url_key'");
+        approvalsWithdrawForClosedTickets($mysqli, ['ticket' => intval($ticket_id)], 'closed by the department (guest URL)');   // IT-RT17: withdraw-on-close
 
         // Add reply
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = 'Ticket closed by department (guest URL).', ticket_reply_type = 'Internal', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
@@ -83,7 +90,8 @@ if (isset($_POST['add_ticket_feedback'], $_POST['url_key'])) {
     $sql = mysqli_query($mysqli, "SELECT ticket_id FROM tickets WHERE ticket_id = $ticket_id AND ticket_url_key = '$url_key' AND ticket_closed_at IS NOT NULL");
 
     if (mysqli_num_rows($sql) == 1) {
-        applyCsatRating($mysqli, $ticket_id, $rating, $comment, 'a guest', $config_ticket_csat_low_rating_threshold);
+        // IT-DS-56: applyCsatRating() escapes the comment itself - pass it un-escaped (tags still stripped), not the sanitizeInput() value
+        applyCsatRating($mysqli, $ticket_id, $rating, trim(strip_tags($comment_raw)), 'a guest', $config_ticket_csat_low_rating_threshold);
 
         customAction('ticket_feedback', $ticket_id);
 
@@ -121,11 +129,31 @@ if (isset($_POST['add_ticket_csat_comment'], $_POST['url_key'])) {
 
 if (isset($_GET['approve_ticket_task'])) {
 
+    // IT-RT16: the same answer rule as the portal (includes/portal_approval_guard.php clientApprovalAnswerReason): a BOUND approval is answered only through the link key of one of
+    // its recorded recipients (the shared approval_url_key, which the portal shows to contacts, opens nothing), the recipient contact must still have the e-mail address and
+    // roles it had when the approval was asked, and must not be the agent who asked. An approval asked before the update by a technician below full Support access is answered
+    // in the signed-in portal only. A refusal is audited and the approval stays pending.
+    require_once __DIR__ . '/../includes/portal_approval_guard.php';
+
     $task_id = intval($_GET['approve_ticket_task']);
     $approval_id = intval($_GET['approval_id']);
-    $url_key = sanitizeInput($_GET['approval_url_key']);
+    $url_key_raw = (string) ($_GET['approval_url_key'] ?? '');
+    $url_key = sanitizeInput($url_key_raw);
 
-    $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'"));
+    $approval_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM task_approvals LEFT JOIN tasks on task_id = approval_task_id WHERE approval_id = $approval_id AND approval_task_id = $task_id AND " . guestApprovalKeyCondition($mysqli, $url_key) . " AND approval_status = 'pending' AND approval_scope = 'client'"));
+
+    if (!$approval_row) {
+        exit("Cannot find/approve that task");
+    }
+
+    $refusal = clientApprovalAnswerReason($mysqli, $approval_row, 'guest', ['recipient_key' => $url_key_raw]);
+    if ($refusal !== '') {
+        // IT-RT17: the audit row carries the task's department (it was 0 and did not show in the department's own log)
+        $audit_dept = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COALESCE(tk.ticket_client_id, pr.project_client_id, 0) FROM tasks t LEFT JOIN tickets tk ON tk.ticket_id = t.task_ticket_id LEFT JOIN projects pr ON pr.project_id = t.task_project_id WHERE t.task_id = $task_id"));
+        logAction('Task', 'Blocked', 'Guest approval of task ' . (string) $approval_row['task_name'] . ' (approval ' . $approval_id . ') refused: ' . $refusal, (int) ($audit_dept[0] ?? 0), $task_id);
+        flash_alert('This approval cannot be answered from this link. Please contact us.', 'warning');
+        redirect();
+    }
 
     $task_name = nullable_htmlentities($approval_row['task_name']);
     $scope = nullable_htmlentities($approval_row['approval_scope']);
@@ -134,18 +162,34 @@ if (isset($_GET['approve_ticket_task'])) {
     $created_by = intval($approval_row['approval_created_by']);
     $ticket_id = intval($approval_row['task_ticket_id']);
 
-    if (!$approval_row) {
-        exit("Cannot find/approve that task");
-    }
+    // Record WHO actually approved: a guest holding the emailed link, not the user the task asked for. Attributing it
+    // to the required user (as this used to) made a forwarded link look like that person's own approval.
+    // The link is single-use: the UPDATE only matches a still-pending approval.
+    $approved_by = sanitizeInput('Guest link (' . getIP() . ')' . ($required_user ? " - requested of user #$required_user" : ''));
 
     // Approve
-    mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = $required_user WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_url_key = '$url_key' AND approval_status = 'pending' AND approval_scope = 'client'");
+    mysqli_query($mysqli, "UPDATE task_approvals SET approval_status = 'approved', approval_approved_by = '$approved_by' WHERE approval_id = $approval_id AND approval_task_id = $task_id AND approval_status = 'pending' AND approval_scope = 'client' AND " . guestApprovalKeyCondition($mysqli, $url_key));   // IT-RT17: the link key is re-checked by the write itself (a rotation between the check and the write wins)
+    // IT-RT16: a click that matched no pending row (answered or withdrawn first) must not notify or log 'approved' again
+    if (mysqli_affected_rows($mysqli) < 1) {
+        flash_alert('That task has already been answered', 'warning');
+        redirect();
+    }
 
     // Notify tech
-    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = 'Guest approved ticket task $task_name', notification_action = 'ticket.php?ticket_id=$ticket_id', notification_user_id = $created_by");
+    // IT-RT12: the notification is stored from the RAW name (it is escaped where it is shown: the entity-encoded copy showed &#039; in the agent UI and the API), cut to fit the column
+    // (IT-RT16: mb_strcut, like the portal path), and a project-only task (no ticket) says so and links to its project, not to "ticket 0".
+    $task_raw = mb_strcut((string) $approval_row['task_name'], 0, 400, 'UTF-8');
+    if ($ticket_id > 0) {
+        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved ticket task ' . $task_raw);
+        $note_action = "ticket.php?ticket_id=$ticket_id";
+    } else {
+        $note_text = mysqli_real_escape_string($mysqli, 'Guest approved task ' . $task_raw);
+        $note_action = 'project_details.php?project_id=' . intval($approval_row['task_project_id'] ?? 0);
+    }
+    mysqli_query($mysqli, "INSERT INTO notifications SET notification_type = 'Ticket', notification = '$note_text', notification_action = '$note_action', notification_user_id = $created_by");
 
     // Logging
-    logAction("Task", "Edit", "Guest user approved task $task_name via link (approval $approval_id)", 0, $task_id);
+    logAction("Task", "Edit", "Guest user approved task " . (string) $approval_row['task_name'] . " via link (approval $approval_id)", 0, $task_id);
 
     flash_alert("Task Approved");
     redirect();

@@ -7,8 +7,15 @@ require_once '../../../includes/project_task_form.php';
 $project_id = intval($_GET['project_id']);
 $milestone_id_preset = intval($_GET['milestone_id'] ?? 0);
 
-$sql = mysqli_query($mysqli, "SELECT project_name FROM projects WHERE project_id = $project_id LIMIT 1");
+$sql = mysqli_query($mysqli, "SELECT project_name, project_client_id FROM projects WHERE project_id = $project_id LIMIT 1");
 $row = mysqli_fetch_assoc($sql);
+// IT-RT-IT-TENANT-6: the project's department must be one this agent may open (a foreign or missing project is refused, not described)
+if (!$row) {
+    http_response_code(404);
+    echo json_encode(['ok' => false, 'error' => 'Project not found.']);
+    exit;
+}
+enforceClientAccess(intval($row['project_client_id']));
 $project_name = nullable_htmlentities($row['project_name']);
 
 // Generate the HTML form content using output buffering.

@@ -18,7 +18,8 @@
  *     hand-off ignore ?switch=1: leaving them needs the trainer PIN.
  *   - /kiosk/?d=<token> (the Windows kiosk-mode start URL): 302 to /kiosk/#d=<token> before any
  *     HTML, so the page never renders with the device token in its URL; the fragment is adopted
- *     by POST as above.
+ *     by POST as above. IT-DS-145: the token is also accepted from a POST body or an
+ *     X-Kiosk-Device-Token header (keeps it out of the access log); the query form is deprecated.
  *   - otherwise the sign-in screens, rendered by the page script from k-page-data; a personal
  *     device (A19/D-4) opens straight on "Hi {first}" + PIN with "Not {first}?".
  */
@@ -31,30 +32,66 @@ use ITFlow\Training\Kiosk\Core\KioskAuth;
 use ITFlow\Training\Kiosk\Core\KioskStrings;
 use ITFlow\Training\Kiosk\Pin\Seam;
 
-// The Windows kiosk-mode start URL /kiosk/?d=<token>: answer with a bare redirect to the fragment
-// form (never rendered with the token in the address bar; the page adopts it by POST). A malformed
-// ?d= just goes home. nginx answers this hop itself where its kiosk rule is deployed (no access log).
-if (array_key_exists('d', $_GET)) {
-    $k_d = $_GET['d'];
-    $k_loc = is_string($k_d) && preg_match(KioskAuth::TOKEN_RE, $k_d) === 1 ? '/kiosk/#d=' . $k_d : '/kiosk/';
-    unset($k_d);
-    header('Location: ' . $k_loc, true, 302);
-    exit;
+// IT-DS-145: the device token (d) and the MDM fleet token (e, with the serial sn) are credentials, and a query string ends up in the web
+// server's access log. They are therefore also accepted OUT of the URL, by a client that can send more than a URL:
+//   - POST /kiosk/ with a form body d=<token>  |  e=<fleet token>[&sn=<serial>]
+//   - any request with the header  X-Kiosk-Device-Token: <token>  |  X-Kiosk-Fleet-Token: <fleet token> [X-Kiosk-Serial: <serial>]
+// Either way the answer is the same bare redirect to the fragment form below (303 for a POST), so nothing here changes state.
+// The old query form (/kiosk/?d=... and ?e=...) keeps working for tablets already enrolled with it; each use is logged to the PHP error
+// log as deprecated (never with the token). nginx answers that hop itself where its kiosk rule is deployed; for Apache and for any
+// other log format see docs/KIOSK_LOG_HYGIENE.md (log without the query string).
+$k_src = null;      // 'post' | 'header' | 'query'
+$k_tok_d = null;
+$k_tok_e = null;
+$k_tok_sn = null;
+if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST' && (isset($_POST['d']) || isset($_POST['e']))) {
+    $k_src = 'post';
+    $k_tok_d = $_POST['d'] ?? null;
+    $k_tok_e = $_POST['e'] ?? null;
+    $k_tok_sn = $_POST['sn'] ?? null;
+} elseif ((isset($_SERVER['HTTP_X_KIOSK_DEVICE_TOKEN']) || isset($_SERVER['HTTP_X_KIOSK_FLEET_TOKEN']))
+    && ($kctx->device ?? null) === null && ($_GET['hdr'] ?? null) !== '1' && KioskAuth::lastReason() !== 'pending') {
+    // IR33: a client that adds the header to EVERY request (an MDM, a header-injecting proxy) used to loop here for ever, because the
+    // fragment never reaches the server and the follow-up request carries the header again. The header now enrolls only a browser that has
+    // no device yet, and only once: the redirect carries ?hdr=1, which lets the page render so its script can adopt the token from the
+    // fragment. Once the browser holds a device (or is waiting for approval) the header is ignored and the normal page is served.
+    $k_src = 'header';
+    $k_tok_d = $_SERVER['HTTP_X_KIOSK_DEVICE_TOKEN'] ?? null;
+    $k_tok_e = $_SERVER['HTTP_X_KIOSK_FLEET_TOKEN'] ?? null;
+    $k_tok_sn = $_SERVER['HTTP_X_KIOSK_SERIAL'] ?? null;
+} elseif (array_key_exists('d', $_GET) || array_key_exists('e', $_GET)) {
+    $k_src = 'query';
+    $k_tok_d = $_GET['d'] ?? null;
+    $k_tok_e = $_GET['e'] ?? null;
+    $k_tok_sn = $_GET['sn'] ?? null;
+    error_log('RivetIT kiosk: DEPRECATED token in the query string (' . (array_key_exists('d', $_GET) ? 'd' : 'e') . '=); the token is written to the web server access log. '
+        . 'Use the fragment URL /kiosk/#d=..., a POST body or the X-Kiosk-Device-Token header, or exclude /kiosk/ query strings from the log (docs/KIOSK_LOG_HYGIENE.md).');
 }
-
-// The fleet link /kiosk/?e=<fleet token>&sn=<serial> (MDM mass deployment, 2.6.151): the same bare redirect to the fragment form
-// /kiosk/#e=<token>&sn=<serial>, which the page redeems by POST (enroll_fleet). A malformed token just goes home; a serial that is not
-// plain text is passed on percent-encoded and trimmed so the page can say it is not valid.
-if (array_key_exists('e', $_GET)) {
-    $k_e = $_GET['e'];
-    $k_sn = $_GET['sn'] ?? null;
-    $k_loc = '/kiosk/';
-    if (is_string($k_e) && preg_match(\ITFlow\Training\Kiosk\Device\FleetLinks::TOKEN_RE, $k_e) === 1) {
-        $k_loc = '/kiosk/#e=' . $k_e . (is_string($k_sn) && $k_sn !== '' ? '&sn=' . rawurlencode(substr($k_sn, 0, 100)) : '');
+if ($k_src !== null) {
+    $k_loc = '/kiosk/';   // A malformed token just goes home.
+    if ($k_tok_d !== null) {
+        // The Windows kiosk-mode start URL: a bare redirect to the fragment form (never rendered with the token in the address bar;
+        // the page adopts it by POST).
+        if (is_string($k_tok_d) && preg_match(KioskAuth::TOKEN_RE, $k_tok_d) === 1) {
+            $k_loc = '/kiosk/#d=' . $k_tok_d;
+        }
+    } elseif (is_string($k_tok_e) && preg_match(\ITFlow\Training\Kiosk\Device\FleetLinks::TOKEN_RE, $k_tok_e) === 1) {
+        // The fleet link (MDM mass deployment, 2.6.151): /kiosk/#e=<token>&sn=<serial>, redeemed by the page by POST (enroll_fleet). A serial
+        // that is not plain text is passed on percent-encoded and trimmed so the page can say it is not valid.
+        $k_loc = '/kiosk/#e=' . $k_tok_e . (is_string($k_tok_sn) && $k_tok_sn !== '' ? '&sn=' . rawurlencode(substr($k_tok_sn, 0, 100)) : '');
     }
-    unset($k_e, $k_sn);
-    header('Location: ' . $k_loc, true, 302);
-    exit;
+    unset($k_tok_d, $k_tok_e, $k_tok_sn);
+    if ($k_src === 'header' && $k_loc !== '/kiosk/') {
+        $k_loc = '/kiosk/?hdr=1' . substr($k_loc, strlen('/kiosk/'));   // IR33: the loop breaker (the fragment stays after the query)
+    }
+    if ($k_src === 'header' && $k_loc === '/kiosk/') {
+        $k_src = null;   // a malformed header token is ignored (a redirect to the same URL would loop)
+    }
+    if ($k_src !== null) {
+        header('Cache-Control: no-store');
+        header('Location: ' . $k_loc, true, $k_src === 'post' ? 303 : 302);
+        exit;
+    }
 }
 
 $k_dev = kiosk_require_device();

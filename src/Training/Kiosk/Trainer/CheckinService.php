@@ -157,6 +157,13 @@ final class CheckinService
             throw ApiException::validation(['contact_id' => 'The trainer leads this session and does not check in.']);
         }
         $person = (new TrainerService($this->k))->person($contactId);
+        // IT-DS-162: the trainer-side actions refuse people outside the trainer's departments; self check-in and the attendee screen must too,
+        // or anyone with a PIN could join any department's class and be given its completion when the trainer finalizes.
+        $bridge = new \ITFlow\Training\Kiosk\Bridge\TrainerBridge($db);
+        $trainer = $bridge->trainer($trainerId);
+        if ($trainer === null || !$bridge->inScope($trainer, $person['client_id'])) {
+            throw ApiException::notFound('That person was not found.');
+        }
         $sb = new SessionBridge($this->k->core, $this->actorFor($contactId));
         if ($sb->isCheckedIn($s['tsession_id'], $contactId)) {
             unset($pin);

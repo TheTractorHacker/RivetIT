@@ -268,6 +268,12 @@ final class ChatFormatter
         return str_replace(['<', '&'], ["\u{FF1C}", "\u{FF06}"], $text);
     }
 
+    /** For a Teams message sent as textFormat "plain" (IT-DS-181): no Markdown is parsed there, so only neutralise angle brackets (<at> mentions, HTML) and ampersands; backslashes would show literally. */
+    public static function teamsPlain(string $text): string
+    {
+        return str_replace(['<', '&'], ["\u{FF1C}", "\u{FF06}"], self::stripControl($text));
+    }
+
     // ----- helpers ---------------------------------------------------------------------------------------------
 
     public static function format(string $type, string $event, array $data, array $opts = []): ?array

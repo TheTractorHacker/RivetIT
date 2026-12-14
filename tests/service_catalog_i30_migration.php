@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Migrations 2.6.211 and 2.6.212 (service catalog categories, risk rules and routing, parallel groups, delegation, escalation):
