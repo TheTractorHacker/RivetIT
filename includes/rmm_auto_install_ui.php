@@ -355,10 +355,10 @@ function rivetRmmAutoInstSelectable(\mysqli $mysqli, int $userId, string $userNa
 function rivetRmmAutoInstSelectableHtml(array $sel, string $idPrefix): string
 {
     if (!$sel['enabled']) {
-        return '<p class="small text-muted mb-0" data-rmm-autoinst-empty>Software deployment is switched off, so no app can be ticked to install with the agent.</p>';
+        return '<div class="d-flex align-items-start gap-2 rounded border bg-body-tertiary text-muted p-3" data-rmm-autoinst-empty><i class="fas fa-fw fa-power-off mt-1" aria-hidden="true"></i><div><div class="fw-semibold">Software deployment is switched off</div><div class="small">No app can be ticked to install with the agent until it is switched on.</div></div></div>';
     }
     if ($sel['apps'] === []) {
-        return '<p class="small text-muted mb-0" data-rmm-autoinst-empty>The catalog has no app for this department and operating system yet.</p>';
+        return '<div class="d-flex align-items-start gap-2 rounded border bg-body-tertiary text-muted p-3" data-rmm-autoinst-empty><i class="fas fa-fw fa-box-open mt-1" aria-hidden="true"></i><div><div class="fw-semibold">No catalog apps for this department and OS yet</div><div class="small">Nothing to tick here. <a href="/agent/rmm_software.php">Add apps in the software catalog</a>, then pick this department as their scope.</div></div></div>';
     }
     $o = '';
     foreach ($sel['apps'] as $a) {
@@ -369,8 +369,8 @@ function rivetRmmAutoInstSelectableHtml(array $sel, string $idPrefix): string
         $label = rmmH((string) $a['name']) . ' <span class="text-muted">' . rmmH((string) $a['version']) . '</span>' . (!empty($a['required']) ? ' <span class="text-muted small">(required)</span>' : '')
             . (!empty($a['two_person']) ? ' <span class="badge text-bg-warning ms-1">needs a second person</span>' : '');
         $help = $blocked ? '<div class="form-text text-danger">Missing vendor parameter(s) for this department: ' . rmmH(implode(', ', $missing)) . '. Set them in the software catalog first.</div>' : '';
-        $o .= '<div class="form-check mb-1"><input class="form-check-input" type="checkbox" name="app_ids[]" value="' . $pid . '" id="' . rmmH($id) . '"' . (!empty($a['auto']) && !$blocked ? ' checked' : '') . ($blocked ? ' disabled' : '') . '>'
-            . '<label class="form-check-label small" for="' . rmmH($id) . '">' . $label . '</label>' . $help . '</div>';
+        $o .= '<div class="form-check"><input class="form-check-input" type="checkbox" name="app_ids[]" value="' . $pid . '" id="' . rmmH($id) . '"' . (!empty($a['auto']) && !$blocked ? ' checked' : '') . ($blocked ? ' disabled' : '') . '>'
+            . '<label class="form-check-label" for="' . rmmH($id) . '">' . $label . '</label>' . $help . '</div>';
     }
 
     return $o;
