@@ -6,10 +6,10 @@ use ITFlow\Core\Adapter\Redis\GlobalRedisClientProvider;
 use RivetCore\Redis\RateLimiter;
 
 /**
- * Compatibility shim over RivetCore's RateLimiter; same static API and key layout (`rivetit:rl:<bucket>`).
+ * Compatibility shim over RivetCore's RateLimiter; same static API; keys are `<per-install prefix>rl:<bucket>` (IT-RT6: rivetRedisKeyPrefix()).
  * Fails open (allowed) if Redis - or the rivet-core package - is unavailable.
  *
- * @deprecated since 26.10.26 use \RivetCore\Redis\RateLimiter (new RateLimiter(new GlobalRedisClientProvider(), 'rivetit:')). Kept for all of 1.x, removed in 2.0 (docs/DEPRECATIONS.md).
+ * @deprecated since 26.10.26 use \RivetCore\Redis\RateLimiter (new RateLimiter(new GlobalRedisClientProvider(), rivetRedisKeyPrefix())). Kept for all of 1.x, removed in 2.0 (docs/DEPRECATIONS.md).
  */
 final class RateLimit
 {
@@ -20,7 +20,8 @@ final class RateLimit
             return ['allowed' => true, 'remaining' => $limit, 'retry_after' => 0];
         }
         static $limiter = null;
-        $limiter ??= new RateLimiter(new GlobalRedisClientProvider(), 'rivetit:');
+        require_once __DIR__ . '/../../includes/redis_guards.php';   // IT-RT6: the per-install namespace
+        $limiter ??= new RateLimiter(new GlobalRedisClientProvider(), rivetRedisKeyPrefix());
 
         return $limiter->hit($bucket, $limit, $windowSeconds);
     }

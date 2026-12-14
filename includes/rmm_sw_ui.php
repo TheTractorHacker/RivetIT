@@ -411,11 +411,11 @@ function rivetRmmSwRunForm(array $vm, array $dv, string $self): string
     }
     $o = '<details class="card card-dark mb-3"' . (!empty($dv['pre_open']) ? ' open' : '') . '><summary class="card-header py-2 fw-semibold">Run a package on ' . rmmH($vm['hostname']) . '</summary><form method="post" action="/agent/post/' . RIVET_RMM_SW_HANDLER . '.php" class="card-body" id="sw-run-form" data-rmm-once="1">'
         . rivetRmmAutoHidden((string) $dv['csrf'], $self) . '<input type="hidden" name="device_id" value="' . $dev . '"><div class="row g-2 align-items-end">'
-        . '<div class="col-md-5"><label class="form-label small mb-0" for="sw_pkg">Package</label><select class="form-select form-select-sm" id="sw_pkg" name="package_id" required>';
+        . '<div class="col-md-5"><label class="form-label small mb-0" for="sw_pkg">Package</label><select class="form-select form-select-sm select2" id="sw_pkg" name="package_id" required>';
     foreach ($dv['catalog'] as $p) {
         $o .= '<option value="' . (int) $p['package_id'] . '"' . ((int) $p['package_id'] === (int) $dv['pre_pkg'] ? ' selected' : '') . '>' . rmmH($p['name']) . (!empty($p['two_person']) ? ' (needs a second person)' : '') . '</option>';
     }
-    $o .= '</select></div><div class="col-md-3"><label class="form-label small mb-0" for="sw_action">What to do</label><select class="form-select form-select-sm" id="sw_action" name="package_action"><option value="install"'
+    $o .= '</select></div><div class="col-md-3"><label class="form-label small mb-0" for="sw_action">What to do</label><select class="form-select form-select-sm select2" id="sw_action" name="package_action"><option value="install"'
         . ($dv['pre_action'] === 'install' ? ' selected' : '') . '>Install</option><option value="uninstall"' . ($dv['pre_action'] === 'uninstall' ? ' selected' : '') . '>Remove</option></select></div>'
         . '<div class="col-md-4"><button type="submit" name="action" value="dry_run" class="btn btn-sm btn-outline-secondary"><i class="fas fa-vial me-1" aria-hidden="true"></i>Dry run</button></div></div>';
     if ($perm['deploy']) {
@@ -583,7 +583,7 @@ function rivetRmmSwVersionForm(array $vm, int $pid, string $self): string
 
     return '<form method="post" action="/agent/post/' . RIVET_RMM_SW_HANDLER . '.php" class="p-3 border-top" id="ver-form" data-rmm-once="1">' . rivetRmmAutoHidden((string) $vm['csrf'], $self . '#versions')
         . '<input type="hidden" name="action" value="add_version"><input type="hidden" name="package_id" value="' . $pid . '"><h6 class="mb-2">Add a version</h6>' . $hostNote . '<div class="row g-3">'
-        . '<div class="col-md-3"><label class="form-label small" for="vf_fmt">Format</label><select class="form-select form-select-sm" id="vf_fmt" name="fmt">' . $fmtOpts . '</select></div>'
+        . '<div class="col-md-3"><label class="form-label small" for="vf_fmt">Format</label><select class="form-select form-select-sm select2" id="vf_fmt" name="fmt">' . $fmtOpts . '</select></div>'
         . '<div class="col-md-3"><label class="form-label small" for="vf_ver">Version</label><input class="form-control form-control-sm" id="vf_ver" name="version" maxlength="64" required value="' . rmmH($v('version')) . '" placeholder="2.4.1">'
         . '<div class="form-text">Letters, digits and . + ~ : _ - or a space.</div></div>'
         . '<div class="col-md-4" data-rmm-when="#vf_fmt=apt,dnf"><label class="form-label small" for="vf_pkg">Package name</label><input class="form-control form-control-sm rmm-mono" id="vf_pkg" name="pkg_name" maxlength="100" value="' . rmmH($v('pkg_name')) . '" placeholder="htop">'
@@ -595,7 +595,7 @@ function rivetRmmSwVersionForm(array $vm, int $pid, string $self): string
         . '<div class="col-md-4" data-rmm-when="#vf_fmt=msi,exe"><label class="form-label small" for="vf_size">Size in bytes</label><input class="form-control form-control-sm" type="number" min="1" max="1073741824" id="vf_size" name="size_bytes" value="' . rmmH($v('size_bytes')) . '"><div class="form-text">Exact, at most 1 GiB.</div></div>'
         . '<div class="col-md-6" data-rmm-when="#vf_fmt=msi"><label class="form-label small" for="vf_code">MSI product code</label><input class="form-control form-control-sm rmm-mono" id="vf_code" name="product_code" maxlength="38" value="' . rmmH($v('product_code')) . '" placeholder="{12345678-ABCD-1234-ABCD-1234567890AB}"><div class="form-text">How the agent detects and removes it.</div></div>'
         . '<div class="col-md-6" data-rmm-when="#vf_fmt=exe"><label class="form-label small" for="vf_args">Silent arguments</label><input class="form-control form-control-sm rmm-mono" id="vf_args" name="silent_args" maxlength="200" value="' . rmmH($v('silent_args')) . '" placeholder="/S /norestart"><div class="form-text">Letters, digits, spaces and / \\ - _ = . : , + only; no quotes.</div></div>'
-        . '<div class="col-md-3" data-rmm-when="#vf_fmt=exe"><label class="form-label small" for="vf_dk">Detected by</label><select class="form-select form-select-sm" id="vf_dk" name="detect_kind"><option value="uninstall_name"' . ($v('detect_kind') === 'product_code' ? '' : ' selected') . '>Program name (Uninstall list)</option><option value="product_code"' . ($v('detect_kind') === 'product_code' ? ' selected' : '') . '>Product code</option></select></div>'
+        . '<div class="col-md-3" data-rmm-when="#vf_fmt=exe"><label class="form-label small" for="vf_dk">Detected by</label><select class="form-select form-select-sm select2" id="vf_dk" name="detect_kind"><option value="uninstall_name"' . ($v('detect_kind') === 'product_code' ? '' : ' selected') . '>Program name (Uninstall list)</option><option value="product_code"' . ($v('detect_kind') === 'product_code' ? ' selected' : '') . '>Product code</option></select></div>'
         . '<div class="col-md-5" data-rmm-when="#vf_fmt=exe"><label class="form-label small" for="vf_dv">Name or code</label><input class="form-control form-control-sm" id="vf_dv" name="detect_value" maxlength="200" value="' . rmmH($v('detect_value')) . '"></div>'
         . '<div class="col-md-4" data-rmm-when="#vf_fmt=msi,exe"><label class="form-label small" for="vf_min">Installed version at least (optional)</label><input class="form-control form-control-sm" id="vf_min" name="detect_min" maxlength="64" value="' . rmmH($v('detect_min')) . '" placeholder="2.4.1"></div>'
         . '</div><div class="mt-3"><button class="btn btn-sm btn-primary" type="submit">Add version</button> <span class="small text-muted ms-2">An exe is install-only; removing it is not supported.</span></div></form>';
@@ -820,7 +820,7 @@ function rivetRmmSwAssignForm(array $vm): string
     if ($opts === '') {
         return '<p class="small text-muted mb-0">The catalog has no package that is switched on. <a href="/agent/rmm_software.php">Open the catalog</a>.</p>';
     }
-    $o = '<form method="get" action="' . $self . '" class="row g-2 align-items-end mb-3"><div class="col-md-6"><label class="form-label" for="as_pick">Package</label><select class="form-select" id="as_pick" name="package_id">' . $opts . '</select></div>'
+    $o = '<form method="get" action="' . $self . '" class="row g-2 align-items-end mb-3"><div class="col-md-6"><label class="form-label" for="as_pick">Package</label><select class="form-select select2" id="as_pick" name="package_id">' . $opts . '</select></div>'
         . '<div class="col-md-3"><button class="btn btn-outline-primary" type="submit">Use this package</button></div></form>';
     if ($pick === null) {
         return $o . '<p class="small text-muted mb-0">Choose a package, then say where it applies.</p>';
@@ -835,8 +835,8 @@ function rivetRmmSwAssignForm(array $vm): string
     return $o . '<form method="post" action="/agent/post/' . RIVET_RMM_SW_HANDLER . '.php" data-rmm-once="1">' . rivetRmmAutoHidden((string) $vm['csrf'], $self . '?package_id=' . (int) $pick['package_id'])
         . '<input type="hidden" name="action" value="assign"><input type="hidden" name="package_id" value="' . (int) $pick['package_id'] . '">'
         . '<p class="mb-2"><strong>' . rmmH($pick['name']) . '</strong>' . (!empty($pick['two_person']) ? ' ' . rivetRmmUiPill('warn', 'a second person must approve every assignment') : '') . '</p>'
-        . '<div class="row g-3 align-items-end"><div class="col-md-3"><label class="form-label" for="as_action">What to do</label><select class="form-select" id="as_action" name="package_action"><option value="install">Install it</option><option value="uninstall">Remove it</option></select></div>'
-        . '<div class="col-md-5"><label class="form-label" for="as_ver">Version</label><select class="form-select" id="as_ver" name="version_id">' . $versions . '</select></div></div>'
+        . '<div class="row g-3 align-items-end"><div class="col-md-3"><label class="form-label" for="as_action">What to do</label><select class="form-select select2" id="as_action" name="package_action"><option value="install">Install it</option><option value="uninstall">Remove it</option></select></div>'
+        . '<div class="col-md-5"><label class="form-label" for="as_ver">Version</label><select class="form-select select2" id="as_ver" name="version_id">' . $versions . '</select></div></div>'
         . '<div class="row g-3 align-items-end mt-1"><div class="col-md-5">' . rivetRmmAutoScopePicker('asg', ['global', 'client', 'site', 'group', 'tag', 'device'], $vm['unrestricted'] ? 'global' : 'client', 0, $vm['scope_data'], 'Applies to') . '</div>'
         . '<div class="col-md-4"><button class="btn btn-primary" type="submit"><i class="fas fa-link me-1" aria-hidden="true"></i>Assign</button></div></div>'
         . '<p class="small text-muted mt-2 mb-0">The most specific scope wins for a device (device, then tag, group, site, department, everything). ' . ($vm['unrestricted'] ? '' : 'You can assign to your own departments and their devices; everyone, a site, a group or a tag needs access to every department. ')
@@ -1022,21 +1022,21 @@ function rivetRmmSwReportPage(array $vm): string
     }
     $d = $vm['data'];
     $o .= '<form method="get" action="/agent/rmm_software_report.php" class="rmmx-toolbar" role="search" aria-label="Filter the report">'
-        . '<div class="rmmx-field"><label for="sr_by">Group by</label><select class="form-select" id="sr_by" name="group_by" data-searchable="0">';
+        . '<div class="rmmx-field"><label for="sr_by">Group by</label><select class="form-select select2" id="sr_by" name="group_by" data-searchable="0">';
     foreach (RIVET_RMM_SW_GROUPS as $k => $w) {
         $o .= '<option value="' . $k . '"' . ($f['group_by'] === $k ? ' selected' : '') . '>' . $w . '</option>';
     }
-    $o .= '</select></div><div class="rmmx-field"><label for="sr_client">Department</label><select class="form-select" id="sr_client" name="client_id"><option value="">All I can see</option>';
+    $o .= '</select></div><div class="rmmx-field"><label for="sr_client">Department</label><select class="form-select select2" id="sr_client" name="client_id"><option value="">All I can see</option>';
     foreach ($vm['clients'] as $id => $name) {
         $o .= '<option value="' . (int) $id . '"' . ($f['client_id'] === (int) $id ? ' selected' : '') . '>' . rmmH($name) . '</option>';
     }
-    $o .= '</select></div><div class="rmmx-field"><label for="sr_pkg">Package</label><select class="form-select" id="sr_pkg" name="package_id"><option value="">Any package</option>';
+    $o .= '</select></div><div class="rmmx-field"><label for="sr_pkg">Package</label><select class="form-select select2" id="sr_pkg" name="package_id"><option value="">Any package</option>';
     foreach ($vm['packages'] as $p) {
         $o .= '<option value="' . (int) $p['package_id'] . '"' . ($f['package_id'] === (int) $p['package_id'] ? ' selected' : '') . '>' . rmmH($p['name']) . '</option>';
     }
     $o .= '</select></div><div class="rmmx-field"><label for="sr_ring">Ring</label>';
     if ($vm['rings'] !== []) {
-        $o .= '<select class="form-select" id="sr_ring" name="ring" data-searchable="0"><option value="">Any ring</option>';
+        $o .= '<select class="form-select select2" id="sr_ring" name="ring" data-searchable="0"><option value="">Any ring</option>';
         foreach ($vm['rings'] as $g) {
             $o .= '<option value="' . rmmH($g) . '"' . ($f['ring'] === $g ? ' selected' : '') . '>' . rmmH($g) . '</option>';
         }
@@ -1044,7 +1044,7 @@ function rivetRmmSwReportPage(array $vm): string
     } else {
         $o .= '<input class="form-control" id="sr_ring" name="ring" maxlength="39" pattern="[a-z][a-z0-9_\-]{0,38}" value="' . rmmH($f['ring']) . '" placeholder="Any ring">';
     }
-    $o .= '</div><div class="rmmx-field" data-rmm-when="#sr_by=device"><label for="sr_state">State</label><select class="form-select" id="sr_state" name="state" data-searchable="0"><option value="">Any state</option>';
+    $o .= '</div><div class="rmmx-field" data-rmm-when="#sr_by=device"><label for="sr_state">State</label><select class="form-select select2" id="sr_state" name="state" data-searchable="0"><option value="">Any state</option>';
     foreach (RIVET_RMM_SW_STATES as $k => $w) {
         $o .= '<option value="' . $k . '"' . ($f['state'] === $k ? ' selected' : '') . '>' . rmmH($w) . '</option>';
     }

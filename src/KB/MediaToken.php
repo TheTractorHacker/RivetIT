@@ -100,7 +100,7 @@ final class MediaToken
      * the PDF one, and the newer HTML one (line 754) - name their
      * extracted images
      * bin2hex(random_bytes(16)) . '.' . ext, and
-     * checkFileUpload() (functions.php:2461) names uploads
+     * checkFileUpload() named uploads (until IT-DATA-1; legacy files keep these names)
      * md5 . randomString(2) . '.' . ext where randomString()
      * (functions.php:12) is base64url - so '-' and '_' really do occur, in a
      * measured 1-(62/64)^2 = 6.15% of uploads.

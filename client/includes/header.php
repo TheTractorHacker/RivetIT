@@ -634,7 +634,7 @@ $portal_resource_pages =['contacts.php', 'contact_add.php', 'contact_edit.php', 
                                 <a class="dropdown-item" href="<?= nullable_htmlentities($portal_agent_home['url']) ?>"><i class="fas fa-fw fa-briefcase me-2"></i><?= nullable_htmlentities($portal_agent_home['label']) ?> (agent workspace)</a>
                             <?php } ?>
                             <div class="dropdown-divider"></div>
-                            <a class="dropdown-item" href="/client/post.php?logout"><i class="fas fa-fw fa-sign-out-alt me-2"></i>Sign out</a>
+                            <a class="dropdown-item" href="<?= nullable_htmlentities(logoutUrl('/client/post.php')) ?>"><i class="fas fa-fw fa-sign-out-alt me-2"></i>Sign out</a>
                         </div>
                     </li>
                 </ul>

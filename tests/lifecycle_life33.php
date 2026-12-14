@@ -1,4 +1,6 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from a child process
 /*
  * Lifecycle follow-ups (issues #31 / #33 / #30), DB 2.6.232-2.6.233, on a SCRATCH database only:
  *   1. Okta connector (create / suspend / add to groups) against an in-process Okta mock: default off, never deletes, department check, no secrets in messages.

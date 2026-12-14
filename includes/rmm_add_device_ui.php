@@ -33,7 +33,7 @@ function rivetRmmAddDevicePage(array $ctx, array $linux): string
         foreach ($ctx['clients'] as $id => $nm) {
             $opts .= '<option value="' . (int) $id . '"' . ($id === $ctx['client_id'] ? ' selected' : '') . '>' . $h($nm) . '</option>';
         }
-        $clientField = '<select class="form-select" id="ad-client" name="client_id" required>' . $opts . '</select>';
+        $clientField = '<select class="form-select select2" id="ad-client" name="client_id" required>' . $opts . '</select>';
     }
     $locOpts = '<option value="0">No specific location</option>';
     foreach ($ctx['locations'] as $l) {
@@ -65,16 +65,17 @@ function rivetRmmAddDevicePage(array $ctx, array $linux): string
         . 'Every button below creates its own enrollment token (audited, shown once); the Advanced section sets how long it works and for how many machines.</p>' . $problems
         . '<form id="ad-form" method="post" action="/agent/post/rmm_installer.php" autocomplete="off" novalidate><input type="hidden" name="csrf_token" value="' . $h($ctx['csrf']) . '">'
         . '<div class="row g-3">'
-        . '<div class="col-md-5"><label class="form-label" for="ad-client">Department <span class="text-danger" aria-hidden="true">*</span></label>' . $clientField . '</div>'
-        . '<div class="col-md-4' . ($ctx['locations'] === [] ? ' d-none' : '') . '" id="ad-location-col"><label class="form-label" for="ad-location">Location <span class="text-muted">(optional)</span></label><select class="form-select" id="ad-location" name="location_id">' . $locOpts . '</select></div>'
-        . '<div class="col-md-3"><label class="form-label" for="ad-ring">Update ring</label><select class="form-select" id="ad-ring" name="ring"><option value="stable" selected>Stable</option><option value="pilot">Pilot</option></select></div>'
-        . '<div class="col-md-4"><label class="form-label" for="ad-device-type">Device type</label><select class="form-select" id="ad-device-type" name="device_type">'
+        . '<div class="col-md"><label class="form-label" for="ad-client">Department <span class="text-danger" aria-hidden="true">*</span></label>' . $clientField . '</div>'
+        . '<div class="col-md' . ($ctx['locations'] === [] ? ' d-none' : '') . '" id="ad-location-col"><label class="form-label" for="ad-location">Location <span class="text-muted">(optional)</span></label><select class="form-select select2" id="ad-location" name="location_id">' . $locOpts . '</select></div>'
+        . '<div class="col-md"><label class="form-label" for="ad-ring">Update ring</label><select class="form-select select2" id="ad-ring" name="ring"><option value="stable" selected>Stable</option><option value="pilot">Pilot</option></select></div>'
+        . '<div class="col-md"><label class="form-label" for="ad-device-type">Device type</label><select class="form-select select2" id="ad-device-type" name="device_type">'
         . '<option value="auto" selected>Detect automatically</option><option value="Laptop">Laptop</option><option value="Desktop">Desktop</option><option value="Server">Server</option>'
         . '<option value="Virtual Machine">Virtual machine</option><option value="Hypervisor">Hypervisor</option></select></div>'
         . '<div class="col-12"><span class="form-label d-block" id="ad-platform-label">Platform</span><div class="btn-group flex-wrap" role="group" aria-labelledby="ad-platform-label">'
         . $plat('windows-amd64', 'ad-p-wx64', 'fab fa-windows', 'Windows x64', true) . $plat('windows-arm64', 'ad-p-warm', 'fab fa-windows', 'Windows ARM64', false)
         . $plat('linux-amd64', 'ad-p-lx64', 'fab fa-linux', 'Linux x64', false) . $plat('linux-arm64', 'ad-p-larm', 'fab fa-linux', 'Linux ARM64', false) . '</div></div>'
         . $mesh
+        . rivetRmmManagedExternallyField('ad-managed')
         . $apps
         . '<div class="col-12"><details id="ad-adv"><summary class="small fw-bold">Advanced: how long the token works, how many machines</summary><div class="row g-3 pt-2">'
         . '<div class="col-md-4"><label class="form-label" for="ad-ttl">Token lifetime (hours)</label><input class="form-control" type="number" id="ad-ttl" name="ttl_hours" min="1" max="' . (int) $ctx['ttl_max'] . '" value="' . (int) min(24, $ctx['ttl_max']) . '"></div>'

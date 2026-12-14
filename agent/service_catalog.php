@@ -145,7 +145,7 @@ document.getElementById('serviceCatalogGrid') && document.getElementById('servic
     var subject = tile.getAttribute('data-subject') || '';
     var priority = tile.getAttribute('data-priority') || '';
     var categoryId = tile.getAttribute('data-category-id') || '0';
-    var clientId = <?= json_encode((string) $client_id) ?>;
+    var clientId = <?= jsonForScript((string) $client_id) ?>;
     var itemId = tile.getAttribute('data-item-id') || '0';
 
     var modalParams = [];

@@ -27,6 +27,35 @@ if (isset($_POST['edit_your_user_details'])) {
     $phone = sanitizeInput($_POST['phone'] ?? '');
     $signature = mysqli_escape_string($mysqli,$_POST['signature']);
 
+    // IT-DS-166: the same e-mail rules as the admin user form (valid address, not taken by another staff user) - an agent must not
+    // be able to take the address of the integration service identity or of a colleague
+    require_once __DIR__ . '/../../../admin/post/user_validate.php';
+    $form_error = userFormError($mysqli, $name, $email, (int) $session_user_id);
+    if ($form_error !== null) {
+        flash_alert($form_error . ' Nothing was saved.', 'error');
+        redirect();
+    }
+
+    // IT-DS-twin-R25 / R18: a changed name or e-mail may not equal another active staff user's name or e-mail (the mobile sign-in matches
+    // name OR e-mail and would resolve to the wrong account). Unchanged values are not re-checked, so colleagues who already share a
+    // display name can still save their phone or signature. Done before anything is queued or written (R19).
+    require_once __DIR__ . '/../../../includes/api_account_proof.php';
+    $profile_old = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_name, user_email FROM users WHERE user_id = $session_user_id"));
+    if (accountIdentifierClash($mysqli, (int) $session_user_id, $name, $email,
+        $name !== sanitizeInput((string) ($profile_old['user_name'] ?? '')), strcasecmp($email, sanitizeInput((string) ($profile_old['user_email'] ?? ''))) !== 0)) {
+        flash_alert('That name or e-mail address is already used by another user. Nothing was saved.', 'error');
+        redirect();
+    }
+
+    // IT-RT18: below Support level 3 an agent keeps his e-mail address (the client sign-off identity rule matches agents by it)
+    require_once __DIR__ . '/../../../includes/task_approval_guard.php';
+    $self_email = userSelfEmailChange($mysqli, (string) ($profile_old['user_email'] ?? ''), (string) $_POST['email'], lookupUserPermission('module_support'));   // IT-RT19: the one self-service rule (profile + mobile API)
+    if (!$self_email['ok']) {
+        logAction("User Account", "Edit", "$session_name tried to change their own e-mail address (" . ($self_email['message'] ?? '') . "): " . ($self_email['code'] === 'held' ? 'held, the rest was saved' : 'refused'));
+        flash_alert('Your e-mail address was not changed: ' . ($self_email['code'] === 'held' ? 'below full Support access an administrator or a level-3 user changes it.' : 'that address belongs to a customer contact or portal login.') . ' The other details were saved.', 'error');
+        $email = sanitizeInput((string) ($profile_old['user_email'] ?? ''));
+    }
+
     $existing_file_name = sanitizeInput(getFieldById('users', $session_user_id, 'user_avatar'));
 
     $logout = false;
@@ -40,22 +69,24 @@ if (isset($_POST['edit_your_user_details'])) {
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
     $config_app_name = sanitizeInput($config_app_name);
+    $session_company_name = sanitizeInput($session_company_name);   // IT-RT13: the whole body is un-escaped below, so every value in it must be escaped
 
-    if (!empty($config_smtp_host) && ($user_old_email !== $email)) {
+    if ((!empty($config_smtp_host) || !empty($config_smtp_provider)) && ($user_old_email !== $email)) {   // IT-RT13: Google / Microsoft OAuth installs keep the host empty and still send mail
 
         $details = "Your email address was changed. New email: $email.";
 
         $subject = "$config_app_name account update confirmation for $name";
         $body = "Hi $name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>$details</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name<br>$session_company_name";
 
+        // IT-RT12: every value above went through sanitizeInput() (O\'Brien): the queue binds its values, so they go in as typed (as login.php does)
         $data = [
             [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $user_old_email,
+                'from' => mailTemplateUndoSqlEscape((string) $config_mail_from_email),
+                'from_name' => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+                'recipient' => mailTemplateUndoSqlEscape((string) $user_old_email),
                 'recipient_name' => $name,
-                'subject' => $subject,
-                'body' => $body
+                'subject' => mailTemplateUndoSqlEscape((string) $subject),
+                'body' => mailTemplateUndoSqlEscape((string) $body)
             ]
         ];
         $mail = addToMailQueue($data);
@@ -74,6 +105,7 @@ if (isset($_POST['edit_your_user_details'])) {
             if (!file_exists("$upload_file_dir")) {
                 mkdir("$upload_file_dir");
             }
+            uploadFolderGuard($upload_file_dir);
 
             move_uploaded_file($file_tmp_path, $dest_path);
 
@@ -99,9 +131,12 @@ if (isset($_POST['edit_your_user_details'])) {
 
     logAction("User Account", "Edit", "$session_name edited their account $extended_log_description");
 
-    flash_alert("User details updated");
+    if (!isset($self_email) || !empty($self_email['ok'])) {   // IT-RT20: a held e-mail change already flashed its own error; do not say plain success on top of it
+        flash_alert("User details updated");
+    }
 
     if ($logout) {
+        logoutAuthorise();   // IT-RT3: the redirect is the app's own sign-out (a bare GET ?logout only shows the confirmation page)
         redirect('post.php?logout');
     } else {
         redirect();
@@ -133,8 +168,8 @@ if (isset($_POST['edit_your_user_password'])) {
 
     validateCSRFToken($_POST['csrf_token']);
 
-    $new_password = trim($_POST['new_password']);
-    $current_password = $_POST['current_password'] ?? '';
+    $new_password = is_string($_POST['new_password'] ?? null) ? trim($_POST['new_password']) : '';   // IT-RT3: new_password[] (an array) was a TypeError / HTTP 500
+    $current_password = is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '';
 
     if (empty($new_password) || empty($current_password)) {
         redirect('user_security.php');
@@ -142,8 +177,11 @@ if (isset($_POST['edit_your_user_password'])) {
 
     // Verify current password before allowing change
     $pw_check = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password FROM users WHERE user_id = $session_user_id"));
-    if (!$pw_check || !password_verify($current_password, $pw_check['user_password'])) {
-        flash_alert('Current password is incorrect', 'error');
+    // IT-DS-104: throttled - repeated wrong passwords lock this check for a while
+    require_once "../../includes/reauth_throttle.php";
+    $pw_state = reauthCheckPassword($mysqli, (int) $session_user_id, (string) ($pw_check['user_password'] ?? ''), (string) $current_password, 'password change');
+    if ($pw_state !== 'ok') {
+        flash_alert($pw_state === 'locked' ? 'Too many wrong passwords - try again in a few minutes' : 'Current password is incorrect', 'error');
         redirect('user_security.php');
     }
 
@@ -163,22 +201,24 @@ if (isset($_POST['edit_your_user_password'])) {
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
     $config_app_name = sanitizeInput($config_app_name);
+    $session_company_name = sanitizeInput($session_company_name);   // IT-RT13: the whole body is un-escaped below, so every value in it must be escaped
 
-    if (!empty($config_smtp_host)){
+    if (!empty($config_smtp_host) || !empty($config_smtp_provider)) {   // IT-RT13: as above
 
         $details = "Your password was changed.";
 
         $subject = "$config_app_name account update confirmation for $name";
         $body = "Hi $name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>$details</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name";
 
+        // IT-RT12: every value above went through sanitizeInput() (O\'Brien): the queue binds its values, so they go in as typed (as login.php does)
         $data = [
             [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $user_email,
+                'from' => mailTemplateUndoSqlEscape((string) $config_mail_from_email),
+                'from_name' => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+                'recipient' => mailTemplateUndoSqlEscape((string) $user_email),
                 'recipient_name' => $name,
-                'subject' => $subject,
-                'body' => $body
+                'subject' => mailTemplateUndoSqlEscape((string) $subject),
+                'body' => mailTemplateUndoSqlEscape((string) $body)
             ]
         ];
         $mail = addToMailQueue($data);
@@ -191,13 +231,19 @@ if (isset($_POST['edit_your_user_password'])) {
 
     // A changed password signs the user out everywhere (this browser too: the page below logs out) and ends remember-me cookies.
     $sessions_ended = secSessionsOnPasswordChange($mysqli, $session_user_id, null);
+    userRevokeBearerCredentials($mysqli, (int) $session_user_id, null, (string) $session_ip);   // mobile / MCP / portal tokens do not survive a password change (IT-DS-17); IT-RT13: the owner's recognised addresses stay when this is made from one
     \ITFlow\Audit\AuditService::record('auth.password_changed', $session_user_id, 'user', $session_user_id, 'success', "$session_name changed their password", ['sessions_revoked' => $sessions_ended]);
 
     logAction("User Account", "Edit", "$session_name changed their password");
 
     flash_alert("Your password was updated");
 
-    redirect('post.php?logout');
+    // IT-RT3: the sessions were just revoked, this one included, so the next request would be caught by the session check and sent to the sign-in page with
+    // last_visited = this sign-out URL (which later showed a 'Sign out?' page after the next sign-in). End this session here instead, as post/logout.php does.
+    logoutAuthorise();
+    $_GET['logout'] = '1';
+    require __DIR__ . '/../../../post/logout.php';
+    exit;
 }
 
 /*
@@ -302,14 +348,42 @@ if (isset($_POST['enable_mfa'])) {
     require_once "../../plugins/totp/totp.php";
 
     // Grab the code from the user
-    $verify_code = trim($_POST['verify_code']);
+    $verify_code = is_string($_POST['verify_code'] ?? null) ? trim($_POST['verify_code']) : '';   // IT-RT2: verify_code[] (an array) was a TypeError / HTTP 500
     // Ensure it's numeric
     if (!ctype_digit($verify_code)) {
         $verify_code = '';
     }
 
     // Grab the secret from the session
-    $token = $_SESSION['mfa_token'] ?? '';
+    $token = (string) ($_SESSION['mfa_token'] ?? '');
+
+    // IT-DS-4: needs the server-generated pending seed, the current factor when MFA is already on, and the account password
+    require_once "../../includes/mfa_enrol_guard.php";
+    $enrol_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_token, user_password, user_auth_method FROM users WHERE user_id = $session_user_id"));
+    $enrol_enrolled = (string) ($enrol_row['user_token'] ?? '') !== '';
+    $enrol_current_code = is_string($_POST['current_code'] ?? null) ? trim($_POST['current_code']) : '';   // IT-RT3: current_code[] was a TypeError / HTTP 500 (it is cast like verify_code)
+    $enrol_pw_required = (string) ($enrol_row['user_password'] ?? '') !== '' && strtolower((string) ($enrol_row['user_auth_method'] ?? 'local')) === 'local';
+    // IT-RT3: the password is checked FIRST (and throttled); the current factor is only looked at once it passed. A single-use recovery code used to be
+    // consumed by a request that then failed the password check, and a hijacked session could guess the current code without any throttle.
+    require_once "../../includes/reauth_throttle.php";
+    $enrol_pw_ok = $enrol_pw_required && reauthCheckPassword($mysqli, (int) $session_user_id, (string) $enrol_row['user_password'], is_string($_POST['current_password'] ?? null) ? $_POST['current_password'] : '', 'MFA enrolment') === 'ok';
+    $enrol_factor_ok = false;
+    if ($enrol_enrolled && $enrol_current_code !== '' && (!$enrol_pw_required || $enrol_pw_ok) && !reauthIsLocked($mysqli, (int) $session_user_id)) {
+        $enrol_secret = secUserTotpSecret($enrol_row['user_token'] ?? '', (int) $session_user_id);
+        $enrol_factor_ok = TokenAuth6238::verifyOnce($enrol_secret, $enrol_current_code)
+            || (secLooksLikeRecoveryCode($enrol_current_code) && secRecoveryCodeConsume($mysqli, $session_user_id, $enrol_current_code, (string) getIP()));
+        if (!$enrol_factor_ok) {
+            reauthRecordFailure((int) $session_user_id, 'MFA enrolment (second factor)');   // counts toward the same 5-in-10-minutes lock as a wrong password
+        }
+    }
+    $enrol_refusal = mfaEnrolRefusal($token, $enrol_enrolled, $enrol_factor_ok, $enrol_pw_required, $enrol_pw_ok);
+    if ($enrol_refusal !== null) {
+        if ($enrol_refusal === 'no_pending_seed') {
+            unset($_SESSION['mfa_token']);
+        }
+        flash_alert($enrol_refusal === 'password_required' ? 'Current password is incorrect - MFA was not changed' : 'MFA could not be changed: reload the page and confirm with your current code', 'error');
+        redirect('user_security.php');
+    }
 
     // Verify
     if (TokenAuth6238::verify($token, $verify_code)) {
@@ -327,8 +401,8 @@ if (isset($_POST['enable_mfa'])) {
         $_SESSION['new_recovery_codes'] = secRecoveryCodesGenerate($mysqli, $session_user_id);
         \ITFlow\Audit\AuditService::record('auth.recovery_codes_generated', $session_user_id, 'user', $session_user_id, 'success', "$session_name turned on MFA and received recovery codes");
 
-        // Delete any existing MFA tokens - these browsers should be re-validated
-        mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+        // Other sessions, remember-me browsers, mobile / MCP tokens were issued without this second factor: re-validate them (IT-DS-17)
+        userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_enabled');
 
         logAction("User Account", "Edit", "$session_name enabled MFA on their account");
 
@@ -377,12 +451,14 @@ if (isset($_POST['disable_mfa'])){
     require_once "../../plugins/totp/totp.php";
     $own_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_token FROM users WHERE user_id = $session_user_id"));
     $own_totp_secret = secUserTotpSecret($own_row['user_token'] ?? '', (int) $session_user_id);
-    $current_code = trim($_POST['current_code'] ?? '');
-    $code_ok = !empty($current_code) && (
+    $current_code = is_string($_POST['current_code'] ?? null) ? trim($_POST['current_code']) : '';   // IT-RT3: current_code[] was a TypeError / HTTP 500
+    require_once "../../includes/reauth_throttle.php";
+    $code_ok = !empty($current_code) && !reauthIsLocked($mysqli, (int) $session_user_id) && (
         TokenAuth6238::verifyOnce($own_totp_secret, $current_code)
         || (secLooksLikeRecoveryCode($current_code) && secRecoveryCodeConsume($mysqli, $session_user_id, $current_code, (string) getIP()))
     );
     if (!$code_ok) {
+        reauthRecordFailure((int) $session_user_id, 'turning MFA off (second factor)');   // IT-RT3: the same throttle as a wrong password
         flash_alert("Incorrect code - MFA was not disabled", 'error');
         redirect('user_security.php');
     }
@@ -391,27 +467,29 @@ if (isset($_POST['disable_mfa'])){
     secRecoveryCodesDelete($mysqli, $session_user_id);
     \ITFlow\Audit\AuditService::record('auth.mfa_disabled', $session_user_id, 'user', $session_user_id, 'success', "$session_name turned off MFA");
 
-    // Delete any existing MFA tokens - these browsers should be re-validated
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+    // Every other way into the account ends when the second factor goes away (IT-DS-17)
+    userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'mfa_disabled');
 
     // Sanitize Config Vars from get_settings.php and Session Vars from check_login.php
     $config_mail_from_name = sanitizeInput($config_mail_from_name);
     $config_mail_from_email = sanitizeInput($config_mail_from_email);
     $config_app_name = sanitizeInput($config_app_name);
+    $session_company_name = sanitizeInput($session_company_name);   // IT-RT13: the whole body is un-escaped below, so every value in it must be escaped
 
     // Email notification
-    if (!empty($config_smtp_host)) {
+    if (!empty($config_smtp_host) || !empty($config_smtp_provider)) {   // IT-RT13: as above
         $subject = "$config_app_name account update confirmation for $session_name";
         $body = "Hi $session_name, <br><br>Your $config_app_name account has been updated, details below: <br><br> <b>2FA was disabled.</b> <br><br> If you did not perform this change, contact your $config_app_name administrator immediately. <br><br>Thanks, <br>$config_app_name<br>$session_company_name";
 
+        // IT-RT12: every value above went through sanitizeInput() (O\'Brien): the queue binds its values, so they go in as typed (as login.php does)
         $data = [
             [
-                'from' => $config_mail_from_email,
-                'from_name' => $config_mail_from_name,
-                'recipient' => $session_email,
+                'from' => mailTemplateUndoSqlEscape((string) $config_mail_from_email),
+                'from_name' => mailTemplateUndoSqlEscape((string) $config_mail_from_name),
+                'recipient' => mailTemplateUndoSqlEscape((string) $session_email),
                 'recipient_name' => $session_name,
-                'subject' => $subject,
-                'body' => $body
+                'subject' => mailTemplateUndoSqlEscape((string) $subject),
+                'body' => mailTemplateUndoSqlEscape((string) $body)
             ]
             ];
         $mail = addToMailQueue($data);
@@ -431,8 +509,11 @@ if (isset($_POST['regenerate_recovery_codes'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     $own = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_password, user_token FROM users WHERE user_id = $session_user_id"));
-    if (!$own || !password_verify((string) ($_POST['current_password'] ?? ''), (string) $own['user_password'])) {
-        flash_alert('Current password is incorrect', 'error');
+    // IT-DS-104: throttled
+    require_once "../../includes/reauth_throttle.php";
+    $own_state = reauthCheckPassword($mysqli, (int) $session_user_id, (string) ($own['user_password'] ?? ''), (string) ($_POST['current_password'] ?? ''), 'recovery code regeneration');
+    if ($own_state !== 'ok') {
+        flash_alert($own_state === 'locked' ? 'Too many wrong passwords - try again in a few minutes' : 'Current password is incorrect', 'error');
         redirect('user_security.php');
     }
     if (empty($own['user_token'])) {
@@ -484,11 +565,15 @@ if (isset($_POST['sign_out_everywhere'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     $ended = secSessionRevokeAll($mysqli, $session_user_id, null, 'sign_out_everywhere');
-    mysqli_query($mysqli, "DELETE FROM remember_tokens WHERE remember_token_user_id = $session_user_id");
+    userRevokeOtherLogins($mysqli, (int) $session_user_id, null, 'sign_out_everywhere');   // also mobile / portal API tokens and MCP grants (IT-DS-17)
     logAction("User Account", "Edit", "$session_name signed out of every session ($ended)");
     \ITFlow\Audit\AuditService::record('auth.sign_out_everywhere', $session_user_id, 'user', $session_user_id, 'success', "$session_name signed out of every session", ['sessions' => $ended]);
 
-    redirect('post.php?logout');
+    // IT-RT3: see the password change above: end this session here, do not leave a revoked one to be bounced through the sign-in page.
+    logoutAuthorise();
+    $_GET['logout'] = '1';
+    require __DIR__ . '/../../../post/logout.php';
+    exit;
 }
 
 if (isset($_POST['revoke_your_2fa_remember_tokens'])) {
@@ -536,6 +621,7 @@ if (isset($_GET['delete_passkey'])) {
         $pk_name = sanitizeInput($pk['passkey_name']);
         mysqli_query($mysqli, "DELETE FROM user_passkeys WHERE passkey_id = $passkey_id AND passkey_user_id = $session_user_id");
         logAction("Passkey", "Delete", "$session_name removed passkey '$pk_name'");
+        userRevokeOtherLogins($mysqli, (int) $session_user_id, (int) ($_SESSION['sec_row'] ?? 0) ?: null, 'passkey_removed');   // IT-DS-17
         flash_alert("Passkey <strong>$pk_name</strong> removed", 'error');
     }
 

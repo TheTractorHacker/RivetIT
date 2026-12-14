@@ -132,7 +132,7 @@ if (isset($_POST['send_outtake_email'])) {
         email_queued_at      = NOW()");
 
     logAction("Outtake", "Email", "Sent outtake signing link for ticket $ticket_num to {$row['contact_email']}", $client_id, $ticket_id);
-    flash_alert("Signing link emailed to <strong>{$row['contact_email']}</strong>.", "success");
+    flash_alert("Signing link emailed to <strong>" . htmlspecialchars((string) $row['contact_email'], ENT_QUOTES, 'UTF-8') . "</strong>.", "success");
     redirect();
 }
 

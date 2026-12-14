@@ -72,6 +72,34 @@ function comet_normalize_url(string $url): string {
     return $url;
 }
 
+// ── TLS verification (IT-DS-136) ──────────────────────────────────────────────
+// Verification was always off, so an on-path attacker could read the Comet admin password and TOTP code. It is now a platform setting:
+//   comet_verify_tls   '1' (default for new installs) verifies the server certificate and host name; '0' is the legacy behaviour kept for
+//                      installs that already had Comet configured when this shipped (the migration writes '0' for them) until an admin turns it on
+//   comet_ca_bundle    optional path to a PEM CA bundle (for a Comet server with a private CA / self-signed certificate)
+function comet_verify_tls_enabled(): bool {
+    global $mysqli;
+    if (!isset($mysqli) || !class_exists(\ITFlow\Platform\PlatformSettings::class)) {
+        return true;
+    }
+    return \ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_verify_tls', '1') !== '0';
+}
+
+/** cURL options for the Comet HTTPS requests, according to the verification setting. */
+function comet_tls_curl_options(): array {
+    global $mysqli;
+    if (!comet_verify_tls_enabled()) {
+        return [CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0];
+    }
+    $opts = [CURLOPT_SSL_VERIFYPEER => true, CURLOPT_SSL_VERIFYHOST => 2];
+    $bundle = isset($mysqli) && class_exists(\ITFlow\Platform\PlatformSettings::class)
+        ? trim(\ITFlow\Platform\PlatformSettings::get($mysqli, 'comet_ca_bundle', '')) : '';
+    if ($bundle !== '' && is_file($bundle) && is_readable($bundle)) {
+        $opts[CURLOPT_CAINFO] = $bundle;
+    }
+    return $opts;
+}
+
 // ── Core HTTP request ─────────────────────────────────────────────────────────
 function comet_api(string $endpoint, array $extra = []): ?array {
     global $config_comet_server_url, $config_comet_admin_user,
@@ -87,7 +115,7 @@ function comet_api(string $endpoint, array $extra = []): ?array {
         $auth = ['Username' => $config_comet_admin_user, 'AuthType' => 'SessionKey', 'SessionKey' => $session_key];
     } elseif (!empty($config_comet_totp_secret)) {
         // Authenticate with password + TOTP code, then get and cache a session key
-        require_once $_SERVER['DOCUMENT_ROOT'] . '/plugins/totp/totp.php';
+        require_once dirname(__DIR__) . '/plugins/totp/totp.php';
         $code = TokenAuth6238::getTokenCode($config_comet_totp_secret);
         $auth = ['Username' => $config_comet_admin_user, 'AuthType' => 'PasswordTOTP',
                  'Password' => $config_comet_admin_pass, 'TOTP' => $code];
@@ -105,11 +133,9 @@ function comet_api(string $endpoint, array $extra = []): ?array {
         CURLOPT_POSTFIELDS     => $body,
         CURLOPT_HTTPHEADER     => ['Content-Type: application/x-www-form-urlencoded'],
         CURLOPT_RETURNTRANSFER => true,
-        CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0,
         CURLOPT_TIMEOUT        => 15,
         CURLOPT_CONNECTTIMEOUT => 5,
-    ]);
+    ] + comet_tls_curl_options());
     $resp     = curl_exec($ch);
     $code     = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curl_err = curl_error($ch);
@@ -141,7 +167,7 @@ function comet_start_session(): bool {
     }
 
     if (!empty($config_comet_totp_secret)) {
-        require_once $_SERVER['DOCUMENT_ROOT'] . '/plugins/totp/totp.php';
+        require_once dirname(__DIR__) . '/plugins/totp/totp.php';
         $code = TokenAuth6238::getTokenCode($config_comet_totp_secret);
         $auth = ['Username' => $config_comet_admin_user, 'AuthType' => 'PasswordTOTP',
                  'Password' => $config_comet_admin_pass, 'TOTP' => $code];
@@ -156,9 +182,9 @@ function comet_start_session(): bool {
     curl_setopt_array($ch, [
         CURLOPT_POST => true, CURLOPT_POSTFIELDS => $body,
         CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded'],
-        CURLOPT_RETURNTRANSFER => true, CURLOPT_SSL_VERIFYPEER => false,
-        CURLOPT_SSL_VERIFYHOST => 0, CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
-    ]);
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT => 10, CURLOPT_CONNECTTIMEOUT => 5,
+    ] + comet_tls_curl_options());
     $raw      = curl_exec($ch);
     $code     = curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $curl_err = curl_error($ch);
@@ -217,7 +243,23 @@ function comet_get_jobs_for_user(string $username): ?array {
 }
 
 function comet_get_jobs_recent(): ?array {
-    return comet_api('/api/v1/admin/get-jobs-recent');
+    $jobs = comet_api('/api/v1/admin/get-jobs-recent');
+    return is_array($jobs) ? comet_newest_job_per_device($jobs) : $jobs;
+}
+
+// get-jobs-recent returns every job of the last ~24 h. Feeding all of them to comet_process_job() made a
+// failed job followed by a later success open and close a ticket on every cron run (IT-DS-31), so the polling
+// fallback only looks at the newest job of each (user, device): that one decides whether the device is failing.
+function comet_newest_job_per_device(array $jobs): array {
+    $newest = [];
+    foreach ($jobs as $j) {
+        if (!is_array($j)) continue;
+        $key = (string) ($j['Username'] ?? '') . "\0" . (string) ($j['DeviceID'] ?? '');
+        if (!isset($newest[$key]) || (int) ($j['StartTime'] ?? 0) > (int) ($newest[$key]['StartTime'] ?? 0)) {
+            $newest[$key] = $j;
+        }
+    }
+    return array_values($newest);
 }
 
 // ── Status helpers ────────────────────────────────────────────────────────────
@@ -443,6 +485,10 @@ function comet_process_job(array $job): array {
             // Alert was recorded with auto-ticketing off: nothing to reply to or close.
             return ['action' => 'alert_resolved', 'ticket_id' => 0, 'device_name' => $dev_name];
         }
+        require_once __DIR__ . '/ticket_outtake_gate.php';
+        if (ticketSystemCloseBlocked($mysqli, (int) $tid)) {
+            return ['action' => 'ticket_close_skipped', 'ticket_id' => $tid, 'device_name' => $dev_name];   // RR4-2b: unsigned outtake, stays open
+        }
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET
             ticket_reply = 'Backup succeeded — device is healthy again. Ticket auto-resolved by Comet integration.',
             ticket_reply_type = 'Internal',
@@ -452,8 +498,9 @@ function comet_process_job(array $job): array {
         // Resolved is an immediate alias for Closed everywhere else in this app -
         // match that here too instead of leaving the ticket stuck at status 4
         // relying on the slow cron-based auto-close.
-        $comet_resolved_status_id = resolveTicketStatusId(4);
-        mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $comet_resolved_status_id, ticket_resolved_at = NOW(), ticket_closed_at = NOW() WHERE ticket_id = $tid");
+        require_once __DIR__ . '/ticket_outtake_gate.php';
+        $comet_resolved_status_id = ticketClosedStatusId($mysqli);   // RR4-2: by NAME, not the literal id 4
+        mysqli_query($mysqli, "UPDATE tickets SET " . ticketCloseSetSql($mysqli, null, $comet_resolved_status_id) . " WHERE ticket_id = $tid");
         slaStampResponseIfMissing($mysqli, $tid);
 
         return ['action' => 'ticket_resolved', 'ticket_id' => $tid, 'device_name' => $dev_name];

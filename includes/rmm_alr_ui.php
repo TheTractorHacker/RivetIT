@@ -395,7 +395,7 @@ function rivetRmmAlrFilterForm(array $vm): string
 {
     $f = $vm['filters'];
     $sel = static function (string $id, string $label, array $opts, string $cur): string {
-        $o = '<div class="col-6 ' . ($id === 'state' ? 'col-md-3' : 'col-md-2') . '"><label class="form-label small mb-1" for="' . $id . '">' . rmmH($label) . '</label><select class="form-select form-select-sm" id="' . $id . '" name="' . $id . '">';
+        $o = '<div class="col-6 ' . ($id === 'state' ? 'col-md-3' : 'col-md-2') . '"><label class="form-label small mb-1" for="' . $id . '">' . rmmH($label) . '</label><select class="form-select form-select-sm select2" id="' . $id . '" name="' . $id . '">';
         foreach ($opts as $v => $t) {
             $o .= '<option value="' . rmmH((string) $v) . '"' . ((string) $v === $cur ? ' selected' : '') . '>' . rmmH($t) . '</option>';
         }
@@ -702,7 +702,7 @@ function rivetRmmAlrZoneSelect(string $id, string $name, string $selected, strin
 {
     $z = rivetRmmAlrZones($default);
     $opt = static fn (string $zone): string => '<option value="' . rmmH($zone) . '"' . ($zone === $selected ? ' selected' : '') . '>' . rmmH($zone) . '</option>';
-    $o = '<select class="form-select" id="' . rmmH($id) . '" name="' . rmmH($name) . '"><optgroup label="Common">';
+    $o = '<select class="form-select select2" id="' . rmmH($id) . '" name="' . rmmH($name) . '"><optgroup label="Common">';
     foreach ($z['common'] as $zone) {
         $o .= $opt($zone);
     }
@@ -754,7 +754,7 @@ function rivetRmmAlrWindowForm(array $vm): string
         . '<div class="form-check"><input class="form-check-input" type="radio" id="w-mode-mute" name="mode" value="mute"' . (($w['mode'] ?? 'mute') === 'mute' ? ' checked' : '') . '><label class="form-check-label" for="w-mode-mute"><strong>Mute.</strong> Alerts that would open are held back, and open after the window if the check is still bad. Escalation pauses. Scripts still run.</label></div>'
         . '<div class="form-check"><input class="form-check-input" type="radio" id="w-mode-suppress" name="mode" value="suppress"' . (($w['mode'] ?? '') === 'suppress' ? ' checked' : '') . '><label class="form-check-label" for="w-mode-suppress"><strong>Suppress.</strong> Results are recorded but not evaluated. Scheduled scripts for the device also pause until the window ends.</label></div></div>'
         . '<div class="col-md-6">' . $picker . ($reasons !== '' ? '<ul class="form-text small mb-0 ps-3">' . $reasons . '</ul>' : '') . '</div>'
-        . '<div class="col-md-6"><label class="form-label" for="w-kind">Schedule</label><select class="form-select" data-company-tz="' . rmmH(rivetCompanyTimezone()) . '" id="w-kind" name="kind"><option value="once"' . ($kind === 'once' ? ' selected' : '') . '>One time</option><option value="recurring"' . ($kind === 'recurring' ? ' selected' : '') . '>Repeating</option></select></div>'
+        . '<div class="col-md-6"><label class="form-label" for="w-kind">Schedule</label><select class="form-select select2" data-company-tz="' . rmmH(rivetCompanyTimezone()) . '" id="w-kind" name="kind"><option value="once"' . ($kind === 'once' ? ' selected' : '') . '>One time</option><option value="recurring"' . ($kind === 'recurring' ? ' selected' : '') . '>Repeating</option></select></div>'
         . '<div class="col-12"><label class="form-label" for="w-tz">Time zone</label>' . rivetRmmAlrZoneSelect('w-tz', 'timezone', $zone, $vm['default_zone'])
         . '<div class="form-text">Times below are in this time zone. The company time zone is shown under each box.</div></div>'
         // one time
@@ -765,7 +765,7 @@ function rivetRmmAlrWindowForm(array $vm): string
         . '<div class="col-12 form-text">A one-time window can last up to 366 days.</div></div></div>'
         // repeating
         . '<div class="col-12" data-rmm-when="#w-kind=recurring"><div class="row g-3">'
-        . '<div class="col-md-4"><label class="form-label" for="recur_freq">Repeats</label><select class="form-select" id="recur_freq" name="recur_freq">'
+        . '<div class="col-md-4"><label class="form-label" for="recur_freq">Repeats</label><select class="form-select select2" id="recur_freq" name="recur_freq">'
         . implode('', array_map(static fn ($v, $t) => '<option value="' . $v . '"' . (($w['recur_freq'] ?? 'weekly') === $v ? ' selected' : '') . '>' . $t . '</option>', ['daily', 'weekly', 'monthly'], ['Every day', 'Every week', 'Every month'])) . '</select></div>'
         . '<div class="col-md-4"><label class="form-label" for="recur_interval">Every N (days, weeks or months)</label><input class="form-control" type="number" min="1" max="52" id="recur_interval" name="recur_interval" value="' . (int) ($w['recur_interval'] ?? 1) . '"></div>'
         . '<div class="col-md-2"><label class="form-label" for="local_start">Starts at</label><input class="form-control" type="time" id="local_start" name="local_start" value="' . rmmH($w['local_start'] ?? '22:00') . '"></div>'
@@ -871,7 +871,7 @@ function rivetRmmAlrTargetRow(array $dir, ?array $t, string $si, string $ti): st
     $type = $t['type'] ?? 'user';
     $ref = (string) ($t['ref'] ?? '');
     $n = 'steps[' . $si . '][targets][' . $ti . ']';
-    $users = '<select class="form-select form-select-sm" name="' . $n . '[ref_user]" aria-label="Person">';
+    $users = '<select class="form-select form-select-sm select2" name="' . $n . '[ref_user]" aria-label="Person">';
     foreach ($dir['users'] as $id => $name) {
         $users .= '<option value="' . $id . '"' . ($type === 'user' && $ref === (string) $id ? ' selected' : '') . '>' . rmmH($name) . '</option>';
     }
@@ -879,14 +879,14 @@ function rivetRmmAlrTargetRow(array $dir, ?array $t, string $si, string $ti): st
         $users .= '<option value="' . (int) $ref . '" selected>user #' . (int) $ref . ' (inactive)</option>';
     }
     $users .= '</select>';
-    $roles = '<select class="form-select form-select-sm" name="' . $n . '[ref_group]" aria-label="Role">';
+    $roles = '<select class="form-select form-select-sm select2" name="' . $n . '[ref_group]" aria-label="Role">';
     foreach ($dir['roles'] as $id => $name) {
         $roles .= '<option value="' . $id . '"' . ($type === 'group' && $ref === (string) $id ? ' selected' : '') . '>' . rmmH($name) . '</option>';
     }
     $roles .= '</select>';
 
     return '<div class="d-flex flex-wrap align-items-center mb-1 rmm-alr-target" data-alr-index="' . rmmH($ti) . '" style="gap:6px">'
-        . '<select class="form-select form-select-sm w-auto" name="' . $n . '[type]" data-alr-type="1" aria-label="Who to notify"><option value="user"' . ($type === 'user' ? ' selected' : '') . '>A person</option>'
+        . '<select class="form-select form-select-sm w-auto select2" name="' . $n . '[type]" data-alr-type="1" aria-label="Who to notify"><option value="user"' . ($type === 'user' ? ' selected' : '') . '>A person</option>'
         . '<option value="group"' . ($type === 'group' ? ' selected' : '') . '>Everyone with a role</option><option value="email"' . ($type === 'email' ? ' selected' : '') . '>An email address</option></select>'
         . '<span data-alr-ref="user">' . $users . '</span><span data-alr-ref="group">' . $roles . '</span>'
         . '<span data-alr-ref="email"><input class="form-control form-control-sm" type="email" name="' . $n . '[ref_email]" maxlength="200" placeholder="noc@example.com" aria-label="Email address" value="' . rmmH($type === 'email' ? $ref : '') . '"></span>'
@@ -928,7 +928,7 @@ function rivetRmmAlrPolicyForm(array $vm): string
         . '<form method="post" action="/agent/post/' . RIVET_RMM_ALR_HANDLER . '.php" data-rmm-once="1">' . rivetRmmAutoHidden($vm['csrf'], '/agent/rmm_escalations.php')
         . '<input type="hidden" name="action" value="save_escalation"><input type="hidden" name="policy_id" value="' . (int) ($p['policy_id'] ?? 0) . '">'
         . '<div class="row g-3"><div class="col-md-6"><label class="form-label" for="p-name">Name</label><input class="form-control" id="p-name" name="name" maxlength="100" required value="' . rmmH($p['name'] ?? '') . '"></div>'
-        . '<div class="col-md-6"><label class="form-label" for="p-min">Alerts it applies to</label><select class="form-select" id="p-min" name="min_severity"><option value="warn"' . ($min === 'warn' ? ' selected' : '') . '>Warning and critical alerts</option>'
+        . '<div class="col-md-6"><label class="form-label" for="p-min">Alerts it applies to</label><select class="form-select select2" id="p-min" name="min_severity"><option value="warn"' . ($min === 'warn' ? ' selected' : '') . '>Warning and critical alerts</option>'
         . '<option value="crit"' . ($min === 'crit' ? ' selected' : '') . '>Critical alerts only</option></select></div>'
         . '<div class="col-md-6">' . $picker . '<div class="form-text">When several policies fit a device, the most specific one is used (device, group, tag, site, department, all).</div></div>'
         . '<div class="col-md-3"><label class="form-label" for="p-rep">Repeat every (minutes)</label><input class="form-control" type="number" min="0" max="10080" id="p-rep" name="repeat_every_min" value="' . (int) ($p['repeat_every_min'] ?? 0) . '"><div class="form-text">0 for no repeat, otherwise 5 or more. The last step is repeated.</div></div>'
@@ -1117,7 +1117,7 @@ function rivetRmmAlrPanelHtml(array $pv): string
             $body .= '<p class="small text-muted mb-0">There is no other device in this department to depend on.</p>';
         } else {
             $body .= '<form method="post" action="/agent/post/' . RIVET_RMM_ALR_HANDLER . '.php" class="row g-2 align-items-end">' . rivetRmmAutoHidden($csrf, $ret) . '<input type="hidden" name="action" value="set_parent"><input type="hidden" name="device_id" value="' . $dev . '">'
-                . '<div class="col-md-6"><label class="form-label small mb-1" for="alr-parent">Depends on</label><select class="form-select form-select-sm" id="alr-parent" name="parent_device_id">' . $opts . '</select></div>'
+                . '<div class="col-md-6"><label class="form-label small mb-1" for="alr-parent">Depends on</label><select class="form-select form-select-sm select2" id="alr-parent" name="parent_device_id">' . $opts . '</select></div>'
                 . '<div class="col-auto"><button type="submit" class="btn btn-sm btn-primary">Save parent</button></div></form>';
         }
         if ($p !== null) {
@@ -1204,7 +1204,7 @@ function rivetRmmAlrThresholdsHtml(array $pv, string $ret): string
         }
         $form = $eff ?? $t['defined'];
         $opt = static function (string $name, string $cur, string $label) use ($key): string {
-            $s = '<select class="form-select form-select-sm" name="' . $name . '" aria-label="' . rmmH($label) . '">';
+            $s = '<select class="form-select form-select-sm select2" name="' . $name . '" aria-label="' . rmmH($label) . '">';
             foreach (RIVET_RMM_ALR_OPS as $v => $w) {
                 $s .= '<option value="' . $v . '"' . ($cur === $v ? ' selected' : '') . '>' . $w . '</option>';
             }

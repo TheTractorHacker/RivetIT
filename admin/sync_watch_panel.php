@@ -37,13 +37,17 @@ $sw_alert_ts = function (string $key) use ($mysqli): ?string {
         <h3 class="card-title"><i class="fas fa-fw fa-sync-alt me-2"></i>Integration sync watch</h3>
     </div>
     <div class="card-body">
-        <p class="text-muted small mb-2">
+        <p class="text-muted small mb-1">Watches every enabled integration sync and mails when one is failing, stale or dormant.</p>
+        <details class="sw-help mb-3">
+            <summary class="small">How the watch works: states and alerts</summary>
+        <p class="text-muted small mb-0 mt-2">
             Watches every enabled RMM, Intune, UniFi and ManageEngine MDM integration, and the scheduled Entra directory sync and Entra groups/licenses/Intune-details syncs (only while their schedule is switched on), through its sync log. A preview (dry run) never counts as a run. <strong>Failing</strong>: its last
             <?= (int) RecoverySettings::get($mysqli, 'sync_error_threshold') ?> runs all ended in a real error. <strong>Stale</strong>: no run in three times its expected interval.
             <strong>Dormant</strong>: its newest run is more than <?= (int) RecoverySettings::get($mysqli, 'sync_dormant_days') ?> days old, so it is treated as no longer running and nothing is mailed.
             <strong>Muted</strong>: you silenced it. A problem is mailed at most once every <?= RecoveryAlerts::repeatHours($mysqli) ?> hours, and a recovery once.
             A sync run by an external script should write to <code>rmm_sync_log</code> / <code>unifi_sync_log</code> / <code>mdm_sync_log</code>, or you can declare how often it runs here.
         </p>
+        </details>
         <?php if ($sw_rows === []): ?>
             <div class="text-muted">No enabled RMM, Intune, UniFi or ManageEngine MDM integration to watch.</div>
         <?php else: ?>
@@ -56,7 +60,7 @@ $sw_alert_ts = function (string $key) use ($mysqli): ?string {
             <div class="alert alert-warning py-2">Run the database update (Admin &gt; Update) to switch on Mute and the expected-interval override.</div>
         <?php endif; ?>
         <div class="table-responsive">
-            <table class="table table-sm table-striped mb-0 align-middle">
+            <table class="table table-sm table-striped mb-0 align-middle sw-table">
                 <thead><tr><th>Integration</th><th>State</th><th>Last run</th><th>Expected</th><th>Why</th><th style="min-width:210px">Controls</th></tr></thead>
                 <tbody>
                 <?php foreach ($sw_rows as $w):
@@ -71,17 +75,17 @@ $sw_alert_ts = function (string $key) use ($mysqli): ?string {
                     $curVal = $curS === null ? '' : ($curUnit === 'd' ? $curS / 86400 : ($curUnit === 'h' ? $curS / 3600 : (int) round($curS / 60)));
                 ?>
                     <tr>
-                        <td><strong><?= nullable_htmlentities($w['label']) ?></strong> <?= nullable_htmlentities($w['name']) ?></td>
-                        <td><span class="badge text-bg-<?= $cls ?>"><?= $txt ?></span>
+                        <td data-label="Integration"><strong><?= nullable_htmlentities($w['label']) ?></strong> <?= nullable_htmlentities($w['name']) ?></td>
+                        <td data-label="State"><span class="badge text-bg-<?= $cls ?>"><?= $txt ?></span>
                             <?php if ($w['state'] === 'muted'): ?><small class="d-block text-muted">would be <?= nullable_htmlentities($sw_badge[$w['underlying']][1] ?? $w['underlying']) ?></small><?php endif; ?></td>
-                        <td class="text-nowrap"><?= nullable_htmlentities($sw_ago($w['last_ts'], $w['now'])) ?>
+                        <td data-label="Last run" class="text-nowrap"><?= nullable_htmlentities($sw_ago($w['last_ts'], $w['now'])) ?>
                             <?php if ($w['last_status']): ?><small class="d-block text-muted"><?= nullable_htmlentities($w['last_status']) ?></small><?php endif; ?></td>
-                        <td class="text-nowrap"><?= $w['interval_min'] ? 'every ' . nullable_htmlentities(SyncWatch::human($w['interval_min'] * 60)) : '-' ?>
+                        <td data-label="Expected" class="text-nowrap"><?= $w['interval_min'] ? 'every ' . nullable_htmlentities(SyncWatch::human($w['interval_min'] * 60)) : '-' ?>
                             <small class="d-block text-muted"><?= nullable_htmlentities($src) ?></small></td>
-                        <td class="small"><?= nullable_htmlentities($w['detail']) ?>
+                        <td data-label="Why" class="small"><?= nullable_htmlentities($w['detail']) ?>
                             <?php if ($alerted): ?><small class="d-block text-muted">last alert sent <?= nullable_htmlentities($alerted) ?></small><?php endif; ?>
                             <?php if ($ov && $ov['note'] !== ''): ?><small class="d-block text-muted">note: <?= nullable_htmlentities($ov['note']) ?></small><?php endif; ?></td>
-                        <td>
+                        <td data-label="Controls">
                             <form action="post.php" method="post" class="d-flex flex-wrap gap-1 align-items-center m-0" id="<?= $formId ?>">
                                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                 <input type="hidden" name="sw_source" value="<?= nullable_htmlentities($w['source']) ?>">
@@ -96,7 +100,7 @@ $sw_alert_ts = function (string $key) use ($mysqli): ?string {
                                             title="Ignore every run so far. Nothing is deleted; the integration stays quiet until it runs again.">Forget history</button>
                                 <?php endif; ?>
                             </form>
-                            <details class="mt-1"><summary class="small text-muted">Expected interval</summary>
+                            <details class="mt-1 sw-interval"><summary class="btn btn-sm btn-outline-secondary">Expected interval</summary>
                                 <form action="post.php" method="post" class="mt-1 m-0">
                                     <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                                     <input type="hidden" name="sw_source" value="<?= nullable_htmlentities($w['source']) ?>">

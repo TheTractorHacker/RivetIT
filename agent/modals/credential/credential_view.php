@@ -1,6 +1,7 @@
 <?php
 
 require_once '../../../includes/modal_header.php';
+require_once '../../../includes/credential_reveal_markup.php';
 
 enforceUserPermission('module_credential');
 
@@ -17,24 +18,19 @@ $credential_uri          = nullable_htmlentities($row['credential_uri']);
 $credential_uri_2        = nullable_htmlentities($row['credential_uri_2']);
 $credential_uri_link     = sanitize_url($row['credential_uri']);
 $credential_uri_2_link   = sanitize_url($row['credential_uri_2']);
-$credential_username     = nullable_htmlentities(decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username'));
-$credential_password_raw = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
-$credential_password     = nullable_htmlentities($credential_password_raw);
-$credential_otp_secret   = nullable_htmlentities(decryptOtpSecret($row['credential_otp_secret'] ?? '', $row['credential_id'] ?? null));
+// IT-DS-20: no secret is decrypted into this page. Username and password are masked placeholders fetched on demand from
+// agent/credential_reveal.php (step-up, reveal cap and audit apply there); only whether an OTP seed exists is read here.
+$credential_has_otp      = trim((string) ($row['credential_otp_secret'] ?? '')) !== '';
 $credential_note         = nullable_htmlentities($row['credential_note']);
 $credential_created_at   = nullable_htmlentities($row['credential_created_at']);
 
-if (empty($credential_otp_secret)) {
+if (!$credential_has_otp) {
     $otp_display = '<span class="text-muted">—</span>';
 } else {
     $otp_display = "<span class='otp-reveal-trigger' data-credential-id='$credential_id'><span id='otp_$credential_id'><button type='button' class='btn btn-sm btn-outline-secondary totp-show' data-totp-show='$credential_id' title='Show the one-time code'><i class='fas fa-shield-alt me-1' aria-hidden='true'></i>Show code</button></span></span>";
 }
 
 enforceClientAccess();
-
-if ($credential_password_raw !== null && $credential_password_raw !== '') {
-    \ITFlow\Audit\AuditService::record('vault.credential_revealed', $session_user_id, 'credential', $credential_id, 'revealed', "$session_name viewed credential $credential_name");
-}
 
 ob_start();
 ?>
@@ -65,29 +61,14 @@ ob_start();
             <tr>
                 <td class="text-muted" style="width:130px;white-space:nowrap;"><i class="fas fa-fw fa-user me-1"></i><?= $is_api_key ? 'Key ID' : 'Username' ?></td>
                 <td>
-                    <?php if ($credential_username) { ?>
-                        <span class="cred-cell">
-                            <span class="cred-text" id="cred-username-<?= $credential_id ?>"><?= $credential_username ?></span>
-                            <button class="btn btn-sm cred-btn clipboardjs" type="button" title="Copy username" data-clipboard-text="<?= $credential_username ?>"><i class="far fa-copy"></i></button>
-                        </span>
-                    <?php } else { ?>
-                        <span class="text-muted">—</span>
-                    <?php } ?>
+                    <?= credentialRevealControl($credential_id, 'username') ?>
                 </td>
             </tr>
 
             <tr>
                 <td class="text-muted"><i class="fas fa-fw fa-lock me-1"></i><?= $is_api_key ? 'API Key' : 'Password' ?></td>
                 <td>
-                    <?php if ($credential_password_raw) { ?>
-                        <span class="cred-cell">
-                            <span class="cred-mask" id="cred-pw-<?= $credential_id ?>" data-pw="<?= htmlspecialchars($credential_password_raw, ENT_QUOTES, 'UTF-8') ?>">••••••••</span>
-                            <button id="cred-pw-toggle-<?= $credential_id ?>" class="btn btn-sm cred-btn" type="button" title="Show / hide"><i class="far fa-eye"></i></button>
-                            <button class="btn btn-sm cred-btn clipboardjs" type="button" title="Copy password" data-clipboard-text="<?= $credential_password ?>"><i class="far fa-copy"></i></button>
-                        </span>
-                    <?php } else { ?>
-                        <span class="text-muted">—</span>
-                    <?php } ?>
+                    <?= credentialRevealControl($credential_id, 'password') ?>
                 </td>
             </tr>
 
@@ -175,20 +156,6 @@ ob_start();
 </div>
 
 <script src="js/credential_show_otp_via_id.js"></script>
-<?php if ($credential_password_raw) { ?>
-<script nonce="<?= htmlspecialchars($csp_nonce ?? '', ENT_QUOTES) ?>">
-(function () {
-    var toggleBtn = document.getElementById('cred-pw-toggle-<?= $credential_id ?>');
-    var pwSpan = document.getElementById('cred-pw-<?= $credential_id ?>');
-    if (toggleBtn && pwSpan) {
-        toggleBtn.addEventListener('click', function () {
-            var hidden = pwSpan.textContent !== '••••••••';
-            pwSpan.textContent = hidden ? '••••••••' : pwSpan.dataset.pw;
-        });
-    }
-})();
-</script>
-<?php } ?>
 
 <?php
 require_once '../../../includes/modal_footer.php';

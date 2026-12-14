@@ -14,6 +14,37 @@
  * vaultReveal() holds all of that and takes the session as an array, so tests can drive it without HTTP.
  */
 
+if (!function_exists('vaultRevealLockAcquire')) {
+    /**
+     * RR3-6 / RR4-7: "count the user's reveals, decide, then record" is a check-then-insert; K concurrent sessions of one user (K browsers, each past the
+     * step-up) would each see the same count and each be allowed, disclosing K times the cap. The count and the inserts of the reveal events (guard, bulk export, the per-row reveal vaultReveal() and the API reveal) are
+     * therefore done under a per-user MariaDB advisory lock (GET_LOCK, connection-scoped, released at once on disconnect, so it cannot leak).
+     * FAILS CLOSED: when the lock cannot be taken within $timeoutSeconds the reveal/export is refused.
+     */
+    function vaultRevealLockName(\mysqli $mysqli, int $userId): string
+    {
+        $r = @mysqli_query($mysqli, 'SELECT DATABASE()');
+        $row = $r ? mysqli_fetch_row($r) : null;
+
+        return 'rivetit_vault_reveal_' . substr(sha1((string) ($row[0] ?? '')), 0, 12) . '_' . $userId;
+    }
+
+    function vaultRevealLockAcquire(\mysqli $mysqli, int $userId, int $timeoutSeconds = 3): bool
+    {
+        $name = mysqli_real_escape_string($mysqli, vaultRevealLockName($mysqli, $userId));
+        $r = @mysqli_query($mysqli, "SELECT GET_LOCK('$name', " . max(1, $timeoutSeconds) . ')');
+        $row = $r ? mysqli_fetch_row($r) : null;
+
+        return $row !== null && (int) $row[0] === 1;
+    }
+
+    function vaultRevealLockRelease(\mysqli $mysqli, int $userId): void
+    {
+        $name = mysqli_real_escape_string($mysqli, vaultRevealLockName($mysqli, $userId));
+        @mysqli_query($mysqli, "SELECT RELEASE_LOCK('$name')");
+    }
+}
+
 if (!function_exists('vaultReveal')) {
 
     define('VAULT_REVEAL_WINDOW_SECONDS', 600);
@@ -60,11 +91,10 @@ if (!function_exists('vaultReveal')) {
         return $rows === [] || in_array($clientId, $rows, true);
     }
 
-    /** Tell the administrators that a user hit the reveal limit. Never throws. */
-    function vaultNotifyRateLimited(mysqli $mysqli, int $userId, string $userName, int $limit): void
+    /** Tell every active administrator (in-app notification). Never throws. */
+    function vaultNotifyAdmins(mysqli $mysqli, int $userId, string $msg, string $label = 'notification'): void
     {
         try {
-            $msg = "$userName hit the credential reveal limit ($limit in 10 minutes) and was blocked.";
             $res = mysqli_query($mysqli, "SELECT u.user_id FROM users u JOIN user_roles r ON r.role_id = u.user_role_id WHERE r.role_is_admin = 1 AND u.user_type = 1 AND u.user_status = 1 AND u.user_archived_at IS NULL");
             while ($res && ($a = mysqli_fetch_assoc($res))) {
                 if (function_exists('notifyUser')) {
@@ -72,8 +102,20 @@ if (!function_exists('vaultReveal')) {
                 }
             }
         } catch (\Throwable $e) {
-            error_log('vault rate-limit notification failed: ' . $e->getMessage());
+            error_log("vault $label failed: " . $e->getMessage());
         }
+    }
+
+    /** Tell the administrators that a user hit the reveal limit. Never throws. */
+    function vaultNotifyRateLimited(mysqli $mysqli, int $userId, string $userName, int $limit): void
+    {
+        vaultNotifyAdmins($mysqli, $userId, "$userName hit the credential reveal limit ($limit in 10 minutes) and was blocked.", 'rate-limit notification');
+    }
+
+    /** RR2-1: every bulk credential export (CSV or department PDF) tells the administrators. Never throws. */
+    function vaultNotifyBulkExport(mysqli $mysqli, int $userId, string $summary): void
+    {
+        vaultNotifyAdmins($mysqli, $userId, $summary, 'bulk-export notification');
     }
 
     /**
@@ -135,42 +177,51 @@ if (!function_exists('vaultReveal')) {
             $session['vault_stepup_fail'] = 0;
         }
 
-        // Rate limit
-        $limit = secSettingInt('vault_reveal_limit', $mysqli);
-        if (vaultRevealCount($mysqli, $userId) >= $limit) {
-            $already = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM audit_events WHERE event_type = 'vault.reveal_rate_limited' AND actor_user_id = $userId AND created_at > (NOW() - INTERVAL " . VAULT_REVEAL_WINDOW_SECONDS . ' SECOND)'));
-            if ((int) ($already[0] ?? 0) === 0) {
-                \ITFlow\Audit\AuditService::record('vault.reveal_rate_limited', $userId, 'user', $userId, 'blocked', $actor['name'] . " exceeded $limit credential reveals in 10 minutes", ['limit' => $limit]);
-                if (function_exists('logAction')) {
-                    logAction('Credential', 'Reveal Limit', $actor['name'] . " exceeded $limit credential reveals in 10 minutes and was blocked", $clientId, $credId);
-                }
-                vaultNotifyRateLimited($mysqli, $userId, (string) $actor['name'], $limit);
-            }
-
+        // Rate limit. RR4-7: count, decrypt and the reveal event are one critical section per user (the same lock the guard and the bulk
+        // export take), so a per-row reveal racing an export or another reveal cannot overshoot the cap. Fail closed if the lock is not obtained.
+        if (!vaultRevealLockAcquire($mysqli, $userId)) {
             return ['status' => 429, 'body' => ['ok' => false, 'error' => 'rate_limited']];
         }
+        try {
+            $limit = secSettingInt('vault_reveal_limit', $mysqli);
+            if (vaultRevealCount($mysqli, $userId) >= $limit) {
+                $already = mysqli_fetch_row(mysqli_query($mysqli, "SELECT COUNT(*) FROM audit_events WHERE event_type = 'vault.reveal_rate_limited' AND actor_user_id = $userId AND created_at > (NOW() - INTERVAL " . VAULT_REVEAL_WINDOW_SECONDS . ' SECOND)'));
+                if ((int) ($already[0] ?? 0) === 0) {
+                    \ITFlow\Audit\AuditService::record('vault.reveal_rate_limited', $userId, 'user', $userId, 'blocked', $actor['name'] . " exceeded $limit credential reveals in 10 minutes", ['limit' => $limit]);
+                    if (function_exists('logAction')) {
+                        logAction('Credential', 'Reveal Limit', $actor['name'] . " exceeded $limit credential reveals in 10 minutes and was blocked", $clientId, $credId);
+                    }
+                    vaultNotifyRateLimited($mysqli, $userId, (string) $actor['name'], $limit);
+                }
 
-        // Decrypt. A locked vault (no vault key in this session) is reported, never turned into an empty value.
-        $stored = $field === 'username' ? $row['credential_username'] : $row['credential_password'];
-        $plain  = decryptCredentialEntry($stored, $credId, $field);
-        if ($plain === null) {
-            return ['status' => 409, 'body' => ['ok' => false, 'error' => 'vault_locked']];
-        }
-        if ($plain === false) {
-            return ['status' => 409, 'body' => ['ok' => false, 'error' => 'decrypt_failed']];
-        }
+                return ['status' => 429, 'body' => ['ok' => false, 'error' => 'rate_limited']];
+            }
 
-        \ITFlow\Audit\AuditService::record(
-            'vault.credential_revealed',
-            $userId,
-            'credential',
-            $credId,
-            $mode,
-            $actor['name'] . ' ' . ($mode === 'copy' ? 'copied' : 'revealed') . " the $field of credential " . $row['credential_name'],
-            ['field' => $field, 'mode' => $mode, 'client_id' => $clientId, 'via' => 'list']
-        );
-        if (function_exists('logAction')) {
-            logAction('Credential', $mode === 'copy' ? 'Copy' : 'Reveal', $actor['name'] . ' ' . ($mode === 'copy' ? 'copied' : 'revealed') . " the $field of credential " . $row['credential_name'], $clientId, $credId);
+            // Decrypt. A locked vault (no vault key in this session) is reported, never turned into an empty value.
+            $stored = $field === 'username' ? $row['credential_username'] : $row['credential_password'];
+            $plain  = decryptCredentialEntry($stored, $credId, $field);
+            if ($plain === null) {
+                return ['status' => 409, 'body' => ['ok' => false, 'error' => 'vault_locked']];
+            }
+            if ($plain === false) {
+                return ['status' => 409, 'body' => ['ok' => false, 'error' => 'decrypt_failed']];
+            }
+
+            \ITFlow\Audit\AuditService::record(
+                'vault.credential_revealed',
+                $userId,
+                'credential',
+                $credId,
+                $mode,
+                $actor['name'] . ' ' . ($mode === 'copy' ? 'copied' : 'revealed') . " the $field of credential " . $row['credential_name'],
+                ['field' => $field, 'mode' => $mode, 'client_id' => $clientId, 'via' => 'list']
+            );
+            if (function_exists('logAction')) {
+                logAction('Credential', $mode === 'copy' ? 'Copy' : 'Reveal', $actor['name'] . ' ' . ($mode === 'copy' ? 'copied' : 'revealed') . " the $field of credential " . $row['credential_name'], $clientId, $credId);
+            }
+
+        } finally {
+            vaultRevealLockRelease($mysqli, $userId);
         }
 
         return ['status' => 200, 'body' => ['ok' => true, 'value' => (string) $plain, 'field' => $field]];

@@ -270,7 +270,7 @@ function wa_verify_assertion(
 
     // 4. Sign count check (0,0 is allowed for platform authenticators that don't track)
     $newCount = $ad['signCount'];
-    if ($storedSignCount !== 0 && $newCount !== 0 && $newCount <= $storedSignCount) {
+    if (($storedSignCount !== 0 || $newCount !== 0) && $newCount <= $storedSignCount) {
         throw new RuntimeException('Sign count did not increase — possible cloned authenticator');
     }
 

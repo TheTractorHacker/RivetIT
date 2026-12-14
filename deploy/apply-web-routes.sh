@@ -292,10 +292,14 @@ def parse(t):
             c = t[i]
             if c.isspace() or c in ';{}':
                 if c == '{' and out.endswith('$'):
-                    j = t.find('}', i)
-                    if j < 0:
+                    # Only a real ${name}: an escaped \$ is a literal in nginx, so the { after it starts a block the old
+                    # swallow-to-next-} logic would have hidden from this validator (IT-DS-48).
+                    if out.endswith('\\$'):
+                        raise Bad('escaped $ before {')
+                    m = re.match(r'\{[A-Za-z_][A-Za-z0-9_]*\}', t[i:])
+                    if not m:
                         raise Bad('bad variable')
-                    out += t[i:j+1]; i = j + 1; continue
+                    out += m.group(0); i += len(m.group(0)); continue
                 break
             out += c; i += 1
         pos[0] = i
@@ -375,7 +379,8 @@ def check(nd, parent, errs):
     elif name == 'fastcgi_hide_header':
         if args != ['X-Frame-Options']: bad('unexpected header')
     elif name == 'limit_req':
-        if not args or args[0] != 'zone=itflow_login' or not all(re.match(r'^(burst=[0-9]+|nodelay)$', x) for x in args[1:]): bad('unexpected limit_req')
+        # IT-RT17: itflow_login (per-address, POST only) and itflow_token (ONE constant key for the whole install: an install-wide ceiling on token / sign-in endpoints, the bcrypt-work bound)
+        if not args or args[0] not in ('zone=itflow_login', 'zone=itflow_token') or not all(re.match(r'^(burst=[0-9]+|nodelay)$', x) for x in args[1:]): bad('unexpected limit_req')
     elif name == 'fastcgi_param':
         if len(args) != 2: bad('unexpected form')
         elif args[0] == 'SCRIPT_FILENAME':
@@ -580,7 +585,8 @@ confirm_diff() {   # confirm_diff HASH
 }
 
 remember_dry_run() {
-    mkdir -p "${STATE_DIR}" && chmod 700 "${STATE_DIR}" 2>/dev/null || true
+    # IT-RT21: chmod only a directory WE create (the default is the shared /var/lib/rivetit; resetting its mode would break the other users of it)
+    if [[ ! -d "${STATE_DIR}" ]]; then mkdir -p "${STATE_DIR}" && chmod 700 "${STATE_DIR}" 2>/dev/null || true; fi
     printf '%s %s\n' "$1" "$(date +%s)" > "${STATE_DIR}/last-dry-run" 2>/dev/null || true
 }
 
@@ -764,10 +770,25 @@ main() {
         fi
         if ! grep -rEqs --include='*.conf' '^[[:space:]]*limit_req_zone[[:space:]].*zone=itflow_login:' "${NGINX_DIR}" 2>/dev/null; then
             zone_dest="${NGINX_DIR%/}/conf.d/itflow-rate-limit.conf"
-            printf '%s\n' '# Shared across every RivetIT vhost on this box, written by deploy/apply-web-routes.sh (same file deploy/install.sh writes).' \
+            # IT-DS-29: POST only, per client address (an empty key is never limited). Same text as deploy/lib/nginx_login_limit.sh
+            # (rivetit_login_limit_conf); tests/deploy_login_limit_ds29.sh keeps the two identical.
+            printf '%s\n' '# Shared across every RivetIT vhost on this box, written once by deploy/install.sh / deploy/harden.sh / deploy/apply-web-routes.sh.' \
                 '# Do not duplicate this zone name in another file under conf.d/ - nginx refuses to start if it is defined twice.' \
-                'limit_req_zone $binary_remote_addr zone=itflow_login:10m rate=5r/m;' > "${STAGE}/zone.new"
+                '# Only POST requests (password and MFA submissions) are counted, per client address; an empty key is never limited.' \
+                'map $request_method $itflow_login_key {' \
+                '    default "";' \
+                '    POST    $binary_remote_addr;' \
+                '}' \
+                'limit_req_zone $itflow_login_key zone=itflow_login:10m rate=5r/m;' > "${STAGE}/zone.new"
             CH_DEST+=("${zone_dest}"); CH_NEW+=("${STAGE}/zone.new")
+        fi
+        # IT-RT17: the constant-key zone is shipped only when the (validated) routes file actually uses it, so nginx never meets a limit_req naming a zone that does not exist.
+        # One key for every request: it caps the install as a whole (bcrypt work at the token endpoints), whoever sends it. Same text as the template comment in rivetit-locations.conf.
+        if grep -qs 'zone=itflow_token' "${STAGE}/routes.in" && ! grep -rEqs --include='*.conf' '^[[:space:]]*limit_req_zone[[:space:]].*zone=itflow_token:' "${NGINX_DIR}" 2>/dev/null; then
+            printf '%s\n' '# Shared across every RivetIT vhost on this box, written by deploy/apply-web-routes.sh when the routes file uses zone=itflow_token.' \
+                '# One constant key: an install-wide ceiling, not a per-client limit. Do not duplicate this zone name in another file under conf.d/.' \
+                'limit_req_zone "itflow-token" zone=itflow_token:1m rate=20r/s;' > "${STAGE}/zone-token.new"
+            CH_DEST+=("${NGINX_DIR%/}/conf.d/itflow-token-limit.conf"); CH_NEW+=("${STAGE}/zone-token.new")
         fi
     else
         warn "No vhost includes the routes file yet (see the manual steps below), so it is not installed."

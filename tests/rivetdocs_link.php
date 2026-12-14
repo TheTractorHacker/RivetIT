@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * RivetDocs add-on address handling (includes/rivetdocs.php). Pure PHP, no database needed:

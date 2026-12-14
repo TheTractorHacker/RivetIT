@@ -15,6 +15,11 @@ if (!isset($_POST['csrf_token']) || !validateCSRFToken($_POST['csrf_token'])) {
 
 enforceUserPermission('module_rmm_alerts');
 
+if (empty($config_comet_enabled)) {
+    echo json_encode(['success' => false, 'error' => 'Comet Backup integration is not enabled']);
+    exit;
+}
+
 $action   = sanitizeInput($_POST['action'] ?? '');
 $alert_id = intval($_POST['alert_id'] ?? 0);
 

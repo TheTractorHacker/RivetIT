@@ -488,7 +488,7 @@ function rivetRmmPolLegacyFields(string $idBase, string $nameBase, string $type,
         $o .= '<div class="' . ($kind === 'text' ? 'col-12' : 'col-sm-6 col-lg-4') . '"><label class="form-label small mb-1" for="' . rmmH($id) . '">' . rmmH($label) . '</label>';
         if (str_starts_with($kind, 'enum:')) {
             $vals = explode(',', substr($kind, 5));
-            $o .= '<select class="form-select form-select-sm" id="' . rmmH($id) . '" name="' . rmmH($nm) . '">' . ($name === 'timeout_s' ? '' : '<option value="">' . ($name === 'startup' ? 'Any' : 'Running') . '</option>');
+            $o .= '<select class="form-select form-select-sm select2" id="' . rmmH($id) . '" name="' . rmmH($nm) . '">' . ($name === 'timeout_s' ? '' : '<option value="">' . ($name === 'startup' ? 'Any' : 'Running') . '</option>');
             foreach ($vals as $e) {
                 if ($name === 'expected' && $e === 'running') {
                     continue;
@@ -530,7 +530,7 @@ function rivetRmmPolParamInput(string $idBase, string $nameBase, string $name, a
             break;
         case 'enum':
             $hint = 'default ' . (string) ($f['default'] ?? '');
-            $in = '<select class="form-select form-select-sm" id="' . rmmH($id) . '" name="' . rmmH($nm) . '"><option value="">Default (' . rmmH((string) ($f['default'] ?? '')) . ')</option>';
+            $in = '<select class="form-select form-select-sm select2" id="' . rmmH($id) . '" name="' . rmmH($nm) . '"><option value="">Default (' . rmmH((string) ($f['default'] ?? '')) . ')</option>';
             foreach ((array) ($f['values'] ?? []) as $v) {
                 $in .= '<option value="' . rmmH((string) $v) . '"' . ((string) $current === (string) $v ? ' selected' : '') . '>' . rmmH((string) $v) . '</option>';
             }
@@ -539,7 +539,7 @@ function rivetRmmPolParamInput(string $idBase, string $nameBase, string $name, a
         case 'bool':
             $hint = 'default ' . (!empty($f['default']) ? 'yes' : 'no');
             $cur = $current === true ? 'true' : ($current === false ? 'false' : '');
-            $in = '<select class="form-select form-select-sm" id="' . rmmH($id) . '" name="' . rmmH($nm) . '"><option value="">Default (' . (!empty($f['default']) ? 'yes' : 'no') . ')</option>'
+            $in = '<select class="form-select form-select-sm select2" id="' . rmmH($id) . '" name="' . rmmH($nm) . '"><option value="">Default (' . (!empty($f['default']) ? 'yes' : 'no') . ')</option>'
                 . '<option value="true"' . ($cur === 'true' ? ' selected' : '') . '>Yes</option><option value="false"' . ($cur === 'false' ? ' selected' : '') . '>No</option></select>';
             break;
         case 'list':
@@ -573,16 +573,16 @@ function rivetRmmPolCheckRow(string $i, array $row, array $catalog): string
     }
     $o = '<div class="rmm-row" data-rmm-index="' . ($i === '__i__' ? '' : rmmH($i)) . '"><div class="row g-2 align-items-end">'
         . '<div class="col-sm-6 col-lg-2"><label class="form-label small mb-1" for="' . $id . '_key">Check key</label><input type="text" class="form-control form-control-sm rmm-mono" id="' . $id . '_key" name="' . $nm . '[key]" maxlength="100" value="' . rmmH($row['key'] ?? '') . '" placeholder="cpu_load"></div>'
-        . '<div class="col-sm-6 col-lg-2"><label class="form-label small mb-1" for="' . $id . '_mode">This check</label><select class="form-select form-select-sm" id="' . $id . '_mode" name="' . $nm . '[mode]">'
+        . '<div class="col-sm-6 col-lg-2"><label class="form-label small mb-1" for="' . $id . '_mode">This check</label><select class="form-select form-select-sm select2" id="' . $id . '_mode" name="' . $nm . '[mode]">'
         . '<option value="override"' . (($row['mode'] ?? 'override') === 'override' ? ' selected' : '') . '>Is set by this policy</option><option value="disable"' . (($row['mode'] ?? '') === 'disable' ? ' selected' : '') . '>Remove this check</option></select></div>'
-        . '<div class="col-sm-6 col-lg-3"><label class="form-label small mb-1" for="' . $id . '_type">Check type</label><select class="form-select form-select-sm" id="' . $id . '_type" name="' . $nm . '[type]"><option value="">Choose a type</option>';
+        . '<div class="col-sm-6 col-lg-3"><label class="form-label small mb-1" for="' . $id . '_type">Check type</label><select class="form-select form-select-sm select2" id="' . $id . '_type" name="' . $nm . '[type]"><option value="">Choose a type</option>';
     foreach ($catalog as $t => $spec) {
         $plat = implode(' and ', array_map('ucfirst', (array) ($spec['platforms'] ?? [])));
         $o .= '<option value="' . rmmH($t) . '"' . ($t === $type ? ' selected' : '') . '>' . rmmH($t . ($plat !== '' ? ' (' . $plat . ')' : '') . (!empty($spec['legacy']) ? ', own settings' : '')) . '</option>';
     }
     $o .= '</select></div>'
         . '<div class="col-sm-4 col-lg-2"><label class="form-label small mb-1" for="' . $id . '_iv">Run every (seconds)</label><input type="number" step="1" min="30" max="86400" class="form-control form-control-sm" id="' . $id . '_iv" name="' . $nm . '[interval_s]" value="' . rmmH($row['interval_s'] ?? '') . '" placeholder="60"></div>'
-        . '<div class="col-sm-4 col-lg-2"><label class="form-label small mb-1" for="' . $id . '_os">Applies to</label><select class="form-select form-select-sm" id="' . $id . '_os" name="' . $nm . '[os]">'
+        . '<div class="col-sm-4 col-lg-2"><label class="form-label small mb-1" for="' . $id . '_os">Applies to</label><select class="form-select form-select-sm select2" id="' . $id . '_os" name="' . $nm . '[os]">'
         . '<option value="any"' . (($row['os'] ?? 'any') === 'any' ? ' selected' : '') . '>Windows and Linux</option><option value="windows"' . (($row['os'] ?? '') === 'windows' ? ' selected' : '') . '>Windows only</option><option value="linux"' . (($row['os'] ?? '') === 'linux' ? ' selected' : '') . '>Linux only</option></select></div>'
         . '<div class="col-sm-2 col-lg-1 text-end"><button type="button" class="btn btn-sm btn-outline-danger rmm-row-remove" data-rmm-remove="1" aria-label="Remove this check row" title="Remove this row"><i class="fas fa-times" aria-hidden="true"></i></button></div></div>'
         . '<p class="form-text mb-1">A check set for one OS is only sent to devices of that OS. Choosing "Remove this check" takes the key out of the device\'s check list (also one from the global list); the type and settings are then ignored.</p>';
@@ -618,7 +618,7 @@ function rivetRmmPolCheckRow(string $i, array $row, array $catalog): string
     if ($valueTypes !== []) {
         $o .= '<div data-rmm-when="#' . $id . '_type=' . rmmH(implode(',', $valueTypes)) . '"><div class="row g-2">';
         foreach (['warn' => 'Warning', 'crit' => 'Critical'] as $tier => $word) {
-            $o .= '<div class="col-sm-6 col-lg-3"><label class="form-label small mb-1" for="' . $id . '_' . $tier . 'op">' . $word . ' when the value</label><select class="form-select form-select-sm" id="' . $id . '_' . $tier . 'op" name="' . $nm . '[th][' . $tier . '_op]">';
+            $o .= '<div class="col-sm-6 col-lg-3"><label class="form-label small mb-1" for="' . $id . '_' . $tier . 'op">' . $word . ' when the value</label><select class="form-select form-select-sm select2" id="' . $id . '_' . $tier . 'op" name="' . $nm . '[th][' . $tier . '_op]">';
             foreach (RIVET_RMM_POL_OPS as $op => $words) {
                 $o .= '<option value="' . $op . '"' . ((string) ($th[$tier]['op'] ?? 'gt') === $op ? ' selected' : '') . '>' . $words . '</option>';
             }
@@ -664,7 +664,7 @@ function rivetRmmPolEditor(array $vm, string $csrf): string
     $o .= '<fieldset class="mb-3"><legend class="h6">How often the agent talks to the server</legend><div class="row g-3">';
     foreach (['ci' => ['Check-in interval', 60, 3600, 'Seconds between check-ins. Kept between 60 and 3600; the global setting is used where this is not set.'],
               'co' => ['Collection interval', 30, 3600, 'Seconds between readings. Kept between 30 and 3600; the global setting is used where this is not set.']] as $p2 => [$label, $min, $max, $help]) {
-        $o .= '<div class="col-md-6"><label class="form-label" for="pol_' . $p2 . '_mode">' . $label . '</label><div class="row g-2"><div class="col-6"><select class="form-select" id="pol_' . $p2 . '_mode" name="' . $p2 . '_mode">'
+        $o .= '<div class="col-md-6"><label class="form-label" for="pol_' . $p2 . '_mode">' . $label . '</label><div class="row g-2"><div class="col-6"><select class="form-select select2" id="pol_' . $p2 . '_mode" name="' . $p2 . '_mode">'
             . '<option value=""' . ($m[$p2 . '_mode'] === '' ? ' selected' : '') . '>Not set</option><option value="override"' . ($m[$p2 . '_mode'] === 'override' ? ' selected' : '') . '>Set</option>'
             . '<option value="disable"' . ($m[$p2 . '_mode'] === 'disable' ? ' selected' : '') . '>Turn off (use the less specific or global value)</option></select></div>'
             . '<div class="col-6" data-rmm-when="#pol_' . $p2 . '_mode=override"><label class="visually-hidden" for="pol_' . $p2 . '_value">' . $label . ' in seconds</label><div class="input-group"><input type="number" step="1" min="' . $min . '" max="' . $max . '" class="form-control" id="pol_' . $p2 . '_value" name="' . $p2 . '_value" value="' . rmmH($m[$p2 . '_value']) . '"><span class="input-group-text">seconds</span></div></div></div>'
@@ -676,10 +676,10 @@ function rivetRmmPolEditor(array $vm, string $csrf): string
     $o .= '<fieldset class="mb-3"><legend class="h6">Features and updates</legend><p class="form-text">A policy can only narrow what the instance allows: "On" does not switch on a feature the instance has turned off in Administration.</p><div class="row g-3">';
     foreach (RIVET_RMM_POL_FEATURES as $f => $label) {
         $cur = $m['ft'][$f] ?? '';
-        $o .= '<div class="col-md-4"><label class="form-label" for="pol_ft_' . $f . '">' . $label . '</label><select class="form-select" id="pol_ft_' . $f . '" name="ft_' . $f . '"><option value=""' . ($cur === '' ? ' selected' : '') . '>Not set</option>'
+        $o .= '<div class="col-md-4"><label class="form-label" for="pol_ft_' . $f . '">' . $label . '</label><select class="form-select select2" id="pol_ft_' . $f . '" name="ft_' . $f . '"><option value=""' . ($cur === '' ? ' selected' : '') . '>Not set</option>'
             . '<option value="on"' . ($cur === 'on' ? ' selected' : '') . '>On</option><option value="off"' . ($cur === 'off' ? ' selected' : '') . '>Off</option></select></div>';
     }
-    $o .= '<div class="col-md-4"><label class="form-label" for="pol_ring">Update ring</label><select class="form-select" id="pol_ring" name="ring"><option value=""' . ($m['ring'] === '' ? ' selected' : '') . '>Not set</option>'
+    $o .= '<div class="col-md-4"><label class="form-label" for="pol_ring">Update ring</label><select class="form-select select2" id="pol_ring" name="ring"><option value=""' . ($m['ring'] === '' ? ' selected' : '') . '>Not set</option>'
         . '<option value="stable"' . ($m['ring'] === 'stable' ? ' selected' : '') . '>Stable</option><option value="pilot"' . ($m['ring'] === 'pilot' ? ' selected' : '') . '>Pilot (gets new releases first)</option></select></div></div></fieldset>';
 
     // check templates
@@ -1009,7 +1009,7 @@ function rivetRmmPolExplainBox(array $vm): string
 {
     $pid = (int) $vm['policy']['policy_id'];
     $o = '<form method="get" action="/agent/rmm_policies.php" class="row g-2 align-items-end mb-3"><input type="hidden" name="policy_id" value="' . $pid . '">'
-        . '<div class="col-sm-8 col-md-6"><label class="form-label" for="pol_explain_dev">Device</label><select class="form-select" id="pol_explain_dev" name="explain_device"><option value="">Choose a device</option>';
+        . '<div class="col-sm-8 col-md-6"><label class="form-label" for="pol_explain_dev">Device</label><select class="form-select select2" id="pol_explain_dev" name="explain_device"><option value="">Choose a device</option>';
     foreach ((array) ($vm['scope_data']['devices'] ?? []) as $id => $host) {
         $o .= '<option value="' . (int) $id . '"' . ((int) $id === (int) $vm['explain_device'] ? ' selected' : '') . '>' . rmmH($host) . '</option>';
     }
@@ -1205,7 +1205,7 @@ function rivetRmmPolValueInput(array $f, string $id, string $name, string $curre
     $type = (string) $f['type'];
     if ($type === 'bool' || $type === 'list') {
         $opts = $type === 'bool' ? ['true' => 'Yes', 'false' => 'No'] : array_combine((array) $f['options'], (array) $f['options']);
-        $o = '<select class="form-select form-select-sm" id="' . rmmH($id) . '" name="' . rmmH($name) . '"><option value="">Choose</option>';
+        $o = '<select class="form-select form-select-sm select2" id="' . rmmH($id) . '" name="' . rmmH($name) . '"><option value="">Choose</option>';
         foreach ($opts as $k => $label) {
             $o .= '<option value="' . rmmH((string) $k) . '"' . ($current === (string) $k ? ' selected' : '') . '>' . rmmH((string) $label) . '</option>';
         }
@@ -1268,7 +1268,7 @@ function rivetRmmPolFieldsPage(array $vm, array $ctx): string
             if (($secret ? $admin : $manage) && $vm['scope_data'][$list] !== []) {
                 $body .= '<form method="post" action="/agent/post/rmm_automation_pol.php" class="row g-2 align-items-end border-top pt-3" data-rmm-once="1">' . rivetRmmAutoHidden($csrf, $ret . '#fld-' . $fid)
                     . '<input type="hidden" name="action" value="set_field_value"><input type="hidden" name="field_id" value="' . $fid . '">'
-                    . '<div class="col-md-4"><label class="form-label small" for="fv_s_' . $fid . '">' . ($f['scope'] === 'client' ? 'Department' : 'Site') . '</label><select class="form-select form-select-sm" id="fv_s_' . $fid . '" name="scope_id">';
+                    . '<div class="col-md-4"><label class="form-label small" for="fv_s_' . $fid . '">' . ($f['scope'] === 'client' ? 'Department' : 'Site') . '</label><select class="form-select form-select-sm select2" id="fv_s_' . $fid . '" name="scope_id">';
                 foreach ($vm['scope_data'][$list] as $sid => $label) {
                     $body .= '<option value="' . (int) $sid . '">' . rmmH($label) . '</option>';
                 }
@@ -1297,11 +1297,11 @@ function rivetRmmPolFieldsPage(array $vm, array $ctx): string
             . '<div class="col-md-4"><label class="form-label" for="nf_name">Name</label><input type="text" class="form-control rmm-mono" id="nf_name" name="name" maxlength="40" required pattern="[a-z][a-z0-9_]{0,39}" placeholder="vpn_gateway"><div class="form-text">Lower case letters, digits and _, starting with a letter, at most 40 characters. Used as {{field.name}}.</div></div>'
             . '<div class="col-md-4"><label class="form-label" for="nf_label">Label</label><input type="text" class="form-control" id="nf_label" name="label" maxlength="100"></div>'
             . '<div class="col-md-4"><label class="form-label" for="nf_desc">Description</label><input type="text" class="form-control" id="nf_desc" name="description" maxlength="300"></div>'
-            . '<div class="col-md-4"><label class="form-label" for="nf_scope">Applies to</label><select class="form-select" id="nf_scope" name="scope">';
+            . '<div class="col-md-4"><label class="form-label" for="nf_scope">Applies to</label><select class="form-select select2" id="nf_scope" name="scope">';
         foreach (RIVET_RMM_POL_FIELD_SCOPES as $k => $label) {
             $body .= '<option value="' . $k . '">' . $label . '</option>';
         }
-        $body .= '</select></div><div class="col-md-4"><label class="form-label" for="nf_type">Type</label><select class="form-select" id="nf_type" name="type">';
+        $body .= '</select></div><div class="col-md-4"><label class="form-label" for="nf_type">Type</label><select class="form-select select2" id="nf_type" name="type">';
         foreach (RIVET_RMM_POL_FIELD_TYPES as $k => $label) {
             $body .= '<option value="' . $k . '">' . $label . '</option>';
         }

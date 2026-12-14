@@ -8,6 +8,7 @@
  */
 
 require_once __DIR__ . '/../vendor/autoload.php';
+require_once __DIR__ . '/redis_channels.php';
 
 // Connection settings: RIVETIT_REDIS_* environment variables, then Administration > Redis, then the built-in
 // default of 127.0.0.1:6380. The constants stay defined for older code and show the environment/default values.
@@ -69,7 +70,7 @@ function publishTicketEvent(int $ticket_id, string $type, array $payload = []): 
     ]));
 
     try {
-        $redis->publish("ticket.$ticket_id", $message);
+        $redis->publish(redisChannel("ticket.$ticket_id"), $message);
         return true;
     } catch (\Throwable $e) {
         return false;
@@ -95,7 +96,7 @@ function publishUserNotification(int $user_id, array $payload): bool {
     ]));
 
     try {
-        $redis->publish("user.$user_id.notifications", $message);
+        $redis->publish(redisChannel("user.$user_id.notifications"), $message);
         return true;
     } catch (\Throwable $e) {
         return false;

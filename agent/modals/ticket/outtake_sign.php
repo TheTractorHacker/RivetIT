@@ -127,8 +127,8 @@ if (!$row) {
             headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'X-Requested-With': 'XMLHttpRequest' },
             body: new URLSearchParams({
                 sign_outtake_in_person: 1,
-                csrf_token: <?= json_encode($_SESSION['csrf_token']) ?>,
-                outtake_id: <?= json_encode($outtake_id) ?>,
+                csrf_token: <?= json_encode($_SESSION['csrf_token'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
+                outtake_id: <?= json_encode($outtake_id, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>,
                 signed_name: name,
                 signature: sig
             })

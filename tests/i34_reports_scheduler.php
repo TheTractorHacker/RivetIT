@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Issue #34 scheduled delivery on a scratch database, with the renderer and the mail queue REPLACED BY RECORDERS (nothing is rendered by a
  * child process, no email is queued or sent): PDF attachments, quarterly cadence, recipient groups, per-group saved views, send-time

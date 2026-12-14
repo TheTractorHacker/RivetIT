@@ -145,7 +145,7 @@ ob_start();
                                 <option value="">Department</option>
                                 <?php
 
-                                $sql_clients = mysqli_query($mysqli, "SELECT * FROM clients LEFT JOIN contacts ON clients.client_id = contacts.contact_client_id AND contact_primary = 1 ORDER BY client_name ASC");
+                                $sql_clients = mysqli_query($mysqli, "SELECT * FROM clients LEFT JOIN contacts ON clients.client_id = contacts.contact_client_id AND contact_primary = 1 WHERE 1 = 1 $access_permission_query ORDER BY client_name ASC");
                                 while ($row = mysqli_fetch_assoc($sql_clients)) {
                                     $client_id_select = intval($row['client_id']);
                                     $client_name_select = nullable_htmlentities($row['client_name']);
@@ -161,7 +161,7 @@ ob_start();
 
                 <?php } ?>
 
-                <?php if (!empty($config_smtp_host)) { ?>
+                <?php if (!empty($config_smtp_host) || !empty($config_smtp_provider)) { ?>
                     <div class="form-check form-check">
                         <input type="checkbox" class="form-check-input" id="customControlAutosizing<?php echo $event_id; ?>" name="email_event" value="1" >
                         <label class="form-check-label" for="customControlAutosizing<?php echo $event_id; ?>">Email Event</label>

@@ -32,87 +32,12 @@ if (!$alert) {
 $client_id = intval($alert['client_id']);
 if ($client_id) { enforceClientAccess($client_id); }
 
-require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_client_factory.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_alert_actions.php';
 
-/*
- * Best-effort vendor write-back. After RivetIT records a local ack/resolve we
- * try to reflect it at the RMM vendor so the two stay in sync. A vendor failure
- * — no live integration, unsupported by the vendor (e.g. Level is view-only for
- * alerts), or a network/API error — is logged but MUST NOT break the local
- * action, so this never throws. Returns a warning string on failure, else null.
- */
-$pushAlertToVendor = function (string $vendor_action) use ($mysqli, $alert, $alert_id, $client_id) {
-    $integration_id  = intval($alert['integration_id'] ?? 0);
-    $vendor_alert_id = trim((string) ($alert['tactical_alert_id'] ?? ''));
-    if (!$integration_id || $vendor_alert_id === '') {
-        return null; // nothing to push (e.g. a manually-created alert)
-    }
-    try {
-        $client = getRmmClient($integration_id);
-        $vendor_method = $vendor_action === 'acknowledge' ? 'ackAlert' : 'resolveAlert';
-        if (!method_exists($client, $vendor_method)) {
-            throw new RuntimeException('This RMM integration does not support ' . ($vendor_action === 'acknowledge' ? 'acknowledging' : 'resolving') . ' alerts via the API. Do it in the RMM console.');
-        }
-        if ($vendor_action === 'acknowledge') {
-            $client->ackAlert($vendor_alert_id);
-        } else {
-            $client->resolveAlert($vendor_alert_id);
-        }
-        return null;
-    } catch (\Throwable $e) {
-        logAction('RMM', 'Vendor Write-back Failed',
-            "Could not $vendor_action RMM alert ID $alert_id at the vendor: " . $e->getMessage(),
-            $client_id, intval($alert['asset_id']));
-        return $e->getMessage();
-    }
-};
-
-/*
- * RivetCore keeps its own record of an endpoint agent alert (state, events, the escalation clock). When the alert belongs to the endpoint agent integration and the
- * `alerting` switch is on, bring that record in line with the edition's row just updated, so an acknowledged alert stops escalating and a resolved one stops being
- * a Core alert. Never throws and never changes the answer; with the module or the switch off nothing is built or asked.
- */
-$syncCoreAlert = function (string $what) use ($mysqli, $alert, $alert_id, $client_id, $session_user_id) {
-    try {
-        require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
-        require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
-        if (!rivetRmmFeatureOn('alerting', $mysqli)) {
-            return;
-        }
-        $integration_id = intval($alert['integration_id'] ?? 0);
-        $type = $integration_id ? mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT type FROM rmm_integrations WHERE id = $integration_id")) : null;
-        if (!$type || ($type['type'] ?? '') !== 'rivetit_agent') {
-            return;
-        }
-        $alerts = rivetRmmModule($mysqli)->alerts();
-        if ($what === 'acknowledge') {
-            $alerts->acknowledge($alert_id, intval($session_user_id));
-        } else {
-            $alerts->resolveExternal($alert_id, intval($session_user_id));
-        }
-    } catch (\Throwable $e) {
-        logAction('RMM', 'Core Alert Sync Failed', "Could not $what alert ID $alert_id in RivetCore: " . $e->getMessage(), $client_id, intval($alert['asset_id']));
-    }
-};
-
-if ($action === 'acknowledge') {
+// IT-DS-105: acknowledge/resolve live in rivetRmmAlertApply() (local row, log, RivetCore sync, vendor write-back), shared with api/v1/alerts.php
+if ($action === 'acknowledge' || $action === 'resolve') {
     enforceUserPermission('module_rmm_alerts_ack');
-    mysqli_query($mysqli, "UPDATE rmm_alerts SET status='acknowledged', acknowledged_by=$session_user_id, acknowledged_at=NOW() WHERE id=$alert_id");
-    logAction('RMM', 'Alert Acknowledged', "$session_name acknowledged RMM alert ID $alert_id", $client_id, intval($alert['asset_id']));
-    $syncCoreAlert('acknowledge');
-    $vendor_warning = $pushAlertToVendor('acknowledge');
-    $resp = ['success' => true];
-    if ($vendor_warning) { $resp['vendor_warning'] = $vendor_warning; }
-    echo json_encode($resp);
-    exit;
-}
-
-if ($action === 'resolve') {
-    enforceUserPermission('module_rmm_alerts_ack');
-    mysqli_query($mysqli, "UPDATE rmm_alerts SET status='resolved', resolved_at=NOW() WHERE id=$alert_id");
-    logAction('RMM', 'Alert Resolved', "$session_name resolved RMM alert ID $alert_id", $client_id, intval($alert['asset_id']));
-    $syncCoreAlert('resolve');
-    $vendor_warning = $pushAlertToVendor('resolve');
+    $vendor_warning = rivetRmmAlertApply($mysqli, $alert, $action, intval($session_user_id), (string) $session_name, '');
     $resp = ['success' => true];
     if ($vendor_warning) { $resp['vendor_warning'] = $vendor_warning; }
     echo json_encode($resp);

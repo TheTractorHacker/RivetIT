@@ -27,7 +27,8 @@ ob_start();
         <?php echo ak_dept_fields($mysqli, null, [], 'akNewDept'); ?>
         <?php echo ak_scope_fields([], 'akNew'); ?>
         <div class="mb-0"><label class="form-label" for="akNewIps">Allowed IP addresses / CIDR (optional)</label>
-            <textarea class="form-control" id="akNewIps" name="allowed_ips" rows="2" placeholder="One per line or comma separated. Blank = any address."></textarea></div>
+            <textarea class="form-control" id="akNewIps" name="allowed_ips" rows="2" placeholder="One per line or comma separated. Blank = any address."></textarea>
+            <div class="form-text">IPv6 clients are throttled and locked out per /64, so another host in the same /64 shares your sign-in and token limits. Only an entry that names one address (a bare address, /32 or /128) gives the client a throttle of its own; hosts inside a listed range share the IPv4 address or IPv6 /64 bucket with their neighbours.</div></div>
     </div>
     <div class="modal-footer">
         <button type="submit" name="add_integration_client" value="1" class="btn btn-primary text-bold"><i class="fas fa-check me-2"></i>Create key and show secret</button>

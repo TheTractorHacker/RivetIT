@@ -170,6 +170,8 @@ left unmentioned, because a credible gap analysis says what's missing as plainly
   root user can use it — no password to leak), and reconfiguring it incorrectly risks locking an admin out
   of their own database with no easy recovery. Left alone on purpose.
 
+- **Sign-in recognition history outlives the log-retention setting.** The table `login_recognition` (user id, address bucket, last-seen time) is kept for a fixed 31 days after the last sign-in from that bucket and removed with the account, independent of the activity-log retention. See `docs/REDIS.md`.
+
 ---
 
 ## Summary

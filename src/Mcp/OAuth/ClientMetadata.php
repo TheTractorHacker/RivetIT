@@ -33,6 +33,21 @@ final class ClientMetadata
     }
 
     /**
+     * IT-DS-169: libcurl turns a host made of numeric or 0x-hex labels (2130706433, 127.1, 0x7f.1) into an IPv4 address and then ignores the
+     * CURLOPT_RESOLVE pin, so such a "name" must never reach the fetcher. No real top-level domain is numeric or 0x-hex, so the last label decides.
+     * Bracketed IPv6 literals are not affected.
+     */
+    public static function hostLooksNumeric(string $host): bool
+    {
+        if ($host === '' || $host[0] === '[') {
+            return false;
+        }
+        $last = strtolower((string) (array_slice(explode('.', rtrim($host, '.')), -1)[0] ?? ''));
+
+        return $last !== '' && (ctype_digit($last) || preg_match('/^0x[0-9a-f]*$/D', $last) === 1);
+    }
+
+    /**
      * Is $url usable as a client_id: https, a host, a path, no fragment, no credentials, no dot segments, printable ASCII only.
      * Nothing is normalised: the document's own client_id must equal this exact string.
      *
@@ -57,6 +72,9 @@ final class ClientMetadata
         $host = (string) $p['host'];
         if ($host !== strtolower($host) || !preg_match('/^(?:[a-z0-9]([a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*|\[[0-9a-f:.]+\])$/D', $host)) {
             return $bad('host is not a lower-case name or IP address');
+        }
+        if (self::hostLooksNumeric($host)) {
+            return $bad('host is a numeric (IPv4-style) name');
         }
         if (isset($p['port']) && ($p['port'] < 1 || $p['port'] > 65535)) {
             return $bad('bad port');

@@ -222,13 +222,37 @@ final class PinAdmin
         });
     }
 
-    /** [S] Unblocks every blocked person whose P2 link state is 'ok'. @return array{unblocked:int, skipped:int} */
+    /**
+     * [S] Unblocks every blocked person whose P2 link state is 'ok'. IT-RT15: only people the caller may see
+     * (department scope) are touched, and an active trainer needs Training level 3 or admin, exactly like the
+     * single-person action; trainers it did unblock are returned so the caller can raise the slip alert.
+     * @return array{unblocked:int, skipped:int, trainers:list<int>}
+     */
     public function bulkUnblockOdoo(string $reason): array
     {
         $n = 0;
         $skipped = 0;
-        foreach (Db::all($this->c->db, 'SELECT tcred_contact_id FROM training_learner_credentials WHERE tcred_odoo_blocked = 1 ORDER BY tcred_contact_id') as $r) {
+        $trainers = [];
+        $scope = Seam::scopeClientIds($this->c);
+        if ($scope === []) {
+            return ['unblocked' => 0, 'skipped' => 0, 'trainers' => []];
+        }
+        $sql = 'SELECT l.tcred_contact_id FROM training_learner_credentials l';
+        $types = '';
+        $args = [];
+        if ($scope !== null) {
+            $sql .= ' JOIN contacts c ON c.contact_id = l.tcred_contact_id AND c.contact_client_id IN (' . implode(',', array_fill(0, count($scope), '?')) . ')';
+            $types = str_repeat('i', count($scope));
+            $args = $scope;
+        }
+        $sql .= ' WHERE l.tcred_odoo_blocked = 1 ORDER BY l.tcred_contact_id';
+        foreach (Db::all($this->c->db, $sql, $types, $args) as $r) {
             $cid = (int) $r['tcred_contact_id'];
+            $trainer = Seam::isActiveTrainer($this->c->db, $cid);
+            if ($trainer && !$this->c->isAdmin && $this->c->level < 3) {
+                $skipped++;
+                continue;
+            }
             if (Seam::odooLinkState($this->c, $cid) !== 'ok') {
                 $skipped++;
                 continue;
@@ -236,11 +260,14 @@ final class PinAdmin
             try {
                 $this->unblockOdoo($cid, $reason);
                 $n++;
+                if ($trainer) {
+                    $trainers[] = $cid;
+                }
             } catch (ApiException) {
                 $skipped++;
             }
         }
-        return ['unblocked' => $n, 'skipped' => $skipped];
+        return ['unblocked' => $n, 'skipped' => $skipped, 'trainers' => $trainers];
     }
 
     /** [S★] "Refresh PIN sources" = PinSourceSync::run as this user. */
@@ -255,8 +282,16 @@ final class PinAdmin
     {
         $db = $this->c->db;
         $base = $this->eventBase();
-        return Db::tx($db, static function () use ($db, $kioskId, $reason, $base): bool {
-            $row = Db::one($db, 'SELECT kiosk_id, kiosk_cooldown_until_utc FROM training_kiosks WHERE kiosk_id = ? FOR UPDATE', 'i', [$kioskId]);
+        $scope = Seam::scopeClientIds($this->c);   // IT-RT15: a department-scoped user may only touch a device of their own departments
+        return Db::tx($db, static function () use ($db, $kioskId, $reason, $base, $scope): bool {
+            $row = Db::one($db, 'SELECT k.kiosk_id, k.kiosk_cooldown_until_utc, k.kiosk_default_client_id AS d, a.asset_client_id AS a
+                FROM training_kiosks k LEFT JOIN assets a ON a.asset_id = k.kiosk_asset_id WHERE k.kiosk_id = ? FOR UPDATE', 'i', [$kioskId]);
+            if ($row !== null && $scope !== null) {
+                $dept = (int) $row['d'] > 0 ? (int) $row['d'] : (int) ($row['a'] ?? 0);
+                if ($dept < 1 || !in_array($dept, $scope, true)) {
+                    $row = null;   // same answer as a missing id: no existence oracle across departments
+                }
+            }
             if ($row === null) {
                 throw ApiException::notFound('That device was not found.');
             }

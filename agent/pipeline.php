@@ -226,7 +226,7 @@ while ($row = mysqli_fetch_assoc($sql)) {
 
 <?php
 echo "<script nonce=\"" . htmlspecialchars($csp_nonce ?? '') . "\">";
-echo "const PIPELINE_CSRF_TOKEN = " . json_encode($_SESSION['csrf_token']) . ";";
+echo "const PIPELINE_CSRF_TOKEN = " . jsonForScript($_SESSION['csrf_token']) . ";";
 echo "</script>";
 ?>
 

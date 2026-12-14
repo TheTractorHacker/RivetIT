@@ -167,7 +167,7 @@
       "tests": [
         "tests/csp_inline_handlers.php"
       ],
-      "note": "Gaps: style-src keeps 'unsafe-inline'; the REST API sends Access-Control-Allow-Origin: * (bearer tokens only, no cookies)."
+      "note": "Gaps: style-src keeps 'unsafe-inline'; the REST API (v1 and v2) sends no wildcard CORS: it answers only its own origin plus the optional RIVETIT_API_CORS_ORIGINS allow-list (bearer tokens only, no cookies)."
     },
     {
       "core_control": "DATA-02",

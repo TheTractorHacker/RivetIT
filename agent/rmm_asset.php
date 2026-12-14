@@ -440,30 +440,8 @@ const CSRF_TOKEN = '<?= $_SESSION['csrf_token'] ?>';
 const AGENT_ID   = '<?= addslashes($link['tactical_agent_id']) ?>';
 
 function remoteConnect(linkId, type) {
-    // The tab is opened inside the click (a browser blocks one opened after the asynchronous request: js/rmm_launch.js), then sent to the session when the answer arrives.
-    const L = window.RivetRmmLaunch, tab = L.begin();
-    fetch('/agent/post/rmm_remote.php', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/x-www-form-urlencoded'},
-        body: `csrf_token=${CSRF_TOKEN}&link_id=${linkId}&type=${type}`
-    })
-    .then(r => r.json())
-    .then(d => {
-        if (d.success && d.url) {
-            if (!tab.go(d.url)) {
-                const m = document.createElement('div');
-                m.className = 'alert alert-warning mt-2';
-                m.textContent = 'Your browser blocked the new tab. ';
-                m.appendChild(L.link(d.url, 'Open remote session'));
-                const host = document.querySelector('.js-rmm-remote-connect');
-                (host && host.closest('.card-body, .card, .container-fluid') || document.body).prepend(m);
-            }
-        } else {
-            tab.close();
-            RivetDialog.alert('Remote connect failed: ' + (d.error || 'Unknown error'));
-        }
-    })
-    .catch(() => { tab.close(); RivetDialog.alert('Network error during remote connect.'); });
+    // js/rmm_launch.js opens the Rivet Console when it is switched on, otherwise the stock tab (opened inside the click so a browser does not block it).
+    window.RivetRmmLaunch.connect({linkId: linkId, type: type, csrf: CSRF_TOKEN, host: document.querySelector('.js-rmm-remote-connect') ? document.querySelector('.js-rmm-remote-connect').closest('.card-body, .card, .container-fluid') : null});
 }
 
 function openTactical() {

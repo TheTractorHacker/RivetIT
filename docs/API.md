@@ -53,6 +53,10 @@ have been removed.
 
 ---
 
+## Cross-origin (CORS)
+
+The API sends no `Access-Control-Allow-*` headers unless the request's `Origin` is the host's own origin (same scheme, host and port; an `http://` page is not the origin of an HTTPS request) or is listed in the environment variable `RIVETIT_API_CORS_ORIGINS` (comma-separated, exact `scheme://host[:port]` matches). Native apps send no `Origin` and are unaffected. Both `/api/v1/` and `/api/v2/` follow this rule. Under php-fpm with `clear_env = yes`, set the variable as a pool `env[RIVETIT_API_CORS_ORIGINS] = ...` entry or an nginx `fastcgi_param`, otherwise PHP does not see it.
+
 ## Authentication
 
 Every endpoint other than a short public list (below) requires one of two kinds of credential, sent on every request. They are
@@ -153,7 +157,7 @@ Rules that matter to an integrator:
   is never issued in a token here, and an SSO token or ID token is refused on every `/api/v1` route.
 - A client holds at most two active secrets, so rotate by adding the new secret (the old one keeps working for the overlap you
   choose) and switching over.
-- Token endpoint failures are one uniform `401 invalid_client` and are throttled (`429`, `Retry-After`).
+- Token endpoint failures are one uniform `401 invalid_client` and are throttled (`429`, `Retry-After`). IPv6 clients are throttled and locked out per /64, so another host in the same /64 shares the limit; an allow-listed client (`Allowed IP addresses / CIDR` on the key) is throttled per exact address only when the entry names ONE address (a bare address, `/32` or `/128`); a host inside a listed range shares the /64 or IPv4 bucket with its neighbours.
 - Errors on these routes are `{"error":{"code","message","correlation_id"}}`; send `X-Correlation-Id` (echoed) to trace a call.
 - Lists take `limit` (default 50, max 200), `cursor` (the opaque `next_cursor`) and `updated_since` (RFC 3339).
 - `POST` needs an `Idempotency-Key` header (8 to 128 characters). Same key and same body replays the original response
@@ -291,7 +295,7 @@ there's no specific user for it to represent.
 | Method | Path | Description |
 |---|---|---|
 | GET | `/me` | Current user profile |
-| PUT | `/me` | Update profile/password, or register an FCM push token or biometric key |
+| PUT | `/me` | Update profile/password, or register an FCM push token or biometric key (a biometric key also needs `current_password`, and `totp_code` when MFA is on) |
 | POST | `/me` | Alias of `PUT /me` for profile/password updates (FCM push and biometric key registration require `PUT`) |
 
 ### Dashboard
@@ -408,7 +412,7 @@ Scheduled entries against a ticket (site visits, scheduled calls, etc.).
 ### Project tasks
 
 Tasks of a project (and checklist items of a project's tickets). Scopes `api:tasks:read` / `write` / `delete`; roles need Service Desk level 1 / 2 / 3.
-`GET /projects/{id}` lists a project's tasks.
+`GET /projects/{id}` lists a project's tasks. `GET /projects` counts (`ticket_count`, `task_count`, ...) cover every ticket and task of the project, the same totals the web shows; `ticket_hidden_count` / `task_hidden_count` (also on the detail) say how many of them sit in departments the caller cannot open and are not listed (always 0 for an integration client limited to departments, whose counts are exactly the rows it can read).
 
 | Method | Path | Description |
 |---|---|---|
@@ -426,7 +430,7 @@ Before Update Database has run these read as `0`, `"None"`, `null`, `null`, `[]`
 Writable on `POST` / `PATCH`: `name`, `status`, `progress`, `start_at`, `due_at` (null clears), `milestone_id` (must belong to the task's project), `assigned_user_id` (an active user, 0 clears),
 `estimate_minutes`, `priority`, `description`, `color`, `labels` (names, or `{name, color}`; unknown names are created in the task's project; replaces the set, `[]` clears) and
 `label_ids` (existing labels that are global or belong to the task's project; anything else is ignored). Invalid values answer `400`.
-Department scope applies as for projects: a task of a department outside the client's scope is `403`.
+Department scope applies as for projects: a task of a department outside the client's scope is `403`. A task on a global ticket inside another department's project keeps its milestone and labels: sending a `milestone_id` or labels that would CHANGE them answers `403` with `code: project_not_accessible` (values equal to the current ones are ignored, so sending the whole object back works).
 
 **Checklists, subtasks, comments, assignees, files, reminders and repeats** (databases 2.6.208 and 2.6.209; before Update Database the new task fields read as neutral values
 and the sub-resources answer `409`). A task also has `parent_id` (the parent when it is a subtask), `assignees` (`[{id, name, primary}]`, the primary first; `assigned_to` stays the
@@ -474,6 +478,16 @@ the device:
 - `X-Biometric-Challenge-Token` — the `challengeToken` returned by `GET /auth`
 - `X-Biometric-Signature` — a base64 signature of the challenge bytes,
   produced by the device's registered biometric key
+
+**Registering the biometric key (`PUT /me {device_public_key_pem}`)** needs more than
+the bearer token: the body must also carry `current_password` and, when the account has
+MFA, `totp_code` (a TOTP or recovery code). Without them the call returns 401 and the stored
+key is unchanged, so a stolen token cannot enrol its own key. Every enrolment attempt
+and outcome is written to the audit trail (`vault.api_stepup_key_enrol`), and repeated
+wrong passwords return 429. Each successful reveal is audited
+(`vault.credential_revealed`, `via: api`) and counts toward the per-user limit
+(Admin > Settings > Security, `vault_reveal_limit` per 10 minutes, shared with the web vault);
+past it the call returns 429 with `Retry-After`.
 
 This is the one read endpoint in the API with an extra proof-of-presence
 step, because it's the one endpoint that returns plaintext secrets.

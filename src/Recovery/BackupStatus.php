@@ -99,8 +99,12 @@ final class BackupStatus
             return;
         }
         $msg = 'Backup failed' . ($r['error'] ?? '' ? ': ' . $r['error'] : '.');
+        // IT-RT10: a backup that was written but whose dump the restore tools would refuse needs a different instruction than a full disk
+        $hint = str_contains((string) ($r['error'] ?? ''), 'would be refused by the restore tools')
+            ? "The backup file exists, but its database dump would be refused when you restore it (the reason above names the line and the statement). Fix that object and run a manual backup to confirm."
+            : "Open Admin > Backup to check the history, free disk space and permissions on the backups folder, then run a manual backup to confirm.";
         RecoveryAlerts::raise($db, 'backup.failed', substr($msg, 0, 200),
-            ("A " . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . " backup run did not complete.\n\n") . $msg . "\n\nOpen Admin > Backup to check the history, free disk space and permissions on the backups folder, then run a manual backup to confirm.",
+            ("A " . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . " backup run did not complete.\n\n") . $msg . "\n\n" . $hint,
             'backup.failed', ['error' => (string) ($r['error'] ?? ''), 'file' => (string) ($r['file'] ?? '')]);
     }
 
@@ -120,7 +124,7 @@ final class BackupStatus
         @mysqli_query($db, 'UPDATE backup_runs SET run_started_at = FROM_UNIXTIME(' . max(0, $startedAt) . ') WHERE run_id = ' . (int) $id);
         $offsite = $r['offsite'] ?? null;
         self::finish($db, $id, $r);
-        if (!empty($r['ok']) && is_string($offsite) && str_starts_with($offsite, 'failed')) {
+        if (is_string($offsite) && str_starts_with($offsite, 'failed')) {   // IT-RT14: whatever ok is (a refused dump is ok=0 and its off-site copy can fail too)
             self::noteOffsite($db, (string) ($r['file'] ?? ''), $offsite);
         }
 
@@ -171,6 +175,10 @@ final class BackupStatus
         }
         $newest = 0;
         foreach (array_merge(glob($backupDir . '/itflow_*.zip') ?: [], glob($backupDir . '/backup-*.enc') ?: []) as $f) {
+            // IT-RT15: an archive marked "<file>.unrestorable" (the restore tools refuse its dump) is not a good backup: it used to keep the stale watcher quiet
+            if (is_file($f . '.unrestorable') && !is_link($f . '.unrestorable')) {
+                continue;
+            }
             $newest = max($newest, (int) @filemtime($f));
         }
         if ($newest > 0) {

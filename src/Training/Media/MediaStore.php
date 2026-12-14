@@ -582,6 +582,9 @@ final class MediaStore
         } finally {
             umask($old);
         }
+        if (\function_exists('uploadFolderGuard')) {
+            \uploadFolderGuard($dir);   // IT-RT2 (IT-DELTA-13): the folder and its new parents under uploads/ get the empty index.php (+ deny-all .htaccess for training)
+        }
     }
 
     private function validateType(string $kind, string $mime, string $ext): void

@@ -135,9 +135,13 @@ SQL
 
 if [[ "${SKIP_SETUP}" -eq 0 ]]; then
   step "Running scripts/setup_cli.php (Summit Ridge Manufacturing)"
+  # IT-RT4: setup_cli.php refuses a key file that already exists (this host has the live /etc/rivetit/keys.json) and refuses one inside the app
+  # folder, so the demo gets a key file of its own next to its folder; a rebuild starts over with a fresh one (the database is dropped above).
+  DEMO_KEYFILE="$(dirname -- "${APP_DIR}")/$(basename -- "${APP_DIR}")-demo-keys.json"
+  rm -f -- "${DEMO_KEYFILE}"
   ( cd "${APP_DIR}/scripts" && \
     RIVETIT_DB_PASSWORD="${DB_PASS}" RIVETIT_ADMIN_PASSWORD="${ADMIN_PASSWORD}" php setup_cli.php \
-      --host=localhost --username="${DB_USER}" --database="${DB_NAME}" --base-url="localhost:${PORT}" \
+      --host=localhost --username="${DB_USER}" --database="${DB_NAME}" --base-url="localhost:${PORT}" --keyfile="${DEMO_KEYFILE}" \
       --locale=en_US --timezone=America/Chicago --currency=USD \
       --company-name="Summit Ridge Manufacturing" --country="United States" \
       --address="1200 Ridge Road" --city=Madison --state=WI --zip=53703 --phone=6085550100 \

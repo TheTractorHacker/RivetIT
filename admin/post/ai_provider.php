@@ -51,6 +51,15 @@ if (isset($_POST['edit_ai_provider'])) {
     if ($api_key_raw !== '') {
         $api_key_esc = mysqli_real_escape_string($mysqli, encryptSetting(sanitizeInput($api_key_raw)));
         $api_key_sql = "ai_provider_api_key = '$api_key_esc', ";
+    } else {
+        // IT-DS-35: the stored key was entered for the old URL; a new address never receives it, so it is removed and must be typed again
+        require_once __DIR__ . '/../../includes/integration_retarget.php';
+        $old_ai = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT ai_provider_api_url FROM ai_providers WHERE ai_provider_id = $provider_id"));
+        $ai_stripped = html_entity_decode($url, ENT_QUOTES);
+        if ($old_ai && integrationRetargeted((string) $old_ai['ai_provider_api_url'], $ai_stripped)) {
+            $api_key_sql = "ai_provider_api_key = '', ";
+            flash_alert('The URL changed, so the stored API key was removed. Enter the key again.', 'warning');
+        }
     }
 
     mysqli_query($mysqli,"UPDATE ai_providers SET ai_provider_name = '$provider', {$api_key_sql}ai_provider_api_url = '$url' WHERE ai_provider_id = $provider_id");

@@ -9,6 +9,7 @@ if (!isset($_GET['client_id']) || !intval($_GET['client_id'])) {
 }
 
 require_once "includes/inc_all_client.php";
+require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
 
 /*
  * includes/page_title.php derives the browser tab title mechanically from the
@@ -59,7 +60,7 @@ $sql_open_tickets = mysqli_query($mysqli,
             ticket_updated_at, ticket_status_name, ticket_status_color
      FROM tickets
      LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
-     WHERE ticket_client_id = $client_id AND ticket_archived_at IS NULL AND ticket_closed_at IS NULL AND ticket_status != 4 $co_support_sql
+     WHERE ticket_client_id = $client_id AND ticket_archived_at IS NULL AND ticket_closed_at IS NULL AND ticket_status NOT IN (" . ticketResolvedIdsCsv($mysqli) . ")" . ticketNotParkedSql($mysqli) . " $co_support_sql
      ORDER BY ticket_updated_at DESC LIMIT 6");
 
 /*
@@ -105,7 +106,7 @@ $sql_shared_items = mysqli_query($mysqli,
 $sql_stale_tickets = mysqli_query($mysqli,
     "SELECT ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_updated_at FROM tickets
      WHERE ticket_client_id = $client_id AND ticket_updated_at < CURRENT_DATE - INTERVAL 7 DAY $co_support_sql
-       AND ticket_resolved_at IS NULL AND ticket_closed_at IS NULL AND ticket_archived_at IS NULL
+       AND ticket_resolved_at IS NULL AND ticket_closed_at IS NULL AND ticket_archived_at IS NULL" . ticketNotParkedSql($mysqli) . "
      ORDER BY ticket_updated_at ASC");
 
 // Expiring (45 day window)
@@ -141,8 +142,8 @@ $rmm_client_stats = null;
 if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
     $rmm_client_stats = mysqli_fetch_assoc(mysqli_query($mysqli,
         "SELECT SUM(arl.rmm_status='online') as online_cnt, SUM(arl.rmm_status='offline') as offline_cnt, COUNT(arl.id) as total_cnt,
-                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status='new' AND ra.severity IN ('critical','error')) as crit_alerts,
-                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status='new') as total_alerts
+                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status IN ('new','ticket_failed') AND ra.severity IN ('critical','error')) as crit_alerts,
+                (SELECT COUNT(*) FROM rmm_alerts ra JOIN asset_rmm_links al2 ON al2.asset_id=ra.asset_id JOIN assets a2 ON a2.asset_id=al2.asset_id WHERE a2.asset_client_id=$client_id AND ra.status IN ('new','ticket_failed')) as total_alerts
          FROM asset_rmm_links arl JOIN assets a ON a.asset_id=arl.asset_id WHERE a.asset_client_id=$client_id AND a.asset_archived_at IS NULL"
     ));
 }
@@ -631,16 +632,8 @@ if ($has_fav_assets || $has_fav_creds):
                     $credential_name       = nullable_htmlentities($row['credential_name']);
                     $credential_description= nullable_htmlentities($row['credential_description']);
                     $credential_uri        = sanitize_url($row['credential_uri']);
-                    $credential_username_raw = decryptCredentialEntry($row['credential_username'], $row['credential_id'] ?? null, 'username');
-                    $credential_password_raw = decryptCredentialEntry($row['credential_password'], $row['credential_id'] ?? null, 'password');
-                    $vault_locked           = ($credential_username_raw === null || $credential_password_raw === null);
-                    $credential_username   = $vault_locked ? '' : nullable_htmlentities($credential_username_raw);
-                    $credential_password   = $vault_locked ? '' : nullable_htmlentities($credential_password_raw);
-                    $credential_otp_secret = nullable_htmlentities($row['credential_otp_secret']);
-
-                    $username_display = $credential_username
-                        ? "$credential_username<button class='btn btn-sm clipboardjs p-1' type='button' data-clipboard-text='$credential_username'><i class='far fa-copy text-secondary'></i></button>"
-                        : '-';
+                    $credential_otp_secret = trim((string) ($row['credential_otp_secret'] ?? ''));   // only whether one is set; the seed is never decrypted into the page
+                    $username_display = credentialRevealControl($credential_id, 'username');
                     $otp_display = $credential_otp_secret
                         ? "<small class='text-secondary'><span data-otp-credential-id='$credential_id'><span id='otp_$credential_id'><button type='button' class='btn btn-sm btn-outline-secondary totp-show' data-totp-show='$credential_id' title='Show the one-time code'><i class='fas fa-shield-alt me-1' aria-hidden='true'></i>Show code</button></span></span></small>"
                         : '';
@@ -652,26 +645,11 @@ if ($has_fav_assets || $has_fav_creds):
                             <i class="fas fa-fw fa-key text-dark me-1"></i><?= $credential_name ?>
                         </a>
                     </td>
-                    <?php if ($vault_locked): ?>
-                    <td colspan="2">
-                        <span class="text-muted small" title="Your credential vault session has expired. Sign out and back in to view or copy this password.">
-                            <i class="fas fa-lock"></i> Locked - sign in again to view
-                        </span>
-                    </td>
-                    <?php else: ?>
                     <td><?= $username_display ?></td>
                     <td class="text-nowrap">
-                        <button class="btn p-0" type="button"
-                            data-bs-toggle="popover" data-trigger="focus" data-placement="top"
-                            data-content="<?= $credential_password ?>">
-                            <i class="fas fa-2x fa-ellipsis-h text-secondary"></i><i class="fas fa-2x fa-ellipsis-h text-secondary"></i>
-                        </button>
-                        <button class="btn btn-sm clipboardjs" type="button" data-clipboard-text="<?= $credential_password ?>">
-                            <i class="far fa-copy text-secondary"></i>
-                        </button>
+                        <?= credentialRevealControl($credential_id, 'password') ?>
                         <div><?= $otp_display ?></div>
                     </td>
-                    <?php endif; ?>
                 </tr>
                 <?php endwhile; ?>
                 </tbody>

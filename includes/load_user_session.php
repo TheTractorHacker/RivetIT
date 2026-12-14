@@ -70,6 +70,10 @@ while ($row = mysqli_fetch_assoc($user_client_access_result)) {
     $client_access_array[] = $row['client_id'];
 }
 
+// IT-RT3-ZERO-ROW: a user whose only permission row is department 0 is RESTRICTED (enforceClientAccess/EndpointTenancy refuse every real
+// department for them), but the string '0' is falsy in PHP, so every page that tests `if ($client_access_string)` treated them as
+// unrestricted. Keep only real department ids; if rows exist but none is real, use an id that matches no department (-1), which is truthy.
+$client_access_array = array_values(array_filter(array_map('intval', $client_access_array), fn($id) => $id > 0)) ?: ($client_access_array ? [-1] : []);
 $client_access_string = implode(',', $client_access_array);
 $access_permission_query = "";
 if ($client_access_string && !$session_is_admin) {

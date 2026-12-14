@@ -21,6 +21,12 @@ if (isset($_POST['add_kb_category'])) {
         enforceClientAccess($kb_category_client_id);
     }
 
+    // IT-DS-96: the parent must be top level, global, or in the same department
+    if (!kbCategoryParentOk($mysqli, $parent_id, $kb_category_client_id)) {
+        flash_alert("That parent category belongs to another department", 'error');
+        redirect();
+    }
+
     $sql_order = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COALESCE(MAX(kb_category_order), -1) + 1 AS next_order FROM kb_categories WHERE kb_category_parent_id = $parent_id"));
     $order = intval($sql_order['next_order']);
 
@@ -60,6 +66,23 @@ if (isset($_POST['edit_kb_category'])) {
         $parent_id = 0;
     }
 
+    // IT-DS-96: the category's CURRENT department and the department it is being moved to must both be reachable, and so must the parent's
+    $stored_category = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT kb_category_client_id FROM kb_categories WHERE kb_category_id = $kb_category_id"));
+    if (!$stored_category) {
+        flash_alert("Category not found", 'error');
+        redirect();
+    }
+    if (intval($stored_category['kb_category_client_id'])) {
+        enforceClientAccess(intval($stored_category['kb_category_client_id']));
+    }
+    if ($kb_category_client_id) {
+        enforceClientAccess($kb_category_client_id);
+    }
+    if (!kbCategoryParentOk($mysqli, $parent_id, $kb_category_client_id)) {
+        flash_alert("That parent category belongs to another department", 'error');
+        redirect();
+    }
+
     mysqli_query(
         $mysqli,
         "UPDATE kb_categories SET
@@ -85,6 +108,12 @@ if (isset($_GET['delete_kb_category'])) {
     enforceUserPermission('module_kb', 3);
 
     $kb_category_id = intval($_GET['delete_kb_category']);
+
+    // IT-DS-96: a category of a department the user cannot reach cannot be deleted (it re-parents that department's articles)
+    $delete_category_client = intval(getFieldById('kb_categories', $kb_category_id, 'kb_category_client_id'));
+    if ($delete_category_client) {
+        enforceClientAccess($delete_category_client);
+    }
 
     $kb_category_name = sanitizeInput(getFieldById('kb_categories', $kb_category_id, 'kb_category_name'));
 

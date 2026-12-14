@@ -41,13 +41,20 @@
         return 'Run the script "' + name + '", version ' + version + ', on ' + target + '. One job is queued for each matching device that is linked and able to run it; a device that is offline runs it when it returns, until the job expires.'
             + (destructive ? ' This script is marked destructive: it changes or removes things on the devices.' : '');
     }
-    function apply(btn, need, text, destructive) {
+    var RUN_NOTE = 'One job is queued for each matching device that is linked and able to run it. A device that is offline runs it when it returns, until the job expires.';
+    function apply(btn, need, text, destructive, facts) {
         if (!btn) { return; }
         if (need) {
             btn.setAttribute('data-rmm-confirm', text);
+            if (facts) {
+                btn.setAttribute('data-rmm-confirm-facts', JSON.stringify(facts));
+                btn.setAttribute('data-rmm-confirm-note', RUN_NOTE + (destructive ? ' This script is marked destructive: it changes or removes things on the devices.' : ''));
+            }
             btn.setAttribute('data-rmm-confirm-label', 'Run script');
             if (destructive) { btn.setAttribute('data-rmm-confirm-check', 'I confirm this destructive script may run now.'); } else { btn.removeAttribute('data-rmm-confirm-check'); }
         } else {
+            btn.removeAttribute('data-rmm-confirm-facts');
+            btn.removeAttribute('data-rmm-confirm-note');
             btn.removeAttribute('data-rmm-confirm');
             btn.removeAttribute('data-rmm-confirm-check');
         }
@@ -68,17 +75,26 @@
         var destructive = form.getAttribute('data-destructive') === '1';
         var vSel = form.querySelector('#scr_run_version');
         var t = targetText(form);
-        apply(btn, destructive || t.type !== 'device', sentence(form.getAttribute('data-script-name'), vSel ? vSel.value : '', t.text, destructive), destructive);
+        apply(btn, destructive || t.type !== 'device', sentence(form.getAttribute('data-script-name'), vSel ? vSel.value : '', t.text, destructive), destructive,
+            [['Script', form.getAttribute('data-script-name')], ['Version', 'v' + (vSel ? vSel.value : '')], ['Runs on', t.text.charAt(0).toUpperCase() + t.text.slice(1)]]);
     }
     function refreshDevice(form) {
         var btn = form.querySelector('[data-scr-go]');
         var sel = form.querySelector('#rmm-ds-script');
         var opt = sel && sel.options[sel.selectedIndex];
         if (!opt) { return; }
+        // nothing chosen yet: the Run button stays off until a script is picked
+        if (!opt.value) {
+            if (btn) { btn.disabled = true; btn.title = 'Choose a script first'; }
+            apply(btn, false, '', false);
+            return;
+        }
+        if (btn) { btn.disabled = false; btn.removeAttribute('title'); }
         var destructive = opt.getAttribute('data-destructive') === '1';
         var label = opt.text;
         var m = /^(.*) \(([^()]*), v(\d+)\)$/.exec(label);
-        apply(btn, destructive, sentence(m ? m[1] : label, m ? m[3] : '', 'this device (' + form.getAttribute('data-scr-device') + ')', destructive), destructive);
+        apply(btn, destructive, sentence(m ? m[1] : label, m ? m[3] : '', 'this device (' + form.getAttribute('data-scr-device') + ')', destructive), destructive,
+            [['Script', m ? m[1] : label], ['Version', m ? 'v' + m[3] : ''], ['Runs on', 'This device (' + form.getAttribute('data-scr-device') + ')']]);
     }
     // the extra checkbox of the confirmation dialog IS the explicit confirmation Core asks for on a destructive script: copy it into the form just before the
     // dialog's Confirm button submits it (capture phase, so this runs before js/rmm_automation.js submits the form)

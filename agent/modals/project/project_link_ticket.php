@@ -18,6 +18,12 @@ $project_name = nullable_htmlentities($row['project_name']);
 $project_client_id = intval($row['project_client_id']);
 enforceClientAccess($project_client_id);
 
+// IT-RT6: offer only what agent/post/project.php will accept: tickets of the project's own department (every department for a company-wide project) that this agent may open
+if ($project_client_id > 0) {
+    $client_ticket_select_query = "AND ticket_client_id = $project_client_id";
+}
+$client_ticket_select_query .= clientAccessScopeSql('ticket_client_id');
+
 // Generate the HTML form content using output buffering.
 ob_start();
 ?>

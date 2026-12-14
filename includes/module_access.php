@@ -52,6 +52,8 @@ function itflow_module_label(string $module): string {
         'module_rmm_scripts'        => 'RMM scripts',
         'module_rmm_sync'           => 'RMM sync',
         'module_rmm_remote_connect' => 'RMM remote connect',
+        'module_rmm_exec_final'     => 'RMM final approval',
+        'module_rmm_exec_control'   => 'RMM execution control',
         'module_training'           => 'Training',
         'module_training_kiosk'     => 'Training kiosk',
     ];

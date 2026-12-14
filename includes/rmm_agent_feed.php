@@ -37,6 +37,9 @@ const RIVET_AGENT_FEED_MAX_SCRIPT_BYTES = 262144;
 const RIVET_AGENT_FEED_MAX_PAGES = 3;
 const RIVET_AGENT_FEED_MAX_REDIRECTS = 5;
 const RIVET_AGENT_FEED_LOCK = 'rivetit_agent_feed_publish';
+// IT-RT3: GET_LOCK names are server-wide and beta, prod and the demos share one MariaDB; the name carries a digest of the database name (same pattern as the
+// sign-in and account-proof locks). Use this SQL expression wherever the lock is taken or released.
+const RIVET_AGENT_FEED_LOCK_SQL = "CONCAT(SUBSTR(SHA1(DATABASE()), 1, 12), ':" . RIVET_AGENT_FEED_LOCK . "')";
 
 /** Hosts the asset download may be redirected to (GitHub's release-asset storage). The first request is always github.com. */
 const RIVET_AGENT_FEED_CDN_HOSTS = ['github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com', 'github-releases.githubusercontent.com'];
@@ -1077,7 +1080,7 @@ function rivetAgentFeedPublishAll($mysqli, \RivetCore\Rmm\RmmModule $rmm, \Rivet
         return ['ok' => false, 'steps' => [], 'message' => 'That release is not in the list. Press "Check for updates" first.'];
     }
     @set_time_limit(600);
-    $lk = mysqli_query($mysqli, "SELECT GET_LOCK('" . RIVET_AGENT_FEED_LOCK . "', 0)");
+    $lk = mysqli_query($mysqli, "SELECT GET_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ", 0)");
     if (!$lk || (int) mysqli_fetch_row($lk)[0] !== 1) {
         return ['ok' => false, 'steps' => [], 'message' => 'Another publish is running. Wait for it to finish.'];
     }
@@ -1090,7 +1093,7 @@ function rivetAgentFeedPublishAll($mysqli, \RivetCore\Rmm\RmmModule $rmm, \Rivet
             }
         }
     } finally {
-        mysqli_query($mysqli, "SELECT RELEASE_LOCK('" . RIVET_AGENT_FEED_LOCK . "')");
+        mysqli_query($mysqli, "SELECT RELEASE_LOCK(" . RIVET_AGENT_FEED_LOCK_SQL . ")");
     }
     $bad = array_filter($steps, static fn (array $s): bool => !$s['ok']);
     $done = count($steps) - count($bad);
@@ -1186,7 +1189,7 @@ function rivetAgentFeedLinuxCommand(string $coreSnippet, array $assets, string $
     // Both files are fetched here with the system's trust store (a private CA given to the script with --ca is for YOUR server, not for GitHub), checked against the SHA-256 recorded
     // on this server, and only then handed to the script (--binary: a plain agent, enrolled with --server and the token file).
     $get = static fn (string $url, string $sha, string $var, string $what): string => 'curl --fail --silent --show-error --location --proto \'=https\' --proto-redir \'=https\' -o "$' . $var . '" ' . $q($url) . "\n"
-        . 'printf \'%s  %s\\n\' ' . $q($sha) . ' "$' . $var . '" | sha256sum -c - >/dev/null || { echo "' . $what . (' does not match the SHA-256 recorded on the ' . htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' server" >&2; exit 65; }') . "\n";
+        . '[ "$(sha256sum < "$' . $var . '" | cut -d\' \' -f1)" = ' . $q($sha) . ' ] || { echo "' . $what . (' does not match the SHA-256 recorded on the ' . htmlspecialchars(defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' server" >&2; exit 65; }') . "\n";
     $cmd = str_replace($needle, $get($script['url'], $script['sha256'], 'S', 'install-linux.sh') . $get($bin['url'], $bin['sha256'], 'B', 'The agent download') . 'bash "$S" --binary "$B" ', $cmd);
     // the comment line that said "run from the unpacked tarball" is no longer true
     $ver = (string) preg_replace('/[^0-9A-Za-z._-]/', '', (string) $bin['version']);

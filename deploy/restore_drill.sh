@@ -22,7 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
 
-APP_DIR=""; PASSPHRASE_FILE=""; BACKUP_FILE=""; DEST=""; PHP_BIN="php"; KEY_FILE=""
+APP_DIR=""; PASSPHRASE_FILE=""; BACKUP_FILE=""; DEST=""; PHP_BIN="php"; KEY_FILE=""; ALLOW_UNAUTH=0
 LOG_FILE="${DRILL_LOG_FILE:-/var/log/itflow-restore-drill.log}"
 
 print_help() {
@@ -41,6 +41,7 @@ Options:
                              same name next to the archive, if present. The drill checks that it matches the archive's manifest
                              fingerprint; without it the drill compares the manifest with this installation's current key.
   --php=<bin>                PHP CLI to use. Default: php.
+  --allow-unauthenticated    Accept an old-format (unauthenticated) archive; new ones are integrity-checked before decrypting.
 The scoped drill_% database account must be set up first: see docs/RECOVERY_RUNBOOK.md.
 HELP
 }
@@ -52,6 +53,7 @@ for arg in "$@"; do
         --backup=*)          BACKUP_FILE="${arg#*=}" ;;
         --dest=*)            DEST="${arg#*=}" ;;
         --php=*)             PHP_BIN="${arg#*=}" ;;
+        --allow-unauthenticated) ALLOW_UNAUTH=1 ;;
         --settings-key-file=*) KEY_FILE="${arg#*=}" ;;
         --help|-h)           print_help; exit 0 ;;
         *)                   print_help; die "Unknown option: ${arg}" ;;
@@ -71,20 +73,21 @@ touch "${LOG_FILE}" 2>/dev/null && chmod 640 "${LOG_FILE}" && exec > >(tee -a "$
 if [[ -z "${BACKUP_FILE}" ]]; then
     BACKUP_FILE="$(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.tar.gz.enc' -printf '%T@ %p\n' | sort -rn | head -n1 | cut -d' ' -f2-)"
 fi
-[[ -n "${BACKUP_FILE}" && -f "${BACKUP_FILE}" ]] || die "No backup-*.tar.gz.enc found in ${DEST}."
+[[ -n "${BACKUP_FILE}" && -f "${BACKUP_FILE}" && ! -L "${BACKUP_FILE}" ]] || die "No backup-*.tar.gz.enc found in ${DEST} (it must be a plain regular file, not a symlink)."
 NAME="$(basename "${BACKUP_FILE}")"
 MTIME="$(stat -c '%Y' "${BACKUP_FILE}")"
 info "=== restore drill: ${NAME} ==="
 
 drill_fail() {   # record "this archive cannot be restored" as the drill result and stop
     error "$1"
-    "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --fail="$1" --source-name="${NAME}" || true
+    # The drill is application code (config.php, vendor/, src/): it runs as the web user, never as root (IT-DS-28).
+    as_app_user "${APP_DIR}" "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --fail="$1" --source-name="${NAME}" || true
     exit 1
 }
 
 # 2. checksum file
 if [[ -f "${BACKUP_FILE}.sha256" ]]; then
-    want="$(awk '{print $1}' "${BACKUP_FILE}.sha256")"
+    want="$(rivetit_safe_read_file "${BACKUP_FILE}.sha256" 4096 | awk '{print $1}')" || drill_fail "${NAME}.sha256 is not a plain regular file (a symlink, FIFO or device was planted there)"
     got="$(sha256sum "${BACKUP_FILE}" | awk '{print $1}')"
     [[ "${want}" == "${got}" ]] || drill_fail "${NAME} does not match its .sha256 checksum file (the archive is damaged or was altered)"
     success "Checksum matches ${NAME}.sha256"
@@ -95,17 +98,11 @@ fi
 # 3. decrypt + unpack into a private directory (shredded by the shared EXIT trap)
 WORK="$(mktemp -d)"; chmod 700 "${WORK}"; register_tmpfile "${WORK}"
 COMBINED="${WORK}/combined.tar.gz"
-# Same cipher as deploy/backup.sh / restore.sh: current archives use -iter 600000, archives from before that use openssl's default,
-# so try the known sets in that order.
-decrypted=0
-for extra in "-iter 600000" ""; do
-    # shellcheck disable=SC2086
-    if openssl enc -d -aes-256-cbc -pbkdf2 ${extra} -in "${BACKUP_FILE}" -out "${COMBINED}" -pass file:"${PASSPHRASE_FILE}" 2>/dev/null \
-        && tar -tzf "${COMBINED}" >/dev/null 2>&1; then
-        decrypted=1; break
-    fi
-done
-[[ "${decrypted}" -eq 1 ]] || drill_fail "${NAME} could not be decrypted and unpacked with the passphrase file (wrong passphrase, or a damaged archive)"
+# IT-DS-8: the archive's HMAC is verified before anything is decrypted (old-format archives only with --allow-unauthenticated).
+if ! aeerr="$(rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${WORK}" "${ALLOW_UNAUTH}" 2>&1)" || ! tar -tzf "${COMBINED}" >/dev/null 2>&1; then
+    drill_fail "${NAME} could not be authenticated, decrypted and unpacked: ${aeerr:-damaged archive}"
+fi
+[[ -z "${aeerr}" ]] || warn "${aeerr}"
 UNPACKED="${WORK}/unpacked"; mkdir -p "${UNPACKED}"
 tar -xzf "${COMBINED}" -C "${UNPACKED}" --no-same-owner --no-same-permissions
 shred -u "${COMBINED}" 2>/dev/null || rm -f "${COMBINED}"
@@ -113,14 +110,38 @@ success "Decrypted and unpacked."
 
 # 4. the drill itself (PHP does the restore into the scratch database and every check)
 # The settings key travels apart from the archive (backup-<db>-<ts>.settings-key, see backup.sh); use it when it is next to the archive.
-[[ -n "${KEY_FILE}" ]] || { cand="${BACKUP_FILE%.tar.gz.enc}.settings-key"; [[ -f "${cand}" ]] && KEY_FILE="${cand}"; }
+# DEST is writable by the web user: only a plain regular file (never a symlink it planted) is picked up, and it is checked again below.
+[[ -n "${KEY_FILE}" ]] || { cand="${BACKUP_FILE%.tar.gz.enc}.settings-key"; [[ -f "${cand}" && ! -L "${cand}" ]] && KEY_FILE="${cand}"; }
 KEY_ARGS=()
+# The web user runs the drill, so it gets its own copy of the unpacked archive and of the key file (root-only originals stay root-only);
+# the private work directory is only traversable by it. Everything is shredded by the EXIT trap as before.
+# (IT-DS-twin-RR1) from a root-controlled record, never from config.php: as root, no web user means die, not "run the app as root".
+APP_OWNER=""; if _rivetit_is_root; then APP_OWNER="$(rivetit_web_user "${APP_DIR}")" || exit 1; fi
 if [[ -n "${KEY_FILE}" ]]; then
-    [[ -f "${KEY_FILE}" ]] || die "--settings-key-file '${KEY_FILE}' does not exist."
-    KEY_ARGS=(--settings-key-file="${KEY_FILE}")
+    rivetit_check_key_file "${KEY_FILE}" "--settings-key-file"
+    # rivetit_safe_read_file: lstat first, O_NOFOLLOW|O_NONBLOCK under a timeout, same-inode re-check (a planted FIFO/device/symlink never
+    # reaches an open() by root; IT-DS-twin-R2, RR3). The copy is made from what it printed.
+    mkdir -p "${WORK}/key"; rivetit_safe_read_file "${KEY_FILE}" 65536 > "${WORK}/key/settings-key" || die "The settings-key file could not be read safely; refusing it."
+    [[ -f "${WORK}/key/settings-key" && ! -L "${WORK}/key/settings-key" ]] || die "The settings-key file changed while it was being copied; refusing it."
+    chmod 600 "${WORK}/key/settings-key"
+    KEY_ARGS=(--settings-key-file="${WORK}/key/settings-key")
 fi
+if [[ "${EUID}" -eq 0 && -n "${APP_OWNER}" ]]; then
+    chown -R -h "${APP_OWNER}" "${UNPACKED}" "${WORK}/key" 2>/dev/null || chown -R -h "${APP_OWNER}" "${UNPACKED}"
+    chmod 711 "${WORK}"
+fi
+# IT-RT18: the web user owns WORK/unpacked and WORK/key from here on, so root never shreds inside them (a directory swapped for a symlink would aim
+# root's shred anywhere). The exit hook shreds them AS the app user (what it can reach it already owns); the shared trap then rm -rf's the rest.
+_drill_shred_as_owner() {
+    [[ -n "${APP_OWNER}" ]] || return 0
+    # IT-RT20: WORK/key exists only when a settings-key file was copied; a missing path made find exit 1 and every such drill warned falsely.
+    local WORK_KEY_ARG=""; [[ -e "${WORK}/key" ]] && WORK_KEY_ARG="${WORK}/key"
+    # IT-RT19: from a neutral directory (the web user may not be able to enter the caller's cwd, which made find do nothing), with -f for read-only files, and a warning on failure.
+    ( cd / && as_app_user "${APP_DIR}" find -P "${UNPACKED}" ${WORK_KEY_ARG} -xdev -type f -exec shred -f -u {} + ) >/dev/null 2>&1 || warn "Could not shred every decrypted file as the app user; the shared cleanup removes them."
+}
+register_exit_hook _drill_shred_as_owner
 set +e
-"${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --extracted-dir="${UNPACKED}" --source-name="${NAME}" --source-mtime="${MTIME}" "${KEY_ARGS[@]}"
+as_app_user "${APP_DIR}" "${PHP_BIN}" "${APP_DIR}/cron/restore_drill.php" --trigger=script --extracted-dir="${UNPACKED}" --source-name="${NAME}" --source-mtime="${MTIME}" "${KEY_ARGS[@]}"
 rc=$?
 set -e
 exit "${rc}"

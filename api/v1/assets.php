@@ -45,7 +45,7 @@ if ($id === null && $sub === null) {
     $assets = [];
     $sql    = mysqli_query($mysqli,
         "SELECT a.asset_id, a.asset_name, a.asset_tag, a.asset_type, a.asset_make, a.asset_model, a.asset_serial,
-                a.asset_os, a.asset_status, c.client_name
+                a.asset_os, a.asset_status, a.asset_client_id, c.client_name
          FROM assets a LEFT JOIN clients c ON a.asset_client_id = c.client_id
          WHERE $w ORDER BY a.asset_name ASC LIMIT $limit OFFSET $offset"
     );
@@ -61,6 +61,7 @@ if ($id === null && $sub === null) {
             'os'     => $row['asset_os'],
             'status' => $row['asset_status'],
             'client' => $row['client_name'],
+            'client_id' => (int) $row['asset_client_id'],
         ];
     }
     api_response(200, ['data' => $assets, 'total' => $total]);
@@ -99,6 +100,7 @@ api_response(200, [
     // People data needs Departments: an Assets role gets the name only (security review 2026-09-26).
     'contact_phone'  => api_has_module_permission($mysqli, $uid, 'module_client') ? ($row['contact_phone'] ?? '') : '',
     'client'         => $row['client_name'],
+    'client_id'      => (int) $row['asset_client_id'],   // the mobile app's "create ticket" on an asset needs it
     'created_at'     => $row['asset_created_at'],
     'purchase_date'  => $row['asset_purchase_date'] ?? '',
     'warranty_expire'=> $row['asset_warranty_expire'] ?? '',

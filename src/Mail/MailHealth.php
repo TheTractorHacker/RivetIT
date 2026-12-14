@@ -39,9 +39,9 @@ final class MailHealth
      *
      * @return bool true when it was sent now
      */
-    public static function alert(\mysqli $db, string $key, string $title, string $detail, string $action = '/admin/mailbox.php'): bool
+    public static function alert(\mysqli $db, string $key, string $title, string $detail, string $action = '/admin/mailbox.php', ?int $dedupeHours = null): bool
     {
-        $hours = max(1, MailSettings::int($db, 'alert_dedupe_hours'));
+        $hours = $dedupeHours !== null ? max(1, $dedupeHours) : max(1, MailSettings::int($db, 'alert_dedupe_hours'));
         $stmt = $db->prepare('SELECT 1 FROM mail_alerts WHERE alert_key = ? AND alert_last_sent_at > NOW() - INTERVAL ? HOUR');
         $stmt->bind_param('si', $key, $hours);
         $stmt->execute();

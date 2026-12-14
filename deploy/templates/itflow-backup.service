@@ -29,7 +29,7 @@
 # --app-dir baked into its ExecStart.
 #
 # Off-site copy: create /etc/itflow/offsite.conf (template: deploy/etc/offsite.conf.example) and the next run copies each archive
-# and its .sha256 file there and applies retention at the destination. No change to this unit is needed.
+# and its .sha256 file there and applies retention at the destination. With the rclone method the unit already allows /root/.config/rclone and /root/.cache; for OFFSITE_METHOD=local add OFFSITE_LOCAL_DIR (and for any method a custom --dest) to ReadWritePaths in a drop-in, e.g. /etc/systemd/system/<unit>.service.d/10-offsite.conf.
 #
 # The encryption passphrase lives in /etc/itflow/backup-passphrase (root-
 # only, 600) — NOT baked into this unit file — because unit files under
@@ -52,12 +52,26 @@ Wants=mariadb.service
 [Service]
 Type=oneshot
 User=root
+# IT-RT18: the web user owns the app tree (and can rename backups/ to a symlink), so root's writes are confined to the paths below; a redirected
+# write outside them fails instead of landing in /etc. If you pass --dest=<elsewhere>, add that directory here. The "-" prefix ignores a missing path.
+ProtectSystem=strict
+# IT-RT19: IT-RT18 left out root's staging directory (<tooling root>/stage), so every timer-run backup died at mktemp. StateDirectory=rivetit/stage creates ONLY /var/lib/rivetit/stage
+# (0711, the fallback stage root; IT-RT20: never StateDirectory=rivetit, which would reset the shared /var/lib/rivetit to 0700 and chown it on every start) before the sandbox is built, so a host that never had it still starts. Optional paths carry "-" so a renamed or missing one
+# cannot stop the unit before backup.sh can report. install-trusted-tooling.sh --units-only (run by install.sh and update.sh) renders a drop-in from /etc/itflow/offsite.conf for the local directory, the rclone config's directory or /root/.aws; a custom --dest needs its own. Installs whose units pre-date IT-RT18 (released versions) are not sandboxed at all.
+StateDirectory=rivetit/stage
+StateDirectoryMode=0711
+ReadWritePaths=-${APP_DIR}/backups /var/log -/usr/local/lib/rivetit/stage -/root/.config/rclone -/root/.cache
+PrivateTmp=yes
+ProtectHome=read-only
+NoNewPrivileges=yes
+# IT-DS-twin-RR3: a stuck read (a FIFO planted in backups/, a hung dump) must fail the unit instead of leaving it activating forever.
+TimeoutStartSec=2h
 # backup.sh itself enforces EUID 0 and dies with a clear message otherwise
 # (see its own header comment for why root, not www-data, must own the
 # final encrypted file). `env bash` rather than a bare path so this keeps
 # working unmodified if PATH-based bash ever moves, matching how the rest
 # of this deploy tooling invokes its own scripts.
-ExecStart=/usr/bin/env bash ${APP_DIR}/deploy/backup.sh --app-dir=${APP_DIR} --passphrase-file=/etc/itflow/backup-passphrase
+ExecStart=/usr/bin/env bash /usr/local/lib/rivetit/deploy/backup.sh --app-dir=${APP_DIR} --passphrase-file=/etc/itflow/backup-passphrase
 
 # Defense in depth beyond backup.sh's own logic: even if backup.sh somehow
 # ran to completion despite a corrupted/missing config, a non-zero exit

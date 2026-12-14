@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-9 (pentest 2026-10-08): the Entra account actions must act only on an Entra account in the same department as the contact the
  * workflow runs for, and entra_create_account must never change an account that already exists. DB-free: a stubbed Graph client, no network.

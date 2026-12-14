@@ -49,21 +49,44 @@ $session_user_agent = sanitizeInput($_SERVER['HTTP_USER_AGENT'] ?? '');
 // IMPORTANT (Option B support): ensure this exists in this scope so logAction() can use it
 $session_user_id = intval($_SESSION['user_id'] ?? 0);
 
-$row = mysqli_fetch_assoc(mysqli_query(
-    $mysqli,
-    "SELECT COUNT(log_id) AS failed_login_count
-     FROM logs
-     WHERE log_ip = '$session_ip'
-       AND log_type = 'Login'
-       AND log_action IN ('Failed', 'MFA Failed')
-       AND log_created_at > (NOW() - INTERVAL 10 MINUTE)"
-));
-$failed_login_count = intval($row['failed_login_count']);
+require_once __DIR__ . '/includes/redis_guards.php';
+$login_log_floor = rivetLogsFloorIdSince($mysqli, 600);   // IT-RT3: the rows of the last ten minutes, found by time on the primary key (this count used to scan the whole table)
+$failed_login_count = rivetLoginAddressFailures($mysqli, (string) $session_ip, $login_log_floor, 600);   // IT-RT5: per address bucket (an IPv6 /64), on the company clock
 
-if ($failed_login_count >= 15) {
+// IT-RT8: the address lockout never blocks a GET (the page stays reachable, so a host sharing the /64 or the NAT cannot make the form unreachable for everybody) and
+// lets a POST through for an e-mail this address has signed in to before; the per-pair, per-address and per-account limits of rivetLoginThrottle() still apply to that POST.
+// IT-RT9: that relief is rivetLoginAddressRelief(): a budget per address bucket for the lookups, a database-counted ceiling per (account, address), and it reads the
+// e-mail of the second-factor and role steps from their pending session (they post no e-mail).
+// IT-RT9: two tiers. One ADDRESS (a /128, or an IPv4 address) is blocked at 15 failures in 10 minutes; its whole /64 only at 60: one host of a shared /64 used to lock all of its
+// neighbours out with 15 failures, and a guesser rotating addresses inside its /64 is still stopped (and by the per-account budgets).
+$failed_login_exact = $failed_login_count >= 15 ? rivetLoginAddressFailures($mysqli, (string) $session_ip, $login_log_floor, 600, true) : 0;
+$login_addr_blocked = ($failed_login_exact >= 15 || $failed_login_count >= 60) && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+if ($login_addr_blocked) {
+    // IT-RT9: the e-mail of this POST, RAW (an apostrophe is part of it): the password step posts it, the second-factor and role steps carry it in their pending session
+    $typed_for_recog = trim((string) ($_POST['email'] ?? ''));
+    if ($typed_for_recog === '') {
+        $typed_for_recog = trim((string) ($_SESSION['pending_mfa_login']['email'] ?? $_SESSION['pending_dual_login']['email'] ?? ''));
+    }
+    if ($typed_for_recog === '' && !empty($_SESSION['pending_portal_mfa']['user_id'])) {
+        $pm_rec = mysqli_fetch_row(mysqli_query($mysqli, 'SELECT user_email FROM users WHERE user_id = ' . intval($_SESSION['pending_portal_mfa']['user_id'])));
+        $typed_for_recog = (string) ($pm_rec[0] ?? '');
+    }
+    if (rivetLoginAddressRelief($mysqli, strtolower($typed_for_recog), (string) $session_ip)) {
+        $login_addr_blocked = false;
+    }
+}
+if ($login_addr_blocked) {
     // Make sure global session_user_id is not required here (will be 0 anyway)
-    logAction("Login", "Blocked", "$session_ip was blocked access to login due to IP lockout");
-    \ITFlow\Audit\AuditService::record('auth.login_blocked', null, 'user', null, 'blocked', "$session_ip blocked after repeated failed logins");
+    // IT-RT3: one 'Blocked' row per address per ten minutes. Every GET of this page from a blocked address used to write a log row and an audit event
+    // (1000 rows in 7 s), which let anyone fill the log table with noise and push real failures out of every row-bounded counter.
+    // IT-RT5: through rivetLogRoom, so the one row is per /64 (not per exact address) and the rows of all addresses together have a ceiling.
+    // IT-RT12: the row text is passed as the dedupe description, so the refused repeats are counted into this row ("at least N refused in this window"); the per-bucket cap of
+    // rivetLogRoom (one row per /64 per window) still decides whether a row is written at all
+    $login_blk_desc = "$session_ip was blocked access to login due to IP lockout";
+    if (rivetLogRoom($mysqli, 'Login', 'Blocked', (string) $session_ip, 1, 600, $login_blk_desc)) {
+        logAction("Login", "Blocked", $login_blk_desc);
+        \ITFlow\Audit\AuditService::record('auth.login_blocked', null, 'user', null, 'blocked', "$session_ip blocked after repeated failed logins");
+    }
     header("HTTP/1.1 429 Too Many Requests");
     exit("<h2>$config_app_name</h2>Your IP address has been blocked due to repeated failed login attempts. Please try again later. <br><br>This action has been logged.");
 }
@@ -98,6 +121,14 @@ $config_login_remember_me_expire = max(30, intval($row['config_login_remember_me
 
 $config_login_key_required = $row['config_login_key_required'];
 $config_login_key_secret   = decryptSetting((string) ($row['config_login_key_secret'] ?? ''));
+
+// IT-RT-IT-AUTH-8: a valid post-sign-out pass cookie (post/logout.php) counts as the key having been presented, without it being in the URL.
+if ($config_login_key_required && !isset($_GET['key']) && !empty($_COOKIE['rivet_lk'])) {
+    require_once __DIR__ . '/includes/security_policy.php';
+    if (secLoginKeyPassValid((string) $config_login_key_secret, (string) $_COOKIE['rivet_lk'])) {
+        $_GET['key'] = (string) $config_login_key_secret;   // IT-RT2-AUTH-8: the pass has a fixed lifetime; it is not re-issued here (it used to slide forever)
+    }
+}
 
 $azure_client_id = $row['config_azure_client_id'] ?? null;
 $oidc_enabled = intval($row['config_oidc_enabled'] ?? 0) === 1
@@ -184,6 +215,12 @@ function portalCompleteLogin(int $user_id, int $client_id, int $contact_id, stri
     $_SESSION['portal_auth_time'] = time();
     $_SESSION['portal_amr']       = str_contains($extended_log, 'MFA') ? 'pwd,otp,mfa' : 'pwd';
 
+    // IT-DS-twin-R31: start THIS sign-in's idle/absolute clocks and Active-sessions row. session_regenerate_id() keeps $_SESSION, so the
+    // clocks of whoever used this browser before (still in the session) would otherwise sign the new person out on their first request.
+    unset($_SESSION['sec_row'], $_SESSION['sec_seen_db']);
+    $_SESSION['sec_created'] = time();
+    $_SESSION['sec_last']    = time();
+
     // Keep consistent with agent flow (helps any shared session checks)
     $_SESSION['logged']     = true;
     session_regenerate_id(true);
@@ -246,14 +283,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
 
         $pm_code = trim((string) ($_POST['current_code'] ?? ''));
 
-        if (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
+        // IT-RT-IT-AUTH-10: a fresh password POST makes fresh pending state, so the 5 attempts per pending session alone allowed about 50 guesses per
+        // 5 minutes. Same per-account and per-address throttle as the agent MFA step, under a key of its own ('pmfa:') so the two lockouts stay separate.
+        $pm_wait = 0;
+        if ($pm_row && $pm_code !== '') {
+            require_once __DIR__ . '/includes/redis_guards.php';
+            // IT-RT3: count/verify/record one request at a time per account (same reason as the agent MFA step)
+            // IT-RT4: cheap refusal first without the lock, then the lock shared with the API second-factor step (rivetWebMfaGate)
+            $pm_busy = false;
+            $pm_wait = rivetWebMfaGate($mysqli, 'pmfa:' . (string) $pm_row['user_email'], (int) $pm_row['user_id'], (string) getIP(), $pm_busy);
+        }
+
+        if ($pm_wait > 0) {
+            header("HTTP/1.1 429 Too Many Requests");
+            header("Retry-After: $pm_wait");
+            $pm_thr_desc = "Too many department MFA attempts for " . $pm_row['user_email'];   // IT-RT9: raw (logAction escapes once)
+            if (!$pm_busy && rivetLogRoomWide('Login', 'Throttled', $pm_thr_desc, 'Department MFA lock: further refused attempts in this window are not logged one by one (first row per account, then this summary)')) {   // IT-RT11: one row per account + one summary per window, not one per attacker address
+                logAction("Login", "Throttled", $pm_thr_desc);
+            }
+            // IT-RT5: a busy lock (another code check for the same account is running) is not a throttle: say so, the person can retry at once
+            $response = "
+              <div class='alert alert-" . ($pm_busy ? 'warning' : 'danger') . "'>
+                " . ($pm_busy ? 'The server is busy. Please try again in a moment.' : 'Too many attempts. Please wait a few minutes and try again.') . "
+              </div>";
+            $show_portal_mfa_form = true;
+            // IT-RT2: the pending state must outlive the wait, or the form shown here is dead when the person comes back. Anchored to the end of the wait
+            // (it can only move with the throttle's own clock, so repeated hits do not extend it).
+            $_SESSION['pending_portal_mfa']['created'] = time() + $pm_wait;
+        } elseif (!$pm_row || $config_client_portal_enable != 1 || empty($pm_row['user_token'])) {
             unset($_SESSION['pending_portal_mfa']);
             header("HTTP/1.1 401 Unauthorized");
             $response = "
               <div class='alert alert-danger'>
                 Incorrect username or password.
               </div>";
-        } elseif (strlen($pm_code) === 6 && ctype_digit($pm_code) && TokenAuth6238::verifyOnce(secUserTotpSecret($pm_row['user_token'], $pm_user_id), $pm_code)) {
+        } elseif (strlen($pm_code) === 6 && ctype_digit($pm_code) && secUserTotpSecret($pm_row['user_token'], $pm_user_id) !== '' && TokenAuth6238::verifyOnce(secUserTotpSecret($pm_row['user_token'], $pm_user_id), $pm_code)) {
             portalCompleteLogin(
                 $pm_user_id,
                 intval($pm_row['contact_client_id']),
@@ -265,7 +329,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['portal_mfa_login'])) 
             );
         } else {
             $session_user_id = $pm_user_id;
-            logAction("Login", "MFA Failed", sanitizeInput($pm_row['user_email']) . " failed department 2FA", intval($pm_row['contact_client_id']), $pm_user_id);
+            logAction("Login", "MFA Failed", $pm_row['user_email'] . " failed department 2FA", intval($pm_row['contact_client_id']), $pm_user_id);
             $_SESSION['pending_portal_mfa']['attempts'] = intval($sess['attempts'] ?? 0) + 1;
             header("HTTP/1.1 401 Unauthorized");
             if ($_SESSION['pending_portal_mfa']['attempts'] >= 5) {
@@ -311,7 +375,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 Your login session expired. Please sign in again.
               </div>";
         } else {
-            $email = sanitizeInput($sess['email'] ?? '');
+            $email_raw = trim((string) ($sess['email'] ?? ''));   // IT-RT9: the RAW address is what the throttles and counters see; SQL gets the escaped form
+            $email = sanitizeInput($email_raw);
         }
     }
 
@@ -331,7 +396,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 Your MFA session expired. Please sign in again.
               </div>";
         } else {
-            $email = sanitizeInput($sess['email'] ?? '');
+            $email_raw = trim((string) ($sess['email'] ?? ''));
+            $email = sanitizeInput($email_raw);
             $role_choice = 'agent';
         }
     }
@@ -341,9 +407,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
     // -----------------------------------
     if ($is_login_step && empty($response)) {
         $email    = sanitizeInput($_POST['email'] ?? '');
+        $email_raw = trim(strip_tags((string) ($_POST['email'] ?? '')));   // IT-RT9: the same value without the SQL escape: every throttle, counter and failure row uses this one
         $password = $_POST['password'] ?? '';
 
-        if (empty($email) || empty($password) || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        // IT-RT8: the RAW address is validated (sanitizeInput() puts a backslash before an apostrophe, which made every o'brien@... address invalid)
+        if (empty($email) || empty($password) || !filter_var(trim((string) ($_POST['email'] ?? '')), FILTER_VALIDATE_EMAIL)) {
             header("HTTP/1.1 401 Unauthorized");
             $response = "
               <div class='alert alert-danger'>
@@ -352,11 +420,24 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
         } else {
             // Password-guessing throttle (Redis through RivetCore; open if Redis is unavailable).
             require_once __DIR__ . '/includes/redis_guards.php';
-            $login_wait = rivetLoginThrottle($email, (string) getIP());
+            // IT-RT4: a keyless attempt (login key required, key not presented) is charged to its address only, never to the account
+            $keyless_attempt = $config_login_key_required
+                && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']));
+            // IT-RT5: the key only applies to agents. A department contact's password IS verified without it, so a keyless attempt for an e-mail that is not an
+            // agent keeps the full path (the account-wide bucket is charged). The lookup runs for every keyless attempt, whatever the name, so the work is the same.
+            if ($keyless_attempt) {
+                $kl_email = mysqli_real_escape_string($mysqli, strtolower($email_raw));
+                $kl_agent = mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM users WHERE user_email = '$kl_email' AND user_type = 1 LIMIT 1"));
+                $keyless_attempt = (bool) $kl_agent;
+            }
+            $login_wait = rivetLoginThrottle($email_raw, (string) getIP(), $keyless_attempt);
             if ($login_wait > 0) {
                 header("HTTP/1.1 429 Too Many Requests");
                 header("Retry-After: $login_wait");
-                logAction("Login", "Throttled", "Too many sign-in attempts for $email");
+                // IT-RT4: one row per (address, account) per window, at most 10 per address (a refused POST used to write a row every time)
+                if (rivetLogRoom($mysqli, 'Login', 'Throttled', (string) $session_ip, 10, 300, "Too many sign-in attempts for $email_raw", 400, 'Too many sign-in attempts for %')) {
+                    logAction("Login", "Throttled", "Too many sign-in attempts for $email_raw");
+                }
                 $response = "
                   <div class='alert alert-danger'>
                     Too many sign-in attempts. Please wait a few minutes and try again.
@@ -406,17 +487,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             $allowed_agent_id = isset($sess['agent_user_id']) ? intval($sess['agent_user_id']) : null;
         }
 
+        // An unknown e-mail must cost the same as a known one (IT-DS-146): one dummy hash + verify when nothing matched.
+        if ($is_login_step && mysqli_num_rows($sql) === 0) {
+            secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
+        }
+
+        $failed_account_id = 0;   // IT-RT2: an existing account that this password attempt failed against (its failure row carries the id, for the per-account counter)
         while ($r = mysqli_fetch_assoc($sql)) {
 
             $ut = intval($r['user_type']);
 
             if ($is_login_step) {
+                // The hidden-login key is checked BEFORE any agent password is verified, so without it a correct password looks
+                // exactly like a wrong one and this page is not a password oracle (IT-DS-147).
+                if ($ut === 1 && $config_login_key_required
+                    && ((string) $config_login_key_secret === '' || !isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key']))) {
+                    secDummyPasswordVerify($password);   // fixed precomputed hash (IR31): never hash on the request path
+                    // IT-RT3: no account id on a keyless attempt: the key was never presented, so the attempt is not a guess at this account's password and
+                    // must not count toward its per-account ceiling (a keyless flood locked key-holding users out of the mobile app).
+                    continue;
+                }
                 // Only Step 1 checks password
                 if (!password_verify($password, $r['user_password'])) {
+                    $failed_account_id = $failed_account_id ?: intval($r['user_id']);
                     continue;
                 }
                 // Staff hashes move to Argon2id (and stronger parameters) on the first successful sign-in after the change.
-                if ($ut === 1) {
+                // IT-RT2-AUTH-6: portal (user_type 2) hashes too, so the old bcrypt rows stop being a timing oracle for which contacts exist.
+                if ($ut === 1 || $ut === 2) {
                     secPasswordRehashIfNeeded($mysqli, intval($r['user_id']), $password, (string) $r['user_password']);
                 }
             } else {
@@ -441,8 +539,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
             header("HTTP/1.1 401 Unauthorized");
 
             // Option B not possible here (we don't know user_id reliably)
-            logAction("Login", "Failed", "Failed login attempt using $email");
-            \ITFlow\Audit\AuditService::record('auth.login_failed', null, 'user', null, 'failed', "Failed login attempt using $email");
+            $session_user_id = $failed_account_id;   // 0 when the e-mail matches no account
+            logAction("Login", "Failed", "Failed login attempt using " . ($email_raw ?? $email), 0, 0);   // IT-RT9: raw (logAction escapes once); the typed-name counter matches this text
+            \ITFlow\Audit\AuditService::record('auth.login_failed', null, 'user', null, 'failed', "Failed login attempt using " . ($email_raw ?? $email));
 
             $response = "
               <div class='alert alert-danger'>
@@ -480,7 +579,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                         }
 
                         $_SESSION['pending_dual_login'] = [
-                            'email'            => $email,
+                            'email'            => $email_raw ?? $email,   // IT-RT9: raw; it is escaped once where it is read
                             'agent_user_id'    => intval($agentRow['user_id']),
                             'client_user_id'   => intval($clientRow['user_id']),
                             'agent_master_key' => $agent_master_key, // may be null
@@ -519,7 +618,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                 if ($selectedType === 1) {
 
                     if ($config_login_key_required) {
-                        if (!isset($_GET['key']) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key'])) {
+                        if ((string) $config_login_key_secret === "" || !isset($_GET["key"]) || !hash_equals((string) $config_login_key_secret, (string) $_GET['key'])) {
                             redirect();
                         }
                     }
@@ -537,6 +636,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                     $mfa_is_complete = false;
                     $extended_log    = '';
 
+                    // IT-DS-113: 2FA is on when a seed is STORED. A seed that cannot be read (key file unreadable, a rotation that dropped the
+                    // old key) decrypts to '' and must not become "no 2FA configured": refuse the sign-in (same as api/v1/auth.php).
+                    if (empty($token) && (string) ($selectedRow['user_token'] ?? '') !== '') {
+                        logAction("Login", "Failed", "$user_name could not sign in: the stored 2FA seed cannot be read", 0, $user_id);
+                        unset($_SESSION['pending_mfa_login'], $_SESSION['pending_dual_login']);
+                        $_SESSION['alert_type']    = 'danger';
+                        $_SESSION['alert_message'] = 'Two-factor authentication is unavailable for this account. Contact an administrator.';
+                        redirect();
+                    }
                     if (empty($token)) {
                         $mfa_is_complete = true; // no MFA configured
                     }
@@ -567,15 +675,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                     $mfa_throttled = false;
                     if ($is_mfa_step && (!empty($current_code) || trim((string) ($_POST['recovery_code'] ?? '')) !== '')) {
                         require_once __DIR__ . '/includes/redis_guards.php';
-                        $mfa_wait = rivetLoginThrottle('mfa:' . $user_email, (string) getIP());
+                        // IT-RT3: count, verify and record one request at a time per account. With Redis down the only account budget is the count
+                        // of failure rows, and 30 parallel guesses all read the same count before any of them wrote a row (14 codes checked
+                        // against a budget of 10). A TOTP check is cheap, so the lock is held to the end of the request.
+                        // IT-RT4: the cheap refusal runs WITHOUT the lock and the lock is shared with the API step (rivetWebMfaGate); a busy lock answers
+                        // "retry in a moment" with a 1 s Retry-After and is not logged as Throttled.
+                        $mfa_busy = false;
+                        $mfa_wait = rivetWebMfaGate($mysqli, 'mfa:' . (string) $selectedRow['user_email'], (int) $user_id, (string) getIP(), $mfa_busy);
                         if ($mfa_wait > 0) {
                             $mfa_throttled = true;
                             header("HTTP/1.1 429 Too Many Requests");
                             header("Retry-After: $mfa_wait");
-                            logAction("Login", "Throttled", "Too many MFA attempts for $user_email");
+                            if (!$mfa_busy && rivetLogRoomWide('Login', 'Throttled', "Too many MFA attempts for " . $selectedRow['user_email'], 'MFA lock: further refused attempts in this window are not logged one by one (first row per account, then this summary)')) {   // IT-RT11: one row per account + one summary per window   // IT-RT4: deduped like the password step
+                                logAction("Login", "Throttled", "Too many MFA attempts for " . $selectedRow['user_email']);
+                            }
                             $response = "
-                              <div class='alert alert-danger'>
-                                Too many attempts. Please wait a few minutes and try again.
+                              <div class='alert alert-" . ($mfa_busy ? 'warning' : 'danger') . "'>
+                                " . ($mfa_busy ? 'The server is busy. Please try again in a moment.' : 'Too many attempts. Please wait a few minutes and try again.') . "
                               </div>";
                         }
                     }
@@ -617,7 +733,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             SELECT COUNT(log_id) AS ip_previous_logins
                             FROM logs
                             WHERE log_type = 'Login'
-                              AND log_action = 'Success'
+                              AND log_action IN ('Success', 'Success (API)')
                               AND log_ip = '$session_ip'
                               AND log_user_id = $user_id
                         "));
@@ -627,7 +743,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             SELECT COUNT(log_id) AS ua_previous_logins
                             FROM logs
                             WHERE log_type = 'Login'
-                              AND log_action = 'Success'
+                              AND log_action IN ('Success', 'Success (API)')
                               AND log_user_agent = '$session_user_agent'
                               AND log_user_id = $user_id
                         "));
@@ -639,11 +755,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
 
                             $data = [[
                                 'from'           => $config_mail_from_email,
-                                'from_name'      => $config_mail_from_name,
-                                'recipient'      => $user_email,
+                                'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),   // IT-RT11: the settings value was sanitizeInput()'d (O\'Neil); the queue binds it, so it goes in raw
+                                'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                 'recipient_name' => $user_name,
-                                'subject'        => $subject,
-                                'body'           => $body
+                                'subject'        => mailTemplateUndoSqlEscape($subject),   // IT-RT11: $user_name is the SQL-escaped copy: undo it once, the queue binds the values
+                                'body'           => mailTemplateUndoSqlEscape($body)
                             ]];
                             addToMailQueue($data);
                         }
@@ -657,6 +773,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                         $_SESSION['csrf_token'] = randomString(32);
                         $_SESSION['logged']     = true;
                         $_SESSION['user_type']  = 1;   // clears a stale department-login marker (index.php routes on it)
+                        // IT-RT2-AUTH-8: this session itself presented the login key; only such a session gets the post-sign-out pass (post/logout.php)
+                        if ($config_login_key_required) {
+                            $_SESSION['login_key_presented'] = true;
+                        }
                         // When and how this agent sign-in happened: the SSO provider (oidc/authorize.php) asks an administrator for a fresh sign-in once it is older than its configured age.
                         $_SESSION['agent_auth_time'] = time();
                         $_SESSION['agent_amr']       = str_contains($extended_log, 'MFA') ? 'pwd,otp,mfa' : 'pwd';
@@ -670,11 +790,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                             if ((!empty($config_smtp_host) || !empty($config_smtp_provider))) {
                                 addToMailQueue([[
                                     'from'           => $config_mail_from_email,
-                                    'from_name'      => $config_mail_from_name,
-                                    'recipient'      => $user_email,
+                                    'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),   // IT-RT11: the settings value was sanitizeInput()'d (O\'Neil); the queue binds it, so it goes in raw
+                                    'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                     'recipient_name' => $user_name,
-                                    'subject'        => "$config_app_name: a recovery code was used to sign in as $user_name",
-                                    'body'           => "Hi $user_name, <br><br>A two-factor recovery code was just used to sign in to your $config_app_name account. You have $recovery_left recovery code(s) left. If this was not you, change your password and regenerate your recovery codes now.<br><br>IP Address: $session_ip<br> User Agent: $session_user_agent<br><br>Thanks, <br>$config_app_name"
+                                    'subject'        => mailTemplateUndoSqlEscape("$config_app_name: a recovery code was used to sign in as $user_name"),   // IT-RT11
+                                    'body'           => mailTemplateUndoSqlEscape("Hi $user_name, <br><br>A two-factor recovery code was just used to sign in to your $config_app_name account. You have $recovery_left recovery code(s) left. If this was not you, change your password and regenerate your recovery codes now.<br><br>IP Address: $session_ip<br> User Agent: $session_user_agent<br><br>Thanks, <br>$config_app_name"),   // IT-RT11
                                 ]]);
                             }
                             $_SESSION['alert_message'] = $recovery_left <= 3
@@ -811,7 +931,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                         }
 
                         $_SESSION['pending_mfa_login'] = [
-                            'email'            => $user_email,
+                            'email'            => (string) $selectedRow['user_email'],   // IT-RT9: raw; it is escaped once where it is read
                             'agent_user_id'    => $user_id,
                             'agent_master_key' => $agent_master_key, // may be null
                             'token'            => $pending_mfa_token,
@@ -838,23 +958,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && (isset($_POST['login']) || isset($_
                                        autocomplete='off' autocapitalize='none' spellcheck='false' placeholder='xxxxx-xxxxx'>
                             </details>";
 
-                        if ($current_code !== 0 || trim((string) ($_POST['recovery_code'] ?? '')) !== '') {
+                        // IT-RT3: a throttled attempt checked no code, so it is not a failed code: no 'MFA Failed' row (those rows are what the
+                        // account budget counts, so every retry during a lock used to extend it), no e-mail to the user, and the 429 message stays.
+                        if (!$mfa_throttled && ($current_code !== 0 || trim((string) ($_POST['recovery_code'] ?? '')) !== '')) {
 
                             // Option B: set session_user_id BEFORE logAction()
                             $session_user_id = $user_id;
-                            logAction("Login", "MFA Failed", "$user_email failed MFA", 0, $user_id);
-                            \ITFlow\Audit\AuditService::record('auth.mfa_failed', $user_id, 'user', $user_id, 'failed', "$user_email failed MFA");
+                            logAction("Login", "MFA Failed", $selectedRow['user_email'] . " failed MFA", 0, $user_id);   // IT-RT9: raw (logAction escapes once)
+                            \ITFlow\Audit\AuditService::record('auth.mfa_failed', $user_id, 'user', $user_id, 'failed', $selectedRow['user_email'] . " failed MFA");
 
                             if ((!empty($config_smtp_host) || !empty($config_smtp_provider))) {
                                 $subject = "Important: $config_app_name failed 2FA login attempt for $user_name";
                                 $body    = "Hi $user_name, <br><br>A recent login to your $config_app_name account was unsuccessful due to an incorrect 2FA code. If you did not attempt this login, your credentials may be compromised. <br><br>Thanks, <br>$config_app_name";
                                 $data    = [[
                                     'from'           => $config_mail_from_email,
-                                    'from_name'      => $config_mail_from_name,
-                                    'recipient'      => $user_email,
+                                    'from_name'      => mailTemplateUndoSqlEscape((string) $config_mail_from_name),   // IT-RT11: the settings value was sanitizeInput()'d (O\'Neil); the queue binds it, so it goes in raw
+                                    'recipient'      => (string) $selectedRow['user_email'],   // IT-RT10: raw (the queue binds it as a parameter; the SQL-escaped copy mailed o\'brien@...)
                                     'recipient_name' => $user_name,
-                                    'subject'        => $subject,
-                                    'body'           => $body
+                                    'subject'        => mailTemplateUndoSqlEscape($subject),   // IT-RT11
+                                    'body'           => mailTemplateUndoSqlEscape($body)
                                 ]];
                                 addToMailQueue($data);
                             }

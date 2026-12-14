@@ -29,7 +29,10 @@ if (!empty($ticket_id)) {
     }
 
     // Resolve
-    $update_sql = mysqli_query($mysqli, "UPDATE tickets SET ticket_status = 4, ticket_resolved_at = NOW() WHERE ticket_id = $ticket_id AND ticket_client_id = $client_id LIMIT 1");
+    require_once __DIR__ . '/../../../includes/ticket_outtake_gate.php';
+    $resolved_status_ids = ticketResolvedStatusIds($mysqli);   // by NAME: the id of "Resolved" is per install
+    $resolve_status_id = $resolved_status_ids ? $resolved_status_ids[0] : ticketClosedStatusId($mysqli);
+    $update_sql = mysqli_query($mysqli, "UPDATE tickets SET ticket_status = $resolve_status_id, ticket_resolved_at = NOW() WHERE ticket_id = $ticket_id AND ticket_client_id = $client_id LIMIT 1");
 
     // Check insert & get insert ID
     if ($update_sql) {

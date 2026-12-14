@@ -227,12 +227,12 @@ final class ChatActions
     {
         $this->db->begin_transaction();
         try {
-            $row = mysqli_fetch_assoc(mysqli_query($this->db, 'SELECT config_ticket_prefix, config_ticket_default_technician_id FROM settings WHERE company_id = 1')) ?: [];
+            $row = mysqli_fetch_assoc(mysqli_query($this->db, 'SELECT config_ticket_prefix, config_ticket_default_technician_id, config_ticket_default_status_id FROM settings WHERE company_id = 1')) ?: [];
             $prefix = (string) ($row['config_ticket_prefix'] ?? '');
             $assigned = (int) ($row['config_ticket_default_technician_id'] ?? 0);
             mysqli_query($this->db, 'UPDATE settings SET config_ticket_next_number = LAST_INSERT_ID(config_ticket_next_number), config_ticket_next_number = config_ticket_next_number + 1 WHERE company_id = 1');
             $number = (int) mysqli_insert_id($this->db);
-            $status = $assigned > 0 ? 2 : 1;
+            $status = TicketStatusResolver::resolve($this->db, $assigned, (int) ($row['config_ticket_default_status_id'] ?? 0));
             $source = mb_substr($via, 0, 100);
             $key = bin2hex(random_bytes(16));
             $stmt = mysqli_prepare($this->db, 'INSERT INTO tickets SET ticket_prefix = ?, ticket_number = ?, ticket_subject = ?, ticket_details = ?, ticket_status = ?, ticket_priority = ?, ticket_source = ?, ticket_client_id = ?, ticket_contact_id = ?, ticket_created_by = ?, ticket_assigned_to = ?, ticket_url_key = ?, ticket_created_at = NOW()');
@@ -244,6 +244,9 @@ final class ChatActions
         } catch (\Throwable $e) {
             $this->db->rollback();
             return 0;
+        }
+        if ($id > 0 && function_exists('recalculateTicketSla')) {
+            try { \recalculateTicketSla($this->db, $id); } catch (\Throwable $e) { /* no SLA tables */ }
         }
         if ($id > 0 && function_exists('slaSyncPause')) {
             try { \slaSyncPause($this->db, $id); } catch (\Throwable $e) { /* no SLA tables */ }
@@ -415,12 +418,46 @@ final class ChatActions
         if ($replyType === 'Public' && empty($t['ticket_first_response_at'])) {
             mysqli_query($this->db, "UPDATE tickets SET ticket_first_response_at = NOW() WHERE ticket_id = $ticketId");
         }
+        if ($replyType === 'Client') {
+            $this->customerReplied($t);
+        }
         // This reply came FROM chat: the thread must not echo it back.
         ChatNotifier::markOrigin($this->db, $replyId);
         $this->event('ticket.replied', $ticketId, ['via' => 'chat']);
         ($this->audit)('chat.reply_added', $by ?: null, 'ticket', $ticketId, 'replied', 'Reply (' . $replyType . ') added to ' . $this->label($t) . ' from ' . $via . ' by ' . $actor['name'], ['ticket_id' => $ticketId, 'reply_id' => $replyId, 'via' => strtolower($via), 'reply_type' => $replyType]);
 
         return ['ok' => true, 'text' => 'Added your reply to ' . $this->label($t) . ($replyType === 'Internal' ? ' as an internal note.' : '.'), 'ticket_id' => $ticketId, 'reply_id' => $replyId];
+    }
+
+    /**
+     * IT-DS-157: what the department portal does when a customer replies, for a reply that came from chat: put the ticket back to Open (a
+     * catalog request still waiting for approval stays held), end a waiting-on-customer SLA pause, and tell the assigned technician.
+     *
+     * @param array<string,mixed> $t the ticket row
+     */
+    private function customerReplied(array $t): void
+    {
+        $ticketId = (int) $t['ticket_id'];
+        $open = TicketStatusResolver::openStatusId($this->db);
+        if ($open > 0) {
+            $held = '';
+            $chk = @mysqli_query($this->db, "SELECT 1 FROM service_catalog_requests WHERE ticket_id = $ticketId AND status = 'pending_approval' LIMIT 1");
+            if ($chk && mysqli_fetch_row($chk)) {
+                $held = 'held';
+            }
+            if ($held === '') {
+                mysqli_query($this->db, "UPDATE tickets SET ticket_status = $open WHERE ticket_id = $ticketId AND ticket_closed_at IS NULL");
+            }
+        }
+        if (function_exists('slaSyncPause')) {
+            try { \slaSyncPause($this->db, $ticketId); } catch (\Throwable $e) { /* no SLA tables */ }
+        }
+        $tech = (int) ($t['ticket_assigned_to'] ?? 0);
+        if ($tech > 0 && function_exists('notifyUser')) {
+            try {
+                \notifyUser($tech, 'Ticket', 'The customer replied to Ticket ' . $this->label($t) . ' from chat', '/agent/ticket.php?ticket_id=' . $ticketId, (int) $t['ticket_client_id'], $ticketId);
+            } catch (\Throwable $e) { /* notification is best effort */ }
+        }
     }
 
     /** Ticket row if the agent may change it and it is open; else the refusal text. @return array<string,mixed>|string */
@@ -483,11 +520,12 @@ final class ChatActions
         foreach ($rows as $r) {
             $out[] = ['kind' => 'catalog_request', 'id' => (int) $r['request_id'], 'title' => $r['item_name'] . ' for ' . ($r['requester_name'] ?: 'a requester'), 'detail' => $r['ticket_prefix'] . $r['ticket_number'] . ' ' . $r['ticket_subject']];
         }
-        if ($actor['kind'] === 'agent' && $this->agentAllowed((int) $actor['user_id'], 0, 1, 'module_client')) {
+        if ($actor['kind'] === 'agent' && $this->agentAllowed((int) $actor['user_id'], 0, 2, 'module_client')) {
             $wf = new WorkflowService($this->db, $this->workflowGateway);
-            $res = mysqli_query($this->db, "SELECT t.run_task_id, t.title, c.contact_name FROM workflow_run_tasks t JOIN workflow_runs r ON r.run_id = t.run_id LEFT JOIN contacts c ON c.contact_id = r.contact_id WHERE t.task_type = 'approval' AND t.status = 'pending' AND t.approval_status = 'pending' AND r.status NOT IN ('cancelled','paused') ORDER BY t.run_task_id ASC LIMIT 100");
+            $res = mysqli_query($this->db, "SELECT t.run_task_id, t.title, c.contact_name, c.contact_client_id FROM workflow_run_tasks t JOIN workflow_runs r ON r.run_id = t.run_id LEFT JOIN contacts c ON c.contact_id = r.contact_id WHERE t.task_type = 'approval' AND t.status = 'pending' AND t.approval_status = 'pending' AND r.status NOT IN ('cancelled','paused') ORDER BY t.run_task_id ASC LIMIT 100");
             while ($res && ($r = mysqli_fetch_assoc($res))) {
-                if ($wf->canDecide((int) $r['run_task_id'], (int) $actor['user_id'])) {
+                // IT-DS-158: only runs for people in departments this agent may open (the web page and the API enforce the same)
+                if ($this->agentAllowed((int) $actor['user_id'], (int) $r['contact_client_id'], 2, 'module_client') && $wf->canDecide((int) $r['run_task_id'], (int) $actor['user_id'])) {
                     $out[] = ['kind' => 'workflow_task', 'id' => (int) $r['run_task_id'], 'title' => (string) $r['title'], 'detail' => 'for ' . ($r['contact_name'] ?: 'an employee')];
                 }
             }
@@ -519,8 +557,14 @@ final class ChatActions
     /** @return array{ok:bool,text:string} */
     public function decideWorkflow(array $actor, int $taskId, bool $approve, string $comment = '', string $via = 'Chat'): array
     {
-        if ($actor['kind'] !== 'agent' || !$this->agentAllowed((int) $actor['user_id'], 0, 1, 'module_client')) {
+        // IT-DS-158: deciding needs module_client level 2 (owner's call; the web page asks level 2 as well) AND the run's department
+        if ($actor['kind'] !== 'agent' || !$this->agentAllowed((int) $actor['user_id'], 0, 2, 'module_client')) {
             return ['ok' => false, 'text' => 'Your role does not allow you to decide workflow approvals.'];
+        }
+        $dept = mysqli_fetch_row(mysqli_query($this->db, 'SELECT COALESCE(c.contact_client_id, 0) FROM workflow_run_tasks t JOIN workflow_runs r ON r.run_id = t.run_id LEFT JOIN contacts c ON c.contact_id = r.contact_id WHERE t.run_task_id = ' . (int) $taskId));
+        if (!$dept || !$this->agentAllowed((int) $actor['user_id'], (int) $dept[0], 2, 'module_client')) {
+            // IT-DS-158: same answer for a missing task and one in a department this agent cannot open
+            return ['ok' => false, 'text' => 'I could not find that approval.'];
         }
         $wf = new WorkflowService($this->db, $this->workflowGateway);
         try {

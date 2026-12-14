@@ -94,19 +94,27 @@ final class TrustPage
         return '';
     }
 
+    /** 'v1.0.0-rc.60' -> '1.0 series'; '' when the tag is unknown or not a version. */
+    public function coreSeries(string $tag): string
+    {
+        return preg_match('/^v?(\d+\.\d+)\./', $tag, $m) === 1 ? $m[1] . ' series' : '';
+    }
+
     /** The rendered body (no <html> wrapper). $admin adds the per-control table with the notes. */
     public function html(string $editionVersion, bool $admin = false): string
     {
         $h = static fn (string $s): string => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
         $core = $this->coreVersion();
-        $tag = $core !== '' ? $core : 'main';
+        // IT-RT2 IT-TENANT-11: the public page names only the RivetCore series (1.0) and links the branch; the exact pinned tag is for administrators
+        $coreLabel = $admin ? $core : $this->coreSeries($core);
+        $tag = ($admin && $core !== '') ? $core : 'main';
         $base = 'https://github.com/TheTractorHacker/rivet-core/blob/' . rawurlencode($tag) . '/docs/security/';
         $edition = $this->editionBaseline();
         $coreBaseline = $this->coreBaseline();
         $claims = $this->approvedClaims();
 
         $out = '<p class="text-muted">' . $h(defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' ' . $h($editionVersion)
-            . ($core !== '' ? ', built on RivetCore ' . $h($core) : '') . '. This page is a self-assessment, not a certificate.</p>';
+            . ($coreLabel !== '' ? ', built on RivetCore ' . $h($coreLabel) : '') . '. This page is a self-assessment, not a certificate.</p>';
 
         $out .= '<h2 class="h4 mt-4">What we say</h2><ul>';
         foreach ($claims as $c) {
@@ -126,7 +134,7 @@ final class TrustPage
             foreach ($coreBaseline['counts'] as $s => $k) {
                 $parts[] = $k . ' ' . $s;
             }
-            $out .= '<p>RivetCore control list at ' . $h($tag) . ': ' . $h(implode(', ', $parts)) . '. '
+            $out .= '<p>RivetCore control list' . ($admin ? ' at ' . $h($tag) : '') . ': ' . $h(implode(', ', $parts)) . '. '
                 . '<a href="' . $h($base . 'BASELINE.md') . '" rel="noopener noreferrer">Published control list</a> &middot; '
                 . '<a href="' . $h($base . 'CONTROL_MAPPING.md') . '" rel="noopener noreferrer">SOC 2 / ISO 27001 mapping</a> (mapped, not met).</p>';
         }

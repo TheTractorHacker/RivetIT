@@ -17,6 +17,9 @@ use ITFlow\Integration\IntegrationAuth;
  */
 final class OidcAudit
 {
+    /** IT-RT9: set by the token endpoint when the request comes from an address on the client's own allow-list: its counters then use the exact address, not the shared bucket. */
+    public static bool $exactAddress = false;
+
     public static function record(\mysqli $db, string $type, string $result, string $reason, int $clientId = 0, int $contactId = 0, string $detail = '', string $ip = ''): void
     {
         $type = substr($type, 0, 30);
@@ -24,6 +27,44 @@ final class OidcAudit
         $reason = substr(preg_replace('/[^a-z0-9_.:-]/', '_', strtolower($reason)) ?? '', 0, 60);
         $detail = substr(preg_replace('/[\x00-\x1f\x7f]/', ' ', $detail) ?? '', 0, 200);
         $ip = substr($ip !== '' ? $ip : self::ip(), 0, 45);
+        // IT-RT9: a failed client authentication at the token endpoint is counted HERE, before the row budget below, in a counter of its own (Redis, else the local slot
+        // file): when the budget suppressed the row the database count never saw the guess, which switched the guess throttle off for that address and client.
+        if ($type === 'token' && $result === 'refused' && in_array($reason, ['client_auth_failed', 'client_not_sso'], true) && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
+            $gb = self::$exactAddress ? $ip : rivetAddressBucket($ip);
+            rivetRateLimit('oidc-guess:' . $gb, 1000, 600, false, true, $gb);   // IT-RT12: the address this row is about is the source of the Redis-down counters
+            if ($clientId > 0) {
+                rivetRateLimit('oidc-guess-cl:' . substr(hash('sha256', $clientId . '|' . $gb), 0, 24), 1000, 600, false, true, $gb);
+            }
+        }
+        // IT-RT8: a REFUSED event (the endpoints are reachable with the provider off, by anyone) writes its two rows only within a per-address-bucket budget (60 per 5
+        // minutes: more than the throttles below need to count) and an all-addresses budget (600 per 5 minutes), counted in Redis or, without it, in a local file. A
+        // flood used to write two rows per request with no limit at all.
+        // IT-RT9: the same budgets cover the 'info' rows (a well-formed authorize request with no session wrote an info row, a log row and a pending row each, from any
+        // number of addresses). 'ok' rows (a person who really signed in) are never dropped.
+        // IT-RT9: the rows allow() COUNTS (a failed client authentication on the token endpoint) are exempt from both budgets: cheap refusals (authorize with an unknown
+        // client, which needs no secret) used to spend the budgets and so switch the database lockout off for the endpoint that checks a bcrypt secret. Those rows
+        // are bounded by the lockout itself (allow() answers 429 before another guess is checked). When the budget does suppress a row, ONE summary row per
+        // window says so, so the admin page is never blind.
+        $counted = $type === 'token' && ($reason === 'client_auth_failed' || $reason === 'client_not_sso');
+        // IT-RT10: the counted rows are NOT exempt any more (the exemption let any number of /64s write two rows per request without limit): they have a budget of their own
+        // (family 'oidc-rows-cnt': 60 per address bucket, 200 for the install, per 5 minutes) that the cheap refusals above cannot spend. The throttle does not depend on
+        // the row: the guess counters above are charged first, and allow() reads them.
+        // IT-RT12: the 'rows are being dropped' summary ('budget') is never itself budgeted: it is written at most once per 5 minutes (oidc-rows-summary below), and an attacker who
+        // spent the info budget first used to blind the admin page to the very fact that rows were dropped
+        if ($result !== 'ok' && $type !== 'budget' && function_exists('rivetRateLimit') && function_exists('rivetAddressBucket')) {
+            $b = rivetAddressBucket($ip);
+            $fam = $counted ? 'oidc-rows-cnt' : ($result === 'refused' ? 'oidc-rows' : 'oidc-rows-info');
+            $famAll = $counted ? 4000 : 600;   // IT-RT14: the counted rows ARE the database lockout (allow() below); 200 per 5 minutes was spent by ~4 buckets, then one source guessed unchecked with Redis down and its slice full
+            if (!rivetRateLimit($fam . ':' . $b, 60, 300, false, true, $b)['allowed'] || !rivetRateLimit($fam . '-all', $famAll, 300, false, true)['allowed']) {
+                if ($result === 'refused' && rivetRateLimit('oidc-rows-summary', 1, 300, false, true)['allowed']) {
+                    self::record($db, 'budget', 'info', 'refused_rows_suppressed', 0, 0, 'refused-event rows are being dropped (flood); the lockout still counts failed client authentication');
+                } elseif ($result !== 'refused' && rivetRateLimit('oidc-rows-summary-info', 1, 300, false, true)['allowed']) {
+                    // IT-RT16: the 'info' rows (a well-formed authorize request with no session) are budgeted too and their suppression left no trace at all
+                    self::record($db, 'budget', 'info', 'info_rows_suppressed', 0, 0, 'info-event rows are being dropped (a flood of sign-in starts); sign-ins themselves are not refused');
+                }
+                return;
+            }
+        }
         try {
             $st = $db->prepare('INSERT INTO oidc_events (oev_type, oev_result, oev_reason, oev_client_id, oev_contact_id, oev_ip, oev_detail) VALUES (?, ?, ?, ?, ?, ?, ?)');
             $st->bind_param('sssiiss', $type, $result, $reason, $clientId, $contactId, $ip, $detail);
@@ -55,13 +96,21 @@ final class OidcAudit
     public static function allow(\mysqli $db, string $endpoint, int $redisLimit, ?int $clientId = null): bool
     {
         $ip = self::ip();
-        $net = \ITFlow\Mcp\OAuth\OAuthHttp::netKey($ip);
+        $net = self::$exactAddress ? $ip : \ITFlow\Mcp\OAuth\OAuthHttp::netKey($ip);   // IT-RT9: exact for a listed address. IT-RT8: the same bucket as rivetAddressBucket (an IPv4-mapped address is its IPv4 address)
         if (function_exists('rivetRateLimit')) {
-            if (!rivetRateLimit('oidc:' . $endpoint . ':ip:' . $net, $redisLimit, 60)['allowed']) {
+            if (!rivetRateLimit('oidc:' . $endpoint . ':ip:' . $net, $redisLimit, 60, false, true)['allowed']) {
                 header('Retry-After: 60');
                 return false;
             }
-            if ($clientId !== null && !rivetRateLimit('oidc:' . $endpoint . ':cl:' . substr(hash('sha256', $clientId . '|' . $net), 0, 24), max(5, intdiv($redisLimit, 2)), 60)['allowed']) {
+            if ($clientId !== null && !rivetRateLimit('oidc:' . $endpoint . ':cl:' . substr(hash('sha256', $clientId . '|' . $net), 0, 24), max(5, intdiv($redisLimit, 2)), 60, false, true)['allowed']) {
+                header('Retry-After: 60');
+                return false;
+            }
+        }
+        // IT-RT9: the guess counters kept by record() (independent of the row budget): 20 failed client authentications per address bucket, 8 per client and bucket, in 10 minutes
+        if ($endpoint === 'token' && function_exists('rivetRateLimitSpent')) {
+            if (rivetRateLimitSpent('oidc-guess:' . (self::$exactAddress ? $ip : rivetAddressBucket($ip)), 20, 600)
+                || ($clientId !== null && $clientId > 0 && rivetRateLimitSpent('oidc-guess-cl:' . substr(hash('sha256', $clientId . '|' . (self::$exactAddress ? $ip : rivetAddressBucket($ip))), 0, 24), 8, 600))) {
                 header('Retry-After: 60');
                 return false;
             }
@@ -77,6 +126,7 @@ final class OidcAudit
         }
         $in = implode(',', array_fill(0, count($types), '?'));
         $cid = $clientId ?? 0;
+        $ipCond = self::$exactAddress ? "oev_ip = '" . $db->real_escape_string($ip) . "'" : (function_exists('rivetBucketSql') ? rivetBucketSql(rivetAddressBucket($ip), 'oev_ip') : 'oev_ip = ' . "'" . $db->real_escape_string($ip) . "'");
         // On the token endpoint only failed CLIENT AUTHENTICATION counts towards the lockout (that is what a credential guesser produces);
         // an invalid_grant (expired code, back-button replay) from the real QMS must never lock the QMS out.
         $guess = $endpoint === 'token' ? "AND oev_reason IN ('client_auth_failed','client_not_sso')" : '';
@@ -84,8 +134,8 @@ final class OidcAudit
                 COALESCE(SUM(oev_at > NOW() - INTERVAL 1 MINUTE), 0) AS last_minute,
                 COALESCE(SUM(oev_result = 'refused' $guess), 0) AS refusals_ip,
                 COALESCE(SUM(oev_result = 'refused' $guess AND oev_client_id = ? AND ? > 0), 0) AS refusals_client
-            FROM oidc_events WHERE oev_ip = ? AND oev_at > NOW() - INTERVAL 10 MINUTE AND oev_type IN ($in)");
-        $st->bind_param('iis' . str_repeat('s', count($types)), $cid, $cid, $ip, ...$types);
+            FROM oidc_events WHERE $ipCond AND oev_at > NOW() - INTERVAL 10 MINUTE AND oev_type IN ($in)");   // IT-RT8: the address BUCKET (an IPv6 /64), not the exact address
+        $st->bind_param('ii' . str_repeat('s', count($types)), $cid, $cid, ...$types);
         $st->execute();
         $r = $st->get_result()->fetch_assoc() ?: [];
         $st->close();
