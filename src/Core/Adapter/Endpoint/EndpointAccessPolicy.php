@@ -58,6 +58,9 @@ use RivetCore\Rmm\Authz\RmmAbility;
  */
 final class EndpointAccessPolicy implements AccessPolicyInterface
 {
+    /** @var array<int,array{0:int,1:?array<string,mixed>}> the user row each check needs and when it was read: kept for 2 seconds, so one request (an asset page asks about a dozen abilities) reads it once while a long-running worker never trusts a stale account state */
+    private array $userRows = [];
+
     public function __construct(private DatabaseInterface $database)
     {
     }
@@ -76,7 +79,11 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
         if ($userId === null || $userId <= 0 || !in_array($ability, RmmAbility::all(), true)) {
             return false;
         }
-        $u = $this->database->fetchOne('SELECT user_status, user_archived_at, user_type FROM users WHERE user_id = ?', [$userId]);
+        $now = time();
+        if (!isset($this->userRows[$userId]) || $now - $this->userRows[$userId][0] > 2) {
+            $this->userRows[$userId] = [$now, $this->database->fetchOne('SELECT user_status, user_archived_at, user_type FROM users WHERE user_id = ?', [$userId])];
+        }
+        $u = $this->userRows[$userId][1];
         if ($u === null || (int) $u['user_status'] !== 1 || $u['user_archived_at'] !== null || (int) $u['user_type'] !== 1) {
             return false;
         }

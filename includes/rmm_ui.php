@@ -202,6 +202,7 @@ function rivetRmmUiSeverity(?string $sev): string
 }
 
 /** Checks that get a history trend on the device page (the rest show none); two statements each. */
+/** How many checks get a trend (the page shows placeholders for these and agent/rmm_check_trends.php fills them). */
 const RIVET_RMM_UI_TREND_MAX = 20;
 /** Rows of the Software tab's current list per page, and entries of its change log. */
 const RIVET_RMM_UI_SOFTWARE_PER_PAGE = 50;
@@ -220,13 +221,27 @@ function rivetRmmUiTrend(array $h, ?int $now = null): array
     $hours = max(1, (int) ($h['hours'] ?? 24));
     $start = $now - $hours * 3600;
     $points = array_values((array) ($h['points'] ?? []));
-    $segments = [];
+    $span = $hours * 3600;
+    // Parse every time once (it was twice, and a check with 200 recorded points made this a large part of the asset page), and join neighbouring
+    // points of the same status into one segment: the drawing is identical, there are just far fewer rectangles.
+    $ts = [];
     foreach ($points as $i => $p) {
-        $from = max($start, strtotime((string) $p['at']) ?: $start);
-        $to = isset($points[$i + 1]) ? (strtotime((string) $points[$i + 1]['at']) ?: $now) : $now;
+        $ts[$i] = strtotime((string) $p['at']) ?: null;
+    }
+    $segments = [];
+    $last = -1;
+    foreach ($points as $i => $p) {
+        $from = max($start, $ts[$i] ?? $start);
+        $to = isset($points[$i + 1]) ? ($ts[$i + 1] ?? $now) : $now;
         $to = min($now, max($from, $to));
         if ($to > $from) {
-            $segments[] = ['status' => in_array($p['status'], ['ok', 'warn', 'fail'], true) ? (string) $p['status'] : 'unknown', 'from' => ($from - $start) / ($hours * 3600), 'to' => ($to - $start) / ($hours * 3600)];
+            $st = in_array($p['status'], ['ok', 'warn', 'fail'], true) ? (string) $p['status'] : 'unknown';
+            if ($last >= 0 && $segments[$last]['status'] === $st && abs($segments[$last]['to'] - ($from - $start) / $span) < 1e-9) {
+                $segments[$last]['to'] = ($to - $start) / $span;
+            } else {
+                $segments[] = ['status' => $st, 'from' => ($from - $start) / $span, 'to' => ($to - $start) / $span];
+                $last++;
+            }
         }
     }
 
@@ -395,12 +410,15 @@ function rivetRmmUiPanel(\mysqli $mysqli, int $assetId, int $userId, ?int $devic
     }
 
     // ---- per-check history (RivetCore 1.0.0-rc.9): a 24 hour trend per check, from the ring the evaluator keeps. Off (no column, no query) when the retention is 0.
+    // The trends are NOT read here: up to RIVET_RMM_UI_TREND_MAX history reads plus the segment maths were most of the page's build time, and the Checks tab
+    // is rarely the first thing looked at. The cell is a placeholder that js/rmm_panel.js fills from agent/rmm_check_trends.php when the card becomes visible.
     $historyDays = (int) ($rmm->settings()->limits()['check_history_days'] ?? 0);
     $trendHours = max(1, min(24, $historyDays * 24));
     $trends = [];
+    $trendKeys = [];
     if ($historyDays > 0 && $state !== 'never') {
         foreach (array_slice($checks, 0, RIVET_RMM_UI_TREND_MAX) as $c) {
-            $trends[(string) $c['key']] = rivetRmmUiTrend($read->checkHistory($deviceId, (string) $c['key'], $trendHours, 200), $now);
+            $trendKeys[(string) $c['key']] = true;
         }
     }
 
@@ -508,6 +526,7 @@ function rivetRmmUiPanel(\mysqli $mysqli, int $assetId, int $userId, ?int $devic
         'tag_suggestions' => $tagSuggestions,
         'software' => $software,
         'trends' => $trends,
+        'trend_keys' => $trendKeys,   // checks whose trend the page loads after first paint
         'check_history_on' => $historyDays > 0 && $state !== 'never',
         'trend_hours' => $trendHours,
         'checks' => $checks,
