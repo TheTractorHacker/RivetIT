@@ -187,13 +187,21 @@ if (isset($_GET['update_db'])) {
     // Perform upgrades, if required
     require_once ('database_updates.php');
 
+    // RivetCore's own migrations, whether or not this release has a numbered step for them (issue #95): only the pending ones run.
+    require_once __DIR__ . '/../../includes/core_migrations.php';
+    $core_migrations = rivetitRunCoreMigrations($mysqli);
+
     if ($update_lock !== null) {
         $update_lock->release();
     }
 
-    logAction("Database", "Update", "$session_name updated the database structure");
+    logAction("Database", "Update", "$session_name updated the database structure" . ($core_migrations['applied'] !== [] ? ' and ran RivetCore migrations ' . implode(', ', $core_migrations['applied']) : ''));
 
-    flash_alert("Database structure update successful");
+    if (!$core_migrations['ok']) {
+        flash_alert('The database structure was updated, but ' . htmlspecialchars($core_migrations['message'], ENT_QUOTES), 'warning');
+    } else {
+        flash_alert("Database structure update successful" . ($core_migrations['applied'] !== [] ? ' (' . count($core_migrations['applied']) . ' RivetCore migration' . (count($core_migrations['applied']) === 1 ? '' : 's') . ' applied)' : ''));
+    }
 
     sleep(1);
 
