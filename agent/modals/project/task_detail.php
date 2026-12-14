@@ -1,6 +1,7 @@
 <?php
 
-// Task detail pop-up: every field of a project task, editable, plus the basic actions (complete, duplicate, move, delete).
+// Task detail pop-up: every field of a project task, shown read-only first; Edit swaps the values for the form (Save and Cancel swap back).
+// The checklist, subtasks, comments and files below stay usable in both states. Plus the basic actions (duplicate, move, delete).
 // Opened from the Kanban card title / expand icon and from the project's task list.
 
 require_once '../../../includes/modal_header.php';
@@ -68,13 +69,9 @@ ob_start();
     <div class="modal-body">
 
         <div class="d-flex flex-wrap align-items-center gap-2 mb-3 task-detail-summary" <?= $task_color ? 'style="border-left: 4px solid ' . $task_color . '; padding-left: .6rem;"' : '' ?>>
-            <?php if ($ready) { ?>
-                <span class="badge text-white" style="background: <?= $priority_meta['color'] ?>;"><i class="fas fa-fw <?= $priority_meta['icon'] ?> me-1"></i><?= nullable_htmlentities($priority_meta['name']) ?> priority</span>
-            <?php } ?>
             <?php if ($t_completed) { ?>
                 <span class="badge text-bg-success"><i class="fas fa-fw fa-check me-1"></i>Completed <?= nullable_htmlentities($row['task_completed_at']) ?></span>
             <?php } ?>
-            <?php foreach ($labels as $l) { echo projectTaskLabelChip($l); } ?>
             <?php if ($t_ticket_id) { ?>
                 <a href="ticket.php?ticket_id=<?= $t_ticket_id ?>" class="badge text-bg-light border">Checklist item of a ticket</a>
             <?php } ?>
@@ -84,7 +81,15 @@ ob_start();
             <span class="text-secondary small ms-auto">Created <?= nullable_htmlentities($row['task_created_at']) ?></span>
         </div>
 
-        <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => $task_project_hidden]); ?>
+        <?php /* View first; the form is in the page too (so Save posts it) but hidden until Edit. Without write access there is no Edit and the form is not rendered at all. */ ?>
+        <div id="taskView">
+            <?php projectTaskRenderView($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => $task_project_hidden]); ?>
+        </div>
+        <?php if ($can_write) { ?>
+            <div id="taskEdit" hidden>
+                <?php projectTaskRenderFields($mysqli, ['project_id' => $task_project_id, 'task' => $row, 'project_hidden' => $task_project_hidden]); ?>
+            </div>
+        <?php } ?>
 
         <?php /* Checklist, subtasks, comments, files (DB 2.6.208 / 2.6.209): their own buttons, saved as you go, separate from the form's Save */ ?>
         <?= projectTaskRenderPanels($mysqli, $ctx, ['write' => $can_write, 'user_id' => intval($session_user_id), 'is_admin' => !empty($session_is_admin), 'can_delete_file' => $can_delete || !empty($session_is_admin)]) ?>
@@ -107,23 +112,66 @@ ob_start();
         <?php } ?>
     </div>
     <div class="modal-footer">
-        <?php if ($can_delete) { ?>
-            <button type="submit" name="delete_project_task" value="1" class="btn btn-outline-danger me-auto js-confirm-native" data-confirm-message="Delete this task? This cannot be undone." formnovalidate>
-                <i class="fas fa-trash me-2"></i>Delete
+        <div class="w-100" id="taskFooterView"><div class="d-flex flex-wrap gap-2 align-items-center w-100">
+            <?php if ($can_delete) { ?>
+                <button type="submit" name="delete_project_task" value="1" class="btn btn-outline-danger me-auto js-confirm-native" data-confirm-message="Delete this task? This cannot be undone." formnovalidate>
+                    <i class="fas fa-trash me-2"></i>Delete
+                </button>
+            <?php } else { ?>
+                <span class="me-auto"></span>
+            <?php } ?>
+            <?php if ($is_project_task && $can_write) { ?>
+                <button type="submit" name="duplicate_project_task" value="1" class="btn btn-outline-secondary" formnovalidate>
+                    <i class="fas fa-copy me-2"></i>Duplicate
+                </button>
+            <?php } ?>
+            <?php if ($can_write) { ?>
+                <button type="button" class="btn btn-primary text-bold" id="taskEditBtn">
+                    <i class="fas fa-pen me-2"></i>Edit
+                </button>
+            <?php } ?>
+            <button type="button" class="btn btn-light" data-bs-dismiss="modal">
+                <i class="fa fa-times me-2"></i>Close
             </button>
+        </div></div>
+        <?php if ($can_write) { ?>
+            <div class="w-100" id="taskFooterEdit" hidden><div class="d-flex flex-wrap gap-2 justify-content-end">
+                <button type="submit" name="edit_project_task" value="1" class="btn btn-primary text-bold">
+                    <i class="fas fa-check me-2"></i>Save
+                </button>
+                <button type="button" class="btn btn-light" id="taskEditCancel">
+                    <i class="fa fa-times me-2"></i>Cancel
+                </button>
+            </div></div>
         <?php } ?>
-        <?php if ($is_project_task && $can_write) { ?>
-            <button type="submit" name="duplicate_project_task" value="1" class="btn btn-outline-secondary" formnovalidate>
-                <i class="fas fa-copy me-2"></i>Duplicate
-            </button>
-        <?php } ?>
-        <button type="submit" name="edit_project_task" value="1" class="btn btn-primary text-bold">
-            <i class="fas fa-check me-2"></i>Save
-        </button>
-        <button type="button" class="btn btn-light" data-bs-dismiss="modal">
-            <i class="fa fa-times me-2"></i>Close
-        </button>
     </div>
+<?php if ($can_write) { ?>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
+// View/Edit toggle for the task pop-up. Cancel resets the form to what was loaded.
+(function () {
+    var root = document.getElementById('taskEdit');
+    if (!root) { return; }
+    var form = root.closest('form');
+    var view = document.getElementById('taskView');
+    var fView = document.getElementById('taskFooterView');
+    var fEdit = document.getElementById('taskFooterEdit');
+    function mode(edit) {
+        view.hidden = edit; root.hidden = !edit; fView.hidden = edit; fEdit.hidden = !edit;
+        if (edit) {
+            // Select2 boxes created while hidden have no width: size them now that they are visible
+            if (window.jQuery) { window.jQuery(root).find('select.select2-hidden-accessible').each(function () { window.jQuery(this).next('.select2-container').css('width', '100%'); }); }
+            var n = root.querySelector('input[name="name"]'); if (n) { n.focus(); }
+        }
+    }
+    document.getElementById('taskEditBtn').addEventListener('click', function () { mode(true); });
+    document.getElementById('taskEditCancel').addEventListener('click', function () {
+        form.reset();
+        if (window.jQuery) { window.jQuery(root).find('select').trigger('change.select2'); }
+        mode(false);
+    });
+})();
+</script>
+<?php } ?>
 </form>
 
 <?php
