@@ -669,11 +669,70 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
             <div class="col-lg-1"><label class="form-label small" for="bn_pct">Rollout %</label><input class="form-control form-control-sm" id="bn_pct" name="rollout_pct" type="number" min="0" max="100" value="10"></div>
             <div class="col-lg-1"><button class="btn btn-sm btn-primary w-100" name="upload_agent_binary">Upload</button></div>
         </form></details>
-        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
-            <thead><tr><th>Version</th><th>Arch</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th>State</th><th></th></tr></thead><tbody>
+        <?php
+        // One row per version (RivetCore rc.30 stores Windows and Linux builds as separate rows keyed on version + arch + os, so the same version used to appear several times).
+        // Whole-version buttons post version_action; the per-build forms stay under "Advanced: per build".
+        $bnOs = static fn ($b) => (($b['os'] ?? 'windows') === 'linux' ? 'Linux' : 'Windows') . ' ' . ($b['arch'] === 'arm64' ? 'arm64' : ($b['arch'] === 'amd64' ? 'x64' : $h($b['arch'])));
+        $bnGroups = [];
+        foreach ($binaries as $b) { $bnGroups[(string) $b['version']][] = $b; }
+        uksort($bnGroups, static fn ($a, $c) => version_compare((string) $c, (string) $a));
+        $bnCurV = null;
+        foreach ($bnGroups as $v => $rows) { foreach ($rows as $b) { if ((int) $b['is_current'] && (int) $b['active']) { $bnCurV = $bnCurV ?? (string) $v; } } }
+        $bnKeys = array_keys($bnGroups);
+        $bnShowN = $bnCurV === null ? min(2, count($bnKeys)) : (array_search($bnCurV, $bnKeys, true) + 2);   // everything newer than the current version, the current one and the one before it
+        $bnShown = array_slice($bnKeys, 0, $bnShowN);
+        $bnOlder = array_slice($bnKeys, $bnShowN);
+        // Fleet line: which agent version the enrolled devices actually run (retired and revoked devices excluded)
+        $bnFleet = [];
+        $bnFleetN = 0;
+        foreach ($devices as $d) {
+            if (!empty($d['retired']) || !empty($d['revoked'])) { continue; }
+            $bnFleetN++;
+            $bnFleet[(string) ($d['agent_version'] ?: 'unknown')] = ($bnFleet[(string) ($d['agent_version'] ?: 'unknown')] ?? 0) + 1;
+        }
+        uksort($bnFleet, static fn ($a, $c) => version_compare((string) $a, (string) $c));
+        $bnVersionCard = function (string $v, array $rows) use ($h, $dt, $csrf, $bnOs, $bnCurV): string {
+            $anyActive = false; $anyInactive = false; $allCurrent = true;
+            foreach ($rows as $b) { if ((int) $b['active']) { $anyActive = true; if (!(int) $b['is_current']) { $allCurrent = false; } } else { $anyInactive = true; } }
+            $state = !$anyActive ? '<span class="badge bg-secondary">Inactive</span>' : ($v === $bnCurV ? '<span class="badge bg-success">Current</span>' : '<span class="badge bg-info text-dark">Available</span>');
+            $chips = '';
+            usort($rows, static fn ($x, $y) => [($x['os'] ?? '') === 'linux', $x['arch']] <=> [($y['os'] ?? '') === 'linux', $y['arch']]);   // Windows first, then Linux; amd64 before arm64
+            foreach ($rows as $b) {
+                $chips .= '<span class="badge border text-body fw-normal' . ((int) $b['active'] ? '' : ' text-decoration-line-through opacity-50') . '" title="' . ((int) $b['is_current'] && (int) $b['active'] ? 'Current build for new installers' : '') . '">'
+                    . ($bnOs($b)) . ' <span class="text-muted">' . $h(BinaryStore::human((int) $b['size_bytes'])) . '</span>' . ((int) $b['is_current'] && (int) $b['active'] ? ' <i class="fas fa-check text-success" aria-hidden="true"></i>' : '') . '</span> ';
+            }
+            $sha = '';
+            foreach ($rows as $b) { $sha .= '<div class="mb-1"><span class="fw-semibold">' . $bnOs($b) . '</span> <span class="text-muted">uploaded ' . $h($dt($b['created_at'])) . '</span><br><span class="font-monospace text-break">' . $h($b['sha256']) . '</span></div>'; }
+            $o = '<div class="border rounded p-3 mb-2"><form action="post.php" method="post" class="d-flex flex-wrap gap-2 align-items-center"><input type="hidden" name="csrf_token" value="' . $csrf . '"><input type="hidden" name="version" value="' . $h($v) . '">'
+                . '<div class="w-100"><span class="fw-bold fs-5 me-2">' . $h($v) . '</span>' . $state . '</div><div class="w-100 d-flex flex-wrap gap-1">' . $chips . '</div>';
+            if ($anyActive) {
+                $o .= ($allCurrent ? '' : '<button class="btn btn-sm btn-outline-primary" name="version_action" value="make_current">Make current</button>')
+                    . '<select name="release_ring" class="form-select form-select-sm w-auto" style="min-width:6.5rem" aria-label="Ring"><option>pilot</option><option>stable</option></select>'
+                    . '<input type="number" name="rollout_pct" min="0" max="100" value="10" class="form-control form-control-sm" style="width:5rem" aria-label="Rollout percent">'
+                    . '<button class="btn btn-sm btn-outline-secondary" name="version_action" value="offer_update">Offer as update</button>'
+                    . '<button class="btn btn-sm btn-outline-danger" name="version_action" value="deactivate" data-ea-confirm="Deactivate every build of ' . $h($v) . '? It stops being used for installers and updates. The files are kept.">Deactivate</button>';
+            }
+            if ($anyInactive) { $o .= '<button class="btn btn-sm btn-outline-primary" name="version_action" value="activate">' . ($anyActive ? 'Reactivate the inactive builds' : 'Reactivate') . '</button>'; }
+            $o .= '</form><details class="mt-2"><summary class="small text-muted">SHA-256 and upload time</summary><div class="small mt-2">' . $sha . '</div></details></div>';
+
+            return $o;
+        };
+        ?>
+        <?php if ($bnFleetN) { ?>
+            <p class="small mb-2"><i class="fas fa-fw fa-server me-1 text-muted" aria-hidden="true"></i><strong><?= $bnFleetN ?> device<?= $bnFleetN === 1 ? '' : 's' ?></strong>:
+                <?php $__p = []; foreach ($bnFleet as $fv => $fn) { $__p[] = $h($fv) . ' (' . $fn . ')'; } echo implode(', ', $__p); ?></p>
+        <?php } ?>
+        <?php foreach ($bnShown as $v) { echo $bnVersionCard((string) $v, $bnGroups[$v]); } ?>
+        <?php if ($bnOlder) { ?>
+            <details class="mb-2"><summary class="small">Older versions (<?= count($bnOlder) ?>)</summary><div class="mt-2"><?php foreach ($bnOlder as $v) { echo $bnVersionCard((string) $v, $bnGroups[$v]); } ?></div></details>
+        <?php } ?>
+        <?php if (!$binaries) { ?><p class="text-muted">No agent binary uploaded yet. Installers cannot be created until one is current.</p><?php } ?>
+        <details class="mt-2"><summary class="small">Advanced: per build (act on one file only, e.g. one bad arm64 build)</summary>
+        <div class="table-responsive mt-2"><table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Version</th><th>Platform</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th>State</th><th></th></tr></thead><tbody>
             <?php foreach ($binaries as $b) { $fid = 'bn_' . (int) $b['binary_id']; ?>
                 <tr>
-                    <td><?= $h($b['version']) ?></td><td><?= $h($b['arch']) ?></td><td><?= $h(BinaryStore::human((int) $b['size_bytes'])) ?></td>
+                    <td><?= $h($b['version']) ?></td><td><?= $bnOs($b) ?></td><td><?= $h(BinaryStore::human((int) $b['size_bytes'])) ?></td>
                     <td class="small font-monospace text-break"><?= $h($b['sha256']) ?></td><td><?= $h($dt($b['created_at'])) ?></td>
                     <td><?php if (!(int) $b['active']) { echo '<span class="badge bg-secondary">Inactive</span>'; } elseif ((int) $b['is_current']) { echo '<span class="badge bg-success">Current</span>'; } else { echo '<span class="badge bg-info text-dark">Available</span>'; } ?></td>
                     <td class="text-nowrap">
@@ -689,7 +748,7 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
                     </td>
                 </tr>
             <?php } if (!$binaries) { echo '<tr><td colspan="7" class="text-muted">No agent binary uploaded yet. Installers cannot be created until one is current.</td></tr>'; } ?>
-        </tbody></table></div>
+        </tbody></table></div></details>
         <?php require_once dirname(__DIR__) . '/includes/rmm_linux_store_ui.php'; echo rivetLxAdminSection($mysqli, (string) $csrf); ?>
     </div>
 </div>
