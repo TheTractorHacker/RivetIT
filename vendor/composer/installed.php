@@ -1,9 +1,9 @@
 <?php return array(
     'root' => array(
         'name' => 'rivetit/rivetit',
-        'pretty_version' => 'dev-fix/core-coordinator-items',
-        'version' => 'dev-fix/core-coordinator-items',
-        'reference' => 'aabdf6df2739c5a23d1bebf7749610a71ee6fe28',
+        'pretty_version' => 'dev-fix/predis',
+        'version' => 'dev-fix/predis',
+        'reference' => '4e32caf56c87c92a285002a0257ca02bea23e2b8',
         'type' => 'project',
         'install_path' => __DIR__ . '/../../',
         'aliases' => array(),
@@ -191,9 +191,9 @@
             'dev_requirement' => false,
         ),
         'predis/predis' => array(
-            'pretty_version' => 'v3.8.0',
-            'version' => '3.8.0.0',
-            'reference' => '874b4e62982c541ffeea4dc7227a8965e695462d',
+            'pretty_version' => 'v3.8.1',
+            'version' => '3.8.1.0',
+            'reference' => '3eb6e58b2719ce9d0fe1b91e426b992f4756d339',
             'type' => 'library',
             'install_path' => __DIR__ . '/../predis/predis',
             'aliases' => array(),
@@ -322,9 +322,9 @@
             'dev_requirement' => false,
         ),
         'rivetit/rivetit' => array(
-            'pretty_version' => 'dev-fix/core-coordinator-items',
-            'version' => 'dev-fix/core-coordinator-items',
-            'reference' => 'aabdf6df2739c5a23d1bebf7749610a71ee6fe28',
+            'pretty_version' => 'dev-fix/predis',
+            'version' => 'dev-fix/predis',
+            'reference' => '4e32caf56c87c92a285002a0257ca02bea23e2b8',
             'type' => 'project',
             'install_path' => __DIR__ . '/../../',
             'aliases' => array(),
