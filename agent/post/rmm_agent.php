@@ -65,7 +65,7 @@ $posted_ids = static function (string $key): array {
 
     return $ids;
 };
-if (in_array($action, ['move_options', 'move_locations'], true) && !$rmm->enabled()) {
+if (in_array($action, ['move_options', 'move_locations', 'update_explain', 'update_push'], true) && !$rmm->enabled()) {
     $json(404, ['success' => false, 'code' => 'module_off', 'error' => RIVET_RMM_MODULE_OFF_MESSAGE]);
 }
 switch ($action) {
@@ -103,6 +103,27 @@ switch ($action) {
         flash_alert(nullable_htmlentities($mv['message']));   // shown in the page's normal flash area after the reload
         $json(200, ['success' => true, 'code' => $mv['code'], 'message' => $mv['message'],
             'redirect' => $asset > 0 ? '/agent/asset_details.php?client_id=' . $to . '&asset_id=' . $asset . '#rmm-overview' : '/agent/rmm_agent_device.php?device_id=' . $device_id]);
+    // RivetCore 1.0.0-rc.83 (UpdateService::explainOffer / pushUpdate): why a device is, or is not, offered the newest agent, and "push it now" regardless of ring and rollout
+    // percent. Both go through TechnicianActions, which checks the ability and the device's department; an older Core does not have them yet and says so plainly.
+    case 'update_explain':
+    case 'update_push':
+        $ex_method = $action === 'update_push' ? 'pushAgentUpdate' : 'explainAgentUpdate';
+        if (!method_exists($tech, $ex_method)) {
+            $json(501, ['success' => false, 'code' => 'core_too_old', 'error' => 'This needs a newer RivetCore than the one installed.']);
+        }
+        if ($action === 'update_explain') {
+            $er = $tech->explainAgentUpdate($who, $device_id);
+            $d = is_array($er->data) ? $er->data : [];
+            $json($er->ok ? 200 : $er->http, ['success' => $er->ok, 'code' => $er->code, 'error' => $er->ok ? null : $er->message,
+                'offered' => !empty($d['offered']), 'version' => (string) ($d['version'] ?? ''), 'reason' => (string) ($d['reason'] ?? ''), 'message' => (string) ($d['message'] ?? ''),
+                'bucket' => $d['bucket'] ?? null, 'rollout_pct' => $d['rollout_pct'] ?? null]);
+        }
+        $pv = trim((string) ($_POST['version'] ?? ''));
+        if ($pv === '' || !preg_match('/^[0-9A-Za-z][0-9A-Za-z.+_-]{0,39}$/', $pv)) {
+            $json(422, ['success' => false, 'code' => 'invalid', 'error' => 'Choose a version to push.']);
+        }
+        $pr = $tech->pushAgentUpdate($who, $device_id, $pv);
+        $json($pr->ok ? 200 : $pr->http, ['success' => $pr->ok, 'code' => $pr->code, ($pr->ok ? 'message' : 'error') => $pr->message]);
     case 'bulk_managed_externally':
         $bm = rivetRmmBulkManagedExternally($mysqli, $rmm, $who, $posted_ids('asset_ids'), !empty($_POST['disabled']));
         $json($bm['http'], ['success' => $bm['ok'], 'code' => $bm['code'], ($bm['ok'] ? 'message' : 'error') => $bm['message'], 'counts' => $bm['counts'], 'changed' => $bm['changed'], 'unchanged' => $bm['unchanged'], 'skipped' => $bm['skipped']]);
