@@ -13438,3 +13438,18 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             ADD COLUMN IF NOT EXISTS `config_rivetdocs_url` varchar(255) NOT NULL DEFAULT ''");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.256'");
     }
+
+    if ($rivetit_db_version() == '2.6.256') {
+        // DB 2.6.257: personal to-dos are project-style tasks that belong to one person. `task_owner_user_id` marks a task as personal (no project, no ticket):
+        // only that user can open it (projectTaskContext / taskEnforceAccess), so it gets the full task pop-up (checklist, subtasks, comments, files, priority, labels).
+        // Additive and idempotent. The items of the first to-do list (Core's todo_items, DB 2.6.255) are copied across once, keeping their owner, due date, star
+        // (as high priority), notes and done state; the old rows stay where they are.
+        mysqli_query($mysqli, "ALTER TABLE `tasks` ADD COLUMN IF NOT EXISTS `task_owner_user_id` int(11) DEFAULT NULL, ADD KEY IF NOT EXISTS `task_owner_user_id` (`task_owner_user_id`)");
+        $todo_tbl = mysqli_query($mysqli, "SHOW TABLES LIKE 'todo_items'");
+        if ($todo_tbl && mysqli_num_rows($todo_tbl) > 0 && !mysqli_num_rows(mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_owner_user_id IS NOT NULL LIMIT 1"))) {
+            mysqli_query($mysqli, "INSERT INTO tasks (task_name, task_status, task_order, task_due, task_priority, task_description, task_completed_at, task_created_at, task_owner_user_id)
+                SELECT LEFT(title, 255), IF(completed_at IS NULL, 'To Do', 'Done'), id, due_date, IF(starred = 1, 3, 0), notes, completed_at, created_at, owner_user_id
+                FROM todo_items WHERE deleted_at IS NULL");
+        }
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.257'");
+    }

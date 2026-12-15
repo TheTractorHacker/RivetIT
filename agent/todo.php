@@ -2,6 +2,7 @@
 
 require_once "includes/inc_all.php";
 require_once dirname(__DIR__) . '/includes/todo_functions.php';
+require_once dirname(__DIR__) . '/includes/project_tasks.php';
 
 // A personal list: any technician or administrator account, never a module-only login (rivetTodoCanUse()). It is nobody else's business, so there is no per-department scope.
 enforceUserPermission('module_support');
@@ -10,39 +11,38 @@ if (!rivetTodoCanUse()) {
     return;
 }
 
-$todo = rivetTodoService($mysqli);
 $h = static fn($v) => nullable_htmlentities((string) $v);
 
-if ($todo === null) {
+if (!rivetTodoAvailable($mysqli)) {
     ?>
-    <div class="card"><div class="card-body text-secondary">The to-do list needs the latest RivetCore and database update. An administrator can run Administration &gt; Update to get it.</div></div>
+    <div class="card"><div class="card-body text-secondary">The to-do list needs a database update. An administrator can run Administration &gt; Update to get it.</div></div>
     <?php
     require_once "../includes/footer.php";
     return;
 }
 
 $owner = intval($session_user_id);
-$open = $todo->open($owner);
-$done = $todo->done($owner);
+$tasks = rivetTodoList($mysqli, $owner);
 $csrf = $_SESSION['csrf_token'];
-$today = $todo->today();
-$view = in_array($_GET['view'] ?? '', ['list', 'board', 'calendar'], true) ? $_GET['view'] : 'list';
+$today = date('Y-m-d');
+$view = in_array($_GET['view'] ?? '', ['list', 'board', 'schedule', 'calendar'], true) ? $_GET['view'] : 'list';
+$lanes = projectTaskLanes(true);
 
-/** Which "when" group an item belongs to: overdue, today, tomorrow, week (the next days), later, none, or done. */
-$bucket = static function ($i) use ($today): string {
-    if ($i->isDone()) {
+/** Which "when" group a to-do belongs to: overdue, today, tomorrow, week, later, none, or done. */
+$bucket = static function (array $t) use ($today): string {
+    if ($t['is_done']) {
         return 'done';
     }
-    if ($i->dueDate === null) {
+    if ($t['task_due'] === null) {
         return 'none';
     }
-    if ($i->dueDate < $today) {
+    if ($t['task_due'] < $today) {
         return 'overdue';
     }
-    if ($i->dueDate === $today) {
+    if ($t['task_due'] === $today) {
         return 'today';
     }
-    $days = (int) round((strtotime($i->dueDate) - strtotime($today)) / 86400);
+    $days = (int) round((strtotime($t['task_due']) - strtotime($today)) / 86400);
 
     return $days === 1 ? 'tomorrow' : ($days <= 7 ? 'week' : 'later');
 };
@@ -55,15 +55,35 @@ $bucketMeta = [
     'none'     => ['No date', 'fa-inbox', 'secondary'],
     'done'     => ['Done', 'fa-check-circle', 'success'],
 ];
+$laneMeta = [
+    'To Do'       => ['To do', 'fa-circle', 'secondary'],
+    'In Progress' => ['In progress', 'fa-spinner', 'primary'],
+    'Back Burner' => ['Back burner', 'fa-pause-circle', 'warning'],
+    'Done'        => ['Done', 'fa-check-circle', 'success'],
+];
+/** The status column of a to-do: Done when completed, else its lane (anything unknown is To Do). */
+$laneOf = static function (array $t) use ($lanes): string {
+    if ($t['is_done']) {
+        return 'Done';
+    }
+    $s = trim((string) $t['task_status']);
+
+    return in_array($s, $lanes, true) && $s !== 'Done' ? $s : 'To Do';
+};
 
 $groups = array_fill_keys(array_keys($bucketMeta), []);
-foreach ($open as $i) {
-    $groups[$bucket($i)][] = $i;
+$byLane = array_fill_keys($lanes, []);
+$open = 0;
+foreach ($tasks as $t) {
+    $groups[$bucket($t)][] = $t;
+    $byLane[$laneOf($t)][] = $t;
+    if (!$t['is_done']) {
+        $open++;
+    }
 }
-$groups['done'] = $done;
-$starredCount = count(array_filter($open, static fn($i) => $i->starred));
+$starredCount = count(array_filter($tasks, static fn($t) => !$t['is_done'] && intval($t['task_priority']) >= 3));
 
-/** One small POST button that posts a single action for one item. */
+/** One small POST button that posts a single action for one to-do. */
 $actionForm = static function (int $id, string $action, array $extra, string $btnClass, string $icon, string $label) use ($csrf, $view): string {
     $f = '<form action="post.php" method="post" class="d-inline"><input type="hidden" name="csrf_token" value="' . $csrf . '"><input type="hidden" name="view" value="' . $view . '"><input type="hidden" name="todo_action" value="' . $action . '"><input type="hidden" name="todo_id" value="' . $id . '">';
     foreach ($extra as $k => $v) {
@@ -73,57 +93,68 @@ $actionForm = static function (int $id, string $action, array $extra, string $bt
     return $f . '<button type="submit" class="' . $btnClass . '" title="' . $label . '" aria-label="' . $label . '" formnovalidate><i class="' . $icon . '" aria-hidden="true"></i></button></form>';
 };
 
-$dueChip = static function ($i) use ($h, $today): string {
-    if ($i->dueDate === null) {
+$dueChip = static function (array $t) use ($h, $today): string {
+    if ($t['task_due'] === null) {
         return '';
     }
-    $label = $i->dueState === 'today' ? 'Today' : date(substr($i->dueDate, 0, 4) === substr($today, 0, 4) ? 'D, M j' : 'M j, Y', strtotime($i->dueDate));
-    $cls = $i->dueState === 'overdue' ? 'text-danger' : ($i->dueState === 'today' ? 'text-warning' : 'text-secondary');
+    $label = $t['due_state'] === 'today' ? 'Today' : date(substr($t['task_due'], 0, 4) === substr($today, 0, 4) ? 'D, M j' : 'M j, Y', strtotime($t['task_due']));
+    $cls = !$t['is_done'] && $t['due_state'] === 'overdue' ? 'text-danger' : (!$t['is_done'] && $t['due_state'] === 'today' ? 'text-warning' : 'text-secondary');
 
-    return '<span class="todo-due small ' . $cls . '"><i class="far fa-calendar me-1" aria-hidden="true"></i>' . $h($label) . '</span>';
+    return '<span class="todo-meta small ' . $cls . '"><i class="far fa-calendar me-1" aria-hidden="true"></i>' . $h($label) . '</span>';
 };
 
-/** The attributes the edit pop-up reads from the item that opened it. */
-$editAttrs = static fn($i): string => ' data-todo-id="' . (int) $i->id . '" data-todo-title="' . htmlspecialchars($i->title, ENT_QUOTES) . '" data-todo-notes="' . htmlspecialchars((string) $i->notes, ENT_QUOTES) . '" data-todo-due="' . $h($i->dueDate ?? '') . '" data-todo-starred="' . ($i->starred ? 1 : 0) . '"';
+/** Small facts under a title: due date, priority (when set), subtasks 2/5, checklist 1/3. */
+$metaLine = static function (array $t) use ($dueChip): string {
+    $bits = [$dueChip($t)];
+    $p = intval($t['task_priority']);
+    if ($p > 0 && $p !== 3) {   // High is the star, shown as the star
+        $m = projectTaskPriorityMeta($p);
+        $bits[] = '<span class="todo-meta small" style="color:' . $m['color'] . '"><i class="fas ' . $m['icon'] . ' me-1" aria-hidden="true"></i>' . $m['name'] . '</span>';
+    }
+    if (intval($t['sub_total']) > 0) {
+        $bits[] = '<span class="todo-meta small text-secondary" title="Subtasks done"><i class="fas fa-sitemap me-1" aria-hidden="true"></i>' . intval($t['sub_done']) . '/' . intval($t['sub_total']) . '</span>';
+    }
+    if (intval($t['check_total']) > 0) {
+        $bits[] = '<span class="todo-meta small text-secondary" title="Checklist done"><i class="far fa-check-square me-1" aria-hidden="true"></i>' . intval($t['check_done']) . '/' . intval($t['check_total']) . '</span>';
+    }
+    $bits = array_filter($bits);
 
-$itemRow = static function ($i) use ($actionForm, $dueChip, $h, $editAttrs): string {
-    $id = (int) $i->id;
-    $isDone = $i->isDone();
-    $tick = $actionForm($id, 'toggle', ['done' => $isDone ? 0 : 1], 'btn btn-link p-0 todo-tick ' . ($isDone ? 'text-success' : 'text-secondary'), $isDone ? 'fas fa-check-circle fa-lg' : 'far fa-circle fa-lg', $isDone ? 'Mark as not done' : 'Mark as done');
-    $star = $actionForm($id, 'star', ['starred' => $i->starred ? 0 : 1], 'btn btn-link p-0 ' . ($i->starred ? 'text-warning' : 'text-secondary todo-faint'), ($i->starred ? 'fas' : 'far') . ' fa-star', $i->starred ? 'Remove the star' : 'Star this item');
-    $notes = $i->notes !== null && $i->notes !== '' ? '<div class="small text-secondary todo-notes">' . $h($i->notes) . '</div>' : '';
-
-    return '<li class="todo-item list-group-item d-flex align-items-start gap-2" data-search="' . $h(strtolower($i->title . ' ' . ($i->notes ?? ''))) . '" data-starred="' . ($i->starred ? 1 : 0) . '">'
-        . $tick
-        . '<div class="flex-grow-1 min-w-0"><a href="#" class="todo-open text-reset text-break ' . ($isDone ? 'text-decoration-line-through text-secondary' : 'fw-semibold') . '"' . $editAttrs($i) . '>' . $h($i->title) . '</a>'
-        . ($i->dueDate !== null ? '<div>' . $dueChip($i) . '</div>' : '') . $notes . '</div>'
-        . $star
-        . '<a href="#" class="todo-open text-secondary todo-faint" aria-label="Edit"' . $editAttrs($i) . '><i class="fas fa-pen" aria-hidden="true"></i></a>'
-        . '</li>';
+    return $bits ? '<div class="d-flex flex-wrap gap-2 mt-1">' . implode('', $bits) . '</div>' : '';
 };
 
-$card = static function ($i) use ($actionForm, $dueChip, $h, $editAttrs): string {
-    $id = (int) $i->id;
-    $isDone = $i->isDone();
-    $tick = $actionForm($id, 'toggle', ['done' => $isDone ? 0 : 1], 'btn btn-link p-0 ' . ($isDone ? 'text-success' : 'text-secondary'), $isDone ? 'fas fa-check-circle' : 'far fa-circle', $isDone ? 'Mark as not done' : 'Mark as done');
-    $star = $actionForm($id, 'star', ['starred' => $i->starred ? 0 : 1], 'btn btn-link p-0 ' . ($i->starred ? 'text-warning' : 'text-secondary todo-faint'), ($i->starred ? 'fas' : 'far') . ' fa-star', $i->starred ? 'Remove the star' : 'Star this item');
-    $notes = $i->notes !== null && $i->notes !== '' ? '<div class="small text-secondary todo-notes">' . $h(mb_strimwidth($i->notes, 0, 120, '…')) . '</div>' : '';
+/** The link that opens the task pop-up (view first, Edit inside it). */
+$openLink = static fn(array $t): string => '<a href="#" class="todo-open text-break ' . ($t['is_done'] ? 'text-decoration-line-through text-secondary' : 'text-reset fw-semibold') . '" draggable="false" data-task-id="' . intval($t['task_id']) . '">' . $h($t['task_name']) . '</a>';
 
-    return '<div class="todo-card todo-item card mb-2" draggable="true" data-todo-id="' . $id . '" data-search="' . $h(strtolower($i->title . ' ' . ($i->notes ?? ''))) . '" data-starred="' . ($i->starred ? 1 : 0) . '"><div class="card-body p-2 d-flex align-items-start gap-2">'
-        . $tick . '<div class="flex-grow-1 min-w-0"><a href="#" draggable="false" class="todo-open text-reset text-break ' . ($isDone ? 'text-decoration-line-through text-secondary' : 'fw-semibold') . '"' . $editAttrs($i) . '>' . $h($i->title) . '</a>'
-        . ($i->dueDate !== null ? '<div>' . $dueChip($i) . '</div>' : '') . $notes . '</div>' . $star . '</div></div>';
+$tickBtn = static function (array $t) use ($actionForm): string {
+    return $actionForm(intval($t['task_id']), 'toggle', ['done' => $t['is_done'] ? 0 : 1], 'btn btn-link p-0 todo-tick ' . ($t['is_done'] ? 'text-success' : 'text-secondary'), $t['is_done'] ? 'fas fa-check-circle fa-lg' : 'far fa-circle fa-lg', $t['is_done'] ? 'Mark as not done' : 'Mark as done');
+};
+$starBtn = static function (array $t) use ($actionForm): string {
+    $on = intval($t['task_priority']) >= 3;
+
+    return $actionForm(intval($t['task_id']), 'star', ['starred' => $on ? 0 : 1], 'btn btn-link p-0 ' . ($on ? 'text-warning' : 'text-secondary todo-faint'), ($on ? 'fas' : 'far') . ' fa-star', $on ? 'Remove the star' : 'Star this item (high priority)');
+};
+$search = static fn(array $t): string => $h(strtolower($t['task_name'] . ' ' . ($t['task_description'] ?? '')));
+
+$itemRow = static function (array $t) use ($tickBtn, $starBtn, $openLink, $metaLine, $search): string {
+    return '<li class="todo-item list-group-item d-flex align-items-start gap-2" data-search="' . $search($t) . '" data-starred="' . (intval($t['task_priority']) >= 3 ? 1 : 0) . '">'
+        . $tickBtn($t) . '<div class="flex-grow-1 min-w-0">' . $openLink($t) . $metaLine($t) . '</div>' . $starBtn($t) . '</li>';
 };
 
-$tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'calendar' => ['Calendar', 'fa-calendar-alt']];
+$card = static function (array $t) use ($tickBtn, $starBtn, $openLink, $metaLine, $search): string {
+    return '<div class="todo-card todo-item card mb-2" draggable="true" data-todo-id="' . intval($t['task_id']) . '" data-search="' . $search($t) . '" data-starred="' . (intval($t['task_priority']) >= 3 ? 1 : 0) . '"><div class="card-body p-2 d-flex align-items-start gap-2">'
+        . $tickBtn($t) . '<div class="flex-grow-1 min-w-0">' . $openLink($t) . $metaLine($t) . '</div>' . $starBtn($t) . '</div></div>';
+};
+
+$tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'schedule' => ['Schedule', 'fa-stream'], 'calendar' => ['Calendar', 'fa-calendar-alt']];
 ?>
 <style>
 .todo-faint { opacity: .45; } .todo-item:hover .todo-faint, .todo-faint:focus { opacity: 1; }
-.todo-notes { white-space: pre-wrap; max-height: 3.2em; overflow: hidden; }
-.todo-board { display: flex; gap: .75rem; overflow-x: auto; align-items: stretch; padding-bottom: .5rem; }
-.todo-col { min-height: 14rem; flex: 1 1 9.5rem; min-width: 9.5rem; background: var(--bs-tertiary-bg, #f4f5f7); border-radius: .5rem; padding: .5rem; }
-.todo-col.todo-over { outline: 2px dashed var(--bs-primary, #206bc4); outline-offset: -2px; }
-.todo-col-body { min-height: 3rem; }
 .todo-item button.btn-link { min-width: 0 !important; min-height: 0 !important; padding: 0 !important; line-height: 1.2; }
+.todo-board { display: flex; gap: .75rem; overflow-x: auto; align-items: stretch; padding-bottom: .5rem; }
+.todo-col { min-height: 14rem; flex: 1 1 9.5rem; min-width: 9.5rem; background: var(--bs-tertiary-bg, #f4f5f7); border-radius: .5rem; padding: .5rem; display: flex; flex-direction: column; }
+.todo-col.todo-over { outline: 2px dashed var(--bs-primary, #206bc4); outline-offset: -2px; }
+.todo-col-head { display: flex; align-items: center; gap: .4rem; height: 2rem; margin-bottom: .5rem; font-weight: 600; white-space: nowrap; }
+.todo-col-body { flex: 1; min-height: 3rem; }
 .todo-card { cursor: grab; } .todo-card.dragging { opacity: .4; }
 .todo-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--bs-border-color, #dee2e6); border: 1px solid var(--bs-border-color, #dee2e6); }
 .todo-cal > div { background: var(--bs-body-bg, #fff); min-height: 5.5rem; padding: .25rem; font-size: .8rem; min-width: 0; }
@@ -131,13 +162,14 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
 .todo-cal .todo-cal-out { opacity: .45; } .todo-cal .todo-cal-today { box-shadow: inset 0 0 0 2px var(--bs-primary, #206bc4); }
 .todo-cal a.todo-chip { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: .25rem; padding: 0 .3rem; margin-top: 2px; background: var(--bs-primary-bg-subtle, #e7f0fb); text-decoration: none; }
 .todo-cal a.todo-chip.todo-chip-done { text-decoration: line-through; opacity: .6; } .todo-cal a.todo-chip.todo-chip-late { background: var(--bs-danger-bg-subtle, #fbe9e7); }
+.todo-quick .btn { white-space: nowrap; } .todo-group .badge, .todo-col-head .badge { line-height: 1.1; }
 @media (max-width: 767.98px) { .todo-cal > div { min-height: 3.5rem; } .todo-col { flex: 0 0 85%; } }
 </style>
 
 <div class="card">
     <div class="card-header py-2 d-flex flex-wrap align-items-center gap-2">
         <h3 class="card-title mb-0"><i class="fas fa-fw fa-check-double mr-2"></i>My to-do list</h3>
-        <span class="small text-secondary"><?= count($open) ?> open<?= $groups['overdue'] ? ' &middot; <span class="text-danger">' . count($groups['overdue']) . ' overdue</span>' : '' ?><?= $groups['today'] ? ' &middot; ' . count($groups['today']) . ' today' : '' ?> &middot; only you can see this list</span>
+        <span class="small text-secondary"><?= $open ?> open<?= $groups['overdue'] ? ' &middot; <span class="text-danger">' . count($groups['overdue']) . ' overdue</span>' : '' ?><?= $groups['today'] ? ' &middot; ' . count($groups['today']) . ' today' : '' ?> &middot; only you can see this list</span>
         <div class="ms-auto d-flex flex-wrap gap-2 align-items-center">
             <div class="btn-group btn-group-sm" role="group" aria-label="View">
                 <?php foreach ($tabs as $k => [$label, $icon]) { ?>
@@ -147,18 +179,20 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
         </div>
     </div>
     <div class="card-body">
-        <form action="post.php" method="post" autocomplete="off" class="row g-2 align-items-center mb-3">
-            <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="view" value="<?= $view ?>">
+        <form action="post.php" method="post" autocomplete="off" class="row g-2 align-items-center mb-3" id="todoAdd">
+            <input type="hidden" name="csrf_token" value="<?= $csrf ?>">
+            <input type="hidden" name="view" value="<?= $view ?>">
             <input type="hidden" name="todo_action" value="add">
-            <div class="col-12 col-md"><input type="text" class="form-control" name="title" maxlength="500" required placeholder="Add a to-do&hellip;" aria-label="New to-do"></div>
-            <div class="col-6 col-md-auto">
-                <select class="form-select" name="due" aria-label="Due">
-                    <option value="">No date</option>
-                    <option value="today">Today</option>
-                    <option value="tomorrow">Tomorrow</option>
-                </select>
+            <input type="hidden" name="due" id="todoAddDue" value="">
+            <div class="col-12 col-lg"><input type="text" class="form-control" name="title" maxlength="255" required placeholder="Add a to-do&hellip;" aria-label="New to-do"></div>
+            <div class="col-12 col-md-auto">
+                <div class="btn-group todo-quick" role="group" aria-label="Due">
+                    <button type="button" class="btn btn-outline-secondary active" data-due="">No date</button>
+                    <button type="button" class="btn btn-outline-secondary" data-due="today">Today</button>
+                    <button type="button" class="btn btn-outline-secondary" data-due="tomorrow">Tomorrow</button>
+                </div>
             </div>
-            <div class="col-6 col-md-auto"><input type="date" class="form-control" name="due_date" aria-label="Or pick a date" title="Or pick a date (used instead of the choice on the left)"></div>
+            <div class="col-6 col-md-auto"><input type="date" class="form-control" name="due_date" id="todoAddDate" aria-label="Or pick a date" title="Or pick a date"></div>
             <div class="col-auto"><div class="form-check mb-0"><input class="form-check-input" type="checkbox" name="starred" value="1" id="newstar"><label class="form-check-label" for="newstar">Star</label></div></div>
             <div class="col-auto"><button type="submit" class="btn btn-primary"><i class="fas fa-plus mr-2"></i>Add</button></div>
         </form>
@@ -171,7 +205,7 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
         <?php } ?>
 
         <?php if ($view === 'list') { ?>
-            <?php if (!$open && !$done) { ?>
+            <?php if (!$tasks) { ?>
                 <p class="text-secondary mb-0">Nothing to do. Add something above.</p>
             <?php } ?>
             <?php foreach ($groups as $key => $items) {
@@ -180,11 +214,11 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
                 $isDoneGroup = $key === 'done';
                 ?>
                 <section class="todo-group mb-3">
-                    <?php if ($isDoneGroup) { ?><details><summary class="mb-2" style="cursor:pointer"><?php } else { ?><div class="mb-1"><?php } ?>
+                    <?php if ($isDoneGroup) { ?><details><summary class="mb-2 d-flex align-items-center gap-2" style="cursor:pointer"><?php } else { ?><div class="mb-1 d-flex align-items-center gap-2"><?php } ?>
                         <span class="fw-semibold text-<?= $color ?>"><i class="fas <?= $icon ?> me-1" aria-hidden="true"></i><?= $label ?></span> <span class="badge text-bg-light border"><?= count($items) ?></span>
                     <?php if ($isDoneGroup) { ?></summary><?php } else { ?></div><?php } ?>
                     <ul class="list-group list-group-flush border-top">
-                        <?php foreach ($items as $i) { echo $itemRow($i); } ?>
+                        <?php foreach ($items as $t) { echo $itemRow($t); } ?>
                     </ul>
                     <?php if ($isDoneGroup) { ?>
                         <form action="post.php" method="post" class="mt-2">
@@ -196,19 +230,28 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
                 </section>
             <?php } ?>
 
-        <?php } elseif ($view === 'board') { ?>
-            <p class="small text-secondary">Drag a card to a column to change when it is due. Dropping on Done completes it.</p>
-            <div class="todo-board" id="todoBoard">
-                <?php foreach (['overdue', 'today', 'tomorrow', 'week', 'none', 'done'] as $key) {
-                    [$label, $icon, $color] = $bucketMeta[$key];
-                    $items = $groups[$key];
-                    if ($key === 'week') { $items = array_merge($items, $groups['later']); $label = 'Later this week and beyond'; }
-                    ?>
-                    <div class="todo-col" data-to="<?= $key ?>">
-                        <div class="fw-semibold mb-2 text-<?= $color ?>"><i class="fas <?= $icon ?> me-1" aria-hidden="true"></i><?= $h($label) ?> <span class="badge text-bg-light border"><?= count($items) ?></span></div>
-                        <div class="todo-col-body"><?php foreach ($items as $i) { echo $card($i); } ?></div>
-                    </div>
-                <?php } ?>
+        <?php } elseif ($view === 'board' || $view === 'schedule') { ?>
+            <p class="small text-secondary"><?= $view === 'board' ? 'Drag a card to another column to change its status, or up and down to reorder it. Dropping on Done completes it.' : 'Drag a card to a column to change when it is due. Dropping on Done completes it.' ?></p>
+            <div class="todo-board" id="todoBoard" data-action="<?= $view === 'board' ? 'lane' : 'move' ?>">
+                <?php if ($view === 'board') {
+                    foreach ($lanes as $lane) {
+                        [$label, $icon, $color] = $laneMeta[$lane]; ?>
+                        <div class="todo-col" data-to="<?= $h($lane) ?>">
+                            <div class="todo-col-head text-<?= $color ?>"><i class="fas <?= $icon ?>" aria-hidden="true"></i><?= $h($label) ?> <span class="badge text-bg-light border"><?= count($byLane[$lane]) ?></span></div>
+                            <div class="todo-col-body"><?php foreach ($byLane[$lane] as $t) { echo $card($t); } ?></div>
+                        </div>
+                    <?php }
+                } else {
+                    foreach (['overdue', 'today', 'tomorrow', 'week', 'none', 'done'] as $key) {
+                        [$label, $icon, $color] = $bucketMeta[$key];
+                        $items = $groups[$key];
+                        if ($key === 'week') { $items = array_merge($items, $groups['later']); $label = 'Later'; } ?>
+                        <div class="todo-col" data-to="<?= $key ?>">
+                            <div class="todo-col-head text-<?= $color ?>"><i class="fas <?= $icon ?>" aria-hidden="true"></i><?= $h($label) ?> <span class="badge text-bg-light border"><?= count($items) ?></span></div>
+                            <div class="todo-col-body"><?php foreach ($items as $t) { echo $card($t); } ?></div>
+                        </div>
+                    <?php }
+                } ?>
             </div>
 
         <?php } else {
@@ -219,8 +262,8 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
             $next = date('Y-m', strtotime('+1 month', $first));
             $gridStart = strtotime('-' . (int) date('w', $first) . ' days', $first);
             $byDay = [];
-            foreach (array_merge($open, $done) as $i) {
-                if ($i->dueDate !== null) { $byDay[$i->dueDate][] = $i; }
+            foreach ($tasks as $t) {
+                if ($t['task_due'] !== null) { $byDay[$t['task_due']][] = $t; }
             }
             ?>
             <div class="d-flex align-items-center gap-2 mb-2">
@@ -233,15 +276,15 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
             <div class="todo-cal">
                 <?php foreach (['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as $d) { echo '<div class="todo-cal-head">' . $d . '</div>'; } ?>
                 <?php for ($n = 0; $n < 42; $n++) {
-                    $t = strtotime("+$n days", $gridStart);
-                    if ($n >= 35 && date('Y-m', $t) !== $ym) { break; }
-                    $ds = date('Y-m-d', $t);
-                    $cls = (date('Y-m', $t) !== $ym ? ' todo-cal-out' : '') . ($ds === $today ? ' todo-cal-today' : '');
+                    $ts = strtotime("+$n days", $gridStart);
+                    if ($n >= 35 && date('Y-m', $ts) !== $ym) { break; }
+                    $ds = date('Y-m-d', $ts);
+                    $cls = (date('Y-m', $ts) !== $ym ? ' todo-cal-out' : '') . ($ds === $today ? ' todo-cal-today' : '');
                     ?>
-                    <div class="<?= trim($cls) ?>"><div class="text-secondary"><?= (int) date('j', $t) ?></div>
-                        <?php foreach ($byDay[$ds] ?? [] as $i) {
-                            $c = 'todo-chip' . ($i->isDone() ? ' todo-chip-done' : '') . ($i->dueState === 'overdue' ? ' todo-chip-late' : '');
-                            echo '<a href="#" class="todo-open ' . $c . '" title="' . $h($i->title) . '"' . $editAttrs($i) . '>' . $h($i->title) . '</a>';
+                    <div class="<?= trim($cls) ?>"><div class="text-secondary"><?= (int) date('j', $ts) ?></div>
+                        <?php foreach ($byDay[$ds] ?? [] as $t) {
+                            $c = 'todo-chip' . ($t['is_done'] ? ' todo-chip-done' : '') . (!$t['is_done'] && $t['due_state'] === 'overdue' ? ' todo-chip-late' : '');
+                            echo '<a href="#" class="todo-open ' . $c . '" title="' . $h($t['task_name']) . '" data-task-id="' . intval($t['task_id']) . '">' . $h($t['task_name']) . '</a>';
                         } ?>
                     </div>
                 <?php } ?>
@@ -250,47 +293,27 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
     </div>
 </div>
 
-<div class="modal fade" id="todoModal" tabindex="-1" aria-labelledby="todoModalTitle" aria-hidden="true">
-    <div class="modal-dialog"><div class="modal-content">
-        <form action="post.php" method="post" autocomplete="off">
-            <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="view" value="<?= $view ?>">
-            <input type="hidden" name="todo_action" value="update">
-            <input type="hidden" name="todo_id" id="todoEditId" value="">
-            <div class="modal-header"><h5 class="modal-title" id="todoModalTitle">Edit to-do</h5><button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button></div>
-            <div class="modal-body">
-                <div class="mb-3"><label class="form-label" for="todoEditTitle">Title</label><input type="text" class="form-control" id="todoEditTitle" name="title" maxlength="500" required></div>
-                <div class="row g-2 mb-3">
-                    <div class="col-7"><label class="form-label" for="todoEditDue">Due date</label><input type="date" class="form-control" id="todoEditDue" name="due"></div>
-                    <div class="col-5 d-flex align-items-end"><div class="form-check mb-2"><input class="form-check-input" type="checkbox" name="starred" value="1" id="todoEditStar"><label class="form-check-label" for="todoEditStar">Star</label></div></div>
-                </div>
-                <div class="mb-0"><label class="form-label" for="todoEditNotes">Notes</label><textarea class="form-control" id="todoEditNotes" name="notes" rows="4" maxlength="5000"></textarea></div>
-            </div>
-            <div class="modal-footer">
-                <button type="submit" name="todo_action" value="delete" class="btn btn-outline-danger me-auto js-confirm-native" data-confirm-message="Delete this item?" formnovalidate><i class="fas fa-trash-alt me-1"></i>Delete</button>
-                <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
-                <button type="submit" class="btn btn-primary"><i class="fas fa-check me-1"></i>Save</button>
-            </div>
-        </form>
-    </div></div>
-</div>
-
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 (function () {
-    var modalEl = document.getElementById('todoModal');
+    // Open a to-do in the task pop-up (view first; Edit inside it), the same pop-up as a project task. Reload when it closes so the lists stay current.
     document.addEventListener('click', function (e) {
         var a = e.target.closest('.todo-open');
-        if (!a || !window.bootstrap) { return; }
+        if (!a) { return; }
         e.preventDefault();
-        document.getElementById('todoEditId').value = a.dataset.todoId;
-        document.getElementById('todoEditTitle').value = a.dataset.todoTitle || '';
-        document.getElementById('todoEditNotes').value = a.dataset.todoNotes || '';
-        document.getElementById('todoEditDue').value = a.dataset.todoDue || '';
-        document.getElementById('todoEditStar').checked = a.dataset.todoStarred === '1';
-        window.bootstrap.Modal.getOrCreateInstance(modalEl).show();
+        window.openAjaxModal('modals/project/task_detail.php?id=' + a.dataset.taskId, 'lg', { onHidden: function () { location.reload(); } });
     });
-    modalEl.addEventListener('shown.bs.modal', function () { document.getElementById('todoEditTitle').focus(); });
 
-    // Search and starred-only filter (List and Board)
+    // Quick due buttons: one of None / Today / Tomorrow, or a picked date (the date wins)
+    var due = document.getElementById('todoAddDue'), date = document.getElementById('todoAddDate');
+    document.querySelectorAll('.todo-quick [data-due]').forEach(function (b) {
+        b.addEventListener('click', function () {
+            document.querySelectorAll('.todo-quick .btn').forEach(function (x) { x.classList.remove('active'); });
+            b.classList.add('active'); due.value = b.dataset.due; date.value = '';
+        });
+    });
+    date.addEventListener('input', function () { if (date.value) { document.querySelectorAll('.todo-quick .btn').forEach(function (x) { x.classList.remove('active'); }); due.value = ''; } });
+
+    // Search and starred-only filter (List, Board and Schedule)
     var q = document.getElementById('todoSearch'), s = document.getElementById('todoStarOnly');
     function filter() {
         var term = q ? q.value.trim().toLowerCase() : '', star = s && s.checked;
@@ -302,7 +325,7 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
     if (q) { q.addEventListener('input', filter); }
     if (s) { s.addEventListener('change', filter); }
 
-    // Board: drag a card onto a column
+    // Board and Schedule: drag a card onto a column (Board also keeps the position inside the column)
     var board = document.getElementById('todoBoard');
     if (board) {
         var dragId = null;
@@ -317,13 +340,20 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'cal
         });
         board.addEventListener('dragover', function (e) {
             var col = e.target.closest('.todo-col'); if (!col || !dragId) { return; }
-            e.preventDefault(); e.dataTransfer.dropEffect = 'move'; board.querySelectorAll('.todo-over').forEach(function (x) { x.classList.remove('todo-over'); }); col.classList.add('todo-over');
+            e.preventDefault(); e.dataTransfer.dropEffect = 'move';
+            board.querySelectorAll('.todo-over').forEach(function (x) { x.classList.remove('todo-over'); }); col.classList.add('todo-over');
         });
         board.addEventListener('drop', function (e) {
             var col = e.target.closest('.todo-col'); if (!col || !dragId) { return; }
             e.preventDefault();
+            var pos = 0;
+            col.querySelectorAll('.todo-card').forEach(function (c) {
+                if (c.dataset.todoId === dragId) { return; }
+                var r = c.getBoundingClientRect();
+                if (e.clientY > r.top + r.height / 2) { pos++; }
+            });
             var f = document.createElement('form'); f.method = 'post'; f.action = 'post.php';
-            [['csrf_token', <?= json_encode($csrf) ?>], ['view', 'board'], ['todo_action', 'move'], ['todo_id', dragId], ['to', col.dataset.to]].forEach(function (p) {
+            [['csrf_token', <?= json_encode($csrf) ?>], ['view', <?= json_encode($view) ?>], ['todo_action', board.dataset.action], ['todo_id', dragId], ['to', col.dataset.to], ['pos', pos]].forEach(function (p) {
                 var i = document.createElement('input'); i.type = 'hidden'; i.name = p[0]; i.value = p[1]; f.appendChild(i);
             });
             document.body.appendChild(f); f.submit();

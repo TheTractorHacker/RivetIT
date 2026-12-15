@@ -33,7 +33,7 @@ $token = $_POST['csrf_token'] ?? null;
 if (!is_string($token) || !hash_equals((string) ($_SESSION['csrf_token'] ?? ''), $token)) {
     ptAjaxFail(403, 'Your session token expired. Reload the page and try again.');
 }
-if (lookupUserPermission('module_support') < 2) {
+if (lookupUserPermission('module_support') < 2 && !projectTaskIsOwnPersonal($mysqli, intval($_POST['task_id'] ?? 0), intval($session_user_id))) {   // a personal to-do is its owner's whatever their level
     ptAjaxFail(403, 'Your role needs Technician access to change tasks.');
 }
 
