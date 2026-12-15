@@ -979,14 +979,18 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
                 <td><?php if ($d['retired']) { echo '<span class="badge bg-secondary">Retired</span>'; } elseif ($d['revoked']) { echo '<span class="badge bg-danger">Revoked</span>'; } else { ?><span class="badge bg-<?= $badge[$d['status']] ?>"><?= ucfirst($d['status']) ?></span><?php if ($d['link_state'] === 'pending_approval') { echo ' <span class="badge bg-warning text-dark">Pending</span>'; } } ?>
                     <?php if ($d['offline_since']) { echo '<div class="small text-muted">since ' . $h($dt($d['offline_since'])) . '</div>'; } ?></td>
                 <td><?= $d['last_checkin_at'] ? $h($dt($d['last_checkin_at'])) : '<span class="text-muted">never</span>' ?></td>
-                <td><?= $h($d['agent_version']) ?></td>
+                <td><?= $h($d['agent_version']) ?>
+                    <?php $__us = is_array($d['update_state'] ?? null) ? $d['update_state'] : []; $__failed = array_values(array_filter((array) ($__us['failed_versions'] ?? []), 'is_string'));
+                    if ($__failed && !$gone) { ?><div class="small text-danger" title="This device will not be offered these versions again until the failure is cleared"><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Update to <?= $h(implode(', ', $__failed)) ?> failed<?= !empty($__us['last']['detail']) ? ': ' . $h((string) $__us['last']['detail']) : '' ?></div><?php } ?></td>
                 <td><?= $d['asset_id'] ? '<a href="/agent/asset_details.php?asset_id=' . (int) $d['asset_id'] . '">' . $h($d['asset_name'] ?? ('#' . $d['asset_id'])) . '</a>' : '<span class="text-muted">none</span>' ?>
                     <?php if (($d['asset_name'] ?? null) !== null && strcasecmp($d['asset_name'], $d['hostname']) !== 0) { echo '<div class="small text-muted">hostname differs from asset name</div>'; } ?></td>
-                <td><?= $h($d['ring']) ?></td>
+                <td class="text-nowrap"><?= $h($d['ring']) ?></td>
                 <td class="text-nowrap">
                     <form action="post.php" method="post" class="d-inline-flex gap-1 flex-wrap">
                         <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="device_id" value="<?= (int) $d['device_id'] ?>">
                         <?php if (!$gone) { ?>
+                        <?php if ($__failed) { ?><button class="btn btn-xs btn-outline-warning" name="device_action" value="clear_update_failures" data-ea-confirm="Clear the failed update(s) for this device? It will be offered them again on its next check-in if its ring and the rollout allow it.">Clear failed updates</button>
+                        <?php } ?>
                         <button class="btn btn-xs btn-outline-secondary" name="device_action" value="rotate" data-ea-confirm="Invalidate this device credential? The agent must re-enroll.">Rotate</button>
                         <button class="btn btn-xs btn-outline-danger" name="device_action" value="revoke" data-ea-confirm="Revoke this device? It stops checking in and fetching jobs immediately.">Revoke</button>
                         <button class="btn btn-xs btn-outline-dark" name="device_action" value="retire" data-ea-confirm="Retire this device? Queued jobs are cancelled and monitoring stops. The asset is kept.">Retire</button>
