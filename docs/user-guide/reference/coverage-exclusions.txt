@@ -7,3 +7,16 @@ software_template.php#q|list search box, filters the list only
 vendor_template.php#q|list search box, filters the list only
 modals/user/user_invite.php#email|dead code: the Invite User pop-up has no menu entry (commented out in users.php) and no post handler
 modals/user/user_invite.php#role|dead code: the Invite User pop-up has no menu entry (commented out in users.php) and no post handler
+canned_responses.php#q|List search box, not a setting
+category.php#q|List search box, not a setting
+holidays.php#q|List search box, not a setting
+service_catalog.php#q|List search box, not a setting
+sla_calendars.php#q|List search box, not a setting
+sla_policies.php#q|List search box, not a setting
+tag.php#q|List search box, not a setting
+ticket_status.php#q|List search box, not a setting
+ticket_template.php#q|List search box, not a setting
+worksheet_template.php#q|List search box, not a setting
+holidays.php#country|List filter on the holiday catalog, not a setting
+holidays.php#year|List filter on the holiday catalog, not a setting
+holidays.php#holiday_ids[]|Row tick boxes for bulk delete, not a setting
