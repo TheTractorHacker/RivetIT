@@ -652,7 +652,7 @@ function rivetRmmUiChecksCard(array $vm): string
             . '<td><div class="ifm-mono">' . rmmH($ch['key']) . '</div><div class="text-muted small">' . rmmH($ch['type']) . (($ch['consecutive_failures'] ?? 0) > 0 ? ' &middot; ' . (int) $ch['consecutive_failures'] . ' failures in a row' : '') . '</div></td>'
             . '<td class="rmm-wrap">' . rmmH($ch['detail']) . '<div class="text-muted small">reported ' . rivetRmmUiTime($ch['last_reported_at']) . '</div></td>'
             . '<td class="text-nowrap small">' . ($changed === null ? '<span class="text-muted">not recorded</span>' : ($ch['status'] === 'ok' ? 'steady for ' : 'since ') . rmmH($changed)) . '</td>'
-            . ($vm['check_history_on'] ? '<td class="rmm-trend-cell">' . rivetRmmUiTrendCell((string) $ch['key'], $vm['trends'][(string) $ch['key']] ?? null, (bool) $vm['offline']) . '</td>' : '')
+            . ($vm['check_history_on'] ? '<td class="rmm-trend-cell">' . (isset($vm['trend_keys'][(string) $ch['key']]) ? '<span class="rmm-trend-slot text-muted small" data-key="' . rmmH((string) $ch['key']) . '" data-offline="' . ($vm['offline'] ? '1' : '0') . '">Loading history&hellip;</span>' : rivetRmmUiTrendCell((string) $ch['key'], $vm['trends'][(string) $ch['key']] ?? null, (bool) $vm['offline'])) . '</td>' : '')
             . '<td>' . ($ch['alert_id'] ? '<a class="badge text-bg-light border" href="/agent/alerts.php?status=all&amp;asset_id=' . (int) $vm['asset_id'] . '">alert #' . (int) $ch['alert_id'] . '</a>' : '<span class="text-muted">none</span>') . '</td></tr>';
     }
     if ($vm['checks'] === []) {

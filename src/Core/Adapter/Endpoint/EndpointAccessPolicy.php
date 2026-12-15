@@ -58,6 +58,18 @@ use RivetCore\Rmm\Authz\RmmAbility;
  */
 final class EndpointAccessPolicy implements AccessPolicyInterface
 {
+    /**
+     * @var array<int,?array<string,mixed>> the user row each check needs, read once per request (an asset page asks about a dozen abilities). Per request only: a
+     * disabled, archived or demoted account is refused by its next request, with no time window. Not cached at all under the CLI SAPI.
+     */
+    private static array $userRows = [];
+
+    /** Forget every cached user row (the start of a request, or of a unit of work in a worker). */
+    public static function resetRequestCache(): void
+    {
+        self::$userRows = [];
+    }
+
     public function __construct(private DatabaseInterface $database)
     {
     }
@@ -76,7 +88,17 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
         if ($userId === null || $userId <= 0 || !in_array($ability, RmmAbility::all(), true)) {
             return false;
         }
-        $u = $this->database->fetchOne('SELECT user_status, user_archived_at, user_type FROM users WHERE user_id = ?', [$userId]);
+        // Cached per request under a web SAPI only; a CLI process (cron, workers, tests) can outlive many units of work, so it always reads.
+        $cache = PHP_SAPI !== 'cli';
+        if (!$cache || !array_key_exists($userId, self::$userRows)) {
+            $row = $this->database->fetchOne('SELECT user_status, user_archived_at, user_type FROM users WHERE user_id = ?', [$userId]);
+            if ($cache) {
+                self::$userRows[$userId] = $row;
+            }
+        } else {
+            $row = self::$userRows[$userId];
+        }
+        $u = $row;
         if ($u === null || (int) $u['user_status'] !== 1 || $u['user_archived_at'] !== null || (int) $u['user_type'] !== 1) {
             return false;
         }

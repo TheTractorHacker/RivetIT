@@ -121,7 +121,11 @@ function rivetRmmModule($mysqli = null): RmmModule
         new EndpointModuleState(),
         $options,
         null,
-        new EndpointAccessPolicy($db),
+        (static function () use ($db): EndpointAccessPolicy {
+            EndpointAccessPolicy::resetRequestCache();   // building the module starts a request's worth of work: never reuse a user row from before
+
+            return new EndpointAccessPolicy($db);
+        })(),
         rivetWebhookUrlPolicy($mysqli),
         new EndpointEvents($mysqli),   // RivetCore 1.0.0-rc.9: rmm.* events onto the event bus (webhooks, event rules)
     );
