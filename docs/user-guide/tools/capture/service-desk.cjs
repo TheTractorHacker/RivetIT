@@ -13,6 +13,27 @@ const { launch, login, goto, shot, callout, clearCallouts, settle, BASE, OUT } =
 const fs = require('fs');
 const path = require('path');
 
+// Sign-in is throttled when many people shoot against one demo, so a saved session (SD_AUTH_DIR) is reused when there is one.
+const AUTH_DIR = process.env.SD_AUTH_DIR || '';
+async function launchAs(who, size) {
+  const l = await launch(size);
+  if (!AUTH_DIR) { await login(l.page, who); return l; }
+  const file = path.join(AUTH_DIR, `${who}.json`);
+  if (fs.existsSync(file)) {
+    const ctx = await l.browser.newContext({ viewport: { width: (size && size.width) || 1440, height: (size && size.height) || 900 }, deviceScaleFactor: 1, colorScheme: 'light', storageState: file });
+    const pg = await ctx.newPage();
+    pg.setDefaultTimeout(20000);
+    await pg.goto(`${BASE}/agent/tickets.php`, { waitUntil: 'domcontentloaded' });
+    if (!/login\.php/.test(pg.url())) return { browser: l.browser, context: ctx, page: pg };
+    await ctx.close();
+  }
+  await login(l.page, who);
+  if (/login\.php/.test(l.page.url())) throw new Error(`sign-in of ${who} failed (throttled? wait a few minutes)`);
+  fs.mkdirSync(AUTH_DIR, { recursive: true });
+  await l.context.storageState({ path: file });
+  return l;
+}
+
 const G = 'service-desk';
 const ONLY = (process.env.SD_ONLY || '10,11,12,13').split(',').map((s) => s.trim());
 const problems = [];
@@ -108,8 +129,7 @@ async function openCard(page, id) {
 }
 
 (async () => {
-  const { browser, page } = await launch();
-  await login(page, 'admin');
+  const { browser, page } = await launchAs('admin');
   await goto(page, '/agent/tickets.php?status=Open');
   await railPref(page, false);
 
@@ -130,9 +150,11 @@ async function openCard(page, id) {
       { selector: '.ticket-stat-row', n: 1 },
       { selector: '#ticketViewsRail .card', n: 2 },
       { selector: '.ticket-filter-bar .filter-toolbar', n: 3 },
-      { selector: 'button[data-modal-url*="ticket_add_v2"]', n: 4, side: 'tr' },
-      { selector: '#ticketRailToggle', n: 5, side: 'tr' },
-      { selector: '#bulkActions table thead', n: 6 },
+      { selector: '.tf-chips', n: 4 },
+      { selector: 'button[data-modal-url*="ticket_add_v2"]', n: 5, side: 'tr' },
+      { selector: '#ticketFilterToggle', n: 6, side: 'tr' },
+      { selector: '#ticketRailToggle', n: 7, side: 'tr' },
+      { selector: '#bulkActions table thead', n: 8 },
     ]);
     await shot(page, `${G}/02-ticket-list-tour`);
     await clearCallouts(page);
@@ -149,19 +171,19 @@ async function openCard(page, id) {
     await shotClip(page, `${G}/04-filter-status-menu`, { x: 256, y: 150, width: 1544, height: 520 });
     await dismiss(page);
 
-    // 05 - the date range picker and the Date field
+    // 05 - the date range picker and the Date field (More filters open so the Date field is on screen)
+    await page.click('button[data-bs-target="#advancedFilter"]');
+    await page.waitForTimeout(600);
     await page.click('#ticketDateRange-btn');
     await page.waitForTimeout(700);
     await page.evaluate(() => document.querySelectorAll('#ticketDateRange-panel, #ticketDateRange-panel *').forEach((el) => { el.scrollTop = 0; }));
     await callout(page, [{ selector: '#ticketDateRange-btn', n: 1 }, { selector: '.col-auto:has(select[name=datefield]) .ts-wrapper', n: 2 }]);
-    await shotClip(page, `${G}/05-date-range-picker`, { x: 1000, y: 230, width: 800, height: 520 });
+    await shotClip(page, `${G}/05-date-range-picker`, { x: 256, y: 230, width: 1544, height: 520 });
     await clearCallouts(page);
     await dismiss(page);
     await page.mouse.click(5, 5);
 
-    // 06 - More Filters
-    await page.click('button[data-bs-target="#advancedFilter"]');
-    await page.waitForTimeout(600);
+    // 06 - More filters (still open)
     await shot(page, `${G}/06-more-filters`, { selector: 'form.ticket-filter-bar' });
     await page.click('button[data-bs-target="#advancedFilter"]');
     await page.waitForTimeout(400);
@@ -173,6 +195,25 @@ async function openCard(page, id) {
     await shot(page, `${G}/07-ticket-list-status-menu`);
     await page.keyboard.press('Escape');
     await dismiss(page);
+
+    // 59 - the category quick-set menu with the category colours
+    {
+      await goto(page, '/agent/tickets.php?status=Open&category[]=' + (await page.evaluate(() => { const c = document.querySelector('#bulkActions .quick-cat-item[data-cat-id]:not([data-cat-id="0"])'); return c ? c.getAttribute('data-cat-id') : ''; })));
+      const catPill = page.locator('#bulkActions .tkt-pill-badge.tk-dot.dropdown-toggle', { hasNotText: 'Uncategorized' }).first();
+      await catPill.scrollIntoViewIfNeeded();
+      await catPill.click();
+      await page.waitForTimeout(600);
+      const box = await page.evaluate(() => {
+        const m = Array.from(document.querySelectorAll('.dropdown-menu.show')).find((x) => /set category/i.test(x.innerText));
+        if (!m) return null;
+        const r = m.getBoundingClientRect();
+        return { x: Math.max(0, r.left - 330), y: Math.max(0, r.top - 90), w: r.width + 660, h: r.height + 110 };
+      });
+      if (box) await shotClip(page, `${G}/59-ticket-list-category-menu`, { x: box.x, y: box.y, width: Math.min(box.w, 1800 - box.x), height: Math.min(box.h, 1000 - box.y) });
+      else fail('category menu did not open');
+      await page.keyboard.press('Escape');
+      await dismiss(page);
+    }
 
     // 08 - bulk actions
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -220,6 +261,27 @@ async function openCard(page, id) {
     await shot(page, `${G}/11-new-ticket-asset-vendor`, { selector: '.modal.show .modal-content' });
     await closeModal(page);
 
+    // 60..61 - the arrow beside New Ticket and New from workflow
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await goto(page, '/agent/tickets.php?status=Open');
+    await page.click('button.dropdown-toggle-split[title="More ways to create tickets"]');
+    await page.waitForTimeout(500);
+    await shotClip(page, `${G}/60-new-ticket-menu`, { x: 1000, y: 150, width: 800, height: 250 });
+    await page.locator('a[data-modal-url*="ticket_from_workflow"]').click();
+    await page.waitForSelector('.modal.show .modal-content', { timeout: 15000 });
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => {
+      const sel = document.querySelector('.modal.show select[name=contact_id]');
+      if (sel && sel.tomselect) { const o = Object.values(sel.tomselect.options).find((x) => /Maya Singh/.test(x.text || '')); if (o) sel.tomselect.setValue(o.value); }
+      else if (sel) { const o = Array.from(sel.options).find((x) => /Maya Singh/.test(x.text)); if (o) sel.value = o.value; }
+      const t = document.querySelector('.modal.show select[name=workflow_template_id]');
+      if (t && t.tomselect) { const o = Object.values(t.tomselect.options).find((x) => /New Employee Onboarding/.test(x.text || '')); if (o) t.tomselect.setValue(o.value); }
+      else if (t) { const o = Array.from(t.options).find((x) => /New Employee Onboarding/.test(x.text)); if (o) { t.value = o.value; t.dispatchEvent(new Event('change', { bubbles: true })); } }
+    });
+    await page.waitForTimeout(800);
+    await shot(page, `${G}/61-new-from-workflow`, { selector: '.modal.show .modal-content' });
+    await closeModal(page);
+
     // 12 - save a view
     await goto(page, '/agent/tickets.php?status=Open&priority[]=High');
     await openModal(page, 'button[data-modal-url*="ticket_saved_view_add"]');
@@ -265,8 +327,7 @@ async function openCard(page, id) {
 
     // 03b - the default view for Priya: the banner and the star (a different login)
     {
-      const tech = await launch({ width: 1800, height: 1000 });
-      await login(tech.page, 'tech');
+      const tech = await launchAs('tech', { width: 1800, height: 1000 });
       await goto(tech.page, '/agent/tickets.php');
       await railPref(tech.page, false);
       await goto(tech.page, '/agent/tickets.php');
@@ -362,6 +423,20 @@ async function openCard(page, id) {
         await page.selectOption('.modal.show #approval_scope', 'internal');
         await page.waitForTimeout(500);
         await shot(page, `${G}/25-task-approver-modal`, { selector: '.modal.show .modal-content' });
+        // 62 - a Department sign-off: the list of people it reaches and the confirmation (nothing is saved)
+        const hasDept = await page.evaluate(() => !!document.querySelector('.modal.show #approval_scope option[value=client]'));
+        if (hasDept) {
+          await page.selectOption('.modal.show #approval_scope', 'client');
+          await page.waitForTimeout(500);
+          await page.evaluate(() => { const t = document.querySelector('.modal.show #approval_type'); if (t && t.options.length > 1) { t.selectedIndex = 1; t.dispatchEvent(new Event('change', { bubbles: true })); } });
+          await page.waitForTimeout(700);
+          // the list of people is a wide table: use the large pop-up width so nothing is cut off in the picture
+          await page.evaluate(() => { const d = document.querySelector('.modal.show .modal-dialog'); if (d) d.classList.add('modal-lg'); });
+          // the long red "not vetted" notes are drawn on one line and cut off by the table: let them wrap for the picture
+          await page.evaluate(() => { const st = document.createElement('style'); st.textContent = '.ap-review .badge { white-space: normal !important; text-align: left; border-radius: 6px !important; padding: 6px 8px !important; display: block; font-weight: 500; }'; document.head.appendChild(st); });
+          await page.waitForTimeout(400);
+          await shot(page, `${G}/62-task-approver-department`, { selector: '.modal.show .modal-content' });
+        } else fail('Department approval scope not offered');
         await closeModal(page);
       } catch (e) { fail('task approver modal did not open'); }
     }
@@ -535,8 +610,7 @@ async function openCard(page, id) {
 
     // 43 - the Approvals inbox as Priya: waiting for me, and her out-of-office delegate
     {
-      const tech = await launch({ width: 1440, height: 1100 });
-      await login(tech.page, 'tech');
+      const tech = await launchAs('tech', { width: 1440, height: 1100 });
       await goto(tech.page, '/agent/service_catalog_approvals.php');
       await check(tech.page, 'approvals (agent)', { expectSelector: '#catalogDelegation' });
       await callout(tech.page, [

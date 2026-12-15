@@ -27,9 +27,9 @@ This page covers three ways tickets are raised on purpose rather than by acciden
 | **(2)** | The day the next ticket is raised. The list sorts by it. |
 | **(3)** | A relative reminder of how far away that day is. |
 | **(4)** | How often: **Three Days**, **Weekly**, **Biweekly**, **Monthly**, **Quarterly**, **Biannually** or **Annually**. |
-| **(5)** | **Edit**, **Force Reoccur** and, at Full, **Delete**. |
+| **(5)** | **Edit**, **Create Ticket Now** and, at Full, **Delete**. |
 
-Search, **All Categories**, **All Agents** and **Billable Status** narrow the list. Tick rows for **Bulk Action**: **Force Reoccur**, **Assign Agent**, **Set Category**, **Set Priority**, **Set Billable**, **Set Next Run Date** and **Delete**. The **Billable** column and filters are left over from the removed billing features; billing is not part of this release and the flag changes nothing you can see.
+Search, **All Categories**, **All Agents** and **All Billing** narrow the list. Tick rows for **Bulk Action**: **Create Tickets Now**, **Assign Agent**, **Set Category**, **Set Priority**, **Set Billable**, **Set Next Run Date** and **Delete**. The **Billable** column (a tick, or **No**) and filters are left over from the removed billing features; billing is not part of this release and the flag changes nothing you can see.
 
 ### Create a recurring ticket
 
@@ -42,7 +42,7 @@ Search, **All Categories**, **All Agents** and **Billable Status** narrow the li
 
 Every ticket it raises has the source **Recurring**, starts as **New** (or the **Default Status**) and copies the subject, details, category, priority, person, assets and agent.
 
-### Edit a schedule, raise one now, pause or stop
+### Edit a schedule, create one now, pause or stop
 
 Use the row menu → **Edit**. The form has the same tabs; **Schedule** shows **Frequency** and **Next run date**.
 
@@ -50,12 +50,12 @@ Use the row menu → **Edit**. The form has the same tabs; **Schedule** shows **
 
 *Figure 2 — **Schedule**. Changing **Next run date** moves the next ticket.*
 
-![The row menu with Edit, Force Reoccur and Delete](images/service-desk/38-recurring-row-menu.png)
+![The row menu with Edit, Create Ticket Now and Delete](images/service-desk/38-recurring-row-menu.png)
 
 *Figure 3 — The row menu. **Delete** shows only at Full.*
 
-- **Force Reoccur** raises the ticket immediately and moves the next run on by one period from the scheduled date.
-- There is no pause. Move **Next run date** far into the future with **Edit** or **Set Next Run Date**, or **Delete** (Full), which cannot be undone.
+- **Create Ticket Now** (called **Force Reoccur** in earlier releases) asks you to confirm ("Create a ticket now from this recurring ticket? Its next run date moves forward as usual."), then raises the ticket immediately and moves the next run on by one period from the scheduled date. The bulk action **Create Tickets Now** does the same for every ticked row.
+- There is no pause. Move **Next run date** far into the future with **Edit** or **Set Next Run Date**, or **Delete** (Full), which asks you to confirm and cannot be undone. Tickets it already created are kept.
 - The scheduler raises tickets whose next run date is today. A date in the past is not raised; the scheduler sends a notification "next run date is in the past!" instead, and you edit the date.
 - If a mail server is set up, the person receives a "ticket created (scheduled)" email, and the address under **Email address to notify when new tickets are raised** is told too.
 
@@ -89,7 +89,7 @@ Employees raise the same requests from the portal; see [Employee portal for empl
 
 ### What happens to a request that needs approval
 
-1. The ticket is created and held. Its status becomes **On Hold** (or **Pending Approval**, if an administrator has made a status of that name), and a system note reads "Held for approval. The ticket is released when every approval step has approved it."
+1. The ticket is created and held. Its status becomes **On Hold** (or **Pending Approval**, if an administrator has made a status of that name), and a system note reads "Held for approval. The ticket is released when every approval step has approved it." If an administrator has marked **On Hold** as **Parked**, a held ticket stays out of the default ticket list and the open counts until it is released; **Show parked** on the Tickets page lists it (see [Tickets the lists leave out](10-tickets-list-and-views.md#tickets-the-lists-leave-out)).
 2. The risk score is worked out: the item's base score plus the points of every risk rule whose answer matches, never below 0 or above 100. The score decides which approval steps apply (each step has a risk band) and, if the item has **Auto-approve below**, whether approval is skipped.
 3. The first step's approvers get a bell notification and an email (and a chat message where Slack or Teams actions are set up). Each approver is told to decide on the **Approvals** page.
 4. Each approver approves or rejects. When every step has approved, the ticket is released to its normal creation status with the note "All approvals received. Ticket released." If anyone rejects, the request ends, the ticket is closed with the note "Request rejected: <reason>. Ticket closed.", and the requester is told.
@@ -177,13 +177,15 @@ An item has these parts:
 
 ## HR requests
 
+> **New in 26.10.84-91.** The onboarding and offboarding request types exist only while **Use workflows for onboarding and offboarding** is switched on under Administration → **Employee Workflow Templates**. It is off by default; the portal's **Request onboarding** and the HR onboarding and offboarding types are then hidden, only role changes are requested here, and the portal's **New hire** and **Leaver** forms open ordinary tickets instead (see [Portal for leads, HR requests and approvals](71-portal-for-leads-hr-requests-and-approvals.md)).
+
 Managers and department administrators ask for an onboarding, an offboarding or a role change from the employee portal (see [Portal for leads, HR requests and approvals](71-portal-for-leads-hr-requests-and-approvals.md)). Nothing is started or changed until an agent approves the request here.
 
 ![The HR requests page with pending requests, each with a workflow chooser, a note and Approve and Reject buttons](images/service-desk/48-hr-requests-inbox.png)
 
 *Figure 12 — **HR requests**. (1) The status buttons **Pending**, **Approved**, **Rejected** and **Withdrawn**. (2) **Workflow to start**. (3) **Note**. (4) **Approve**. (5) **Reject**.*
 
-1. Open **Service Desk → HR requests**. It lists requests for departments you may access, in the status you picked. This page appears in the sidebar only when the Employee portal HR switch is on and you have **Departments** at **Modify**.
+1. Open **Service Desk → HR requests**. It lists requests for departments you may access, in the status you picked. This page appears in the sidebar only when the Employee portal HR switch is on and you have **Departments** at **Modify**. If the database update that creates the feature has not been applied, the page says so instead of listing anything.
 2. Read the request: an onboarding shows the email, start date, role or title and notes; an offboarding shows the last working day; a role change shows the new job title and the effective date.
 3. Choose the **Workflow to start**. The list holds the active workflow templates of the matching type; with none, the page says "No active … template" and **Approve** is disabled (see [People import, lifecycle workflows and the org chart](23-people-import-lifecycle-workflows-and-org-chart.md)).
 4. Click **Approve** to start the workflow. A link **Open the run** appears on the approved request. Or write a **Note** (required to reject; the requester sees it) and click **Reject**, which starts nothing.

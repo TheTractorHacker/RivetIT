@@ -24,7 +24,7 @@ Everything you do with one ticket happens on its page: reading the conversation,
 |---|---|---|
 | **(1)** | Status pill | Click it to change the status; see [Change the status](#change-the-status). Beside it sit the tags (with a pencil to edit them) and, at the right, when it was created and last updated. |
 | **(2)** | **Resolve** | Closes the ticket after you confirm. It shows only while every task is done. |
-| **(3)** | **+ New** | **Upload Attachment** and **Add Outtake Form**. |
+| **(3)** | **+ New** | **Upload Attachment**, **Add Outtake Form** and, when the ticket has a department, **Onboarding Packet** (a printable welcome packet for a new hire in that department; see [The Onboarding Packet](23-people-import-lifecycle-workflows-and-org-chart.md#the-onboarding-packet-pdf-for-a-new-hire)). |
 | **(4)** | Three-dot menu | **Summarize** (needs AI), **Merge Ticket**, **Edit schedule**, **Add Contact**, **Add Asset**, **Add Vendor**, **Add Watcher**, **Change Department** and, at Full, **Delete**. |
 | **(5)** | Agent box | Choosing an agent assigns the ticket at once. A **New** ticket becomes **Open**. The next items are the priority (click to change), the category, **Edit schedule** (an appointment time, **Remote** or **Onsite**) and the delivery method. |
 | **(6)** | SLA | One meter for **Response**, one for **Resolution**; see [Service-level targets](#service-level-targets-and-pausing). |
@@ -32,7 +32,7 @@ Everything you do with one ticket happens on its page: reading the conversation,
 | **(8)** | **Time Entry** | Hours, minutes and seconds, **Start** and **Reset**, and a **Labor Type**. |
 | **(9)** | Tabs | **All Comments**, **Department**, **Internal** and **System** filter the thread below. |
 
-The pencil beside the subject opens **Ticket: TCK-17 - department** with **Details**, **Contact** and **Assignment** tabs. **Due** is set there (it feeds the **Due Today** and **Overdue** tiles), and so are **Additional Assets**, **Location**, **Vendor**, **Vendor Ticket Number** and **Project**. Another agent looking at the same ticket shows as "<Name> is viewing this ticket." When the live-update service is running, new replies from the person or another agent can appear without reloading.
+The pencil beside the subject opens **Ticket: TCK-17 - department** with **Details**, **Contact** and **Assignment** tabs. **Due** is set there (it feeds the **Due Today** and **Overdue** tiles), and so are **Additional Assets**, **Location**, **Vendor**, **Vendor Ticket Number** and **Project**. **Vendor** offers the department's own vendors and the shared central vendors (see [Locations, vendors, licenses, domains and certificates](33-locations-vendors-licenses-domains-certificates.md)); a vendor or location that has since been archived stays selected and is marked "(archived)", and one that belongs to another department shows as "Linked ... (another department)" so that saving the form does not drop it. Another agent looking at the same ticket shows as "<Name> is viewing this ticket." When the live-update service is running, new replies from the person or another agent can appear without reloading.
 
 ![A whole ticket page, from the header to the first message](images/service-desk/23-ticket-full-page.png)
 
@@ -71,13 +71,14 @@ Click the status pill in the ticket header and pick a status.
 
 ![The status menu: Resolved and Closed show "click again to confirm"](images/service-desk/19-status-pill-menu.png)
 
-*Figure 5 — **Resolved** and **Closed** are marked "closes ticket"; the first click only arms them (here **Resolved** reads "click again to confirm").*
+*Figure 5 — **Resolved** and **Closed** are marked "closes ticket" (so would a status that counts as closed); the first click only arms them (here **Resolved** reads "click again to confirm").*
 
 - Most statuses change at once and show a short message ("Status changed from Open to On Hold").
-- **Resolved** and **Closed** need a second click. The page reloads showing the closed ticket.
+- **Resolved**, **Closed** and any status that an administrator has set to **Counts as closed** are marked "closes ticket" and need a second click. The page reloads showing the closed ticket.
 - Choosing **Resolved** closes the ticket: the app has no resting "Resolved" state.
-- A closed ticket can be reopened (see [Resolve, close and reopen](#resolve-close-and-reopen-a-ticket)).
-- Every status except **Resolved** and **Closed** leaves the ticket open. A custom status may also pause the service-level clock (below).
+- A status that **Counts as closed** (for example **Unresolved**, when an administrator uses it for "finished without a fix") closes the ticket silently: the person gets no email, the thread gets no "Ticket closed." entry and no satisfaction rating is asked for. It is the same from the status pill, the reply form, the list, the board and the API.
+- A closed ticket can be reopened (see [Resolve, close and reopen](#resolve-close-and-reopen-a-ticket)); **Reopen** works on a ticket closed this way too.
+- Every other status leaves the ticket open. A custom status may also pause the service-level clock (below), and a status marked **Parked** (usually **On Hold**) keeps the ticket out of the dashboards and the default list; see [Tickets the lists leave out](10-tickets-list-and-views.md#tickets-the-lists-leave-out).
 
 ### Change a ticket's details
 
@@ -88,7 +89,7 @@ Use the three-dot menu at the top right.
 *Figure 6 — The ticket menu. **Summarize** is added when AI is on. **Delete** shows at Full.*
 
 - **Add Contact**, **Add Asset**, **Add Vendor** and **Add Watcher** attach more to the ticket. A watcher is an email address, inside or outside the company, that follows the ticket.
-- **Change Department** moves the ticket (and optionally a **New Contact**) and marks every existing reply **Internal**, so the new department cannot read them.
+- **Change Department** moves the ticket (and optionally a **New Contact**) and marks every existing reply **Internal**, so the new department cannot read them. The **New Contact** list loads when you pick the department; if it cannot be loaded within 15 seconds it reads "Could not load contacts - select this to retry", and selecting that line asks again. Changing the department quickly never lets an older, slower answer overwrite the list.
 - **Delete** removes the ticket for good. Close it instead when in doubt.
 
 ### Service-level targets and pausing
@@ -122,7 +123,7 @@ The side cards hold the working details.
 | **Time Entry** | Time the work. When the department has an included-issues allowance, a line such as "Remote: 0 / 10 issues used this month" shows beside it. On a closed ticket it reads "Ticket closed". |
 | **Tasks** | Keep a checklist; type a task and click **Add**. A ticket template can fill it in. The three-dot menu of a task edits it or adds approvers. **Resolve** is available when every task is done. |
 | **Contact** | See who asked. **Their other tickets** lists up to five more, with a **View all** link. The pencil changes the person. |
-| **Attachments** | **Upload File** or **Add Outtake Form** (see below). |
+| **Attachments** | **Upload File** or **Add Outtake Form** (see below). Click a file's name, or **View** in its three-dot menu, to open it in a new tab; **Download** saves it. Photos, PDFs and video play in the tab; other types download. **Delete** shows while the ticket is open. A reply's own attachments show **Download** and **View** links under the reply. |
 | **Watchers** | Shows once the ticket has watchers. |
 | **Appointments**, **Technicians** | See [Book a visit and add technicians](#book-a-visit-and-add-technicians). |
 | **Time Entry Log** | Lists each entry with who, when, remote or onsite, a **Labor Type** you can change, and the total. |
@@ -146,6 +147,18 @@ A task can need a decision before it may be ticked off. Open the task's three-do
 
 Until the approval is granted a shield icon marks the task and it cannot be completed. An internal approver sees a thumbs-up to approve; the approval request is emailed. A department approver gets an emailed link to a sign-in-free approval page. Because the page cannot know who clicks it, internal approvals never use that page.
 
+A **Department** approval asks the customer to sign something off, so it has stricter rules:
+
+- Asking for one needs **Tickets, assets & docs** at **Full** (level 3). With less, the **Department** choice is not offered.
+- Before you save, the pop-up lists the people the sign-off will reach (name, email, flags, how it arrives, who last changed the contact and when) and you tick **I have checked this list**. A contact that a level-3 user has not yet opened and saved shows a red **not vetted** badge, and the sign-off is refused until one does.
+- The approval is tied to the person it was addressed to. Only that person, signed in to the portal or using their own emailed link, can answer it: not the agent who asked, and not an agent account with less than level 3. If the contact's email or flags change after the ask, the answer is refused and the approval stays pending. Each recipient gets their own link.
+- Closing the ticket withdraws its pending department approvals (the approvals list shows "Declined (withdrawn: ticket closed)"); reopening the ticket does not bring them back.
+- While one is pending, people below level 3 cannot change the ticket's contact or department.
+
+![The New approver pop-up with Department scope, the list of people the sign-off reaches and the confirmation box](images/service-desk/62-task-approver-department.png)
+
+*Figure 11 — A **Department** approval. The pop-up lists who it reaches, with a red note on each contact that has not been vetted yet, and asks you to confirm the list. The pop-up is shown wider than usual so the table fits.*
+
 ### Book a visit and add technicians
 
 1. Open **Appointments** and click **+**. Choose the **Appointment Type** (**Remote** or **Onsite**), the **Start**, the **Duration** or **End Time**, tick the technicians who go (each gets an entry) and add internal **Notes**.
@@ -153,7 +166,7 @@ Until the approval is granted a shield icon marks the task and it cannot be comp
 
 ![The Watchers, Appointments and Technicians cards filled in](images/service-desk/27-ticket-appointments-technicians-cards.png)
 
-*Figure 11 — Two technicians booked for the same visit.*
+*Figure 12 — Two technicians booked for the same visit.*
 
 Appointments appear in the calendar. The **Edit schedule** entry in the header menu edits the ticket's main appointment (one technician, location and notes).
 
@@ -167,11 +180,11 @@ A **worksheet** is a checklist form from a worksheet template (for example **Ons
 
 ![The Add Worksheet to Ticket pop-up with Is Required switched on](images/service-desk/28-worksheet-add-modal.png)
 
-*Figure 12 — **Select Worksheet Template** and **Is Required** ("ticket cannot close until finalized").*
+*Figure 13 — **Select Worksheet Template** and **Is Required** ("ticket cannot close until finalized").*
 
 ![A worksheet page with the sign link, the questions and the Save & Mark Complete button](images/service-desk/29-worksheet-fill-in.png)
 
-*Figure 13 — (1) **Customer Sign Link** (required worksheets). (2) The questions; a red star marks required ones. (3) **Save & Mark Complete**.*
+*Figure 14 — (1) **Customer Sign Link** (required worksheets). (2) The questions; a red star marks required ones. (3) **Save & Mark Complete**.*
 
 For an outtake form:
 
@@ -181,15 +194,15 @@ For an outtake form:
 
 ![The Attachments card with an outtake form awaiting signature](images/service-desk/30-outtake-on-ticket.png)
 
-*Figure 14 — The **Attachments** card. (1) **Add Outtake Form**. (2) Sign in person. (3) Open the form.*
+*Figure 15 — The **Attachments** card. (1) **Add Outtake Form**. (2) Sign in person. (3) Open the form.*
 
 ![The outtake form page with the signing link, the Email Link button, Sign In-Person and the tech notes](images/service-desk/31-outtake-form-page.png)
 
-*Figure 15 — (1) The form is awaiting signature. (2) **Email Link to …**. (3) **Sign In-Person**. (4) **Tech Notes / Work Summary**.*
+*Figure 16 — (1) The form is awaiting signature. (2) **Email Link to …**. (3) **Sign In-Person**. (4) **Tech Notes / Work Summary**.*
 
 ![The Sign Outtake Form pop-up with a drawn signature](images/service-desk/32-outtake-sign-modal.png)
 
-*Figure 16 — Signing in person. Nothing is saved until **Sign & Save**.*
+*Figure 17 — Signing in person. Nothing is saved until **Sign & Save**.*
 
 > **Note**
 > An unsigned outtake form or an unfinished required worksheet stops the **Resolve** button, with a message such as "Cannot resolve ticket — there is an unsigned outtake form. Have the customer sign it first." The status pill and the list's status pills do not make this check, so choosing **Closed** there closes the ticket anyway. The in-person signing pop-up links the **Terms & Conditions link** from Administration → Ticketing when one is set.
@@ -203,7 +216,7 @@ For an outtake form:
 
 ![The Merge and Close pop-up](images/service-desk/34-ticket-merge-modal.png)
 
-*Figure 17 — The duplicate is closed when you merge.*
+*Figure 18 — The duplicate is closed when you merge.*
 
 The duplicate is closed and shows **Merged** in the list. Both tickets get a system note. To merge from the list, tick the tickets and use **Merge** in **Bulk Action**.
 
@@ -215,7 +228,7 @@ The duplicate is closed and shows **Merged** in the list. Both tickets get a sys
 
 ![A closed ticket with Reopen and Schedule Reopen, and the Activity Summary showing the rating](images/service-desk/35-closed-ticket.png)
 
-*Figure 18 — A closed ticket. (1) **Reopen**. (2) **Schedule Reopen**. (3) **Activity Summary** with the person's rating.*
+*Figure 19 — A closed ticket. (1) **Reopen**. (2) **Schedule Reopen**. (3) **Activity Summary** with the person's rating.*
 
 The person rates from the email or the portal. A rating at or below the low-rating threshold reopens the ticket with an internal note. Ratings are reviewed in [CSAT Ratings](13-problems-changes-and-csat.md#csat-ratings).
 
@@ -225,7 +238,7 @@ Emails about a ticket carry a link to a page that needs no sign-in. It shows the
 
 ![The sign-in-free ticket page showing a closed ticket, the rating and the replies](images/service-desk/36-guest-ticket-view.png)
 
-*Figure 19 — The sign-in-free page for a rated ticket. If the person rates 4 or 5 and a Google review link is set under Administration → Ticketing, the page also offers a review button.*
+*Figure 20 — The sign-in-free page for a rated ticket. If the person rates 4 or 5 and a Google review link is set under Administration → Ticketing, the page also offers a review button.*
 
 ## Reference
 
@@ -235,13 +248,13 @@ Emails about a ticket carry a link to a page that needs no sign-in. It shows the
 |---|---|---|
 | **New** | Nobody has picked it up. | Creation, or **Default Status** in Administration → Ticketing. |
 | **Open** | Being worked. | Assigning a **New** ticket; an answer from the person; **Reopen**; a scheduled reopen; a low CSAT rating; choosing it. |
-| **On Hold** | Waiting. | Choosing it, or a catalog request held for approval. The SLA clock pauses only if the policy lists it. |
+| **On Hold** | Waiting. | Choosing it, or a catalog request held for approval. The SLA clock pauses only if the policy lists it. Administrators can mark it **Parked**, which hides its tickets from the dashboards and the default list. |
 | **Resolved** | A trigger, not a resting state. | Choosing it closes the ticket. |
-| **Unresolved** | An open status with no special behaviour. | Choosing it. Administrators can rename, reorder or switch it off. |
+| **Unresolved** | An open status with no special behaviour, unless an administrator ticks **Counts as closed** on it: the ticket is then treated as closed (silently, with no email, entry or rating request). | Choosing it. Administrators can rename, reorder or switch it off. |
 | **Closed** | Finished. Resolved and closed dates are stamped. | **Resolve**, choosing **Resolved** or **Closed**, or merging. |
-| Custom | Added under Administration → Ticketing, such as **Waiting on Vendor** in the demo. | Choosing it. |
+| Custom | Added under Administration → Ticketing, such as **Waiting on Vendor** in the demo. It can be marked **Parked** or **Counts as closed**. | Choosing it. |
 
-Only a closed ticket can be reopened. Reopening clears the resolved and closed dates.
+Only a closed ticket can be reopened (this includes a ticket in a status that counts as closed). Reopening clears the resolved and closed dates.
 
 ### Entry types
 
@@ -272,7 +285,7 @@ Email is queued and sent by the scheduler, so nothing leaves without it. **Examp
 - Prefer **Internal** when unsure; you can always follow with a public reply.
 - Use a **Public Note** for things the person should see in the portal but that do not need an email.
 - Log time as you go; the totals feed the reports.
-- Use a status that pauses the clock (**On Hold**, **Waiting on Vendor**) when the ball is in someone else's court, so the service-level meter stays honest.
+- Use a status that pauses the clock (**On Hold**, **Waiting on Vendor**) when the ball is in someone else's court, so the service-level meter stays honest. Parking a status hides its tickets but does not pause the clock.
 - Merge rather than delete duplicates, so history is kept.
 - Add a required worksheet or an outtake form for site work that the person should sign off.
 

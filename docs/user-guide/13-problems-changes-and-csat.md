@@ -101,7 +101,7 @@ The **Linked Problems** card on a change lists the problems that point at it. Ch
 
 ## CSAT Ratings
 
-When a ticket closes, the person is asked to rate it on five faces: **Very unhappy**, **Unhappy**, **Neutral**, **Happy** and **Very happy** (1 to 5). They rate once, from the face links in the resolution email, from the sign-in-free ticket page or from the portal. If they have not rated after the **Reminder email delay**, they get one reminder. The rating, and an optional comment, appear on the ticket (in **Activity Summary** and as a face in the ticket list) and on this page.
+When a ticket closes, the person is asked to rate it on five faces: **Very unhappy**, **Unhappy**, **Neutral**, **Happy** and **Very happy** (1 to 5). They rate once, from the face links in the resolution email, from the sign-in-free ticket page or from the portal. If they have not rated after the **Reminder email delay**, they get one reminder. A ticket that ends in a status set to **Counts as closed** (see [Working a Ticket](11-working-a-ticket.md#change-the-status)) is closed silently: no resolution email goes out and no rating is asked for. The rating, and an optional comment, appear on the ticket (in **Activity Summary** and as a face in the ticket list) and on this page.
 
 ![The CSAT Ratings list with call-outs](images/service-desk/57-csat-ratings.png)
 
