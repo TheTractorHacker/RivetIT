@@ -27,7 +27,7 @@ def anchors(path):
             out.add(s if n == 0 else f'{s}-{n}')
     return out
 
-pages = sorted(glob.glob(os.path.join(G, '*.md')) + glob.glob(os.path.join(G, 'reference', '*.md')))
+pages = sorted(glob.glob(os.path.join(G, '*.md')) + [f for d in ('reference', 'concepts', 'answers', 'operators') for f in glob.glob(os.path.join(G, d, '*.md'))])
 anc = {p: anchors(p) for p in pages}
 referenced = set()
 LINK = re.compile(r'!?\[[^\]]*\]\(([^)\s]+)\)')
