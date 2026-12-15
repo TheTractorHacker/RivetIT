@@ -332,7 +332,11 @@ function rivetRmmUiScaleCards(array $c): string
         if (isset($pg['unavailable'])) {
             $body .= '<p class="small text-danger mb-0"><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>The PostgreSQL store could not be reached: ' . rmmH($pg['unavailable']) . '</p>';
         } else {
-            $body .= '<p class="small text-muted mb-2">PostgreSQL manages its own partitions (or TimescaleDB chunks) automatically; there is no probe/convert step here. Figures from <code>dataStores()-&gt;maintenance()-&gt;tiers()</code>.</p>'
+            $body .= '<p class="small text-muted mb-2">There is no probe or convert step here: once the switch below is on, the housekeeping job creates the next days of partitions (or TimescaleDB chunks) and drops the ones past retention. Figures from <code>dataStores()-&gt;maintenance()-&gt;tiers()</code>.</p>'
+                . '<form action="post.php" method="post" autocomplete="off" class="border rounded p-3 mb-3">' . $csrf
+                . '<div class="form-check form-switch mb-1"><input type="checkbox" class="form-check-input" role="switch" id="pg_part" name="pg_partitioning" value="1"' . (!empty($pg['partitioning_enabled']) ? ' checked' : '') . '><label class="form-check-label fw-semibold" for="pg_part">Split the check history by day</label></div>'
+                . '<p class="small text-muted mb-2">Off (the default): all rows sit in one default partition and expired rows are removed by batched deletes. That is fine for most installs. On: removing an expired day is dropping one partition, which is much cheaper on a large install (tens of thousands of devices). Turning it on does not copy or lock anything now; the next housekeeping run does the work. Turning it off later keeps the partitions that exist.</p>'
+                . '<button type="submit" name="pg_partitioning_set" class="btn btn-primary btn-sm"><i class="fas fa-save me-1" aria-hidden="true"></i>Save</button></form>'
                 . '<div class="rmm-scale-dl mb-2">' . rivetRmmUiDl([
                     ['Partitioning', !empty($pg['partitioning_enabled']) ? rivetRmmUiPill('ok', 'On') : rivetRmmUiPill('off', 'Off')],
                     ['Rollup watermark', $pg['rollup_watermark'] === null ? '<span class="text-muted">none yet</span>' : rmmH(rivetFormatTime($pg['rollup_watermark'], 'utc')) . ($pg['rollup_behind_days'] !== null && $pg['rollup_behind_days'] > 0 ? ' (' . (int) $pg['rollup_behind_days'] . ' day(s) behind)' : '')],

@@ -434,7 +434,7 @@ function rivetRmmUiStrip(array $vm): string
         . '<span class="badge text-bg-light border ms-1"><i class="' . $osIcon . ' me-1" aria-hidden="true"></i>' . $platformName . '</span>'
         . ($vm['pending_approval'] ? ' ' . rivetRmmUiPill('warn', 'Waiting for approval') : '') . ($vm['revoked'] ? ' ' . rivetRmmUiPill('crit', 'Revoked') : '')
         . ($vm['retired'] ? ' ' . rivetRmmUiPill('off', 'Retired') : '')
-        . '<div class="text-muted small mt-1">' . $facts . '</div>' . rivetRmmClockBanner($clockNotice, 'rivetRmmUiTime') . $live . $tagsRow . '</div>'
+        . '<div class="text-muted small mt-1">' . $facts . '</div>' . (!$never && $vm['usable'] ? '<div class="small mt-1" id="rmm-update-line" data-rmm-update hidden></div>' : '') . rivetRmmClockBanner($clockNotice, 'rivetRmmUiTime') . $live . $tagsRow . '</div>'
         . '<div class="d-flex align-items-center flex-wrap rmm-actions" role="group" aria-label="Device actions" style="gap:6px">' . $actions . '</div></div>' . $banners . $reasons . '</div></section>';
 }
 
@@ -652,7 +652,7 @@ function rivetRmmUiChecksCard(array $vm): string
             . '<td><div class="ifm-mono">' . rmmH($ch['key']) . '</div><div class="text-muted small">' . rmmH($ch['type']) . (($ch['consecutive_failures'] ?? 0) > 0 ? ' &middot; ' . (int) $ch['consecutive_failures'] . ' failures in a row' : '') . '</div></td>'
             . '<td class="rmm-wrap">' . rmmH($ch['detail']) . '<div class="text-muted small">reported ' . rivetRmmUiTime($ch['last_reported_at']) . '</div></td>'
             . '<td class="text-nowrap small">' . ($changed === null ? '<span class="text-muted">not recorded</span>' : ($ch['status'] === 'ok' ? 'steady for ' : 'since ') . rmmH($changed)) . '</td>'
-            . ($vm['check_history_on'] ? '<td class="rmm-trend-cell">' . rivetRmmUiTrendCell((string) $ch['key'], $vm['trends'][(string) $ch['key']] ?? null, (bool) $vm['offline']) . '</td>' : '')
+            . ($vm['check_history_on'] ? '<td class="rmm-trend-cell">' . (isset($vm['trend_keys'][(string) $ch['key']]) ? '<span class="rmm-trend-slot text-muted small" data-key="' . rmmH((string) $ch['key']) . '" data-offline="' . ($vm['offline'] ? '1' : '0') . '">Loading history&hellip;</span>' : rivetRmmUiTrendCell((string) $ch['key'], $vm['trends'][(string) $ch['key']] ?? null, (bool) $vm['offline'])) . '</td>' : '')
             . '<td>' . ($ch['alert_id'] ? '<a class="badge text-bg-light border" href="/agent/alerts.php?status=all&amp;asset_id=' . (int) $vm['asset_id'] . '">alert #' . (int) $ch['alert_id'] . '</a>' : '<span class="text-muted">none</span>') . '</td></tr>';
     }
     if ($vm['checks'] === []) {

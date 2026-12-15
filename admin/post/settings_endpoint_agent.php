@@ -719,6 +719,39 @@ if (isset($_POST['upload_agent_binaries'])) {
     redirect();
 }
 
+/*
+ * Whole-version action (Agent binaries table, one row per version): the same binaryAction() as the per-build buttons, once per build of that version.
+ * Nothing new is trusted: the builds are read from the database by exact version string (never taken from the form), and Core still checks the ability,
+ * the fleet-wide gate and the publish/offer validation for every single build. Ring and percentage are set once for all of them.
+ */
+if (isset($_POST['version_action'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    $va = (string) $_POST['version_action'];
+    $vv = (string) ($_POST['version'] ?? '');
+    $ring = (string) ($_POST['release_ring'] ?? 'pilot');
+    $pct = ea_post_int('rollout_pct', 0, 100, 10);
+    $want = $va === 'activate' ? false : true;   // activate acts on inactive builds, everything else on active ones
+    $ids = [];
+    foreach ($rmm->readModel()->binaries(200) as $b) {
+        if ($b['version'] === $vv && (bool) $b['active'] === $want) {
+            $ids[] = (int) $b['binary_id'];
+        }
+    }
+    if (!in_array($va, ['make_current', 'offer_update', 'deactivate', 'activate'], true) || $vv === '' || !$ids) {
+        flash_alert('Nothing changed: no build of that version can take this action.', 'error');
+        redirect();
+    }
+    $ok = 0;
+    $fail = [];
+    foreach ($ids as $bid) {
+        $r = $ea_admin->binaryAction($ea_who, $bid, $va, $ring, $pct);
+        $r->ok ? $ok++ : $fail[] = $r->message;
+    }
+    $label = ['make_current' => 'made current', 'offer_update' => 'offered as an update (' . $ring . ', ' . $pct . '%)', 'deactivate' => 'deactivated', 'activate' => 'reactivated'][$va];
+    flash_alert(nullable_htmlentities(($ok ? $ok . ' build' . ($ok === 1 ? '' : 's') . ' of ' . $vv . ' ' . $label . '.' : '') . ($fail ? ($ok ? ' ' : '') . 'Not changed: ' . implode('; ', array_unique($fail)) : '')), $fail ? ($ok ? 'warning' : 'error') : 'success');
+    redirect();
+}
+
 if (isset($_POST['binary_action'])) {
     validateCSRFToken($_POST['csrf_token']);
     ea_flash_result($ea_admin->binaryAction($ea_who, intval($_POST['binary_id'] ?? 0), (string) $_POST['binary_action'], (string) ($_POST['release_ring'] ?? 'pilot'), ea_post_int('rollout_pct', 0, 100, 10)));
@@ -1550,6 +1583,22 @@ if (isset($_POST['partition_enable'])) {
     $r = $ea_admin->saveSettings($ea_who, ['limits_json' => array_merge(ea_scale_stored_limits($rmm), ['partitioning' => 1])]);
     logAction('RMM', 'Settings Changed', "$session_name enabled table partitioning for the endpoint agent check history (" . $c['message'] . ')');
     rivetRmmScaleMsg('partitioning', $r->ok ? 'success' : 'warning', 'Partitioning is on. ' . $c['message'] . ($r->ok ? '' : ' The setting itself was not saved: ' . $r->message));
+    ea_scale_back('partitioning');
+}
+
+// PostgreSQL store: the same administrator limit ("partitioning", 0 by default) the MariaDB buttons set, as a plain switch. Core's housekeeping job does the
+// rest (native mode: creates the next partition_ahead days of partitions and drops the ones past retention; TimescaleDB: compression and chunk drops).
+if (isset($_POST['pg_partitioning_set'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    ea_scale_require_admin($rmm, (int) $session_user_id, 'partitioning');
+    if ($rmm->settings()->dataStore() === \RivetCore\Rmm\Store\RmmDataStoreKind::MARIADB) {
+        rivetRmmScaleMsg('partitioning', 'error', 'The RMM data store is MariaDB; use the probe and Enable partitioning controls on this card. Nothing was changed.');
+        ea_scale_back('partitioning');
+    }
+    $on = !empty($_POST['pg_partitioning']) ? 1 : 0;
+    $r = $ea_admin->saveSettings($ea_who, ['limits_json' => array_merge(ea_scale_stored_limits($rmm), ['partitioning' => $on])]);
+    logAction('RMM', 'Settings Changed', "$session_name turned " . ($on ? 'on' : 'off') . ' time partitioning of the check history (PostgreSQL)');
+    rivetRmmScaleMsg('partitioning', $r->ok ? 'success' : 'error', $r->ok ? ($on ? 'Time partitioning is on. The next housekeeping run creates the partitions and drops expired ones.' : 'Time partitioning is off. Old rows are removed by batched deletes again.') : 'The setting was not saved.');
     ea_scale_back('partitioning');
 }
 

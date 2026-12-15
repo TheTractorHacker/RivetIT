@@ -42,7 +42,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
     if ($t) {
         if (!empty($t['task_completed_at'])) {
             $lane = 'Done';
-        } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(), true)) {
+        } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(!empty($t['task_owner_user_id'])), true)) {
             $lane = trim((string) $t['task_status']);
         } elseif ($progress >= 100) {
             $lane = 'Done';
@@ -96,7 +96,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                     </div>
                     <input type="hidden" name="status_orig" value="<?= nullable_htmlentities($lane) ?>">
                     <select class="form-control select2" name="status">
-                        <?php foreach (projectTaskLanes() as $ln) { ?>
+                        <?php foreach (projectTaskLanes(!empty($t['task_owner_user_id'])) as $ln) { ?>
                             <option value="<?= nullable_htmlentities($ln) ?>" <?= $lane === $ln ? 'selected' : '' ?>><?= nullable_htmlentities($ln) ?></option>
                         <?php } ?>
                     </select>
@@ -171,6 +171,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
         }
     }
     ?>
+    <?php if (empty($t['task_owner_user_id'])) { /* a personal to-do is not assigned to anyone */ ?>
     <div class="form-group">
         <label>Assigned To<?= $ready3 ? ' <small class="text-secondary">(primary)</small>' : '' ?></label>
         <div class="input-group">
@@ -201,6 +202,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
             </div>
             <small class="text-secondary">The primary person above plus anyone here. Everyone listed sees the task on their filter and gets its reminder.</small>
         </div>
+    <?php } ?>
     <?php } ?>
     <div class="form-row">
         <div class="form-group col-md-6">
@@ -243,40 +245,36 @@ function projectTaskRenderFields($mysqli, array $tf): void
         </div>
     </div>
     <?php if ($ready3) { ?>
-        <div class="form-row">
-            <div class="form-group col-md-6">
-                <label>Reminder</label>
-                <input type="hidden" name="reminder_present" value="1">
-                <div class="input-group">
-                    <div class="input-group-prepend">
-                        <span class="input-group-text"><i class="fa fa-fw fa-bell"></i></span>
-                    </div>
-                    <input type="datetime-local" class="form-control" name="reminder_at" value="<?= $reminder_at ?>">
+        <div class="form-group task-form-reminder">
+            <label>Reminder</label>
+            <input type="hidden" name="reminder_present" value="1">
+            <div class="input-group">
+                <div class="input-group-prepend">
+                    <span class="input-group-text"><i class="fa fa-fw fa-bell"></i></span>
                 </div>
-                <select class="form-control select2 mt-2" name="reminder_from_due" aria-label="Or set the reminder relative to the due date">
-                    <option value="">Or relative to the due date...</option>
-                    <option value="0">On the due date, 9:00</option>
-                    <option value="1d">A day before, 9:00</option>
-                    <option value="1w">A week before, 9:00</option>
+                <input type="datetime-local" class="form-control" name="reminder_at" value="<?= $reminder_at ?>">
+            </div>
+            <select class="form-control select2 mt-2" name="reminder_from_due" aria-label="Or set the reminder relative to the due date">
+                <option value="">Or relative to the due date...</option>
+                <option value="0">On the due date, 9:00</option>
+                <option value="1d">A day before, 9:00</option>
+                <option value="1w">A week before, 9:00</option>
+            </select>
+            <small class="text-secondary"><?= $reminder_sent ? 'Delivered. Change the time to be reminded again.' : 'Everyone on the task gets a notification then. Empty = no reminder.' ?></small>
+        </div>
+        <div class="form-group task-form-repeat">
+            <label>Repeat</label>
+            <input type="hidden" name="repeat_present" value="1">
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <span class="input-group-text flex-shrink-0"><i class="fa fa-fw fa-redo me-1"></i>Every</span>
+                <input type="number" class="form-control flex-shrink-0" style="width: 6rem;" name="repeat_interval" value="<?= $repeat_interval ?>" min="0" max="999" inputmode="numeric" aria-label="Repeat every">
+                <select class="form-select flex-grow-1" style="min-width: 8rem; width: auto;" name="repeat_unit" aria-label="Repeat unit">
+                    <?php foreach (projectTaskRepeatUnits() as $uv => $ul) { ?>
+                        <option value="<?= $uv ?>" <?= $repeat_unit === $uv ? 'selected' : '' ?>><?= $ul ?></option>
+                    <?php } ?>
                 </select>
-                <small class="text-secondary"><?= $reminder_sent ? 'Delivered. Change the time to be reminded again.' : 'Everyone on the task gets a notification then. Empty = no reminder.' ?></small>
             </div>
-            <div class="form-group col-md-6">
-                <label>Repeat</label>
-                <input type="hidden" name="repeat_present" value="1">
-                <div class="input-group">
-                    <div class="input-group-prepend">
-                        <span class="input-group-text"><i class="fa fa-fw fa-redo"></i> Every</span>
-                    </div>
-                    <input type="number" class="form-control" name="repeat_interval" value="<?= $repeat_interval ?>" min="0" max="999" aria-label="Repeat every">
-                    <select class="form-control select2" name="repeat_unit" aria-label="Repeat unit">
-                        <?php foreach (projectTaskRepeatUnits() as $uv => $ul) { ?>
-                            <option value="<?= $uv ?>" <?= $repeat_unit === $uv ? 'selected' : '' ?>><?= $ul ?></option>
-                        <?php } ?>
-                    </select>
-                </div>
-                <small class="text-secondary">0 = does not repeat. When this task is completed, the next one is created with the due date moved on.</small>
-            </div>
+            <small class="text-secondary">0 = does not repeat. When this task is completed, the next one is created with the due date moved on.</small>
         </div>
     <?php } ?>
     <?php if ($ready) { ?>
@@ -302,5 +300,118 @@ function projectTaskRenderFields($mysqli, array $tf): void
             });
         </script>
     <?php } ?>
+    <?php
+}
+
+/**
+ * Read-only view of an existing task: the same fields as projectTaskRenderFields(), as plain values. Same $tf (task required).
+ * Shown first in the Task detail pop-up; its Edit button swaps it for the form.
+ */
+function projectTaskRenderView($mysqli, array $tf): void
+{
+    $t = $tf['task'];
+    $project_id = intval($tf['project_id']);
+    $ready = projectTaskPhase1Ready($mysqli);
+    $ready3 = projectTaskPhase3Ready($mysqli);
+    $project_hidden = !empty($tf['project_hidden']);
+    $tid = intval($t['task_id']);
+    $none = '<span class="text-secondary">Not set</span>';
+    $esc = static fn($v) => nullable_htmlentities((string) $v);
+
+    $progress = intval($t['task_progress'] ?? 0);
+    $lane = 'To Do';
+    if (!empty($t['task_completed_at'])) {
+        $lane = 'Done';
+    } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(!empty($t['task_owner_user_id'])), true)) {
+        $lane = trim((string) $t['task_status']);
+    } elseif ($progress >= 100) {
+        $lane = 'Done';
+    } elseif ($progress > 0) {
+        $lane = 'In Progress';
+    }
+    $priority = projectTaskPriorityMeta(projectTaskNormalizePriority($t['task_priority'] ?? 0));
+
+    $labels = $ready ? (projectTaskLabelsByTask($mysqli, [$tid])[$tid] ?? []) : [];
+    if ($project_hidden) {
+        $labels = array_values(array_filter($labels, static fn($l) => ($l['label_project_id'] ?? null) === null));
+    }
+
+    $milestone = '';
+    if (!$project_hidden && intval($t['task_milestone_id'] ?? 0) > 0 && $project_id > 0) {
+        $mid = intval($t['task_milestone_id']);
+        $r = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT milestone_name FROM project_milestones WHERE milestone_id = $mid AND milestone_project_id = $project_id LIMIT 1"));
+        $milestone = (string) ($r['milestone_name'] ?? '');
+    }
+
+    $people = [];
+    if ($ready3) {
+        $people = projectTaskAssigneesByTask($mysqli, [$tid])[$tid] ?? [];
+    } elseif (intval($t['task_assigned_to'] ?? 0) > 0) {
+        $uid = intval($t['task_assigned_to']);
+        $r = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT user_name FROM users WHERE user_id = $uid LIMIT 1"));
+        $people = [['user_id' => $uid, 'user_name' => (string) ($r['user_name'] ?? 'Former user'), 'primary' => true]];
+    }
+
+    $estimate = intval($t['task_completion_estimate'] ?? 0);
+    $estimate_text = $estimate > 0 ? ($estimate >= 60 ? intdiv($estimate, 60) . ' h' . ($estimate % 60 ? ' ' . ($estimate % 60) . ' min' : '') : $estimate . ' min') . ' (' . $estimate . ' minutes)' : '';
+    $color = projectTaskNormalizeColor($t['task_color'] ?? '') ?? '';
+    $repeat_interval = intval($t['task_repeat_interval'] ?? 0);
+    $units = projectTaskRepeatUnits();
+    $repeat_unit = (string) ($t['task_repeat_unit'] ?? 'day');
+    $repeat_text = $repeat_interval > 0 ? 'Every ' . $repeat_interval . ' ' . ($units[$repeat_unit] ?? $repeat_unit) : '';
+    $reminder_text = !empty($t['task_reminder_at']) ? date('Y-m-d H:i', strtotime($t['task_reminder_at'])) . (!empty($t['task_reminder_sent_at']) ? ' (delivered)' : '') : '';
+    $description = trim((string) ($t['task_description'] ?? ''));
+    ?>
+    <dl class="row task-view mb-0">
+        <dt class="col-sm-3">Task name</dt>
+        <dd class="col-sm-9 fw-bold"><?= $esc($t['task_name']) ?></dd>
+        <?php if ($ready) { ?>
+            <dt class="col-sm-3">Description</dt>
+            <dd class="col-sm-9"><?= $description !== '' ? '<div style="white-space: pre-wrap; overflow-wrap: anywhere;">' . $esc($description) . '</div>' : $none ?></dd>
+            <dt class="col-sm-3">Priority</dt>
+            <dd class="col-sm-9"><span class="badge text-white" style="background: <?= $priority['color'] ?>;"><i class="fas fa-fw <?= $priority['icon'] ?> me-1"></i><?= $esc($priority['name']) ?></span></dd>
+        <?php } ?>
+        <dt class="col-sm-3">Status</dt>
+        <dd class="col-sm-9"><?= $esc($lane) ?></dd>
+        <?php if ($ready) { ?>
+            <dt class="col-sm-3">Labels</dt>
+            <dd class="col-sm-9"><?php if ($labels) { foreach ($labels as $l) { echo projectTaskLabelChip($l) . ' '; } } else { echo $none; } ?></dd>
+        <?php } ?>
+        <?php if (!$project_hidden) { ?>
+            <dt class="col-sm-3">Milestone</dt>
+            <dd class="col-sm-9"><?= $milestone !== '' ? $esc($milestone) : $none ?></dd>
+        <?php } ?>
+        <dt class="col-sm-3"><?= $ready3 ? 'Assigned to' : 'Assigned to' ?></dt>
+        <dd class="col-sm-9"><?php
+            if ($people) {
+                $parts = [];
+                foreach ($people as $p) { $parts[] = $esc($p['user_name']) . (!empty($p['primary']) && count($people) > 1 ? ' <small class="text-secondary">(primary)</small>' : ''); }
+                echo implode(', ', $parts);
+            } else { echo '<span class="text-secondary">Unassigned</span>'; }
+        ?></dd>
+        <dt class="col-sm-3">Start date</dt>
+        <dd class="col-sm-9"><?= !empty($t['task_start']) ? $esc($t['task_start']) : $none ?></dd>
+        <dt class="col-sm-3">Due date</dt>
+        <dd class="col-sm-9"><?= !empty($t['task_due']) ? $esc($t['task_due']) : $none ?></dd>
+        <dt class="col-sm-3">Time estimate</dt>
+        <dd class="col-sm-9"><?= $estimate_text !== '' ? $esc($estimate_text) : $none ?></dd>
+        <dt class="col-sm-3">Progress</dt>
+        <dd class="col-sm-9">
+            <div class="d-flex align-items-center gap-2">
+                <div class="progress flex-grow-1" style="max-width: 16rem; height: .6rem;" role="progressbar" aria-valuenow="<?= $progress ?>" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar" style="width: <?= max(0, min(100, $progress)) ?>%;"></div></div>
+                <span><?= $progress ?>%</span>
+            </div>
+        </dd>
+        <?php if ($ready3) { ?>
+            <dt class="col-sm-3">Reminder</dt>
+            <dd class="col-sm-9"><?= $reminder_text !== '' ? $esc($reminder_text) : $none ?></dd>
+            <dt class="col-sm-3">Repeat</dt>
+            <dd class="col-sm-9"><?= $repeat_text !== '' ? $esc($repeat_text) : '<span class="text-secondary">Does not repeat</span>' ?></dd>
+        <?php } ?>
+        <?php if ($ready) { ?>
+            <dt class="col-sm-3">Card colour</dt>
+            <dd class="col-sm-9"><?= $color !== '' ? '<span class="d-inline-block align-middle rounded border me-2" style="width: 1.2rem; height: 1.2rem; background: ' . $color . ';"></span>' . $esc($color) : '<span class="text-secondary">No colour</span>' ?></dd>
+        <?php } ?>
+    </dl>
     <?php
 }

@@ -149,14 +149,19 @@
                 if (appsCol) { appsCol.classList.toggle('d-none', !d.enabled); }
                 if (!d.enabled) { return; }
                 if (!d.apps || !d.apps.length) {
-                    var p = document.createElement('p'); p.className = 'small text-muted mb-0'; p.textContent = 'The catalog has no app for this department and operating system yet.'; appsList.appendChild(p); return;
+                    var box = document.createElement('div'); box.className = 'd-flex align-items-start gap-2 rounded border bg-body-tertiary text-muted p-3'; box.setAttribute('data-rmm-autoinst-empty', '');
+                    var ic = document.createElement('i'); ic.className = 'fas fa-fw fa-box-open mt-1'; ic.setAttribute('aria-hidden', 'true');
+                    var tx = document.createElement('div'), h = document.createElement('div'), sm = document.createElement('div'), a = document.createElement('a');
+                    h.className = 'fw-semibold'; h.textContent = 'No catalog apps for this department and OS yet'; sm.className = 'small';
+                    a.href = '/agent/rmm_software.php'; a.textContent = 'Add apps in the software catalog'; sm.appendChild(document.createTextNode('Nothing to tick here. ')); sm.appendChild(a); sm.appendChild(document.createTextNode(', then pick this department as their scope.'));
+                    tx.appendChild(h); tx.appendChild(sm); box.appendChild(ic); box.appendChild(tx); appsList.appendChild(box); return;
                 }
                 d.apps.forEach(function (a) {
-                    var row = document.createElement('div'); row.className = 'form-check mb-1';
+                    var row = document.createElement('div'); row.className = 'form-check';
                     var cb = document.createElement('input'); cb.type = 'checkbox'; cb.className = 'form-check-input'; cb.name = 'app_ids[]'; cb.value = String(a.package_id); cb.id = 'rmm-inst-app-' + a.package_id;
                     var blocked = a.missing_params && a.missing_params.length > 0;
                     cb.checked = !!a.auto && !blocked; cb.disabled = !!blocked;
-                    var label = document.createElement('label'); label.className = 'form-check-label small'; label.htmlFor = cb.id;
+                    var label = document.createElement('label'); label.className = 'form-check-label'; label.htmlFor = cb.id;
                     label.textContent = a.name + ' ' + a.version + (a.required ? ' (required)' : '') + (a.two_person ? ' - needs a second person' : '');
                     row.appendChild(cb); row.appendChild(label);
                     if (blocked) {

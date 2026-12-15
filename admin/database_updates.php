@@ -13403,3 +13403,53 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         mysqli_query($mysqli, "ALTER TABLE `assets` ADD INDEX IF NOT EXISTS `idx_assets_archived` (`asset_archived_at`)");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.253'");
     }
+
+    if ($rivetit_db_version() == '2.6.253') {
+        // DB 2.6.254: indexes for hot queries found with EXPLAIN on a scratch DB (issue #96): the notification bell (user + not dismissed, newest first) and the ticket list / lookup paths
+        // (assigned technician + open, contact, ticket number). Additive and idempotent (ADD INDEX IF NOT EXISTS); no data changes.
+        mysqli_query($mysqli, "ALTER TABLE `notifications` ADD INDEX IF NOT EXISTS `idx_notifications_user_dismissed` (`notification_user_id`,`notification_dismissed_at`,`notification_timestamp`)");
+        mysqli_query($mysqli, "ALTER TABLE `tickets`
+            ADD INDEX IF NOT EXISTS `idx_tickets_assigned_closed` (`ticket_assigned_to`,`ticket_closed_at`),
+            ADD INDEX IF NOT EXISTS `idx_tickets_contact` (`ticket_contact_id`),
+            ADD INDEX IF NOT EXISTS `idx_tickets_number` (`ticket_number`)");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.254'");
+    }
+
+    if ($rivetit_db_version() == '2.6.254') {
+        // DB 2.6.255: RivetCore 1.0.0-rc.83 adds six migrations (0059 audit chain start, 0060 storage scan, 0061 reporting feed tokens, 0062 document templates,
+        // 0063 personal to-do items, 0064 vulnerability scanning). Core's own runner applies every id missing from rivet_core_migrations, in order; each one is
+        // additive and idempotent (CREATE TABLE IF NOT EXISTS, one guarded ALTER), no row is written, and every new feature is off by default. Skipped (version NOT
+        // advanced, so it retries) until the package that has them is installed.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class) && class_exists(\RivetCore\Todo\TodoService::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.255'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.255') {
+        // DB 2.6.256: the two RivetDocs settings (Administration > Settings > RivetDocs). The page and its save handler already used these columns, but no earlier
+        // update or db.sql created them, so the page said "run the database update first" forever and could not be saved. Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `settings`
+            ADD COLUMN IF NOT EXISTS `config_rivetdocs_enabled` tinyint(1) NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS `config_rivetdocs_url` varchar(255) NOT NULL DEFAULT ''");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.256'");
+    }
+
+    if ($rivetit_db_version() == '2.6.256') {
+        // DB 2.6.257: personal to-dos are project-style tasks that belong to one person. `task_owner_user_id` marks a task as personal (no project, no ticket):
+        // only that user can open it (projectTaskContext / taskEnforceAccess), so it gets the full task pop-up (checklist, subtasks, comments, files, priority, labels).
+        // Additive and idempotent. The items of the first to-do list (Core's todo_items, DB 2.6.255) are copied across once, keeping their owner, due date, star
+        // (as high priority), notes and done state; the old rows stay where they are.
+        mysqli_query($mysqli, "ALTER TABLE `tasks` ADD COLUMN IF NOT EXISTS `task_owner_user_id` int(11) DEFAULT NULL, ADD KEY IF NOT EXISTS `task_owner_user_id` (`task_owner_user_id`)");
+        $todo_tbl = mysqli_query($mysqli, "SHOW TABLES LIKE 'todo_items'");
+        if ($todo_tbl && mysqli_num_rows($todo_tbl) > 0 && !mysqli_num_rows(mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_owner_user_id IS NOT NULL LIMIT 1"))) {
+            mysqli_query($mysqli, "INSERT INTO tasks (task_name, task_status, task_order, task_due, task_priority, task_description, task_completed_at, task_created_at, task_owner_user_id)
+                SELECT LEFT(title, 255), IF(completed_at IS NULL, 'To Do', 'Done'), id, due_date, IF(starred = 1, 3, 0), notes, completed_at, created_at, owner_user_id
+                FROM todo_items WHERE deleted_at IS NULL");
+        }
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.257'");
+    }

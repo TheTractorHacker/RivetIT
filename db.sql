@@ -2394,7 +2394,8 @@ CREATE TABLE `notifications` (
   `notification_client_id` int(11) NOT NULL DEFAULT 0,
   `notification_user_id` int(11) NOT NULL DEFAULT 0,
   `notification_entity_id` int(11) DEFAULT 0,
-  PRIMARY KEY (`notification_id`)
+  PRIMARY KEY (`notification_id`),
+  KEY `idx_notifications_user_dismissed` (`notification_user_id`,`notification_dismissed_at`,`notification_timestamp`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -5197,6 +5198,8 @@ CREATE TABLE `settings` (
   `config_teams_tenant_id` varchar(64) NOT NULL DEFAULT '',
   `config_teams_link_by_email` tinyint(1) NOT NULL DEFAULT 0,
   `config_module_enable_quality` tinyint(1) NOT NULL DEFAULT 0,
+  `config_rivetdocs_enabled` tinyint(1) NOT NULL DEFAULT 0,
+  `config_rivetdocs_url` varchar(255) NOT NULL DEFAULT '',
   PRIMARY KEY (`company_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -5632,8 +5635,10 @@ CREATE TABLE `tasks` (
   `task_repeat_interval` smallint(5) unsigned NOT NULL DEFAULT 0,
   `task_repeat_unit` varchar(10) NOT NULL DEFAULT 'day',
   `task_repeat_spawned_at` datetime DEFAULT NULL,
+  `task_owner_user_id` int(11) DEFAULT NULL,
   PRIMARY KEY (`task_id`),
   KEY `task_parent_id` (`task_parent_id`),
+  KEY `task_owner_user_id` (`task_owner_user_id`),
   CONSTRAINT `tasks_parent_fk` FOREIGN KEY (`task_parent_id`) REFERENCES `tasks` (`task_id`) ON DELETE SET NULL
 ) ENGINE=InnoDB AUTO_INCREMENT=29 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
@@ -6134,7 +6139,10 @@ CREATE TABLE `tickets` (
   KEY `idx_tickets_problem` (`ticket_problem_id`),
   KEY `idx_tickets_vacation_return` (`ticket_closed_at`,`ticket_contact_id`),
   KEY `idx_tickets_catalog_item` (`ticket_catalog_item_id`,`ticket_created_at`),
-  KEY `idx_ticket_mail_message_id` (`ticket_mail_message_id`)
+  KEY `idx_ticket_mail_message_id` (`ticket_mail_message_id`),
+  KEY `idx_tickets_assigned_closed` (`ticket_assigned_to`,`ticket_closed_at`),
+  KEY `idx_tickets_contact` (`ticket_contact_id`),
+  KEY `idx_tickets_number` (`ticket_number`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 

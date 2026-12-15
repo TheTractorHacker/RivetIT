@@ -1,7 +1,7 @@
 # Rivet Console: the Connect button without a second sign-in
 
 The **Rivet Console** is an optional Windows desktop app (the `rivetconsole://` protocol, project
-[rivet-mesh](https://github.com/TheTractorHacker/rivet-mesh)). With it installed on a technician's PC, **Connect** on an asset or device opens
+[rivet-console](https://github.com/TheTractorHacker/rivet-console)). With it installed on a technician's PC, **Connect** on an asset or device opens
 the MeshCentral session in the app with no second MeshCentral login, the way a commercial remote tool does. It is **off by default**: until an
 administrator switches it on, nothing about the console is shown, sent or stored, and the stock MeshCentral launch behaves exactly as before.
 
@@ -25,7 +25,7 @@ and end to `/api/v1/endpoint_console/events`. The code is never in the download 
    **https** MeshCentral address; an `http://` one is refused (409 `not_configured`, audited). Mesh accounts, device groups and rights are
    created by an operator in MeshCentral; RivetIT does not create them (a technician needs an existing Mesh account matching the account
    template; contractors and portal users get none).
-2. **Install the Rivet Console** on technician PCs (Windows). Download it from the rivet-mesh releases page, or host the installer yourself
+2. **Install the Rivet Console** on technician PCs (Windows). Download it from the rivet-console releases page, or host the installer yourself
    and put its address in *Download link*.
 3. **Settings:** Administration > Endpoint agent > Remote tab > **Rivet Console** card (administrators only; saving is audited):
    * **Offer the Rivet Console on the Connect button** (`remote_console`, Core's switch, default off).
@@ -33,7 +33,7 @@ and end to `/api/v1/endpoint_console/events`. The code is never in the download 
      only: no path, query, user name or fragment (Core shows its own error text). It is **never** taken from the request's Host header. Until it
      is set, console launches are refused and the card says so.
    * **Download link** (`console_download_url`, this edition's own setting): https only, no query, fragment or user name, never a launch code;
-     empty means `https://github.com/TheTractorHacker/rivet-mesh/releases/latest`.
+     empty means `https://github.com/TheTractorHacker/rivet-console/releases/latest`.
 4. Turn the switch on. Technicians who reload the page now see the console behaviour on Connect; everyone else is unchanged.
 5. Turning the switch off restores today's behaviour for everyone at once. Changing the MeshCentral address later means technicians approve
    the new address once in the console.

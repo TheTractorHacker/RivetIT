@@ -78,7 +78,7 @@ $eaTab = static function (string $name) use (&$eaTabs, &$eaCur): void { $eaTabs[
     </div>
     <div class="card-body">
         <p class="text-muted mb-2">The built-in Windows agent reports inventory, health and checks, runs controlled maintenance jobs and links each endpoint to its asset. Remote access uses your MeshCentral server. Enrolling an agent is optional per device: Tactical RMM, Level, Action1 and Sophos links keep working beside it.</p>
-        <div class="d-flex flex-wrap gap-3 small mb-0">
+        <div class="d-flex flex-wrap gap-3 small mb-0 rmm-status-legend">
             <span><span class="badge bg-success">Online</span> checked in within <?= (int) $cfg['offline_after_s'] ?> s: <strong><?= $counts['online'] ?></strong></span>
             <span><span class="badge bg-danger">Offline</span> quiet for longer than that: <strong><?= $counts['offline'] ?></strong></span>
             <span><span class="badge bg-secondary">Stale</span> not seen for <?= (int) round($cfg['stale_after_s'] / 86400) ?> days or more: <strong><?= $counts['stale'] ?></strong></span>
@@ -669,18 +669,77 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
             <div class="col-lg-1"><label class="form-label small" for="bn_pct">Rollout %</label><input class="form-control form-control-sm" id="bn_pct" name="rollout_pct" type="number" min="0" max="100" value="10"></div>
             <div class="col-lg-1"><button class="btn btn-sm btn-primary w-100" name="upload_agent_binary">Upload</button></div>
         </form></details>
-        <div class="table-responsive"><table class="table table-sm align-middle mb-0">
-            <thead><tr><th>Version</th><th>Arch</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th>State</th><th></th></tr></thead><tbody>
+        <?php
+        // One row per version (RivetCore rc.30 stores Windows and Linux builds as separate rows keyed on version + arch + os, so the same version used to appear several times).
+        // Whole-version buttons post version_action; the per-build forms stay under "Advanced: per build".
+        $bnOs = static fn ($b) => (($b['os'] ?? 'windows') === 'linux' ? 'Linux' : 'Windows') . ' ' . ($b['arch'] === 'arm64' ? 'arm64' : ($b['arch'] === 'amd64' ? 'x64' : $h($b['arch'])));
+        $bnGroups = [];
+        foreach ($binaries as $b) { $bnGroups[(string) $b['version']][] = $b; }
+        uksort($bnGroups, static fn ($a, $c) => version_compare((string) $c, (string) $a));
+        $bnCurV = null;
+        foreach ($bnGroups as $v => $rows) { foreach ($rows as $b) { if ((int) $b['is_current'] && (int) $b['active']) { $bnCurV = $bnCurV ?? (string) $v; } } }
+        $bnKeys = array_keys($bnGroups);
+        $bnShowN = $bnCurV === null ? min(2, count($bnKeys)) : (array_search($bnCurV, $bnKeys, true) + 2);   // everything newer than the current version, the current one and the one before it
+        $bnShown = array_slice($bnKeys, 0, $bnShowN);
+        $bnOlder = array_slice($bnKeys, $bnShowN);
+        // Fleet line: which agent version the enrolled devices actually run (retired and revoked devices excluded)
+        $bnFleet = [];
+        $bnFleetN = 0;
+        foreach ($devices as $d) {
+            if (!empty($d['retired']) || !empty($d['revoked'])) { continue; }
+            $bnFleetN++;
+            $bnFleet[(string) ($d['agent_version'] ?: 'unknown')] = ($bnFleet[(string) ($d['agent_version'] ?: 'unknown')] ?? 0) + 1;
+        }
+        uksort($bnFleet, static fn ($a, $c) => version_compare((string) $a, (string) $c));
+        $bnVersionCard = function (string $v, array $rows) use ($h, $dt, $csrf, $bnOs, $bnCurV): string {
+            $anyActive = false; $anyInactive = false; $allCurrent = true;
+            foreach ($rows as $b) { if ((int) $b['active']) { $anyActive = true; if (!(int) $b['is_current']) { $allCurrent = false; } } else { $anyInactive = true; } }
+            $state = !$anyActive ? '<span class="badge bg-secondary">Inactive</span>' : ($v === $bnCurV ? '<span class="badge bg-success">Current</span>' : '<span class="badge bg-info text-dark">Available</span>');
+            $chips = '';
+            usort($rows, static fn ($x, $y) => [($x['os'] ?? '') === 'linux', $x['arch']] <=> [($y['os'] ?? '') === 'linux', $y['arch']]);   // Windows first, then Linux; amd64 before arm64
+            foreach ($rows as $b) {
+                $chips .= '<span class="badge border text-body fw-normal' . ((int) $b['active'] ? '' : ' text-decoration-line-through opacity-50') . '" title="' . ((int) $b['is_current'] && (int) $b['active'] ? 'Current build for new installers' : '') . '">'
+                    . ($bnOs($b)) . ' <span class="text-muted">' . $h(BinaryStore::human((int) $b['size_bytes'])) . '</span>' . ((int) $b['is_current'] && (int) $b['active'] ? ' <i class="fas fa-check text-success" aria-hidden="true"></i>' : '') . '</span> ';
+            }
+            $sha = '';
+            foreach ($rows as $b) { $sha .= '<div class="mb-1"><span class="fw-semibold">' . $bnOs($b) . '</span> <span class="text-muted">uploaded ' . $h($dt($b['created_at'])) . '</span><br><span class="font-monospace text-break">' . $h($b['sha256']) . '</span></div>'; }
+            $o = '<div class="border rounded p-3 mb-2"><form action="post.php" method="post" class="d-flex flex-wrap gap-2 align-items-center"><input type="hidden" name="csrf_token" value="' . $csrf . '"><input type="hidden" name="version" value="' . $h($v) . '">'
+                . '<div class="w-100"><span class="fw-bold fs-5 me-2">' . $h($v) . '</span>' . $state . '</div><div class="w-100 d-flex flex-wrap gap-1">' . $chips . '</div>';
+            if ($anyActive) {
+                $o .= ($allCurrent ? '' : '<button class="btn btn-sm btn-outline-primary" name="version_action" value="make_current">Make current</button>')
+                    . '<select name="release_ring" class="form-select form-select-sm w-auto" style="min-width:6.5rem" aria-label="Ring"><option>pilot</option><option>stable</option></select>'
+                    . '<input type="number" name="rollout_pct" min="0" max="100" value="10" class="form-control form-control-sm" style="width:5rem" aria-label="Rollout percent">'
+                    . '<button class="btn btn-sm btn-outline-secondary" name="version_action" value="offer_update">Offer as update</button>'
+                    . '<button class="btn btn-sm btn-outline-danger" name="version_action" value="deactivate" data-ea-confirm="Deactivate every build of ' . $h($v) . '? It stops being used for installers and updates. The files are kept.">Deactivate</button>';
+            }
+            if ($anyInactive) { $o .= '<button class="btn btn-sm btn-outline-primary" name="version_action" value="activate">' . ($anyActive ? 'Reactivate the inactive builds' : 'Reactivate') . '</button>'; }
+            $o .= '</form><details class="mt-2"><summary class="small text-muted">SHA-256 and upload time</summary><div class="small mt-2">' . $sha . '</div></details></div>';
+
+            return $o;
+        };
+        ?>
+        <?php if ($bnFleetN) { ?>
+            <p class="small mb-2"><i class="fas fa-fw fa-server me-1 text-muted" aria-hidden="true"></i><strong><?= $bnFleetN ?> device<?= $bnFleetN === 1 ? '' : 's' ?></strong>:
+                <?php $__p = []; foreach ($bnFleet as $fv => $fn) { $__p[] = $h($fv) . ' (' . $fn . ')'; } echo implode(', ', $__p); ?></p>
+        <?php } ?>
+        <?php foreach ($bnShown as $v) { echo $bnVersionCard((string) $v, $bnGroups[$v]); } ?>
+        <?php if ($bnOlder) { ?>
+            <details class="mb-2"><summary class="small">Older versions (<?= count($bnOlder) ?>)</summary><div class="mt-2"><?php foreach ($bnOlder as $v) { echo $bnVersionCard((string) $v, $bnGroups[$v]); } ?></div></details>
+        <?php } ?>
+        <?php if (!$binaries) { ?><p class="text-muted">No agent binary uploaded yet. Installers cannot be created until one is current.</p><?php } ?>
+        <details class="mt-2"><summary class="small">Advanced: per build (act on one file only, e.g. one bad arm64 build)</summary>
+        <div class="table-responsive mt-2"><table class="table table-sm align-middle mb-0">
+            <thead><tr><th>Version</th><th>Platform</th><th>Size</th><th>SHA-256</th><th>Uploaded</th><th>State</th><th></th></tr></thead><tbody>
             <?php foreach ($binaries as $b) { $fid = 'bn_' . (int) $b['binary_id']; ?>
                 <tr>
-                    <td><?= $h($b['version']) ?></td><td><?= $h($b['arch']) ?></td><td><?= $h(BinaryStore::human((int) $b['size_bytes'])) ?></td>
+                    <td><?= $h($b['version']) ?></td><td><?= $bnOs($b) ?></td><td><?= $h(BinaryStore::human((int) $b['size_bytes'])) ?></td>
                     <td class="small font-monospace text-break"><?= $h($b['sha256']) ?></td><td><?= $h($dt($b['created_at'])) ?></td>
                     <td><?php if (!(int) $b['active']) { echo '<span class="badge bg-secondary">Inactive</span>'; } elseif ((int) $b['is_current']) { echo '<span class="badge bg-success">Current</span>'; } else { echo '<span class="badge bg-info text-dark">Available</span>'; } ?></td>
                     <td class="text-nowrap">
                         <form id="<?= $fid ?>" action="post.php" method="post" class="d-inline-flex gap-1 flex-wrap align-items-center"><input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="binary_id" value="<?= (int) $b['binary_id'] ?>">
                         <?php if ((int) $b['active']) { ?>
                             <?php if (!(int) $b['is_current']) { ?><button class="btn btn-xs btn-outline-primary" name="binary_action" value="make_current">Make current</button><?php } ?>
-                            <select name="release_ring" class="form-select form-select-sm w-auto" aria-label="Ring"><option>pilot</option><option>stable</option></select>
+                            <select name="release_ring" class="form-select form-select-sm w-auto" style="min-width:6.5rem" aria-label="Ring"><option>pilot</option><option>stable</option></select>
                             <input type="number" name="rollout_pct" min="0" max="100" value="10" class="form-control form-control-sm" style="width:5rem" aria-label="Rollout percent">
                             <button class="btn btn-xs btn-outline-secondary" name="binary_action" value="offer_update">Offer as update</button>
                             <button class="btn btn-xs btn-outline-danger" name="binary_action" value="deactivate" data-ea-confirm="Deactivate this binary? It stops being used for installers and updates. The file is kept.">Deactivate</button>
@@ -689,7 +748,7 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
                     </td>
                 </tr>
             <?php } if (!$binaries) { echo '<tr><td colspan="7" class="text-muted">No agent binary uploaded yet. Installers cannot be created until one is current.</td></tr>'; } ?>
-        </tbody></table></div>
+        </tbody></table></div></details>
         <?php require_once dirname(__DIR__) . '/includes/rmm_linux_store_ui.php'; echo rivetLxAdminSection($mysqli, (string) $csrf); ?>
     </div>
 </div>
@@ -920,14 +979,18 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
                 <td><?php if ($d['retired']) { echo '<span class="badge bg-secondary">Retired</span>'; } elseif ($d['revoked']) { echo '<span class="badge bg-danger">Revoked</span>'; } else { ?><span class="badge bg-<?= $badge[$d['status']] ?>"><?= ucfirst($d['status']) ?></span><?php if ($d['link_state'] === 'pending_approval') { echo ' <span class="badge bg-warning text-dark">Pending</span>'; } } ?>
                     <?php if ($d['offline_since']) { echo '<div class="small text-muted">since ' . $h($dt($d['offline_since'])) . '</div>'; } ?></td>
                 <td><?= $d['last_checkin_at'] ? $h($dt($d['last_checkin_at'])) : '<span class="text-muted">never</span>' ?></td>
-                <td><?= $h($d['agent_version']) ?></td>
+                <td><?= $h($d['agent_version']) ?>
+                    <?php $__us = is_array($d['update_state'] ?? null) ? $d['update_state'] : []; $__failed = array_values(array_filter((array) ($__us['failed_versions'] ?? []), 'is_string'));
+                    if ($__failed && !$gone) { ?><div class="small text-danger" title="This device will not be offered these versions again until the failure is cleared"><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Update to <?= $h(implode(', ', $__failed)) ?> failed<?= !empty($__us['last']['detail']) ? ': ' . $h((string) $__us['last']['detail']) : '' ?></div><?php } ?></td>
                 <td><?= $d['asset_id'] ? '<a href="/agent/asset_details.php?asset_id=' . (int) $d['asset_id'] . '">' . $h($d['asset_name'] ?? ('#' . $d['asset_id'])) . '</a>' : '<span class="text-muted">none</span>' ?>
                     <?php if (($d['asset_name'] ?? null) !== null && strcasecmp($d['asset_name'], $d['hostname']) !== 0) { echo '<div class="small text-muted">hostname differs from asset name</div>'; } ?></td>
-                <td><?= $h($d['ring']) ?></td>
+                <td class="text-nowrap"><?= $h($d['ring']) ?></td>
                 <td class="text-nowrap">
                     <form action="post.php" method="post" class="d-inline-flex gap-1 flex-wrap">
                         <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="device_id" value="<?= (int) $d['device_id'] ?>">
                         <?php if (!$gone) { ?>
+                        <?php if ($__failed) { ?><button class="btn btn-xs btn-outline-warning" name="device_action" value="clear_update_failures" data-ea-confirm="Clear the failed update(s) for this device? It will be offered them again on its next check-in if its ring and the rollout allow it.">Clear failed updates</button>
+                        <?php } ?>
                         <button class="btn btn-xs btn-outline-secondary" name="device_action" value="rotate" data-ea-confirm="Invalidate this device credential? The agent must re-enroll.">Rotate</button>
                         <button class="btn btn-xs btn-outline-danger" name="device_action" value="revoke" data-ea-confirm="Revoke this device? It stops checking in and fetching jobs immediately.">Revoke</button>
                         <button class="btn btn-xs btn-outline-dark" name="device_action" value="retire" data-ea-confirm="Retire this device? Queued jobs are cancelled and monitoring stops. The asset is kept.">Retire</button>

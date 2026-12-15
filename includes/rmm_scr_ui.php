@@ -1427,7 +1427,7 @@ function rivetRmmScrApprovalsPage(array $vm, array $ctx): string
         $by = $vm['names'][(int) $a['requested_by']] ?? ('user #' . (int) $a['requested_by']);
         $mine = (int) $a['requested_by'] === $ctx['uid'];
         $decided = $a['decided_by'] ? ($vm['names'][(int) $a['decided_by']] ?? 'user #' . (int) $a['decided_by']) : '';
-        $rows .= '<tr id="approval-' . $id . '"><td class="ps-3">' . rmmH($a['summary']) . '</td><td>' . ($a['kind'] === 'schedule' ? 'Schedule' : ($a['kind'] === 'patch' ? 'Patch updates' : ($a['kind'] === 'software' ? 'Software' : 'Run'))) . '</td><td>' . rmmH($by) . '<div class="small text-muted">' . rivetRmmUiTime((string) $a['requested_at']) . '</div></td>'
+        $rows .= '<tr id="approval-' . $id . '"><td class="ps-3">' . rmmH($a['summary']) . '</td><td class="text-nowrap">' . ($a['kind'] === 'schedule' ? 'Schedule' : ($a['kind'] === 'patch' ? 'Patch updates' : ($a['kind'] === 'software' ? 'Software' : 'Run'))) . '</td><td>' . rmmH($by) . '<div class="small text-muted">' . rivetRmmUiTime((string) $a['requested_at']) . '</div></td>'
             . '<td>' . (int) $a['device_count'] . '</td><td>' . ($pending ? rivetRmmScrTimeBoth((string) $a['expires_at']) : '<span class="text-muted">' . rivetRmmAutoUtc((string) $a['expires_at']) . '</span>') . '</td><td>' . rivetRmmAutoStatePill((string) $a['state']) . '</td>'
             . '<td>' . ($decided !== '' ? rmmH($decided) . '<div class="small text-muted">' . rivetRmmAutoUtc($a['decided_at']) . '</div>' : '<span class="text-muted">-</span>') . (!empty($a['decision_note']) ? '<div class="small">' . rmmH((string) $a['decision_note']) . '</div>' : '') . '</td></tr>';
         if ($pending) {

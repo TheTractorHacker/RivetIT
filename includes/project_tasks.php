@@ -29,9 +29,26 @@ require_once __DIR__ . '/task_approval_guard.php';   // IT-RT17: approvalRotateK
 require_once __DIR__ . '/project_task_extras.php';
 
 /** Lanes of the project Kanban, in order. task_status holds one of these names (or NULL/other = derived). */
-function projectTaskLanes(): array
+function projectTaskLanes(bool $personal = false): array
 {
-    return ['To Do', 'In Progress', 'Blocked', 'Done'];
+    // a personal to-do (DB 2.6.257) has a Back Burner lane instead of Blocked
+    return $personal ? ['To Do', 'In Progress', 'Back Burner', 'Done'] : ['To Do', 'In Progress', 'Blocked', 'Done'];
+}
+
+/** True when the task is a personal to-do owned by $user_id. */
+function projectTaskIsOwnPersonal($mysqli, int $task_id, int $user_id): bool
+{
+    $r = @mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_id = $task_id AND task_owner_user_id = $user_id AND $user_id > 0 LIMIT 1");
+
+    return (bool) ($r && mysqli_fetch_row($r));
+}
+
+/** True when the task is someone's personal to-do (tasks.task_owner_user_id, DB 2.6.257). */
+function projectTaskIsPersonal($mysqli, int $task_id): bool
+{
+    $r = @mysqli_query($mysqli, "SELECT task_owner_user_id FROM tasks WHERE task_id = $task_id LIMIT 1");
+
+    return $r && intval((mysqli_fetch_row($r)[0] ?? 0)) > 0;
 }
 
 /** Have the DB 2.6.207 `tasks` columns been added yet? Cached once true. */
@@ -261,12 +278,25 @@ function projectTaskContext($mysqli, int $task_id): ?array
         }
     }
 
-    return ['row' => $row, 'project_id' => $project_id, 'client_id' => $client_id, 'access_client_ids' => array_values(array_unique($access)), 'orphan' => $orphan];
+    // DB 2.6.257: a personal to-do belongs to one person (task_owner_user_id); nobody else may open it, an administrator included
+    return ['row' => $row, 'project_id' => $project_id, 'client_id' => $client_id, 'access_client_ids' => array_values(array_unique($access)), 'orphan' => $orphan,
+        'personal_owner' => intval($row['task_owner_user_id'] ?? 0)];
+}
+
+/** True when this task context is someone's personal to-do and $user_id is not that person. Such a task looks like a missing one to everyone else. */
+function projectTaskPersonalBlocked(array $ctx, int $user_id): bool
+{
+    $owner = intval($ctx['personal_owner'] ?? 0);
+
+    return $owner > 0 && $owner !== $user_id;
 }
 
 /** Non-redirecting department check for a task context (AJAX, downloads, API): every governing department, and no orphan for a non-admin. */
 function projectTaskAccessOk($mysqli, int $user_id, bool $is_admin, array $ctx): bool
 {
+    if (projectTaskPersonalBlocked($ctx, $user_id)) {
+        return false;
+    }
     if ($is_admin) {
         return true;
     }
@@ -323,6 +353,9 @@ function taskEnforceAccess($mysqli, int $task_id): ?array
     if (!$ctx) {
         return null;
     }
+    if (projectTaskPersonalBlocked($ctx, intval($GLOBALS['session_user_id'] ?? 0))) {
+        return null;
+    }
     if (!empty($ctx['orphan']) && empty($session_is_admin)) {
         return null;
     }
@@ -345,9 +378,9 @@ function projectTaskDoneBlocked($mysqli, int $task_id): bool
     return taskApprovalBlocks($mysqli, $task_id);
 }
 
-function projectTaskStatusSql($mysqli, string $status, int $user_id): string
+function projectTaskStatusSql($mysqli, string $status, int $user_id, bool $personal = false): string
 {
-    if (!in_array($status, projectTaskLanes(), true)) {
+    if (!in_array($status, projectTaskLanes($personal), true)) {
         return '';
     }
     $status_esc = mysqli_real_escape_string($mysqli, $status);
@@ -367,6 +400,13 @@ function projectTaskDelete($mysqli, int $task_id): bool
 {
     // The child tables also cascade by foreign key; deleting them here keeps it correct on any engine/setup that skipped the keys,
     // and the attachment files have to be removed by hand either way.
+    if (projectTaskIsPersonal($mysqli, $task_id)) {
+        // a personal to-do takes its subtasks with it (they have no project to stay in)
+        $kids = @mysqli_query($mysqli, "SELECT task_id FROM tasks WHERE task_parent_id = $task_id AND task_owner_user_id IS NOT NULL");
+        while ($kids && ($k = mysqli_fetch_row($kids))) {
+            projectTaskDelete($mysqli, intval($k[0]));
+        }
+    }
     projectTaskReleaseSubtasks($mysqli, $task_id);
     projectTaskAttachmentsPurge($mysqli, $task_id);
     foreach (['task_label_links' => 'task_id', 'task_checklist_items' => 'item_task_id', 'task_comments' => 'comment_task_id', 'task_assignees' => 'task_id'] as $table => $col) {
@@ -638,7 +678,7 @@ function projectTaskApplyPostedExtras($mysqli, int $task_id, int $project_id, in
     $became_done = false;
     if (!empty($_POST['status']) && (string) $_POST['status'] !== (string) ($_POST['status_orig'] ?? '')
         && !((string) $_POST['status'] === 'Done' && projectTaskDoneBlocked($mysqli, $task_id))) {   // IR20: a task waiting for approval is not completed from the form
-        $status_sql = projectTaskStatusSql($mysqli, (string) $_POST['status'], $user_id);
+        $status_sql = projectTaskStatusSql($mysqli, (string) $_POST['status'], $user_id, projectTaskIsPersonal($mysqli, $task_id));
         if ($status_sql !== '') {
             mysqli_query($mysqli, "UPDATE tasks SET $status_sql WHERE task_id = $task_id");
             $became_done = (string) $_POST['status'] === 'Done';

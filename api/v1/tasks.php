@@ -91,6 +91,8 @@ function api_task_context(mysqli $mysqli, int $task_id): array
 {
     $ctx = projectTaskContext($mysqli, $task_id);
     if (!$ctx) api_error(404, 'Task not found');
+    // DB 2.6.257: someone's personal to-do is nobody else's, an administrator included; it looks like a missing task
+    if (projectTaskPersonalBlocked($ctx, intval($GLOBALS['api_user_id'] ?? 0))) api_error(404, 'Task not found');
     // IT-RT4: the same rule as the web (taskEnforceAccess): the departments that govern the task (its ticket's and its project's) decide;
     // client_id is for display and logging only. A task with no governing department is internal (a global ticket's checklist).
     if (!$ctx['access_client_ids'] && !api_internal_records_ok()) api_error(403, 'Access denied');
@@ -244,8 +246,8 @@ function api_task_apply(mysqli $mysqli, int $task_id, int $project_id, array $bo
         unset($body['status']);
     }
     if (array_key_exists('status', $body)) {
-        $sql = projectTaskStatusSql($mysqli, (string) $body['status'], $uid);
-        if ($sql === '') api_error(400, 'status must be one of: ' . implode(', ', projectTaskLanes()));
+        $sql = projectTaskStatusSql($mysqli, (string) $body['status'], $uid, projectTaskIsPersonal($mysqli, $task_id));
+        if ($sql === '') api_error(400, 'status must be one of: ' . implode(', ', projectTaskLanes(projectTaskIsPersonal($mysqli, $task_id))));
         if ((string) $body['status'] === 'Done' && projectTaskDoneBlocked($mysqli, $task_id)) api_error(409, 'This task is waiting for approval (or was declined) and cannot be completed.');   // IR20
         $was_done = (bool) mysqli_fetch_row(mysqli_query($mysqli, "SELECT 1 FROM tasks WHERE task_id = $task_id AND task_completed_at IS NOT NULL"));
         mysqli_query($mysqli, "UPDATE tasks SET $sql WHERE task_id = $task_id");

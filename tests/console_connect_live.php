@@ -24,11 +24,14 @@ use RivetCore\Rmm\Authz\RmmPrincipal;
 // ---------------------------------------------------------------- pure functions first
 [$v, $e] = rivetConsoleValidateDownloadUrl('');
 $ok($v === '' && $e === null, 'download link: empty means the default');
+[$v, $e] = rivetConsoleValidateDownloadUrl('https://github.com/TheTractorHacker/rivet-console/releases/latest');
+$ok($v === 'https://github.com/TheTractorHacker/rivet-console/releases/latest' && $e === null, 'download link: the releases page is accepted');
+// The repository was renamed from rivet-mesh (GitHub redirects the old address): a link saved before the rename is still accepted, unchanged and without a message.
 [$v, $e] = rivetConsoleValidateDownloadUrl('https://github.com/TheTractorHacker/rivet-mesh/releases/latest');
-$ok($v === 'https://github.com/TheTractorHacker/rivet-mesh/releases/latest' && $e === null, 'download link: the releases page is accepted');
+$ok($v === 'https://github.com/TheTractorHacker/rivet-mesh/releases/latest' && $e === null, 'download link: an old saved rivet-mesh link is still accepted');
 [$v, $e] = rivetConsoleValidateDownloadUrl('  https://Downloads.Example.com:8443/rivet/console.msi ');
 $ok($v === 'https://downloads.example.com:8443/rivet/console.msi' && $e === null, 'download link: host lower-cased, port and path kept');
-foreach (['https://github.com/TheTractorHacker/rivet-mesh/releases/download/v0.1.0/Rivet-Console-Setup-0.1.0-x64-windows-installer-signed.msi' => 'a long GitHub asset file name',
+foreach (['https://github.com/TheTractorHacker/rivet-console/releases/download/v0.1.0/Rivet-Console-Setup-0.1.0-x64-windows-installer-signed.msi' => 'a long GitHub asset file name',
     'https://example.com/' . str_repeat('a', 44) => 'a 44-character segment', 'https://example.com/' . str_repeat('a', 42) => 'a 42-character segment', 'https://example.com/' . str_repeat('a', 43) . '.msi' => 'a 43-character name with an extension',
     'https://example.com/releases/' . str_repeat('x-', 30) . 'y/latest' => 'a long hyphenated folder'] as $good => $why) {
     [$v, $e] = rivetConsoleValidateDownloadUrl($good);

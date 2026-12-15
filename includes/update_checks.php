@@ -216,6 +216,17 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         $add('vendor', 'PHP libraries are present', 'ok', 'The libraries are in place and Composer is available (' . $composer . ').');
     }
 
+    // 11. RivetCore migrations waiting (a release that moved the pinned RivetCore version): Update Database applies them.
+    if ($db !== null) {
+        require_once __DIR__ . '/core_migrations.php';
+        $core_pending = rivetitCoreMigrationsPending($db);
+        if ($core_pending !== null && $core_pending !== []) {
+            $add('coremigrations', 'RivetCore migrations are applied', 'warn', count($core_pending) . ' RivetCore migration(s) have not been applied yet (' . implode(', ', array_slice($core_pending, 0, 5)) . (count($core_pending) > 5 ? ', ...' : '') . ').', 'Run Update Database on this page: it now applies them. Features that depend on them stay off or limited until it has run.');
+        } elseif ($core_pending !== null) {
+            $add('coremigrations', 'RivetCore migrations are applied', 'ok', 'Nothing is waiting.');
+        }
+    }
+
     foreach ($entra_checks as $c) {
         $add($c['id'], $c['title'], $c['status'], $c['detail'], $c['fix']);
     }
