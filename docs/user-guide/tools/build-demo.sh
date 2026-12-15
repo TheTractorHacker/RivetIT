@@ -145,6 +145,8 @@ SQL
 
 if [[ "${SKIP_SETUP}" -eq 0 ]]; then
   step "Running scripts/setup_cli.php (Summit Ridge Manufacturing)"
+  # Each demo gets its own key file (newer releases refuse to adopt the host's /etc/rivetit/keys.json).
+  rm -f "${APP_DIR}.keys.json"
   ( cd "${APP_DIR}/scripts" && \
     RIVETIT_DB_PASSWORD="${DB_PASS}" RIVETIT_ADMIN_PASSWORD="${ADMIN_PASSWORD}" php setup_cli.php \
       --host=localhost --username="${DB_USER}" --database="${DB_NAME}" --base-url="localhost:${PORT}" \
@@ -153,7 +155,7 @@ if [[ "${SKIP_SETUP}" -eq 0 ]]; then
       --address="1200 Ridge Road" --city=Madison --state=WI --zip=53703 --phone=6085550100 \
       --company-email=it@summitridge.example --website=https://summitridge.example \
       --user-name="Alex Morgan" --user-email=alex.morgan@summitridge.example \
-      --non-interactive ) | tail -3
+      --keyfile="${APP_DIR}.keys.json" --non-interactive ) | tail -3
   # http:// demo server: the session cookie must not be marked Secure-only
   sed -i 's/\$config_https_only = TRUE;/$config_https_only = FALSE;/' "${APP_DIR}/config.php"
 
