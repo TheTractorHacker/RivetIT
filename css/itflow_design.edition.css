@@ -317,3 +317,6 @@ td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
    small text beside them and sat off its baseline; keep them compact and centred on the line. */
 .rmm-status-legend > span { display: inline-flex; align-items: center; gap: .4rem; }
 .rmm-status-legend .badge { font-size: .75rem; padding: .25rem .55rem; line-height: 1.2; }
+/* A badge sitting inside a line of small body text (a status word before a sentence) is sized to that text instead of the
+   larger pill used in tables and headers, so it no longer dwarfs the sentence beside it. */
+p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .72rem; padding: .25em .55em; line-height: 1.2; vertical-align: baseline; }
