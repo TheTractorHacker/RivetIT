@@ -1553,6 +1553,22 @@ if (isset($_POST['partition_enable'])) {
     ea_scale_back('partitioning');
 }
 
+// PostgreSQL store: the same administrator limit ("partitioning", 0 by default) the MariaDB buttons set, as a plain switch. Core's housekeeping job does the
+// rest (native mode: creates the next partition_ahead days of partitions and drops the ones past retention; TimescaleDB: compression and chunk drops).
+if (isset($_POST['pg_partitioning_set'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    ea_scale_require_admin($rmm, (int) $session_user_id, 'partitioning');
+    if ($rmm->settings()->dataStore() === \RivetCore\Rmm\Store\RmmDataStoreKind::MARIADB) {
+        rivetRmmScaleMsg('partitioning', 'error', 'The RMM data store is MariaDB; use the probe and Enable partitioning controls on this card. Nothing was changed.');
+        ea_scale_back('partitioning');
+    }
+    $on = !empty($_POST['pg_partitioning']) ? 1 : 0;
+    $r = $ea_admin->saveSettings($ea_who, ['limits_json' => array_merge(ea_scale_stored_limits($rmm), ['partitioning' => $on])]);
+    logAction('RMM', 'Settings Changed', "$session_name turned " . ($on ? 'on' : 'off') . ' time partitioning of the check history (PostgreSQL)');
+    rivetRmmScaleMsg('partitioning', $r->ok ? 'success' : 'error', $r->ok ? ($on ? 'Time partitioning is on. The next housekeeping run creates the partitions and drops expired ones.' : 'Time partitioning is off. Old rows are removed by batched deletes again.') : 'The setting was not saved.');
+    ea_scale_back('partitioning');
+}
+
 if (isset($_POST['partition_disable'])) {
     validateCSRFToken($_POST['csrf_token']);
     ea_scale_require_admin($rmm, (int) $session_user_id, 'partitioning');
