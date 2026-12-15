@@ -24,9 +24,15 @@ In all five lists, rows can be archived instead of deleted, and the **Archived**
 ## What is new in 26.10
 
 - **Expiry chips** next to the dates in Licenses, Domains and Certificates: a green **OK**, a yellow **d left**, a red **d left** or a solid red **Expired d ago**, with a tinted row.
-- **Relationships** in each row's menu (and on the page of a domain or certificate) to link the record to assets, services, documents and more.
+- **Relationships** in each row's menu (and, since 26.10.84, in the Edit pop-up of a vendor, domain or certificate) to link the record to assets, services, documents and more.
 - **Company-wide vendors can be managed** by the Tickets, assets & docs role; only the account number, delete and CSV stay with Finance.
 - The vendor page no longer fails because of a leftover contacts table, and shows the vendor's own phone and email.
+
+### New in 26.10.84-91
+
+- **Locations have a WAN IP address** (one or more public addresses, such as a main and a backup line), a **WAN IP** column, and a **Seen** chip with a **Use** button when the devices at the site report a public address you have not entered.
+- **Shared central vendors.** A company-wide vendor can be marked **Available to all departments**. Departments then pick it in their forms and list it, read-only and marked **Central**; the central list shows a **Shared** badge and a **Shared** filter. The domain **Registrar**, **Webhost**, **DNS host** and **Mail host** lists now offer only shared central vendors (plus the department's own).
+- **Relationships moved into the Edit pop-up.** The Relationships card is no longer at the foot of a vendor, domain or certificate page (or a document or asset page). Open **Edit** and use the **Relationships** button at the bottom left of the pop-up. The **Relationships** item in row menus (locations, licenses, networks and so on) is unchanged.
 
 ## Locations
 
@@ -34,12 +40,13 @@ In all five lists, rows can be archived instead of deleted, and the **Archived**
 
 ![The Locations list with numbered call-outs](images/infrastructure/32-locations-list.png)
 
-*Figure 2 — The Locations list.*
+*Figure 2 — The Locations list, with the WAN IP column (3).*
 
 1. **New Location.**
 2. **Name** with its address text, a **Primary** marker and a tag such as Owned Site or Leased Site.
-3. **Hours**, grouped into ranges such as Mon-Fri.
-4. **Department** tags: the departments that use the site.
+3. **WAN IP**: the public address or addresses of the site's internet line, and any **Seen** chip (see below).
+4. **Hours**, grouped into ranges such as Mon-Fri.
+5. **Department** tags: the departments that use the site.
 
 A map card appears under the list. It needs coordinates, which the app looks up when you save an address, and map tiles from the internet. On a server without internet access it says no locations have map coordinates yet.
 
@@ -47,7 +54,7 @@ A map card appears under the list. It needs coordinates, which the app looks up 
 
 1. Click **New Location**.
 2. On **Details**, enter the name, address and hours for each day.
-3. On **Contact**, enter the phone number and email.
+3. On **Contact**, enter the phone number and email, and the **WAN IP address** (optional).
 4. On **Departments**, tick the departments that use the site. This is optional.
 5. Add **Notes** if you want, then click **Create**.
 
@@ -55,34 +62,61 @@ A map card appears under the list. It needs coordinates, which the app looks up 
 
 *Figure 3 — Linking departments to a site.*
 
+### WAN IP and the Seen chip
+
+The **WAN IP address** field on the **Contact** tab holds the public address your site reaches the internet from. Enter several (for example a backup line) separated by commas; each must be a valid IP address or the location is not saved. The Locations list shows them in a **WAN IP** column, and the list is sortable on it.
+
+![Edit Location pop-up, Contact tab, with the WAN IP address field](images/infrastructure/48-location-edit-wan-ip.png)
+
+*Figure 4 — The **WAN IP address** field (1) on the Contact tab of a location.*
+
+Devices tell the app their own public address (through the RMM sync, or the RivetIT agent's last check-in; only public addresses count). When devices assigned to the site report an address that is not in the field, a **Seen: address** chip appears under the entered ones. It is blue when nothing was entered yet and amber when the address differs from the entered ones. With the Departments **Modify** permission a **Use** button beside the chip adds that address to the location. The same comparison shows on the asset's **Network** card ("Matches the location's WAN IP" or "Not the location's WAN IP"; see [Assets](32-assets.md)). Only an address a device at the site really reports can be adopted.
+
 A location is shared across departments. Its tags (Owned Site, Leased Site) come from Tags. The primary location cannot be archived or deleted. The row menu also has **Relationships**, to record, for example, which assets or networks sit at the site.
 
 ## Vendors
 
 ![The Vendors list with numbered call-outs](images/infrastructure/34-vendors-list.png)
 
-*Figure 4 — Company-wide vendors. (1) New Vendor. (2) The vendor name and account number. (3) Contact details.*
+*Figure 5 — Company-wide vendors. (1) New Vendor. (2) The vendor name and account number. (3) Contact details. (4) The Shared badge. (5) The Shared filter button.*
 
 The app-level **Vendors** list holds company-wide vendors. A department workspace has its own **Vendors** list for suppliers that only that department uses. Without Finance access the account number is hidden and the CSV export is not offered.
 
-Click a vendor name to read its details: account number, code, hours, website, SLA, contact and notes, followed by a **Relationships** card with what the vendor supports.
+Click a vendor name to read its details: account number, code, hours, website, SLA, contact and notes. To see or change what the vendor supports, open **Edit** and click **Relationships** (see below).
 
-![Vendor details pop-up with the Relationships card](images/infrastructure/35-vendor-page.png)
+![Vendor details pop-up](images/infrastructure/35-vendor-page.png)
 
-*Figure 5 — Vendor details. The lower part lists the assets, software and services this vendor supports, resells or makes.*
+*Figure 6 — Vendor details.*
+
+### Share a vendor with every department
+
+A vendor added in the company-wide list (no department) can be marked **Available to all departments** with the switch at the bottom of its New or Edit pop-up. A department's own vendor does not have the switch.
+
+![Edit Vendor pop-up of a central vendor](images/infrastructure/49-vendor-edit-shared.png)
+
+*Figure 7 — Edit Vendor. (1) **Available to all departments**. (2) **Relationships**, which opens the vendor's links to assets, software and services.*
+
+- Ticked: every department can pick the vendor on its tickets, assets, services, licenses, domains and documents. In the department's **Vendors** tab it shows read-only, marked **Central**, with only the vendor's own contact details (no account number, no internal notes). Edit it in the company-wide list.
+- Unticked: it stays in the company-wide list. Unticking later does not remove the vendor from records that already use it; it only stops being offered for new use.
+- The company-wide list shows a **Shared** badge beside shared vendors, and its **Shared** button filters to them. Every change of the switch is written to the audit log.
+
+![A department's Vendors tab with shared central vendors](images/infrastructure/50-vendors-department-central.png)
+
+*Figure 8 — The Executive Office Vendors tab: central shared vendors carry the **Central** badge and cannot be edited or archived there.*
 
 ### Add a vendor
 
 1. Click **New Vendor** (or use its drop-down for **Create from Template**, which uses the vendor templates under Administration → Templates).
 2. On **Details**: **Vendor Name** (required), **Description**, **Account Number**, **Account Manager**.
 3. On **Support**: support phone and extension, hours, email, website, pin or code, SLA.
-4. On **Notes**: anything else, then click **Create**.
+4. On **Notes**: anything else.
+5. In the company-wide list only, switch on **Available to all departments** if every department should be able to use the vendor (see below). Click **Create**.
 
 ![New Vendor pop-up](images/infrastructure/36-new-vendor.png)
 
-*Figure 6 — New Vendor.*
+*Figure 9 — New Vendor.*
 
-To attach a vendor to a device or a license, use the **Relationships** card on the asset page or the license's **Relationships** pop-up, where you also give the vendor a role: **Support**, **Reseller** or **Manufacturer** (see [Assets](32-assets.md#relationships)).
+To attach a vendor to a device or a license, use the **Relationships** button in the asset's Edit pop-up, the vendor's own Edit pop-up, or the license's **Relationships** pop-up, where you also give the vendor a role: **Support**, **Reseller** or **Manufacturer** (see [Assets](32-assets.md#relationships)).
 
 ## Licenses
 
@@ -90,7 +124,7 @@ Licenses track purchased software. Each license belongs to one department.
 
 ![The Software & Licenses list with call-outs](images/infrastructure/37-licenses-list.png)
 
-*Figure 7 — The Licenses list.*
+*Figure 10 — The Licenses list.*
 
 1. **Seats** is shown as used / total. Used counts the assets and people linked to the license.
 2. A yellow row and a yellow **d left** chip mean the license expires within 45 days.
@@ -108,27 +142,27 @@ Search covers the software name, type and department (not the license key).
 
 ![Licensing tab](images/infrastructure/38-new-license-licensing.png)
 
-*Figure 8 — Licensing details.*
+*Figure 11 — Licensing details.*
 
 ![Devices tab](images/infrastructure/39-new-license-devices.png)
 
-*Figure 9 — Choosing the devices that use a Device license.*
+*Figure 12 — Choosing the devices that use a Device license.*
 
 The pop-up only lists devices and people of the department. If you edit a license that was linked across departments, links outside the department are removed when you save. Archiving a license also removes its seat links. Never paste a real license key into a demo or shared screen.
 
 ![The row menu of a license with Relationships](images/infrastructure/46-license-row-menu.png)
 
-*Figure 10 — The **...** menu. (1) **Relationships**.*
+*Figure 13 — The **...** menu. (1) **Relationships**.*
 
 ![The Relationships pop-up of a license](images/infrastructure/47-license-relationships.png)
 
-*Figure 11 — Relationships for a license. The assets it is installed on show under **Links** as "runs on" rows marked "from Software licences"; the vendor roles and the **Link item** form are the same as on an asset page.*
+*Figure 14 — Relationships for a license. The assets it is installed on show under **Links** as "runs on" rows marked "from Software licences"; the vendor roles and the **Link item** form are the same as on an asset page.*
 
 ## Domains
 
 ![The Domains list with call-outs](images/infrastructure/40-domains-list.png)
 
-*Figure 12 — The Domains list. (1) Registrar, web host, DNS host and mail host are vendors. (2) The Expires cell with its chip.*
+*Figure 15 — The Domains list. (1) Registrar, web host, DNS host and mail host are vendors. (2) The Expires cell with its chip.*
 
 The Expires cell and row tint follow these steps: **OK** (green) more than 90 days away, **d left** in yellow within 90 days, **d left** in red within 14 days, a solid red **Expired d ago** once past. On wide screens every column fits; on a 1440-pixel window the Domain column can wrap.
 
@@ -136,19 +170,25 @@ Click a domain for its page.
 
 ![A domain's detail page](images/infrastructure/41-domain-details.png)
 
-*Figure 13 — Domain details, with example WHOIS and DNS data.*
+*Figure 16 — Domain details, with example WHOIS and DNS data.*
 
-The page shows a badge (**Active**; **Renews in N days** within 90 days; **Expiring soon** within 14; **Expired N days ago - renew now**), the department, expiry and registered dates and the vendors, an **Edit** button, **Who's Who** (registrar and DNS and email providers recognised from the records), **WHOIS & DNS Records**, **Notes**, **History**, a **Certificates** card listing the certificates for the domain, and the **Relationships** card. The relationships here show, for example, which service depends on the domain, and which certificates were issued for it ("from Certificate domain").
+The page shows a badge (**Active**; **Renews in N days** within 90 days; **Expiring soon** within 14; **Expired N days ago - renew now**), the department, expiry and registered dates and the vendors, an **Edit** button, **Who's Who** (registrar and DNS and email providers recognised from the records), **WHOIS & DNS Records**, **Notes**, **History**, and a **Certificates** card listing the certificates for the domain. The page no longer ends with a Relationships card: click **Edit**, then **Relationships**, to see for example which service depends on the domain, and which certificates were issued for it ("from Certificate domain").
+
+To link the domain to services, certificates, documents and more, click **Edit** and then **Relationships**.
+
+![Edit Domain pop-up with the Relationships button](images/infrastructure/51-domain-edit-relationships.png)
+
+*Figure 17 — The **Relationships** button (1) in the Edit pop-up of a domain. Certificates, documents, assets and KB articles work the same way.*
 
 ### Add a domain
 
 1. Click **New Domain**.
-2. Enter **Domain Name** and optionally **Description**, the vendors and an **Expire Date**.
+2. Enter **Domain Name** and optionally **Description**, the vendors and an **Expire Date**. The **Registrar**, **Webhost**, **DNS host** and **Mail host** lists offer the department's own vendors and the central vendors marked **Available to all departments**; a central vendor that is not shared is not offered (a domain that already uses one keeps it).
 3. Click **Create**.
 
 ![New Domain pop-up](images/infrastructure/42-new-domain.png)
 
-*Figure 14 — New Domain.*
+*Figure 18 — New Domain.*
 
 When you add or edit a domain the app tries live WHOIS and DNS lookups, so the server needs internet access and the lookup tools. Without them the record fields stay blank. Editing also replaces an expiry date that is not in the future with the WHOIS answer, or clears it, so check the date after every edit.
 
@@ -156,13 +196,13 @@ When you add or edit a domain the app tries live WHOIS and DNS lookups, so the s
 
 ![The Certificates list](images/infrastructure/43-certificates-list.png)
 
-*Figure 15 — The Certificates list. (1) A certificate with days left, (2) one that has already expired.*
+*Figure 19 — The Certificates list. (1) A certificate with days left, (2) one that has already expired.*
 
-Chips turn yellow within 45 days of expiry, red within 14 days, and solid red once expired. A certificate's page badge reads **Active**, **Renews in N days** (within 30 days), **Expiring today** or **Expired N days ago - renew now**. A certificate's page also has a **Same Domain** card that links to its domain and lists the other certificates for it, and a **Relationships** card.
+Chips turn yellow within 45 days of expiry, red within 14 days, and solid red once expired. A certificate's page badge reads **Active**, **Renews in N days** (within 30 days), **Expiring today** or **Expired N days ago - renew now**. A certificate's page also has a **Same Domain** card that links to its domain and lists the other certificates for it. Its **Relationships** are in the **Edit** pop-up, as for domains.
 
 ![A certificate's detail page](images/infrastructure/44-certificate-details.png)
 
-*Figure 16 — Certificate details. The key shown is made-up example text.*
+*Figure 20 — Certificate details. The key shown is made-up example text.*
 
 ### Add a certificate
 
@@ -173,7 +213,7 @@ Chips turn yellow within 45 days of expiry, red within 14 days, and solid red on
 
 ![Certificate tab](images/infrastructure/45-new-certificate.png)
 
-*Figure 17 — Certificate details.*
+*Figure 21 — Certificate details.*
 
 ## Reference
 
@@ -191,7 +231,7 @@ Primary and technical contacts see Domains and Certificates under **Technical** 
 
 - Put the owner and renewal steps in **Notes** ("Renew manually; auto-renew is off").
 - Add all three renewal lists to a monthly review.
-- Create vendors first, so licenses and domains can pick them.
+- Create vendors first, so licenses and domains can pick them. Tick **Available to all departments** on a registrar or DNS provider that several departments use.
 - Link the domain to the services and certificates that depend on it, so the impact of a lapse is visible.
 - Archive rather than delete.
 

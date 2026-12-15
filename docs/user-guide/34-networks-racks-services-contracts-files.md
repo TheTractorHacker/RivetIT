@@ -4,7 +4,7 @@ These records describe how a department's network is laid out, where its equipme
 
 | | |
 |---|---|
-| **Where to find it** | Open a department (Organization → Departments, or the department picker), then use the **Documentation** group in its sidebar (below **Overview**, **Contacts**, **Locations** and the Support group): **Networks**, **Racks**, **Services**, **Contracts**, **Files**. **Networks** and **Services** also have a company-wide view in the **People** → company-wide rail. |
+| **Where to find it** | Open a department (Organization → Departments, or the department picker), then use the **Documentation** group in its sidebar (below **Overview**, **Contacts**, **Locations** and the Support group; it also holds Assets, Licenses, Credentials, Printers, Network Drives, Certificates and Domains): **Networks**, **Racks**, **Services**, **Contracts**, **Files**. **Networks** and **Services** also have a company-wide view in the **People** → company-wide rail. |
 | **Who can use it** | **Tickets, assets & docs**: **Read** to view, **Modify** to add and edit, **Full** to delete. You also need access to the department workspace (**Departments** Read). |
 | **Turn it on** | Nothing to enable. |
 
@@ -24,11 +24,17 @@ Racks and Files only work inside a department. Networks and Services also have a
 
 ## What is new in 26.10
 
-- **Relationships** in the row menu of networks, and on the document page, so a network, a document or a service can be tied to the records it concerns (see [Assets](32-assets.md#relationships)).
+- **Relationships** in the row menu of networks, and (since 26.10.84) in the **Edit** pop-up of a document, so a network, a document or a service can be tied to the records it concerns (see [Assets](32-assets.md#relationships)).
 - **Rack Model is saved.** The earlier release lost the model you typed; it now stays.
 - **Rack and network location lists** include shared sites that a department uses, not only sites created for that one department.
 - **Contracts row menu.** Edit and Delete sit in a **...** menu, the renewal badge counts days ("Due in 38 days", "Expired 5d ago"), and contract documents follow the Tickets, assets & docs permission.
 - **Documents have a review date** that notifies the team when it arrives.
+
+### New in 26.10.84-91
+
+- **A document's Relationships are in its Edit pop-up.** The Relationships card is no longer at the foot of the document page: open the document's **Edit** and click **Relationships** (bottom left of the pop-up). Network, service and contract row menus are unchanged.
+- **Network interfaces carry a subnet mask, default gateway and DNS servers.** They are fields of the interface on an asset (see [Assets](32-assets.md)), not of the network record; the Networks list below still holds the subnet, gateway and DNS of the network itself.
+- **Locations have a WAN IP.** The location drop-downs on networks and racks show the same sites; see [Locations](33-locations-vendors-licenses-domains-certificates.md#wan-ip-and-the-seen-chip).
 
 ## Networks
 
@@ -151,7 +157,7 @@ A file's row menu has **Download**, **Share**, **Rename**, **Move**, **Link Asse
 
 Uploaded files keep their size and type. The demo files here have metadata only and no content on disk.
 
-A **Document** is written text with an optional **Review date**. When the date arrives the team gets one notification (a nightly job, on by default) and a `document.review_due` event that Automation rules can use; changing the date arms it again. A document's page has the **Relationships** card, so you can tie a runbook to the assets and services it covers.
+A **Document** is written text with an optional **Review date**. When the date arrives the team gets one notification (a nightly job, on by default) and a `document.review_due` event that Automation rules can use; changing the date arms it again. A document's **Edit** pop-up has a **Relationships** button, so you can tie a runbook to the assets and services it covers.
 
 ## Reference
 

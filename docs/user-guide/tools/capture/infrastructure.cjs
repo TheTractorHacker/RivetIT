@@ -1,6 +1,7 @@
 // Screenshots for docs/user-guide/32-assets.md, 33-locations-vendors-licenses-domains-certificates.md and 34-networks-racks-services-contracts-files.md (group "infrastructure").
 // Needs seed/00-core.sql, 10-infrastructure.sql, 20-knowledge.php and 29-relationships.sql applied.
 // ONLY=assets|orgs|net runs one section (assets: images 01-29, orgs: 31-59, net: 61-89).
+// The assets section also needs seed/12-asset-trash.sql (trashed assets, public IP, interface mask/gateway/DNS).
 //
 //   cd /home/user/RivetIT && NODE_PATH=$(npm root -g) node docs/user-guide/tools/capture/infrastructure.cjs
 //
@@ -134,8 +135,22 @@ const want = (k) => only.length === 0 || only.includes(k);
 const WIDE = 1700;
 
 (async () => {
-  const { browser, page } = await launch({ width: W, height: H });
-  await login(page, 'admin');
+  const { browser, context, page } = await launch({ width: W, height: H });
+  // Sign in once and reuse the session cookies between runs (the login form allows 10 attempts per 5 minutes; a shared demo uses them up).
+  const stateFile = process.env.UG_COOKIES;
+  let signedIn = false;
+  if (stateFile && fs.existsSync(stateFile)) {
+    await context.addCookies(JSON.parse(fs.readFileSync(stateFile, 'utf8')));
+    await page.goto(`${process.env.DEMO_URL || 'http://127.0.0.1:8080'}/agent/locations.php`, { waitUntil: 'domcontentloaded' });
+    signedIn = !/login\.php/.test(page.url());
+  }
+  for (let t = 0; !signedIn && t < 15; t++) {
+    await login(page, 'admin');
+    signedIn = !/login\.php/.test(page.url());
+    if (!signedIn) { console.log('login refused, waiting 90 s'); await page.waitForTimeout(90000); }
+  }
+  if (!signedIn) fail('could not sign in');
+  if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(await context.cookies()));
 
   const exec = await deptId(page, 'Executive Office');
   const prod = await deptId(page, 'Production');
@@ -239,7 +254,7 @@ const WIDE = 1700;
     // 12 - asset page tour: a server linked to an endpoint-management device (seeded example data)
     await page.setViewportSize({ width: WIDE, height: 1000 });
     await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
-    await check(page, { text: ['SRV-FILE-01', 'Interfaces', 'Relationships'] });
+    await check(page, { text: ['SRV-FILE-01', 'Interfaces', 'Network'] });
     const hasStrip = (await page.locator('.asset-devstrip .dev-seg, .rmm-strip, .asset-devstrip').count()) > 0;
     const calls = [
       { selector: await mark(page.locator('.asset-actions .btn-primary').first(), 'anew'), n: 1, side: 'tl' },
@@ -248,6 +263,7 @@ const WIDE = 1700;
     ];
     if (await page.locator('.asset-devstrip .dev-seg').count()) calls.push({ selector: await mark(page.locator('.asset-devstrip .dev-seg').first(), 'astrip'), n: 3, side: 'tl' });
     if (await page.locator('#rmmDetailTabs').count()) calls.push({ selector: await mark(page.locator('#rmmDetailTabs'), 'atabs'), n: 5, side: 'tr' });
+    if (await page.locator('.asset-lifecycle').count()) calls.push({ selector: await mark(page.locator('.asset-lifecycle .dropdown > button'), 'amanage'), n: 6, side: 'bl' });
     await callout(page, calls);
     await shot(page, `${G}/${nx('asset-page')}`);
     await clearCallouts(page);
@@ -266,9 +282,22 @@ const WIDE = 1700;
     if (!span) fail('linked cards not found on asset page');
     await shotClip(page, nx('asset-linked-items'), { x: span.x - 8, y: span.y1 - 10, width: span.w + 16, height: span.y2 - span.y1 + 20 });
 
-    // 14 - the Relationships card (links, vendors with roles, referenced-by, impact)
-    const relBox = await boxOf(page, ['#relationships-card'], 6);
-    await shotClip(page, nx('asset-relationships'), relBox);
+    // 13a - the Network card (public IP, LAN IP); it is shot below as image 23 (see the end of this section)
+    // 14 - Relationships: since 26.10.84 a button in the Edit pop-up opens it as a pop-up (links, vendors with roles, referenced-by, impact)
+    await page.setViewportSize({ width: W, height: 1500 });
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    await page.locator('#asset-details-content button.ajax-modal[data-modal-url*="asset_edit"]').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await page.locator('.modal.show .modal-footer button:has-text("Relationships")').click();
+    await page.waitForFunction(() => document.querySelectorAll('.modal.show #relationships-card').length > 0, null, { timeout: 15000 });
+    await settle(page, 900);
+    await modalShot(page, nx('asset-relationships'));
+    await closeModal(page);
+    await page.keyboard.press('Escape');
+    await settle(page, 300);
+    await page.setViewportSize({ width: WIDE, height: 3400 });
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
 
     // 15 - the device strip and the tabs for an endpoint-managed asset
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -278,8 +307,14 @@ const WIDE = 1700;
 
     // 16 - the Link item pop-up (Relationships)
     await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
-    await page.locator('#relationships-card button[data-rel-open-link]').click();
+    await page.locator('#asset-details-content button.ajax-modal[data-modal-url*="asset_edit"]').first().click();
     await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await page.locator('.modal.show .modal-footer button:has-text("Relationships")').click();
+    await page.waitForFunction(() => document.querySelectorAll('.modal.show #relationships-card').length > 0, null, { timeout: 15000 });
+    await settle(page, 800);
+    // in the pop-up the "Link item" form is inline at the foot (no second pop-up)
+    await page.setViewportSize({ width: W, height: 1700 });
     await settle(page, 800);
     await page.selectOption('.modal.show select[name=link_type]', 'depends_on').catch(() => {});
     await page.selectOption('.modal.show select[name=dst_type]', 'asset').catch(() => {});
@@ -332,6 +367,64 @@ const WIDE = 1700;
     await settle(page, 400);
     await shot(page, `${G}/${nx('archived-assets')}`);
     await page.keyboard.press('Escape');
+
+    // 21 - Asset Trash (needs seed/12-asset-trash.sql)
+    N = 20;
+    await goto(page, '/agent/asset_trash.php');
+    await check(page, { text: ['Asset Trash', 'LT-FIN-OLD-05', 'Days left'] });
+    await callout(page, [
+      { selector: await mark(page.locator('#assetTrash .card-body > p').first(), 'tnote'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('#trashBulkBar'), 'tbar'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('#trashTable tbody tr').first(), 'trow'), n: 3, side: 'tl' },
+      { selector: await mark(page.locator('#trashTable tbody tr').first().locator('td').nth(6), 'tdays'), n: 4, side: 'tr' },
+      { selector: await mark(page.locator('[data-trash-status] .badge').first(), 'twait'), n: 5, side: 'tr' },
+      { selector: await mark(page.locator('#trashTable tbody tr').first().locator('td').last(), 'tact'), n: 6, side: 'tr' },
+    ]);
+    await shot(page, `${G}/${nx('asset-trash')}`);
+    await clearCallouts(page);
+
+    // 22 - the Manage menu of an asset that has an endpoint agent (open only)
+    const agentLaptopId = await assetId(page, 'LT-FIN-32');
+    await page.setViewportSize({ width: WIDE, height: 1000 });
+    await goto(page, `/agent/asset_details.php?client_id=${fin}&asset_id=${agentLaptopId}`);
+    await page.locator('.asset-lifecycle .dropdown > button').first().click();
+    await page.waitForSelector('.asset-lifecycle .dropdown-menu.show');
+    await settle(page, 400);
+    const mb = await boxOf(page, ['.asset-lifecycle .dropdown-menu.show', '.asset-lifecycle .dropdown > button'], 14);
+    await shotClip(page, nx('asset-manage-menu'), { x: Math.max(0, mb.x - 420), y: Math.max(0, mb.y - 12), width: mb.width + 440, height: mb.height + 24 });
+    await page.keyboard.press('Escape');
+
+    // 23 - the Network card (public IP from the RMM, LAN IP)
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    const netCard = page.locator('#asset-details-content .card:has(.card-title:text-is("Network"))').first();
+    if (!(await netCard.count())) fail('Network card not found on the asset page');
+    await callout(page, [
+      { selector: await mark(netCard.locator('code').first(), 'npub'), n: 1, side: 'tr' },
+      { selector: await mark(netCard.locator('code').last(), 'nlan'), n: 2, side: 'tr' },
+    ]);
+    const nb = await netCard.boundingBox();
+    await shotClip(page, nx('asset-network-card'), { x: nb.x - 8, y: nb.y - 8, width: nb.width + 16, height: nb.height + 16 });
+    await clearCallouts(page);
+
+    // 24 - interface form with subnet mask, gateway and DNS (opened for NIC1, never saved)
+    await page.setViewportSize({ width: W, height: TALL });
+    await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
+    await page.locator('a.ajax-modal[data-modal-url*="asset_interface_edit"]').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await modalShot(page, nx('interface-form'));
+    await closeModal(page);
+
+    // 25 - Move to Trash confirmation (typed name, never submitted)
+    await page.setViewportSize({ width: WIDE, height: 1000 });
+    await goto(page, `/agent/asset_details.php?client_id=${fin}&asset_id=${finLaptopId}`);
+    await page.locator('.asset-lifecycle .dropdown > button').first().click();
+    await page.locator('.asset-lifecycle a[data-lc-do="delete"]').click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 700);
+    await modalShot(page, nx('trash-confirm'));
+    await closeModal(page);
+    await page.setViewportSize({ width: W, height: H });
   }
 
   // ============================================ 33-locations-... .md ========
@@ -348,8 +441,9 @@ const WIDE = 1700;
     await callout(page, [
       { selector: await mark(page.locator('.card-tools .btn-group').first(), 'lnew'), n: 1, side: 'tr' },
       { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(1), 'lname'), n: 2 },
-      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(4), 'lhours'), n: 3 },
-      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(5), 'ldept'), n: 4 },
+      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(4), 'lwan'), n: 3 },
+      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(5), 'lhours'), n: 4 },
+      { selector: await mark(page.locator('table tbody tr').first().locator('td').nth(6), 'ldept'), n: 5 },
     ]);
     await shot(page, `${G}/${nx('locations-list')}`);
     await clearCallouts(page);
@@ -369,6 +463,8 @@ const WIDE = 1700;
       { selector: await mark(page.locator('.card-tools .btn-group').first(), 'vnew'), n: 1, side: 'tr' },
       { selector: await mark(page.locator('tbody tr').first().locator('td').nth(1), 'vname'), n: 2 },
       { selector: await mark(page.locator('tbody tr').first().locator('td').nth(3), 'vcontact'), n: 3 },
+      { selector: await mark(page.locator('tbody tr', { hasText: 'NameHarbor' }).first().locator('.badge:has-text("Shared")'), 'vshared'), n: 4, side: 'tr' },
+      { selector: await mark(page.locator('a.btn:has-text("Shared")').first(), 'vsharedbtn'), n: 5, side: 'tl' },
     ]);
     await shot(page, `${G}/${nx('vendors-list')}`);
     await clearCallouts(page);
@@ -481,6 +577,49 @@ const WIDE = 1700;
     await page.waitForSelector('.modal.show .modal-content');
     await settle(page, 900);
     await modalShot(page, nx('license-relationships'));
+    await closeModal(page);
+
+    // 48 - Edit Location pop-up, Contact tab with the WAN IP field
+    N = 47;
+    await goto(page, '/agent/locations.php');
+    await page.locator('tbody tr', { hasText: 'Headquarters - Madison' }).locator('button[data-bs-toggle=dropdown]').click();
+    await page.locator('.dropdown-menu.show a:has-text("Edit")').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await modalTab(page, 'Contact');
+    await callout(page, [{ selector: await mark(page.locator('.modal.show input[name=wan_ip]'), 'wanfield'), n: 1, side: 'tr' }]);
+    await modalShot(page, nx('location-edit-wan-ip'));
+    await clearCallouts(page);
+    await closeModal(page);
+
+    // 49 - Edit Vendor pop-up of a central vendor: the shared switch and the Relationships button
+    await goto(page, '/agent/vendors.php');
+    await page.locator('tbody tr', { hasText: 'NameHarbor' }).locator('button[data-bs-toggle=dropdown]').click();
+    await page.locator('.dropdown-menu.show a:has-text("Edit")').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 800);
+    await callout(page, [
+      { selector: await mark(page.locator('.modal.show #vendorSharedToggle').locator('xpath=..'), 'vshare'), n: 1, side: 'tr' },
+      { selector: await mark(page.locator('.modal.show button:has-text("Relationships")'), 'vrelbtn'), n: 2, side: 'tl' },
+    ]);
+    await modalShot(page, nx('vendor-edit-shared'));
+    await clearCallouts(page);
+    await closeModal(page);
+
+    // 50 - a department's Vendors tab: central shared vendors read-only, marked Central
+    await goto(page, `/agent/vendors.php?client_id=${exec}`);
+    await check(page, { text: ['Central'] });
+    await shot(page, `${G}/${nx('vendors-department-central')}`);
+
+    // 51 - Edit Domain pop-up with the Relationships button
+    await goto(page, '/agent/domains.php?q=summitridge.example');
+    await page.locator('tbody tr').first().locator('button[data-bs-toggle=dropdown]').click();
+    await page.locator('.dropdown-menu.show a:has-text("Edit")').first().click();
+    await page.waitForSelector('.modal.show .modal-content');
+    await settle(page, 900);
+    await callout(page, [{ selector: await mark(page.locator('.modal.show button:has-text("Relationships")'), 'drel'), n: 1, side: 'tl' }]);
+    await modalShot(page, nx('domain-edit-relationships'));
+    await clearCallouts(page);
     await closeModal(page);
   }
 
