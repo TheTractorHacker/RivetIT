@@ -5,7 +5,7 @@ Assets are the devices your company owns: laptops, desktops, servers, switches, 
 | | |
 |---|---|
 | **Where to find it** | Sidebar → Infrastructure → **Assets** (all departments together). Inside a department workspace: Documentation → **Assets**. The **People** → company-wide rail also lists **Assets**. |
-| **Who can use it** | Either role permission **Assets** or **Tickets, assets & docs**. **Read** to view, **Modify** to add, edit, use the inline editors, bulk actions, archive and restore, **Full** to delete permanently. A role that holds only **Assets** sees **Assets** alone in the Infrastructure group. Some cards on the asset page need other permissions: credentials need **Credentials**, the department workspace needs **Departments** Read, device cards need **RMM** (see [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md)). |
+| **Who can use it** | Either role permission **Assets** or **Tickets, assets & docs**. **Read** to view, **Modify** to add, edit, use the inline editors, bulk actions, archive and unarchive, **Full** to move an asset to the Trash, restore it from the Trash and delete it permanently (see [the permission table](#reference)). A role that holds only **Assets** sees **Assets** alone in the Infrastructure group. Some cards on the asset page need other permissions: credentials need **Credentials**, the department workspace needs **Departments** Read, device cards need **RMM** (see [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md)). |
 | **Turn it on** | Nothing to enable. The **IT Documentation** module must be on, which it is by default. |
 
 ## What it's for
@@ -20,8 +20,19 @@ Assets belong to one department at a time. The app-level list shows every depart
 - **Filter row with chips.** Filter by type, status, assigned person, location, manufacturer, operating system, warranty and management, with a result count and **Clear all**.
 - **Sortable columns** on the list headings.
 - **Device status strip.** An asset that is linked to an endpoint device shows its health, alerts and tabs at the top of its page.
-- **Relationships card** with several vendors per asset (each with a role), links to other records, and an impact view.
+- **Relationships** (a button in the Edit pop-up since 26.10.84) with several vendors per asset (each with a role), links to other records, and an impact view.
 - **Warranty and age chips** on the page, and a **Create Tickets** bulk action.
+
+### New in 26.10.84 to 26.10.91
+
+- **Asset Trash.** **Delete** no longer removes an asset at once. It moves it to the Trash for 30 days (see [Asset Trash](#asset-trash)).
+- **Archive keeps the agent working.** An archived asset's endpoint agent is retired automatically 30 days later, not at once.
+- **Manage menu** on the asset page: **Archive**, **Unarchive**, **Move to Trash**, **Retire device** and **Revoke device** in one place (see [The Manage menu](#the-manage-menu)).
+- **Network card** on the asset page with the public (WAN) address and the LAN address.
+- **Relationships** is now a button in the **Edit** pop-up, not a card at the foot of the page.
+- **Subnet mask, default gateway and DNS servers** on network interfaces.
+- **New asset types:** Server Room, Rack, UPS/Power and Storage/NAS.
+- **Move to Department** for an asset that has an endpoint agent, and a **Custom name** for RMM devices.
 
 ## A quick tour
 
@@ -35,7 +46,7 @@ Assets belong to one department at a time. The app-level list shows every depart
 4. **New** button (its name follows the tab, for example **New Workstation**). Its arrow menu holds **Import** and **Export**.
 5. **Filter row.** See the next section.
 6. **Click-to-change cells.** Status, Assigned To, Location and Department change in place. Assigned To is left out on the Servers, Network and Other tabs, and Department appears only in the app-level list.
-7. **Archived** toggle. Switches between live and archived assets.
+7. **Archived** toggle. Switches between live and archived assets. Assets in the Trash are not listed here; they have their own page (see [Asset Trash](#asset-trash)).
 
 Firewall/Router assets do not appear in any tab (see [Find a firewall or router](#find-a-firewall-or-router)). Next to the search box are **All Departments** (a department drop-down in the app-level list; **All Locations** in a department workspace), **Select Tags** and **Show Columns**. **Show Columns** adds optional columns: MAC address, purchase date, install date and warranty expiry.
 
@@ -91,11 +102,13 @@ Choosing someone from another department moves the asset into that department. B
 | **Set Physical Location** | Sets the free-text spot, such as "Server room, rack A". |
 | **Set Status**, **Set Type** | Changes the status or type. |
 | **Create Tickets** | Creates one ticket per asset, with the asset name at the start of the subject. Needs **Tickets, assets & docs** Modify. |
-| **Transfer to Department** | Copies each asset to another department and archives the original. The copy gets a new asset ID. |
-| **Restore**, **Delete** | Shown in place of Archive on the **Archived** view. **Delete** needs Full and is permanent. |
-| **Archive** | Archives the selection. |
+| **Transfer to Department** | Moves the assets to another department. An asset that has an endpoint agent is moved itself, with the same asset ID and its agent credential. An asset without an agent is copied and the original is archived; the copy gets a new asset ID. |
+| **Restore**, **Move to Trash** | Shown in place of Archive on the **Archived** view. **Restore** unarchives (Modify). **Move to Trash** needs Full and asks for confirmation; the assets stay in the Trash for 30 days. |
+| **Archive** | Archives the selection (Modify). |
 
-**Transfer to Department** is not a move. The copy keeps type, name, description, make, model, serial, operating system, status, dates, notes and the interface names and MAC addresses. It does not keep the assigned person, location, tags, IP addresses, linked licenses, credentials, documents, files or tickets, which stay with the archived original along with the history. To move a device and keep everything attached, use the **Department** cell instead.
+Bulk actions that need a person, a location or a status use searchable pick lists, and the asset lists offer only the chosen department's records.
+
+**Transfer to Department** moves an asset that has an endpoint agent with the same asset ID, so history, links, tickets and the agent stay attached. You need the RMM device-management permission in both departments for these assets. For an asset without an agent it is not a move. The copy keeps type, name, description, make, model, serial, operating system, status, dates, notes and the interface names and MAC addresses. It does not keep the assigned person, location, tags, IP addresses, linked licenses, credentials, documents, files or tickets, which stay with the archived original along with the history. To move such a device and keep everything attached, use the **Department** cell instead.
 
 ### Add an asset
 
@@ -152,47 +165,62 @@ Click an asset name to open its page.
 3. **Device strip.** Shown only when the asset is linked to an endpoint device or a remote-management integration (see below).
 4. **Left column.** Name, favorite star, description, tags, then labelled facts: type, model, operating system, serial, asset tag, and the purchase, install and warranty dates with chips such as **23 months old** and **covered, 3 years left**. The pencil opens **Edit**; the **+ Tag** button opens the tags.
 5. **Device tabs.** Appear with the strip: overview, hardware, software, services, monitoring, performance, patches, tickets, alerts and scripts.
+6. **Manage.** The menu at the top right with **Archive**, **Move to Trash** and the device actions (see [The Manage menu](#the-manage-menu)). Next to it a grey **Archived**, a red **In the Trash** or, for a device, a **Retired** or **Revoked** badge shows the state.
 
-The left column also holds a **Remote Access** card (a **Connect via AnyDesk** button, when an AnyDesk ID is set), a **Links** card for the asset's URIs, **Assignment** and **Assignment History**, and **Additional Notes**, a text box that saves what you type.
+The left column also holds a **Remote Access** card (a **Connect via AnyDesk** button, when an AnyDesk ID is set), a **Links** card for the asset's URIs, a **Network** card, **Assignment** and **Assignment History**, and **Additional Notes**, a text box that saves what you type.
 
-Below, cards appear only when they have content: **Interfaces** (one row per port, with network, IP, MAC and **Connected To** cabling links), **Credentials**, **Licenses**, **Documents**, **Files**, **Recurring Tickets**, **Tickets** and **Linked Services**. Each has its own link button (for example **Link Software**, **Link Document**, **Link File**, **Link Service**) and an unlink button on every row. The Files card has a list and a grid view.
+The **Network** card appears when the asset has a public address or a valid LAN address. **Public (WAN) IP** is the address the device reaches the internet from, with a copy button and its source (**the RivetIT agent** or **the RMM**). When the asset's location has WAN addresses recorded, the card adds a green **Matches the location's WAN IP** or a yellow **Not the location's WAN IP** warning; use it to spot a laptop that is on a different connection than its site. **LAN IP** is the asset's own address. A private address never counts as public, and an agent that has not checked in for 30 days no longer reports one.
+
+Below, cards appear only when they have content: **Interfaces** (one row per port, with network, IP, MAC and **Connected To** cabling links; **Mask**, **GW** and **DNS** show in small text under the IP when they are filled in), **Credentials**, **Licenses**, **Documents**, **Files**, **Recurring Tickets**, **Tickets** and **Linked Services**. Each has its own link button (for example **Link Software**, **Link Document**, **Link File**, **Link Service**) and an unlink button on every row. The Files card has a list and a grid view.
 
 ![Interfaces, credentials, licenses, documents, files, tickets and linked services](images/infrastructure/13-asset-linked-items.png)
 
-*Figure 13 — Linked items on a file server. The credential's password is a masked field with its own copy button.*
+*Figure 13 — Linked items on a file server. The credential's password is a masked field with its own copy button. Under the IP address of each interface, **Mask**, **GW** and **DNS** show when they are filled in.*
+
+![The Network card with a public IP address](images/infrastructure/23-asset-network-card.png)
+
+*Figure 14 — The Network card. (1) The public (WAN) address with its copy button and source. (2) The LAN address.*
+
+To add or change a port, use the interface's **...** menu or the **Interfaces** card's add button. Besides name, type, network, MAC, IPv4, IPv6 and NAT address, the form has **Subnet Mask** (for example 255.255.255.0 or /24), **Default Gateway** and **DNS Servers** (a comma-separated list).
+
+![The interface form with subnet mask, default gateway and DNS servers](images/infrastructure/24-interface-form.png)
+
+*Figure 15 — Add interface. The three Layer-3 fields are new in 26.10.*
 
 ### Endpoint-managed assets
 
 When the asset is linked to a device managed by the built-in endpoint agent, a third-party RMM or Intune, a strip at the top shows its status (**Online** or **Offline**), the number of open alerts, the operating system, the last-seen time, CPU, RAM and disk gauges, and flags such as **Reboot required**, **Maintenance** and **Updates pending**. With the right permissions it also has **Connect**, **Reboot** and **Run Command** buttons. Tabs below the strip show the device's own pages. An asset moves department together with its device. These come from the integrations, not from this page; see [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md). Inventory sync fills make, model, operating system, CPU, RAM, IP and MAC addresses from the agent and the RMMs, so you rarely type them for managed devices.
 
+A technician with RMM **Modify** can give a device a **Custom name** with the pencil beside it in the **Overview** tab. The hostname stays in its own row; the custom name is a display name only, up to 100 characters, and no sync overwrites it. Clearing it brings the hostname back. The RMM lists, the dashboard, the script picker and a ticket's asset card show the custom name in bold with the hostname small beside it. See [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md).
+
 ![The device strip and tabs at the top of an endpoint-managed asset](images/infrastructure/15-asset-device-strip.png)
 
-*Figure 14 — The strip and tabs. Example data: the demo has no live agent.*
+*Figure 16 — The strip and tabs. Example data: the demo has no live agent.*
 
 ### Relationships
 
-New in 26.10. The **Relationships** card is the foot of the asset page. It answers "what does this device have to do with the rest of our documentation?".
+New in 26.10. **Relationships** answers "what does this device have to do with the rest of our documentation?". Since 26.10.84 it is no longer a card at the foot of the asset page: open the **Edit** pop-up (the pencil in the left column) and click **Relationships** at the bottom left. A **Relationships: asset name** pop-up opens with the same content as before.
 
-![The Relationships card of a file server](images/infrastructure/14-asset-relationships.png)
+![The Relationships pop-up of a file server, opened from the Edit pop-up](images/infrastructure/14-asset-relationships.png)
 
-*Figure 15 — Relationships. Vendors with roles, links, referenced-by and the impact list.*
+*Figure 17 — Relationships, opened from the Edit pop-up. Vendors with roles, links, referenced-by and the impact list.*
 
 - **Vendors.** An asset can have several vendors, each with a role: **Support**, **Reseller** or **Manufacturer**. The one chosen in the Purchase tab is the primary (shown as "support (primary)"). Pick a vendor and a role, then **Add vendor**; a small x removes a role.
 - **Links.** What this asset is linked to. Rows with a grey "from ..." tag are read-only: they come from fields you already filled in elsewhere (documents, location, interface network, vendor). Rows without the tag are links you made, with an unlink icon.
 - **Referenced by.** The reverse: software licenses, services, tickets and credentials that point at this asset.
 - **Impact: what depends on this.** Everything that depends on, runs on or is supported by the asset, up to three levels deep. Red **1** means a direct dependency, **2** one step removed, **3** two steps removed. Use it before you reboot or retire something.
 
-To add your own link, select **Link item**.
+To add your own link, use the **Link item** form at the foot of the Relationships pop-up.
 
-![The Link item pop-up](images/infrastructure/16-link-item.png)
+![The Link item form in the Relationships pop-up](images/infrastructure/16-link-item.png)
 
-*Figure 16 — Link item. (1) Relationship. (2) Type of record. (3) Search box. (4) Results. A note is optional.*
+*Figure 18 — The Link item form at the foot of the Relationships pop-up. (1) Relationship. (2) Type of record. (3) Search box. (4) Results. A note is optional.*
 
 1. Choose the **Relationship**: **Depends on**, **Runs on**, **Supported by**, **Documented by** or **Related**.
 2. Choose the **Type** (asset, software, vendor, document, KB article, service, network, domain, certificate, credential, contact, location or ticket) and type a few letters to search.
 3. Pick a record, add an optional **Note**, and select **Link**.
 
-Rules: both records must belong to the same department, unless one of them belongs to no department (for example a company-wide vendor or Knowledge Base article). You need Modify on the record you are linking from and Read on the target. You only see links to records your role may open. Every link and unlink is written to the audit log. The same card appears on documents, KB articles, domains, certificates and contacts, and as a **Relationships** pop-up in the row menu of licenses, services, networks, credentials, locations and vendors.
+Rules: both records must belong to the same department, unless one of them belongs to no department (for example a company-wide vendor or Knowledge Base article). You need Modify on the record you are linking from and Read on the target. You only see links to records your role may open. Every link and unlink is written to the audit log. The same **Relationships** button is in the **Edit** pop-up of documents, KB articles, domains, certificates, contacts and vendors, and a **Relationships** entry is in the row menu of licenses, services, networks, credentials and locations.
 
 ### Link an existing item
 
@@ -201,7 +229,7 @@ Rules: both records must belong to the same department, unless one of them belon
 
 ![The Link menu](images/infrastructure/17-asset-link-menu.png)
 
-*Figure 17 — Link menu.*
+*Figure 19 — Link menu.*
 
 **License** lists only Device-type licenses of the asset's department. **Credential** lists only that department's credentials that are not linked to another asset.
 
@@ -211,24 +239,73 @@ The **Assignment History** card lists each person with the dates they held it, n
 
 ![Assignment and Assignment History cards](images/infrastructure/18-asset-assignment-history.png)
 
-*Figure 18 — A laptop that changed hands.*
+*Figure 20 — A laptop that changed hands.*
 
 The **History** tab of the Edit pop-up lists every change made to the asset.
 
 ![Edit asset, History tab](images/infrastructure/19-edit-asset-history.png)
 
-*Figure 19 — Asset history.*
+*Figure 21 — Asset history. The Relationships button is at the bottom left of every tab.*
 
-### Archive, restore or delete
+### Archive, unarchive and delete
 
-1. Click the **...** button on the row and choose **Archive**. Archive keeps everything and hides the asset from normal lists (Modify).
-2. Click **Archived** to see archived assets. The row menu then offers **Edit**, **Copy**, **Restore** and **Delete**.
+An asset passes through up to three states: active, **archived** and **in the Trash**. Nothing is lost until the Trash is emptied.
+
+1. Click the **...** button on the row and choose **Archive** (Modify). Archive keeps everything and hides the asset from normal lists. You can also use the bulk **Archive** action or **Archive asset** in the [Manage menu](#the-manage-menu) of the asset page.
+2. Click **Archived** to see archived assets. The row menu then offers **Edit**, **Copy**, **Restore** and **Move to Trash**.
+3. **Restore** (or **Unarchive asset** on the asset page) puts the asset back in the list.
 
 ![Archived assets with the row menu open](images/infrastructure/20-archived-assets.png)
 
-*Figure 20 — The archived view.*
+*Figure 22 — The archived view.*
 
-**Delete** is permanent and needs Full. Prefer **Archive**, for example when a device is **Retired**.
+The **...** menu's **Archive**, **Restore** and **Move to Trash** entries are shown to administrators and to custom roles. The built-in Technician and Accountant roles do not see them there; they use the bulk actions or the Manage menu on the asset page instead.
+
+**An archived asset's endpoint agent keeps working.** Archive no longer retires the agent at once. If the asset is still archived 30 days later, the daily job retires the agent (its credential is revoked, queued jobs are cancelled, monitoring stops). Unarchiving before then cancels that. To cut the agent now, use **Retire device** in the Manage menu. **Unarchive never brings a retired or revoked agent back**; the computer must be enrolled again.
+
+**Move to Trash** (the old **Delete**) needs Full. The asset leaves every list and waits in the Trash for 30 days. The 30 days are fixed, not a setting. Tickets that mention the asset stay.
+
+### Asset Trash
+
+![The Asset Trash page with three deleted assets](images/infrastructure/21-asset-trash.png)
+
+*Figure 23 — Asset Trash. (1) The note about the 30 days. (2) The selection bar. (3) One row per deleted asset. (4) Days left before the permanent delete. (5) **Waiting** shows why the daily job could not finish an asset. (6) Row buttons.*
+
+**Where to find it.** Sidebar → Infrastructure → **Asset Trash**, or **Managed devices → Devices → Asset Trash**. Only people with Full on **Assets** (or **Tickets, assets & docs**) see it, and only for the departments they may open.
+
+Each row shows the name, type, department, who deleted it and when, the **Days left**, the **Agent** state (**No agent**, **Working**, **Retired** or **Revoked**) and a **Status** column.
+
+- **Restore** (row button) returns the asset to the assets list as a normal, active asset. If its endpoint agent was retired or revoked in the meantime it stays that way.
+- **Delete** (row button) deletes the asset permanently now. You type the asset name to confirm. If the asset has a working agent, the agent is **revoked first**; if that fails, the asset is not deleted.
+- **Restore selected** and **Delete selected permanently** act on the ticked rows, up to 200 at a time. The delete button stays off until you type **DELETE** in the box beside it.
+
+Permanent deletion removes the asset with its interfaces, links, notes and history.
+
+**After 30 days** the daily job revokes the agent and deletes the asset for good. The job fails safe: if remote management is off or the agent cannot be revoked, nothing is deleted. The row then shows a yellow **waiting: reason** in **Status**, and the job tries that asset again the next calendar day. A row that is due but not yet processed shows **due, next daily run**. A warning appears under the table when remote management is off and a trashed asset still has a working agent.
+
+### The Manage menu
+
+The **Manage** button at the top right of an asset page replaces separate archive and delete buttons. It appears when you have Modify on assets, and shows only what you may do:
+
+| Entry | What it does | Needs |
+|---|---|---|
+| **Archive asset** / **Unarchive asset** | Hides or shows the asset. Archiving keeps the agent working for 30 days (see above). | Modify |
+| **Move to Trash** | Moves the asset to the Trash. A pop-up asks you to type the asset name. | Full |
+| **Retire device** | For a decommissioned computer whose asset record you keep. The agent's credential is revoked, queued jobs are cancelled and monitoring stops. The asset stays. | RMM device management in the department |
+| **Revoke device** | For a lost or compromised computer. It can no longer check in or fetch jobs, and queued jobs are cancelled. You enter a **Reason** (up to 100 characters). | RMM device management in the department |
+| **Restore from Trash**, **Delete permanently** | Shown instead of the entries above when the asset is in the Trash. | Full |
+
+The device entries appear only when the asset has an endpoint agent. An entry that no longer applies is greyed out with the reason, for example "(already retired)". A device asset is never archived or deleted behind the agent's back: the agent state is shown by the **Retired** and **Revoked** badges beside the menu. Retire and revoke ask Core, so with remote management turned off they refuse and tell you to turn it on first.
+
+![The Manage menu on an asset page](images/infrastructure/22-asset-manage-menu.png)
+
+*Figure 24 — The Manage menu of a laptop that has an endpoint agent.*
+
+**Move to Trash** from this menu opens a pop-up that explains the 30 days and asks you to type the asset name.
+
+![The Move to Trash pop-up](images/infrastructure/25-trash-confirm.png)
+
+*Figure 25 — Move asset to the Trash. The button stays usable only when the name you type matches.*
 
 ### Find a firewall or router
 
@@ -236,7 +313,7 @@ Assets of type Firewall/Router are left out of every Assets tab, counts and chip
 
 ## Reference
 
-**Types:** Laptop, Desktop, Server, Phone, Mobile Phone, Tablet, Firewall/Router, Switch, Access Point, Printer, Display, Camera, Virtual Machine, Other.
+**Types:** Laptop, Desktop, Server, Phone, Mobile Phone, Tablet, Firewall/Router, Switch, Access Point, Printer, Display, Camera, Virtual Machine, Server Room, Rack, UPS/Power, Storage/NAS, Other. Server Room, Rack, UPS/Power and Storage/NAS are new in 26.10.84. They are counted in the **Other** tab.
 
 **Statuses** are set in Administration → Tags & Categories → Categories, on the **Asset Status** button. The demo uses Ready to Deploy, Deployed, Out for Repair, Spare, Lost, Stolen and Retired. See [Settings reference](90-settings-reference.md).
 
@@ -253,8 +330,9 @@ Assets of type Firewall/Router are left out of every Assets tab, counts and chip
 | Action | Permission level |
 |---|---|
 | View lists and pages, export | Read |
-| Add, edit, inline edits, bulk actions, link and unlink, archive, restore | Modify |
-| Delete permanently | Full |
+| Add, edit, inline edits, bulk actions, link and unlink, archive, unarchive | Modify |
+| Move to Trash, restore from the Trash, delete permanently, see **Asset Trash** | Full |
+| Retire device, Revoke device, Move to Department of a device | Modify, plus RMM device management in the department |
 
 ## Employee portal
 
@@ -268,7 +346,8 @@ People who are primary or technical contacts of a department see a **Technical**
 - Use tags such as "Refresh 2026" to plan replacements.
 - Record the supporting vendor on the asset, with the right role, so the person on call finds the phone number.
 - Before changing a server, open **Relationships** and read **Impact**.
-- Retire with **Archive**, not **Delete**.
+- Retire a record with **Archive** and keep the agent running until the 30 days are over; retire the agent itself with **Retire device**. Use **Move to Trash** only for records made by mistake.
+- Look at **Asset Trash** now and then. Anything older than 30 days is deleted for good by the daily job.
 
 ## Related guides
 

@@ -80,6 +80,11 @@ async function modalTab(page, name) {
   await page.click(`.modal.show .nav-link:has-text("${name}")`);
   await settle(page, 500);
 }
+// Let a scrolling pop-up grow to its full height (the Relationships pop-up is longer than the window).
+async function expandModal(page) {
+  await page.addStyleTag({ content: '.modal.show .modal-dialog{max-height:none!important}.modal.show .modal-content{max-height:none!important;height:auto!important}.modal.show .modal-body{max-height:none!important;overflow:visible!important}' });
+  await settle(page, 300);
+}
 const modalShot = (page, name) => shot(page, `${G}/${name}`, { selector: '.modal.show .modal-content' });
 
 // Read ids through the UI so the script never hard-codes them.
@@ -263,7 +268,7 @@ const WIDE = 1700;
     ];
     if (await page.locator('.asset-devstrip .dev-seg').count()) calls.push({ selector: await mark(page.locator('.asset-devstrip .dev-seg').first(), 'astrip'), n: 3, side: 'tl' });
     if (await page.locator('#rmmDetailTabs').count()) calls.push({ selector: await mark(page.locator('#rmmDetailTabs'), 'atabs'), n: 5, side: 'tr' });
-    if (await page.locator('.asset-lifecycle').count()) calls.push({ selector: await mark(page.locator('.asset-lifecycle .dropdown > button'), 'amanage'), n: 6, side: 'bl' });
+    if (await page.locator('.asset-lifecycle').count()) calls.push({ selector: await mark(page.locator('.asset-lifecycle .dropdown > button'), 'amanage'), n: 6, side: 'br' });
     await callout(page, calls);
     await shot(page, `${G}/${nx('asset-page')}`);
     await clearCallouts(page);
@@ -292,7 +297,9 @@ const WIDE = 1700;
     await page.locator('.modal.show .modal-footer button:has-text("Relationships")').click();
     await page.waitForFunction(() => document.querySelectorAll('.modal.show #relationships-card').length > 0, null, { timeout: 15000 });
     await settle(page, 900);
-    await modalShot(page, nx('asset-relationships'));
+    await expandModal(page);
+    await page.locator('.modal.show').last().evaluate((el) => el.setAttribute('data-ug', 'relmodal'));
+    await shot(page, `${G}/${nx('asset-relationships')}`, { selector: '[data-ug="relmodal"] .modal-content' });
     await closeModal(page);
     await page.keyboard.press('Escape');
     await settle(page, 300);
@@ -315,7 +322,7 @@ const WIDE = 1700;
     await settle(page, 800);
     // in the pop-up the "Link item" form is inline at the foot (no second pop-up)
     await page.setViewportSize({ width: W, height: 1700 });
-    await settle(page, 800);
+    await expandModal(page);
     await page.selectOption('.modal.show select[name=link_type]', 'depends_on').catch(() => {});
     await page.selectOption('.modal.show select[name=dst_type]', 'asset').catch(() => {});
     await page.fill('.modal.show input[data-rel-search]', 'SW-CORE').catch(() => {});
@@ -326,7 +333,8 @@ const WIDE = 1700;
       { selector: await mark(page.locator('.modal.show input[data-rel-search]'), 'ls'), n: 3 },
       { selector: await mark(page.locator('.modal.show select[name=dst_id]'), 'lr'), n: 4, side: 'tr' },
     ]);
-    await modalShot(page, nx('link-item'));
+    await page.locator('.modal.show').last().evaluate((el) => el.setAttribute('data-ug', 'relmodal'));
+    await shot(page, `${G}/${nx('link-item')}`, { selector: '[data-ug="relmodal"] .modal-content' });
     await clearCallouts(page);
     await closeModal(page);
 
@@ -370,6 +378,7 @@ const WIDE = 1700;
 
     // 21 - Asset Trash (needs seed/12-asset-trash.sql)
     N = 20;
+    await page.setViewportSize({ width: WIDE, height: 700 });
     await goto(page, '/agent/asset_trash.php');
     await check(page, { text: ['Asset Trash', 'LT-FIN-OLD-05', 'Days left'] });
     await callout(page, [
@@ -390,8 +399,8 @@ const WIDE = 1700;
     await page.locator('.asset-lifecycle .dropdown > button').first().click();
     await page.waitForSelector('.asset-lifecycle .dropdown-menu.show');
     await settle(page, 400);
-    const mb = await boxOf(page, ['.asset-lifecycle .dropdown-menu.show', '.asset-lifecycle .dropdown > button'], 14);
-    await shotClip(page, nx('asset-manage-menu'), { x: Math.max(0, mb.x - 420), y: Math.max(0, mb.y - 12), width: mb.width + 440, height: mb.height + 24 });
+    const mb = await boxOf(page, ['.asset-topbar', '.asset-lifecycle .dropdown-menu.show'], 6);
+    await shotClip(page, nx('asset-manage-menu'), { x: mb.x, y: mb.y, width: mb.width, height: mb.height });
     await page.keyboard.press('Escape');
 
     // 23 - the Network card (public IP from the RMM, LAN IP)
@@ -409,9 +418,10 @@ const WIDE = 1700;
     // 24 - interface form with subnet mask, gateway and DNS (opened for NIC1, never saved)
     await page.setViewportSize({ width: W, height: TALL });
     await goto(page, `/agent/asset_details.php?client_id=${exec}&asset_id=${srvId}`);
-    await page.locator('a.ajax-modal[data-modal-url*="asset_interface_edit"]').first().click();
+    await page.locator('a.ajax-modal[data-modal-url*="asset_interface_edit"]', { hasText: 'NIC1' }).first().click();
     await page.waitForSelector('.modal.show .modal-content');
     await settle(page, 800);
+    await modalTab(page, 'Network');
     await modalShot(page, nx('interface-form'));
     await closeModal(page);
 
