@@ -13414,3 +13414,27 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             ADD INDEX IF NOT EXISTS `idx_tickets_number` (`ticket_number`)");
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.254'");
     }
+
+    if ($rivetit_db_version() == '2.6.254') {
+        // DB 2.6.255: RivetCore 1.0.0-rc.83 adds six migrations (0059 audit chain start, 0060 storage scan, 0061 reporting feed tokens, 0062 document templates,
+        // 0063 personal to-do items, 0064 vulnerability scanning). Core's own runner applies every id missing from rivet_core_migrations, in order; each one is
+        // additive and idempotent (CREATE TABLE IF NOT EXISTS, one guarded ALTER), no row is written, and every new feature is off by default. Skipped (version NOT
+        // advanced, so it retries) until the package that has them is installed.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class) && class_exists(\RivetCore\Todo\TodoService::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.255'");
+        }
+    }
+
+    if ($rivetit_db_version() == '2.6.255') {
+        // DB 2.6.256: the two RivetDocs settings (Administration > Settings > RivetDocs). The page and its save handler already used these columns, but no earlier
+        // update or db.sql created them, so the page said "run the database update first" forever and could not be saved. Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `settings`
+            ADD COLUMN IF NOT EXISTS `config_rivetdocs_enabled` tinyint(1) NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS `config_rivetdocs_url` varchar(255) NOT NULL DEFAULT ''");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.256'");
+    }

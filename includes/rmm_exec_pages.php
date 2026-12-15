@@ -45,11 +45,11 @@ function rivetRmmExecControlView(array $ctx): array
             $vm['error'] = $p['error'];
         }
     }
-    $s = rivetRmmScrApi($ctx, 'GET', ['suspensions'], ['limit' => '100']);
+    $s = rivetRmmScrApi($ctx, 'GET', ['suspensions'], ['limit' => '100', 'include_lifted' => '1']);
     if ($s['ok']) {
         $vm['suspensions'] = (array) ($s['data']['data'] ?? []);
         foreach ($vm['suspensions'] as $row) {
-            if (($row['scope_type'] ?? '') === 'instance') {
+            if (($row['scope_type'] ?? '') === 'instance' && empty($row['lifted_at'])) {   // a lifted instance suspension is history, not a banner
                 $vm['instance'] = $row;
             }
         }
@@ -59,6 +59,7 @@ function rivetRmmExecControlView(array $ctx): array
     $ids = [];
     foreach ($vm['suspensions'] as $row) {
         $ids[] = (int) ($row['created_by'] ?? 0);
+        $ids[] = (int) ($row['lifted_by'] ?? 0);
     }
     $vm['names'] = rivetRmmScrUserNames($mysqli, $ids);
 
@@ -99,7 +100,7 @@ function rivetRmmExecControlPage(array $vm, array $ctx): string
                 . '<button class="btn btn-outline-success" type="submit">Resume</button></div></form>';
         }
         $rows .= '<tr><td class="ps-3">#' . (int) $s['suspension_id'] . '</td><td>' . rmmH(rivetRmmExecScopeText($s, $vm['scope'])) . '</td><td>' . rmmH((string) $s['reason']) . '</td><td>' . rmmH($by) . '<div class="small text-muted">' . rivetRmmUiTime((string) $s['created_at']) . '</div></td>'
-            . '<td>' . ($lifted ? rivetRmmUiPill('off', 'Lifted') . '<div class="small text-muted">' . rmmH((string) ($s['lift_reason'] ?? '')) . '</div>' : rivetRmmUiPill('crit', 'Suspended') . '<div class="small text-muted">' . (int) ($s['cancelled_jobs'] ?? 0) . ' queued job(s) cancelled</div>') . '</td>'
+            . '<td>' . ($lifted ? rivetRmmUiPill('off', 'Lifted') . '<div class="small text-muted">' . rmmH(trim((isset($s['lifted_by']) && $s['lifted_by'] !== null ? 'by ' . ($vm['names'][(int) $s['lifted_by']] ?? 'user #' . (int) $s['lifted_by']) . ': ' : '') . (string) ($s['lift_reason'] ?? ''))) . '</div>' : rivetRmmUiPill('crit', 'Suspended') . '<div class="small text-muted">' . (int) ($s['cancelled_jobs'] ?? 0) . ' queued job(s) cancelled</div>') . '</td>'
             . '<td class="pe-3">' . $act . '</td></tr>';
     }
     $table = $rows === '' ? rivetRmmUiEmpty('fas fa-play-circle', 'Nothing is suspended', 'Script execution is running everywhere you can see.')

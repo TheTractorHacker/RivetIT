@@ -4,7 +4,7 @@ require_once "includes/inc_all_admin.php";
 enforceUserPermission('module_client', 2);
 
 $preview = $_SESSION['bulk_onboarding_preview'] ?? null;
-$templates = mysqli_fetch_all(mysqli_query($mysqli, "SELECT workflow_template_id, name, type, variables_json FROM workflow_templates WHERE is_active = 1 AND archived_at IS NULL ORDER BY type, name"), MYSQLI_ASSOC);
+$templates = mysqli_fetch_all(mysqli_query($mysqli, "SELECT workflow_template_id, name, type, variables_json FROM workflow_templates WHERE is_active = 1 AND archived_at IS NULL AND " . \ITFlow\Workflow\WorkflowService::startableTypesSql($mysqli) . " ORDER BY type, name"), MYSQLI_ASSOC);
 $h = static fn ($v) => htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8');
 
 ?>
