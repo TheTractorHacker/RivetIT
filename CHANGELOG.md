@@ -15,6 +15,7 @@ continues unchanged.
 - **Execution control lists lifted suspensions too.** Only active suspensions were listed; the page already had the "Lifted" state and the lifting person, but asked the API for active ones only. It now asks for lifted ones as well, and a lifted whole-instance suspension no longer shows the red banner.
 - **New User and Edit User: the password hint shows the real minimum.** It said "8 characters" while the server enforces the sign-in policy minimum (12 by default); it now shows the configured number.
 - **Asset list: the row menu follows the permission levels.** Archive and Restore now show for anyone with Modify access to Assets and Move to Trash for Full, the same levels the server enforces; before, only administrators and custom roles saw them, so Technicians had to use the asset page.
+- **Phone width: status badges in card headers are no longer cut off.** Badges such as "Cannot reach server" on the integration settings pages now wrap below the title instead of running off the card.
 - **Workflows list scrolls sideways on a phone instead of widening the page.** The table sat in a plain wrapper; it now uses the responsive table wrapper.
 - **A bare /agent/ticket.php no longer ends in a server error.** Without a ticket in the address it now opens the ticket list.
 - **Service catalog: the item pop-up is wider.** The Request form and Approval steps tables were cramped at the large size; New and Edit now open at the extra-large size.
