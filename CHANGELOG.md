@@ -6,6 +6,8 @@ continues unchanged.
 
 ## [Unreleased]
 
+## [26.10.92] - 2026-12-15
+
 - **Task pop-up opens read-only first.** Opening an existing project task shows its fields as plain values (name, description, priority, status, labels, milestone, assignees, dates, estimate, progress, reminder, repeat, colour) with an Edit button; Save and Cancel go back to the view. The checklist, subtasks, comments and files stay usable without editing, and people who cannot edit tasks get no Edit button. The Reminder and Repeat fields now sit on their own rows, so the repeat number shows three digits and the unit is not clipped (phone width included). No database change.
 
 ### Changed
