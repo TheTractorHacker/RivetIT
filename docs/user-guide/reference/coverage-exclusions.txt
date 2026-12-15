@@ -1,0 +1,7 @@
+contract_template.php#q|list search box, filters the list only
+document_template.php#q|list search box, filters the list only
+onboarding_templates.php#q|list search box, filters the list only
+portal_users.php#q|list search box, filters the list only
+project_template.php#q|list search box, filters the list only
+software_template.php#q|list search box, filters the list only
+vendor_template.php#q|list search box, filters the list only
