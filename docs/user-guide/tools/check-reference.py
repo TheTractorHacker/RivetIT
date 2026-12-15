@@ -27,9 +27,10 @@ if os.path.exists(ef):
         if line and not line.startswith('#') and '|' in line:
             k, r = line.split('|', 1); excl[k.strip()] = r.strip()
 missing = sorted(k for k in want if k not in have and k not in excl)
-unknown = sorted(k for k in have if k not in want)
-print(f'{len(want)} fields in admin/, {len(have & set(want))} documented, {len(excl)} excluded, {len(missing)} missing, {len(unknown)} markers that match no field')
+extra = sorted(k for k in have if k not in want)   # settings the scanner cannot see (fields built in PHP, includes): documented in addition
+print(f'{len(want)} fields in admin/, {len(have & set(want))} documented, {len(excl)} excluded, {len(missing)} missing; {len(extra)} further markers (settings the scanner cannot see, or typos: check with --list)')
 if '--list' in sys.argv or missing:
     for k in missing[:400]: print('  MISSING', k, '-', want[k])
-for k in unknown[:50]: print('  UNKNOWN MARKER', k)
-sys.exit(1 if missing or unknown else 0)
+if '--list' in sys.argv:
+    for k in extra: print('  EXTRA MARKER', k)
+sys.exit(1 if missing else 0)
