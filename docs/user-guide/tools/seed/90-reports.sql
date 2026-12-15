@@ -8,7 +8,8 @@
 --       Performance and Customer Satisfaction reports plot these;
 --     * a short "current queue" of open tickets (so the dashboard charts, the ageing chart and "Your Open Tickets"
 --       have something to show, including two low-rated tickets that were re-opened);
---     * report schedules and rotation dates on credentials (the two Credential rotation reports).
+--     * rotation dates on credentials (the two Credential rotation reports).
+--   Saved views, schedules, recipient groups, dashboard layouts and the second reporting user are in 91-reports-views-schedules.sql.
 --   (The RMM Health report reads the RMM alerts that the integrations chapter seeds; nothing is added for it here.)
 --
 -- RULES IT FOLLOWS
@@ -489,13 +490,7 @@ UPDATE tickets t JOIN ticket_replies r ON r.ticket_reply_ticket_id = t.ticket_id
    SET t.ticket_initial_issue_reply_id = r.ticket_reply_id, t.ticket_updated_at = t.ticket_updated_at
  WHERE t.ticket_url_key LIKE 'rptdemo-%' AND t.ticket_initial_issue_reply_id IS NULL;
 
--- ---- 6. Scheduled reports ------------------------------------------------------------------------------------------
-INSERT INTO report_schedules (schedule_report, schedule_frequency, schedule_recipients, schedule_last_sent, schedule_active, schedule_created_at)
-SELECT x.r, x.f, x.rc, x.ls, x.a, x.ca FROM (
-  SELECT 'service_desk' AS r, 'weekly' AS f, 'it-leads@summitridge.example, raj.patel@summitridge.example' AS rc, @ug_now - INTERVAL 3 DAY AS ls, 1 AS a, @ug_now - INTERVAL 40 DAY AS ca
-  UNION ALL SELECT 'csat', 'monthly', 'helen.brandt@summitridge.example', @ug_now - INTERVAL 12 DAY, 1, @ug_now - INTERVAL 75 DAY
-  UNION ALL SELECT 'technician_performance', 'monthly', 'raj.patel@summitridge.example', NULL, 0, @ug_now - INTERVAL 20 DAY
-) x WHERE NOT EXISTS (SELECT 1 FROM report_schedules s WHERE s.schedule_report = x.r AND s.schedule_frequency = x.f AND s.schedule_recipients = x.rc);
+-- ---- 6. (Report schedules, saved views, recipient groups and dashboard layouts live in 91-reports-views-schedules.sql) ----
 
 -- ---- 7. Credential rotation dates (the two Credential rotation reports) ---------------------------------------------
 -- Credentials are created by another chapter and every new one is "changed today" with no rotation date, so both

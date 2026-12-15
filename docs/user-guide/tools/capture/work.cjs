@@ -193,20 +193,83 @@ async function rowCount(page, selector = 'tbody tr') {
     await shot(page, `${G}/05-new-task`, { selector: '.modal.show .modal-content' });
     await closeModal(page);
 
-    // ================= Kanban =================
+    // ================= Kanban (wide window so all four lanes fit) =================
+    await page.setViewportSize({ width: 1680, height: 950 });
     await goto(page, kanbanUrl);
     await checkPage(page, 'kanban');
     for (const lane of ['To Do', 'In Progress', 'Blocked', 'Done']) {
       if (!(await page.locator(`.kanban-column[data-status="${lane}"] .task`).count())) fail(`kanban: lane "${lane}" is empty`);
     }
+    const richCard = page.locator('.kanban-column[data-status="In Progress"] .task', { hasText: 'Mount and power' });
+    await richCard.evaluate((el) => el.setAttribute('data-ug', 'kb-rich'));
     await callout(page, [
       { selector: await mark(page, 'kb-tabs', 'ul.nav-pills'), n: 1 },
-      { selector: await mark(page, 'kb-lane', '.kanban-column[data-status="In Progress"] .panel-title'), n: 2 },
-      { selector: await mark(page, 'kb-card', '.kanban-column[data-status="Blocked"] .task'), n: 3 },
-      { selector: await mark(page, 'kb-new', 'a.btn-primary', 'New Task'), n: 4 },
+      { selector: await mark(page, 'kb-sort', '#kanban-sort'), n: 2 },
+      { selector: await mark(page, 'kb-lane', '.kanban-column[data-status="In Progress"] .panel-title'), n: 3 },
+      { selector: '[data-ug="kb-rich"]', n: 4 },
+      { selector: await mark(page, 'kb-new', 'a.btn-primary', 'New Task'), n: 5 },
     ]);
     await shot(page, `${G}/06-project-kanban`);
     await clearCallouts(page);
+
+    // Filter by priority: High
+    await page.selectOption('#kanban-filter-priority', '3');
+    await page.waitForTimeout(500);
+    await callout(page, [
+      { selector: '#kanban-filter-priority', n: 1 },
+      { selector: '#kanban-filter-clear', n: 2, side: 'tr' },
+      { selector: '#kanban-showing', n: 3, side: 'tl' },
+    ]);
+    await shot(page, `${G}/16-kanban-filtered`);
+    await clearCallouts(page);
+    await page.selectOption('#kanban-filter-priority', '');
+
+    // Card menu
+    await page.locator('[data-ug="kb-rich"] .task-menu-toggle').click();
+    await page.waitForSelector('.dropdown-menu.show');
+    await callout(page, [
+      { selector: await mark(page, 'cm-expand', '[data-ug="kb-rich"] .task-tools .btn'), n: 1, side: 'tl' },
+      { selector: await mark(page, 'cm-menu', '[data-ug="kb-rich"] .dropdown-menu.show'), n: 2, side: 'tr' },
+    ]);
+    await shot(page, `${G}/17-kanban-card-menu`);
+    await clearCallouts(page);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 400);
+
+    // Task detail pop-up: form part, then the panels
+    await page.locator('[data-ug="kb-rich"] .task-title').click();
+    await page.waitForSelector('.modal.show form');
+    await page.waitForTimeout(900);
+    await callout(page, [
+      { selector: await mark(page, 'td-sum', '.modal.show .task-detail-summary'), n: 1 },
+      { selector: '.modal.show textarea[name=description]', n: 2, side: 'tr' },
+      { selector: '.modal.show select[name=priority]', n: 3, side: 'tr' },
+      { selector: await mark(page, 'td-labels', '.modal.show .form-group', 'Labels'), n: 4, side: 'tr' },
+      { selector: await mark(page, 'td-also', '.modal.show .form-group', 'Also assigned to'), n: 5, side: 'tr' },
+    ]);
+    await shot(page, `${G}/18-task-detail`, { selector: '.modal.show .modal-content' });
+    await clearCallouts(page);
+    await page.evaluate(() => { const m = document.querySelector('.modal.show .modal-body'); m.scrollTop = 900; });
+    await page.waitForTimeout(400);
+    await callout(page, [
+      { selector: await mark(page, 'td-rem', '.modal.show .form-group', 'Reminder'), n: 1, side: 'tr' },
+      { selector: await mark(page, 'td-rep', '.modal.show .form-group', 'Repeat'), n: 2, side: 'tr' },
+      { selector: await mark(page, 'td-chk', '.modal.show .task-panels > *:nth-child(1)'), n: 3 },
+    ]);
+    await shot(page, `${G}/19-task-detail-options`, { selector: '.modal.show .modal-content' });
+    await clearCallouts(page);
+    await page.evaluate(() => { const m = document.querySelector('.modal.show .modal-body'); m.scrollTop = m.scrollHeight; });
+    await page.waitForTimeout(400);
+    await callout(page, [
+      { selector: await mark(page, 'tp-sub', '.modal.show .pt-title', 'Subtasks'), n: 1 },
+      { selector: await mark(page, 'tp-com', '.modal.show .pt-title', 'Comments'), n: 2 },
+      { selector: await mark(page, 'tp-files', '.modal.show .pt-title', 'Files'), n: 3 },
+      { selector: await mark(page, 'tp-move', '.modal.show select[name=target_project_id]'), n: 4, side: 'tr' },
+    ]);
+    await shot(page, `${G}/20-task-detail-panels`, { selector: '.modal.show .modal-content' });
+    await clearCallouts(page);
+    await closeModal(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // ================= Gantt =================
     await goto(page, ganttUrl);
@@ -274,14 +337,17 @@ async function rowCount(page, selector = 'tbody tr') {
     await shot(page, `${G}/11-department-projects`);
     await clearCallouts(page);
 
-    // ================= Calendar: month (application level) =================
-    await goto(page, '/agent/calendar.php');
+    // ================= Calendar: month (department workspace: far fewer ticket entries than the application level) =================
+    await goto(page, `/agent/calendar.php?client_id=${deptId}`);
     await checkPage(page, 'calendar');
     await page.waitForSelector('.fc-daygrid-day .fc-event', { timeout: 10000 }).catch(() => fail('calendar: no events drawn'));
-    if (!(await page.locator('.fc-event', { hasText: 'IT Team Standup' }).count())) fail('calendar: seeded events missing');
+    if (!(await page.locator('.fc-event', { hasText: 'Plant Wi-Fi' }).count())) fail('calendar: seeded events missing');
+    // hide the many "ticket created" chips so the month shows events (the choice is remembered in this browser only)
+    await page.locator('.cal-legend__check[data-src="tickets"]').uncheck();
+    await page.waitForTimeout(400);
     await callout(page, [
-      { selector: await mark(page, 'c-cals', '.card', 'Calendars', '.col-md-3'), n: 1 },
-      { selector: await mark(page, 'c-builtin', '.card', 'Built-in', '.col-md-3'), n: 2 },
+      { selector: await mark(page, 'c-cals', '.card', 'Calendars', '.cal-side'), n: 1 },
+      { selector: await mark(page, 'c-builtin', '.card', 'Built-in', '.cal-side'), n: 2 },
       { selector: await mark(page, 'c-nav', '.fc-toolbar-chunk:first-child'), n: 3 },
       { selector: await mark(page, 'c-views', '.fc-toolbar-chunk:last-child .fc-button-group'), n: 4 },
       { selector: await mark(page, 'c-new', '.fc-newEvent-button'), n: 5 },
@@ -327,7 +393,7 @@ async function rowCount(page, selector = 'tbody tr') {
     await page.evaluate(() => document.activeElement && document.activeElement.blur());
     await callout(page, [
       { selector: await mark(page, 'ev-cal', '.form-group', 'Calendar', '#addCalendarEventModal'), n: 1 },
-      { selector: await mark(page, 'ev-repeat', '.form-group', 'Repeat', '#addCalendarEventModal'), n: 2 },
+      { selector: await mark(page, 'ev-start', '.form-group', 'Start / End', '#addCalendarEventModal'), n: 2 },
       { selector: await mark(page, 'ev-tabs', 'ul.nav-pills', null, '#addCalendarEventModal'), n: 3 },
     ]);
     await shot(page, `${G}/14-new-event`, { selector: '#addCalendarEventModal .modal-content' });
@@ -340,8 +406,26 @@ async function rowCount(page, selector = 'tbody tr') {
     // ================= Calendar Sync card =================
     await goto(page, '/agent/calendar.php');
     await checkPage(page, 'calendar (sync card)');
-    const syncCard = await mark(page, 'sync', '.card', 'Calendar Sync', '.col-md-3');
+    const syncCard = await mark(page, 'sync', '.card', 'Calendar Sync', '.cal-side');
     await shot(page, `${G}/15-calendar-sync`, { selector: syncCard });
+
+    // ================= Edit an event (click it on the month view) =================
+    await goto(page, '/agent/calendar.php');
+    await page.waitForSelector('.fc-daygrid-day .fc-event');
+    await page.locator('.cal-legend__check[data-src="tickets"]').uncheck();
+    await page.waitForTimeout(400);
+    const evt = page.locator('.fc-daygrid-event', { hasText: 'Quarterly' }).first();
+    await evt.click();
+    await page.waitForSelector('.modal.show form', { timeout: 10000 }).catch(() => fail('edit event pop-up did not open'));
+    await page.waitForTimeout(700);
+    await callout(page, [
+      { selector: '.modal.show select[name=calendar] + .ts-wrapper, .modal.show select[name=calendar]', n: 1, side: 'tr' },
+      { selector: '.modal.show input[name=start]', n: 2, side: 'tr' },
+      { selector: await mark(page, 'ev-del', '.modal.show a.btn', 'Delete'), n: 3, side: 'tr' },
+    ]);
+    await shot(page, `${G}/21-edit-event`, { selector: '.modal.show .modal-content' });
+    await clearCallouts(page);
+    await closeModal(page);
   } finally {
     await browser.close();
   }

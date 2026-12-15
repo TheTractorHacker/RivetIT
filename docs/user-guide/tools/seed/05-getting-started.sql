@@ -65,3 +65,23 @@ WHERE NOT EXISTS (
     AND n.notification_type = x.t
     AND n.notification LIKE CONCAT(SUBSTRING_INDEX(x.msg, ' will expire', 1), '%')
 );
+
+-- ---- More bell entries (a dismissed one, plus system and training types) -------------------------
+INSERT INTO notifications (notification_type, notification, notification_action, notification_timestamp,
+                           notification_client_id, notification_user_id, notification_dismissed_at)
+SELECT x.t, x.msg, x.act, NOW() - INTERVAL x.mins MINUTE, 0, u.user_id,
+       CASE WHEN x.dismissed = 1 THEN NOW() - INTERVAL (x.mins - 60) MINUTE ELSE NULL END
+FROM (
+  SELECT 'Asset Warranty Expiring' AS t, 'Warranty for Dell Latitude 7440 (Production) expires in 21 day(s)' AS msg,
+         '/agent/assets.php' AS act, 1500 AS mins, 0 AS dismissed
+  UNION ALL SELECT 'Update', 'A new RivetIT release is available. Open Administration > Maintenance > Update.',
+         '/admin/update.php', 2900, 0
+  UNION ALL SELECT 'Cron', 'Scheduled job "Domain refresher" finished with no errors', '/admin/cron.php', 4300, 1
+) x
+JOIN users u ON u.user_email = 'alex.morgan@summitridge.example'
+WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.notification_user_id = u.user_id AND n.notification_type = x.t AND n.notification = x.msg);
+
+-- ---- A custom link shown as an icon in the top bar (location 2) -----------------------------------
+INSERT INTO custom_links (custom_link_name, custom_link_uri, custom_link_new_tab, custom_link_icon, custom_link_location, custom_link_order)
+SELECT 'Intranet', 'https://intranet.summitridge.example', 1, 'building', 2, 1
+WHERE NOT EXISTS (SELECT 1 FROM custom_links WHERE custom_link_name = 'Intranet' AND custom_link_location = 2);

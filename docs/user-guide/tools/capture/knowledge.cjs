@@ -102,32 +102,46 @@ function fsRenameRelation(rel) {
     await clearCallouts(page);
 
     // 02 - filtered to one category: scope badges and the portal-visibility icon on each card
-    const printingId = await page.evaluate(() => {
-      const o = [...document.querySelectorAll('select[name=filter_category_id] option')].find((x) => x.textContent.trim() === 'Printing');
+    const netId = await page.evaluate(() => {
+      const o = [...document.querySelectorAll('select[name=filter_category_id] option')].find((x) => x.textContent.trim() === 'Network & Wi-Fi');
       return o ? o.value : null;
     });
-    if (!printingId) throw new Error('Printing category missing');
-    await open(page, `/agent/kb_articles.php?filter_category_id=${printingId}`, { expect: ['Connecting to the Office Printer', 'Label Printer Quick Fixes'] });
+    if (!netId) throw new Error('Network & Wi-Fi category missing');
+    await open(page, `/agent/kb_articles.php?filter_category_id=${netId}`, { expect: ['Connect to the staff Wi-Fi', 'Site Network Reference', 'Use the VPN from home'] });
+    const wifiCard = page.locator('.card.h-100:has-text("Connect to the staff Wi-Fi")').first();
+    const siteCard = page.locator('.card.h-100:has-text("Site Network Reference")').first();
+    await callout(page, [
+      { selector: await mark(wifiCard.locator('.badge:has-text("Portal")'), 'i-vis'), n: 1, side: 'tl' },
+      { selector: await mark(wifiCard.locator('.badge:has-text("Training")'), 'i-train'), n: 2, side: 'tr' },
+      { selector: await mark(siteCard.locator('.badge:has-text("Staff only")'), 'i-hid'), n: 3, side: 'tl' },
+    ]);
     await shot(page, next('kb-category-filter'), { selector: '.card.card-dark' });
+    await clearCallouts(page);
 
     // 03 - an article: content, details panel, attachments
     await openArticle(page, 'Connecting to the Office Printer');
-    await callout(page, [
-      { selector: await mark(page.locator('.card-sidebar p:has-text("Scope")'), 'scope'), n: 1, side: 'tr' },
-      { selector: await mark(page.locator('.card-sidebar p:has-text("Department Portal")'), 'portal'), n: 2, side: 'tr' },
-      { selector: await mark(page.locator('.card-sidebar p:has-text("Review Schedule")'), 'review'), n: 3, side: 'tr' },
-      { selector: await mark(page.locator('.card-sidebar button.btn-primary:has-text("Edit")'), 'edit'), n: 4, side: 'tr' },
-      { selector: await mark(page.locator('.card-sidebar a:has-text("Version History")'), 'ver'), n: 5, side: 'tr' },
-      { selector: await mark(page.locator('.card-sidebar:has-text("Attachments")'), 'att'), n: 6, side: 'tr' },
-    ]);
-    await shot(page, next('kb-article'));
-    await clearCallouts(page);
+    await tall(page, async () => {
+      await settle(page, 300);
+      await callout(page, [
+        { selector: await mark(page.locator('.card-sidebar p:has-text("Scope")'), 'scope'), n: 1, side: 'tr' },
+        { selector: await mark(page.locator('.card-sidebar p:has-text("Department Portal")'), 'portal'), n: 2, side: 'tr' },
+        { selector: await mark(page.locator('.card-sidebar p:has-text("Training Portal")'), 'training'), n: 3, side: 'tr' },
+        { selector: await mark(page.locator('.card-sidebar p:has-text("Review Schedule")'), 'review'), n: 4, side: 'tr' },
+        { selector: await mark(page.locator('.card-sidebar button.btn-primary:has-text("Edit")'), 'edit'), n: 5, side: 'tr' },
+        { selector: await mark(page.locator('.card-sidebar a:has-text("Version History")'), 'ver'), n: 6, side: 'tr' },
+        { selector: await mark(page.locator('.card-sidebar:has-text("Attachments")'), 'att'), n: 7, side: 'tr' },
+        { selector: await mark(page.locator('.card:has-text("On this page")').first(), 'otp'), n: 8, side: 'tl' },
+      ]);
+      await shot(page, next('kb-article'));
+      await clearCallouts(page);
+    });
     const printerArticleUrl = page.url();
 
     // 08/09 come from this article's history - collect the URL now
     const versionsHref = await page.locator('a:has-text("Version History")').first().getAttribute('href');
 
     // 04 - New article dialog (editor loads a moment after the dialog opens)
+    await page.setViewportSize({ width: 1440, height: 1300 });
     await open(page, '/agent/kb_articles.php');
     await page.click('button.dropdown-toggle:has-text("New")');
     await page.click('.dropdown-menu.show a:has-text("Article")');
@@ -140,10 +154,12 @@ function fsRenameRelation(rel) {
       { selector: await mark(page.locator(`${MODAL} select[name=client_id] + .select2`), 'd'), n: 2 },
       { selector: await mark(page.locator(`${MODAL} select[name=category_id] + .select2`), 'c'), n: 3 },
       { selector: await mark(page.locator(`${MODAL} select[name=client_visible] + .select2`), 'v'), n: 4 },
-      { selector: await mark(page.locator(`${MODAL} .doc-builder-tabs`), 'tabs'), n: 5, side: 'tr' },
+      { selector: await mark(page.locator(`${MODAL} select[name=training_visible] + .select2`), 'tv'), n: 5 },
+      { selector: await mark(page.locator(`${MODAL} .doc-builder-tabs`), 'tabs'), n: 6, side: 'tr' },
     ]);
     await shot(page, next('kb-new-article'), { selector: MODAL });
     await clearCallouts(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     // 05 - the Interactive menu in the editor toolbar
     await page.locator(`${MODAL} .tox-tbtn:has-text("Interactive")`).first().click();
@@ -173,12 +189,13 @@ function fsRenameRelation(rel) {
     // 08 - version history (from the article), 09 - one old version
     await open(page, `/agent/${versionsHref}`, { expect: ['Version History', '#2', '#1'] });
     await callout(page, [
-      { selector: await mark(page.locator('tbody tr').first().locator('button:has-text("View")'), 'vv'), n: 1, side: 'tl' },
-      { selector: await mark(page.locator('tbody tr').first().locator('button:has-text("Restore")'), 'vr'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('tbody tr.table-active .badge'), 'vc'), n: 1, side: 'tl' },
+      { selector: await mark(page.locator('tbody tr:has(button:has-text("View"))').first().locator('button:has-text("View")'), 'vv'), n: 2, side: 'tl' },
+      { selector: await mark(page.locator('tbody tr:has(button:has-text("View"))').first().locator('button:has-text("Restore")'), 'vr'), n: 3, side: 'tr' },
     ]);
     await shot(page, next('kb-version-history'), { selector: '.alga-theme .card' });
     await clearCallouts(page);
-    await page.locator('tbody tr').last().locator('button:has-text("View")').click();
+    await page.locator('tbody tr:has(button:has-text("View"))').last().locator('button:has-text("View")').click();
     await waitModal(page);
     await shot(page, next('kb-version-view'), { selector: MODAL });
     await closeModal(page);
@@ -242,29 +259,44 @@ function fsRenameRelation(rel) {
     await open(page, '/agent/credentials.php', { expect: ['Credentials', 'Edge Firewall (FW-EDGE-01) - Admin'] });
     if (await page.locator('.alert-warning:has-text("vault is locked")').count()) throw new Error('vault is locked for the capture login');
     const fwRow = page.locator('tr:has-text("Edge Firewall (FW-EDGE-01) - Admin")').first();
+    const pwCell = fwRow.locator('td').nth(3);
     await callout(page, [
       { selector: await mark(page.locator('button:has-text("New Credential")'), 'nc'), n: 1, side: 'tl' },
       { selector: await mark(page.locator('input[name=q]'), 'cq'), n: 2 },
-      { selector: await mark(fwRow.locator('td').nth(3).locator('button.clipboardjs'), 'pw'), n: 3, side: 'tr' },
-      { selector: await mark(fwRow.locator('.otp-reveal-trigger'), 'otp'), n: 4, side: 'tl' },
-      { selector: await mark(fwRow.locator('a[href*="credentials.php?client_id="]'), 'dept'), n: 5, side: 'tr' },
-      { selector: await mark(fwRow.locator('button[data-bs-toggle=dropdown]').last(), 'act'), n: 6, side: 'tr' },
+      { selector: await mark(fwRow.locator('a.cred-name-link'), 'cname'), n: 3, side: 'tl' },
+      { selector: await mark(fwRow.locator('button.js-cred-reveal[data-field=username]'), 'ueye'), n: 4, side: 'tl' },
+      { selector: await mark(pwCell.locator('button.js-cred-reveal'), 'eye'), n: 5, side: 'tl' },
+      { selector: await mark(pwCell.locator('button.js-cred-copy'), 'pw'), n: 6, side: 'tr' },
+      { selector: await mark(fwRow.locator('.otp-reveal-trigger'), 'otp'), n: 7, side: 'tr' },
+      { selector: await mark(fwRow.locator('a[href*="credentials.php?client_id="]'), 'dept'), n: 8, side: 'tr' },
+      { selector: await mark(fwRow.locator('button[data-bs-toggle=dropdown]').last(), 'act'), n: 9, side: 'tr' },
     ]);
     await shot(page, next('cred-list'));
     await clearCallouts(page);
 
-    // 17 - hover the OTP column to get the current six-digit code
+    // 17 - the eye button shows the value in place (for 20 seconds); hovering the OTP column shows the code
+    await pwCell.locator('button.js-cred-reveal').click();
+    await page.waitForSelector('.js-cred-value[data-masked="0"]', { timeout: 8000 }).catch(async () => {
+      // password step-up asked: enter the demo password
+      if (await page.locator('#credStepUpModal.show').count()) {
+        await page.fill('#credStepUpPassword', 'DemoAdmin#2026');
+        await page.click('#credStepUpForm button[type=submit]');
+        await page.waitForSelector('.js-cred-value[data-masked="0"]', { timeout: 8000 });
+      }
+    });
     await fwRow.locator('.otp-reveal-trigger').hover();
     await page.waitForFunction(() => /\d{6}/.test((document.querySelector('.otp-reveal-trigger span[id^=otp_]') || {}).textContent || ''), null, { timeout: 8000 });
     const box = await fwRow.boundingBox();
     await callout(page, [
-      { selector: await mark(fwRow.locator('td').nth(3), 'pwcell'), n: 1, side: 'tl' },
-      { selector: await mark(fwRow.locator('.otp-reveal-trigger'), 'otp2'), n: 2, side: 'tl' },
+      { selector: await mark(pwCell.locator('button.js-cred-reveal'), 'eye2'), n: 1, side: 'tl' },
+      { selector: await mark(pwCell.locator('.js-cred-value'), 'pop'), n: 2, side: 'tr' },
+      { selector: await mark(pwCell.locator('button.js-cred-copy'), 'copy2'), n: 3, side: 'br' },
+      { selector: await mark(fwRow.locator('.otp-reveal-trigger'), 'otp2'), n: 4, side: 'tl' },
     ]);
     const revealName = next('cred-reveal');
     await page.screenshot({
       path: require('path').join(require('../lib.cjs').OUT, `${revealName}.png`),
-      clip: { x: 290, y: Math.max(0, box.y - 14), width: 1300, height: box.height + 28 },
+      clip: { x: 290, y: Math.max(0, box.y - 60), width: 1300, height: box.height + 80 },
     });
     console.log('saved', `docs/user-guide/images/${revealName}.png`);
     await clearCallouts(page);
@@ -300,6 +332,8 @@ function fsRenameRelation(rel) {
         { selector: await mark(page.locator(`${MODAL} .generatePasswordBtn`), 'gen'), n: 4, side: 'tr' },
         { selector: await mark(page.locator(`${MODAL} input[name=rotation_due_at]`), 'rot'), n: 5 },
         { selector: await mark(page.locator(`${MODAL} input[name=otp_secret]`), 'otps'), n: 6 },
+        { selector: await mark(page.locator(`${MODAL} .js-pw-strength`), 'str'), n: 7, side: 'tr' },
+        { selector: await mark(page.locator(`${MODAL} .js-rot`).first(), 'rotq'), n: 8, side: 'bl' },
       ]);
       await shot(page, next('cred-new'), { selector: MODAL });
       await clearCallouts(page);
@@ -347,7 +381,7 @@ function fsRenameRelation(rel) {
 
     // 24/25 - administration: Vault Encryption, Encryption Key Backup, 26 - Credential Restore
     await open(page, '/admin/settings_security.php', { expect: 'Vault Encryption' });
-    await shot(page, next('vault-encryption'), { selector: '.card.card-dark >> nth=0' });
+    await shot(page, next('vault-encryption'), { selector: '.card:has(.card-title:has-text("Vault Encryption"))' });
     await open(page, '/admin/backup.php', { expect: 'Encryption Key Backup' });
     {
       // the card stretches to the height of its neighbour; keep just the part with content
@@ -360,7 +394,7 @@ function fsRenameRelation(rel) {
       console.log('saved', `docs/user-guide/images/${kname}.png`);
     }
     await open(page, '/admin/credential_restore.php', { expect: 'Credential Restore' });
-    await shot(page, next('credential-restore'), { selector: '.card.card-dark' });
+    await shot(page, next('credential-restore'), { selector: '.card:has(.card-title:has-text("Credential Restore"))' });
 
     // 27 - printers (app level shows company-wide printers), 28 - New Printer, 29 - details
     await open(page, '/agent/printers.php', { expect: ['Printers', 'HQ Copy Room - Ricoh IM C3000'] });
@@ -408,6 +442,63 @@ function fsRenameRelation(rel) {
       await page.fill(`${MODAL} input[name=path]`, '\\\\SRV-FILE-01\\HR');
       await page.fill(`${MODAL} input[name=purpose]`, 'Personnel forms and onboarding packs');
       await shot(page, next('drive-new'), { selector: MODAL });
+      await closeModal(page);
+    });
+
+    /* ================= EXTRA SHOTS (new in 26.10) ================= */
+
+    // 32 - the Review Schedule dialog
+    await openArticle(page, 'Firewall Change Procedure');
+    await page.click('.card-sidebar a[title="Edit review schedule"]');
+    await waitModal(page);
+    await callout(page, [
+      { selector: await mark(page.locator(`${MODAL} input[name=review_due_at]`), 'rd'), n: 1 },
+      { selector: await mark(page.locator(`${MODAL} select[name=reviewer_user_id] + .select2`), 'rv'), n: 2 },
+    ]);
+    await shot(page, next('kb-review-schedule'), { selector: MODAL });
+    await clearCallouts(page);
+    await closeModal(page);
+
+    // 33 - Relationships card on an article ("Referenced by" shows the printer that this article documents)
+    await openArticle(page, 'Connecting to the Office Printer');
+    await tall(page, async () => {
+      const card = page.locator('#relationships-card');
+      if ((await card.count()) === 0) throw new Error('relationships card missing on article page');
+      await callout(page, [
+        { selector: await mark(card.locator('button:has-text("Link item")'), 'li'), n: 1, side: 'tl' },
+        { selector: await mark(card.locator('h6:has-text("Referenced by")'), 'rb'), n: 2, side: 'tl' },
+      ]);
+      await card.scrollIntoViewIfNeeded();
+      const bb = await card.boundingBox();
+      await page.mouse.move(2, 2);
+      await settle(page, 300);
+      const f = require('path').join(require('../lib.cjs').OUT, `${next('kb-relationships')}.png`);
+      await page.screenshot({ path: f, fullPage: true, clip: { x: 272, y: Math.max(0, bb.y + (await page.evaluate(() => scrollY)) - 10), width: 1150, height: bb.height + 20 } });
+      console.log('saved', f);
+      await clearCallouts(page);
+    });
+
+    // 34 - the credential row menu now has Relationships; 35 - History tab of the edit dialog
+    await open(page, '/agent/credentials.php?q=Edge+Firewall');
+    const erow = page.locator('tr:has-text("Edge Firewall (FW-EDGE-01) - Admin")').first();
+    await erow.locator('button[data-bs-toggle=dropdown]').last().click();
+    await page.waitForSelector('.dropdown-menu.show');
+    await callout(page, [
+      { selector: await mark(page.locator('.dropdown-menu.show a:has-text("Relationships")'), 'rel'), n: 1, side: 'tl' },
+      { selector: await mark(page.locator('.dropdown-menu.show a:has-text("Edit")'), 'ed'), n: 2, side: 'tl' },
+    ]);
+    await shot(page, next('cred-row-menu'), { keepHover: true });
+    await clearCallouts(page);
+    await page.keyboard.press('Escape');
+    await page.mouse.click(5, 300);
+    await tall(page, async () => {
+      await open(page, '/agent/credentials.php?q=Edge+Firewall');
+      await page.locator('tr:has-text("Edge Firewall (FW-EDGE-01) - Admin") button[data-bs-toggle=dropdown]').last().click();
+      await page.click('.dropdown-menu.show a:has-text("Edit")');
+      await waitModal(page);
+      await page.click(`${MODAL} a:has-text("History")`);
+      await page.waitForTimeout(500);
+      await shot(page, next('cred-edit-history'), { selector: MODAL });
       await closeModal(page);
     });
 

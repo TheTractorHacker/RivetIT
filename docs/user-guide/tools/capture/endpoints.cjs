@@ -1,9 +1,9 @@
-// Screenshots for docs/user-guide/09-endpoints-and-integrations.md
+// Screenshots for the Managed devices guide pages 50 to 56 (docs/user-guide/50-*.md ... 56-*.md)
 //
 //   cd /home/user/RivetIT && NODE_PATH=$(npm root -g) node docs/user-guide/tools/capture/endpoints.cjs
 //   (DEMO_URL=http://127.0.0.1:PORT points it at another copy of the demo app)
 //
-// Needs seed/60-endpoints.php applied. READ-ONLY: it opens pages and pop-ups, types illustrative values
+// Needs seeds 60 to 64 applied (third-party RMM, built-in agent devices, automation, patching/software/logs/hypervisors, Mesh/RivetPanel/MDM). READ-ONLY: it opens pages and pop-ups, types illustrative values
 // into a few forms and closes them again; nothing is saved.
 //
 // There is no real Comet Backup server or Tactical RMM in the demo, so this script starts a tiny mock
@@ -133,15 +133,13 @@ function startMock() {
 // helpers
 // ---------------------------------------------------------------------------------------------
 const file = (rel) => path.join(OUT, G, rel + '.png');
+const ONLY = (process.env.ONLY || '').split(',').filter(Boolean);
+const failures = [];
 async function clean(page, label) {
   const html = await page.content();
-  if (/Fatal error|Parse error|<b>Warning<\/b>|<b>Notice<\/b>|Uncaught |mysqli_sql_exception|Stack trace|Could not reach Comet/.test(html)) {
+  if (/Fatal error|Parse error|<b>Warning<\/b>|<b>Notice<\/b>|Uncaught |mysqli_sql_exception|Stack trace|Could not reach Comet|undefined index|Undefined (variable|array)/.test(html)) {
     throw new Error(`Error text on page: ${label}`);
   }
-}
-async function need(page, selector, min, label) {
-  const n = await page.locator(selector).count();
-  if (n < min) throw new Error(`${label}: expected at least ${min} of "${selector}", found ${n}`);
 }
 async function snap(page, rel, { selector = null, fullPage = false, clip = null } = {}) {
   fs.mkdirSync(path.dirname(file(rel)), { recursive: true });
@@ -151,31 +149,68 @@ async function snap(page, rel, { selector = null, fullPage = false, clip = null 
   else await page.screenshot({ path: file(rel), fullPage: fullPage || !!clip, clip: clip || undefined });
   console.log('saved', path.relative(path.resolve(__dirname, '..', '..', '..'), file(rel)));
 }
-/** Clip from the top of one element to the bottom of another (page coordinates). */
-async function regionClip(page, fromSel, toSel, pad = 8) {
-  return page.evaluate(([a, b, pad]) => {
-    const ra = document.querySelector(a).getBoundingClientRect();
-    const rb = document.querySelector(b).getBoundingClientRect();
-    const left = Math.min(ra.left, rb.left) + scrollX, top = ra.top + scrollY;
-    const right = Math.max(ra.right, rb.right) + scrollX, bottom = rb.bottom + scrollY;
-    return { x: Math.max(0, left - pad), y: Math.max(0, top - pad), width: right - left + 2 * pad, height: bottom - top + 2 * pad };
-  }, [fromSel, toSel, pad]);
+/** Run one picture; a failure is reported at the end instead of stopping the run. ONLY=50,51 limits to those pages. */
+async function step(name, fn) {
+  if (ONLY.length && !ONLY.some((o) => name.startsWith(o))) return;
+  try { await fn(); } catch (e) { failures.push(`${name}: ${e.message.split('\n')[0]}`); console.error('FAILED', name, e.message.split('\n')[0]); }
 }
-async function setText(page, selector, from, to) {
-  await page.evaluate(([s, f, t]) => document.querySelectorAll(s).forEach((el) => { if (el.textContent.includes(f)) el.textContent = el.textContent.split(f).join(t); }), [selector, from, to]);
+/** Call-outs by CSS selector or by visible text: {css} or {t:'Add device', tag:'a,button', nth:0}. Numbers match the explanation in the page. */
+async function co(page, items) {
+  const resolved = [];
+  for (const it of items) {
+    const sel = await page.evaluate(({ t, tag, nth, n, exact, css }) => {
+      let vis;
+      if (css) {
+        vis = [...document.querySelectorAll(css)].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; });
+      } else {
+        const cands = [...document.querySelectorAll(tag || 'a,button,h1,h2,h3,h4,h5,h6,label,th,summary,.nav-link,.badge,.btn,div,span,p,td')];
+        const norm = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+        const hits = cands.filter((el) => { const r = el.getBoundingClientRect(); const x = norm(el); return r.width > 0 && r.height > 0 && (exact ? x === t : x.toLowerCase().includes(t.toLowerCase())); });
+        vis = hits.filter((el) => !hits.some((o) => o !== el && el.contains(o)));   // keep the deepest match
+      }
+      const el = vis[nth || 0];
+      if (!el) return null;
+      el.setAttribute('data-ugn', String(n));
+      return `[data-ugn="${n}"]`;
+    }, { t: it.t, tag: it.tag, nth: it.nth, n: it.n, exact: it.exact, css: it.css });
+    if (!sel) throw new Error(`call-out ${it.n}: nothing matches ${it.t || it.css}`);
+    resolved.push({ selector: sel, n: it.n, side: it.side });
+  }
+  await callout(page, resolved);
+}
+async function expandNav(page) {
+  await page.evaluate(() => {
+    document.querySelectorAll('.sidebar a, .main-sidebar a, nav a').forEach((a) => { const t = a.textContent.trim(); if (['Devices', 'Automation', 'Patching & software', 'Settings & logs', 'Overview'].includes(t) && a.getAttribute('aria-expanded') === 'false') a.click(); });
+  });
+  await page.waitForTimeout(400);
+}
+async function openTab(page, id) {
+  await page.click(`#ea-tab-${id}`);
+  await page.waitForTimeout(500);
 }
 async function closeModal(page) {
   await page.keyboard.press('Escape');
   await page.waitForSelector('.modal.show', { state: 'detached', timeout: 5000 }).catch(() => {});
   await page.waitForTimeout(300);
 }
-async function assetIdFor(page, hostname) {
-  await goto(page, '/agent/rmm_assets.php');
-  const link = page.locator(`#rmm-assets-table a.fw-bold:text-is("${hostname}")`).first();
-  const target = (await link.count()) ? link : page.locator('#rmm-assets-table a.fw-bold').first();
-  const href = await target.getAttribute('href');
-  return { id: new URL(href, 'http://x').searchParams.get('asset_id'), name: (await target.innerText()).trim() };
+async function deviceUrl(page, hostname) {
+  await goto(page, '/agent/rmm_fleet.php');
+  const l = page.locator(`a:text-is("${hostname}")`).first();
+  const href = await l.getAttribute('href');
+  return href;
 }
+
+/** The agent devices in the demo are seeded with a check-in "a few seconds ago"; an agent is Offline after 15 minutes, so a run that starts later would show every PC offline.
+ *  Put the heartbeat of the PCs that are meant to be online back to "now" (the offline and stale examples are left alone). Needs the mysql client; skipped quietly without it. */
+function refreshHeartbeats() {
+  try {
+    const { execSync } = require('child_process');
+    const db = process.env.DEMO_DB || 'rivetit_demo';
+    const mysql = process.env.MYSQL_ROOT || 'mysql -u root';
+    execSync(`${mysql} ${db} -e "UPDATE endpoint_agent_devices SET last_checkin_at = UTC_TIMESTAMP() - INTERVAL 25 SECOND, last_collected_at = UTC_TIMESTAMP() - INTERVAL 25 SECOND WHERE kind = 'agent' AND last_checkin_at IS NOT NULL AND hostname NOT IN ('DT-SALES-34','DT-WHSE-38'); DELETE FROM rmm_cache"`, { stdio: 'ignore' });
+  } catch (e) { console.error('heartbeat refresh skipped:', e.message.split('\n')[0]); }
+}
+const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
 
 // ---------------------------------------------------------------------------------------------
 (async () => {
@@ -183,219 +218,290 @@ async function assetIdFor(page, hostname) {
   const { browser, page } = await launch();
   try {
     await login(page, 'admin');
+    refreshHeartbeats();
 
-    // 01 sidebar: where everything lives
-    await goto(page, '/agent/rmm_dashboard.php');
-    await clean(page, 'rmm dashboard');
-    await need(page, '#nav-group-endpoints a.dropdown-item', 6, 'Endpoints menu');
-    await callout(page, [
-      { selector: 'a[href="/agent/alerts.php"].nav-link', n: 1, side: 'tr' },
-      { selector: 'a[href="#nav-group-endpoints"]', n: 2, side: 'tr' },
-      { selector: 'a[href="/agent/backups.php"].nav-link', n: 3, side: 'tr' },
-    ]);
-    await snap(page, '01-sidebar', { clip: { x: 0, y: 0, width: 276, height: 900 } });
-    await clearCallouts(page);
+    // ================= 50 Managed devices overview and alerts =================
+    await step('50-01', async () => {
+      await goto(page, '/agent/rmm_dashboard.php');
+      await expandNav(page);
+      await co(page, [{ t: 'Managed devices', tag: 'a', n: 1, side: 'tr' }, { t: 'RMM Dashboard', n: 2, side: 'tr' }, { t: 'Agent Fleet', n: 3, side: 'tr' }, { t: 'Add device', n: 4, side: 'tr' }]);
+      await snap(page, '50-01-sidebar', { clip: { x: 0, y: 380, width: 276, height: 520 } });
+    });
+    await step('50-02', async () => {
+      await goto(page, '/agent/rmm_dashboard.php');
+      await clean(page, 'rmm dashboard');
+      await co(page, [{ t: 'Create installer', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Online', tag: 'span,div,p', exact: true, n: 2, side: 'tr' }, { t: 'New Alerts', tag: 'span,div,p', exact: true, n: 3, side: 'tr' }, { t: 'Fleet Health', tag: 'h3,h4,h5,span,div', n: 4, side: 'tr' }, { t: 'Patch Compliance', tag: 'h3,h4,h5,span,div', n: 5, side: 'tr' }]);
+      await snap(page, '50-02-rmm-dashboard');
+    });
+    await step('50-03', async () => {
+      await goto(page, '/agent/rmm_dashboard.php');
+      await snap(page, '50-03-rmm-dashboard-full', { fullPage: true });
+    });
+    await step('50-04', async () => {
+      await goto(page, '/agent/alerts.php');
+      await clean(page, 'alerts');
+      await co(page, [{ t: 'New alerts', exact: true, n: 1, side: 'tr' }, { t: 'Source', tag: 'label', n: 2, side: 'tr' }, { t: 'State', tag: 'label', n: 3, side: 'tr' }, { t: 'View', tag: 'label', n: 4, side: 'tr' }, { t: 'Ticket', tag: 'a,button', n: 5, side: 'tl' }, { t: 'Apply', tag: 'button', n: 6, side: 'tr' }]);
+      await snap(page, '50-04-alert-centre');
+    });
+    await step('50-05', async () => {
+      await goto(page, '/agent/alerts.php?view=device');
+      await snap(page, '50-05-alerts-grouped');
+    });
+    await step('50-06', async () => {
+      await goto(page, '/agent/rmm_maintenance.php');
+      await clean(page, 'maintenance');
+      await co(page, [{ t: 'New window', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Mode', tag: 'th', n: 2, side: 'tr' }, { t: 'Edit', tag: 'a,button', n: 3, side: 'tl' }]);
+      await snap(page, '50-06-maintenance-windows');
+    });
+    await step('50-07', async () => {
+      await goto(page, '/agent/rmm_maintenance.php');
+      await page.locator('a:has-text("New window"), button:has-text("New window")').first().click();
+      await page.waitForTimeout(1200);
+      if (await page.locator('.modal.show').count()) { await snap(page, '50-07-new-maintenance-window', { selector: '.modal.show .modal-content' }); await closeModal(page); }
+      else await snap(page, '50-07-new-maintenance-window', { fullPage: true });
+    });
+    await step('50-08', async () => {
+      await goto(page, '/agent/rmm_escalations.php');
+      await clean(page, 'escalations');
+      await co(page, [{ t: 'New policy', n: 1, side: 'bl' }, { t: 'Fallback contact', tag: 'h5,h4,h3,div', n: 2, side: 'tr' }]);
+      await snap(page, '50-08-escalation-policies');
+    });
 
-    // 02 Alerts list
-    await goto(page, '/agent/alerts.php');
-    await clean(page, 'alerts');
-    await need(page, '#alertsTable tbody tr', 5, 'alerts');
-    await callout(page, [
-      { selector: '.row.mb-3 .col-md-4:first-child .small-box', n: 1, side: 'tr' },
-      { selector: 'form.d-flex > .btn-group:nth-of-type(1)', n: 2, side: 'br' },
-      { selector: 'form.d-flex > .btn-group:nth-of-type(2)', n: 3, side: 'br' },
-      { selector: 'form.d-flex > .btn-group:nth-of-type(3)', n: 4, side: 'br' },
-      { selector: '#alertsTable tbody tr:first-child td:last-child', n: 5, side: 'tl' },
-      { selector: '.js-bulk-alert-action[data-bulk-action="acknowledge"]', n: 6, side: 'tl' },
-    ]);
-    await snap(page, '02-alerts-list');
-    await clearCallouts(page);
+    // ================= 51 Endpoint agent: installing and fleet =================
+    await step('51-01', async () => {
+      await goto(page, '/agent/rmm_add_device.php');
+      await clean(page, 'add device');
+      await co(page, [{ t: 'Department', tag: 'label', n: 1, side: 'tr' }, { t: 'Update ring', tag: 'label', n: 2, side: 'tr' }, { t: 'Device type', tag: 'label', n: 3, side: 'tr' }, { t: 'Windows x64', n: 4, side: 'tr' }]);
+      await snap(page, '51-01-add-device');
+    });
+    await step('51-02', async () => {
+      await goto(page, '/agent/rmm_add_device.php');
+      await page.selectOption('select >> nth=0', { label: 'Production' }).catch(() => {});
+      await page.waitForTimeout(500);
+      await page.locator('summary:has-text("Advanced")').first().click().catch(() => {});
+      await page.waitForTimeout(300);
+      await snap(page, '51-02-add-device-advanced', { fullPage: true });
+    });
+    await step('51-03', async () => {
+      await goto(page, '/agent/rmm_add_device.php');
+      await page.locator('text=Linux x64').first().click();
+      await page.selectOption('select >> nth=0', { label: 'Engineering' }).catch(() => {});
+      await page.waitForTimeout(500);
+      await snap(page, '51-03-add-device-linux', { fullPage: true });
+    });
+    await step('51-04', async () => {
+      await goto(page, '/agent/rmm_fleet.php');
+      await clean(page, 'fleet');
+      await co(page, [{ t: 'Online', tag: 'div,span', n: 1, side: 'tr' }, { t: 'Need approval', tag: 'div,span', n: 2, side: 'tr' }, { t: 'Fleet health', tag: 'h5,h4,h3,div', n: 3, side: 'tr' }, { t: 'Devices needing approval', tag: 'h5,h4,h3,div', n: 4, side: 'tr' }]);
+      await snap(page, '51-04-agent-fleet');
+    });
+    await step('51-05', async () => {
+      await goto(page, '/agent/rmm_fleet.php');
+      await snap(page, '51-05-agent-fleet-devices', { fullPage: true });
+    });
+    await step('51-06', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'overview');
+      await page.locator('h4:has-text("Waiting for approval")').first().scrollIntoViewIfNeeded();
+      await co(page, [{ t: 'Waiting for approval', tag: 'h4', n: 1, side: 'tr' }]);
+      await snap(page, '51-06-approval-queue', { selector: '.card:has(h4:has-text("Waiting for approval"))' });
+    });
+    await step('51-07', async () => {
+      await goto(page, await deviceUrl(page, 'LT-FIN-32'));
+      await clean(page, 'device page');
+      await co(page, [{ t: 'Reboot pending', tag: 'span,div,.badge', n: 1, side: 'tr' }, { t: 'Run script', n: 2, side: 'tl' }, { t: 'Reboot', tag: 'a,button', exact: true, n: 3, side: 'tl' }, { t: 'Map Mesh node', n: 4, side: 'tl' }, { t: 'Overview', tag: 'a,button', exact: true, n: 5, side: 'tl' }]);
+      await snap(page, '51-07-device-page');
+    });
+    await step('51-08', async () => {
+      await goto(page, await deviceUrl(page, 'LT-FIN-32'));
+      await page.waitForTimeout(800);
+      await snap(page, '51-08-device-live-health', { fullPage: true });
+    });
+    for (const [n, tab, slug] of [['09', 'Software', 'software'], ['10', 'Jobs', 'jobs'], ['11', 'Policy and fields', 'policy-fields'], ['12', 'Alerting', 'alerting']]) {
+      await step('51-' + n, async () => {
+        await goto(page, await deviceUrl(page, 'LT-FIN-32'));
+        await page.locator(`a:text-is("${tab}"), button:text-is("${tab}")`).first().click();
+        await page.waitForTimeout(900);
+        await snap(page, `51-${n}-device-${slug}`, { fullPage: true });
+      });
+    }
+    await step('51-13', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'security');
+      await page.locator('h4:has-text("Enrollment tokens")').first().scrollIntoViewIfNeeded();
+      await snap(page, '51-13-enrollment-tokens', { selector: '.card:has(h4:has-text("Enrollment tokens"))' });
+    });
 
-    // 03 RMM dashboard: top, then charts + lists
-    await goto(page, '/agent/rmm_dashboard.php');
-    await need(page, '.info-box', 6, 'dashboard stat cards');
-    await callout(page, [
-      { selector: '.row.mb-3 .col-6.col-md-2:nth-child(1) .info-box', n: 1, side: 'tr' },
-      { selector: '.col-lg-7 > .card', n: 2, side: 'tr' },
-      { selector: '.col-lg-5 > .card', n: 3, side: 'tr' },
-      { selector: '.js-quick-sync', n: 4, side: 'tl' },
-    ]);
-    await snap(page, '03-rmm-dashboard');
-    await clearCallouts(page);
-    await snap(page, '04-rmm-dashboard-lower', { clip: await regionClip(page, '.col-lg-8 > .card', '.row > .col-md-6:last-child > .card:last-child', 4) });
+    // ================= 52 Policies, scripts, schedules and checks =================
+    await step('52-01', async () => {
+      await goto(page, '/agent/rmm_policies.php');
+      await clean(page, 'policies');
+      await co(page, [{ t: 'New policy', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Reaches', tag: 'th', n: 2, side: 'tr' }, { t: 'Edit', tag: 'a,button', n: 3, side: 'tl' }, { t: 'Turn on', tag: 'a,button', n: 4, side: 'tl' }]);
+      await snap(page, '52-01-policies');
+    });
+    await step('52-02', async () => {
+      await goto(page, '/agent/rmm_policies.php');
+      await page.locator('a:has-text("Production floor: quiet hours"), button:has-text("Production floor: quiet hours"), td:has-text("Production floor: quiet hours")').first().click();
+      await page.waitForTimeout(1200);
+      await snap(page, '52-02-policy-detail', { fullPage: true });
+    });
+    await step('52-03', async () => {
+      await goto(page, '/agent/rmm_script_library.php');
+      await clean(page, 'script library');
+      await co(page, [{ t: 'Starter pack', tag: 'a,button', n: 1, side: 'bl' }, { t: 'New script', tag: 'a,button', n: 2, side: 'bl' }, { t: 'Synced from', tag: 'a,button', n: 3, side: 'br' }, { t: 'Run', tag: 'a,button', exact: true, n: 4, side: 'tl' }, { t: 'Filter', tag: 'button', n: 5, side: 'tr' }]);
+      await snap(page, '52-03-script-library');
+    });
+    await step('52-04', async () => {
+      await goto(page, '/agent/rmm_script_library.php');
+      await page.fill('input[name=q], input[placeholder*="Name or description"]', 'Rotate local admin');
+      await page.locator('button:has-text("Filter")').first().click();
+      await page.waitForTimeout(1500);
+      await page.locator('a:text-is("Edit"), button:text-is("Edit")').first().click();
+      await page.waitForTimeout(1500);
+      await clean(page, 'script editor');
+      await snap(page, '52-04-script-detail', { fullPage: true });
+    });
+    await step('52-05', async () => {
+      await goto(page, '/agent/rmm_starter_pack.php');
+      await clean(page, 'starter pack');
+      await snap(page, '52-05-starter-pack');
+    });
+    await step('52-06', async () => {
+      await goto(page, '/agent/rmm_schedules.php');
+      await clean(page, 'schedules');
+      await co(page, [{ t: 'New schedule', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Waiting for approval', tag: 'span,div,a', n: 2, side: 'tr' }, { t: 'Pause', tag: 'a,button', n: 3, side: 'tl' }]);
+      await snap(page, '52-06-schedules');
+    });
+    await step('52-07', async () => {
+      await goto(page, '/agent/rmm_approvals.php');
+      await clean(page, 'approvals');
+      await co(page, [{ t: 'State', tag: 'label', n: 1, side: 'tr' }, { t: 'Waiting for approval', tag: 'span,div', n: 2, side: 'tr' }]);
+      await snap(page, '52-07-approvals');
+    });
+    await step('52-08', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'checks');
+      await co(page, [{ t: 'Recommended', tag: 'button,a,label', n: 1, side: 'tr' }, { t: 'Low disk space', tag: 'h5,h6,div,label', n: 2, side: 'tr' }, { t: 'Important services stopped', tag: 'h5,h6,div,label', n: 3, side: 'tr' }, { t: 'How often to check', tag: 'h5,h6,div,label', n: 4, side: 'tr' }, { t: 'Save settings', tag: 'button', n: 5, side: 'tr' }]);
+      await snap(page, '52-08-check-options', { fullPage: true });
+    });
+    await step('52-09', async () => {
+      await goto(page, '/agent/rmm_fields.php');
+      await clean(page, 'fields');
+      await snap(page, '52-09-custom-fields');
+    });
+    await step('52-10', async () => {
+      await goto(page, '/agent/rmm_checks.php');
+      await clean(page, 'check policies (third party)');
+      await snap(page, '52-10-check-policies-legacy');
+    });
 
-    // 05 RMM Assets
-    await goto(page, '/agent/rmm_assets.php');
-    await clean(page, 'rmm assets');
-    await need(page, '#rmm-assets-table tbody tr', 8, 'rmm assets');
-    await callout(page, [
-      { selector: 'select[name=integration_id]', n: 1, side: 'br' },
-      { selector: 'select[name=status]', n: 2, side: 'br' },
-      { selector: '#rmm-assets-table tbody tr:nth-child(4) td:nth-child(2)', n: 3, side: 'tl' },
-      { selector: '#rmm-assets-table tbody tr:nth-child(4) td:last-child a', n: 4, side: 'tr' },
-    ]);
-    await snap(page, '05-rmm-assets');
-    await clearCallouts(page);
+    // ================= 53 Patching, software, logs, hypervisors =================
+    for (const [n, url, slug] of [['01', '/agent/rmm_patches.php', 'patch-compliance'], ['02', '/agent/rmm_patch_updates.php', 'patch-approvals'], ['03', '/agent/rmm_patch_policies.php', 'patch-policies'],
+      ['04', '/agent/rmm_software.php', 'software-catalog'], ['05', '/agent/rmm_software_assignments.php', 'software-assignments'], ['06', '/agent/rmm_software_report.php', 'software-report'],
+      ['07', '/agent/rmm_logs.php', 'logs'], ['08', '/agent/rmm_log_rules.php', 'log-rules'], ['09', '/agent/rmm_hypervisors.php', 'hypervisors']]) {
+      await step('53-' + n, async () => {
+        await goto(page, url);
+        await clean(page, slug);
+        const marks = { '01': [{ t: 'Department', tag: 'label', n: 1, side: 'tr' }, { t: 'Group by', tag: 'label', n: 2, side: 'tr' }, { t: 'Overdue after', tag: 'label', n: 3, side: 'tr' }, { t: 'Not compliant', tag: 'span,div,p', n: 4, side: 'tr' }],
+          '03': [{ t: 'New policy', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Rings', exact: true, n: 2, side: 'tr' }],
+          '04': [{ t: 'New package', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Allowed installer hosts', exact: true, n: 2, side: 'tr' }, { t: 'Hosted installer files', exact: true, n: 3, side: 'tr' }],
+          '07': [{ t: 'Device', tag: 'label', n: 1, side: 'tr' }, { t: 'Time range', tag: 'label', n: 2, side: 'tr' }] };
+        if (marks[n]) await co(page, marks[n]);
+        await snap(page, `53-${n}-${slug}`, { fullPage: n === '03' || n === '04' });
+      });
+    }
 
-    // 06-07 a device on its asset page (RMM card + tabs), live Monitoring tab through the mock
-    const hero = await assetIdFor(page, 'LT-FIN-02');
-    await goto(page, `/agent/asset_details.php?asset_id=${hero.id}`);
-    await clean(page, 'asset page');
-    await need(page, '#rmmDetailTabs a', 8, 'RMM tabs');
-    await callout(page, [
-      { selector: '.card.card-dark.mb-2 .badge', n: 1, side: 'tr' },
-      { selector: '[data-rmm-action="connect"]', n: 2, side: 'tr' },
-      { selector: '[data-rmm-action="reboot"]', n: 3, side: 'tr' },
-      { selector: '#rmmDetailTabs', n: 4, side: 'tl' },
-    ]);
-    await snap(page, '06-asset-rmm-card');
-    await clearCallouts(page);
+    await step('53-10', async () => {
+      await goto(page, '/agent/rmm_hypervisors.php');
+      await page.locator('a:has-text("PVE-HOST-01")').first().click();
+      await page.waitForTimeout(1500);
+      await clean(page, 'hypervisor host');
+      await snap(page, '53-10-hypervisor-host', { fullPage: true });
+    });
+    // ================= 54 Remote access =================
+    await step('54-01', async () => {
+      await goto(page, '/admin/settings_mesh_wizard.php');
+      await clean(page, 'mesh wizard');
+      await snap(page, '54-01-mesh-wizard', { fullPage: true });
+    });
+    await step('54-02', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'remote');
+      await snap(page, '54-02-admin-remote-tab', { fullPage: true });
+    });
+    await step('54-03', async () => {
+      await goto(page, await deviceUrl(page, 'LT-ENG-31'));
+      await page.locator('a:text-is("Remote"), button:text-is("Remote")').first().click();
+      await page.waitForTimeout(900);
+      await snap(page, '54-03-device-remote-tab', { fullPage: true });
+    });
+    await step('54-04', async () => {
+      const cid = await (async () => { await goto(page, '/agent/clients.php'); const h = await page.locator('a:has-text("Production")').first().getAttribute('href'); return new URL(h, 'http://x').searchParams.get('client_id'); })();
+      await goto(page, `/agent/panel_deploy.php?client_id=${cid}`);
+      await clean(page, 'rivetpanel');
+      await snap(page, '54-04-rivetpanel', { fullPage: true });
+    });
 
-    await page.click('a[href="#rdt-checks"]');
-    await page.waitForSelector('#rdt-checks .rdt-data', { state: 'visible', timeout: 15000 });
-    await snap(page, '07-asset-monitoring-tab', { selector: 'div.card:has(#rmmDetailTabs)' });
+    // ================= 55 Intune, MDM, UniFi, backups, third-party RMM =================
+    await step('55-01', async () => {
+      await goto(page, '/agent/rmm_assets.php');
+      await clean(page, 'rmm assets');
+      await snap(page, '55-01-rmm-assets');
+    });
+    await step('55-02', async () => {
+      await goto(page, '/admin/settings_integrations.php?tab=rmm');
+      await clean(page, 'settings rmm');
+      await snap(page, '55-02-settings-rmm', { fullPage: true });
+    });
+    await step('55-03', async () => {
+      await goto(page, '/agent/intune_devices.php');
+      await clean(page, 'intune');
+      await snap(page, '55-03-intune-devices');
+    });
+    await step('55-04', async () => {
+      await goto(page, '/admin/settings_integrations.php?tab=devicesync');
+      await clean(page, 'device sync');
+      await snap(page, '55-04-device-sync-settings', { fullPage: true });
+    });
+    await step('55-05', async () => {
+      await goto(page, '/agent/mdm_devices.php');
+      await clean(page, 'mdm');
+      await snap(page, '55-05-mdm-devices', { fullPage: true });
+    });
+    await step('55-06', async () => {
+      await goto(page, '/agent/network.php');
+      await clean(page, 'network');
+      await snap(page, '55-06-network');
+    });
+    await step('55-07', async () => {
+      await goto(page, '/admin/settings_integrations.php?tab=unifi');
+      await clean(page, 'unifi');
+      await snap(page, '55-07-settings-unifi', { fullPage: true });
+    });
+    await step('55-08', async () => {
+      await goto(page, '/agent/backups.php');
+      await clean(page, 'backups');
+      await snap(page, '55-08-backup-dashboard');
+    });
+    await step('55-09', async () => {
+      await goto(page, '/admin/settings_integrations.php?tab=backups');
+      await clean(page, 'comet settings');
+      await page.fill('input[name=config_comet_server_url]', 'https://comet.summitridge.example').catch(() => {});
+      await snap(page, '55-09-settings-comet', { fullPage: true });
+    });
 
-    await page.click('a[href="#rdt-scripts"]');
-    await snap(page, '09-asset-scripts-tab', { selector: 'div.card:has(#rmmDetailTabs)' });
-
-    // 09-11 script library, run pop-up, run detail
-    await goto(page, '/agent/rmm_scripts.php');
-    await clean(page, 'scripts');
-    await need(page, 'table tbody tr', 10, 'scripts');
-    await callout(page, [
-      { selector: '#syncScriptsBtn', n: 1, side: 'bl' },
-      { selector: '.js-open-new-script', n: 2, side: 'bl' },
-      { selector: '.btn-group.btn-group-sm.me-2', n: 3, side: 'br' },
-      { selector: 'table tbody tr:first-child .js-open-run-modal', n: 4, side: 'tl' },
-      { selector: 'table tbody tr:first-child .js-preview-script', n: 5, side: 'tr' },
-    ]);
-    await snap(page, '08-script-library', { clip: { x: 0, y: 0, width: 1440, height: 900 } });
-    await clearCallouts(page);
-
-    await page.click('table tbody tr:first-child .js-open-run-modal');
-    await page.waitForSelector('.modal.show #runAssetSelect');
-    await page.locator('#runAssetSelect').selectOption({ index: 2 });
-    await snap(page, '10-run-script-modal', { selector: '.modal.show .modal-content' });
-    await closeModal(page);
-
-    const runHref = await page.locator('tr:has(.badge:text-is("completed")) a[href*="rmm_script_run.php"]').first().getAttribute('href');
-    await goto(page, runHref);
-    await clean(page, 'script run');
-    await need(page, 'pre', 1, 'run output');
-    await snap(page, '11-script-run', { clip: { x: 256, y: 70, width: 1184, height: 560 } });
-
-    // 12-13 check policies + new policy pop-up
-    await goto(page, '/agent/rmm_checks.php');
-    await clean(page, 'check policies');
-    await need(page, '.js-push-policy', 6, 'policies');
-    await callout(page, [
-      { selector: '.js-open-new-policy', n: 1, side: 'bl' },
-      { selector: '#platform-card-windows .js-push-all-policies', n: 2, side: 'tl' },
-      { selector: '#platform-card-windows tbody tr:first-child td:nth-child(5)', n: 3, side: 'tl' },
-      { selector: '#platform-card-windows tbody tr:first-child .js-push-policy', n: 4, side: 'tl' },
-    ]);
-    await snap(page, '12-check-policies', { clip: { x: 0, y: 0, width: 1440, height: 900 } });
-    await clearCallouts(page);
-
-    // 13 Network
-    await goto(page, '/agent/network.php');
-    await clean(page, 'network');
-    await need(page, 'table tbody tr', 4, 'network devices');
-    await callout(page, [
-      { selector: '.small-box.bg-warning', n: 1, side: 'tl' },
-      { selector: 'a.info-box[href*="device_type=Firewall"]', n: 2, side: 'tr' },
-      { selector: '.js-trigger-net-sync', n: 3, side: 'bl' },
-    ]);
-    await snap(page, '13-network', { clip: { x: 0, y: 0, width: 1440, height: 900 } });
-    await clearCallouts(page);
-
-    // 14 Intune devices
-    await goto(page, '/agent/intune_devices.php');
-    await clean(page, 'intune devices');
-    await need(page, '#intune-devices-table tbody tr', 6, 'intune devices');
-    await callout(page, [
-      { selector: '.row.mb-3 .col-md-4:nth-child(2) .small-box', n: 1, side: 'tr' },
-      { selector: 'select[name=compliance]', n: 2, side: 'br' },
-      { selector: '#intune-devices-table tbody tr:first-child td:nth-child(2)', n: 3, side: 'tl' },
-    ]);
-    await snap(page, '16-intune-devices');
-    await clearCallouts(page);
-
-    // 15-16 Settings -> Integrations: RMM tab and the Add Integration pop-up
-    await goto(page, '/admin/settings_integrations.php?tab=rmm');
-    await clean(page, 'settings rmm');
-    await setText(page, '#tab-rmm td', 'http://127.0.0.1:18060', 'https://rmm-api.summitridge.example');
-    await callout(page, [
-      { selector: '#rmm_module_enabled', n: 1, side: 'tr' },
-      { selector: '#rmm_auto_ticket_critical', n: 2, side: 'tl' },
-      { selector: '#enable_device_metrics', n: 3, side: 'tr' },
-      { selector: '.js-rmm-sync', n: 4, side: 'tl' },
-    ]);
-    await snap(page, '14-settings-rmm', { selector: '#tab-rmm' });
-    await clearCallouts(page);
-
-    await page.click('.js-rmm-reset-modal >> nth=0');
-    await page.waitForSelector('.modal.show #rmm_integration_name');
-    await page.fill('#rmm_integration_name', 'Summit Ridge RMM');
-    await page.fill('#rmm_integration_api_url', 'https://rmm-api.summitridge.example');
-    await page.fill('#rmm_integration_web_url', 'https://rmm.summitridge.example');
-    await snap(page, '15-add-rmm-integration', { selector: '.modal.show .modal-content' });
-    await closeModal(page);
-
-    // 17 UniFi tab
-    await goto(page, '/admin/settings_integrations.php?tab=unifi');
-    await clean(page, 'settings unifi');
-    await need(page, '#tab-unifi .js-unifi-sync', 2, 'unifi controllers');
-    await callout(page, [
-      { selector: '#unifi_module_enabled', n: 1, side: 'tr' },
-      { selector: '#tab-unifi .js-unifi-reset-modal', n: 2, side: 'tl' },
-      { selector: '#tab-unifi .js-unifi-sync', n: 3, side: 'tl' },
-      { selector: '#tab-unifi select[name^="site_map"]', n: 4, side: 'tr' },
-    ]);
-    await snap(page, '18-settings-unifi', { selector: '#tab-unifi' });
-    await clearCallouts(page);
-
-    // 18 Comet settings (Backups tab). Illustrative values are typed over the demo ones; nothing is saved.
-    await goto(page, '/admin/settings_integrations.php?tab=backups');
-    await clean(page, 'settings backups');
-    await page.fill('input[name=config_comet_server_url]', 'http://10.0.0.35:8060');
-    await page.fill('input[name=config_comet_admin_user]', 'rivetit-api');
-    await page.evaluate(() => { document.querySelector('input[name=config_comet_webhook_secret]').type = 'password'; });
-    await setText(page, '#tab-backups code', 'localhost:8080', 'rivetit.summitridge.example');
-    await setText(page, '#tab-backups code', 'localhost:18081', 'rivetit.summitridge.example');
-    await callout(page, [
-      { selector: '#comet_enabled', n: 1, side: 'tr' },
-      { selector: 'input[name=config_comet_server_url]', n: 2, side: 'tr' },
-      { selector: 'input[name=config_comet_webhook_secret]', n: 3, side: 'tr' },
-      { selector: '#tab-backups select[name^="comet_map"]', n: 4, side: 'tr' },
-    ]);
-    await snap(page, '20-settings-comet', { selector: '#tab-backups' });
-    await clearCallouts(page);
-
-    // 19 Backup dashboard (data comes from the mock Comet server)
-    await goto(page, '/agent/backups.php');
-    await clean(page, 'backups');
-    await need(page, 'table tbody tr', 10, 'backup devices');
-    await callout(page, [
-      { selector: '.row.mb-3 .col:nth-child(1) .info-box', n: 1, side: 'tr' },
-      { selector: 'a[href*="alerts.php?source=backup"]', n: 2, side: 'bl' },
-      { selector: 'table tbody tr:first-child a.badge', n: 3, side: 'tr' },
-      { selector: 'table tbody tr:nth-child(2) td:nth-child(4) a', n: 4, side: 'tl' },
-    ]);
-    await snap(page, '19-backup-dashboard');
-    await clearCallouts(page);
-
-    // 20 Device Sync (Intune) tab
-    await goto(page, '/admin/settings_integrations.php?tab=devicesync');
-    await clean(page, 'settings device sync');
-    await callout(page, [
-      { selector: '#intune_module_enabled', n: 1, side: 'tr' },
-      { selector: '#msIntuneSyncEnabled', n: 2, side: 'tr' },
-    ]);
-    await snap(page, '17-settings-device-sync', { selector: '#tab-devicesync' });
-    await clearCallouts(page);
+    // ================= 56 Administration: Endpoint agent =================
+    for (const [n, tab] of [['01', 'overview'], ['02', 'updates'], ['03', 'checks'], ['04', 'remote'], ['05', 'inventory'], ['06', 'patching'], ['07', 'software'], ['08', 'hypervisor'], ['09', 'security']]) {
+      await step('56-' + n, async () => {
+        await goto(page, '/admin/settings_endpoint_agent.php');
+        await clean(page, 'admin endpoint agent ' + tab);
+        await openTab(page, tab);
+        await snap(page, `56-${n}-tab-${tab}`, { fullPage: true });
+      });
+    }
   } finally {
     await browser.close();
     mock.close();
+    if (failures.length) { console.error('\nSOME PICTURES FAILED:\n' + failures.join('\n')); process.exitCode = 1; }
   }
 })().catch((e) => { console.error(e); process.exit(1); });

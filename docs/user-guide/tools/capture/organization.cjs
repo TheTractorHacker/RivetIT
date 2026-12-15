@@ -233,26 +233,42 @@ async function personHref(page, name) {
   await shot(page, `${G}/09-delete-department`, { selector: '.modal.show .modal-content' });
   await closeModal(page); // never press "Yes, Delete!"
 
-  // ===== 10 / 11  Org chart =====================================================================
-  await goto(page, `/agent/org_chart.php?client_id=${productionId}`);
-  await page.waitForSelector('.org-node');
-  await page.click('#orgChartExpandAll');
-  await page.waitForTimeout(1000);
-  await check(page, { text: ['Carlos Mendoza', 'Aisha Rahman', 'Nadia Kowalski'] });
-  const aisha = page.locator('.org-node', { hasText: 'Aisha Rahman' }).first();
+  // ===== 10 / 11  Org chart (list view, then the D3 chart view) =================================
+  await goto(page, '/agent/org_chart.php');
+  await page.waitForSelector('#orgChartShowMap:not([hidden])');
+  await check(page, { rows: 10, text: ['Organizational Chart', 'Find a person in the list'] });
   await callout(page, [
-    { selector: 'select[name=client_id] + .ts-wrapper', n: 1 },
-    { selector: '#orgChartSearch', n: 2 },
-    { selector: '.card-tools .btn-group', n: 3, side: 'tl' },
-    { selector: await mark(aisha.locator('.org-node-trace-btn'), 'trace-btn'), n: 4, side: 'tr' },
-    { selector: await mark(aisha.locator('.org-node-preview-btn'), 'preview-btn'), n: 5, side: 'tr' },
+    { selector: '#orgChartShowList', n: 1, side: 'tl' },
+    { selector: '#orgChartShowMap', n: 2, side: 'tr' },
+    { selector: 'select[name=client_id] + .ts-wrapper', n: 3 },
+    { selector: 'select[name=location_id] + .ts-wrapper', n: 4 },
+    { selector: 'select[name=status] + .ts-wrapper', n: 5 },
+    { selector: '#orgChartListSearch', n: 6 },
   ]);
-  await shot(page, `${G}/10-org-chart`);
+  await shot(page, `${G}/10-org-chart-list`);
   await clearCallouts(page);
 
-  await page.locator('.org-node', { hasText: 'Nadia Kowalski' }).first().hover();
-  await page.waitForTimeout(700);
-  await shot(page, `${G}/11-org-chart-preview`, { keepHover: true });
+  await goto(page, `/agent/org_chart.php?client_id=${productionId}`);
+  await page.waitForSelector('#orgChartShowMap:not([hidden])');
+  await page.click('#orgChartShowMap');
+  await page.waitForSelector('.org-d3-group');
+  await page.click('#orgChartExpandAll');
+  await page.waitForSelector('.org-d3-person');
+  await page.waitForTimeout(1200);
+  await page.fill('#orgChartSearch', 'Nadia');
+  await page.press('#orgChartSearch', 'Enter');
+  await page.click('#orgChartZoomFit');
+  await page.waitForTimeout(1200);
+  await check(page, { text: ['Carlos Mendoza', 'Aisha Rahman', 'Nadia Kowalski', '1 of 1 matches'] });
+  await callout(page, [
+    { selector: '.org-chart-header .btn-group', n: 1, side: 'tl' },
+    { selector: '#orgChartControls', n: 2, side: 'tl' },
+    { selector: '#orgChartSearch', n: 3 },
+    { selector: '#orgChartSearchCounter', n: 4, side: 'tr' },
+    { selector: await mark(page.locator('.org-d3-person', { hasText: 'Nadia Kowalski' }), 'match-card'), n: 5, side: 'tr' },
+  ]);
+  await shot(page, `${G}/11-org-chart`);
+  await clearCallouts(page);
 
   // ===== 12  People list (company-wide) ============================================================
   await goto(page, '/agent/contacts.php');
@@ -313,6 +329,7 @@ async function personHref(page, name) {
     { selector: '.modal.show select[name=employee_type] + .ts-wrapper', n: 3, side: 'tr' },
     { selector: '.modal.show select[name=employment_status] + .ts-wrapper', n: 4, side: 'tr' },
     { selector: '.modal.show select[name=work_arrangement] + .ts-wrapper', n: 5, side: 'tr' },
+    { selector: await mark(page.locator('.modal.show input[name=vacation_start]').locator('xpath=ancestor::div[contains(@class,"form-group")][1]'), 'vacation-group'), n: 6, side: 'tr' },
   ]);
   await shot(page, `${G}/15-edit-person`, { selector: '.modal.show .modal-content' });
   await clearCallouts(page);
@@ -399,7 +416,7 @@ async function personHref(page, name) {
     { selector: 'table tbody tr:first-child a.btn', n: 3, side: 'tr' },
     { selector: 'table tbody tr:first-child .dropdown button', n: 4, side: 'tr' },
   ]);
-  await shot(page, `${G}/20-workflow-templates`);
+  // (picture 20-workflow-templates is not used by the current guide pages)
   await clearCallouts(page);
 
   // ===== 21  Template tasks ========================================================================
@@ -413,7 +430,7 @@ async function personHref(page, name) {
     { selector: 'form input[name=title]', n: 3 },
     { selector: 'button[name=add_employee_workflow_template_task]', n: 4, side: 'tr' },
   ]);
-  await shot(page, `${G}/21-workflow-template-tasks`);
+  // (picture 21-workflow-template-tasks is not used by the current guide pages)
   await clearCallouts(page);
   await setHeight(page, 900);
 
@@ -425,7 +442,7 @@ async function personHref(page, name) {
     { selector: await mark(wfCard.locator('form .ts-wrapper').first(), 'wf-select'), n: 2 },
     { selector: await mark(wfCard.locator('button[name=start_employee_workflow]'), 'wf-start'), n: 3, side: 'tr' },
   ]);
-  await shot(page, `${G}/22-person-workflows-card`, { selector: await mark(wfCard, 'wf-card-shot') });
+  // (picture 22-person-workflows-card is not used by the current guide pages)
   await clearCallouts(page);
   const runHref = await wfCard.locator('a[href*="workflow_run.php"]').first().getAttribute('href');
 
@@ -455,6 +472,156 @@ async function personHref(page, name) {
     { selector: '#checklist_tasks tr:first-child button[data-bs-toggle=dropdown]', n: 3, side: 'tr' },
   ]);
   await shot(page, `${G}/24-onboarding-template`, { selector: await mark(obCard, 'ob-card-shot') });
+  await clearCallouts(page);
+
+
+  // ===== 25  Template list with the auto-start card, starters and all four types =====================
+  await setHeight(page, 1100);
+  await goto(page, '/admin/employee_workflow_templates.php');
+  await check(page, { rows: 5, text: ['Office Onboarding with Approvals', 'Department Transfer', 'Start workflows automatically'] });
+  await callout(page, [
+    { selector: await mark(page.locator('.card', { has: page.locator('h5.card-title', { hasText: 'Start workflows automatically' }) }), 'auto-card'), n: 1 },
+    { selector: await mark(page.locator('a', { hasText: 'Start for many people' }), 'bulk-btn'), n: 2, side: 'tr' },
+    { selector: await mark(page.locator('button.js-starter').first(), 'starter-btn'), n: 3 },
+    { selector: await mark(page.locator('table tbody tr td .badge').nth(3), 'type-badge'), n: 4, side: 'tr' },
+  ]);
+  await shot(page, `${G}/25-workflow-template-list`);
+  await clearCallouts(page);
+
+  // ===== 26  Advanced template: approval, automated, waits for, due, delay, condition ================
+  await setHeight(page, 1250);
+  await page.locator('table tbody tr a', { hasText: 'Office Onboarding with Approvals' }).first().click();
+  await settle(page, 600);
+  await check(page, { text: ['Manager confirms the first-day plan', 'automated:'] });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await callout(page, [
+    { selector: await mark(page.locator('.card', { has: page.locator('text=Onboarding form:') }), 'form-card'), n: 1 },
+    { selector: await mark(page.locator('table tbody tr .badge', { hasText: 'approval' }), 'appr-badge'), n: 2, side: 'tr' },
+    { selector: await mark(page.locator('table tbody tr .badge', { hasText: 'automated: Assign' }), 'auto-badge'), n: 3, side: 'tr' },
+    { selector: await mark(page.locator('table thead th', { hasText: 'Waits for' }), 'waits-col'), n: 4 },
+    { selector: await mark(page.locator('table tbody tr .text-info', { hasText: 'Runs 30 days' }), 'delay-note'), n: 5, side: 'tr' },
+    { selector: await mark(page.locator('table tbody tr .fa-filter'), 'cond-note'), n: 6, side: 'tr' },
+  ]);
+  await shot(page, `${G}/26-advanced-template`);
+  await clearCallouts(page);
+
+  // ===== 27  Add Task form, automated action + conditions =============================================
+  await page.locator('select[name=task_type]').last().selectOption('action');
+  await page.locator('details summary').last().click();
+  await page.waitForTimeout(400);
+  const addForm = page.locator('form', { has: page.locator('button[name=add_employee_workflow_template_task]') }).first();
+  await addForm.scrollIntoViewIfNeeded();
+  await callout(page, [
+    { selector: await mark(addForm.locator('select[name=task_type]'), 'f-type'), n: 1 },
+    { selector: await mark(addForm.locator('select[name="depends_on[]"]'), 'f-deps'), n: 2, side: 'tr' },
+    { selector: await mark(addForm.locator('input[name=due_offset_days]'), 'f-due'), n: 3, side: 'tr' },
+    { selector: await mark(addForm.locator('select[name=action_type]'), 'f-action'), n: 4 },
+    { selector: await mark(addForm.locator('input[name=delay_days]'), 'f-delay'), n: 5, side: 'tr' },
+    { selector: await mark(addForm.locator('details'), 'f-cond'), n: 6 },
+  ]);
+  await shot(page, `${G}/27-template-task-form`, { selector: await mark(page.locator('.card', { has: page.locator('h6', { hasText: 'Add Task' }) }), 'addtask-card') });
+  await clearCallouts(page);
+
+  // ===== 28  Edit template: Onboarding form ============================================================
+  await setHeight(page, 1100);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.locator('.card-header .dropdown button').first().click();
+  await page.waitForTimeout(300);
+  await openModal(page, page.locator('.dropdown-menu.show a', { hasText: 'Edit Template' }));
+  await callout(page, [
+    { selector: '.modal.show #tmplActive', n: 1, side: 'tr' },
+    { selector: '.modal.show input[name="vars[0][name]"]', n: 2 },
+    { selector: '.modal.show select[name="vars[0][type]"]', n: 3, side: 'tr' },
+    { selector: '.modal.show input[name="vars[1][options]"]', n: 4, side: 'tr' },
+  ]);
+  await shot(page, `${G}/28-template-onboarding-form`, { selector: '.modal.show .modal-content' });
+  await clearCallouts(page);
+  await closeModal(page);
+
+  // ===== 29  Start a workflow for a person: form answers + Preview =====================================
+  await setHeight(page, 1300);
+  const hannahUrl = await personHref(page, 'Hannah Brooks');
+  await goto(page, hannahUrl);
+  await page.locator('#wfTemplateSelect + .ts-wrapper .ts-control').scrollIntoViewIfNeeded();
+  await pickTom(page, '#wfTemplateSelect', 'Role Change');
+  await pickTom(page, '#wfTemplateSelect', 'Office Onboarding');
+  const wf2 = page.locator('.card', { has: page.locator('h5.card-title', { hasText: 'Workflows' }) }).first();
+  await callout(page, [
+    { selector: await mark(wf2.locator('#startWorkflowForm .ts-wrapper').first(), 'sw-select'), n: 1 },
+    { selector: await mark(wf2.locator('fieldset.wf-vars:not([hidden])'), 'sw-form'), n: 2 },
+    { selector: await mark(wf2.locator('button.js-skip-csrf'), 'sw-preview'), n: 3, side: 'tr' },
+    { selector: await mark(wf2.locator('button[name=start_employee_workflow]'), 'sw-start'), n: 4, side: 'tr' },
+  ]);
+  await shot(page, `${G}/29-start-workflow-form`, { selector: await mark(wf2, 'sw-card') });
+  await clearCallouts(page);
+  const hannahId = new URL(hannahUrl, 'http://x').searchParams.get('contact_id');
+
+  // ===== 30  Preview (dry run) =========================================================================
+  await setHeight(page, 1000);
+  await goto(page, '/admin/employee_workflow_templates.php');
+  const tplHref = await page.locator('table tbody tr a', { hasText: 'Office Onboarding with Approvals' }).first().getAttribute('href');
+  const tplId = new URL(tplHref, 'http://x/admin/').searchParams.get('id');
+  await goto(page, `/agent/workflow_preview.php?contact_id=${hannahId}&workflow_template_id=${tplId}&wv=1`);
+  await check(page, { text: ['dry run', 'Manager confirms the first-day plan'] });
+  await callout(page, [
+    { selector: await mark(page.locator('.alert-info'), 'pv-alert'), n: 1 },
+    { selector: await mark(page.locator('table thead th', { hasText: 'Starts' }), 'pv-starts'), n: 2 },
+    { selector: await mark(page.locator('table thead th', { hasText: 'What would happen' }), 'pv-what'), n: 3, side: 'tr' },
+    { selector: await mark(page.locator('button[name=start_employee_workflow]'), 'pv-start'), n: 4, side: 'tr' },
+  ]);
+  await shot(page, `${G}/30-workflow-preview`);
+  await clearCallouts(page);
+
+  // ===== 31  A run with an approval, blocked tasks and a scheduled one ================================
+  await goto(page, hannahUrl);
+  const runHref2 = await page.locator('a[href*="workflow_run.php"]').first().getAttribute('href');
+  await setHeight(page, 1150);
+  await goto(page, '/agent/' + runHref2);
+  await check(page, { text: ['Checklist', 'Waiting for:', 'Scheduled for'] });
+  await callout(page, [
+    { selector: await mark(page.locator('.progress').first(), 'run-progress'), n: 1, side: 'tl' },
+    { selector: await mark(page.locator('input[name=approval_comment]'), 'run-approve'), n: 2 },
+    { selector: await mark(page.locator('.fa-lock').first(), 'run-lock'), n: 3 },
+    { selector: await mark(page.locator('.badge', { hasText: 'Scheduled for' }), 'run-sched'), n: 4, side: 'tr' },
+    { selector: await mark(page.locator('button[name=run_scheduled_workflow_task_now]'), 'run-now'), n: 5, side: 'tr' },
+  ]);
+  await shot(page, `${G}/31-workflow-run-advanced`);
+  await clearCallouts(page);
+
+  // ===== 32  Start for many people: preview =============================================================
+  await setHeight(page, 900);
+  await goto(page, '/admin/bulk_onboarding.php');
+  await check(page, { text: ['Start a workflow for many people'] });
+  await callout(page, [
+    { selector: '#bulkTemplate', n: 1 },
+    { selector: '#bulkEmails', n: 2 },
+    { selector: 'button[name=preview_bulk_onboarding]', n: 3, side: 'tr' },
+  ]);
+  await shot(page, `${G}/32-bulk-start`);
+  await clearCallouts(page);
+
+  // ===== 33  Move department ===============================================================================
+  await goto(page, '/agent/contacts.php?q=Ben+Carter');
+  await page.locator('table tbody tr').first().locator('button.btn-secondary').click();
+  await page.waitForTimeout(300);
+  await openModal(page, page.locator('.dropdown-menu.show a', { hasText: 'Move department' }).first());
+  await pickTom(page, '.modal.show select[name=new_client_id]', 'Production');
+  await callout(page, [
+    { selector: '.modal.show .ts-wrapper', n: 1, side: 'tr' },
+    { selector: '.modal.show input[name=unassign_items]', n: 2, side: 'tr' },
+    { selector: '.modal.show button[name=move_contact_department]', n: 3, side: 'tl' },
+  ]);
+  await shot(page, `${G}/33-move-department`, { selector: '.modal.show .modal-content' });
+  await clearCallouts(page);
+  await closeModal(page);
+
+  // ===== 34  HR requests (agent inbox) ====================================================================
+  await goto(page, '/agent/hr_requests.php');
+  await check(page, { text: ['HR requests'] });
+  await callout(page, [
+    { selector: await mark(page.locator('.btn-group a, .card-header a').filter({ hasText: 'Approved' }), 'hr-tabs'), n: 1, side: 'tr' },
+  ]);
+  await shot(page, `${G}/34-hr-requests`);
   await clearCallouts(page);
 
   await browser.close();

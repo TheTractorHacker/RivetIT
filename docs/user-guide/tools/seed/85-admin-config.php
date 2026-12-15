@@ -57,24 +57,24 @@ $need_manual = !glob($backup_dir . '/itflow_*_manual.zip');
 $need_auto = !glob($backup_dir . '/itflow_*_auto.zip');
 
 if ($need_manual || $need_auto) {
+    // Every backup needs a saved passphrase of at least 16 characters (Admin > Backup > Backup encryption passphrase).
+    $GLOBALS['demo_backup_passphrase'] = 'summit-ridge-demo-passphrase-2026';
+    $pp = mysqli_real_escape_string($mysqli, encryptSetting($GLOBALS['demo_backup_passphrase']));
+    mysqli_query($mysqli, "UPDATE settings SET config_backup_passphrase = '$pp' WHERE company_id = 1");
+    $GLOBALS['config_backup_passphrase'] = $GLOBALS['demo_backup_passphrase'];
     // admin/post/backup.php only defines functions unless a handler flag is present in $_GET/$_POST.
     define('FROM_POST_HANDLER', true);
     $_SERVER['DOCUMENT_ROOT'] = $app;
     chdir($app . '/admin');          // the handler uses ../includes relative requires
     require_once $app . '/admin/post/backup.php';
 
-    // A backup needs an encryption passphrase (Admin > Backup). A fresh demo has none, and that must not abort the whole build.
-    try {
-        if ($need_manual) {
-            $r = build_backup($mysqli, 'manual', $BACKUP_DIR);
-            echo "85-admin-config: stored {$r['name']}\n";
-        }
-        if ($need_auto) {
-            $r = build_backup($mysqli, 'auto', $BACKUP_DIR);
-            echo "85-admin-config: stored {$r['name']}\n";
-        }
-    } catch (\Throwable $e) {
-        echo '85-admin-config: backups skipped (' . $e->getMessage() . ")\n";
+    if ($need_manual) {
+        $r = build_backup($mysqli, 'manual', $BACKUP_DIR);
+        echo "85-admin-config: stored {$r['name']}\n";
+    }
+    if ($need_auto) {
+        $r = build_backup($mysqli, 'auto', $BACKUP_DIR);
+        echo "85-admin-config: stored {$r['name']}\n";
     }
 } else {
     echo "85-admin-config: backups already present\n";
