@@ -31,8 +31,9 @@ $t_completed = !empty($row['task_completed_at']);
 $t_ticket_id = intval($row['task_ticket_id']);
 $t_created_ticket_id = intval($row['task_created_ticket_id'] ?? 0);
 $is_project_task = !$t_ticket_id && $task_project_id;
-$can_delete = lookupUserPermission('module_support') >= 3;
-$can_write = lookupUserPermission('module_support') >= 2;
+$is_personal = !empty($ctx['personal_owner']);   // DB 2.6.257: the owner of a personal to-do may always edit and delete it
+$can_delete = $is_personal || lookupUserPermission('module_support') >= 3;
+$can_write = $is_personal || lookupUserPermission('module_support') >= 2;
 $ready = projectTaskPhase1Ready($mysqli);
 $labels = $ready ? (projectTaskLabelsByTask($mysqli, [$task_id])[$task_id] ?? []) : [];
 if ($task_project_hidden) {   // IT-RT9: the labels of another department's project are that department's: only the global ones show

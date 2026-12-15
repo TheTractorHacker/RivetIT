@@ -99,9 +99,13 @@ if (isset($_POST['edit_project_task'])) {
 
     validateCSRFToken($_POST['csrf_token']);
 
-    enforceUserPermission('module_support', 2);
-
     $task_id = intval($_POST['task_id']);
+
+    // A personal to-do (DB 2.6.257) is edited and deleted by its owner whatever their Tickets level; everything else needs the level
+    if (!projectTaskIsOwnPersonal($mysqli, $task_id, intval($session_user_id))) {
+        enforceUserPermission('module_support', 2);
+    }
+
     $task_name = sanitizeInput($_POST['name']);
     $milestone_id = intval($_POST['milestone_id'] ?? 0);
     $assigned_to = intval($_POST['assigned_to'] ?? 0);
@@ -119,6 +123,12 @@ if (isset($_POST['edit_project_task'])) {
         redirect();
     }
     $client_id = $ctx['client_id'];
+    if (!empty($ctx['personal_owner'])) {   // a personal to-do is not assigned to anyone: nobody else is told about it
+        $assigned_to = 0;
+        foreach (['assigned_to', 'assignees_present', 'assignee_ids'] as $k_) {
+            unset($_POST[$k_]);
+        }
+    }
 
     // IT-RT16: the same rename rule as edit_ticket_task (a project task, or a ticket task opened through this form, can have a client approval too)
     // IT-RT17: and a save that is NOT a rename leaves the stored name byte for byte as it is (it used to write back the strip_tags / trim form of the posted name, which removed '<...>' text
@@ -179,9 +189,13 @@ if (isset($_POST['delete_project_task'])) {
     validateCSRFToken($_POST['csrf_token']);
 
     // Same level as the existing delete_task handler
-    enforceUserPermission('module_support', 3);
-
     $task_id = intval($_POST['task_id']);
+
+    // A personal to-do (DB 2.6.257) is edited and deleted by its owner whatever their Tickets level; everything else needs the level
+    if (!projectTaskIsOwnPersonal($mysqli, $task_id, intval($session_user_id))) {
+        enforceUserPermission('module_support', 3);
+    }
+
 
     $ctx = taskEnforceAccess($mysqli, $task_id);
     if (!$ctx) {
