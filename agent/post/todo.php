@@ -45,6 +45,30 @@ if (isset($_POST['todo_action'])) {
                     $todo->reopen($owner, $id);
                 }
                 break;
+            case 'move':   // the Board: a card dropped on a column. Columns are by when it is due; the last one is Done.
+                $to = (string) ($_POST['to'] ?? '');
+                if ($to === 'done') {
+                    $todo->complete($owner, $id);
+                } elseif (in_array($to, ['overdue', 'today', 'tomorrow', 'week', 'none'], true)) {
+                    $item = $todo->get($owner, $id);
+                    if ($item->isDone()) {
+                        $todo->reopen($owner, $id);
+                    }
+                    $base = strtotime($todo->today() . ' 12:00:00');
+                    $due = match ($to) {
+                        'overdue' => date('Y-m-d', strtotime('-1 day', $base)),
+                        'today' => 'today',
+                        'tomorrow' => 'tomorrow',
+                        'week' => date('Y-m-d', strtotime('+3 days', $base)),
+                        default => null,
+                    };
+                    $todo->update($owner, $id, ['due' => $due]);
+                }
+                if (!empty($_POST['ajax'])) {
+                    http_response_code(204);
+                    exit;
+                }
+                break;
             case 'star':
                 $todo->setStarred($owner, $id, !empty($_POST['starred']));
                 break;
@@ -66,5 +90,5 @@ if (isset($_POST['todo_action'])) {
         flash_alert('Something went wrong. Nothing was changed.', 'error');
     }
 
-    redirect('todo.php');
+    redirect('todo.php' . (in_array($_POST['view'] ?? '', ['list', 'board', 'calendar'], true) ? '?view=' . $_POST['view'] : ''));
 }
