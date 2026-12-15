@@ -15,6 +15,37 @@
     var outputUrl = panel.getAttribute('data-output-url');
     var msg = document.getElementById('rmm-msg');
 
+    // Check trends are filled in after first paint: the page holds a "Loading history" placeholder per check (agent/rmm_check_trends.php returns the cells),
+    // asked for once the Checks card is on screen so a page that never looks at it never pays for the 20 history reads.
+    (function () {
+        var card = document.getElementById('rmm-checks');
+        var slots = card ? card.querySelectorAll('.rmm-trend-slot') : [];
+        if (!card || !slots.length || !window.fetch) { return; }
+        var started = false;
+        function load() {
+            if (started) { return; }
+            started = true;
+            var q = new URLSearchParams({ device_id: deviceId });
+            Array.prototype.forEach.call(slots, function (s) { q.append('keys[]', s.getAttribute('data-key')); });
+            fetch('/agent/rmm_check_trends.php?' + q.toString(), { credentials: 'same-origin', headers: { 'Accept': 'application/json' } })
+                .then(function (r) { return r.json(); })
+                .then(function (d) {
+                    Array.prototype.forEach.call(slots, function (s) {
+                        var html = d && d.cells ? d.cells[s.getAttribute('data-key')] : null;
+                        if (typeof html !== 'string') { s.textContent = 'History unavailable.'; return; }
+                        var td = s.parentNode;
+                        td.innerHTML = html;   // server-built, escaped markup from our own endpoint
+                        if (s.getAttribute('data-offline') === '1') { var t = td.querySelector('.rmm-trend'); if (t) { t.classList.add('rmm-dim'); } }
+                    });
+                })
+                .catch(function () { Array.prototype.forEach.call(slots, function (s) { s.textContent = 'History unavailable.'; }); });
+        }
+        if ('IntersectionObserver' in window) {
+            var io = new IntersectionObserver(function (entries) { if (entries.some(function (e) { return e.isIntersecting; })) { io.disconnect(); load(); } }, { rootMargin: '600px 0px' });
+            io.observe(card);
+        } else { load(); }
+    })();
+
     function say(text, ok, extra) {
         if (!msg) { return; }
         msg.className = 'alert mb-0 alert-' + (ok ? 'success' : 'danger');
