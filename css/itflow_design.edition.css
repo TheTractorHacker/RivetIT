@@ -309,3 +309,7 @@ td.mdm-act form.d-flex { align-items: center; }
 td.mdm-act form.d-flex .form-select { flex: 1 1 auto; min-width: 0; }
 td.mdm-act form.d-flex .btn { flex: 0 0 8.75rem; }
 td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
+
+/* Mobile devices > Users to contacts: the search box, status picker and Filter button wrapped onto three lines on a wide screen,
+   because Bootstrap's flex-wrap utility (!important) beat the page's own nowrap rule. Keep them on one line from desktop width up. */
+@media (min-width: 992px) { .mdm-toolbar > form:first-child { flex-wrap: nowrap !important; } .mdm-toolbar .mdm-search { width: 22rem; flex: 0 1 22rem; min-width: 12rem; } }
