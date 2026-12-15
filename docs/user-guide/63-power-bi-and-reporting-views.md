@@ -6,7 +6,7 @@ New in 26.10: the Administration page **Reporting / Power BI** creates the read-
 
 | | |
 |---|---|
-| **Where to find it** | Administration → Settings → search for **Reporting / Power BI** (press Ctrl+K and type "power bi"), or open `/admin/reporting.php`. The page has no tile on the Settings hub. |
+| **Where to find it** | Administration → Settings → search for **Reporting / Power BI** (press Ctrl+K and type "power bi"), or open `/admin/reporting.php`. The Settings hub has a **Reporting / Power BI** tile under **Access & communication** (since 26.10.84). |
 | **Who can use it** | Administrators only. The views hold every department's data, so a technician restricted to some departments cannot open the page. |
 | **Turn it on** | The views are created by the database update (Administration → Update). Then create the reporting account on this page. The database server must accept connections from the machine that runs Power BI. |
 
@@ -119,9 +119,11 @@ If you moved RMM history to PostgreSQL (see [Administration: the endpoint agent]
 | `rpt_clients` | A department | `client_id`, `client_name`, `created_at`, `archived_at` |
 | `rpt_sites` | A location | `site_id`, `client_id`, `site_name`, `archived_at` |
 | `rpt_assets` | An asset | `asset_id`, `client_id`, `site_id`, `asset_type`, `asset_name`, `asset_status`, `created_at`, `archived_at` |
-| `rpt_tickets` | A ticket (archived ones are left out) | `ticket_id`, `client_id`, `site_id`, `asset_id`, `priority`, `status_name`, `is_open`, `created_at`, `first_response_at`, `resolved_at`, `closed_at`, `sla_applies`, `sla_response_due_at`, `sla_resolution_due_at`, `sla_response_met`, `sla_resolution_met`, `first_response_s`, `resolution_s`, `csat_rating` |
+| `rpt_tickets` | A ticket (archived ones are left out) | `ticket_id`, `client_id`, `site_id`, `asset_id`, `priority`, `status_name`, `is_open`, `created_at`, `first_response_at`, `resolved_at`, `closed_at`, `sla_applies`, `sla_response_due_at`, `sla_resolution_due_at`, `sla_response_met`, `sla_resolution_met`, `first_response_s`, `resolution_s`, `csat_rating`, `is_parked` |
 | `rpt_alert_tickets` | An alert that became a ticket | `alert_id`, `client_id`, `ticket_id` |
 | `rpt_sla` | An SLA policy | `policy_id`, `policy_name`, and response and resolution minutes for low, medium and high priority |
+
+`is_open` is 1 while the ticket has neither a resolved time nor a closed time; it does not look at the status name. `is_parked` (new in 26.10.84 to 26.10.91, database update 2.6.238) is 1 when the ticket's status is marked **Parked** under **Ticket Statuses** (**On Hold** is ticked by the update, and you may change that). Parked tickets are still unresolved, so they stay in `is_open`; the app hides them from dashboards, the default ticket list and open counts, so to match those numbers filter `is_open = 1 AND is_parked = 0`. The update replaces the view in place; existing Power BI reports keep working and the new column appears after a refresh.
 
 The views contain no ticket subject or text, no replies, contact names, serial numbers, vendor details or credentials. They use the product's internal name "client" for what the app calls a department.
 

@@ -4,7 +4,7 @@ RivetIT is not a quality management system. If your company runs a separate qual
 
 | | |
 |---|---|
-| **Where to find it** | **Administration → Quality** and **Administration → Single sign-on provider**, both under **ACCESS** in the left menu. The Quality switch is also in **Settings → Modules** (**Show Quality (quality system integration)**). |
+| **Where to find it** | **Administration → Quality** and **Administration → Single sign-on provider**, both under **ACCESS** in the left menu. The Quality switch is also in **Settings → Modules** (**Show Quality (quality system integration)**). Both entries appear in the side menu only while the Quality switch is on; with it off they are hidden, so switch it on first to reach them. |
 | **Who can use it** | Administrators only. No Read / Modify / Full level applies. People who use Quality are Department Portal logins in the departments you enable. |
 | **Turn it on** | Everything is **off until you turn it on**: the module, the sending and receiving of events, and single sign-on. The Department Portal must be on, people need portal logins, and the Training module should be on if training assignments and completions are to flow. |
 
@@ -16,7 +16,7 @@ RivetIT is not a quality management system. If your company runs a separate qual
 - **RivetIT feeds the QMS**: training assignments and completions, people and departments, as signed events.
 - **One sign-in**: a person who is signed in to the portal presses **Open the quality system** and lands in the QMS already signed in. Passwords, sessions and cookies are never shared. The QMS receives a signed statement of who the person is, once.
 
-New in this release (26.10): the whole Quality module and the single sign-on provider.
+New in this release (26.10): the whole Quality module and the single sign-on provider. Since 26.10.84 the **Quality** and **Single sign-on provider** menu entries are hidden while **Show Quality** is off.
 
 ## A quick tour
 

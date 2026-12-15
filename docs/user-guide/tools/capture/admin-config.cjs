@@ -108,8 +108,15 @@ function refreshDemoRows() {
 (async () => {
   refreshDemoRows();
   const { browser, page } = await launch();
-  await login(page, 'admin');
-  const want = (name) => !ONLY || name.includes(ONLY);
+  // The demo throttles repeated sign-ins; retry a few times, waiting between tries.
+  for (let attempt = 0; attempt < 6; attempt++) {
+    await login(page, 'admin');
+    await goto(page, '/admin/');
+    if (!/login\.php/.test(page.url())) break;
+    console.log('sign-in not accepted yet, waiting 30 s');
+    await page.waitForTimeout(30000);
+  }
+  const want = (name) => !ONLY || ONLY.split(',').some((o) => name.includes(o));
 
   // =====================================================================================================
   // 90 - Settings reference
@@ -313,6 +320,17 @@ function refreshDemoRows() {
     await shot(page, `${G}/25-mail-intake-settings`);
     await clearCallouts(page);
 
+    // Sender authentication fields at the foot of the Mail intake settings card
+    await callout(page, [
+      { selector: 'input[name=mail_auth_authserv_ids]', n: 1, side: 'tr' },
+      { selector: '#mxTrustedSwitch', n: 2 },
+      { selector: '#holdUnenforcedSwitch', n: 3 },
+    ]);
+    await page.setViewportSize({ width: VIEW.width, height: 1600 });
+    await shotEl(page, `${G}/34-mail-sender-authentication`, cardWith('Mail intake settings'));
+    await clearCallouts(page);
+    await page.setViewportSize(VIEW);
+
     await page.evaluate(() => window.scrollTo(0, 0));
     await openModal(page, 'button[data-modal-url*="mailbox_add"]');
     await page.fill('.modal.show input[name=mailbox_name]', 'Finance Requests');
@@ -331,6 +349,20 @@ function refreshDemoRows() {
     await openModal(page, `a[data-modal-url="${editHref}"]`);
     await shotEl(page, `${G}/27-mailbox-edit`, '.modal.show .modal-content', { modal: true });
     await closeModal(page);
+  }
+
+  if (want('mail-routing')) {
+    await goto(page, '/admin/mail_domain_routing.php');
+    await phpErrors(page, 'mail-routing');
+    await needRows(page, 'mail-routing', 2);
+    await callout(page, [
+      { selector: '#routing_client_id', n: 1, side: 'tr' },
+      { selector: '#routing_domain', n: 2, side: 'tr' },
+      { selector: 'button[name=add_mail_domain_routing]', n: 3, side: 'tr' },
+      { selector: 'button[name=remove_mail_domain_routing]', n: 4, side: 'tl' },
+    ]);
+    await shotEl(page, `${G}/35-mail-domain-routing`, '.card >> nth=0');
+    await clearCallouts(page);
   }
 
   if (want('mail-queue')) {
@@ -473,7 +505,9 @@ function refreshDemoRows() {
     await callout(page, [
       { selector: 'button[data-modal-url*="ticket_status_add"]', n: 1, side: 'tr' },
       { selector: 'table thead th:nth-child(3)', n: 2, side: 'tr' },
-      { selector: 'table tbody tr:last-child td:nth-child(1)', n: 3 },
+      { selector: 'table thead th:nth-child(4)', n: 3, side: 'tr' },
+      { selector: 'table thead th:nth-child(5)', n: 4, side: 'tr' },
+      { selector: 'table tbody tr:last-child td:nth-child(1)', n: 5 },
     ]);
     await shotEl(page, `${G}/46-ticket-statuses`, '.card >> nth=0');
     await clearCallouts(page);
@@ -481,7 +515,9 @@ function refreshDemoRows() {
     await openModal(page, 'button[data-modal-url*="ticket_status_add"]');
     await page.fill('.modal.show input[name=name]', 'Waiting on Employee');
     await callout(page, [
-      { selector: '.modal.show #pauses_sla_add', n: 1 },
+      { selector: '.modal.show #closes_ticket_add', n: 1 },
+      { selector: '.modal.show #pauses_sla_add', n: 2 },
+      { selector: '.modal.show #parked_add', n: 3 },
     ]);
     await shotEl(page, `${G}/47-ticket-status-add`, '.modal.show .modal-content', { modal: true });
     await clearCallouts(page);
@@ -560,20 +596,46 @@ function refreshDemoRows() {
       { selector: 'button[data-modal-url*="ticket_template_add"]', n: 1, side: 'tr' },
       { selector: 'table thead th:nth-child(2)', n: 2, side: 'tr' },
     ]);
+    // open the row menu of the first template so the Clone command shows
+    await page.setViewportSize({ width: VIEW.width, height: 1100 });
+    await page.locator('table tbody tr:first-child button[data-bs-toggle=dropdown]').click();
+    await page.waitForSelector('table tbody tr:first-child .dropdown-menu.show');
+    await callout(page, [
+      { selector: 'table tbody tr:first-child .dropdown-menu.show a[href*="clone_ticket_template"]', n: 3, side: 'tl' },
+    ]);
     await shotEl(page, `${G}/55-ticket-templates`, '.card >> nth=0');
     await clearCallouts(page);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(VIEW);
 
     const href = await page.locator('table tbody tr a[href*="ticket_template_details"]:has-text("New Hire IT Setup")').first().getAttribute('href');
     await goto(page, `/admin/${href}`);
     await phpErrors(page, 'ticket-template-details');
     await need(page, 'ticket-template-details', '#tasks');
     await callout(page, [
-      { selector: 'button[data-bs-target="#editTicketTemplateModal"]', n: 1, side: 'tr' },
-      { selector: 'input[name=task_name]', n: 2, side: 'tr' },
-      { selector: '#tasks .drag-handle', n: 3 },
+      { selector: 'a[href*="clone_ticket_template"]', n: 1, side: 'tl' },
+      { selector: 'button[data-bs-target="#editTicketTemplateModal"]', n: 2, side: 'tr' },
+      { selector: 'input[name=task_name]', n: 3, side: 'tr' },
+      { selector: '#tasks .drag-handle', n: 4 },
     ]);
     await shot(page, `${G}/56-ticket-template-details`);
     await clearCallouts(page);
+
+    // The Edit pop-up of a template that carries a worksheet (Shared Printer Setup), cancelled
+    await goto(page, '/admin/ticket_template.php');
+    const prHref = await page.locator('table tbody tr a[href*="ticket_template_details"]:has-text("Shared Printer Setup")').first().getAttribute('href');
+    await goto(page, `/admin/${prHref}`);
+    await page.setViewportSize({ width: VIEW.width, height: 1500 });
+    await page.locator('button[data-bs-target="#editTicketTemplateModal"]').click();
+    await page.waitForSelector('#editTicketTemplateModal.show .modal-content', { timeout: 15000 });
+    await settle(page, 900);
+    await callout(page, [
+      { selector: '#editTicketTemplateModal .form-group:has(select[name=worksheet_template_id]) .input-group', n: 1, side: 'tr' },
+    ]);
+    await shotEl(page, `${G}/65-ticket-template-edit`, '#editTicketTemplateModal .modal-content', { modal: true });
+    await clearCallouts(page);
+    await closeModal(page);
+    await page.setViewportSize(VIEW);
   }
 
   if (want('canned')) {
@@ -588,6 +650,18 @@ function refreshDemoRows() {
     await clearCallouts(page);
   }
 
+  if (want('ticket-automation')) {
+    await goto(page, '/admin/ticket_automation.php');
+    await phpErrors(page, 'ticket-automation');
+    await needRows(page, 'ticket-automation', 3);
+    await callout(page, [
+      { selector: 'a[href*="post.php?clone="]', n: 1, side: 'tl' },
+      { selector: 'a[href*="post.php?toggle="]', n: 2, side: 'tl' },
+    ]);
+    await shotEl(page, `${G}/66-ticket-automation-rules`, '.card >> nth=0');
+    await clearCallouts(page);
+  }
+
   if (want('worksheets')) {
     await goto(page, '/admin/worksheet_template.php');
     await phpErrors(page, 'worksheets');
@@ -596,8 +670,16 @@ function refreshDemoRows() {
       { selector: 'button[data-modal-url*="worksheet_template_add"]', n: 1, side: 'tr' },
       { selector: 'table thead th:nth-child(3)', n: 2, side: 'tr' },
     ]);
-    await shotEl(page, `${G}/58-worksheet-templates`, '.card >> nth=0');
+    await page.setViewportSize({ width: VIEW.width, height: 1100 });
+    await page.locator('table tbody tr:first-child button[data-bs-toggle=dropdown]').click();
+    await page.waitForSelector('table tbody tr:first-child .dropdown-menu.show');
+    await callout(page, [
+      { selector: 'table tbody tr:first-child .dropdown-menu.show a[href*="clone_worksheet_template"]', n: 3, side: 'tl' },
+    ]);
+    await shotEl(page, `${G}/58-worksheet-templates`, ".card >> nth=0", { pad: 90 });
     await clearCallouts(page);
+    await page.keyboard.press('Escape');
+    await page.setViewportSize(VIEW);
 
     const wh = await page.locator('table tbody tr a[href*="worksheet_template_details"]').first().getAttribute('href');
     await goto(page, `/admin/${wh}`);

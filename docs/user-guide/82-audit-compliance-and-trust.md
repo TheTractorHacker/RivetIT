@@ -4,7 +4,7 @@ RivetIT keeps two records of what happened and offers tools to help you prepare 
 
 | | |
 |---|---|
-| **Where to find it** | **Administration → Maintenance → Activity & diagnostics**: **Audit log** and **Audit trail**. **Administration → Settings → Access & communication**: **Compliance** and **Compliance status**. **Compliance framework** (`/admin/compliance_framework.php`) and **Security and trust** (`/admin/security_trust.php`) have no tile on the Settings overview: find them with Ctrl+K (the **Settings** group) or type the address. The public copy of the trust page is at `/trust.php`. |
+| **Where to find it** | **Administration → Maintenance → Activity & diagnostics**: **Audit log** and **Audit trail**. **Administration → Settings → Access & communication**: **Compliance**, **Compliance status**, **Compliance framework** (`/admin/compliance_framework.php`) and **Security and trust** (`/admin/security_trust.php`); the last two got their own tiles in 26.10.84, and Ctrl+K still finds them. The public copy of the trust page is at `/trust.php`. |
 | **Who can use it** | Administrators only. No Read / Modify / Full level applies. |
 | **Turn it on** | Nothing to switch on. Audit recording is always on and cannot be switched off. Compliance status and frameworks need the database update to have run (**Administration → Update**). |
 
@@ -51,6 +51,8 @@ The audit log records who did what: sign-ins, and changes to users, roles, API k
 3. Narrow with **All Departments**, **All Users**, **All Types** and **All Actions**; select the funnel to pick a **Date range**; select a column heading to sort.
 
 Useful searches: a person's name, an address with repeated failed sign-ins, `Failed` or `Blocked`, `Credential` for who viewed or exported credentials, `API` for integration problems. A **Failed login attempt using …** entry has no user, because nobody was signed in. Entries older than **Log retention** disappear. The audit log is read-only.
+
+New in 26.10.84 to 26.10.91: an address blocked after repeated failed sign-ins is written to the log, and so is every refused sign-off step: a client approval answered by someone other than its recipient, or by the person who asked, or after the recipient's e-mail or flags changed; and an attempt to ask a client approval, edit approver contacts or set a portal login without level 3 (the entry ends with "(refused)"). Search for `refused`. Script execution (requests, approvals, refusals, suspensions and outcomes) has its own **Execution audit** page under Managed devices, described in the [RMM guide](52-rmm-policies-scripts-schedules-and-checks.md).
 
 ### Review the audit trail
 
@@ -112,7 +114,7 @@ To record a review: select **Record review** on the item, then fill in **Reviewe
 
 ### Choose or write a compliance framework
 
-A framework is a list of requirements: retention minimums per kind of data, backup age, off-site copy, encryption and restore tests. Nothing changes until you select one. Open **Compliance framework** with Ctrl+K or at `/admin/compliance_framework.php`; the page has a **Compliance status** button to go back.
+A framework is a list of requirements: retention minimums per kind of data, backup age, off-site copy, encryption and restore tests. Nothing changes until you select one. Open **Compliance framework** from its tile on the Settings hub (or with Ctrl+K, or at `/admin/compliance_framework.php`); the page has a **Compliance status** button to go back.
 
 ![The Compliance framework page with the Selected framework list, Select, and the retention minimums panel marked 1 to 3](images/admin-accounts/28-compliance-framework.png)
 

@@ -1,6 +1,6 @@
 # RivetIT user guide
 
-How each part of RivetIT works, one topic per page, with screenshots. This guide describes release **26.10** (the beta line) of RivetIT, an internal IT operations platform: service desk, documentation, assets, training, managed devices, reporting, an employee portal, automation and administration.
+How each part of RivetIT works, one topic per page, with screenshots. This guide describes release **26.10** (the beta line), updated to **26.10.91** (database version 2.6.254), of RivetIT, an internal IT operations platform: service desk, documentation, assets, training, managed devices, reporting, an employee portal, automation and administration.
 
 Every page has the same shape: what the feature is for, where to find it, who can use it, a screenshot tour with numbered call-outs, step-by-step tasks, a reference section and tips. If you only want pictures, the [visual tour](visual-tour.md) shows every area on one page.
 
@@ -159,7 +159,7 @@ Looking for what a single setting does? The [settings reference](reference/READM
 - **Words in bold** are labels exactly as they appear on screen, for example **New Ticket**. An arrow shows a menu path: Administration → Settings → **Modules**.
 - **Numbered call-outs.** Screenshots carry red numbered badges. The text below the picture says what each one points to, as **(1)**, **(2)** and so on.
 - **Who can use it.** Each page names the permission module and the level it needs (Read, Modify or Full). Administrators can see everything; other roles see only what an administrator has granted. See [Roles and what you see](01-signing-in-and-the-app-shell.md#roles-and-what-you-see).
-- **New in 26.10.** Where a feature is new or changed since the previous guide (release 26.10.14), the page says so.
+- **New in 26.10.** Where a feature is new or changed since the previous guide (release 26.10.14), the page says so. Items that arrived in 26.10.84 to 26.10.91 are marked the same way and the guide has been brought up to 26.10.91.
 - **Notes about odd behaviour.** Where the application does something surprising, the page says so plainly in a **Note**, so you do not lose time wondering whether you did something wrong.
 - **UNVERIFIED LIVE.** Some features need an outside service (Microsoft 365, Odoo, Slack, real endpoint agents, mail servers). The guide documents them from the application's own screens with example data and marks anything it could not test against the live service.
 - **Names.** RivetIT calls a client a **Department**, an employee a **Person**, and a member of IT staff an **Agent**.

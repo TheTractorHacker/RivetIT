@@ -29,8 +29,8 @@ call-outs, so they are still present here:
   scheduled job to edit, so the dialog is reconstructed from the application's markup.
 - Rows marked as example data (mail servers, Microsoft/Odoo links, endpoint devices, webhooks, Remote MCP) are
   seeded demo rows, not live connections.
-- Real-looking placeholder values are replaced with invented ones, the installation ID on the Telemetry page is
-  blanked, and a few forms are filled with illustrative text (nothing is saved).
+- Real-looking placeholder values are replaced with invented ones, and a few forms are filled with illustrative text
+  (nothing is saved).
 - Some pictures are crops of one card or pop-up rather than the whole page, as in the guide.
 - Times and dates ("2 days ago", early October 2026) come from the demo clock when the picture was taken, so they can
   differ slightly from the guide's pictures.

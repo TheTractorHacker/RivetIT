@@ -39,12 +39,18 @@ async function closeModal(page) {
     ['08-custom-fields', '/admin/settings_custom_fields.php', false],
     ['09-custom-links', '/admin/custom_link.php', false],
     ['12-access-modules', '/admin/modules.php', false],
+    ['13-it-department', '/admin/settings_it_department.php', false],
+    ['14-rivetdocs', '/admin/settings_rivetdocs.php', false],
   ];
+  const ONLY = process.env.ONLY || '';
   for (const [name, url, full] of pages) {
+    if (ONLY && !ONLY.split(',').some((o) => name.includes(o))) continue;
     await goto(page, url);
     await check(page, name);
     await shot(page, `${G}/${name}`, { fullPage: full });
   }
+
+  if (ONLY) { await browser.close(); if (problems.length) { console.error('PROBLEMS:\n - ' + problems.join('\n - ')); process.exit(1); } console.log('reference-general: ONLY shots OK'); return; }
 
   // Appearance, with call-outs the text refers to
   await goto(page, '/admin/settings_appearance.php');

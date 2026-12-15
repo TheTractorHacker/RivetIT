@@ -78,7 +78,8 @@ def main():
         '# Visual tour',
         '',
         'A picture-first walk through RivetIT, module by module. Each picture links to the page that explains it. '
-        'Numbered red badges mark the controls the text describes. The company, people and numbers are made up.',
+        'Numbered red badges mark the controls the text describes. The company, people and numbers are made up. '
+        'The pictures show release 26.10.91.',
         '',
         'Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if you want words as well. The full list of pages is in the [guide index](README.md).',
         '',
@@ -86,7 +87,12 @@ def main():
     total = 0
     for heading, keys in SECTIONS:
         out += [f'## {heading}', '']
+        # pages added later as NNb-*.md / NNc-*.md follow their base page automatically
+        expanded = []
         for key in keys:
+            expanded.append(key)
+            expanded += sorted(k for k in pages if k not in keys and re.match(r'^' + key + r'[bc]$', k))
+        for key in expanded:
             if key not in pages:
                 continue
             name, title, shots = pages[key]

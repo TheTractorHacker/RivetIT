@@ -4,7 +4,7 @@ Part B of the chapter that starts in [part A](04-users-roles-and-security-a.md) 
 
 ## Single sign-on provider
 
-**Where:** Administration → Single sign-on provider. **Permission:** Administrator. **Turn on:** the switch on the page; the server's base URL must be set (it forms the issuer address).
+**Where:** Administration → Single sign-on provider (the menu entry is shown only while **Show Quality** is on in Settings → Modules). **Permission:** Administrator. **Turn on:** the switch on the page; the server's base URL must be set (it forms the issuer address).
 
 Here RivetIT is the sign-in provider for your separate quality system (Datum). The page also lists addresses to give that system, the signing key and recent sign-in activity.
 
@@ -33,7 +33,7 @@ Here RivetIT is the sign-in provider for your separate quality system (Datum). T
 
 ## Quality
 
-**Where:** Administration → Quality. **Permission:** Administrator. **Turn on:** this page is the master switch (also in Settings → Modules); everything is off until you turn it on.
+**Where:** Administration → Quality (the menu entry is shown only while **Show Quality** is on in Settings → Modules; switch it on there first). **Permission:** Administrator. **Turn on:** this page is the master switch (also in Settings → Modules); everything is off until you turn it on.
 
 ![The Quality module and schedule form](../images/admin-accounts/31-quality-health-and-module.png)
 
@@ -116,7 +116,7 @@ Actions on this page without fields: **Save snapshot**, **Printable report**, **
 
 ## Compliance framework
 
-**Where:** no tile on Settings; open it with Ctrl+K (type "framework") or the address `/admin/compliance_framework.php`. **Permission:** Administrator. **Turn on:** none; needs the database update that adds the framework tables.
+**Where:** Administration → Settings → Access & communication → **Compliance framework** (a tile since 26.10.84); Ctrl+K (type "framework") or the address `/admin/compliance_framework.php` also work. **Permission:** Administrator. **Turn on:** none; needs the database update that adds the framework tables.
 
 A framework is a list of requirements (retention minimums, backup age, off-site copy, encryption, restore tests). Nothing changes until you select one; then its requirements are checked on Compliance status and its retention minimums are enforced.
 

@@ -1,6 +1,6 @@
 # General, appearance, modules and custom fields: settings reference
 
-This chapter lists every setting on the general pages of **Administration → Settings**: company details, language and region, theme, appearance, defaults, modules, calendar sync, custom fields and custom links. It also covers the read-only **Access Modules** list. The task-based walk-through is in [Administration: Settings Reference](../90-settings-reference.md); this chapter is the complete list behind it.
+This chapter lists every setting on the general pages of **Administration → Settings**: company details, IT department details, language and region, theme, appearance, defaults, modules, RivetDocs, calendar sync, custom fields and custom links. It also covers the read-only **Access Modules** list. The task-based walk-through is in [Administration: Settings Reference](../90-settings-reference.md); this chapter is the complete list behind it.
 
 **How to read this chapter.** Each page has a table with one row per setting: the name as it appears on screen, the real default, and a one-line explanation. A few settings can lose data, change who can sign in, or are hard to get right without noticing a problem. Those carry a **Details** link to a longer block below the table.
 
@@ -50,6 +50,28 @@ Click **Save company details** to apply. Saving writes one audit-log line ("edit
 - **Example:** Tenant ID `00000000-0000-0000-0000-000000000000` (example data), default domain `summitridge.example`.
 - **If set badly:** Nothing visible happens, so a wrong value goes unnoticed until a later release starts using it. Fill them in with correct values anyway, and configure sync under [Directory, Entra, Intune and Odoo](../102-directory-entra-intune-and-odoo.md).
 - **See also:** [Directory, Entra, Intune and Odoo](../102-directory-entra-intune-and-odoo.md). Not verified: whether a future update reads these fields (code search of `admin/`, `src/`, `agent/`, `includes/`, `cron/`).
+
+## IT department details
+
+**Where:** Administration → Settings → General → **IT department details**. **Permission:** Administrator. **Turn on:** nothing to enable; run the database update (Administration → Update) before the first save, otherwise the page shows a warning and **Save** is disabled. New in 26.10.84 to 26.10.91.
+
+![The IT department details page](../images/reference/general/13-it-department.png)
+
+*Figure 13: IT department details. Four optional fields: name, phone, email and hours.*
+
+| Setting | Default | What it does, and when to change it |
+|---|---|---|
+| **Name** <!--f:settings_it_department.php#name--> | Empty | Who people should contact for IT help, for example "IT Help Desk". Up to 100 characters. |
+| **Phone** <!--f:settings_it_department.php#phone--> | Empty | Phone number or extension, free text, up to 40 characters. |
+| **Email** <!--f:settings_it_department.php#email--> | Empty | Help desk address. Must be a valid email address when filled in. Up to 200 characters. |
+| **Hours** <!--f:settings_it_department.php#hours--> | Empty | Optional opening hours, for example "Mon-Fri 7am-5pm". Up to 200 characters. |
+
+#### IT department details
+- **What it affects:** the "Need help?" box of the Onboarding Packet PDF. When any of the four fields is filled in, the box shows these values instead of the company details. Company details stay as they are everywhere else.
+- **Default:** all four empty, so the packet falls back to the company details.
+- **Example:** Name "IT Help Desk", phone "ext. 4357", email `it@summitridge.example`, hours "Mon-Fri 7am-5pm".
+- **If set badly:** a wrong phone or email is printed on every packet handed to new hires. Tags and line breaks are stripped and runs of spaces become one space on save. A value over its limit or an invalid email is refused with a message and nothing is saved.
+- **See also:** [Onboarding and offboarding workflows](../23-people-import-lifecycle-workflows-and-org-chart.md).
 
 ## Language & region
 
@@ -212,6 +234,26 @@ Click **Save** to apply to everyone at once. A switch hides pages; it never dele
 - **Example:** Switch on only after you have set the issuer and audience on **Settings → Remote MCP**.
 - **If set badly:** On without the provider configured gives AI clients errors, not data. The page itself says live OAuth testing is still pending.
 - **See also:** [AI and Remote MCP](../103-ai-and-remote-mcp.md).
+
+## RivetDocs
+
+**Where:** Administration → Settings → Access & communication → **RivetDocs**. **Permission:** Administrator. **Turn on:** nothing to enable. **Known problem in 26.10.91:** the page's code says its two settings are added by database update 2.6.151, but no database update in this release creates them. On a database that lacks them the page shows only the notice **Run the database update first (Administration → Update)** and no form, and running the update does not change that, so the settings below cannot be saved yet (checked on the demo at database version 2.6.254).
+
+![The RivetDocs page](../images/reference/general/14-rivetdocs.png)
+
+*Figure 14: RivetDocs as it opens on the demo: the Off badge and the "Run the database update first" notice. The form (a switch and an address box) is shown only when the two settings exist in the database.*
+
+| Setting | Default | What it does, and when to change it |
+|---|---|---|
+| **Show the RivetDocs link on client pages** <!--f:settings_rivetdocs.php#rivetdocs_enabled--> | Off | Adds an **Open in RivetDocs** link to each department page. [Details](#rivetdocs-link). |
+| **RivetDocs address** <!--f:settings_rivetdocs.php#rivetdocs_url--> | Empty | The web address people use to open RivetDocs, for example `https://docs.example.com`. Only http and https; up to 255 characters. [Details](#rivetdocs-link). |
+
+#### RivetDocs link
+- **What it affects:** RivetDocs is an optional, separate documentation app; RivetIT does not need it. When the switch is on and an address is set, the link goes to the RivetDocs company list filtered by the department name. Nothing is sent to RivetDocs from this page and no passwords are shared. To pull departments, assets and contacts into RivetDocs, add this install in RivetDocs under Admin → Integrations, with this install's address and an API key from **API Keys**.
+- **Default:** off, no address.
+- **Example:** address `https://docs.summitridge.example`, switch on.
+- **If set badly:** the address is normalised (lower case, no trailing slash) and refused if it has a user name, password, query, fragment or spaces. You cannot turn the link on without an address. Saving writes an audit entry.
+- **See also:** [API getting started](../110-api-getting-started.md).
 
 ## Calendar sync
 

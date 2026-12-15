@@ -152,7 +152,7 @@ All three interval fields accept 0 to 1440 minutes.
 | **Release channel** (Production / Beta) <!--f:update.php#release_channel--> | Production (a new install follows the branch it is on) | Which branch **Update App** follows. Production for a live system; Beta only for a test server. [Details](#release-channel) |
 
 #### Release channel
-- **What it affects:** which code **Update App** installs: Production follows `origin/main` (tested, stable); Beta follows `origin/beta` (new features first, may be unfinished). Saving only records the choice; nothing installs until you run an update, and then the server switches to that branch.
+- **What it affects:** which code **Update App** installs: Production follows `origin/production` (tested, stable; the branch was called `main` before 26.10.84, and a server already on Production renames its local branch once: `git fetch origin && git branch -m main production && git branch -u origin/production production`); Beta follows `origin/beta` (new features first, may be unfinished). Saving only records the choice; nothing installs until you run an update, and then the server switches to that branch.
 - **Default:** Production. The code stores `production` for new settings, and when the setting is empty it is derived from the branch the server runs on.
 - **Example:** a staging server on Beta, the live server on Production, so you see changes before they reach live.
 - **If set badly:** moving a live server to Beta means unfinished work reaches your users. Switching never installs older code: a switch that would go backwards is refused. Take a backup before the next update.

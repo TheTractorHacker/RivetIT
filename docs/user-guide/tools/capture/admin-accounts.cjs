@@ -8,7 +8,10 @@
 // post.php handler is attempted. Needs the demo data from seeds 80-admin-accounts.sql, 82-audit-compliance.php and 83-quality-sso.php.
 // Output: docs/user-guide/images/admin-accounts/NN-slug.png
 
-const { launch, login, goto, shot, callout, clearCallouts, settle, BASE } = require('../lib.cjs');
+const { launch, login, goto, shot: realShot, callout, clearCallouts, settle, BASE } = require('../lib.cjs');
+// ONLY=14-,19- re-takes just the pictures whose names (after the group folder) start with one of the prefixes; the rest of the walk still runs but writes nothing.
+const ONLY = (process.env.ONLY || '').split(',').map((x) => x.trim()).filter(Boolean);
+const shot = (page, rel, opts) => (ONLY.length && !ONLY.some((o) => rel.split('/').pop().startsWith(o)) ? Promise.resolve() : realShot(page, rel, opts));
 const { execFileSync } = require('child_process');
 
 const G = 'admin-accounts';
@@ -409,6 +412,7 @@ async function card(page, selector, rel) {
       { selector: '#oidc_link_by_email', n: 5, side: 'tl' },
       { selector: '#oidc_agent_enabled', n: 6, side: 'tl' },
       { selector: '#oidc_issuer', n: 7, side: 'tr' },
+      { selector: '#oidc_private_hosts_allow', n: 8, side: 'tr' },
     ]);
     await shot(page, `${G}/19-identity-provider`, { fullPage: true });
     await clearCallouts(page);

@@ -107,15 +107,19 @@ The checks cover: PHP can run `git`, git is installed, the folder is a git check
 
 ![The Release channel card with numbered call-outs](images/admin-config/79-update-channel.png)
 
-*Figure 9 — Release channel. (1) **Production**: tested, stable releases, recommended for a live system; it follows `origin/main`. (2) **Beta**: early access, may include unfinished work; use it on a test server; it follows `origin/beta`. (3) **Save channel**.*
+*Figure 9 — Release channel. (1) **Production**: tested, stable releases, recommended for a live system; it follows `origin/production`. (2) **Beta**: early access, may include unfinished work; use it on a test server; it follows `origin/beta`. (3) **Save channel**.*
 
 After you save a channel, **Update App** moves the server to that channel's branch. Switching never installs older code: a switch that would go backwards is refused. Take a backup first.
+
+New in 26.10.84 to 26.10.91: the Production channel follows the git branch `production`, which was called `main` before. New installs already use it. A server that was already on the Production channel needs this one step on the server after the update (it cannot be done from the page): `git fetch origin && git branch -m main production && git branch -u origin/production production`. Servers on Beta are not affected.
 
 ![The Update history card](images/admin-config/80-update-history.png)
 
 *Figure 10 — Update history, newest first: **App**, **Database** and **Channel** entries read from the activity log. The log does not record version numbers.*
 
 If the web server needs a new route after an update (for example for Remote MCP sign-in), a yellow notice appears with the command to run; see **Server status & tasks** below.
+
+A second yellow notice, **Server step required**, appears only when it applies: when a backup or restore-drill timer on the server still runs its script from the web folder, or the root-owned copy of the tooling is behind this install's. Its command now uses this install's own deploy folder and the account PHP runs as. With neither condition true, nothing is shown. Until the step is done the nightly backup fails and the Backup page shows it as failed.
 
 ### Scheduled jobs (cron)
 

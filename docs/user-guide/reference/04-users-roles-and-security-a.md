@@ -276,7 +276,7 @@ Role names, the admin switch and per-module levels are on the role pop-ups and a
 
 ![The Identity provider page](../images/admin-accounts/19-identity-provider.png)
 
-*Figure 10: The Identity provider page: Microsoft Entra on top, OpenID Connect below.*
+*Figure 10: The Identity provider page: Microsoft Entra on top, OpenID Connect below, including the optional **Internal identity provider hosts** box (8).*
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
@@ -287,13 +287,15 @@ Role names, the admin switch and per-module levels are on the role pop-ups and a
 | **Require the provider to confirm the email is verified** <!--f:identity_provider.php#oidc_require_verified_email--> | On | Refuses first-sign-in linking unless the provider says the e-mail is verified. [Details](#openid-connect-switches). |
 | **Let agents sign in with company SSO** <!--f:identity_provider.php#oidc_agent_enabled--> | Off | Adds a company SSO button to the technician sign-in page. [Details](#openid-connect-switches). |
 | **Issuer URL** <!--f:identity_provider.php#oidc_issuer--> | empty | The exact issuer from the provider's discovery document. HTTPS only, up to 255 characters. |
+| **Internal identity provider hosts (optional)** <!--f:identity_provider.php#oidc_private_hosts_allow--> | empty | Exact host names (comma separated, up to 10, up to 500 characters) of an identity provider that runs on an internal address. By default RivetIT only contacts a provider on a public internet address; a listed host is allowed to resolve to a private address. [Details](#openid-connect-switches). |
 | **Client ID** <!--f:identity_provider.php#oidc_client_id--> | empty | The client ID your provider issued for RivetIT. Up to 255 characters. |
 | **Client secret** <!--f:identity_provider.php#oidc_client_secret--> | empty | The client secret, stored encrypted. Leave blank to keep the saved one. |
 
 #### OpenID Connect switches
 
 - **What they affect:** **Enable** needs a valid issuer, client ID and secret, and RivetIT fetches the provider's discovery document before saving; if it cannot, it refuses and nothing is enabled. Register `https://<your address>/client/login_oidc.php` as the redirect address at the provider (shown on the page).
-- **Default:** enable off, link-by-email off, require-verified on, agent sign-in off.
+- **Default:** enable off, link-by-email off, require-verified on, agent sign-in off, internal hosts empty.
+- **Internal identity provider hosts:** every request RivetIT makes to the provider (discovery, keys, token, user info) goes to a vetted address, and redirects are never followed. A host that resolves to a private, loopback, link-local, carrier-grade NAT or cloud-metadata address is refused unless you list its exact host name here (for example `sso.corp.example`); a listed host is still pinned to the address RivetIT resolved. Leave it empty for a provider on the public internet. List only hosts you control.
 - **Example:** Keycloak at an example issuer: tick **Enable**, leave **Require verified** on. Link each Department login to the provider subject on Users, or tick **Link by email** for a first sign-in link.
 - **If set badly:** with **Require verified** off, anyone who can set their e-mail at the provider to a blank login's address can claim that login. Turn it off only when your provider sends no verified flag (Authentik sends false by default) and only administrators edit e-mails there. **Agent sign-in:** administrators always keep local sign-in and cannot use it; an agent's two-factor code is still asked after SSO; the vault stays locked until they use their password or a passkey.
 - **See also:** [OpenID Connect (Department Portal)](../81-sign-in-security-and-single-sign-on.md#openid-connect-department-portal), [Agents and company single sign-on](../81-sign-in-security-and-single-sign-on.md#agents-and-company-single-sign-on).

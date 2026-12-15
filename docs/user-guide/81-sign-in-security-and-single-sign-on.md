@@ -68,7 +68,12 @@ Each person sets up two-factor, passkeys and **recovery codes** under **Account 
 
 Department Portal passwords have their own, shorter rule (8 characters minimum, set in the department login pop-up).
 
-Other protections work without settings: fifteen failed sign-ins from one address in 10 minutes block that address, and the block is written to the audit log.
+Other protections work without settings:
+
+- **Address block.** Fifteen failed sign-ins from one address (an IPv4 address or an exact IPv6 address) in 10 minutes block that address, and the block is written to the audit log. A whole IPv6 /64 network is blocked only after 60 failures, so one noisy host does not shut out a shared network at once. Opening the sign-in page alone is never blocked.
+- **Per-account budgets.** Each account also has its own limit on failed passwords and on failed second-factor codes within a few minutes. Web and mobile-app sign-ins are counted separately.
+- **Known addresses.** An address that has signed in to an account before (within 30 days) is let through to that account's own limits. RivetIT keeps this "signed in from here before" list in its database (the `login_recognition` table: account, address and last-seen time, kept 31 days), so it works even when Redis is off. A password change by the account owner keeps only the address it was made from; an administrator reset, a disable, "sign out everywhere" and an MFA or passkey change clear them all.
+- **Shared networks.** The per-address limit (30 password steps per 5 minutes) still applies to names nobody has signed in to from that address before. Behind one office address or a shared /64, a noisy machine can make its neighbours' sign-ins to unrecognised accounts wait up to 5 minutes.
 
 ### Log retention and permanent deletes
 
@@ -106,9 +111,9 @@ Every sign-in is recorded with an address. Behind a proxy or load balancer the a
 
 *Figure 4 — The Identity providers page as it ships: both providers show as not set up.*
 
-![The Identity providers page with example values: status chips, Microsoft client ID and secret, the OpenID Connect switches and the issuer marked 1 to 7](images/admin-accounts/19-identity-provider.png)
+![The Identity providers page with example values: status chips, Microsoft client ID and secret, the OpenID Connect switches and the issuer and the internal-hosts box marked 1 to 8](images/admin-accounts/19-identity-provider.png)
 
-*Figure 5 — The same page with example values (not a live connection). (1) Status chips. (2) **MS Entra OAuth App (Client) ID**. (3) **MS Entra OAuth Secret**; a saved secret is never shown again and its box says **Saved — leave blank to keep**. (4) **Enable company SSO sign-in**. (5) **Link logins on first sign-in by email**. (6) **Let agents sign in with company SSO**. (7) **Issuer URL**.*
+*Figure 5 — The same page with example values (not a live connection). (1) Status chips. (2) **MS Entra OAuth App (Client) ID**. (3) **MS Entra OAuth Secret**; a saved secret is never shown again and its box says **Saved — leave blank to keep**. (4) **Enable company SSO sign-in**. (5) **Link logins on first sign-in by email**. (6) **Let agents sign in with company SSO**. (7) **Issuer URL**. (8) **Internal identity provider hosts (optional)**.*
 
 **UNVERIFIED LIVE.** The demo has no Microsoft tenant or identity provider, so these steps are written from the code and the product's own setup notes, not from a live sign-in.
 
@@ -126,6 +131,7 @@ Use this for Authentik, Keycloak, Ory Hydra or another provider that supports th
 
 1. In your provider, create a confidential client with the authorization-code flow, PKCE S256 and the `openid` scope. Register the exact redirect address shown on the page (your address followed by `/client/login_oidc.php`); wildcards are not allowed.
 2. In RivetIT, tick **Enable company SSO sign-in**. Enter the **Issuer URL** (HTTPS, exactly as in the provider's discovery document), **Client ID** and **Client secret**, and select **Save OpenID Connect**. Saving with the switch on checks the provider's discovery document and refuses to enable if it cannot be read.
+   If your provider runs on an internal address (a private network, not the public internet), RivetIT refuses to contact it by default. Type its exact host name, for example `sso.corp.example`, in **Internal identity provider hosts (optional)** (comma separated, up to 10) before you save. Anything not listed that resolves to a private, loopback, link-local or cloud-metadata address stays refused.
 3. Link each person. Either edit their department login, set **Sign-in method** to **OpenID Connect** and paste their **OpenID Connect subject (sub)** from the provider; or tick **Link logins on first sign-in by email**, leave the subject blank, and the first sign-in links the matching email. After linking, only the subject is used, so later email changes never matter.
 4. Keep **Require the provider to confirm the email is verified** on unless your provider cannot send that flag (Authentik sends false by default); with it off, anyone who can set their provider email to a blank login's email can claim that login.
 

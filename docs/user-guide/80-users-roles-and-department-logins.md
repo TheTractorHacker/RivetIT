@@ -218,7 +218,7 @@ Three roles exist from the start: **Administrator**, **Technician** and **Accoun
 
 ![The role editor's Permissions tab with the preset box, the level buttons, the help line, more RMM permissions and the sidebar preview marked 1 to 5](images/admin-accounts/14-role-permissions.png)
 
-*Figure 14 — The Permissions tab. (1) **Start from…**. (2) The level buttons. (3) What the chosen level allows. (4) **More RMM permissions**. (5) **This role will see**, the sidebar preview. The **Sales** and **Financial** rows belong to billing features that are not covered here and are left out of the picture.*
+*Figure 14 — The Permissions tab. (1) **Start from…**. (2) The level buttons. (3) What the chosen level allows. (4) **More RMM permissions** (seven rows, closed here; it holds **RMM final approval** and **RMM execution control**). (5) **This role will see**, the sidebar preview. The **Sales** and **Financial** rows belong to billing features that are not covered here and are left out of the picture.*
 
 Then give the role to people with **Users → Edit → Role**. A grey badge such as **RMM is off** next to a module means it is switched off in **Settings → Modules**: you can set the level, but it does nothing until the module is on.
 
@@ -246,10 +246,12 @@ Each module has a level: **None**, **Read**, **Modify** or **Full** (0 to 3 in t
 | **Training kiosk** | See kiosk devices and each person's PIN status. | Also unlock PINs, print PIN slips and clear kiosk cooldowns. | Also set up, reissue and revoke kiosk devices. |
 | **RMM devices** | View the RMM dashboard, devices, checks and the network page. | Also edit checks and run patch scans and installs. | Same as Modify. |
 | **RMM scripts** | View the script library. | Also run saved scripts and reboot devices. | Also add, edit, import and delete scripts, and run free-form scripts (scripts run as SYSTEM). |
+| **RMM execution control** | Read the script execution audit trail (**Execution audit**). | Also suspend and resume script execution, the emergency stop (**Execution control**). | Same as Modify. |
 
 Notes on the table:
 
 - **Tickets, assets & docs** also opens the Service Desk, Work, Knowledge and Infrastructure menus, and already includes **Assets**; give **Assets** alone to someone who only handles equipment.
+- **Departments** and **Tickets, assets & docs** at **Modify** (level 2) are not enough for the contact details that decide who can sign off client work. Editing a contact's e-mail address or its primary, technical or billing flags, adding a contact with one of those flags, and creating or changing a contact's portal login (typed password, e-mail, sign-in method) all need level 3 in **both** modules. At level 2 the rest of the form still saves, and the page names what was held back. Asking a client for sign-off also needs Tickets, assets & docs at level 3. A client approval can only be answered by the recipient it was addressed to, never by the person who asked; see [Recurring requests, catalog and approvals](12-recurring-requests-catalog-and-approvals.md).
 - **Credentials** shows in the main menu only together with Tickets, assets & docs (Read). **Read** is enough to reveal and copy every password one at a time; the CSV export needs **Full**. Reveals are rate-limited and written to the audit log (see the [sign-in security guide](81-sign-in-security-and-single-sign-on.md#staff-passwords-and-sessions)).
 - **Knowledge base**, **Training** and **Training kiosk** also need their module on. Administrators use **Administration → Settings → Training**; people with Training at Full but no admin access use **Training → Training settings**.
 - **Training kiosk**: **Devices & PINs** sits inside the Training menu, so the role also needs Training at Read or higher. PIN slips show learners' PINs, so grant Modify with care. See the [Training overview](40-training-overview-and-permissions.md).
@@ -264,6 +266,9 @@ Some permissions are switches (**Off** or **On**):
 | **Acknowledge RMM alerts** | The person can acknowledge and resolve alerts. Otherwise alerts are view-only. |
 | **RMM sync** | The person can start syncs with the RMM and network integrations (**Sync now**). |
 | **RMM remote connect** | The person can open remote sessions, reboot devices and run commands. |
+| **RMM final approval** | The person can give the last approval of a System script run asked for by a technician, when the approval chain is on (**Managed devices → Automation → Execution control**). Administrators always may. Nobody approves their own request. |
+
+**RMM final approval** is a switch. **RMM execution control** is not: it has two levels (Read, Modify) and is listed in the table above. Both sit under **More RMM permissions** in the role editor. See [RMM policies, scripts, schedules and checks](52-rmm-policies-scripts-schedules-and-checks.md) for the approval chain and the execution pages.
 
 ### Module-only logins
 

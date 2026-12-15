@@ -139,6 +139,8 @@ The **Needs** column names the role permission (see [Users, roles and department
 
 #### Tickets (19)
 
+Ticket widgets count a ticket as open only when it is unresolved, not archived and not in a **Parked** status. Parked is a tick box on **Administration → Ticket Statuses** (**On Hold** is ticked by the 26.10.84 to 26.10.91 update); tickets in a parked status are hidden from these widgets and from the stat cards, but stay in search and in single-ticket views. See [Ticketing setup](92-ticketing-setup-templates-and-categories.md).
+
 | Widget | What it shows | Size | Chart | Needs |
 |---|---|---|---|---|
 | **Open tickets by status** | Open tickets (not resolved, closed or archived) counted per status. | Medium | List, Bar, Pie | T |
