@@ -23,7 +23,7 @@ require_once __DIR__ . '/rmm_bootstrap.php';
 use ITFlow\Platform\PlatformSettings;
 
 /** Where "Download Rivet Console" points until an administrator sets console_download_url. */
-const RIVET_CONSOLE_DEFAULT_DOWNLOAD_URL = 'https://github.com/TheTractorHacker/rivet-mesh/releases/latest';
+const RIVET_CONSOLE_DEFAULT_DOWNLOAD_URL = 'https://github.com/TheTractorHacker/rivet-console/releases/latest';
 
 /** platform_settings key of the download link. */
 const RIVET_CONSOLE_DOWNLOAD_KEY = 'console_download_url';
@@ -40,7 +40,7 @@ function rivetConsoleValidateDownloadUrl(string $raw): array
     if ($v === '') {
         return ['', null];
     }
-    $bad = 'console_download_url must be an https address such as https://github.com/TheTractorHacker/rivet-mesh/releases/latest (no user name, query or fragment).';
+    $bad = 'console_download_url must be an https address such as https://github.com/TheTractorHacker/rivet-console/releases/latest (no user name, query or fragment).';
     if (strlen($v) > 255 || preg_match('/[\x00-\x20"<>\\\\^`{|}]/', $v) === 1) {
         return [null, $bad];
     }
