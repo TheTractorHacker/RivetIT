@@ -925,7 +925,7 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
                     if ($__failed && !$gone) { ?><div class="small text-danger" title="This device will not be offered these versions again until the failure is cleared"><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Update to <?= $h(implode(', ', $__failed)) ?> failed<?= !empty($__us['last']['detail']) ? ': ' . $h((string) $__us['last']['detail']) : '' ?></div><?php } ?></td>
                 <td><?= $d['asset_id'] ? '<a href="/agent/asset_details.php?asset_id=' . (int) $d['asset_id'] . '">' . $h($d['asset_name'] ?? ('#' . $d['asset_id'])) . '</a>' : '<span class="text-muted">none</span>' ?>
                     <?php if (($d['asset_name'] ?? null) !== null && strcasecmp($d['asset_name'], $d['hostname']) !== 0) { echo '<div class="small text-muted">hostname differs from asset name</div>'; } ?></td>
-                <td><?= $h($d['ring']) ?></td>
+                <td class="text-nowrap"><?= $h($d['ring']) ?></td>
                 <td class="text-nowrap">
                     <form action="post.php" method="post" class="d-inline-flex gap-1 flex-wrap">
                         <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="device_id" value="<?= (int) $d['device_id'] ?>">
