@@ -1,5 +1,11 @@
 <?php
 
+// A bare /agent/ticket.php (no ticket in the address) used to end in a server error; send it to the ticket list instead.
+if (!isset($_GET['ticket_id'])) {
+    header('Location: tickets.php');
+    exit;
+}
+
 // If client_id is in URI then show client Side Bar and client header
 if (isset($_GET['client_id'])) {
     require_once "includes/inc_all_client.php";
