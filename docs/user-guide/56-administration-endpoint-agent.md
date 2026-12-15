@@ -65,7 +65,7 @@ The page header shows an **On/Off** badge and four counters: **Online**, **Offli
 
 The server checks the file header, machine type and that it is not already an installer, then stores it outside the web-served area. Linux files (`install-linux.sh` and `rivetit-agent-linux-amd64`/`arm64`) are hosted in the card below; without them the Linux tab of Add device says "not published". An optional **MSI template** (for Intune and Group Policy) is uploaded in its own card.
 
-**Releases from GitHub (UNVERIFIED LIVE).** The **Agent releases on GitHub** card reads the public release list of the rivet-core repository only when you press **Check for updates**, and **Publish** downloads and verifies a release against its checksum file. **Build a new version** can start a build on GitHub or on your own build host. None of this can be exercised without internet access, so the screen above shows "Not checked yet".
+**Releases from GitHub (UNVERIFIED LIVE).** The **Agent updates** card reads the public release list of the rivet-core repository only when you press **Check for updates**, and **Publish** downloads and verifies a release against its checksum file. **Build a new version** can start a build on GitHub or on your own build host. None of this can be exercised without internet access, so the screen above shows "Not checked yet".
 
 ### Choose how unknown machines are handled
 
@@ -187,3 +187,4 @@ The menus and device pages are hidden, the agent service answers `503 module_dis
 - [Policies, scripts, schedules and checks](52-rmm-policies-scripts-schedules-and-checks.md)
 - [Patching, software, logs and hypervisors](53-patching-software-logs-and-hypervisors.md)
 - [Remote access: MeshCentral and RivetPanel](54-remote-access-meshcentral-and-rivetpanel.md)
+- [Agent updates: how they work and how to roll one out](57-agent-updates-how-they-work.md)

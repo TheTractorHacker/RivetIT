@@ -238,3 +238,4 @@ Disk, service, pending restart, script, CPU, memory, process, port, ping, HTTP, 
 - [Patching, software, logs and hypervisors](53-patching-software-logs-and-hypervisors.md)
 - [Users and roles](80-users-roles-and-department-logins.md)
 - [Administration: Endpoint agent](56-administration-endpoint-agent.md)
+- [Agent updates: how they work and how to roll one out](57-agent-updates-how-they-work.md) (the **Update ring** setting of a policy)

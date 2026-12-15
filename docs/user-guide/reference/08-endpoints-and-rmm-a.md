@@ -83,7 +83,7 @@ The **Waiting for approval** and **Devices** cards below the settings hold actio
 
 *Figure 2: The Agent updates tab. From the top: GitHub releases and build, Agent binaries, Linux files, MSI template, the per-department installer and Agent updates and rings.*
 
-The tab has seven cards. **Agent releases on GitHub** (Check for updates, repository and trust box) and **Build a new version** (GitHub token, build hosts) read the public release list or start a build; neither can run in a sandbox, so they are **not verified live** here and are described in [Administration: Endpoint agent](../56-administration-endpoint-agent.md#publish-the-agent-programs). The rows below cover the forms that save settings.
+The tab has seven cards. **Agent updates** (Check for updates, repository and trust box) and **Build a new version** (GitHub token, build hosts) read the public release list or start a build; neither can run in a sandbox, so they are **not verified live** here and are described in [Administration: Endpoint agent](../56-administration-endpoint-agent.md#publish-the-agent-programs). The rows below cover the forms that save settings.
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
@@ -130,7 +130,7 @@ This is the setting administrators most often misread. A release has a ring (**1
   - The ring can also come from the device's policy, which then overrides the ring set at enrollment.
 - **Defaults for new releases:** the drop-zone Publish, the Advanced single upload, the per-binary **Offer as update** row and the manual **Publish release** form all default to **10 percent**, which is why a first release to a pilot ring reaches only a few devices. The sliders in the GitHub release and Build cards default to **100** (the helper `rivetAgentFeedOptions()` in `includes/rmm_agent_feed.php`).
 - **If set badly:** leaving a pilot release at 10 percent and then wondering why the test device never updates is the usual mistake. Going straight to 100 percent on the stable ring updates every device at once, including ones with the broken agent you meant to test.
-- **See also:** [Publish the agent programs](../56-administration-endpoint-agent.md#publish-the-agent-programs), [Agent fleet](../51-endpoint-agent-installing-and-fleet.md).
+- **See also:** [Publish the agent programs](../56-administration-endpoint-agent.md#publish-the-agent-programs), [Agent fleet](../51-endpoint-agent-installing-and-fleet.md), [Agent updates: how they work and how to roll one out](../57-agent-updates-how-they-work.md).
 
 #### Managed by another RMM
 

@@ -540,6 +540,18 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *The Inventory and logs tab (a long page: software inventory, change presets, log collection, then the scale and data-store cards).*
 
+### Agent updates: how they work and how to roll one out
+
+[Read the page: Agent updates: how they work and how to roll one out](57-agent-updates-how-they-work.md)
+
+![The Agent updates tab: the Agent updates card with Build a new version, Agent binaries, Linux files hosted on this server, MSI template, the per-department installer and Agent updates and rings](images/endpoints/56-02-tab-updates.png)
+
+*The Agent updates tab in the demo.*
+
+![A device's Policy and fields tab with the Effective policy card and the Update ring row](images/endpoints/51-11-device-policy-fields.png)
+
+*Policy and fields for a demo laptop.*
+
 ## Dashboard and reports
 
 ### Dashboard and widgets
@@ -888,4 +900,4 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 ---
 
-This page is generated from the guide by `tools/build-visual-tour.py` (161 pictures). Do not edit it by hand.
+This page is generated from the guide by `tools/build-visual-tour.py` (163 pictures). Do not edit it by hand.

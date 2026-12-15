@@ -245,3 +245,4 @@ The agent reports inventory, metrics and check results; it runs signed jobs (Pow
 - [Remote access: MeshCentral and RivetPanel](54-remote-access-meshcentral-and-rivetpanel.md)
 - [Assets and Asset Trash](32-assets.md)
 - [Administration: Endpoint agent](56-administration-endpoint-agent.md)
+- [Agent updates: how they work and how to roll one out](57-agent-updates-how-they-work.md)
