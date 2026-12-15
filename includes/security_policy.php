@@ -258,6 +258,12 @@ if (!function_exists('secSetting')) {
         return false;
     }
 
+    /** The shortest staff password the sign-in policy accepts right now (for hints next to password fields). */
+    function secMinPasswordLength(?mysqli $mysqli = null): int
+    {
+        return max(secBaselineMinPasswordLength(), secSettingInt('password_min_length', $mysqli));
+    }
+
     /**
      * Staff password rules. Returns an error message, or null when the password is acceptable.
      * $who: name / email / username of the account (any may be missing). $fetcher: HIBP fetch override (tests).
