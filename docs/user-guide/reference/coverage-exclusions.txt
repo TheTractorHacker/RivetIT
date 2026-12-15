@@ -5,3 +5,5 @@ portal_users.php#q|list search box, filters the list only
 project_template.php#q|list search box, filters the list only
 software_template.php#q|list search box, filters the list only
 vendor_template.php#q|list search box, filters the list only
+modals/user/user_invite.php#email|dead code: the Invite User pop-up has no menu entry (commented out in users.php) and no post handler
+modals/user/user_invite.php#role|dead code: the Invite User pop-up has no menu entry (commented out in users.php) and no post handler
