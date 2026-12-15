@@ -1,6 +1,6 @@
 # Visual tour
 
-A picture-first walk through RivetIT, module by module. Each picture links to the page that explains it. Numbered red badges mark the controls the text describes. The company, people and numbers are made up.
+A picture-first walk through RivetIT, module by module. Each picture links to the page that explains it. Numbered red badges mark the controls the text describes. The company, people and numbers are made up. The pictures show release 26.10.91.
 
 Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if you want words as well. The full list of pages is in the [guide index](README.md).
 
@@ -64,9 +64,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *The Service Desk group.*
 
-![The ticket board with columns New, Open, On Hold and Resolved](images/service-desk/09-ticket-kanban.png)
+![The Details tab of the New Ticket form with a "Already open, is this the same issue?" hint under the subject](images/service-desk/10-new-ticket-details.png)
 
-*The board, scrolled to its first columns.*
+***Details**.*
 
 ![The Convert to Ticket pop-up](images/service-desk/16-request-convert.png)
 
@@ -80,9 +80,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *A ticket.*
 
-![The New approver for task pop-up with Approval scope set to Internal](images/service-desk/25-task-approver-modal.png)
+![The New approver pop-up with Department scope, the list of people the sign-off reaches and the confirmation box](images/service-desk/62-task-approver-department.png)
 
-***Approval scope** is **Internal** (agents) or **Department** (the person's department).*
+*A **Department** approval.*
 
 ![The sign-in-free ticket page showing a closed ticket, the rating and the replies](images/service-desk/36-guest-ticket-view.png)
 
@@ -174,13 +174,13 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 [Read the page: People import, lifecycle workflows and HR requests](23-people-import-lifecycle-workflows-and-org-chart.md)
 
-![The People Import page with call-outs on the sample template link, file chooser and Preview Import button](images/organization/18-people-import.png)
+![The Onboarding and offboarding card with the switch and Save button](images/organization/38-hire-leave-switch.png)
 
-*Download the template (1), choose the file (2), Preview Import (3).*
+***Use workflows for onboarding and offboarding** (1) and **Save** (2).*
 
-![The Workflows card with a template chosen and the onboarding form showing](images/organization/29-start-workflow-form.png)
+![A run with an approval, blocked tasks and a scheduled task](images/organization/31-workflow-run-advanced.png)
 
-*The template (1), onboarding form (2), **Preview** (3) and **Start** (4).*
+*Progress (1), an approval with comment box and decision buttons (2), a blocked task (3), a scheduled task (4) and **run it now** (5).*
 
 ![An onboarding template's checklist with the add-item box, a drag handle and a row menu](images/organization/24-onboarding-template.png)
 
@@ -220,13 +220,13 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 [Read the page: Credentials, Printers and Network Drives](31-credentials-printers-and-network-drives.md)
 
-![The company Credentials list with numbered call-outs](images/knowledge/16-cred-list.png)
+![The company Credentials page as department folders](images/knowledge/36-cred-folders.png)
 
-*Credentials.*
+*The company view.*
 
-![The credential dialog with the password revealed](images/knowledge/18-cred-view.png)
+![The row menu of a credential](images/knowledge/34-cred-row-menu.png)
 
-*The credential dialog: username, password, TOTP, address, notes and recent history.*
+*The **...** menu.*
 
 ![The New Network Drive form](images/knowledge/31-drive-new.png)
 
@@ -240,13 +240,13 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *The Assets list, Workstations tab.*
 
-![Import Assets pop-up](images/infrastructure/11-import-assets.png)
+![Interfaces, credentials, licenses, documents, files, tickets and linked services](images/infrastructure/13-asset-linked-items.png)
 
-*Import Assets.*
+*Linked items on a file server.*
 
-![Archived assets with the row menu open](images/infrastructure/20-archived-assets.png)
+![The Move to Trash pop-up](images/infrastructure/25-trash-confirm.png)
 
-*The archived view.*
+*Move asset to the Trash.*
 
 ### Locations, vendors, licenses, domains and certificates
 
@@ -256,9 +256,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *The Infrastructure group, including **Price Quotes** (see [Price Quotes](35-price-quotes.md)).*
 
-![Devices tab](images/infrastructure/39-new-license-devices.png)
+![Licensing tab](images/infrastructure/38-new-license-licensing.png)
 
-*Choosing the devices that use a Device license.*
+*Licensing details.*
 
 ![Certificate tab](images/infrastructure/45-new-certificate.png)
 
@@ -452,9 +452,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Add device / Build installer.*
 
-![The device Overview tab with live health and performance charts](images/endpoints/51-08-device-live-health.png)
+![A device page: status strip, tags, actions and the tabs](images/endpoints/51-07-device-page.png)
 
-*Overview: **Live health** (CPU, Memory, Disk, Network, Uptime, **Agent contact** with "expected every 5 min; offline after 15 min") and **Performance** with ranges from 1 hour to 90 days.*
+*A device page.*
 
 ![The Enrollment tokens card](images/endpoints/51-13-enrollment-tokens.png)
 
@@ -468,9 +468,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Administration > Endpoint agent > Checks.*
 
-![The script editor with parameters](images/endpoints/52-04-script-detail.png)
+![The Schedules page](images/endpoints/52-06-schedules.png)
 
-*A script's own page.*
+*Schedules.*
 
 ![The legacy Check Policies page](images/endpoints/52-10-check-policies-legacy.png)
 
@@ -500,9 +500,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Remote access (MeshCentral) setup.*
 
-![The device Remote tab](images/endpoints/54-03-device-remote-tab.png)
+![The Rivet Console card with its switch, public address and download link](images/endpoints/54-05-rivet-console-card.png)
 
-*A device's Remote tab: MeshCentral actions plus services, processes and files.*
+*The Rivet Console card (Administration > Endpoint agent > Remote and Mesh).*
 
 ![The RivetPanel page of a department](images/endpoints/54-04-rivetpanel.png)
 
@@ -516,9 +516,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Managed devices > Devices > Assets lists every device linked to an RMM, with its integration, status and an **Open** link.*
 
-![Mobile devices from ManageEngine MDM](images/endpoints/55-05-mdm-devices.png)
+![UniFi settings with controllers, sync log and site mappings](images/endpoints/55-07-settings-unifi.png)
 
-*Mobile devices.*
+*Administration > Integrations > UniFi.*
 
 ![Comet Backup settings](images/endpoints/55-09-settings-comet.png)
 
@@ -748,9 +748,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Send mail (SMTP) with example values.*
 
-![The quarantined mail and intake settings cards with numbered call-outs](images/admin-config/25-mail-intake-settings.png)
+![The sender authentication settings at the foot of Mail intake settings](images/admin-config/34-mail-sender-authentication.png)
 
-*(1) **Quarantined mail**, with a red count.*
+*The authentication settings.*
 
 ![A template opened with the block builder and live preview](images/admin-config/33-email-template-editor.png)
 
