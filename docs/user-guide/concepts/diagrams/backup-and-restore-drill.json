@@ -1,0 +1,250 @@
+{
+  "title": "Encrypted backup and the nightly restore drill",
+  "direction": "TB",
+  "notes": "Top half: the root-only encrypted backup (backup.sh, about 02:30 server local time). Bottom half: the restore drill for those archives (restore_drill.sh, about 03:30 server local time). The in-app zip backup has its own, shorter path and its own nightly drill (cron at 03:45); see the page text.",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "Cron",
+      "text": "Timer starts backup.sh as root (about 02:30 server local time, up to 10 minutes random delay)"
+    },
+    {
+      "id": "b",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Refuse unless the tooling is root-owned and the passphrase file is owner-only"
+    },
+    {
+      "id": "c",
+      "kind": "action",
+      "who": "Database",
+      "text": "Dump the database as one consistent snapshot into a root-only staging folder"
+    },
+    {
+      "id": "d",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Would the restore tools accept this dump?",
+      "decision": true
+    },
+    {
+      "id": "e",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Run ends in failure (exit 5 refused, exit 6 check unfinished); a refused archive is marked unrestorable"
+    },
+    {
+      "id": "f",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Bundle dump, manifest, table snapshot and uploads/ into one archive"
+    },
+    {
+      "id": "g",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Encrypt with the passphrase and add an integrity tag; file is root-only"
+    },
+    {
+      "id": "h",
+      "kind": "store",
+      "who": "Disk",
+      "text": "backup-*.tar.gz.enc, its .sha256 and a separate .settings-key file"
+    },
+    {
+      "id": "i",
+      "kind": "external",
+      "who": "Off-site",
+      "text": "If configured: copy archive and checksum, verify size, apply retention"
+    },
+    {
+      "id": "j",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Record the run on the Backups page; a failure or stale backup raises an alert"
+    },
+    {
+      "id": "k",
+      "kind": "start",
+      "who": "Cron",
+      "text": "Timer starts restore_drill.sh as root (about 03:30 server local time, up to 5 minutes random delay); it drills the newest archive present"
+    },
+    {
+      "id": "l",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "If a .sha256 file is present, does the checksum match? Is the integrity tag valid (verified before any byte is decrypted)?",
+      "decision": true
+    },
+    {
+      "id": "m",
+      "kind": "action",
+      "who": "Database",
+      "text": "Decrypt privately; the drill account imports into scratch drill_date_enc and runs the checks; the import is timed"
+    },
+    {
+      "id": "n",
+      "kind": "decision",
+      "who": "RivetIT",
+      "text": "Does any check fail?",
+      "decision": true
+    },
+    {
+      "id": "o",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Result so far: pass or warn"
+    },
+    {
+      "id": "p",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Result so far: fail"
+    },
+    {
+      "id": "q",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Drop the scratch database and delete the work files"
+    },
+    {
+      "id": "r",
+      "kind": "decision",
+      "who": "RivetIT",
+      "text": "Did the cleanup work?",
+      "decision": true
+    },
+    {
+      "id": "s",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Cleanup failed: a pass or warn becomes fail"
+    },
+    {
+      "id": "t",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Record the result with the restore time; a fail raises the restore_drill.failed alert"
+    },
+    {
+      "id": "u",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "restore_drill.sh shreds the decrypted copy when it exits, whatever the result"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c"
+    },
+    {
+      "from": "c",
+      "to": "d"
+    },
+    {
+      "from": "d",
+      "to": "f",
+      "label": "yes"
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "label": "no"
+    },
+    {
+      "from": "e",
+      "to": "f",
+      "label": "archive is still written"
+    },
+    {
+      "from": "f",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "to": "h"
+    },
+    {
+      "from": "h",
+      "to": "i"
+    },
+    {
+      "from": "i",
+      "to": "j"
+    },
+    {
+      "from": "j",
+      "to": "k",
+      "label": "about an hour later"
+    },
+    {
+      "from": "k",
+      "to": "l"
+    },
+    {
+      "from": "l",
+      "to": "m",
+      "label": "yes"
+    },
+    {
+      "from": "m",
+      "to": "n"
+    },
+    {
+      "from": "n",
+      "to": "o",
+      "label": "no"
+    },
+    {
+      "from": "n",
+      "to": "p",
+      "label": "yes"
+    },
+    {
+      "from": "l",
+      "to": "t",
+      "label": "no"
+    },
+    {
+      "from": "o",
+      "to": "q"
+    },
+    {
+      "from": "p",
+      "to": "q"
+    },
+    {
+      "from": "q",
+      "to": "r"
+    },
+    {
+      "from": "r",
+      "to": "t",
+      "label": "yes"
+    },
+    {
+      "from": "r",
+      "to": "s",
+      "label": "no"
+    },
+    {
+      "from": "s",
+      "to": "t"
+    },
+    {
+      "from": "t",
+      "to": "u"
+    },
+    {
+      "from": "m",
+      "to": "q",
+      "label": "import or dump check fails: result is error"
+    }
+  ]
+}

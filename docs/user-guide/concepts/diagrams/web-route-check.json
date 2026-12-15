@@ -1,0 +1,43 @@
+{
+  "title": "The web route check: how Server status decides the web server is set up correctly",
+  "direction": "TB",
+  "notes": "The check only asks questions and never changes nginx. A check that cannot judge says so and is shown as skipped, not as a failure.",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "You", "text": "Open Server status (or choose check it now)"},
+    {"id": "b", "kind": "decision", "who": "RivetIT", "text": "Is the site served by nginx, outside Docker, with a plain host name as site address?", "decision": true},
+    {"id": "c", "kind": "action", "who": "RivetIT", "text": "Skipped with a note: nothing to apply here, or the site address is unusable. The routes file is still compared (step 14)"},
+    {"id": "d", "kind": "decision", "who": "RivetIT", "text": "Is there a result less than 5 minutes old, and no check it now?", "decision": true},
+    {"id": "e", "kind": "action", "who": "RivetIT", "text": "Shows the saved result"},
+    {"id": "f", "kind": "security", "who": "RivetIT", "text": "Asks only its own site address for /health/live.php and an unknown page. Does it get 200 and a plain 404?", "decision": true},
+    {"id": "g", "kind": "action", "who": "RivetIT", "text": "Skipped with a note: a proxy, firewall or blocked loopback is in the way. The routes file is still compared (step 14)"},
+    {"id": "h", "kind": "action", "who": "RivetIT", "text": "Sends harmless GET requests for the test paths, in batches of 4. No new batch starts after 12 seconds; routes not reached count as could not be judged"},
+    {"id": "i", "kind": "security", "who": "RivetIT", "text": "Does each answer match the expected status and headers?", "decision": true},
+    {"id": "j", "kind": "ok", "who": "RivetIT", "text": "OK: all checked routes answer correctly"},
+    {"id": "k", "kind": "decision", "who": "RivetIT", "text": "Is one of the wrong routes a security route?", "decision": true},
+    {"id": "l", "kind": "fail", "who": "RivetIT", "text": "FAIL (red): missing routes, with the command to run as root"},
+    {"id": "m", "kind": "action", "who": "RivetIT", "text": "WARN (amber): missing routes, with the command to run as root"},
+    {"id": "n", "kind": "decision", "who": "RivetIT", "text": "Does the installed routes file match the shipped one? (every path ends here; after a skip only an outdated file adds a warning)", "decision": true},
+    {"id": "o", "kind": "action", "who": "RivetIT", "text": "Adds a WARN row about the routes file"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "c", "label": "no"},
+    {"from": "b", "to": "d", "label": "yes"},
+    {"from": "d", "to": "e", "label": "yes"},
+    {"from": "d", "to": "f", "label": "no"},
+    {"from": "f", "to": "g", "label": "no"},
+    {"from": "f", "to": "h", "label": "yes"},
+    {"from": "h", "to": "i"},
+    {"from": "i", "to": "j", "label": "yes"},
+    {"from": "i", "to": "k", "label": "no"},
+    {"from": "k", "to": "l", "label": "yes"},
+    {"from": "k", "to": "m", "label": "no"},
+    {"from": "j", "to": "n"},
+    {"from": "l", "to": "n"},
+    {"from": "m", "to": "n"},
+    {"from": "c", "to": "n"},
+    {"from": "e", "to": "n"},
+    {"from": "g", "to": "n"},
+    {"from": "n", "to": "o", "label": "no"}
+  ]
+}

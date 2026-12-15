@@ -1,0 +1,35 @@
+{
+  "title": "Mail in, part 2: where a checked message goes",
+  "direction": "TB",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "RivetIT", "text": "A message that passed the checks in part 1"},
+    {"id": "b", "kind": "decision", "who": "RivetIT", "text": "Does it match a ticket: answers our mail, has a [PREFIX-123] tag, or subject 95% like a recent ticket?", "decision": true},
+    {"id": "c", "kind": "decision", "who": "RivetIT", "text": "Is that ticket in the status named Closed?", "decision": true},
+    {"id": "d", "kind": "fail", "who": "RivetIT", "text": "Not added. Agents are told; a known sender is asked to raise a new ticket"},
+    {"id": "e", "kind": "security", "who": "RivetIT", "text": "Is the sender the ticket's contact, or another contact of its department?", "decision": true},
+    {"id": "f", "kind": "store", "who": "Database", "text": "Held as a mail request, reason Not the ticket contact"},
+    {"id": "g", "kind": "ok", "who": "RivetIT", "text": "Reply added to the ticket; ticket moves to Open"},
+    {"id": "h", "kind": "security", "who": "RivetIT", "text": "Does the sender's address exactly equal a contact of a department?", "decision": true},
+    {"id": "i", "kind": "ok", "who": "RivetIT", "text": "New ticket for that contact"},
+    {"id": "j", "kind": "security", "who": "RivetIT", "text": "Is the domain on the Mail domain routing list for a department (and not a public mail provider)?", "decision": true},
+    {"id": "k", "kind": "ok", "who": "RivetIT", "text": "New contact created and new ticket filed in that department"},
+    {"id": "l", "kind": "decision", "who": "RivetIT", "text": "Does this mailbox queue unknown senders as Requests?", "decision": true},
+    {"id": "m", "kind": "store", "who": "Database", "text": "Held as a mail request, reason Unknown sender (or Sender not verified)"},
+    {"id": "n", "kind": "fail", "who": "RivetIT", "text": "Left flagged and unread in the inbox; after 3 failed polls it is marked read and listed under Quarantined mail"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "c", "label": "yes"},
+    {"from": "b", "to": "h", "label": "no"},
+    {"from": "c", "to": "d", "label": "yes"},
+    {"from": "c", "to": "e", "label": "no"},
+    {"from": "e", "to": "f", "label": "no"},
+    {"from": "e", "to": "g", "label": "yes"},
+    {"from": "h", "to": "i", "label": "yes"},
+    {"from": "h", "to": "j", "label": "no"},
+    {"from": "j", "to": "k", "label": "yes"},
+    {"from": "j", "to": "l", "label": "no"},
+    {"from": "l", "to": "m", "label": "yes"},
+    {"from": "l", "to": "n", "label": "no"}
+  ]
+}

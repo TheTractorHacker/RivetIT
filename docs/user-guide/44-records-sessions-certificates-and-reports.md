@@ -28,7 +28,7 @@ Assigning the work in the first place is covered in [Assignments, Rules and Remi
 1. **Compliance** is the share of required person-and-course pairs that are current (the Reports matrix header gives the counts, for example "26 of 55 current"), with a small trend line and the change against three months ago. Waived pairs are left out. The target is set under **Administration → Settings → Training → Compliance & assignments** (default 95%).
 2. **Overdue** counts overdue assignments and the people behind them. The red banner above the tiles has a **Work the overdue list** button that opens the Assignments list on **Overdue**.
 3. **Expiring in 30 days** counts records about to expire and says how many renewals are already assigned.
-4. **Compliance trend** draws one point per month at month end against the target line. Below it: **Gap to target**, **Change in 12 months**, **Strongest department** and **Needs the most help**.
+4. **Compliance trend** draws one point per month at month end against the target line. Below it: **Gap to target**, **Change in N months** (N follows the Period filter: 3, 6 or 12), **Strongest department** and **Needs the most help**.
 
 The other tiles are **Completions this month** (against last month) and **Average score** (with the pass mark). **Overdue by age** groups overdue assignments into 1–7, 8–30, 31–60 and 60+ days, names the longest overdue and links to **Open overdue report**.
 
@@ -175,7 +175,15 @@ The QR code opens `/verify/?t=<code>`. No sign-in is needed.
 
 *Figure 15 — An unknown or incomplete code answers **Not found**.*
 
-The page answers **Valid**, **Expiring soon**, **Expired**, **Revoked**, **Not found**, **Try again shortly** (too many checks) or **Not available** (checks switched off). It has an **Español** link. Checks are limited to 240 a minute overall and 20 a minute per visitor. An administrator can switch the check off under **Certificates**; every printed QR code then shows "Not available". The code is derived from the server's settings key, so that key must never be changed casually: old QR codes would stop verifying.
+The page answers **Valid**, **Expiring soon**, **Expired**, **Revoked**, **Not found**, **Try again shortly** (too many checks) or **Not available** (checks switched off). It has an **Español** link. Checks are limited to 240 a minute overall and 20 a minute per visitor. An administrator can switch the check off under **Certificates**; every printed QR code then shows "Not available". 
+
+**What the page protects.** It is public on purpose, so it is built to give away as little as possible. It needs no sign-in, starts no session, sets no cookie and runs no JavaScript. It shows only the name, course, issue date, expiry date, certificate number, an "External card recorded" tag where it applies, and the status. A revoked certificate shows no expiry date. The code is 24 characters and cannot be guessed; only its hash is stored. An unknown or cut-off code answers **Not found** without looking anything up. If a stored record no longer matches its fingerprint, the page answers **Not available** and each administrator gets one notification a day.
+
+**Limits.** 240 checks a minute for everyone together and 20 a minute per visitor (an IPv6 visitor is counted by its /64 network); over the limit the page answers **Try again shortly** with a wait time. The counters are files in the server's temporary folder, not Redis, and if the folder cannot be used the limit is skipped and an error log line is written. **Expiring soon** uses the **"Due soon" window (days)**, default 30. Only certificates for training courses have a code.
+
+**The key.** The code is derived from the server's settings key. After that key is rotated, QR codes already printed still verify, but a reprint cannot rebuild the code, so it has no QR code. Do not change the key casually for that reason and others (see [Encryption keys and the vault](concepts/05-encryption-keys-and-the-vault.md)).
+
+For the flow in detail, see [Training and the kiosk](concepts/17-training-and-the-kiosk.md#checking-a-certificate-from-its-qr-code). Settings: [Public certificate check](reference/07-training.md#public-certificate-check).
 
 ## Reports
 

@@ -1,0 +1,218 @@
+{
+  "title": "Updating a bare-metal server, and getting back",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "You",
+      "text": "As root, run update.sh from the root-owned copy of the tooling"
+    },
+    {
+      "id": "b",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is the script running from the root-owned copy?",
+      "decision": true
+    },
+    {
+      "id": "c",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Take the encrypted backup first (or you confirm you have none)"
+    },
+    {
+      "id": "d",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Backup written and its database dump passes the restore check?",
+      "decision": true
+    },
+    {
+      "id": "e",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is .git owned by the update user, not group-writable, with no command-running settings?",
+      "decision": true
+    },
+    {
+      "id": "x",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Update stops before any change to the code"
+    },
+    {
+      "id": "z",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Update stops: the pull or composer failed, database migrations were NOT run"
+    },
+    {
+      "id": "f",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Fast-forward the code to the release channel branch, then refresh PHP packages"
+    },
+    {
+      "id": "g",
+      "kind": "store",
+      "who": "Database",
+      "text": "Apply every pending database step, then RivetCore migrations"
+    },
+    {
+      "id": "y",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "A step failed: code is new, database may be behind"
+    },
+    {
+      "id": "r",
+      "kind": "action",
+      "who": "You",
+      "text": "Fix the cause, then re-run the database step (update_cli.php --update_db, safe to repeat)"
+    },
+    {
+      "id": "h",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Make sure Redis is set up, reload PHP-FPM"
+    },
+    {
+      "id": "i",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Dry-run check of web routes; if out of date it only prints a command, nginx is never changed"
+    },
+    {
+      "id": "j",
+      "kind": "action",
+      "who": "You",
+      "text": "Optional: refresh the root-owned tooling from a commit you name, with --trust-commit"
+    },
+    {
+      "id": "k",
+      "kind": "decision",
+      "who": "You",
+      "text": "Does /health/ready.php answer ready?",
+      "decision": true
+    },
+    {
+      "id": "m",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Update done"
+    },
+    {
+      "id": "o",
+      "kind": "action",
+      "who": "You",
+      "text": "Rollback: restore the pre-update backup with restore.sh --confirm-restore"
+    },
+    {
+      "id": "n",
+      "kind": "note",
+      "text": "The restore replaces the database and uploads, not the code. Putting the older code back is a manual git step."
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c",
+      "label": "yes"
+    },
+    {
+      "from": "b",
+      "to": "x",
+      "label": "no"
+    },
+    {
+      "from": "c",
+      "to": "d"
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "label": "yes"
+    },
+    {
+      "from": "d",
+      "to": "x",
+      "label": "no"
+    },
+    {
+      "from": "e",
+      "to": "f",
+      "label": "yes"
+    },
+    {
+      "from": "e",
+      "to": "x",
+      "label": "no"
+    },
+    {
+      "from": "f",
+      "to": "z",
+      "label": "failed"
+    },
+    {
+      "from": "f",
+      "to": "g",
+      "label": "ok"
+    },
+    {
+      "from": "g",
+      "to": "h",
+      "label": "ok"
+    },
+    {
+      "from": "g",
+      "to": "y",
+      "label": "failed"
+    },
+    {
+      "from": "h",
+      "to": "i"
+    },
+    {
+      "from": "i",
+      "to": "j"
+    },
+    {
+      "from": "j",
+      "to": "k"
+    },
+    {
+      "from": "k",
+      "to": "m",
+      "label": "yes"
+    },
+    {
+      "from": "k",
+      "to": "o",
+      "label": "no, and no fix"
+    },
+    {
+      "from": "y",
+      "to": "r",
+      "label": "fixable"
+    },
+    {
+      "from": "r",
+      "to": "k"
+    },
+    {
+      "from": "y",
+      "to": "o",
+      "label": "not fixable"
+    },
+    {
+      "from": "o",
+      "to": "n"
+    }
+  ],
+  "notes": "Docker installs do not use update.sh: they pull the code and rebuild the containers."
+}

@@ -1,0 +1,43 @@
+{
+  "title": "A ticket's life: statuses, the SLA clock and closing",
+  "direction": "TB",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "You", "text": "A ticket is created: email, portal, agent, API, schedule or alert. It gets a starting status"},
+    {"id": "b", "kind": "decision", "who": "RivetIT", "text": "Is it a catalog request that needs approval?", "decision": true},
+    {"id": "c", "kind": "action", "who": "RivetIT", "text": "Held in Pending Approval or On Hold until every step approves; a rejection closes it"},
+    {"id": "d", "kind": "action", "who": "RivetIT", "text": "An SLA policy sets due times in business hours (none for SLA-exempt categories)"},
+    {"id": "e", "kind": "action", "who": "RivetIT", "text": "Automation rules for new tickets run (email, agent, API and RMM alert tickets; not portal or recurring)"},
+    {"id": "f", "kind": "action", "who": "You", "text": "Work: an agent or rule changes the status; a customer reply moves an unclosed ticket to Open"},
+    {"id": "g", "kind": "decision", "who": "RivetIT", "text": "Does the new status pause the SLA clock?", "decision": true},
+    {"id": "h", "kind": "action", "who": "RivetIT", "text": "Clock stops; on resume the due times move later by the time paused"},
+    {"id": "i", "kind": "decision", "who": "RivetIT", "text": "Is the status parked?", "decision": true},
+    {"id": "j", "kind": "action", "who": "RivetIT", "text": "Still unresolved but hidden from dashboards, default lists, open counts and alerts. Clock runs unless paused"},
+    {"id": "k", "kind": "decision", "who": "RivetIT", "text": "Is it Resolved, Closed, or a status marked Counts as closed?", "decision": true},
+    {"id": "l", "kind": "security", "who": "RivetIT", "text": "Is an outtake form unsigned or an outtake worksheet not finalized?", "decision": true},
+    {"id": "m", "kind": "fail", "who": "RivetIT", "text": "Closing is refused until the outtake is complete"},
+    {"id": "n", "kind": "ok", "who": "RivetIT", "text": "Closed and time-stamped; pending task approvals withdrawn. The Resolve and Close actions email the client with rating links (if client notifications, SMTP and CSAT are on); the status dropdown does not"},
+    {"id": "o", "kind": "action", "who": "Cron", "text": "If unrated, one rating reminder after the set number of days"},
+    {"id": "p", "kind": "end", "who": "You", "text": "Closed. Reopen, or a move to an open status, starts it again"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "c", "label": "yes"},
+    {"from": "b", "to": "d", "label": "no"},
+    {"from": "c", "to": "d", "label": "approved"},
+    {"from": "d", "to": "e"},
+    {"from": "e", "to": "f"},
+    {"from": "f", "to": "g"},
+    {"from": "g", "to": "h", "label": "yes"},
+    {"from": "g", "to": "i", "label": "no"},
+    {"from": "h", "to": "i"},
+    {"from": "i", "to": "j", "label": "yes"},
+    {"from": "i", "to": "k", "label": "no"},
+    {"from": "j", "to": "k"},
+    {"from": "k", "to": "f", "label": "no: work goes on"},
+    {"from": "k", "to": "l", "label": "yes"},
+    {"from": "l", "to": "m", "label": "yes"},
+    {"from": "l", "to": "n", "label": "no"},
+    {"from": "n", "to": "o"},
+    {"from": "o", "to": "p"}
+  ]
+}

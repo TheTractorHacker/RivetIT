@@ -1,0 +1,41 @@
+{
+ "title": "Scanning a certificate QR code: what the public check does",
+ "direction": "TB",
+ "nodes": [
+  {"id": "a", "kind": "start", "who": "You", "text": "Scan the QR code; the browser opens /verify/ with the code, no sign-in"},
+  {"id": "b", "kind": "security", "who": "RivetIT", "text": "Is it a plain page request (GET or HEAD)?", "decision": true},
+  {"id": "c", "kind": "security", "who": "RivetIT", "text": "Under the limit: 240 a minute overall, 20 a minute per visitor? Checked before any database query", "decision": true},
+  {"id": "d", "kind": "decision", "who": "Database", "text": "Is the Training module on?", "decision": true},
+  {"id": "e", "kind": "security", "who": "RivetIT", "text": "Is the code exactly 24 allowed characters? No record is looked up if not", "decision": true},
+  {"id": "f", "kind": "decision", "who": "Database", "text": "Is Answer certificate checks switched on?", "decision": true},
+  {"id": "g", "kind": "store", "who": "Database", "text": "Look up the record by the hash of the code (the code itself is not stored)"},
+  {"id": "h", "kind": "security", "who": "RivetIT", "text": "Do this certificate's own rows (token, completion and void, if any) still match their stored fingerprints, and are none missing?", "decision": true},
+  {"id": "i", "kind": "action", "who": "RivetIT", "text": "Work out the status from dates, whether it was voided and whether a newer course version requires retraining"},
+  {"id": "j", "kind": "ok", "who": "RivetIT", "text": "Shows Valid, Expiring soon, Expired or Revoked with name, course, dates and number only"},
+  {"id": "k", "kind": "fail", "who": "RivetIT", "text": "Refused with 405 (method not allowed)"},
+  {"id": "l", "kind": "fail", "who": "RivetIT", "text": "Try again shortly (429, with a wait time)"},
+  {"id": "m", "kind": "fail", "who": "RivetIT", "text": "Not available (503): checks or Training off, a database or lookup error, or the Training code missing"},
+  {"id": "n", "kind": "fail", "who": "RivetIT", "text": "Not found (404): no details shown (also when the record is not for a training course)"},
+  {"id": "o", "kind": "fail", "who": "RivetIT", "text": "Not available (503); administrators are alerted once a day"},
+  {"id": "p", "kind": "note", "who": "RivetIT", "text": "The page starts no session, sets no cookie and runs no JavaScript"}
+ ],
+ "edges": [
+  {"from": "a", "to": "b"},
+  {"from": "b", "to": "c", "label": "yes"},
+  {"from": "b", "to": "k", "label": "no"},
+  {"from": "c", "to": "d", "label": "yes"},
+  {"from": "c", "to": "l", "label": "no"},
+  {"from": "d", "to": "e", "label": "yes"},
+  {"from": "d", "to": "m", "label": "no"},
+  {"from": "e", "to": "f", "label": "yes"},
+  {"from": "e", "to": "n", "label": "no"},
+  {"from": "f", "to": "g", "label": "yes"},
+  {"from": "f", "to": "m", "label": "no"},
+  {"from": "g", "to": "h", "label": "found"},
+  {"from": "g", "to": "n", "label": "no record"},
+  {"from": "h", "to": "i", "label": "yes"},
+  {"from": "h", "to": "o", "label": "no"},
+  {"from": "i", "to": "j"}
+ ],
+ "notes": "The check is public: it needs no account. Only name, course, dates, certificate number and status can ever be shown."
+}

@@ -1,0 +1,112 @@
+{
+  "title": "A sign-in through your reverse proxy: where the limits apply",
+  "direction": "TB",
+  "notes": "Shown for an nginx proxy that uses the login rate zone recipe. Other proxies need the equivalent rules.",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "You",
+      "text": "Submit the sign-in form"
+    },
+    {
+      "id": "b",
+      "kind": "security",
+      "who": "Reverse proxy",
+      "text": "Is it a POST to the sign-in page?",
+      "decision": true
+    },
+    {
+      "id": "c",
+      "kind": "security",
+      "who": "Reverse proxy",
+      "text": "Has this address used its 5 a minute plus burst of 3?",
+      "decision": true
+    },
+    {
+      "id": "d",
+      "kind": "fail",
+      "who": "Reverse proxy",
+      "text": "Refuses with nginx's default 503 answer"
+    },
+    {
+      "id": "e",
+      "kind": "action",
+      "who": "Reverse proxy",
+      "text": "Forwards the request with X-Forwarded-For and X-Forwarded-Proto"
+    },
+    {
+      "id": "f",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is a proxy count of 1 or more set, and is the direct sender a private or loopback address?",
+      "decision": true
+    },
+    {
+      "id": "g",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Uses the sender's own address (or, with the count Not set, the older config.php method)"
+    },
+    {
+      "id": "h",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Takes the Nth entry from the right of X-Forwarded-For (N = the count; the last entry for 1), falling back to the sender if it is not a valid address"
+    },
+    {
+      "id": "i",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Applies its own sign-in limits to that address"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "e",
+      "label": "no, not counted"
+    },
+    {
+      "from": "b",
+      "to": "c",
+      "label": "yes"
+    },
+    {
+      "from": "c",
+      "to": "d",
+      "label": "yes"
+    },
+    {
+      "from": "c",
+      "to": "e",
+      "label": "no"
+    },
+    {
+      "from": "e",
+      "to": "f"
+    },
+    {
+      "from": "f",
+      "to": "g",
+      "label": "no"
+    },
+    {
+      "from": "f",
+      "to": "h",
+      "label": "yes"
+    },
+    {
+      "from": "h",
+      "to": "i"
+    },
+    {
+      "from": "g",
+      "to": "i"
+    }
+  ]
+}

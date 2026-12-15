@@ -152,6 +152,16 @@ Read the pages in the order shown. Each row lists the pages that role needs most
 | [API: getting started](110-api-getting-started.md) | Keys, tokens, the first call, limits. |
 | [API reference guide](111-api-reference-guide.md) | Endpoint families and scopes. |
 
+## How it works, how to run it, and exact answers
+
+The task pages above explain how to do things. These three sections explain the system itself, and give exact answers.
+
+| Section | Read it when you want to know |
+|---|---|
+| [How RivetIT works](concepts/README.md) | What runs where, how permissions are checked, how sign-in, encryption keys, the audit log, the API, mail, tickets, backups and the endpoint agent really work. Each page has a flow chart and a one-minute version. |
+| [Running RivetIT](operators/README.md) | Installing, hardening, upgrading, backing up and recovering the server; the command-line tools; every configuration option. |
+| [Answers](answers/README.md) | [Facts and limits](answers/facts-and-limits.md), the [FAQ](answers/faq.md), [troubleshooting](answers/troubleshooting.md) and the [glossary](answers/glossary.md): exact values and the answers people most often get wrong. |
+
 ## Settings reference
 
 Looking for what a single setting does? The [settings reference](reference/README.md) lists every administration setting in one line each, with a longer entry for the settings that matter or can cause trouble, covering general settings, mail, tickets, users and security, the portal, training, endpoints, integrations and maintenance.

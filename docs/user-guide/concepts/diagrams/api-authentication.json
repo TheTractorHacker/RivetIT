@@ -1,0 +1,199 @@
+{
+  "title": "API authentication: from credential to answer",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "You",
+      "text": "Call a /api/v1 route with a credential"
+    },
+    {
+      "id": "b",
+      "kind": "decision",
+      "who": "RivetIT",
+      "text": "Which credential?",
+      "decision": true
+    },
+    {
+      "id": "c",
+      "kind": "action",
+      "who": "You",
+      "text": "API key: POST /oauth/token with Client ID and secret"
+    },
+    {
+      "id": "d",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Token request throttled per address and key; secret, expiry and IP list checked",
+      "decision": true
+    },
+    {
+      "id": "e",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Issue a signed access token for 10 minutes, limited to the key's scopes"
+    },
+    {
+      "id": "f",
+      "kind": "action",
+      "who": "You",
+      "text": "Person: POST /auth with password and code, or a passkey"
+    },
+    {
+      "id": "g",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Sign-in limits, password, second factor and MFA policy checked",
+      "decision": true
+    },
+    {
+      "id": "h",
+      "kind": "store",
+      "who": "Database",
+      "text": "Session token created; only its hash is stored"
+    },
+    {
+      "id": "i",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "401: the X-Api-Key header is no longer accepted"
+    },
+    {
+      "id": "j",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "A refusal (401, 403 mfa_required, 429, or 400 for a bad request): nothing is issued. Most refusals are logged, with row caps"
+    },
+    {
+      "id": "k",
+      "kind": "action",
+      "who": "You",
+      "text": "Send Authorization: Bearer token on every request"
+    },
+    {
+      "id": "l",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Token valid, account or key still active, IP list and MFA rules met?",
+      "decision": true
+    },
+    {
+      "id": "m",
+      "kind": "security",
+      "who": "Redis",
+      "text": "Under the per-credential limit (300 a minute by default)?",
+      "decision": true
+    },
+    {
+      "id": "n",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "API key only: route allowed for keys, and the key holds its scope?",
+      "decision": true
+    },
+    {
+      "id": "o",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Answer returned, limited to the person's role or the key's departments"
+    },
+    {
+      "id": "p",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "401, 403 or 429 (with Retry-After); no data returned"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c",
+      "label": "Client ID + secret"
+    },
+    {
+      "from": "b",
+      "to": "f",
+      "label": "a signed-in person"
+    },
+    {
+      "from": "b",
+      "to": "i",
+      "label": "X-Api-Key header"
+    },
+    {
+      "from": "c",
+      "to": "d"
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "label": "yes"
+    },
+    {
+      "from": "d",
+      "to": "j",
+      "label": "no"
+    },
+    {
+      "from": "f",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "to": "h",
+      "label": "yes"
+    },
+    {
+      "from": "g",
+      "to": "j",
+      "label": "no"
+    },
+    {
+      "from": "e",
+      "to": "k"
+    },
+    {
+      "from": "h",
+      "to": "k"
+    },
+    {
+      "from": "k",
+      "to": "l"
+    },
+    {
+      "from": "l",
+      "to": "m",
+      "label": "yes"
+    },
+    {
+      "from": "l",
+      "to": "p",
+      "label": "no"
+    },
+    {
+      "from": "m",
+      "to": "n",
+      "label": "yes"
+    },
+    {
+      "from": "m",
+      "to": "p",
+      "label": "no"
+    },
+    {
+      "from": "n",
+      "to": "o",
+      "label": "yes"
+    },
+    {
+      "from": "n",
+      "to": "p",
+      "label": "no"
+    }
+  ]
+}

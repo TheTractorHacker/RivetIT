@@ -1,0 +1,34 @@
+{
+  "title": "Mail out: how a message is queued, sent and retried",
+  "direction": "TB",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "RivetIT", "text": "Something needs to send mail: a ticket update, an approval, a report"},
+    {"id": "b", "kind": "store", "who": "Database", "text": "The message waits in the mail queue with its own Message-ID and ticket id"},
+    {"id": "c", "kind": "action", "who": "Cron", "text": "The mail queue job runs (every 5 minutes as installed); rows stuck in sending over 10 minutes return to the queue"},
+    {"id": "d", "kind": "decision", "who": "RivetIT", "text": "Is the send limit (120 a minute by default) still open?", "decision": true},
+    {"id": "e", "kind": "note", "who": "RivetIT", "text": "No: the rest wait for the next run"},
+    {"id": "f", "kind": "security", "who": "RivetIT", "text": "Are the sender and recipient addresses valid, and does the recipient domain have a mail server (MX)?", "decision": true},
+    {"id": "g", "kind": "fail", "who": "RivetIT", "text": "Failed for good: never retried"},
+    {"id": "h", "kind": "external", "who": "Email server", "text": "Send through your SMTP server or Google or Microsoft account, marked as automatic mail"},
+    {"id": "i", "kind": "decision", "who": "RivetIT", "text": "Did the server accept it?", "decision": true},
+    {"id": "j", "kind": "ok", "who": "RivetIT", "text": "Marked sent"},
+    {"id": "k", "kind": "decision", "who": "RivetIT", "text": "Has it failed 5 times?", "decision": true},
+    {"id": "l", "kind": "action", "who": "RivetIT", "text": "Try again after 5, 15, 60 then 240 minutes"},
+    {"id": "m", "kind": "fail", "who": "RivetIT", "text": "Gave up: one alert; an admin fixes the cause and uses Resend this email"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "c"},
+    {"from": "c", "to": "d"},
+    {"from": "d", "to": "e", "label": "no"},
+    {"from": "d", "to": "f", "label": "yes"},
+    {"from": "f", "to": "g", "label": "no"},
+    {"from": "f", "to": "h", "label": "yes"},
+    {"from": "h", "to": "i"},
+    {"from": "i", "to": "j", "label": "yes"},
+    {"from": "i", "to": "k", "label": "no"},
+    {"from": "k", "to": "m", "label": "yes"},
+    {"from": "k", "to": "l", "label": "no"},
+    {"from": "l", "to": "c"}
+  ]
+}

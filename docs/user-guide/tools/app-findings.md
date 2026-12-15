@@ -1,5 +1,24 @@
 # Application findings from writing the user guide
 
+> **Historical record. Not a source of truth.** This file records findings for release 26.10.14 (commit
+> `d47f0fa6`). The beta is 26.10.91. Several statements below are no longer true, and the file is kept only for
+> history. For current behaviour use [answers/faq.md](../answers/faq.md), [answers/facts-and-limits.md](../answers/facts-and-limits.md)
+> and the reference chapters in [reference/](../reference/).
+>
+> Statements that no longer hold in the code of 26.10.91 (checked in the code):
+>
+> - **Browser installer schema stamp (item 1).** `setup/index.php` now stamps the version from the `-- RIVETIT_SCHEMA_VERSION` line of `db.sql`, not `LATEST_DATABASE_VERSION`, so the later migrations run.
+> - **One update step per run (item 1).** `admin/database_updates.php` now tests the version the database holds at that moment, so one run of `update_cli.php --update_db` or one click of **Update Database** applies every pending step in order.
+> - **Log retention 0 (item 3).** `cron/cron.php` now keeps everything when the retention is 0 or blank (with no compliance profile; a compliance preset can impose a minimum, which is not verified here), and prunes only when the effective days are 1 or more.
+> - **Credentials CSV export (item 2).** `agent/post/credential.php` now requires Full access for the export, not Read.
+> - **Edit Department wipes Type (item 4).** `agent/post/client.php` now keeps the stored type when the form sends none.
+> - **People Import update (item 5).** A blank CSV cell now keeps the stored value. The claim about the `site` column was not re-checked.
+> - **IR password reset (item 6).** `admin/post/users.php` now selects agents only (`user_type = 1`).
+> - **Demoting the last administrator.** `admin/post/users.php` now has a last-administrator check.
+>
+> All other statements in this file were not re-checked against 26.10.91: treat them as not verified.
+
+
 While documenting each module against the code and a running demo, the writers noticed behaviour that looks
 like a bug or a rough edge. **None of it was changed.** It is recorded here so maintainers can triage it. Where
 the guide describes such behaviour it says so in a **Note**; remove those notes once the application is fixed.

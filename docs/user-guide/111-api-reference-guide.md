@@ -4,7 +4,7 @@ This page is the map of the RivetIT API: where to read the full reference (a bui
 
 | | |
 |---|---|
-| **Where to find it** | Click your name at the top right → **Administration** → **API Docs** (inside RivetIT), or open `https://<your host>/api/v1/docs` (public, no sign-in). The specification file is at `https://<your host>/api/v1/openapi.yaml`. |
+| **Where to find it** | Click your name at the top right → **Administration** → **API Docs** (inside RivetIT), or open `https://<your host>/api/v1/docs` (public, no sign-in). The specification file is at `https://<your host>/api/v1/openapi`. |
 | **Who can use it** | **API Docs** in Administration: administrators. The public viewer and the OpenAPI file need no sign-in. Calling the API needs a credential (see the getting-started page). |
 | **Turn it on** | Nothing to switch on. |
 
@@ -53,7 +53,7 @@ Scalar's examples use `YOUR_SECRET_TOKEN` as a placeholder: replace it with an a
 
 ### Download the specification
 
-Press **OpenAPI spec**, or fetch `https://<your host>/api/v1/openapi.yaml` (also available as `/api/v1/openapi`). It is OpenAPI 3.0.3, describes about 137 paths and 177 operations, and its server is the relative address `/api/v1`. It is public and rate limited (60 requests a minute per address). Import it into your tool of choice to generate a client.
+Press **OpenAPI spec**, or fetch `https://<your host>/api/v1/openapi` (the address the button and the viewer use). It is OpenAPI 3.0.3, describes about 137 paths and 177 operations, and its server is the relative address `/api/v1`. It is public and rate limited (60 requests a minute per address; with Redis off a local counter takes over). `/api/v1/openapi.yaml` is the same file served directly by the web server, with no application rate limit. Import it into your tool of choice to generate a client.
 
 ### Find out what a key can reach
 
@@ -73,7 +73,7 @@ An integration key can only call routes that one of its scopes covers. The metho
 | Saved ticket views | `api:ticket_views:` | `/ticket-views` |
 | Worksheets and charges | `api:worksheets:` | `/worksheets`, `/worksheets/{id}`, `/worksheet-templates` |
 | Outtakes | `api:outtakes:` | `/outtakes`, `/outtakes/{id}` |
-| Departments / clients (and their tabs) | `api:clients:` | `/clients`, `/clients/{id}` and its `/tickets`, `/assets`, `/locations`, `/contracts`, `/files` |
+| Departments / clients (and their tabs) | `api:clients:` | `/clients`, `/clients/{id}` and its `/tickets`, `/assets`, `/locations`, `/contracts`, `/files`, `/allowance` (`/clients/{id}/credentials` is for people only; a key gets `403`) |
 | Contacts | `api:contacts:` | `/contacts` |
 | Assets | `api:assets:` | `/assets`, `/assets/{id}`, `/assets/types` |
 | Relationships | `api:relationships:` | `/relationships` |
@@ -120,24 +120,24 @@ Calls that **write** (not run against the demo; taken from the maintainers' refe
 curl -s -X POST https://helpdesk.example.com/api/v1/tickets \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"subject":"New laptop setup for onboarding","details":"New hire starts Monday.","client_id":7,"priority":"medium","category_id":3}'
-# -> {"id":891,"number":1043,"attachments":[]}
+# -> {"id":891,"number":1043}
 
 curl -s -X POST https://helpdesk.example.com/api/v1/tickets/891/reply \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"reply":"Imaged and ready.","type":"reply","time_worked":"00:45:00"}'
 ```
 
-`type` is `reply` (visible to the department), `note` (internal) or `client` (as if from the portal). To attach files at creation send `multipart/form-data` with the same fields.
+`type` is `reply` (visible to the department), `note` (internal) or `client` (as if from the portal). To attach files at creation send `multipart/form-data` with the same fields; an `attachments` list appears in the answer only when files were uploaded.
 
 ### Training, directory and quality routes (for keys)
 
-These are meant for another system such as a quality system and use their own scopes, the `limit` / `cursor` paging, a 600-per-minute limit and the error envelope. A key's departments limit every answer.
+These are meant for another system such as a quality system and use their own scopes, the error envelope and a limit of 600 requests per minute per client, shared across these routes. The `limit` / `cursor` paging applies to the list routes only. A key's department limit applies to the training and directory routes (records outside it answer `404` or are absent from lists); it does not apply to `POST /integrations/qms/events`. While the Training module is off, the `/lms/` routes answer `503 module_disabled`.
 
 | Method and path | Scope | Notes |
 |---|---|---|
 | `GET /lms/courses`, `/lms/courses/{id}` | `lms:read` | Published, non-archived courses (latest published revision). |
 | `GET /lms/assignments`, `/lms/assignments/{id}` | `lms:read` | Filter by `employee`, `course`, `status`, `external_system`, `external_ref`, `updated_since`. |
-| `POST /lms/assignments` | `lms:assign` | Body: the employee (`odoo_employee_id` and/or `rivetit_id`), `course_id`, `due_on`, optional `source`, `external_system` + `external_ref`. Needs an `Idempotency-Key`. `201` for a new assignment, `200` when an open one (or the same external reference) already existed. |
+| `POST /lms/assignments` | `lms:assign` | Body (JSON, at most 64 KB): `employee` (an object with `odoo_employee_id` and/or `rivetit_id`; other keys give `422`), `course_id` (the id from `GET /lms/courses`), `due_on` (required, YYYY-MM-DD, today or later), optional `source`, and `external_system` + `external_ref` sent together or not at all. Needs `Content-Type: application/json` and an `Idempotency-Key` of 8 to 128 characters (letters, digits or `. _ : ~ = -`); the same key with a different body gives `422`, and a request still running gives `409`. `201` for a new assignment, `200` when an open one (or the same external reference) already existed. |
 | `GET /lms/completions`, `/lms/completions/{id}` | `lms:completions:read` | Completions are never deleted; `status` is `completed`, `voided` or `superseded`. |
 | `GET /lms/completions/{id}/evidence` | `lms:evidence:read` | The certificate or evidence file (PDF, JPEG or PNG). |
 | `GET /employees`, `/employees/{id}` | `directory:read` | Includes people who have left (`"active":false`). |
@@ -176,7 +176,7 @@ The mobile app signs in as a person (`POST /auth`) and uses person-bound routes.
 | Credentials | `GET /credentials`, `/credentials/{id}` | A person only; the detail also needs a biometric step-up. |
 | Event rules | `/automation_rules` | Administrators only. |
 
-Their rules: the person's own permissions and department limits apply on every call; module-only logins (training or knowledge base only) can use only `/me`, `/notifications` and their own modules; anything a person may not see is answered like something that does not exist; validation is `422`. Real answers from the demo with an administrator's session token:
+Their rules: the person's own permissions and department limits apply on every call; module-only logins (training or knowledge base only) can use only `/me`, `/notifications` and their own modules; a person who lacks the module or department access gets `403` (`Insufficient permissions` or `Access denied`), a missing record gets `404`, and bad input gets `400` on most routes (`422` on a few newer ones such as workflow tasks and HR requests). Real answers from the demo with an administrator's session token:
 
 ```json
 {"items":[{"id":15,"type":"offboarding","status":"pending","department":"Sales & Marketing","requested_by":"Nina Rossi","subject":"Zoe Hartman","effective_date":"2026-11-24", …}]}
@@ -192,7 +192,7 @@ Employees have their own sign-in for the mobile view of the portal: `POST /porta
 
 | Route | What it returns |
 |---|---|
-| `POST/DELETE /portal_auth` | Sign in or out; five failed attempts lock the login for 5 minutes. |
+| `POST/DELETE /portal_auth` | Sign in or out; five failed attempts with the same typed login (or from the same address for that login) are refused with `429` for about 5 minutes; a wider account-level and address-level throttle also applies. |
 | `GET /portal_home` | Announcements, open requests, devices, approvals waiting, the checklist, popular and recent help articles, the unread count. |
 | `GET /portal_devices`, `/portal_devices/{id}` | My devices (system, warranty, last seen). Another person's device is `404`. |
 | `GET /portal_checklist` | My onboarding or offboarding checklist (null when none). |
@@ -203,19 +203,50 @@ Employees have their own sign-in for the mobile view of the portal: `POST /porta
 
 ### Routes you will see but should not use
 
-The specification also lists routes with their own credentials, for software the product ships. They are not general API and are not meant to be written by hand:
+The specification also lists routes with their own credentials, for software the product ships. They are not general API and are not meant to be written by hand. Each of them is answered before the normal API key check, because its credential is not an API key. The sections below say what each family is, how it signs in and what limits apply.
 
-- **Endpoint agent** (`agent_enroll`, `agent_checkin`, `agent_jobs`, `agent_changes`, `agent_logs`, `agent_transfer`, `agent_software`, `agent_installer`, `agent_update` and others): a per-device token issued when a device enrolls. See [Administration: Endpoint Agent](56-administration-endpoint-agent.md).
-- **RivetPanel** (`panel_enroll`, `panel_me`, `panel_categories`, `panel_tickets`, `panel_ticket_chat`): the RivetPanel device client (a panel on a managed device that raises tickets), with its own device token.
-- **Build host** (`/build_host/{action}`): the agent installer builder.
-- **Crash reports** (`POST /crash-reports`) and **CSAT** (`GET /csat`, a public aggregate for a website badge, cached 5 minutes): unauthenticated by design.
+### Mobile app, panel and device routes in one minute
+
+The mobile app, the employee portal view, the RivetPanel client and the agent build host each use their own kind of credential, and none of those credentials works on the general API. A person's session token cannot enrol a device, a device token cannot read tickets as a person, and an API key cannot sign in as a person. Every one of these routes has its own rate limit, so a stolen or guessed credential cannot be tried without limit. Crash reports from the mobile app are accepted even without a sign-in, with strict size and count limits.
+
+### Mobile app and panel API: details
+
+| Family | Credential | Limits (from the code) |
+|---|---|---|
+| `POST /auth` (staff sign-in for the app) | Password, plus a second factor when the account needs one | 30 sign-in requests per minute per address (an IPv6 address counts by its /64 block). Sign-out is not counted. A `429` carries `Retry-After`. |
+| `POST /portal_auth` (employee sign-in) | Portal login (local password only; single sign-on accounts cannot use it) | 30 per minute per address. This limit refuses sign-in while Redis is off or down, so the throttle cannot be lifted by switching Redis off. |
+| Employee routes (`portal_home`, `portal_devices`, `portal_checklist`, `portal_announcements`, `portal_notifications`) | Employee token | 120 requests per minute per token. A token is stored only as a hash, and `DELETE /portal_auth` removes it. |
+| `GET /me` | Staff session token | Answers with `id`, `name`, `email`, `type`, `color`, `avatar`, `modules`, `is_admin`, `limited` and `permissions` (a number 0 to 3 per module: 0 none, 1 view, 2 edit, 3 full; administrators get 3 everywhere). The app uses it to hide screens the person cannot open. An API key gets `403`. |
+| `PUT /me` | Staff session token | With `fcm_token` it stores the push token for that session. With `device_public_key_pem` it registers the phone's biometric key; this needs the current password in the body (and the one-time code or a recovery code when the account uses a second factor), because a stolen token alone must not be able to enrol its own key. A wrong password gives `401`, and every attempt is written to the audit trail. |
+| `POST /crash-reports` | None needed (a valid token is only used to name the caller) | See below. |
+| `panel_enroll`, `panel_me`, `panel_categories`, `panel_tickets`, `panel_ticket_chat` (RivetPanel) | A device token that starts with `rvpd_`, obtained from `panel_enroll` with an enrollment token in the body | `panel_enroll` answers `201` with `device_id`, `device_token`, `client`, `contact`, `can_create_tickets`, `limits` and `server_time`. Errors have the shape `{"error":"...","code":"...","server_time":"..."}`. The panel handler sets its own body size and rate limits. |
+| `build_host/{poll|status|upload|complete}` | A build host token of the form `rbh_<16 hex>_<48 hex>`, created under agent updates | POST only (`405` otherwise). 600 requests per minute per address, 300 per minute per build host, and 20 failed sign-ins per minute per address before refusal. A wrong or revoked token gives `401 invalid_token`. A file chunk is at most 1 MiB, and a request body at most 1,500,000 bytes. `503` means the feature is not set up. |
+
+Notes on the crash report route (`POST /crash-reports`):
+
+- It needs a `stack_trace` (`400` without one). Only the first 64 KB of the body is read and the stack trace is cut to 4 KB.
+- Without a sign-in, an address (counted by /64 block) may send 20 reports per 5 minutes and 100 per day, and all anonymous callers together 200 per 10 minutes and 2000 per day. A signed-in caller has a separate budget of 30 per 5 minutes and is never refused by the install-wide ceiling. A refusal is `429` with `Retry-After`.
+- A repeat of the same crash is answered `201` with `{"logged":true}` but is not stored again.
+- Reports are stored in the application log under the category `mobile_crash`, readable on the application log page in Administration. A person whose token is blocked for a missing second factor can still send crash reports and use the public CSAT route.
+
+These limits are fixed in the code and have no setting. The general API limit (300 requests a minute per token by default) is a separate setting described in [API Getting Started](110-api-getting-started.md). Not verified: the full RivetPanel wire protocol (it is shipped with the panel library, which is not part of this checkout), and the roughly 14 MiB panel body ceiling that a code comment mentions.
+
+### The device metrics endpoints are not available
+
+The code contains a device-metrics push route (`POST /api/v1/metrics-ingest`, with a token enrollment step) and a read route (`/api/v1/metrics/...`). Neither is connected to the API front door in this release, so a request to either is answered like any unknown route. The push route also needs a token table that the shipped schema does not create. The maintainers decided to leave it unreleased until the built-in endpoint agent defines how it reports metrics. Device metric charts on an asset page are drawn by the application itself, not through the API. Do not build integrations on these paths.
+
+- **Rivet Console** (`/api/v1/endpoint_console/redeem` and `/events`): public routes answered before sign-in, like the agent routes; the body is a credential.
+- **Endpoint agent** (`agent_enroll`, `agent_checkin`, `agent_jobs`, `agent_changes`, `agent_logs`, `agent_transfer`, `agent_software`, `agent_installer`, `agent_update`, `agent_linux_file`): a per-device token issued when a device enrolls. See [Administration: Endpoint Agent](56-administration-endpoint-agent.md).
+- **Build host**: the agent installer builder. See [Setting up an agent build host](operators/11-agent-build-host.md).
+- **CSAT** (`GET /csat`, a public aggregate for a website badge, cached 5 minutes): unauthenticated by design, 60 requests per 5 minutes per address.
 
 Anything about billing, invoices, payments or expenses is not part of this edition.
 
 ## Tips and good practice
 
-- **Treat the OpenAPI file as the contract.** The viewer, the file and the code are kept in step by a check the maintainers run, so a field you see in the viewer is real.
-- **Use `limit` and the filters** rather than downloading everything: a ticket list defaults to 20 per page.
+- **Treat the OpenAPI file as the contract.** The maintainers run a check that every router route appears in the specification, but it does not compare individual fields. Treat the specification as the best map and confirm a field with a real call.
+- **A search needs at least 2 characters** in `q` (`400` otherwise).
+- **Use `limit` and the filters** rather than downloading everything: a ticket list defaults to 20 per page and is capped at 50.
 - **Keep keys narrow**: read-only access for reports, write only where a script must change data.
 
 ## Related guides

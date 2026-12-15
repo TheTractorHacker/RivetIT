@@ -1,0 +1,174 @@
+{
+ "title": "Agent updates: who is offered a new version",
+ "direction": "TB",
+ "nodes": [
+  {
+   "id": "a",
+   "kind": "start",
+   "who": "You",
+   "text": "Publish a release: ring and rollout percent (a minimum version can be set only on a manual release)"
+  },
+  {
+   "id": "b",
+   "kind": "start",
+   "who": "Agent",
+   "text": "Device checks in and RivetIT works out what it may be offered"
+  },
+  {
+   "id": "z",
+   "kind": "decision",
+   "who": "RivetIT",
+   "text": "Agent updates switch is on, and a hosted release has an https Service URL?",
+   "decision": true
+  },
+  {
+   "id": "c",
+   "kind": "decision",
+   "who": "RivetIT",
+   "text": "Ring: pilot device sees pilot and stable releases, stable device only stable",
+   "decision": true
+  },
+  {
+   "id": "d",
+   "kind": "decision",
+   "who": "RivetIT",
+   "text": "Same operating system and architecture, and release is active?",
+   "decision": true
+  },
+  {
+   "id": "e",
+   "kind": "decision",
+   "who": "RivetIT",
+   "text": "Newer than the running version, and running version at least the minimum?",
+   "decision": true
+  },
+  {
+   "id": "f",
+   "kind": "decision",
+   "who": "RivetIT",
+   "text": "This device has not reported this version as failed?",
+   "decision": true
+  },
+  {
+   "id": "g",
+   "kind": "decision",
+   "who": "RivetIT",
+   "text": "Bucket crc32(device id | version) mod 100 is below the rollout percent?",
+   "decision": true
+  },
+  {
+   "id": "h",
+   "kind": "fail",
+   "who": "RivetIT",
+   "text": "Nothing offered this time; the device stays on its version"
+  },
+  {
+   "id": "i",
+   "kind": "action",
+   "who": "RivetIT",
+   "text": "Highest passing version wins; reply carries a signed update offer"
+  },
+  {
+   "id": "j",
+   "kind": "security",
+   "who": "RivetIT",
+   "text": "Manifest signed with the instance key over the package checksum",
+   "decision": false
+  },
+  {
+   "id": "k",
+   "kind": "security",
+   "who": "Agent",
+   "text": "Downloads from an allowed https host, checks size, checksum and signature, test-starts the new file",
+   "decision": false
+  },
+  {
+   "id": "l",
+   "kind": "ok",
+   "who": "Agent",
+   "text": "Rolls back if the new version does not check in within the probation time; next check-in reports ok, failed or rolled back"
+  }
+ ],
+ "edges": [
+  {
+   "from": "a",
+   "to": "b"
+  },
+  {
+   "from": "b",
+   "to": "z"
+  },
+  {
+   "from": "z",
+   "to": "c",
+   "label": "yes"
+  },
+  {
+   "from": "z",
+   "to": "h",
+   "label": "no"
+  },
+  {
+   "from": "c",
+   "to": "d",
+   "label": "eligible"
+  },
+  {
+   "from": "c",
+   "to": "h",
+   "label": "no"
+  },
+  {
+   "from": "d",
+   "to": "e",
+   "label": "yes"
+  },
+  {
+   "from": "d",
+   "to": "h",
+   "label": "no"
+  },
+  {
+   "from": "e",
+   "to": "f",
+   "label": "yes"
+  },
+  {
+   "from": "e",
+   "to": "h",
+   "label": "no"
+  },
+  {
+   "from": "f",
+   "to": "g",
+   "label": "yes"
+  },
+  {
+   "from": "f",
+   "to": "h",
+   "label": "no"
+  },
+  {
+   "from": "g",
+   "to": "i",
+   "label": "yes"
+  },
+  {
+   "from": "g",
+   "to": "h",
+   "label": "no"
+  },
+  {
+   "from": "i",
+   "to": "j"
+  },
+  {
+   "from": "j",
+   "to": "k"
+  },
+  {
+   "from": "k",
+   "to": "l"
+  }
+ ]
+}

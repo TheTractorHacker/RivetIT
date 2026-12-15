@@ -1,0 +1,24 @@
+{
+ "title": "Load test with the agent swarm: from setup to clean-up",
+ "direction": "TB",
+ "nodes": [
+  {"id":"a","kind":"start","who":"You","text":"On the server: create a test department and a fleet token for many machines"},
+  {"id":"b","kind":"action","who":"You","text":"On a separate VM: install Docker, copy the Linux agent and the script"},
+  {"id":"c","kind":"action","who":"Swarm script","text":"plan: print the container ceiling for this VM"},
+  {"id":"d","kind":"security","who":"Swarm script","text":"up: refuse a non-https server, an empty token file or an agent that does not run on this host"},
+  {"id":"e","kind":"store","who":"Swarm script","text":"Copy token owner-only; give each container its own hostname and machine-id"},
+  {"id":"f","kind":"action","who":"Swarm script","text":"Start containers in batches; each enrolls with the token; a failed enrollment is retried after a random wait"},
+  {"id":"g","kind":"external","who":"RivetIT","text":"Devices appear in Agent Fleet and check in"},
+  {"id":"h","kind":"decision","who":"You","text":"Fleet healthy at this size?"},
+  {"id":"i","kind":"action","who":"Swarm script","text":"sample: append one CSV row per interval for the whole test (start it with the first batch), with an optional web probe"},
+  {"id":"j","kind":"action","who":"You","text":"Watch the server for 72 hours and compare with the CSV"},
+  {"id":"k","kind":"action","who":"Swarm script","text":"down: remove containers and the stored token copy (devices stay enrolled)"},
+  {"id":"m","kind":"end","who":"You","text":"Stop adding devices and investigate the server"},
+  {"id":"l","kind":"end","who":"You","text":"Retire or revoke the test devices on the server, then revoke the token"}
+ ],
+ "edges": [
+  {"from":"a","to":"b"},{"from":"b","to":"c"},{"from":"c","to":"d"},{"from":"d","to":"e"},{"from":"e","to":"f"},
+  {"from":"f","to":"g"},{"from":"g","to":"h"},{"from":"h","to":"f","label":"yes: add more with up --count"},
+  {"from":"h","to":"m","label":"no"},{"from":"h","to":"i","label":"enough"},{"from":"i","to":"j"},{"from":"j","to":"k"},{"from":"k","to":"l"}
+ ]
+}

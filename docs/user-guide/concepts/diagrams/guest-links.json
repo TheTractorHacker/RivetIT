@@ -1,0 +1,37 @@
+{
+  "title": "Guest links: how a link without sign-in is made and checked",
+  "direction": "TB",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "Staff", "text": "Send a ticket e-mail, share an item, ask for an approval, an equipment form or a CSV report"},
+    {"id": "b", "kind": "store", "who": "Database", "text": "A random secret is stored with the record (shared items and reports can expire)"},
+    {"id": "c", "kind": "external", "who": "Email server", "text": "The link is e-mailed to the recipient"},
+    {"id": "d", "kind": "start", "who": "Recipient", "text": "Opens the link in a browser; no sign-in"},
+    {"id": "e", "kind": "security", "who": "RivetIT", "text": "Does the secret match exactly one record?", "decision": true},
+    {"id": "f", "kind": "fail", "who": "RivetIT", "text": "A plain error page; nothing is shown"},
+    {"id": "g", "kind": "security", "who": "RivetIT", "text": "Shared items: active, not expired, under the view limit? Reports: not expired.", "decision": true},
+    {"id": "h", "kind": "decision", "who": "RivetIT", "text": "Which kind of link?", "decision": true},
+    {"id": "i", "kind": "ok", "who": "Recipient", "text": "Ticket link: read public replies; reopen, close or rate depending on ticket state"},
+    {"id": "j", "kind": "security", "who": "RivetIT", "text": "Approval link: must be that recipient's key and still pending; one answer only", "decision": true},
+    {"id": "k", "kind": "ok", "who": "Recipient", "text": "Equipment form or worksheet: sign once"},
+    {"id": "l", "kind": "ok", "who": "Recipient", "text": "Shared document, file or login, or a report file: view or download"},
+    {"id": "m", "kind": "ok", "who": "Database", "text": "Answer recorded; an approval notes the guest link and address"},
+    {"id": "n", "kind": "fail", "who": "RivetIT", "text": "The page says the approval cannot be answered from this link and offers no Approve button"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "c"},
+    {"from": "c", "to": "d"},
+    {"from": "d", "to": "e"},
+    {"from": "e", "to": "f", "label": "no"},
+    {"from": "e", "to": "g", "label": "yes"},
+    {"from": "g", "to": "f", "label": "no"},
+    {"from": "g", "to": "h", "label": "yes"},
+    {"from": "h", "to": "i", "label": "ticket"},
+    {"from": "h", "to": "j", "label": "approval"},
+    {"from": "h", "to": "k", "label": "form"},
+    {"from": "h", "to": "l", "label": "shared item, report"},
+    {"from": "j", "to": "m", "label": "accepted"},
+    {"from": "j", "to": "n", "label": "refused"},
+    {"from": "k", "to": "m"}
+  ]
+}

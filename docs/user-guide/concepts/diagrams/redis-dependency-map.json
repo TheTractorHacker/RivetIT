@@ -1,0 +1,118 @@
+{
+  "title": "Redis: what each feature does when Redis is down or switched off",
+  "direction": "LR",
+  "notes": "Redis never holds the only copy of anything. Almost every feature carries on; the employee-API sign-in and the build-host failure counter refuse instead.",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "Redis",
+      "text": "Redis is stopped, unreachable or switched off"
+    },
+    {
+      "id": "b",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "A sign-in or token-endpoint throttle finds Redis unreachable while switched on and tells administrators, at most once an hour; other features skip Redis silently"
+    },
+    {
+      "id": "c",
+      "kind": "decision",
+      "who": "RivetIT",
+      "text": "Which feature needs Redis?",
+      "decision": true
+    },
+    {
+      "id": "d",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Live ticket, chat and notification push: skipped. Saves still succeed"
+    },
+    {
+      "id": "e",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "API rate limit per token: not enforced, requests are allowed"
+    },
+    {
+      "id": "f",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Staff sign-in, token endpoints, password reset: database ceilings and a small local counter still limit"
+    },
+    {
+      "id": "g",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Employee-API sign-in and the build-host failure counter: refused with 429 (fail closed). Remote MCP metadata fetch in \"Any https website\" mode: refused as a failed fetch (fail closed)"
+    },
+    {
+      "id": "h",
+      "kind": "ok",
+      "who": "Cron",
+      "text": "Cron job locks: no lock, jobs run unguarded"
+    },
+    {
+      "id": "i",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Remote MCP sign-in cache: cache miss, fetched again"
+    },
+    {
+      "id": "j",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Health check: Redis shown as unavailable, readiness still passes"
+    },
+    {
+      "id": "k",
+      "kind": "note",
+      "text": "Not in Redis at all: sessions (files), the job queue (database), all stored records."
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c"
+    },
+    {
+      "from": "c",
+      "to": "d",
+      "label": "live push"
+    },
+    {
+      "from": "c",
+      "to": "e",
+      "label": "API limit"
+    },
+    {
+      "from": "c",
+      "to": "f",
+      "label": "sign-in"
+    },
+    {
+      "from": "c",
+      "to": "g",
+      "label": "employee API"
+    },
+    {
+      "from": "c",
+      "to": "h",
+      "label": "cron"
+    },
+    {
+      "from": "c",
+      "to": "i",
+      "label": "MCP"
+    },
+    {
+      "from": "c",
+      "to": "j",
+      "label": "health"
+    }
+  ]
+}

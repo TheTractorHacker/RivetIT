@@ -1,0 +1,194 @@
+{
+  "title": "Webhooks and event rules: what happens to an event",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "RivetIT",
+      "text": "Something happens: a ticket is created, a sign-in fails, a backup ends"
+    },
+    {
+      "id": "b",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "The event bus names the event and sends it to webhooks and to event rules"
+    },
+    {
+      "id": "c",
+      "kind": "decision",
+      "who": "RivetIT",
+      "text": "Is a switched-on webhook subscribed, and does its filter pass?",
+      "decision": true
+    },
+    {
+      "id": "d",
+      "kind": "store",
+      "who": "Database",
+      "text": "One delivery job is queued for each webhook (5 tries at most)"
+    },
+    {
+      "id": "e",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Address checked again: public or an allowed internal network, https unless allowed",
+      "decision": true
+    },
+    {
+      "id": "f",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Not sent; the attempt is logged as address not allowed, and the job is retried like any failed delivery"
+    },
+    {
+      "id": "g",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Send the signed request: 10 second limit, no redirects"
+    },
+    {
+      "id": "h",
+      "kind": "decision",
+      "who": "Receiver",
+      "text": "Did it answer 200 to 299?",
+      "decision": true
+    },
+    {
+      "id": "i",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Delivered; the attempt shows under Deliveries"
+    },
+    {
+      "id": "j",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Tried again after 1, 5, 30 and 120 minutes (5 tries in all), then set aside"
+    },
+    {
+      "id": "k",
+      "kind": "decision",
+      "who": "RivetIT",
+      "text": "Is automation on, and does a switched-on rule match the event and its conditions?",
+      "decision": true
+    },
+    {
+      "id": "l",
+      "kind": "store",
+      "who": "Database",
+      "text": "A job is queued for each matching rule (3 tries at most)"
+    },
+    {
+      "id": "m",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "When the job runs: loop guard. Rule not already run in this chain, and chain under 3 rules",
+      "decision": true
+    },
+    {
+      "id": "n",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Under the rule's runs-per-minute limit (30 by default)?",
+      "decision": true
+    },
+    {
+      "id": "o",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "The action runs; a failing action is tried up to 3 times (1 then 5 minutes)"
+    },
+    {
+      "id": "p",
+      "kind": "store",
+      "who": "Database",
+      "text": "Runs are written to the run log; a rule gone or off by then is skipped without a row, and throttled runs are logged once a minute"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c",
+      "label": "webhooks"
+    },
+    {
+      "from": "b",
+      "to": "k",
+      "label": "event rules"
+    },
+    {
+      "from": "c",
+      "to": "d",
+      "label": "yes"
+    },
+    {
+      "from": "d",
+      "to": "e"
+    },
+    {
+      "from": "e",
+      "to": "f",
+      "label": "no"
+    },
+    {
+      "from": "e",
+      "to": "g",
+      "label": "yes"
+    },
+    {
+      "from": "g",
+      "to": "h"
+    },
+    {
+      "from": "h",
+      "to": "i",
+      "label": "yes"
+    },
+    {
+      "from": "h",
+      "to": "j",
+      "label": "no"
+    },
+    {
+      "from": "f",
+      "to": "j"
+    },
+    {
+      "from": "k",
+      "to": "l",
+      "label": "yes"
+    },
+    {
+      "from": "l",
+      "to": "m"
+    },
+    {
+      "from": "m",
+      "to": "n",
+      "label": "allowed"
+    },
+    {
+      "from": "m",
+      "to": "p",
+      "label": "blocked"
+    },
+    {
+      "from": "n",
+      "to": "o",
+      "label": "yes"
+    },
+    {
+      "from": "n",
+      "to": "p",
+      "label": "throttled"
+    },
+    {
+      "from": "o",
+      "to": "p"
+    }
+  ]
+}

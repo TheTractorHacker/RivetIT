@@ -1,0 +1,183 @@
+{
+  "title": "Remote MCP: connecting an AI tool and each call it makes",
+  "direction": "TB",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "You",
+      "text": "Add the address https://your-host/mcp to your AI tool"
+    },
+    {
+      "id": "b",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is Remote MCP switched on (and not switched off at the server)?",
+      "decision": true
+    },
+    {
+      "id": "c",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "The address answers 404; nothing is revealed"
+    },
+    {
+      "id": "d",
+      "kind": "action",
+      "who": "AI tool",
+      "text": "Reads the discovery addresses, then registers or presents its published identity"
+    },
+    {
+      "id": "e",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "You sign in as an agent (password, two-factor, passkey) and see a consent screen",
+      "decision": true
+    },
+    {
+      "id": "f",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Allow: a one-time code (60 seconds) is swapped, with PKCE, for tokens"
+    },
+    {
+      "id": "g",
+      "kind": "store",
+      "who": "Database",
+      "text": "Only hashes of the 15-minute access token and the refresh token are kept"
+    },
+    {
+      "id": "h",
+      "kind": "action",
+      "who": "AI tool",
+      "text": "Calls a read-only tool at /mcp with the access token"
+    },
+    {
+      "id": "i",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Token live, consent and app still allowed, person an active agent?",
+      "decision": true
+    },
+    {
+      "id": "j",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is two-factor set up where the policy requires it?",
+      "decision": true
+    },
+    {
+      "id": "k",
+      "kind": "security",
+      "who": "Redis",
+      "text": "Under 60 calls a minute for this person?",
+      "decision": true
+    },
+    {
+      "id": "l",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Does the person's role allow this tool, within their department limits?",
+      "decision": true
+    },
+    {
+      "id": "m",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Read-only result, at most 25 rows, never secrets"
+    },
+    {
+      "id": "n",
+      "kind": "store",
+      "who": "Database",
+      "text": "Each call that reaches the tool, including rate-limited and refused ones, is written to the audit trail with its outcome"
+    },
+    {
+      "id": "o",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Refused: 401 or 403, or rate limited or permission denied in the tool answer; nothing is read"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c",
+      "label": "no"
+    },
+    {
+      "from": "b",
+      "to": "d",
+      "label": "yes"
+    },
+    {
+      "from": "d",
+      "to": "e"
+    },
+    {
+      "from": "e",
+      "to": "f",
+      "label": "allow"
+    },
+    {
+      "from": "f",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "to": "h"
+    },
+    {
+      "from": "h",
+      "to": "i"
+    },
+    {
+      "from": "i",
+      "to": "j",
+      "label": "yes"
+    },
+    {
+      "from": "i",
+      "to": "o",
+      "label": "no"
+    },
+    {
+      "from": "j",
+      "to": "k",
+      "label": "yes"
+    },
+    {
+      "from": "j",
+      "to": "o",
+      "label": "no"
+    },
+    {
+      "from": "k",
+      "to": "l",
+      "label": "yes"
+    },
+    {
+      "from": "l",
+      "to": "m",
+      "label": "yes"
+    },
+    {
+      "from": "m",
+      "to": "n"
+    },
+    {
+      "from": "k",
+      "to": "n",
+      "label": "no, logged"
+    },
+    {
+      "from": "l",
+      "to": "n",
+      "label": "no, logged"
+    }
+  ]
+}

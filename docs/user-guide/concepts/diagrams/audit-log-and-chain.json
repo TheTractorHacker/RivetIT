@@ -1,0 +1,180 @@
+{
+  "title": "The audit trail: how entries are chained and checked",
+  "direction": "TB",
+  "notes": "Left: recording and sealing. Right: the daily check. Retention can remove the oldest entries; the chain accepts that and treats any other missing entry as a break.",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "RivetIT",
+      "text": "Something worth recording happens: a sign-in, a setting change, a credential reveal, a key change"
+    },
+    {
+      "id": "b",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Make the summary one line (control characters removed)"
+    },
+    {
+      "id": "c",
+      "kind": "action",
+      "who": "Database",
+      "text": "Try for a named lock (up to 3 seconds) so entries are sealed in order; if it cannot be had, the write goes ahead and cron seals the row later"
+    },
+    {
+      "id": "d",
+      "kind": "store",
+      "who": "Database",
+      "text": "Add the entry to the audit trail: who, what, when, address, request id"
+    },
+    {
+      "id": "e",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Seal it: hash of the previous entry's hash plus this entry's fields, keyed from the settings key"
+    },
+    {
+      "id": "f",
+      "kind": "external",
+      "who": "RivetIT",
+      "text": "Optional: copy the sealed entry to a JSON-lines file and syslog"
+    },
+    {
+      "id": "g",
+      "kind": "action",
+      "who": "Cron",
+      "text": "Every cron run seals any entry no writer sealed (when sealing is on, as it is by default)"
+    },
+    {
+      "id": "h",
+      "kind": "action",
+      "who": "Cron",
+      "text": "Once a day, or when you press Verify now: read the sealed entries oldest first"
+    },
+    {
+      "id": "i",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is the settings key the one that sealed the chain?",
+      "decision": true
+    },
+    {
+      "id": "j",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Key changed or Key missing: cannot verify, alert raised. Not a tamper finding"
+    },
+    {
+      "id": "k",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Does every entry point to the one before it and match its own hash?",
+      "decision": true
+    },
+    {
+      "id": "l",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is the newest entry seen at the last check still there and unchanged?",
+      "decision": true
+    },
+    {
+      "id": "m",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "BROKEN at entry number N: alert 'Audit trail tampering suspected'"
+    },
+    {
+      "id": "p",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Intact: remember the newest entry for the next check"
+    },
+    {
+      "id": "n",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "After a pass: any unsealed entry older than the newest sealed one?",
+      "decision": true
+    },
+    {
+      "id": "o",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Alert: unsealed historical entries (after a restore, or an out-of-order insert)"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c"
+    },
+    {
+      "from": "c",
+      "to": "d"
+    },
+    {
+      "from": "d",
+      "to": "e"
+    },
+    {
+      "from": "e",
+      "to": "f"
+    },
+    {
+      "from": "f",
+      "to": "g"
+    },
+    {
+      "from": "g",
+      "to": "h"
+    },
+    {
+      "from": "h",
+      "to": "i"
+    },
+    {
+      "from": "i",
+      "to": "j",
+      "label": "no"
+    },
+    {
+      "from": "i",
+      "to": "k",
+      "label": "yes"
+    },
+    {
+      "from": "k",
+      "to": "m",
+      "label": "no"
+    },
+    {
+      "from": "k",
+      "to": "l",
+      "label": "yes"
+    },
+    {
+      "from": "l",
+      "to": "m",
+      "label": "no"
+    },
+    {
+      "from": "l",
+      "to": "p",
+      "label": "yes"
+    },
+    {
+      "from": "n",
+      "to": "o",
+      "label": "yes"
+    },
+    {
+      "from": "p",
+      "to": "n"
+    }
+  ]
+}

@@ -1,0 +1,179 @@
+{
+  "title": "Restoring an in-app zip: what is checked before your data is touched",
+  "direction": "TB",
+  "notes": "The in-app zip restore (restore_admin_zip.sh). The server-archive restore (restore.sh) has the same dump, account and test-import checks, but checks the archive tag before decrypting instead of unpacking a zip. Failures at the first seven checks leave live data untouched. A failure in the import or in unpacking uploads.zip happens after the database is changed.",
+  "nodes": [
+    {
+      "id": "a",
+      "kind": "start",
+      "who": "You",
+      "text": "Run restore_admin_zip.sh as root with --confirm-restore"
+    },
+    {
+      "id": "b",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Only with --admin-user: is this an active Administrator with the right password? (the script needs --passphrase-file or --admin-user)",
+      "decision": true
+    },
+    {
+      "id": "c",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Unpack the zip into a private folder, refusing absolute paths and escapes out of the folder",
+      "decision": true
+    },
+    {
+      "id": "d",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Does the signature over every file match the settings key?",
+      "decision": true
+    },
+    {
+      "id": "e",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Is the restore account limited to the application's own database? (RIVETIT_RESTORE_ALLOW_PRIVILEGED=1 continues with a warning)",
+      "decision": true
+    },
+    {
+      "id": "f",
+      "kind": "security",
+      "who": "RivetIT",
+      "text": "Does every statement in db.sql pass the strict allowlist?",
+      "decision": true
+    },
+    {
+      "id": "g",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Test-import the dump on a private temporary server (can be skipped)",
+      "decision": true
+    },
+    {
+      "id": "h",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Take a safety backup of the current data"
+    },
+    {
+      "id": "i",
+      "kind": "store",
+      "who": "Database",
+      "text": "Drop the old tables and import db.sql (a failure here can leave a partial database)"
+    },
+    {
+      "id": "j",
+      "kind": "action",
+      "who": "RivetIT",
+      "text": "Unpack uploads.zip with the same checks and replace the uploads folder (rsync --delete: files added since the backup are removed)"
+    },
+    {
+      "id": "k",
+      "kind": "ok",
+      "who": "RivetIT",
+      "text": "Restore complete"
+    },
+    {
+      "id": "y",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Stop with a message. The database may be partly or fully replaced: restore the safety backup before starting the application"
+    },
+    {
+      "id": "x",
+      "kind": "fail",
+      "who": "RivetIT",
+      "text": "Stop with a message. The live database and uploads are still untouched"
+    }
+  ],
+  "edges": [
+    {
+      "from": "a",
+      "to": "b"
+    },
+    {
+      "from": "b",
+      "to": "c",
+      "label": "yes, or not used"
+    },
+    {
+      "from": "b",
+      "to": "x",
+      "label": "no"
+    },
+    {
+      "from": "c",
+      "to": "d",
+      "label": "all safe"
+    },
+    {
+      "from": "c",
+      "to": "x",
+      "label": "rejected"
+    },
+    {
+      "from": "d",
+      "to": "e",
+      "label": "match"
+    },
+    {
+      "from": "d",
+      "to": "x",
+      "label": "unsigned, changed or no key"
+    },
+    {
+      "from": "e",
+      "to": "f",
+      "label": "yes"
+    },
+    {
+      "from": "e",
+      "to": "x",
+      "label": "no"
+    },
+    {
+      "from": "f",
+      "to": "g",
+      "label": "pass"
+    },
+    {
+      "from": "f",
+      "to": "x",
+      "label": "refused"
+    },
+    {
+      "from": "g",
+      "to": "h",
+      "label": "imports cleanly"
+    },
+    {
+      "from": "g",
+      "to": "x",
+      "label": "fails"
+    },
+    {
+      "from": "h",
+      "to": "i"
+    },
+    {
+      "from": "i",
+      "to": "j"
+    },
+    {
+      "from": "j",
+      "to": "k"
+    },
+    {
+      "from": "i",
+      "to": "y",
+      "label": "import fails"
+    },
+    {
+      "from": "j",
+      "to": "y",
+      "label": "uploads rejected"
+    }
+  ]
+}

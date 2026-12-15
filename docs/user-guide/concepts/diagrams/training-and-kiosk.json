@@ -1,0 +1,174 @@
+{
+ "title": "Training on a kiosk: from device setup to a signed record",
+ "direction": "TB",
+ "nodes": [
+  {
+   "id": "a",
+   "kind": "start",
+   "who": "You",
+   "text": "Set up a device (Training kiosk level 3); its start link is shown once"
+  },
+  {
+   "id": "b",
+   "kind": "action",
+   "who": "Browser",
+   "text": "Kiosk page keeps the link's token in a protected device cookie"
+  },
+  {
+   "id": "c",
+   "kind": "security",
+   "who": "RivetIT",
+   "text": "Device still valid: not revoked, not expired, asset unchanged?",
+   "decision": true
+  },
+  {
+   "id": "d",
+   "kind": "fail",
+   "who": "RivetIT",
+   "text": "Screen says this device is not set up for training"
+  },
+  {
+   "id": "e",
+   "kind": "start",
+   "who": "Employee",
+   "text": "Finds their name (searches are rate limited) and types their PIN"
+  },
+  {
+   "id": "f",
+   "kind": "security",
+   "who": "RivetIT",
+   "text": "Not paused, in cooldown or locked, and PIN matches its stored hash?",
+   "decision": true
+  },
+  {
+   "id": "g",
+   "kind": "fail",
+   "who": "RivetIT",
+   "text": "Wrong PIN counted; 5 wrong lock for 15 min, the 10th wrong PIN locks until an admin unlocks"
+  },
+  {
+   "id": "h",
+   "kind": "action",
+   "who": "RivetIT",
+   "text": "Starts a kiosk session: signed out when idle (3 min) or after 60 min"
+  },
+  {
+   "id": "i",
+   "kind": "action",
+   "who": "Employee",
+   "text": "Works through assigned lessons and quiz; reading time and grading are counted by the server"
+  },
+  {
+   "id": "j",
+   "kind": "security",
+   "who": "RivetIT",
+   "text": "Sign to finish: PIN typed again, plus a finger signature if the course needs it",
+   "decision": true
+  },
+  {
+   "id": "k",
+   "kind": "store",
+   "who": "Database",
+   "text": "Online-only course: completion record and certificate number saved. Blended course: online part saved, record follows after the class or evaluation. Event added to the hash chain"
+  },
+  {
+   "id": "l",
+   "kind": "end",
+   "who": "Employee",
+   "text": "Receipt shown (pending for a blended course); assignment closes when complete; certificate can be checked by its public link"
+  },
+  {
+   "id": "m",
+   "kind": "action",
+   "who": "Cron",
+   "text": "Cron jobs (installed by default): every 10 min end stale sessions and expire temporary devices; daily the record chain is verified"
+  },
+  {
+   "id": "x",
+   "kind": "fail",
+   "who": "RivetIT",
+   "text": "Paused, device cooldown or lock: stopped before any try is charged; wait or ask an admin"
+  },
+  {
+   "id": "y",
+   "kind": "fail",
+   "who": "RivetIT",
+   "text": "Wrong PIN or too little ink: not signed; try again"
+  }
+ ],
+ "edges": [
+  {
+   "from": "a",
+   "to": "b"
+  },
+  {
+   "from": "b",
+   "to": "c"
+  },
+  {
+   "from": "c",
+   "to": "d",
+   "label": "no"
+  },
+  {
+   "from": "c",
+   "to": "e",
+   "label": "yes"
+  },
+  {
+   "from": "e",
+   "to": "f"
+  },
+  {
+   "from": "f",
+   "to": "x",
+   "label": "paused or locked"
+  },
+  {
+   "from": "f",
+   "to": "g",
+   "label": "wrong PIN"
+  },
+  {
+   "from": "g",
+   "to": "e",
+   "label": "try again (until locked)"
+  },
+  {
+   "from": "f",
+   "to": "h",
+   "label": "yes"
+  },
+  {
+   "from": "h",
+   "to": "i"
+  },
+  {
+   "from": "i",
+   "to": "j"
+  },
+  {
+   "from": "j",
+   "to": "k",
+   "label": "yes"
+  },
+  {
+   "from": "k",
+   "to": "l"
+  },
+  {
+   "from": "k",
+   "to": "m"
+  },
+  {
+   "from": "j",
+   "to": "y",
+   "label": "no"
+  },
+  {
+   "from": "y",
+   "to": "j",
+   "label": "try again"
+  }
+ ]
+}

@@ -1,0 +1,35 @@
+{
+  "title": "Slack or Teams calls RivetIT: what is checked before anything changes",
+  "direction": "TB",
+  "nodes": [
+    {"id":"a","kind":"external","who":"Slack / Microsoft","text":"Sends a request to a public RivetIT address"},
+    {"id":"b","kind":"decision","who":"RivetIT","text":"Is it a POST within the size limit?","decision":true},
+    {"id":"c","kind":"fail","who":"RivetIT","text":"Refuse: 405 (not POST) or 413 (too large)"},
+    {"id":"d","kind":"security","who":"RivetIT","text":"Slack: signature and 5-minute timestamp. Teams bot: Bot Framework token. Relay: shared token","decision":true},
+    {"id":"e","kind":"fail","who":"RivetIT","text":"Answer 401 with no detail; nothing changes"},
+    {"id":"f","kind":"security","who":"RivetIT","text":"Has this exact request or event been handled before?","decision":true},
+    {"id":"g","kind":"store","who":"Database","text":"Remember each handled request for 10 minutes"},
+    {"id":"h","kind":"end","who":"RivetIT","text":"Answer already handled (commands, buttons, relay) or ignore (Slack events)"},
+    {"id":"i","kind":"decision","who":"RivetIT","text":"Is this feature switched on in Chat, and is the workspace or tenant allowed?","decision":true},
+    {"id":"j","kind":"fail","who":"RivetIT","text":"Commands and buttons: private reply that it is off or not allowed. Slack events and Teams bot: ignored, no reply"},
+    {"id":"k","kind":"security","who":"RivetIT","text":"Does the chat user map to one active person with rights on the ticket?","decision":true},
+    {"id":"l","kind":"fail","who":"RivetIT","text":"Reply that the account is not linked; nothing changes"},
+    {"id":"n","kind":"fail","who":"RivetIT","text":"Reply that the role does not allow it; nothing changes"},
+    {"id":"m","kind":"ok","who":"RivetIT","text":"Do the action as that person and write the audit entry"}
+  ],
+  "edges": [
+    {"from":"a","to":"b"},
+    {"from":"b","to":"c","label":"no"},
+    {"from":"b","to":"d","label":"yes"},
+    {"from":"d","to":"e","label":"fails"},
+    {"from":"d","to":"f","label":"passes"},
+    {"from":"f","to":"g","label":"new"},
+    {"from":"f","to":"h","label":"repeat"},
+    {"from":"g","to":"i"},
+    {"from":"i","to":"j","label":"no"},
+    {"from":"i","to":"k","label":"yes"},
+    {"from":"k","to":"l","label":"not linked"},
+    {"from":"k","to":"n","label":"no rights"},
+    {"from":"k","to":"m","label":"yes"}
+  ]
+}

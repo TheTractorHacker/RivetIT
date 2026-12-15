@@ -1,0 +1,39 @@
+{
+  "title": "Employee portal: signing in and what you can see",
+  "direction": "TB",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "You", "text": "Choose password, Microsoft Entra, company SSO or Odoo on the sign-in page"},
+    {"id": "b", "kind": "external", "who": "Identity provider", "text": "SSO only: the provider confirms who you are and returns to RivetIT"},
+    {"id": "c", "kind": "security", "who": "RivetIT", "text": "Is the Department Portal switched on?", "decision": true},
+    {"id": "d", "kind": "security", "who": "RivetIT", "text": "Find an active login set to this sign-in method in a live department (the contact check is made on the first page; for Odoo the employee must also be active and the department status Active)", "decision": true},
+    {"id": "e", "kind": "fail", "who": "RivetIT", "text": "Refused with a general message; the failure is logged"},
+    {"id": "f", "kind": "security", "who": "You", "text": "Password logins with two-factor: 6-digit code, 5 tries within 5 minutes"},
+    {"id": "g", "kind": "action", "who": "RivetIT", "text": "Start a portal session with its own idle and maximum-length clocks"},
+    {"id": "h", "kind": "security", "who": "RivetIT", "text": "Two-factor required but not set up?", "decision": true},
+    {"id": "i", "kind": "action", "who": "RivetIT", "text": "Only the profile page opens until you set it up"},
+    {"id": "j", "kind": "security", "who": "RivetIT", "text": "Every page: login, contact and department still active, portal still on", "decision": true},
+    {"id": "k", "kind": "decision", "who": "RivetIT", "text": "Primary or technical contact of the department?", "decision": true},
+    {"id": "l", "kind": "ok", "who": "RivetIT", "text": "Your own requests and devices, plus the department's tickets, assets, contacts and documents"},
+    {"id": "m", "kind": "ok", "who": "RivetIT", "text": "Your own requests and devices only"},
+    {"id": "n", "kind": "fail", "who": "RivetIT", "text": "Session ended; you sign in again"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b", "label": "SSO"},
+    {"from": "a", "to": "c", "label": "password"},
+    {"from": "b", "to": "c"},
+    {"from": "c", "to": "e", "label": "no"},
+    {"from": "c", "to": "d", "label": "yes"},
+    {"from": "d", "to": "e", "label": "none found"},
+    {"from": "d", "to": "f", "label": "password login"},
+    {"from": "d", "to": "g", "label": "SSO login"},
+    {"from": "f", "to": "g", "label": "code ok, or none set"},
+    {"from": "g", "to": "h"},
+    {"from": "h", "to": "i", "label": "yes"},
+    {"from": "h", "to": "j", "label": "no"},
+    {"from": "i", "to": "j"},
+    {"from": "j", "to": "n", "label": "no"},
+    {"from": "j", "to": "k", "label": "yes"},
+    {"from": "k", "to": "l", "label": "yes"},
+    {"from": "k", "to": "m", "label": "no"}
+  ]
+}

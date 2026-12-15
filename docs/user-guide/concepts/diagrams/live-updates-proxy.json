@@ -1,0 +1,32 @@
+{
+  "title": "Live updates: from an open ticket page to your screen, through a reverse proxy",
+  "direction": "TB",
+  "notes": "The same shape applies to the chat and notification streams, which word the error message their own way (\"Live chat unavailable\", \"Live notifications unavailable\"). The stream is short on purpose: it ends after 45 or 60 seconds and the browser reconnects.",
+  "nodes": [
+    {"id": "a", "kind": "start", "who": "Browser", "text": "A ticket page opens an event stream to RivetIT"},
+    {"id": "b", "kind": "decision", "who": "RivetIT", "text": "Can it reach Redis?", "decision": true},
+    {"id": "c", "kind": "fail", "who": "RivetIT", "text": "Sends an error event (\"Live updates unavailable\") with HTTP 200 and ends the stream; the browser keeps retrying every few seconds"},
+    {"id": "d", "kind": "security", "who": "RivetIT", "text": "Does this person already hold 6 open streams?", "decision": true},
+    {"id": "e", "kind": "fail", "who": "RivetIT", "text": "Refuses with 429 and Retry-After 15; the browser does not retry on its own"},
+    {"id": "f", "kind": "action", "who": "RivetIT", "text": "Subscribes to the ticket channel in Redis and asks proxies not to buffer"},
+    {"id": "g", "kind": "action", "who": "RivetIT", "text": "Sends each update at once, and a heartbeat every 15 seconds when quiet"},
+    {"id": "h", "kind": "decision", "who": "Reverse proxy", "text": "Is response buffering off for this address?", "decision": true},
+    {"id": "i", "kind": "fail", "who": "Reverse proxy", "text": "Holds the data back: the page shows nothing new"},
+    {"id": "j", "kind": "ok", "who": "Browser", "text": "Updates arrive as they happen"},
+    {"id": "k", "kind": "action", "who": "RivetIT", "text": "Ends the stream after 45 seconds (60 for chat and notifications)"},
+    {"id": "l", "kind": "action", "who": "Browser", "text": "The browser reconnects automatically (built-in EventSource retry)"}
+  ],
+  "edges": [
+    {"from": "a", "to": "b"},
+    {"from": "b", "to": "c", "label": "no"},
+    {"from": "b", "to": "d", "label": "yes"},
+    {"from": "d", "to": "e", "label": "yes"},
+    {"from": "d", "to": "f", "label": "no"},
+    {"from": "f", "to": "g"},
+    {"from": "g", "to": "h"},
+    {"from": "h", "to": "i", "label": "no"},
+    {"from": "h", "to": "j", "label": "yes"},
+    {"from": "j", "to": "k"},
+    {"from": "k", "to": "l"}
+  ]
+}
