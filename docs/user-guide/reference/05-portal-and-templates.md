@@ -4,7 +4,7 @@ This chapter lists every setting that shapes the employee (department) portal an
 
 **How to read this chapter.** Each page has a table with one row per setting: the label on screen, the real default, and what it does. Settings that can bite (security, sign-in, live systems in Odoo or Okta, numbering, SLA hours that become contract text) also have a detailed block under the table, linked from the row. Every page in this chapter needs the **administrator** role; the workflow, bulk and import pages also need **Departments (module_client) edit** access. Pages are shown with demo data from the "Summit Ridge" demo company.
 
-**New in this release:** HR requests from the portal, portal announcements, automatic lifecycle events, the Okta connector, bulk start of workflows and the built-in starter templates.
+**New in this release:** HR requests from the portal, portal announcements, automatic lifecycle events, the Okta connector, bulk start of workflows and the built-in starter templates. **New in 26.10.84-91:** the switch **Use workflows for onboarding and offboarding** (off by default), the Workflows page, Clone for workflow templates, the "Open an onboarding / offboarding ticket" presets and the **Onboarding packet** wording page.
 
 ## Employee portal
 
@@ -17,9 +17,9 @@ This chapter lists every setting that shapes the employee (department) portal an
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
 | **Home page sections** (eight switches) <!--f:settings_portal.php#sections[]--> | All eight on | Picks which blocks an employee sees on the portal Home page. Switch one off to hide it for everyone. [Details](#home-page-sections) |
-| **Allow onboarding requests from the portal** <!--f:settings_portal.php#onboarding_requests--> | Off | Lets managers and department administrators request onboarding for a new hire from the portal. [Details](#allow-onboarding-requests-from-the-portal) |
+| **Allow onboarding requests from the portal** <!--f:settings_portal.php#onboarding_requests--> | Off | Lets managers and department administrators request onboarding for a new hire from the portal. Hidden in the portal while **Use workflows for onboarding and offboarding** is off. [Details](#allow-onboarding-requests-from-the-portal) |
 | **Onboarding workflow to start** <!--f:settings_portal.php#onboarding_template_id--> | None (open a ticket instead) | Which active onboarding workflow starts for a portal onboarding request. Only active onboarding templates are offered. |
-| **Allow HR requests from the portal** <!--f:settings_portal.php#hr_requests--> | Off | Lets managers and department administrators ask HR for an onboarding, offboarding or role-change workflow. Greyed out until the database update is applied. [Details](#allow-hr-requests-from-the-portal) |
+| **Allow HR requests from the portal** <!--f:settings_portal.php#hr_requests--> | Off | Lets managers and department administrators ask HR for an onboarding, offboarding or role-change workflow. While **Use workflows for onboarding and offboarding** is off, only role-change requests are offered. Greyed out until the database update is applied. [Details](#allow-hr-requests-from-the-portal) |
 
 #### Home page sections
 - **What it affects:** the Home page of every employee in the portal. The sections are My open requests, Waiting on me, My devices, My onboarding / offboarding checklist, My training due, Request something, Announcements and Help articles. Each shows only that person's own data.
@@ -148,14 +148,15 @@ The Edit pop-up also has a sign-in method list (Local password, Microsoft Entra,
 
 ## Employee workflow templates
 
-**Where:** Administration → Tags & Categories → Employee workflow templates. **Permission:** Administration; templates need Departments (module_client) edit; the Okta cards are administrator only. **Turn on:** nothing; automatic start is its own switch below.
+**Where:** Administration → Tags & Categories → Employee workflow templates. **Permission:** Administration; templates need Departments (module_client) edit; the Okta cards are administrator only. **Turn on:** onboarding and offboarding workflows are **off** until the first switch below is turned on; automatic start is its own switch.
 
 ![Employee workflow templates](../images/reference/portal-templates/07-workflow-templates.png)
 
-*Figure 7: Automatic start, Okta actions and the template list.*
+*Figure 7: The Onboarding and offboarding switch, automatic start, Okta actions and the template list.*
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
+| **Use workflows for onboarding and offboarding** <!--f:employee_workflow_templates.php#workflows_hire_leave--> | Off (from DB 2.6.236; an older database without the column behaves as on) | Administrators only. Off: Onboarding and Offboarding templates cannot be started and the portal offers **New hire** and **Leaver** ticket forms instead. Own **Save** button. [Details](#use-workflows-for-onboarding-and-offboarding) |
 | **Detect hires, departures, role changes and transfers and let event rules start workflows** <!--f:employee_workflow_templates.php#lifecycle_auto_start--> | Off (the form shows the saved state) | Raises employee.hired, .terminated, .role_changed and .transferred events from contact edits, People import and directory syncs. [Details](#detect-hires-departures-role-changes-and-transfers) |
 | **Allow workflows to create / archive employees in Odoo** <!--f:employee_workflow_templates.php#lifecycle_odoo_actions--> | Off | Lets workflow tasks change employees in a live Odoo. Shown only when the column exists. [Details](#allow-workflows-to-create--archive-employees-in-odoo) |
 | **Okta domain** <!--f:employee_workflow_templates.php#okta_domain--> | Empty | Bare host such as `example.okta.com`, no `https://`, port or path. 253 characters at most. [Details](#okta-actions) |
@@ -163,7 +164,7 @@ The Edit pop-up also has a sign-in method list (Local password, Microsoft Entra,
 | **Allow workflows to change Okta** <!--f:employee_workflow_templates.php#lifecycle_okta_actions--> | Off | Lets a workflow create a user, suspend a user (never delete) and add to groups. Without it the task becomes a manual task. |
 | **Remove the saved token** <!--f:employee_workflow_templates.php#okta_clear_token--> | Unticked | Appears only when a token is saved; deletes it. |
 
-Template pop-up (New Template and Edit; Archive is on the row menu):
+Template pop-up (New Template and Edit; **Clone** and **Archive** are on the row menu and on the template's own page menu):
 
 ![New Employee Workflow Template pop-up](../images/reference/portal-templates/18-workflow-template-add.png)
 
@@ -175,9 +176,19 @@ Template pop-up (New Template and Edit; Archive is on the row menu):
 | **Type \*** <!--f:modals/employee_workflow/employee_workflow_template_add.php#type--> <!--f:modals/employee_workflow/employee_workflow_template_edit.php#type--> | Onboarding | Onboarding, Offboarding, Role change or Department transfer. Decides which built-in presets fit and which tools list the template. |
 | **Description** <!--f:modals/employee_workflow/employee_workflow_template_add.php#description--> <!--f:modals/employee_workflow/employee_workflow_template_edit.php#description--> | Empty | What the template is for and when to use it. |
 | **Active** <!--f:modals/employee_workflow/employee_workflow_template_edit.php#is_active--> | Off for a starter, on once switched on | Edit only. Only active templates can be started, chosen by event rules, or used for portal requests. |
-| **Add a built-in preset** <!--f:employee_workflow_template_details.php#preset--> | First in list | On a template's detail page: adds a group of tasks (notify the manager, phone extension, building access, laptop from stock, collect equipment, archive after 30 days). Presets already present are skipped. |
+| **Add a built-in preset** <!--f:employee_workflow_template_details.php#preset--> | First in list | On a template's detail page: adds a group of tasks (open an onboarding ticket or open an offboarding ticket, notify the manager, phone extension, building access, laptop from stock, collect equipment, archive after 30 days). The two ticket presets are listed only for their own template type. Presets already present are skipped. |
+
+**Clone** copies a template (description, form questions and tasks with their "waits for" links) as "name (copy)", inactive, so you can edit it and switch it on. A cloned template is not a starter. The task editor (the pencil on a task) opens a wider pop-up with the same fields as **Add Task**; **Required** is a switch there.
 
 The four **Starter** buttons above the list install "Starter: new employee", "Starter: leaver", "Starter: role change" and "Starter: department transfer", inactive. Review the tasks, then switch each on in Edit.
+
+#### Use workflows for onboarding and offboarding
+- **What it affects:** whether onboarding and offboarding run as employee workflows (on) or as tickets (off). Role change and Department transfer workflows are not affected.
+- **Default:** off. The Save button of this card saves only this switch; the card is shown to administrators only, and a change is written to the audit log.
+- **Off means:** Onboarding and Offboarding templates stay listed but cannot be started from a person, **Start workflow**, **New from workflow...**, **Start for many people**, an event rule, People import's "Also start an onboarding workflow" box or an approved HR request (each refuses, saying the workflows are turned off). In the portal, **Request onboarding** and the onboarding and offboarding HR request types are hidden and **Request something** gets **New hire** and **Leaver**, short forms that open a ticket (edit them under Service Catalog).
+- **Example:** off: a manager files **New hire** in the portal, the ticket appears in the queue, and an agent prints the Onboarding Packet from it. On: the manager's request (or an agent) starts a workflow, and its **Open an onboarding ticket** preset can still open the ticket.
+- **If set badly:** switched off while event rules or portal settings still point at onboarding templates: those starts are refused, so check the Run log. Runs already started are never changed by the switch.
+- **See also:** [People import, lifecycle workflows and the org chart](../23-people-import-lifecycle-workflows-and-org-chart.md#onboarding-and-offboarding-workflows-or-tickets), [Portal for leads, HR requests and approvals](../71-portal-for-leads-hr-requests-and-approvals.md).
 
 #### Detect hires, departures, role changes and transfers
 - **What it affects:** whether RivetIT notices people changes at all. An event rule with the action "Start an employee workflow" then starts the chosen template once per person.
@@ -247,7 +258,7 @@ The four **Starter** buttons above the list install "Starter: new employee", "St
 
 ![Templates library](../images/reference/portal-templates/10-template-library.png)
 
-*Figure 10: The Templates hub. Ticket templates, service catalog, canned responses and worksheet templates belong to other chapters.*
+*Figure 10: The Templates hub. Ticket templates, service catalog, canned responses and worksheet templates belong to other chapters; **Onboarding packet** is in the Service desk group.*
 
 ## Contract templates
 
@@ -323,6 +334,28 @@ The four **Starter** buttons above the list install "Starter: new employee", "St
 | **Description** <!--f:modals/onboarding_template/onboarding_template_add.php#description--> <!--f:modals/onboarding_template/onboarding_template_edit.php#description--> | Empty | What the template is for. |
 | **Default Contract Template** <!--f:modals/onboarding_template/onboarding_template_add.php#default_contract_template_id--> <!--f:modals/onboarding_template/onboarding_template_edit.php#default_contract_template_id--> | None | Pre-selected contract when a project is created from this template. [Details](#default-contract-template) |
 | **Add a checklist item** <!--f:onboarding_template_details.php#task_name--> | Empty (required) | On the template's detail page: adds one task (200 characters at most). Items can be reordered, renamed with a time estimate, or deleted. |
+
+## Onboarding packet
+
+**Where:** Administration → Templates → Service desk → Onboarding packet. **Permission:** Administration (Departments edit). **Turn on:** nothing; the PDF itself is made from a person's page or a ticket (see [People import, lifecycle workflows and the org chart](../23-people-import-lifecycle-workflows-and-org-chart.md#the-onboarding-packet-pdf-for-a-new-hire)).
+
+![Onboarding packet wording](../images/organization/43-onboarding-packet-template.png)
+
+*Figure 13a: The wording of the new-hire sign-in PDF.*
+
+Seven plain-text boxes. A blank box uses the built-in text, shown under the box as "Default". Placeholders: `{first_name}`, `{name}`, `{department}`, `{company}`. HTML tags are removed. The page is disabled, with a warning, until the database update that adds `settings.config_onboarding_packet_template` (DB 2.6.241) is applied.
+
+| Setting | Default | What it does, and when to change it |
+|---|---|---|
+| **Small heading on the header band** <!--x:onboarding_packet_template.php#eyebrow--> | `ONBOARDING PACKET` | Short line above the title. 40 characters at most. |
+| **Big title** <!--x:onboarding_packet_template.php#title--> | `Welcome, {first_name}` | The headline. 80 characters at most. |
+| **Intro text** <!--x:onboarding_packet_template.php#intro--> | `Welcome to {department}! Here are the sign-in details for your new accounts.` | Three lines. 400 characters at most. |
+| **Privacy line (bold, under the intro)** <!--x:onboarding_packet_template.php#private--> | `Keep this page private.` | 160 characters at most. |
+| **Help box heading** <!--x:onboarding_packet_template.php#help_heading--> | `Need help?` | 60 characters at most. |
+| **Help box text** <!--x:onboarding_packet_template.php#help_text--> | `If you cannot sign in, or something here doesn't work, get in touch:` | Sits above the IT contact lines. 300 characters at most. |
+| **Footer on every page** <!--x:onboarding_packet_template.php#footer--> | `Confidential — contains sign-in details` | 120 characters at most. |
+
+**Save** stores the boxes as one JSON value (only boxes that differ from the default are kept). **Restore defaults** asks first and clears them all. The packet's colours follow the company accent colour from Appearance (navy when none is set), and the help box shows the contact from IT department details (name, phone, email, hours; the company details when that page is empty); neither is set on this page. A text longer than its limit is refused with the field's name.
 
 ## Project templates
 

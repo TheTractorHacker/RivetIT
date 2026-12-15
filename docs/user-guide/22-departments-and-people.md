@@ -8,6 +8,8 @@ Departments are the teams in your company; people are the employees who belong t
 | **Who can use it** | The **Departments** module (Administration → Roles). **Read** to view departments, people and the org chart. **Modify** to add, edit, move, bulk-archive and restore. **Full** to delete, and for the single-row **Archive**, **Anonymize & Archive** and **Delete** in a person's menu. The built-in Technician role has Modify; the Administrator role has Full. |
 | **Turn it on** | Nothing to turn on. The **Department Portal** fields on a person appear only when Settings → Modules → **Enable Department Portal** is on. A single-row **Delete** appears only when **Allow permanent deletes of archived records** is on (Administration → Settings → Security). |
 
+> **New in 26.10.84-91.** A person's **New** menu has **Onboarding Packet** (a printable PDF of first sign-in details); **Service Desk → Workflows** lists every workflow; the Edit form has a **Relationships** button instead of a card at the foot of the page; changing an email address or the Primary, Technical or Billing flags now needs level 3 (below).
+>
 > **New in 26.10.** The Departments list has a **Health** column; **Move department** moves a person between departments from the People list; the Edit Department form no longer clears the department type; person Edit offers shared sites as locations; archive and delete follow the Full level; and the org chart moved to its own guide.
 
 ## What it's for
@@ -211,17 +213,22 @@ Click **Action** → **Edit**, or the edit button on the person's page. The edit
 
 *Figure 13 — Employment fields: Employee ID (1), Manager (2), Employee Type (3), Employment Status (4), Work Arrangement (5), Vacation dates (6).*
 
+- **Relationships** (bottom left of the pop-up) opens the person's links to assets, credentials and other records. The page no longer has a Relationships card at its foot.
 - **Manager** lists the other active people in the same department.
 - **Employment Status**, **Employee Type** and **Work Arrangement** are labels for your records; they do not archive anyone or switch access off (see the [reference](#person-fields)).
 - **Vacation dates (6)** take a start and an end date, both or neither, and the end cannot be before the start. They appear on the person's **Employment** card as **Vacation** with the two dates. The ticket automation rule **Requester returns from vacation** uses them (see [Ticketing and automation](92-ticketing-setup-templates-and-categories.md)).
 - There is no **Department** field on this form. To move someone, use [Move department](#move-a-person-to-another-department).
 - The **Location** list offers the department's own locations and the shared sites linked to it on its **Locations** tab.
 
+#### Who may change an email address or roles
+
+Changing a person's **email address** or their **Primary**, **Technical** or **Billing** flags, adding a person with any of those flags, and moving a flagged person (or one with a portal login) to another department all need level 3 on **both** **Departments** and **Support** (the lower of the two counts; administrators qualify). These fields decide who can be asked to sign off a client approval, and an approval can only be answered by the person it was addressed to. A person with Modify (level 2) can still change name, phone, title, notes and location and add an unflagged person; the held fields are left as they were, and the save message names them. An approval asked of a person is also refused unless a level-3 user saved that person with an address ("vetted") and has not changed the address since.
+
 ### Move a person to another department
 
 Use **Move department** when someone changes teams. It keeps the person's record and history instead of making a second record.
 
-1. In the People list, open the person's **Action** menu and choose **Move department** (needs Modify, and access to both departments).
+1. In the People list, open the person's **Action** menu and choose **Move department** (needs Modify, and access to both departments; a Primary, Technical or Billing person or one with a portal login needs [level 3](#who-may-change-an-email-address-or-roles)).
 2. Choose the **New department**.
 3. Leave **Unassign their N device(s) and N licence seat(s)** ticked to free the equipment that belongs to the old department. Untick it to keep the assignments; the devices and seats stay in the old department either way.
 4. Click **Move**.
@@ -247,13 +254,13 @@ The **primary contact** is the person shown in the department list, the departme
 Click a name to open the person.
 
 - **Left column:** profile card (edit button, photo or initials, tags, location, email, phones, PIN, role flags and the date the person was added), **Employment** (employee ID, type, status, work arrangement, start date, vacation dates when set, and who the person reports to), **Direct Reports** (when there are any), **Workflows**, **Training** (when Training is on) and **Notes**, which saves when you click away.
-- **Right column:** **New** (ticket, recurring ticket, asset, credential, document, file upload, note) and **Link** (attach an existing asset, license, credential, service, document or file). **History** lists changes made to the person. Cards for linked assets, credentials, licenses, tickets, services, documents, files and notes appear once there is something to show.
+- **Right column:** **New** (ticket, recurring ticket, asset, credential, **Onboarding Packet**, document, file upload, note) and **Link** (attach an existing asset, license, credential, service, document or file). **History** lists changes made to the person. Cards for linked assets, credentials, licenses, tickets, services, documents, files and notes appear once there is something to show.
 
 ![A person's page with call-outs on the edit button, Employment card, Workflows card, New and Link buttons and History](images/organization/16-person-page.png)
 
 *Figure 15 — A person's page.*
 
-The **Workflows** card is where onboarding and offboarding checklists are started; see [Onboarding, offboarding and people import](23-people-import-lifecycle-workflows-and-org-chart.md).
+The **Workflows** card lists the person's workflows and is where a checklist is started. Onboarding and offboarding workflows are **off by default** (the card then offers only Role change and Department transfer templates; hires and leavers are tickets). Every workflow in the company is also on **Service Desk → Workflows**, and **Tickets → New from workflow...** starts one without opening the person. **New → Onboarding Packet** makes a printable PDF of the person's first sign-in details. See [Onboarding, offboarding and people import](23-people-import-lifecycle-workflows-and-org-chart.md) and [the Onboarding Packet](23-people-import-lifecycle-workflows-and-org-chart.md#the-onboarding-packet-pdf-for-a-new-hire).
 
 ### Archive, restore and delete a person
 

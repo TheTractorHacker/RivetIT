@@ -102,7 +102,13 @@ async function personHref(page, name) {
 // ------------------------------------------------------------------- main ----
 (async () => {
   const { browser, page } = await launch({ width: W, height: 900 });
-  await login(page, 'admin');
+  // The demo is shared and sign-ins are rate limited: wait and retry instead of failing.
+  for (let attempt = 0; attempt < 12; attempt++) {
+    await login(page, 'admin');
+    if (!/login\.php/.test(page.url())) break;
+    console.log('sign-in throttled, waiting 60 s');
+    await page.waitForTimeout(60000);
+  }
 
   // ===== 01  Departments list: quick tour =====================================================
   await goto(page, '/agent/clients.php?sort=client_name&order=ASC');
@@ -623,6 +629,168 @@ async function personHref(page, name) {
   ]);
   await shot(page, `${G}/34-hr-requests`);
   await clearCallouts(page);
+
+  // ===== 35  Workflows page (Service Desk > Workflows) ===================================================
+  await setHeight(page, 900);
+  await goto(page, '/agent/workflows.php');
+  await check(page, { rows: 2, text: ['Start workflow', 'Edit templates'] });
+  await callout(page, [
+    { selector: 'input[name=q]', n: 1 },
+    { selector: 'select[name=status]', n: 2 },
+    { selector: 'select[name=type]', n: 3 },
+    { selector: await mark(page.locator('button.ajax-modal', { hasText: 'Start workflow' }), 'wfp-start'), n: 4, side: 'tr' },
+    { selector: await mark(page.locator('a', { hasText: 'Edit templates' }), 'wfp-edit'), n: 5, side: 'tr' },
+    { selector: await mark(page.locator('table tbody tr').first().locator('a.btn', { hasText: 'Open' }), 'wfp-open'), n: 6, side: 'tl' },
+  ]);
+  await shot(page, `${G}/35-workflows-page`);
+  await clearCallouts(page);
+
+  // ===== 36 / 37  Tickets > New from workflow... ==========================================================
+  await goto(page, '/agent/tickets.php');
+  await page.locator('.btn-group button.dropdown-toggle-split[title="More ways to create tickets"]').first().click();
+  await page.waitForTimeout(300);
+  await callout(page, [
+    { selector: await mark(page.locator('.dropdown-menu.show a', { hasText: 'New from workflow' }), 'nfw-item'), n: 1, side: 'tr' },
+  ]);
+  await shotClip(page, `36-new-from-workflow-menu`, { x: 700, y: 60, width: 740, height: 300 }, { keepHover: true });
+  await clearCallouts(page);
+  await setHeight(page, 1100);
+  await openModal(page, page.locator('.dropdown-menu.show a', { hasText: 'New from workflow' }));
+  await pickTom(page, '.modal.show select[name=contact_id]', 'Hannah Brooks').catch(async () => {
+    await page.locator('.modal.show select[name=contact_id]').selectOption({ index: 1 });
+  });
+  await pickTom(page, '.modal.show #tfwTemplate', 'Office Onboarding').catch(async () => {
+    await page.locator('.modal.show #tfwTemplate').selectOption({ index: 1 });
+  });
+  await callout(page, [
+    { selector: '.modal.show select[name=contact_id] + .select2, .modal.show select[name=contact_id] + .ts-wrapper', n: 1 },
+    { selector: '.modal.show #tfwTemplate + .select2, .modal.show #tfwTemplate + .ts-wrapper', n: 2 },
+    { selector: '.modal.show button[name=start_employee_workflow]', n: 3, side: 'tl' },
+  ]);
+  await shot(page, `${G}/37-new-from-workflow`, { selector: '.modal.show .modal-content' });
+  await clearCallouts(page);
+  await closeModal(page);
+
+  // ===== 38  The onboarding/offboarding switch =============================================================
+  await setHeight(page, 900);
+  await goto(page, '/admin/employee_workflow_templates.php');
+  const hlCard = page.locator('.card', { has: page.locator('#workflows_hire_leave') }).first();
+  await callout(page, [
+    { selector: '#workflows_hire_leave', n: 1 },
+    { selector: await mark(hlCard.locator('button[name=save_hire_leave_workflows]'), 'hl-save'), n: 2, side: 'tr' },
+  ]);
+  await shot(page, `${G}/38-hire-leave-switch`, { selector: await mark(hlCard, 'hl-card') });
+  await clearCallouts(page);
+
+  // ===== 39  Row menu with Clone ===========================================================================
+  await setHeight(page, 1300);
+  await goto(page, '/admin/employee_workflow_templates.php');
+  const rowBtn = page.locator('table tbody tr').first().locator('.dropdown button, button[data-bs-toggle=dropdown]').first();
+  await rowBtn.scrollIntoViewIfNeeded();
+  await rowBtn.click();
+  await page.waitForTimeout(300);
+  await callout(page, [
+    { selector: await mark(page.locator('.dropdown-menu.show a', { hasText: 'Clone' }), 'clone-item'), n: 1, side: 'tl' },
+  ]);
+  await shot(page, `${G}/39-template-clone-menu`);
+  await clearCallouts(page);
+  await page.keyboard.press('Escape');
+
+  // ===== 40  Built-in presets, including "Open an onboarding ticket" =======================================
+  await setHeight(page, 1100);
+  await page.locator('table tbody tr a', { hasText: 'New Employee Onboarding' }).first().click();
+  await settle(page, 600);
+  await page.selectOption('#presetSelect', { label: 'Open an onboarding ticket' });
+  await page.waitForTimeout(400);
+  const presetCard = page.locator('.card', { has: page.locator('#presetSelect') }).first();
+  await presetCard.scrollIntoViewIfNeeded();
+  await callout(page, [
+    { selector: '#presetSelect', n: 1 },
+    { selector: await mark(page.locator('#presetDesc'), 'preset-desc'), n: 2, side: 'tr' },
+    { selector: 'button[name=add_workflow_preset]', n: 3, side: 'tr' },
+  ]);
+  await shot(page, `${G}/40-workflow-presets`, { selector: await mark(presetCard, 'preset-card') });
+  await clearCallouts(page);
+
+  // ===== 41  Onboarding Packet window (person page) ========================================================
+  await setHeight(page, 1500);
+  await goto(page, nadiaUrl);
+  await page.locator('.dropdown-toggle, button', { hasText: /^\s*New\s*$/ }).first().click();
+  await page.waitForTimeout(300);
+  await openModal(page, page.locator('.dropdown-menu.show a', { hasText: 'Onboarding Packet' }));
+  await page.fill('.modal.show input[name=start_date]', '2026-12-27');
+  await page.fill('.modal.show input[name="computer[name]"]', 'SR-LAP-0412');
+  await page.fill('.modal.show input[name="computer[username]"]', 'nkowalski');
+  await page.fill('.modal.show input[name="email[name]"]', 'nadia.kowalski@summitridge.example');
+  await page.click('.modal.show .modal-title');
+  await callout(page, [
+    { selector: '.modal.show #obpk-department ~ .select2-container, .modal.show #obpk-department ~ .ts-wrapper', n: 1 },
+    { selector: '.modal.show input[name="computer[change]"][type=checkbox]', n: 2, side: 'tr' },
+    { selector: '.modal.show input[name="computer[save]"][type=checkbox]', n: 3, side: 'tr' },
+    { selector: '.modal.show input[name="email[name]"]', n: 4 },
+    { selector: '.modal.show #obpk-email-same', n: 5, side: 'tr' },
+    { selector: '.modal.show #obpk-add-software', n: 6, side: 'tr' },
+    { selector: '.modal.show button[type=submit]', n: 7, side: 'tl' },
+  ]);
+  await shot(page, `${G}/41-onboarding-packet-window`, { selector: '.modal.show .modal-content' });
+  await clearCallouts(page);
+  await closeModal(page);
+
+  // ===== 42  Onboarding Packet menu entry on a ticket ======================================================
+  await setHeight(page, 900);
+  await goto(page, '/agent/tickets.php');
+  const tHref = await page.locator('table tbody tr a[href^="ticket.php"]').first().getAttribute('href');
+  await goto(page, '/agent/' + tHref);
+  await page.locator('#newItemDropdown').click();
+  await page.waitForTimeout(300);
+  await callout(page, [
+    { selector: await mark(page.locator('.dropdown-menu.show a', { hasText: 'Onboarding Packet' }), 'tk-packet'), n: 1, side: 'tl' },
+  ]);
+  await shot(page, `${G}/42-ticket-packet-menu`);
+  await clearCallouts(page);
+  await page.keyboard.press('Escape');
+
+  // ===== 43  Administration > Templates > Onboarding packet ================================================
+  await setHeight(page, 1500);
+  await goto(page, '/admin/onboarding_packet_template.php');
+  await check(page, { text: ['Onboarding Packet', 'Restore defaults'] });
+  await callout(page, [
+    { selector: await mark(page.locator('a[href="settings_it_department.php"]'), 'pk-it'), n: 1, side: 'tr' },
+    { selector: await mark(page.locator('a[href="settings_appearance.php"]'), 'pk-acc'), n: 2, side: 'tr' },
+    { selector: '#opt-title', n: 3 },
+    { selector: '#opt-intro', n: 4 },
+    { selector: 'button[name=save_onboarding_packet_template]', n: 5, side: 'tr' },
+    { selector: 'button[name=reset_onboarding_packet_template]', n: 6, side: 'tr' },
+  ]);
+  await shot(page, `${G}/43-onboarding-packet-template`, { fullPage: true });
+  await clearCallouts(page);
+
+  // ===== 44  The generated packet (first page of the PDF) ==================================================
+  // Generated for the demo person with nothing ticked to save and no ticket copy, so nothing is stored.
+  await setHeight(page, 1500);
+  await goto(page, nadiaUrl);
+  await page.locator('.dropdown-toggle, button', { hasText: /^\s*New\s*$/ }).first().click();
+  await page.waitForTimeout(300);
+  await openModal(page, page.locator('.dropdown-menu.show a', { hasText: 'Onboarding Packet' }));
+  await page.fill('.modal.show input[name=start_date]', '2026-12-27');
+  await page.fill('.modal.show input[name=manager_name]', 'Aisha Rahman');
+  await page.fill('.modal.show input[name="computer[name]"]', 'SR-LAP-0412');
+  await page.fill('.modal.show input[name="computer[username]"]', 'nkowalski');
+  await page.fill('.modal.show input[name="computer[password]"]', 'Sample-Pass-2026');
+  await page.fill('.modal.show input[name="email[name]"]', 'nadia.kowalski@summitridge.example');
+  await page.check('.modal.show #obpk-email-same');
+  const [dl] = await Promise.all([
+    page.waitForEvent('download', { timeout: 30000 }),
+    page.click('.modal.show #obpk-form button[type=submit]'),
+  ]);
+  const pdfFile = path.join(os.tmpdir(), 'ug-onboarding-packet.pdf');
+  await dl.saveAs(pdfFile);
+  require('child_process').execFileSync('pdftoppm', ['-png', '-r', '80', '-f', '1', '-l', '1', '-singlefile', pdfFile, path.join(os.tmpdir(), 'ug-onboarding-packet')]);
+  fs.mkdirSync(path.join(OUT, G), { recursive: true });
+  fs.copyFileSync(path.join(os.tmpdir(), 'ug-onboarding-packet.png'), path.join(OUT, G, '44-onboarding-packet-pdf.png'));
+  console.log('saved', `${G}/44-onboarding-packet-pdf.png`);
+  fs.rmSync(pdfFile, { force: true });
+  await closeModal(page);
 
   await browser.close();
   console.log('organization captures done');

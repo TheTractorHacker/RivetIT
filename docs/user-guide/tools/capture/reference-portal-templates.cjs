@@ -24,7 +24,11 @@ async function modal(page, url, trigger, name) {
 (async () => {
   const { browser, page } = await launch({ height: 900 });
   try {
-    await login(page, 'admin');
+    for (let attempt = 0; attempt < 12; attempt++) {   // the demo is shared and sign-ins are rate limited
+      await login(page, 'admin');
+      if (!/login\.php/.test(page.url())) break;
+      await page.waitForTimeout(60000);
+    }
     await step('portal', () => page_(page, '/admin/settings_portal.php', '01-employee-portal', { fullPage: true }));
     await step('ann', () => page_(page, '/admin/portal_announcements.php', '02-announcements', { fullPage: true }));
     await step('users', () => page_(page, '/admin/portal_users.php', '03-department-logins'));
