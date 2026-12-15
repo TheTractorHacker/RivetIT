@@ -1150,14 +1150,16 @@ if (array_sum($_att)) { ?>
                                             <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/asset/asset_copy.php?id=<?= $asset_id ?>">
                                                 <i class="fas fa-fw fa-copy me-2"></i>Copy
                                             </a>
-                                            <?php if ($session_user_role > 2) { ?>
+                                            <?php if (itflow_can_assets(2)) { // same levels as the post handler: Archive and Restore need Modify, Move to Trash needs Full ?>
                                                 <?php if ($asset_archived_at) { ?>
                                                 <a class="dropdown-item text-info" href="post.php?restore_asset=<?php echo $asset_id; ?>&csrf_token=<?php echo $_SESSION['csrf_token'] ?>">
                                                     <i class="fas fa-fw fa-redo me-2"></i>Restore
                                                 </a>
+                                                <?php if (itflow_can_assets(3)) { ?>
                                                 <a class="dropdown-item text-danger text-bold confirm-link" href="post.php?delete_asset=<?php echo $asset_id; ?>&csrf_token=<?php echo $_SESSION['csrf_token'] ?>">
                                                     <i class="fas fa-fw fa-trash me-2"></i>Move to Trash
                                                 </a>
+                                                <?php } ?>
                                                 <?php } else { ?>
                                                 <a class="dropdown-item text-danger confirm-link" href="post.php?archive_asset=<?php echo $asset_id; ?>&csrf_token=<?php echo $_SESSION['csrf_token'] ?>">
                                                     <i class="fas fa-fw fa-archive me-2"></i>Archive
