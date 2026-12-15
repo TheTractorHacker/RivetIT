@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Scan a RivetIT/RivetMSP checkout for settings form fields (admin/ pages and modals): name, type, label, default.
-Usage: scan-fields.py REPO OUT.json
+Usage: scan-fields.py REPO OUT.json"""
 import re, sys, json, os, glob
 repo, out = sys.argv[1], sys.argv[2]
 tag = re.compile(r'<(input|select|textarea)\b([^>]*)>', re.I | re.S)
