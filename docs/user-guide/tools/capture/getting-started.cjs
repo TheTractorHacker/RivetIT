@@ -501,6 +501,22 @@ async function departmentId(page, name) {
       await clearCallouts(page);
     }
 
+    // ==== 32  The Dismissed view with "Clear all dismissed" (never clicked) ================================
+    {
+      await goto(page, '/agent/notifications.php?dismissed');
+      await assertClean(page, 'Dismissed notifications');
+      if (await page.locator('a[href*="clear_dismissed_notifications"]').count()) {
+        await mark(page, [
+          { selector: 'a[href*="clear_dismissed_notifications"]', n: 1, side: 'tr' },
+          { selector: 'a[href="notifications.php"]', n: 2, side: 'tr' },
+        ]);
+        await shot(page, `${G}/32-notifications-dismissed`);
+        await clearCallouts(page);
+      } else {
+        console.error('note: no dismissed notifications for the admin, so there is no "Clear all dismissed" button to photograph');
+      }
+    }
+
     // ==== 12  No access (technician opens Reports) ========================================================
     {
       const tech = await newSession(browser, 'tech', VIEW);

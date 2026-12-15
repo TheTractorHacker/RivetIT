@@ -12,6 +12,8 @@ This page shows how to sign in to RivetIT (including two-step sign-in, recovery 
 
 This page is the map. It covers the sign-in page, the top bar and sidebar, the three kinds of sidebar, the quickest ways to jump to any page or record, notifications, themes, and the list controls (search, filter, sort, bulk actions, archive) that repeat everywhere.
 
+New in 26.10.84 to 26.10.91: a more compact **account menu** (a small photo beside your name, a solid panel that sits clear of the top bar), more room around the **Ctrl K** chip in the search box and between sidebar rows, searchable **pick lists** in more forms (see [Pick lists you can type in](#pick-lists-you-can-type-in)), a **Workflows** entry under Service Desk, **Asset Trash** under Infrastructure, and **Clear all dismissed** on the Notifications page.
+
 New in 26.10: the **command palette** (Ctrl+K), recovery codes at the two-step sign-in, grouped results with jump chips on the search page, a **Request service**, **Approvals** and **HR requests** entry under Service Desk, **Price Quotes** under Infrastructure, **Managed devices** in place of "Endpoints", and a **Move department** action on people.
 
 ## A quick tour
@@ -37,7 +39,7 @@ The page follows your company's look: the backdrop, **Sign In** button and links
 | **(3)** | **Search everywhere** | Type two or more characters for live results. The **Ctrl K** chip inside the box opens the command palette (see [below](#the-command-palette-ctrlk)). On a narrow window only a magnifier icon shows. |
 | **(4)** | Custom link icon | A link your administrator added to the top bar, such as an intranet. Hover for its name. |
 | **(5)** | Bell | Your personal notifications. The number is how many you have not dismissed. |
-| **(6)** | User menu | Your name, photo and role, then **Administration** (administrators only), **Open Quality** (administrators, only when the Quality system is connected), **Account** and **Sign out**. |
+| **(6)** | User menu | Your small photo and name open a compact panel with your name, photo and role, then **Administration** (administrators only), **Open Quality** (administrators, only when the Quality system is connected), **Account** and **Sign out**. A department login that was given agent module access (see [Users, roles and department logins](80-users-roles-and-department-logins.md)) sees **Back to portal** and **Profile** in place of **Account**. |
 
 The company name at the top of the sidebar takes you to the **Dashboard** ([Dashboard and widgets](60-dashboard-and-widgets.md)). On a record page a breadcrumb trail shows where you are; click any part to go back. Administration pages show a back link such as **All settings** at the top. Agents who are also employees see **Back to portal** in the top bar.
 
@@ -71,7 +73,7 @@ You have two minutes to finish this screen; after that, "Your MFA session expire
 - **Choosing a side.** If the same email address belongs to both an agent and an employee, you see two buttons: **Log in as Agent** and **Log in as Department** ("Department" means the Department Portal, the employee site).
 - **Employees** sign in on this same page and go straight to the Department Portal. See [Employee portal for employees](70-employee-portal-for-employees.md). Portal logins with 2FA see the same code box without **Remember Me** and have five minutes.
 - **Below the card**, links appear only when an administrator set them up: **Forgot password?** (when outgoing email is configured), **Login with Microsoft Entra**, **Login with company SSO** and **Login with Odoo**. These sign in **Department Portal** accounts. If an agent forgets a password, an administrator sets a new one (Administration → Users → edit the user).
-- **Blocked.** 15 failed sign-ins from one network address in 10 minutes block that address until the window passes. Every failed attempt is logged.
+- **Blocked.** 15 failed sign-ins from one network address (an IPv4 address or an exact IPv6 address) in 10 minutes block that address until the window passes; a whole IPv6 /64 network is blocked only after 60. Each account also has its own budget of wrong passwords and codes, and an address that has signed in to an account before is still allowed through to that account's own limits. "Too many sign-in attempts. Please wait a few minutes and try again." means you hit a limit: wait and try again. Every failed attempt is logged. Details are in [Sign-in security and single sign-on](81-sign-in-security-and-single-sign-on.md).
 - **HTTPS message.** On a new install opened over plain `http://` you may see "Login is restricted as RivetIT defaults to HTTPS-only". See [First-time setup](00-first-time-setup.md#if-sign-in-shows-an-https-message).
 
 ### Stay signed in, and when you are signed out
@@ -89,11 +91,11 @@ Entries appear only when the feature is switched on (Administration → Settings
 | **Dashboard** | Dashboard | Always, except for module-only logins. |
 | **Alerts** | Alerts, with a red count of open critical and error alerts | RMM alerts: Read. One alert centre for endpoint agent, third-party RMM, backup and network alerts. |
 | **Organization** | Departments (count), Org Chart | Departments: Read. |
-| **Service Desk** | Tickets, Recurring Tickets, **Request service**, **Approvals**, **HR requests**, CSAT Ratings, Requests, Problems, Changes | **Show Ticketing** on and Tickets, assets & docs: Read. HR requests also needs Departments: Modify and the portal HR-request switch; CSAT Ratings needs CSAT on. |
+| **Service Desk** | Tickets, Recurring Tickets, **Request service**, **Approvals**, **Workflows**, **HR requests**, CSAT Ratings, Requests, Problems, Changes | **Show Ticketing** on and Tickets, assets & docs: Read. Workflows needs Departments: Read; HR requests needs Departments: Modify and the portal HR-request switch; CSAT Ratings needs CSAT on. |
 | **Work** | Projects, Calendar | Tickets, assets & docs: Read. Projects also needs Ticketing on. |
 | **Knowledge** | Knowledge Base, Credentials, Printers, Network Drives | Knowledge Base: **Show Knowledge Base** on and Knowledge base: Read. Printers and Network Drives: **Show IT Documentation** on and Tickets, assets & docs: Read. Credentials also needs Credentials: Read. |
 | **Training** | Overview, Courses, Question Library, Learning Paths, Assignments, Records & sessions, Reports, Achievements, Cover Library, People, Devices & PINs and more | **Show Training (LMS)** on and Training: Read. Some entries need Modify or Full. |
-| **Infrastructure** | Assets, Locations, Vendors, Licenses, Domains, Certificates, **Price Quotes** | **Show IT Documentation** on and Tickets, assets & docs: Read. Price Quotes needs Departments: Read. A role with only the Assets permission sees only **Assets**. |
+| **Infrastructure** | Assets, **Asset Trash**, Locations, Vendors, Licenses, Domains, Certificates, **Price Quotes** | **Show IT Documentation** on and Tickets, assets & docs: Read. Asset Trash needs Assets (or Tickets, assets & docs) at Full. Price Quotes needs Departments: Read. A role with only the Assets permission sees only **Assets** (and **Asset Trash** at Full). |
 | **Managed devices** | Sub-groups for overview, devices, automation, patching and software, settings and logs | RMM: Read (and the RMM module on). See [Managed devices](50-managed-devices-overview-and-alerts.md). |
 | **Backups** | Backup status | RMM: Read and the backup integration on. |
 | **People** | Opens the Company-wide list of people | Departments: Read. |
@@ -157,13 +159,19 @@ Each chip scrolls to its group, so a search that returns six kinds of things can
 
 *Figure 9 — The bell. (1) The bell, (2) one notification, (3) **Dismiss all**, (4) **See all Notifications**.*
 
-Click the bell (1). Each entry (2) shows its type, time and text; click it to go to the related page. The pop-up lists eight to a page. **Dismiss all** (3) clears the list. **See all Notifications** (4) opens the full page. Notifications are yours alone: dismissing one does not remove it for anyone else.
+Click the bell (1). Each entry (2) shows its type, time and text; click it to go to the related page. The pop-up lists eight to a page. **Dismiss all** (3) dismisses everything in the list; the notifications are kept and can be found again under **Dismissed**. **See all Notifications** (4) opens the full page. Notifications are yours alone: dismissing one does not remove it for anyone else.
 
 ![The Notifications page with search, Dismiss All, Dismissed and a feed of notifications](images/getting-started/11-notifications-page.png)
 
 *Figure 10 — The Notifications page. (1) Search, (2) **Dismiss All**, (3) **Dismissed** (switches to dismissed ones; the button becomes **Active**), (4) one notification.*
 
-On the page you can search, filter by date range (the funnel button), dismiss one at a time (check button), and send one to your phone as a push (phone button). Ticket numbers in the text, such as **TCK-265**, are links to the ticket. Choose which categories reach your bell under **Account → Preferences** ([details](02-your-account.md#choose-what-reaches-your-phone-and-your-bell)).
+On the page you can search, filter by date range (the funnel button), dismiss one at a time (check button), and send one to your phone as a push (phone button). **Dismiss All** dismisses every active notification after a confirmation.
+
+To remove dismissed notifications for good, click **Dismissed**, then **Clear all dismissed** (the red button, shown only while you are looking at the dismissed list and it is not empty). RivetIT asks "Permanently delete all your dismissed notifications? This cannot be undone." and then deletes only your own dismissed ones; other people's are untouched, and the action is written to the audit log. Clearing cannot be undone, so use it only when you no longer need the history.
+
+![The Dismissed notifications list with the Clear all dismissed and Active buttons](images/getting-started/32-notifications-dismissed.png)
+
+*Figure 11 — The Dismissed view. (1) **Clear all dismissed** permanently deletes the list. (2) **Active** goes back to current notifications.* Ticket numbers in the text, such as **TCK-265**, are links to the ticket. Choose which categories reach your bell under **Account → Preferences** ([details](02-your-account.md#choose-what-reaches-your-phone-and-your-bell)).
 
 ### Themes
 
@@ -171,7 +179,7 @@ Each person can pick **Company default**, **Light** or **Dark** under **Account 
 
 ![The Departments page in the dark theme](images/getting-started/29-dark-theme.png)
 
-*Figure 11 — The dark theme.*
+*Figure 12 — The dark theme.*
 
 ### Roles and what you see
 
@@ -179,7 +187,7 @@ Every agent has one **role**. A role gives each area of the app a level: **None*
 
 ![The Administrator sidebar next to the Technician sidebar](images/getting-started/04-admin-vs-technician.png)
 
-*Figure 12 — Same app, two roles. With the standard Technician role, Alerts, Training, Reports and the Administration area are missing.*
+*Figure 13 — Same app, two roles. With the standard Technician role, Alerts, Training, Reports and the Administration area are missing.*
 
 Compared with an administrator, a standard Technician:
 
@@ -191,7 +199,7 @@ Your administrator may have changed the standard roles.
 
 ![The No access page: You don't have access to this page, with a Go to Departments button](images/getting-started/12-no-access.png)
 
-*Figure 13 — What you see when something is outside your role. (1) The message names the permission needed, (2) the button returns you to your home page.*
+*Figure 14 — What you see when something is outside your role. (1) The message names the permission needed, (2) the button returns you to your home page.*
 
 Two more limits apply:
 
@@ -204,7 +212,7 @@ Most list pages, such as People, Departments, Assets and Credentials, work the s
 
 ![The People list with call-outs on the search box, filters, Archived button, column heading and an open row menu](images/getting-started/13-list-anatomy.png)
 
-*Figure 14 — A typical list, filtered to one department, with a row menu open.*
+*Figure 15 — A typical list, filtered to one department, with a row menu open.*
 
 | # | Control | How it works |
 |---|---|---|
@@ -218,15 +226,24 @@ Some pages hide the filters behind a funnel button.
 
 ![The Departments filter panel opened with Date range, Tag, Industry and Referral](images/getting-started/14-filter-panel.png)
 
-*Figure 15 — Click the funnel (1) to open the filter panel. (2) is the date range, (3) the tag filter and (4) the industry filter.*
+*Figure 16 — Click the funnel (1) to open the filter panel. (2) is the date range, (3) the tag filter and (4) the industry filter.*
 
 Change a filter to apply it. The date range filters by the date the record was created and starts as all time (`1970-01-01 - 2099-12-31`); click it to pick a range or a shortcut such as **This Month**. The panel opens by itself when a filter is active.
 
 ![Two rows ticked with the Bulk Action menu open](images/getting-started/15-bulk-actions.png)
 
-*Figure 16 — Tick rows, then open **Bulk Action**. (1) Select-all box, (2) a row box, (3) the **Bulk Action** button.*
+*Figure 17 — Tick rows, then open **Bulk Action**. (1) Select-all box, (2) a row box, (3) the **Bulk Action** button.*
 
 To act on several rows: tick the box beside each row (2), or the box in the header (1) to tick every row on the current page only; the **Bulk Action (n)** button (3) appears with the number selected (on Departments it is called **Action (n)**); choose an action. Some open a pop-up to ask for a value, such as **Set Department**. The footer of a long list offers 5, 10, 20, 50, 100 or 500 rows per page, saved as your **Records per page**. Add and edit forms open in a pop-up: red **\*** fields are required, **Create** or **Save** saves, and **Cancel**, **Esc** or a click outside closes it without saving. Saving shows a short message at the top for about five seconds (green for success, red for errors and for archive and delete).
+
+### Pick lists you can type in
+
+Wherever a form asks you to choose a department, contact, asset, location, vendor, category or similar, the list is a **searchable pick list**: click it, type a few letters to narrow it, and click a name. The same list works in the bulk-action bar of RMM Assets and in the **New Ticket** window.
+
+- A single-choice list shows a small **x** (clear button) once something is chosen; click it to empty the list. There is no longer an empty "Select Contact" row to pick.
+- While you type, the chosen value steps out of the way so the placeholder and your letters do not sit side by side, and the value shows straight away when you pick it.
+- Long names end in an ellipsis instead of being cut off. A list inside a modal window scrolls the window so the open list is never hidden behind the buttons, and a list inside a scrolling table opens over the page.
+- Lists depend on each other where they should: in **New Ticket** the **Asset** list offers only the chosen department's devices, and contacts load after you choose the department.
 
 ### Archive, Restore and Delete
 
@@ -240,7 +257,7 @@ These three actions are different, and only one of them can be undone.
 
 ![The Archived view of People with the Bulk Action menu showing Restore and Delete](images/getting-started/16-archived-view.png)
 
-*Figure 17 — The Archived view. (1) **Archived**, (2) **Restore**, (3) **Delete**.*
+*Figure 18 — The Archived view. (1) **Archived**, (2) **Restore**, (3) **Delete**.*
 
 1. To remove something you no longer need, choose **Archive** and confirm.
 2. To find it again, click **Archived** (1).

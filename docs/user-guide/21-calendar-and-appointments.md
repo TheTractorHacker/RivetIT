@@ -8,6 +8,8 @@ The calendar shows your team's events, maintenance windows and scheduled ticket 
 | **Who can use it** | Permission module **Tickets, assets & docs**. **Read** to view the calendar. **Modify** to add, rename and edit calendars and to add, change and delete events. **Full** to delete a calendar, and in this edition **Delete** on a calendar is shown to the Administrator role. Each built-in entry type also needs the module that owns it (see [What appears by itself](#what-appears-on-the-calendar-by-itself)). |
 | **Turn it on** | Nothing to turn on. Ticket appointments come from the ticket (see [Working a ticket](11-working-a-ticket.md)). Outlook two-way sync is set up by an administrator (see [Sync with Outlook](#sync-with-outlook-two-way)). |
 
+> **New in 26.10.84 to 26.10.91.** Your calendar subscription link is now **secret**: a long random address made for you alone, with a **Regenerate calendar link** button. **Every link copied before this update stopped working.** Open **Calendar → Calendar Sync** once and copy or subscribe with the new link.
+
 > **New in 26.10.** Events are coloured chips with a legend you can switch on and off, clicking an event opens it for editing (it did not in 26.10.14), editing an event keeps its department, and the **Repeat** field was removed from the form.
 
 ## What it's for
@@ -97,15 +99,17 @@ An appointment is a time slot on a ticket, with an assigned technician. You set 
 
 ![The Calendar Sync card](images/work/15-calendar-sync.png)
 
-*Figure 5 — The **Calendar Sync** card (click its title to open it).*
+*Figure 5 — The **Calendar Sync** card (click its title to open it). (1) The Outlook address and **Copy**. (2) **Subscribe Now**. (3) The Google address and **Copy**. (4) **Regenerate calendar link**.*
 
-The **Calendar Sync** card gives you a personal subscription link. Your calendar app reads it on its own schedule.
+The **Calendar Sync** card gives you a personal subscription link. Your calendar app reads it on its own schedule. The link is a password for your schedule: it carries a random 64-character code that is created the first time you open the Calendar page and belongs to you alone.
+
+> **After the update: re-copy your link once.** Earlier versions built the link from numbers that could be worked out, so the update replaced it. Every subscription made with an old link stops receiving updates (the feed answers **Unauthorized**). Open the card, copy or subscribe with the new address and remove the old subscription from Outlook, Apple or Google.
 
 1. **Outlook (Classic):** click **Copy** under the first address, then in Outlook choose **Calendar → Open Calendar → From Internet** and paste it.
 2. **Apple / Outlook (New):** click **Subscribe Now**.
 3. **Google Calendar:** click **Copy** under the third address, then **Settings → Add calendar → From URL** and paste it.
 
-The link carries only tickets assigned to you that have an appointment, from 30 days ago onward. Events you create on the calendar are not included. Anyone who has the link can read your schedule, and the page has no button to reset it, so keep it private. The address is built from the app's configured web address, so Google can read it only if that address is reachable from the internet. **UNVERIFIED LIVE:** these steps depend on your own Outlook, Apple or Google account and were not exercised in the demo.
+The link carries only tickets assigned to you that have an appointment, from 30 days ago onward. Events you create on the calendar are not included. Anyone who has the link can read your schedule, so keep it private. If it was shared or leaked, choose **Regenerate calendar link** (4) at the foot of the card and confirm: a new random code replaces the old one at once, every calendar app that still uses the old link stops updating, and you paste the new link into each. Regenerating is written to the audit log. The link also stops working if an administrator requires two-step sign-in for you and you have not set it up yet. The address is built from the app's configured web address, so Google can read it only if that address is reachable from the internet. **UNVERIFIED LIVE:** these steps depend on your own Outlook, Apple or Google account and were not exercised in the demo.
 
 ### Sync with Outlook, two-way
 

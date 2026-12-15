@@ -1,6 +1,6 @@
 # The Employee Portal for Employees
 
-The employee portal is the web site where people at your company ask IT for help. You sign in, see your own open requests and devices on one page, search for a quick answer, raise a ticket, ask for common things such as a new laptop, and read what IT has announced. It has its own look, follows the colour theme your administrator chose, and never shows you the screens IT staff use.
+The employee portal is the web site where people at your company ask IT for help. You sign in, see your own open requests and devices on one page, search for a quick answer, submit a ticket, ask for common things such as a new laptop, and read what IT has announced. It has its own look, follows the colour theme your administrator chose, and never shows you the screens IT staff use.
 
 This chapter is for **employees**. If you manage people, also read [Portal for leads: HR requests and approvals](71-portal-for-leads-hr-requests-and-approvals.md). If you switch the portal on and look after it, read [Portal administration](72-portal-administration.md).
 
@@ -10,11 +10,13 @@ This chapter is for **employees**. If you manage people, also read [Portal for l
 | **Who can use it** | Anyone IT has given a portal login (a **Department Portal** setting on their record). No RivetIT role or permission module is needed. |
 | **Turn it on** | An administrator: **Administration → Settings → Modules → Enable Department Portal**. See [Portal administration](72-portal-administration.md). |
 
-**New in 26.10.** The Home page is now built around you: a **How can we help?** box that suggests answers before you raise a ticket, **My open requests**, **My devices** with live status, **Waiting on me** for managers, an onboarding checklist, announcements from IT, a **Notifications** feed with an unread badge, popular **Help articles**, a **My devices** page, and a layout that stacks into cards on a phone.
+**New in 26.10.84 to 26.10.91.** "Raise a ticket" is now **Submit a ticket** everywhere in the portal (the help box button, the form heading **Submit a new ticket** and the button **Submit ticket**). A new ticket starts on IT's default category, or on the category named **Remote** when your company has one. **View** on a ticket attachment now opens photos, PDFs and videos in a new tab. **New hire** and **Leaver** requests may appear under **Request service** (see below).
+
+**New in 26.10.** The Home page is now built around you: a **How can we help?** box that suggests answers before you submit a ticket, **My open requests**, **My devices** with live status, **Waiting on me** for managers, an onboarding checklist, announcements from IT, a **Notifications** feed with an unread badge, popular **Help articles**, a **My devices** page, and a layout that stacks into cards on a phone.
 
 ## What it's for
 
-- Getting help quickly: search first, raise a ticket only if you still need IT.
+- Getting help quickly: search first, submit a ticket only if you still need IT.
 - Following your own tickets and answering IT without email.
 - Asking for standard things (software, equipment, access) from a menu, with an approval step when the item needs one.
 - Seeing which devices are assigned to you and when each was last seen.
@@ -55,12 +57,12 @@ Further down are **My training due**, **Help articles** (the most-read articles 
 ### Ask for help with the search box
 
 1. On **Home**, select the box under **How can we help?** and describe your problem, for example "Wi-Fi" (1).
-2. After a moment a list (2) offers matching **Quick answers** (Knowledge Base articles you may read) and matching requests from the catalog. If nothing matches, it offers **Raise a ticket** with your words as the subject.
-3. Select an answer to read it, a request to start it, or **Raise a ticket** (3) to open the ticket form with your text already in the Subject.
+2. After a moment a list (2) offers matching **Quick answers** (Knowledge Base articles you may read) and matching requests from the catalog. If nothing matches, it offers **Submit a ticket** with your words as the subject.
+3. Select an answer to read it, a request to start it, or **Submit a ticket** (3) to open the ticket form with your text already in the Subject.
 
 ![The help box with the word Wi-Fi typed and a quick answer listed](images/portal/03-help-box.png)
 
-*Figure 3 — The help box suggests answers before you open a ticket. (1) Your words; (2) suggestions; (3) Raise a ticket.*
+*Figure 3 — The help box suggests answers before you open a ticket. (1) Your words; (2) suggestions; (3) Submit a ticket.*
 
 You need at least two characters before suggestions appear. Only articles that IT has made visible to the portal are offered.
 
@@ -76,23 +78,29 @@ Select **Request service** in the menu. The page, **What do you need?**, shows o
 
 *Figure 4 — Request Something. (1) Search; (2) category tiles; (3) a request.*
 
+IT may also have added **New hire** and **Leaver** to the tiles. They are ordinary requests: they ask for the person's name, the start date or last working day, the manager and equipment, and open a ticket for IT. They are how a hire or a leaver is reported while IT runs onboarding and offboarding as tickets (the default; see [Portal for leads](71-portal-for-leads-hr-requests-and-approvals.md#ask-for-a-new-hire-to-be-onboarded)). IT can edit or remove them under **Service catalog**.
+
 Some requests ask extra questions under **Request details** (for example **Program name**). If the request needs approval, a blue note says so: "This request needs approval before the IT team starts on it. You will be told the outcome." Your ticket is created and held (its status shows **On Hold**) until the approver decides. Who approves is set by IT; often it is your manager. See [Approving requests as a manager](71-portal-for-leads-hr-requests-and-approvals.md#approve-a-request-from-your-team).
 
 ![A request form with an approval note, opened from a catalog request](images/portal/05-request-needs-approval.png)
 
 *Figure 5 — A request that needs approval. (1) The request banner; (2) the approval note; (3) the pre-filled subject.*
 
-### Raise a ticket
+### Submit a ticket
 
 1. Select **New ticket** on Home, or **New ticket** on the Tickets page.
 2. Type a short **Subject**, such as "Laptop fan is very loud".
 3. Choose a **Priority**: **Low** for a question or small annoyance, **Medium** for something that slows you down, **High** when you cannot work.
-4. Choose a **Category** if you know it. It is optional.
+4. Choose a **Category** if you know it. It is optional. The list starts on the category IT chose as the default or, failing that, on a category named **Remote** if the company has one; otherwise it reads **- No Category -**. Change it if that is wrong.
 5. If you have equipment assigned, an **Asset** list appears. Pick the device the problem is about. (Or start from **Report a problem** on a device card and it is chosen for you.)
 6. Describe the problem in **Details**: what you expected, what happened and when it started.
-7. Select **Raise ticket**.
+7. Select **Submit ticket**.
 
-The ticket gets a number such as TCK-255 and IT is told. You cannot attach files when you raise a ticket, but you can add them when you reply.
+![The Submit a new ticket form with Subject, Priority, Category, Details and the Submit ticket button](images/portal/16-new-ticket.png)
+
+*Figure 6 — The ticket form. (1) Subject. (2) Priority. (3) Category (here **- No Category -**, because this demo company has no default and no category named Remote). (4) Details. (5) **Submit ticket**.*
+
+The ticket gets a number such as TCK-255 and IT is told. You cannot attach files when you submit a ticket, but you can add them when you reply.
 
 ### Find and follow your tickets
 
@@ -100,18 +108,19 @@ Select **Tickets**. The **My requests** page lists only your own tickets. The bu
 
 ![The Tickets page with the list, the filter buttons and New ticket marked](images/portal/06-ticket-list.png)
 
-*Figure 6 — Your tickets. (1) The list; (2) the Open, Closed and All filter; (3) New ticket.*
+*Figure 7 — Your tickets. (1) The list; (2) the Open, Closed and All filter; (3) New ticket.*
 
 Select a ticket number or subject to open it.
 
 ![An open ticket showing details, live chat and the reply box](images/portal/07-ticket.png)
 
-*Figure 7 — An open ticket. (1) State, priority, category and who it is assigned to; (2) Live Chat; (3) Reply.*
+*Figure 8 — An open ticket. (1) State, priority, category and who it is assigned to; (2) Live Chat; (3) Reply.*
 
 - The top card shows the **State**, **Priority**, category, when it was opened, the last update and who it is **Assigned to**. Replies are listed underneath, newest first.
 - To reply, type in the box, add files if you need to (**Choose Files** or drop them in), and select **Reply**. Replying puts the ticket back to **Open**.
 - **Live Chat** is for quick back-and-forth while IT is on the ticket. Type a message and press the paper-plane button. It appears only when IT has switched live chat on.
-- If a task on the ticket needs your approval, an **Approvals** box with an **Approve task** link appears.
+- Files that IT or you attached to the ticket are listed with the file name, **Download** and **View**. **Download** saves the file; **View** opens a photo, a PDF or a video in a new browser tab so you can look at it without saving it. Other file types (a Word document, a spreadsheet) are always downloaded.
+- If a task on the ticket needs your approval, an **Approvals** box with an **Approve task** link appears. A sign-off is addressed to a named person: only that person can answer it, from their own portal login or their own e-mailed link, and the technician who asked cannot answer it for them. If that person's e-mail address or roles changed after the request, the answer is refused and IT has to ask again.
 - **Resolve ticket** (top right of the ticket) closes the ticket yourself once the problem is fixed. It asks you to confirm.
 
 ### Reopen or close a resolved ticket
@@ -120,7 +129,7 @@ Sometimes IT marks a ticket **Resolved** but leaves it open for you to confirm. 
 
 ![A resolved ticket with Reopen ticket and Close ticket marked](images/portal/08-ticket-resolved.png)
 
-*Figure 8 — A resolved ticket waiting for your decision.*
+*Figure 9 — A resolved ticket waiting for your decision.*
 
 ### Rate a closed ticket
 
@@ -128,7 +137,7 @@ When a ticket is closed and you have not rated it, the page shows **How did we d
 
 ![A closed ticket with the rating faces and Submit rating marked](images/portal/09-rate-ticket.png)
 
-*Figure 9 — Rating a closed ticket.*
+*Figure 10 — Rating a closed ticket.*
 
 ### Check your devices
 
@@ -136,7 +145,7 @@ Select **My devices** in the menu (or **Details** on the Home card). Each device
 
 ![My devices showing one laptop card](images/portal/10-my-devices.png)
 
-*Figure 10 — My devices. (1) A device card; (2) Report a problem opens a ticket for that device.*
+*Figure 11 — My devices. (1) A device card; (2) Report a problem opens a ticket for that device.*
 
 - **Last seen** says **Online now** (seen in the last 15 minutes), **Seen today**, or **Last seen N days ago**. It shows **Not reporting** when IT has no agent or monitoring data for the device. If a restart is waiting, the card says so.
 - **Warranty** is green while in warranty, amber when it ends within 60 days, and red when it has ended.
@@ -148,7 +157,7 @@ Select **My devices** in the menu (or **Details** on the Home card). Each device
 
 ![The Notifications page with the Mark all as read button, a feed item and a New badge](images/portal/11-notifications.png)
 
-*Figure 11 — Notifications. (1) Mark all as read; (2) an item, which links to what it is about; (3) the New badge on an unread item.*
+*Figure 12 — Notifications. (1) Mark all as read; (2) an item, which links to what it is about; (3) the New badge on an unread item.*
 
 Select **Mark all as read** to clear the count. Reading the page does not clear it by itself.
 
@@ -158,7 +167,7 @@ If IT started an onboarding (or offboarding) checklist for you, **Home** shows *
 
 ![The onboarding checklist card for a new hire](images/portal/14-onboarding-checklist.png)
 
-*Figure 12 — The checklist. (1) The card; (2) progress, here 1 of 3 done.*
+*Figure 13 — The checklist. (1) The card; (2) progress, here 1 of 3 done.*
 
 ### Read the Knowledge Base
 
@@ -166,7 +175,7 @@ Select **Knowledge Base**. Articles are grouped by category. Use the search box 
 
 ![The Knowledge Base list](images/portal/12-knowledge-base.png)
 
-*Figure 13 — The Knowledge Base as an employee sees it.*
+*Figure 14 — The Knowledge Base as an employee sees it.*
 
 ### Change your password, details and two-factor authentication
 
@@ -174,7 +183,7 @@ Select your name, then **Profile**.
 
 ![The Profile page with Your details, Employee details, Phone numbers, Password and Two-factor authentication](images/portal/13-profile.png)
 
-*Figure 14 — Profile. (1) New password; (2) Save password; (3) the 6 digit code box for two-factor authentication.*
+*Figure 15 — Profile. (1) New password; (2) Save password; (3) the 6 digit code box for two-factor authentication.*
 
 1. Under **Password** type a new password (at least 8 characters) in **New password** (1) and select **Save password** (2). The Password and Two-factor cards appear only if you sign in with a password; people who sign in with Microsoft or company SSO manage this with their provider.
 2. **Your details** and **Employee details** (title, manager, department, location, start date, your devices) are read-only. Your **Training PIN** shows **Not set** until IT gives you one.
@@ -187,14 +196,14 @@ On a narrow screen the menu collapses into a button at the top right, and tables
 
 ![The Home page on a phone](images/portal/15-phone-home.png)
 
-*Figure 15 — Home on a 390 pixel wide screen.*
+*Figure 16 — Home on a 390 pixel wide screen.*
 
 ## Links you may receive without signing in
 
 Some secure links work without an account. Anyone with the whole link can open it, so do not forward one.
 
 - **View ticket** in an email shows the ticket and its replies. You cannot reply there; sign in or reply to the email. If it is resolved you can reopen or close it, and once closed you can rate it.
-- An **approval link** shows a task waiting for your approval with an **Approve Task** link.
+- An **approval link** shows a task waiting for your approval with an **Approve Task** link. Each person asked gets their own link; it is made for you alone, so do not forward it.
 - A **shared document, file or login** link opens one item IT chose to share, with its view count and expiry. For a shared login keep the whole link including the part after the `#`.
 
 ## Reference

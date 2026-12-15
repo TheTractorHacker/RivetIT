@@ -12,6 +12,8 @@ Your account pages hold everything that belongs to you and nobody else: your nam
 
 Use these pages to keep your own sign-in safe and to make RivetIT behave the way you like. You can change all of it without asking an administrator, except your **Role**, which only an administrator can change.
 
+New in 26.10.84 to 26.10.91: the user menu you open to reach **Account** is more compact (a small photo beside your name, a solid panel that sits clear of the top bar), and your **calendar subscription link** is now a secret you can regenerate (see [Calendar and appointments](21-calendar-and-appointments.md#sync-your-schedule-to-another-calendar-app); re-copy it once after the update).
+
 New in 26.10: **recovery codes** for two-step sign-in, the **Active sessions** list with **Sign out everywhere**, the **Connected AI tools** list, turning notification categories off in your bell, and a code check before two-step sign-in can be turned off.
 
 ## A quick tour
@@ -172,6 +174,8 @@ Open **Account → Integrations**.
 *Figure 11 — Account → Integrations. (1) Colour box, (2) **Save Color**, (3) the Outlook status message.*
 
 **My Calendar Color** colours your appointments on the calendar, so a dispatcher can tell technicians apart. Pick a colour (1) and click **Save Color (2)**.
+
+The personal address you paste into Outlook, Apple Calendar or Google Calendar is not on this page. It is on **Work → Calendar**, in the **Calendar Sync** card, with a **Regenerate calendar link** button ([details](21-calendar-and-appointments.md#sync-your-schedule-to-another-calendar-app)).
 
 **Outlook Calendar Sync** copies your scheduled ticket appointments to your Outlook calendar. It only works after an administrator completes the Microsoft setup under Administration → Settings → **Calendar sync**; until then the card says so (3). Once it is set up, click **Connect Outlook Calendar** and sign in to Microsoft. **Disconnect Outlook Calendar** removes the link. This depends on a Microsoft 365 tenant and could not be verified live for this guide.
 

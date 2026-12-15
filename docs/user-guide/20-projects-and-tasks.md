@@ -8,6 +8,8 @@ Projects group the tickets, milestones and tasks for a piece of work that takes 
 | **Who can use it** | Permission module **Tickets, assets & docs**. **Read** to view projects, the Details, Gantt and Kanban tabs and task pop-ups. **Modify** to create and edit projects, milestones and tasks, drag cards, close and archive a project, and add checklist items, subtasks, comments and files. **Full** to delete a project, a task or a milestone. The built-in Technician role has Modify; the Accountant role has Read. |
 | **Turn it on** | **Work → Projects** appears when **Show Ticketing** is on under **Administration → Settings → General → Modules**. Project templates and the project number prefix are set up by an administrator (see [Set up project templates](#set-up-project-templates-administrators)). |
 
+> **New in 26.10.84 to 26.10.91.** A task pop-up now opens **read-only** with an **Edit** button. The project page's summary card holds the **Hours** bar next to **Tickets** and **Tasks** (there is no separate **Effort** card any more), the **Tasks** list is wider, an empty Gantt tab shows a centred hint, and the task form's **Priority**, **Status**, **Reminder** and **Repeat** drop-downs use the same polished picker as the other fields.
+
 > **New in 26.10.** Project tasks have priority, description, labels, card colour, a pop-up with checklist, subtasks, comments and files, several assignees, reminders and repeating tasks. The Kanban board has a new card design, whole-card dragging, sorting and filters. The project list has a health strip and a health badge on every project. A task can be moved to another project and duplicated. Calendar and appointments moved to [their own guide](21-calendar-and-appointments.md).
 
 ## What it's for
@@ -46,7 +48,7 @@ Click a column heading to sort. The **Tickets / Tasks** column shows the share o
 
 ### A project page
 
-![A project page with tabs, header, effort card, milestones and tasks](images/work/03-project-page.png)
+![A project page with tabs, header, summary card with progress bars, milestones and tasks](images/work/03-project-page.png)
 
 *Figure 2 — A project page. Numbers are explained below.*
 
@@ -54,9 +56,18 @@ Click a column heading to sort. The **Tickets / Tasks** column shows the share o
 2. **New** adds a **Ticket**, **Milestone** or **Task**.
 3. **Link** attaches an existing **Open Ticket** or **Closed Ticket**.
 4. The **⋮** menu: **Edit** while the project is open, **Archive** once it is closed, **Delete** once it is archived.
-5. Progress: tickets closed and tasks done, plus the people who have worked on the project's tickets.
+5. The progress bars inside the summary card (below). Above them the card shows the project name and description, its **Department**, **Manager**, **Due** date and **Time worked**.
 
-Next to the project number the header shows the status (**Open**) and the same health badge as the list. Below it, **Effort** compares hours worked with the estimate (the bar turns red above 100%), **Milestones** lists each milestone with its tasks, **Project Tickets** lists the linked tickets and **Tasks** (or **Other Tasks**, when milestones exist) lists tasks that belong to no milestone.
+Next to the project number the header shows the status (**Open**) and the same health badge as the list. The summary card carries all the progress in one place, side by side:
+
+- **Tickets**: how many linked tickets are closed.
+- **Tasks**: how many tasks are done.
+- **Hours**: hours worked against the estimate. The bar turns red above 100%. It appears once the project has an estimate (**Est. Hours**, or the sum of the task estimates) or any time worked.
+- **Collaborators**: the people who have worked on the project's tickets.
+
+Below the card, **Milestones** lists each milestone with its tasks, **Project Tickets** lists the linked tickets and **Tasks** (or **Other Tasks**, when milestones exist) lists tasks that belong to no milestone. On a wide window the milestones and tickets take the left two thirds and the task list the right third; on a narrow window they stack.
+
+> **Note.** A **Budget** bar used to sit beside **Hours**. It appears only when the old accounting module is on, and this edition switches that module off, so you will not see it.
 
 > **Note.** The Details tab and the task counts list a subtask as an ordinary task row, so a task with three subtasks adds three to the "tasks done" total. The Kanban board shows subtasks only as a count on the parent card. The project has no separate notes field; the **Description** holds the background.
 
@@ -79,8 +90,8 @@ Next to the project number the header shows the status (**Open**) and the same h
 | **Template** | Optional. Creates tickets and tasks from a project template (next section). |
 | **Description** | One line shown in the list and on the project page. |
 | **Start Date**, **Date Due** | Due date is required. |
-| **Est. Hours** | The estimate the **Effort** bar compares against. If blank, the page adds up the task time estimates instead. |
-| **Budget**, **Rate / hr** | Money fields left over from the earlier billing features. This edition does not use them; leave them blank. |
+| **Est. Hours** | The estimate the **Hours** bar compares against. If blank, the page adds up the task time estimates instead. |
+| **Budget**, **Rate / hr** | Money fields left over from the earlier billing features. This edition does not show or use them (there is no **Budget** bar); leave them blank. |
 | **Project Manager** | An active agent. |
 
 To change a project later, use **⋮ → Edit** (open projects only). It shows the same fields except **Template**.
@@ -190,21 +201,29 @@ The bar above the lanes changes only what you see, never the saved order.
 
 ### Use the task pop-up
 
-Click a task title anywhere to open its pop-up. It shows every field, with **Save**, **Duplicate** and, with Full access, **Delete**.
+Click a task title anywhere (the Details tab, the Kanban card) to open its pop-up. It **opens read-only**: every field is shown as a plain value, with **Not set** where nothing was entered, so you can read a task without changing it by accident.
 
-![The task pop-up, top part](images/work/18-task-detail.png)
+![The task pop-up in view mode, top part](images/work/18-task-detail.png)
 
-*Figure 10 — The task pop-up. (1) Summary: priority, labels, created date, ticket links. (2) Description. (3) Priority. (4) Labels. (5) **Also assigned to**.*
+*Figure 10 — The task pop-up when it opens. (1) Summary: completed state, ticket links, created date. (2) Description. (3) Priority. (4) Labels. (5) **Assigned to**. (6) **Edit**.*
+
+- **Edit** (6, bottom right) swaps the values for the form. It is shown only to people with Modify access to tickets, assets and docs; without it the pop-up has no **Edit** button and no form at all.
+- In edit mode the footer changes to **Save** and **Cancel**. Both return you to the read-only view; **Cancel** throws away what you typed, **Save** keeps it and shows the new values.
+- **Duplicate** (a project task, Modify) and **Delete** (Full access) are in the footer of the read-only view. **Close** shuts the pop-up.
+
+![The task pop-up in edit mode, with the form fields](images/work/22-task-detail-edit.png)
+
+*Figure 11 — After **Edit**: the same fields as the New Task form. (1) **Priority**, **Status**, **Reminder** and **Repeat** use the same styled pickers as the other fields (readable options in the dark theme). (2) **Save** keeps your changes. (3) **Cancel** discards them. Both return to the read-only view.*
 
 ![The task pop-up, reminder, repeat and checklist](images/work/19-task-detail-options.png)
 
-*Figure 11 — (1) **Reminder**. (2) **Repeat**. (3) The checklist.*
+*Figure 12 — Lower down in edit mode: (1) **Reminder** and (2) **Repeat** each have a row of their own, so the repeat number shows all three digits and the unit ("day(s)") is not cut off, on a phone as well. (3) The checklist.*
 
-The three panels below the form save **as you go**, with their own buttons, and are separate from **Save** at the bottom.
+The panels below the fields (checklist, subtasks, comments, files) work **in both states**, with their own buttons, so you can tick a checklist item or add a comment without pressing **Edit**. They save as you go and are separate from **Save**.
 
 ![The task pop-up, subtasks, comments, files and move](images/work/20-task-detail-panels.png)
 
-*Figure 12 — (1) **Subtasks**. (2) **Comments**. (3) **Files**. (4) **Move to another project**.*
+*Figure 13 — (1) **Subtasks**. (2) **Comments**. (3) **Files**. (4) **Move to another project**.*
 
 - **Checklist.** Type in **Add an item** and click **Add**. Tick items off, reorder with the arrows, edit or delete. The card shows **done/total**.
 - **Subtasks.** Type in **Add a subtask**. A subtask has a name and a done box only and lives in the parent's project and milestone. Subtasks go one level deep. **Make it a regular task** turns a subtask into a normal task.
@@ -220,9 +239,15 @@ Open the **Gantt** tab and choose **Day**, **Week** or **Month**.
 
 ![The Gantt tab](images/work/07-project-gantt.png)
 
-*Figure 13 — The Gantt tab. (1) Zoom. (2) A task bar; the dark part is progress. (3) A milestone diamond. (4) Today.*
+*Figure 14 — The Gantt tab. (1) Zoom. (2) A task bar; the dark part is progress. (3) A milestone diamond. (4) Today.*
 
 A summary line above the chart reads "Nothing overdue" or "N overdue of M unfinished", with a key for **Progress**, **Remaining** and **Overdue**; bars past their end date and not finished are red. Only tasks with both a start and a due date appear, plus milestones with a due date. Drag a bar to move it, drag its ends to change the dates, or drag the progress handle. Changes save at once and need Modify.
+
+A project with no task that has both dates shows a centred hint instead of an empty grid: "No scheduled tasks yet. Add a start and due date to a task to see it on the timeline."
+
+![The Gantt tab of a project that has no scheduled task](images/work/23-gantt-empty.png)
+
+*Figure 15 — The empty Gantt tab.*
 
 ### Link tickets to a project
 
@@ -235,7 +260,7 @@ A summary line above the chart reads "Nothing overdue" or "N overdue of M unfini
 
 ![Closing and archiving](images/work/10-close-archive.png)
 
-*Figure 14 — The Closed list with the **Action** menu open. (1) **Closed**. (2) **Action**. (3) **Archive**.*
+*Figure 16 — The Closed list with the **Action** menu open. (1) **Closed**. (2) **Action**. (3) **Archive**.*
 
 1. **Close:** the **Close** button appears in the project header when every linked ticket is closed or resolved, or the project has no tickets. Tasks are not checked. A closed project can no longer be edited.
 2. **Archive:** in the **Closed** list open **Action → Archive**, or use the project's **⋮** menu.
@@ -247,7 +272,7 @@ A summary line above the chart reads "Nothing overdue" or "N overdue of M unfini
 
 ![Projects inside the Production department](images/work/11-department-projects.png)
 
-*Figure 15 — Projects in a department workspace. (1) **Projects** in the sidebar with its open count. (2) The department header. (3) **New Project**.*
+*Figure 17 — Projects in a department workspace. (1) **Projects** in the sidebar with its open count. (2) The department header. (3) **New Project**.*
 
 A project with **No Department** is not listed in any department; find it at **Work → Projects**.
 
@@ -257,7 +282,7 @@ A project template is an ordered list of ticket templates. Each ticket template 
 
 ![A project template](images/work/09-project-template.png)
 
-*Figure 16 — A project template. (1) **Add Ticket Template**. (2) Ticket templates in order. (3) Their tasks.*
+*Figure 18 — A project template. (1) **Add Ticket Template**. (2) Ticket templates in order. (3) Their tasks.*
 
 1. Create the ticket templates and their tasks under **Administration → Templates → Ticket templates** (see [Ticketing setup, templates and categories](92-ticketing-setup-templates-and-categories.md)).
 2. Go to **Administration → Templates → Project templates** and click **New Project Template**.

@@ -49,6 +49,19 @@ async function mark(page, tag, css, text = null, within = null) {
   return `[data-ug="${tag}"]`;
 }
 
+// Tag the <dd> that follows the <dt> with this label inside the read-only task pop-up (.task-view) so callout() can target it.
+async function markDd(page, tag, label) {
+  const ok = await page.evaluate(({ tag, label }) => {
+    document.querySelectorAll(`[data-ug="${tag}"]`).forEach((e) => e.removeAttribute('data-ug'));
+    const dt = Array.from(document.querySelectorAll('.modal.show .task-view dt')).find((x) => x.textContent.trim() === label);
+    if (!dt || !dt.nextElementSibling) return false;
+    dt.nextElementSibling.setAttribute('data-ug', tag);
+    return true;
+  }, { tag, label });
+  if (!ok) fail(`markDd(${tag}): no "${label}" row in the task pop-up`);
+  return `[data-ug="${tag}"]`;
+}
+
 async function hrefOf(page, css, text) {
   const href = await page.evaluate(({ css, text }) => {
     const a = Array.from(document.querySelectorAll(css)).find((x) => x.textContent.replace(/\s+/g, ' ').includes(text));
@@ -152,7 +165,7 @@ async function rowCount(page, selector = 'tbody tr') {
       { selector: await mark(page, 'btn-new', '.card-tools button', 'New'), n: 2 },
       { selector: await mark(page, 'btn-link', '.card-tools button', 'Link'), n: 3, side: 'tr' },
       { selector: await mark(page, 'btn-more', '.card-tools .dropdown.dropleft > button'), n: 4, side: 'tr' },
-      { selector: await mark(page, 'progress', '.card-group > .card:nth-child(3)'), n: 5 },
+      { selector: await mark(page, 'progress', '.project-summary-group .ps-progress'), n: 5 },
     ]);
     await shot(page, `${G}/03-project-page`);
     await clearCallouts(page);
@@ -236,24 +249,38 @@ async function rowCount(page, selector = 'tbody tr') {
     await page.keyboard.press('Escape');
     await page.mouse.click(5, 400);
 
-    // Task detail pop-up: form part, then the panels
+    // Task detail pop-up: it opens READ-ONLY (view mode); Edit swaps in the form. Nothing is saved: Cancel goes back, Escape closes.
     await page.locator('[data-ug="kb-rich"] .task-title').click();
     await page.waitForSelector('.modal.show form');
+    await page.waitForSelector('.modal.show .task-view');
     await page.waitForTimeout(900);
     await callout(page, [
       { selector: await mark(page, 'td-sum', '.modal.show .task-detail-summary'), n: 1 },
-      { selector: '.modal.show textarea[name=description]', n: 2, side: 'tr' },
-      { selector: '.modal.show select[name=priority]', n: 3, side: 'tr' },
-      { selector: await mark(page, 'td-labels', '.modal.show .form-group', 'Labels'), n: 4, side: 'tr' },
-      { selector: await mark(page, 'td-also', '.modal.show .form-group', 'Also assigned to'), n: 5, side: 'tr' },
+      { selector: await markDd(page, 'td-desc', 'Description'), n: 2, side: 'tr' },
+      { selector: await markDd(page, 'td-prio', 'Priority'), n: 3, side: 'tr' },
+      { selector: await markDd(page, 'td-labels', 'Labels'), n: 4, side: 'tr' },
+      { selector: await markDd(page, 'td-also', 'Assigned to'), n: 5, side: 'tr' },
+      { selector: '#taskEditBtn', n: 6, side: 'tr' },
     ]);
     await shot(page, `${G}/18-task-detail`, { selector: '.modal.show .modal-content' });
+    await clearCallouts(page);
+    // Edit mode: the same fields as the New Task form
+    await page.click('#taskEditBtn');
+    await page.waitForSelector('#taskEdit:not([hidden])');
+    await page.waitForTimeout(700);
+    await page.evaluate(() => { const m = document.querySelector('.modal.show .modal-body'); m.scrollTop = 0; });
+    await callout(page, [
+      { selector: await mark(page, 'te-prio', '.modal.show #taskEdit .form-group', 'Priority'), n: 1, side: 'tr' },
+      { selector: '#taskFooterEdit button[name=edit_project_task]', n: 2, side: 'tr' },
+      { selector: '#taskEditCancel', n: 3, side: 'tr' },
+    ]);
+    await shot(page, `${G}/22-task-detail-edit`, { selector: '.modal.show .modal-content' });
     await clearCallouts(page);
     await page.evaluate(() => { const m = document.querySelector('.modal.show .modal-body'); m.scrollTop = 900; });
     await page.waitForTimeout(400);
     await callout(page, [
-      { selector: await mark(page, 'td-rem', '.modal.show .form-group', 'Reminder'), n: 1, side: 'tr' },
-      { selector: await mark(page, 'td-rep', '.modal.show .form-group', 'Repeat'), n: 2, side: 'tr' },
+      { selector: await mark(page, 'td-rem', '.modal.show #taskEdit .form-group', 'Reminder'), n: 1, side: 'tr' },
+      { selector: await mark(page, 'td-rep', '.modal.show #taskEdit .form-group', 'Repeat'), n: 2, side: 'tr' },
       { selector: await mark(page, 'td-chk', '.modal.show .task-panels > *:nth-child(1)'), n: 3 },
     ]);
     await shot(page, `${G}/19-task-detail-options`, { selector: '.modal.show .modal-content' });
@@ -268,7 +295,10 @@ async function rowCount(page, selector = 'tbody tr') {
     ]);
     await shot(page, `${G}/20-task-detail-panels`, { selector: '.modal.show .modal-content' });
     await clearCallouts(page);
-    await closeModal(page);
+    await page.click('#taskEditCancel');            // back to the read-only view; nothing was changed or saved
+    await page.waitForTimeout(300);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.modal.show', { state: 'detached', timeout: 8000 }).catch(() => {});
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // ================= Gantt =================
@@ -285,13 +315,32 @@ async function rowCount(page, selector = 'tbody tr') {
     await shot(page, `${G}/07-project-gantt`);
     await clearCallouts(page);
 
+    // ================= Gantt: a project with no scheduled task (centred empty state) =================
+    {
+      const hrefs = await (async () => {
+        await goto(page, '/agent/projects.php');
+        return page.$$eval('tbody a[href*="project_details.php"]', (as) => Array.from(new Set(as.map((a) => a.getAttribute('href')))));
+      })();
+      let found = false;
+      for (const h of hrefs) {
+        const id = new URL(h, 'http://x/agent/').searchParams.get('project_id');
+        await goto(page, `/agent/project_gantt.php?project_id=${id}`);
+        await page.waitForTimeout(900);
+        if (await page.locator('#gantt-empty').isVisible()) { found = true; break; }
+      }
+      if (!found) fail('gantt empty state: every open project has a scheduled task');
+      await callout(page, [{ selector: '#gantt-empty', n: 1 }]);
+      await shot(page, `${G}/23-gantt-empty`);
+      await clearCallouts(page);
+    }
+
     // ================= Project created from a template =================
     await goto(page, laptopUrl);
     await checkPage(page, 'template project');
     await callout(page, [
       { selector: await mark(page, 'tp-tickets', '.card', 'Project Tickets'), n: 1 },
-      { selector: await mark(page, 'tp-tasks', '.card', 'Tasks', '.col-md-3'), n: 2 },
-      { selector: await mark(page, 'tp-progress', '.card-group > .card:nth-child(3)'), n: 3 },
+      { selector: await mark(page, 'tp-tasks', '.card', 'Tasks', '.col-lg-4'), n: 2 },
+      { selector: await mark(page, 'tp-progress', '.project-summary-group .ps-progress'), n: 3 },
     ]);
     await shot(page, `${G}/08-template-project`, { selector: '.page-body .container-xl' });
     await clearCallouts(page);
@@ -407,7 +456,21 @@ async function rowCount(page, selector = 'tbody tr') {
     await goto(page, '/agent/calendar.php');
     await checkPage(page, 'calendar (sync card)');
     const syncCard = await mark(page, 'sync', '.card', 'Calendar Sync', '.cal-side');
+    await page.click('[data-bs-target="#calSyncBody"]');
+    await page.waitForSelector('#calSyncBody.show');
+    await page.waitForTimeout(600);
+    // the links carry this demo user's secret token: show a placeholder instead of the real one
+    await page.evaluate(() => {
+      document.querySelectorAll('.cal-sync-url').forEach((i) => { i.value = i.value.replace(/token=[a-f0-9]+/, 'token=<your-secret-code>'); });
+    });
+    await callout(page, [
+      { selector: await mark(page, 'cs-outlook', '#cal_webcal_url'), n: 1, side: 'tr' },
+      { selector: await mark(page, 'cs-apple', '#calSyncBody a.btn'), n: 2, side: 'tr' },
+      { selector: await mark(page, 'cs-google', '#cal_https_url'), n: 3, side: 'tr' },
+      { selector: await mark(page, 'cs-regen', 'button[name=regenerate_calendar_link]'), n: 4, side: 'tr' },
+    ]);
     await shot(page, `${G}/15-calendar-sync`, { selector: syncCard });
+    await clearCallouts(page);
 
     // ================= Edit an event (click it on the month view) =================
     await goto(page, '/agent/calendar.php');

@@ -80,6 +80,19 @@ async function session(who, opts, fn) {
       await shot(page, 'portal/05-request-needs-approval', { fullPage: true });
       await clearCallouts(page);
     });
+    await step('new ticket form', async () => {
+      await open(page, '/client/ticket_add.php', 'new ticket', ['Submit a new ticket', 'Submit ticket']);
+      await page.fill('input[name=subject]', 'Laptop fan is very loud');
+      await callout(page, [
+        { selector: 'input[name=subject]', n: 1, side: 'tr' },
+        { selector: await tag(page, page.locator('.form-group:has(select[name=priority])'), 'prio'), n: 2, side: 'tr' },
+        { selector: await tag(page, page.locator('.form-group:has(select[name=category])'), 'cat'), n: 3, side: 'tr' },
+        { selector: await tag(page, page.locator('.form-group:has(textarea[name=details]), .form-group:has(.tox-tinymce)').last(), 'det'), n: 4, side: 'tr' },
+        { selector: 'button[name=add_ticket]', n: 5 },
+      ]);
+      await shot(page, 'portal/16-new-ticket', { fullPage: true });
+      await clearCallouts(page);
+    });
     await step('ticket list', async () => {
       await open(page, '/client/tickets.php', 'tickets', 'HR office printer');
       await callout(page, [{ selector: '.col-md-9 .card', n: 1 }, { selector: '.col-md-3 .list-group', n: 2 }, { selector: '.col-md-3 > a.btn-primary', n: 3 }]);

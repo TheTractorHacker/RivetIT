@@ -8,6 +8,8 @@ This chapter is for the administrators and IT staff who set the employee portal 
 | **Who can use it** | Administrators (the Administration area needs the *Administration* module). Giving a person access needs **Departments: Modify**. HR requests are decided with **Departments: Modify**. |
 | **Turn it on** | **Administration → Settings → Modules → Enable Department Portal**. |
 
+**New in 26.10.84 to 26.10.91.** Onboarding and offboarding are **tickets by default**: a new switch, **Use workflows for onboarding and offboarding** under **Administration → Employee Workflow Templates**, is off until you turn it on, and while it is off the portal hides **Request onboarding** and the onboarding and offboarding HR request types and offers **New hire** and **Leaver** under **Request service** instead. A new ticket in the portal starts on your **Default Category** (**Administration → Ticketing**) or, when none is set, on a ticket category named **Remote** if you have one. The words "Raise a ticket" became **Submit a ticket**.
+
 **New in 26.10.** The **Employee portal** settings tile (Home page sections, onboarding requests, HR requests), **Portal announcements**, the notification feed, and the redesigned preview. The portal's internal name is still *Department Portal* in several places: it is one portal, with each person seeing their own department.
 
 ## What it's for
@@ -85,6 +87,13 @@ Select **Save** (5). If the page says "Apply the database update before changing
 ### Turn on onboarding and HR requests
 
 Both are off by default. They are meant for managers and department administrators and are described in [Portal for leads](71-portal-for-leads-hr-requests-and-approvals.md).
+
+**First decide how hires and leavers reach IT.** Go to **Administration → Employee Workflow Templates** and look at **Use workflows for onboarding and offboarding** (administrators only).
+
+- **Off (the default, recommended):** a hire or a leaver is a ticket. Employees and managers use **Request service → New hire** and **Leaver**. **Request onboarding** is hidden even when its portal switch below is on, **HR requests** offers **Role change** only, and onboarding and offboarding templates cannot be started by anyone. Edit the two requests (wording, questions, priority) under **Administration → Templates → Service catalog**.
+- **On:** the two settings below work as described, and onboarding and offboarding workflows start from the contact page, **Service Desk → Workflows**, event rules and approved HR requests.
+
+Role change and transfer workflows work either way. Switching does not touch workflows already running.
 
 - **Allow onboarding requests from the portal** (2): managers get **Request onboarding**. Under **Onboarding workflow to start** (3) pick an active onboarding template, or **None: open a ticket with the details instead**. The new hire's record is created as a pre-hire in the requester's own department. If the template has a manager approval task it waits for the new hire's manager as usual.
 - **Allow HR requests from the portal** (4): managers get **HR requests**. Every request waits in **Service Desk → HR requests** for an agent with **Departments: Modify**; nothing starts until it is approved. Switching this on or off is written to the audit log (`settings.portal_hr_requests_changed`). The switch is greyed out until the database update has been applied.

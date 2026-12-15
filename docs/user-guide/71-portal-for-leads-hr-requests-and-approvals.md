@@ -8,7 +8,9 @@ This chapter covers those extra pages. The pages every employee has are in [The 
 |---|---|
 | **Where to find it** | The portal menu (**My approvals**, **Request onboarding**, **HR requests**, **IT resources**). On the IT side, **Service Desk → HR requests** (`/agent/hr_requests.php`). |
 | **Who can use it** | Portal: managers and department administrators, as listed below. IT side: agents with **Departments** (module name *Departments*) at **Modify** or higher, within the departments they may access, and administrators. |
-| **Turn it on** | **Administration → Settings → Employee portal**: **Allow onboarding requests from the portal** and **Allow HR requests from the portal**. Both are off by default. |
+| **Turn it on** | **Administration → Settings → Employee portal**: **Allow onboarding requests from the portal** and **Allow HR requests from the portal**. Both are off by default. Onboarding and offboarding also need **Use workflows for onboarding and offboarding** (**Administration → Employee Workflow Templates**), which is **off by default**: see [Onboarding and offboarding as tickets](#onboarding-and-offboarding-as-tickets-the-default). |
+
+**New in 26.10.84 to 26.10.91.** Onboarding and offboarding are **tickets by default**. Until an administrator turns on **Use workflows for onboarding and offboarding**, **Request onboarding** and the onboarding and offboarding choices on **HR requests** are hidden, and managers report a hire or a leaver with the **New hire** and **Leaver** requests under **Request service**. A role change is unaffected.
 
 **New in 26.10.** **HR requests** (portal and the Service Desk queue), **Request onboarding**, **My approvals** and **Waiting on me**, and employee-style Home sections for department administrators.
 
@@ -17,6 +19,19 @@ This chapter covers those extra pages. The pages every employee has are in [The 
 - Approving or rejecting catalog requests that your team members make and that name you as approver.
 - Asking IT or HR to prepare for a new starter, or to run an offboarding or role-change workflow, without sending an email.
 - Seeing everything open in your department and the contracts, certificates, domains and warranties that are about to run out.
+
+## Onboarding and offboarding as tickets (the default)
+
+A switch under **Administration → Employee Workflow Templates**, **Use workflows for onboarding and offboarding**, decides how a hire and a leaver reach IT. It is **off** on a new or upgraded installation.
+
+| | Off (default) | On |
+|---|---|---|
+| **Request service** | Has **New hire** and **Leaver** tiles. Each opens a short form (name, email, start date or last working day, manager, equipment, notes) and creates a ticket for IT. Anyone in the department can use them. | The same tiles are still there unless IT removed them. |
+| **Request onboarding** (menu) | Hidden. | Shown to managers and department administrators when **Allow onboarding requests from the portal** is on. |
+| **HR requests** | Offers **Role change** only. | Offers **Onboarding (new hire)**, **Offboarding (leaver)** and **Role change**. |
+| Agents | Onboarding and offboarding templates cannot be started (contact page, **Start workflow**, event rules, HR request approval). Role change and transfer workflows still start. | Everything starts as before. |
+
+Turning the switch on or off does not touch workflows that are already running or the templates themselves. Edit the **New hire** and **Leaver** wording and questions under **Administration → Templates → Service catalog**.
 
 ## Who sees what
 
@@ -71,7 +86,7 @@ Approving releases the ticket to IT. Rejecting closes it with your comment, and 
 
 ### Ask for a new hire to be onboarded
 
-This page, **Request onboarding**, appears for managers and department administrators when **Allow onboarding requests from the portal** is on. It creates the new person straight away and starts their checklist.
+This page, **Request onboarding**, appears for managers and department administrators when **Allow onboarding requests from the portal** is on **and** onboarding and offboarding use workflows (see [above](#onboarding-and-offboarding-as-tickets-the-default)). It creates the new person straight away and starts their checklist. With workflows off, use **Request service → New hire** instead; it opens a ticket for IT and creates no person record.
 
 1. Select **Request onboarding**.
 2. Enter **Full name** (1) and **Email, personal or work**. The email can be a personal one until the new hire has a company address.
@@ -94,7 +109,7 @@ Unlike the HR request below, this page does **not** wait for an HR decision. Use
 
 ### Ask HR to start a workflow
 
-**HR requests** is for onboarding (new hire), offboarding (leaver) and role changes. Every request waits for an agent to approve it; nothing starts and nobody's record changes until then.
+**HR requests** is for onboarding (new hire), offboarding (leaver) and role changes. With workflows for onboarding and offboarding switched off, only **Role change** is offered. Every request waits for an agent to approve it; nothing starts and nobody's record changes until then.
 
 1. Select **HR requests**.
 2. In **What do you need?** (1) choose **Onboarding (new hire)**, **Offboarding (leaver)** or **Role change**.
@@ -178,9 +193,11 @@ A colleague added with a local login has no usable password until it is set: the
 
 | Page | Needs setting | Who may use it | Waits for approval? | Result |
 |---|---|---|---|---|
-| **Request onboarding** | **Allow onboarding requests from the portal** | Managers, department administrators | No | Pre-hire person in your department, plus checklist (or a ticket if no workflow is chosen) |
-| **HR requests** → Onboarding | **Allow HR requests from the portal** | Managers, department administrators | Yes, by an HR agent | Same, after approval |
-| **HR requests** → Offboarding, Role change | Same | Same (manager: direct reports only) | Yes | Workflow started after approval |
+| **Request onboarding** | **Allow onboarding requests from the portal** and **Use workflows for onboarding and offboarding** | Managers, department administrators | No | Pre-hire person in your department, plus checklist (or a ticket if no workflow is chosen) |
+| **HR requests** → Onboarding | **Allow HR requests from the portal** and **Use workflows for onboarding and offboarding** | Managers, department administrators | Yes, by an HR agent | Same, after approval |
+| **HR requests** → Offboarding | Same two settings as Onboarding | Same (manager: direct reports only) | Yes | Workflow started after approval |
+| **HR requests** → Role change | **Allow HR requests from the portal** | Same | Yes | Workflow started after approval |
+| **Request service** → New hire, Leaver | None (catalog items) | Everyone with a portal login | No | A ticket for IT |
 | **My approvals** | None (the catalog item must have an approval step) | Whoever is named approver, usually the requester's manager | n/a | Ticket released or closed |
 
 Request onboarding and HR requests are not available in an administrator's portal preview.
@@ -190,7 +207,7 @@ Request onboarding and HR requests are not available in an administrator's porta
 | Task | Module | Level |
 |---|---|---|
 | See and decide HR requests | Departments | Modify (2) |
-| Switch the two settings on | Administration | Administrator |
+| Switch the two settings and the workflows switch on | Administration | Administrator |
 | Approve a request on a user's behalf | Tickets / catalog approvals | See [Recurring requests, catalog and approvals](12-recurring-requests-catalog-and-approvals.md) |
 
 ## Tips and good practice
