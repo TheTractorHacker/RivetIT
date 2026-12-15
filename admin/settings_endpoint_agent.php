@@ -78,7 +78,7 @@ $eaTab = static function (string $name) use (&$eaTabs, &$eaCur): void { $eaTabs[
     </div>
     <div class="card-body">
         <p class="text-muted mb-2">The built-in Windows agent reports inventory, health and checks, runs controlled maintenance jobs and links each endpoint to its asset. Remote access uses your MeshCentral server. Enrolling an agent is optional per device: Tactical RMM, Level, Action1 and Sophos links keep working beside it.</p>
-        <div class="d-flex flex-wrap gap-3 small mb-0">
+        <div class="d-flex flex-wrap gap-3 small mb-0 rmm-status-legend">
             <span><span class="badge bg-success">Online</span> checked in within <?= (int) $cfg['offline_after_s'] ?> s: <strong><?= $counts['online'] ?></strong></span>
             <span><span class="badge bg-danger">Offline</span> quiet for longer than that: <strong><?= $counts['offline'] ?></strong></span>
             <span><span class="badge bg-secondary">Stale</span> not seen for <?= (int) round($cfg['stale_after_s'] / 86400) ?> days or more: <strong><?= $counts['stale'] ?></strong></span>

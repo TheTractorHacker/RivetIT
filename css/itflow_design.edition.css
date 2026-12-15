@@ -313,3 +313,7 @@ td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
 /* Mobile devices > Users to contacts: the search box, status picker and Filter button wrapped onto three lines on a wide screen,
    because Bootstrap's flex-wrap utility (!important) beat the page's own nowrap rule. Keep them on one line from desktop width up. */
 @media (min-width: 992px) { .mdm-toolbar > form:first-child { flex-wrap: nowrap !important; } .mdm-toolbar .mdm-search { width: 22rem; flex: 0 1 22rem; min-width: 12rem; } }
+/* Endpoint agent settings: the status legend (Online / Offline / Stale / Never). The theme's large pill badges dwarfed the
+   small text beside them and sat off its baseline; keep them compact and centred on the line. */
+.rmm-status-legend > span { display: inline-flex; align-items: center; gap: .4rem; }
+.rmm-status-legend .badge { font-size: .75rem; padding: .25rem .55rem; line-height: 1.2; }
