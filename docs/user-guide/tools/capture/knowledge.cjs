@@ -12,10 +12,16 @@
 // Data comes from seed/20-knowledge.php. Everything is found by NAME (article titles, credential
 // names), never by numeric id, so the script keeps working on a rebuilt database.
 
-const { launch, login, goto, shot, callout, clearCallouts, settle, BASE } = require('../lib.cjs');
+const { launch, login, goto, shot: shot0, callout, clearCallouts, settle, BASE } = require('../lib.cjs');
+
+// FROM=16 re-shoots only pictures numbered 16 and up (the credentials half and the extras); the pages are still walked.
+const FROM = parseInt(process.env.FROM || '1', 10);
+const wanted = (name) => { const m = /\/(\d+)-/.exec(name); return !m || parseInt(m[1], 10) >= FROM; };
+const shot = (page, name, o) => (wanted(name) ? shot0(page, name, o) : Promise.resolve(null));
 
 const G = 'knowledge';
 let relationShotFile = null;
+let editBtnFile = null;
 let n = 0;
 const next = (slug) => `${G}/${String(++n).padStart(2, '0')}-${slug}`;
 
@@ -75,6 +81,7 @@ function fsRenameRelation(rel) {
   const { OUT } = require('../lib.cjs');
   if (!relationShotFile) throw new Error('relation shot missing');
   const dest = path.join(OUT, `${rel}.png`);
+  if (!wanted(rel)) { fs.unlinkSync(relationShotFile); return; }
   fs.renameSync(relationShotFile, dest);
   console.log('saved', path.relative(path.resolve(__dirname, '..', '..', '..'), dest));
 }
@@ -256,7 +263,7 @@ function fsRenameRelation(rel) {
 
     // 16 - credentials list (wider window so every column is visible)
     await page.setViewportSize({ width: 1700, height: 1000 });
-    await open(page, '/agent/credentials.php', { expect: ['Credentials', 'Edge Firewall (FW-EDGE-01) - Admin'] });
+    await open(page, '/agent/credentials.php?all=1', { expect: ['Credentials', 'Edge Firewall (FW-EDGE-01) - Admin'] });
     if (await page.locator('.alert-warning:has-text("vault is locked")').count()) throw new Error('vault is locked for the capture login');
     const fwRow = page.locator('tr:has-text("Edge Firewall (FW-EDGE-01) - Admin")').first();
     const pwCell = fwRow.locator('td').nth(3);
@@ -284,14 +291,15 @@ function fsRenameRelation(rel) {
         await page.waitForSelector('.js-cred-value[data-masked="0"]', { timeout: 8000 });
       }
     });
-    await fwRow.locator('.otp-reveal-trigger').hover();
-    await page.waitForFunction(() => /\d{6}/.test((document.querySelector('.otp-reveal-trigger span[id^=otp_]') || {}).textContent || ''), null, { timeout: 8000 });
+    await fwRow.locator('button.totp-show').click();
+    await page.waitForFunction(() => /\d{3} \d{3}/.test((document.querySelector('.otp-reveal-trigger .totp-code') || {}).textContent || ''), null, { timeout: 8000 });
+    await page.waitForTimeout(700);
     const box = await fwRow.boundingBox();
     await callout(page, [
       { selector: await mark(pwCell.locator('button.js-cred-reveal'), 'eye2'), n: 1, side: 'tl' },
       { selector: await mark(pwCell.locator('.js-cred-value'), 'pop'), n: 2, side: 'tr' },
       { selector: await mark(pwCell.locator('button.js-cred-copy'), 'copy2'), n: 3, side: 'br' },
-      { selector: await mark(fwRow.locator('.otp-reveal-trigger'), 'otp2'), n: 4, side: 'tl' },
+      { selector: await mark(fwRow.locator('.otp-reveal-trigger .totp'), 'otp2'), n: 4, side: 'tr' },
     ]);
     const revealName = next('cred-reveal');
     await page.screenshot({
@@ -304,16 +312,16 @@ function fsRenameRelation(rel) {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // 18 - the credential dialog: username, password (eye to show, copy), one-time code, history
-    await open(page, '/agent/credentials.php');
+    await open(page, '/agent/credentials.php?all=1');
     await page.locator('a.ajax-modal:has-text("Edge Firewall (FW-EDGE-01) - Admin")').first().click();
     await waitModal(page);
-    await page.click('.modal.show [id^=cred-pw-toggle]');
+    await page.locator('.modal.show .js-credx[data-field=password] button.js-credx-reveal').click();
     await page.waitForTimeout(300);
     await shot(page, next('cred-view'), { selector: MODAL });
     await closeModal(page);
 
     // 19/20 - New Credential from a department workspace (Relation tab exists there)
-    await open(page, '/agent/credentials.php');
+    await open(page, '/agent/credentials.php?all=1');
     const deptHref = await page.locator('tr:has-text("Edge Firewall (FW-EDGE-01) - Admin") a[href*="credentials.php?client_id="]').first().getAttribute('href');
     await tall(page, async () => {
       await open(page, `/agent/${deptHref}`, { expect: 'Credentials' });
@@ -367,16 +375,18 @@ function fsRenameRelation(rel) {
 
     // 23 - vault locked: a session without the encryption cookie
     {
-      const { browser: b2, context: ctx2, page: p2 } = await launch();
-      await login(p2, 'admin');
-      await ctx2.clearCookies({ name: 'user_encryption_session_key' });
-      await open(p2, '/agent/credentials.php', { expect: 'Credential vault is locked' });
-      await callout(p2, [
-        { selector: await mark(p2.locator('.alert-warning'), 'lock'), n: 1, side: 'tl' },
-        { selector: await mark(p2.locator('button:has-text("New Credential")'), 'nc3'), n: 2, side: 'tl' },
+      // same session, with the vault cookie taken away for one picture and put back afterwards (a second sign-in can hit the shared demo's sign-in throttle)
+      const ctx = page.context();
+      const all = await ctx.cookies();
+      await ctx.clearCookies({ name: 'user_encryption_session_key' });
+      await open(page, '/agent/credentials.php', { expect: 'Credential vault is locked' });
+      await callout(page, [
+        { selector: await mark(page.locator('.alert-warning'), 'lock'), n: 1, side: 'tl' },
+        { selector: await mark(page.locator('button:has-text("New Credential")'), 'nc3'), n: 2, side: 'tl' },
       ]);
-      await shot(p2, next('cred-vault-locked'));
-      await b2.close();
+      await shot(page, next('cred-vault-locked'));
+      await clearCallouts(page);
+      await ctx.addCookies(all.filter((c) => c.name === 'user_encryption_session_key'));
     }
 
     // 24/25 - administration: Vault Encryption, Encryption Key Backup, 26 - Credential Restore
@@ -459,24 +469,32 @@ function fsRenameRelation(rel) {
     await clearCallouts(page);
     await closeModal(page);
 
-    // 33 - Relationships card on an article ("Referenced by" shows the printer that this article documents)
+    // 33 - the Relationships pop-up, opened with the Relationships button of the article's Edit pop-up
     await openArticle(page, 'Connecting to the Office Printer');
     await tall(page, async () => {
-      const card = page.locator('#relationships-card');
-      if ((await card.count()) === 0) throw new Error('relationships card missing on article page');
+      await page.locator('.card-sidebar button.btn-primary:has-text("Edit")').first().click();
+      await waitModal(page, 300);
+      await page.waitForSelector(`${MODAL} .tox-toolbar-overlord`, { timeout: 15000 }).catch(() => {});
+      await page.waitForTimeout(1200);
+      const relBtn = page.locator(`${MODAL} button:has-text("Relationships")`).first();
+      if ((await relBtn.count()) === 0) throw new Error('Relationships button missing in the article Edit pop-up');
+      await callout(page, [{ selector: await mark(relBtn, 'kbrelbtn'), n: 1, side: 'tl' }]);
+      editBtnFile = await shot(page, `${G}/__editbtn`, { selector: MODAL });
+      await clearCallouts(page);
+      await relBtn.click();
+      const top = '.modal.show .modal-content:has(h5:has-text("Relationships:"))';
+      await page.waitForSelector(top, { timeout: 15000 });
+      await page.waitForTimeout(900);
       await callout(page, [
-        { selector: await mark(card.locator('button:has-text("Link item")'), 'li'), n: 1, side: 'tl' },
-        { selector: await mark(card.locator('h6:has-text("Referenced by")'), 'rb'), n: 2, side: 'tl' },
+        { selector: await mark(page.locator(`${top} h6:has-text("Referenced by")`), 'rb'), n: 1, side: 'tl' },
+        { selector: await mark(page.locator(`${top} select`).first(), 'lf'), n: 2, side: 'tl' },
+        { selector: await mark(page.locator(`${top} button:has-text("Link")`).last(), 'lb'), n: 3, side: 'tr' },
       ]);
-      await card.scrollIntoViewIfNeeded();
-      const bb = await card.boundingBox();
-      await page.mouse.move(2, 2);
-      await settle(page, 300);
-      const f = require('path').join(require('../lib.cjs').OUT, `${next('kb-relationships')}.png`);
-      await page.screenshot({ path: f, fullPage: true, clip: { x: 272, y: Math.max(0, bb.y + (await page.evaluate(() => scrollY)) - 10), width: 1150, height: bb.height + 20 } });
-      console.log('saved', f);
+      await shot(page, next('kb-relationships'), { selector: top });
       await clearCallouts(page);
     });
+    // the pop-ups stay open on purpose until here; leave the page
+    await open(page, '/agent/kb_articles.php');
 
     // 34 - the credential row menu now has Relationships; 35 - History tab of the edit dialog
     await open(page, '/agent/credentials.php?q=Edge+Firewall');
@@ -486,6 +504,7 @@ function fsRenameRelation(rel) {
     await callout(page, [
       { selector: await mark(page.locator('.dropdown-menu.show a:has-text("Relationships")'), 'rel'), n: 1, side: 'tl' },
       { selector: await mark(page.locator('.dropdown-menu.show a:has-text("Edit")'), 'ed'), n: 2, side: 'tl' },
+      { selector: await mark(page.locator('.dropdown-menu.show a:has-text("Move to department")'), 'mtd'), n: 3, side: 'tr' },
     ]);
     await shot(page, next('cred-row-menu'), { keepHover: true });
     await clearCallouts(page);
@@ -501,6 +520,47 @@ function fsRenameRelation(rel) {
       await shot(page, next('cred-edit-history'), { selector: MODAL });
       await closeModal(page);
     });
+
+    // 36 - the company view is department folders; 37 - Bulk Action menu; 38 - Move to department dialog; 39 - the Edit pop-up button
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open(page, '/agent/credentials.php', { expect: ['Show every credential in one list'] });
+    await callout(page, [
+      { selector: await mark(page.locator('#credFolderFilter'), 'ff'), n: 1 },
+      { selector: await mark(page.locator('[data-cred-sort="name"]').locator('xpath=..'), 'fs'), n: 2, side: 'tr' },
+      { selector: await mark(page.locator('.cred-folder').first(), 'f1'), n: 3, side: 'tl' },
+      { selector: await mark(page.locator('a:has-text("Show every credential in one list")'), 'fall'), n: 4, side: 'tr' },
+    ]);
+    await shot(page, next('cred-folders'));
+    await clearCallouts(page);
+
+    await open(page, '/agent/credentials.php?all=1');
+    await page.locator('input.bulk-select').nth(0).check();
+    await page.locator('input.bulk-select').nth(1).check();
+    await page.click('#bulkActionButton button.dropdown-toggle');
+    await page.waitForSelector('#bulkActionButton .dropdown-menu.show');
+    await callout(page, [
+      { selector: await mark(page.locator('#bulkActionButton button.dropdown-toggle'), 'ba'), n: 1, side: 'tl' },
+      { selector: await mark(page.locator('#bulkActionButton .dropdown-menu a:has-text("Move to department")'), 'bmd'), n: 2, side: 'tl' },
+    ]);
+    await shot(page, next('cred-bulk-menu'), { keepHover: true });
+    await clearCallouts(page);
+    await page.locator('#bulkActionButton .dropdown-menu a:has-text("Move to department")').click();
+    await waitModal(page);
+    await callout(page, [
+      { selector: await mark(page.locator(`${MODAL} select[name=department_id] + .select2, ${MODAL} select[name=department_id]`).first(), 'dsel'), n: 1 },
+      { selector: await mark(page.locator(`${MODAL} .alert-info`), 'dnote'), n: 2, side: 'tr' },
+    ]);
+    await shot(page, next('cred-move-department'), { selector: MODAL });
+    await clearCallouts(page);
+    await closeModal(page);   // Cancel: nothing is moved
+
+    {
+      const fs = require('fs'), path = require('path');
+      const { OUT } = require('../lib.cjs');
+      if (!editBtnFile) throw new Error('edit-button shot missing');
+      const nm = next('kb-edit-relationships-button');
+      if (wanted(nm)) { fs.renameSync(editBtnFile, path.join(OUT, `${nm}.png`)); console.log('saved', nm); } else { fs.unlinkSync(editBtnFile); }
+    }
 
     console.log('done -', n, 'screenshots');
   } finally {

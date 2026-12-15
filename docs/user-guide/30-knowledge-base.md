@@ -67,11 +67,11 @@ The article text is on the left, under a breadcrumb that leads back to the list.
 2. **Department Portal** shows **Visible** or **Hidden**.
 3. **Training Portal** shows **Shown** or **Hidden**. The row appears only while the Training module is on. Change it with **Edit**.
 4. **Review Schedule** shows the date the article should next be checked and the reviewer. Select the pencil to change it. **Last Updated** above it shows when the article was last saved.
-5. **Edit** opens the editor.
+5. **Edit** opens the editor. Its footer has the **Relationships** button.
 6. **Version History** lists earlier versions. **Delete** beneath it archives the article (only with Full access).
 7. **Attachments** lists files attached to the article. Each has **View**, **Download** and **Delete** in its menu.
 
-Below the text sit the **Relationships** card (see [Link an article to other records](#link-an-article-to-other-records)). Pictures, tables and the interactive blocks described below are part of the article text.
+The article's links to other records are not shown on this page; they live behind the **Relationships** button in the **Edit** pop-up (see [Link an article to other records](#link-an-article-to-other-records)). Pictures, tables and the interactive blocks described below are part of the article text.
 
 ### Create an article
 
@@ -164,15 +164,20 @@ Only use this in internal articles. The employee portal does not turn the token 
 
 ### Link an article to other records
 
-New in 26.10. The **Relationships** card under the article text ties the article to the records it explains.
+New in 26.10. A link ties the article to the records it explains. The links are managed from the **Relationships** button at the left of the footer of the article's **Edit** pop-up (since 26.10.84 there is no Relationships card under the article text).
 
-![The Relationships card of an article](images/knowledge/33-kb-relationships.png)
+![The Edit pop-up of an article with the Relationships button](images/knowledge/39-kb-edit-relationships-button.png)
 
-*Figure 10 — The Relationships card. (1) **Link item** opens the link form. (2) **Referenced by** lists records that point at this article, here an asset that this article documents.*
+*Figure 10 — The article **Edit** pop-up. (1) The **Relationships** button.*
 
-1. Select **Link item** (needs Knowledge base **Modify**).
-2. Choose a **Relationship** (**depends on**, **runs on**, **supported by**, **documented by** or **related**), the **Type** of record (asset, software, vendor, document, KB article, service, network, domain, certificate, credential, contact, location or ticket), search for it, pick it and select **Link**. A **Note** is optional.
-3. To remove a link, select the unlink icon at the end of its row.
+![The Relationships pop-up of an article](images/knowledge/33-kb-relationships.png)
+
+*Figure 11 — The Relationships pop-up. (1) **Referenced by** lists records that point at this article, here an asset that this article documents. (2) The link form starts with the **Relationship** choice. (3) **Link** saves the link.*
+
+1. Select **Edit** on the article, then **Relationships**. A second pop-up opens on top of the editor; close it to carry on editing.
+2. The pop-up lists what the article links to, what refers to it and what depends on it, with the link form underneath (adding a link needs Knowledge base **Modify**).
+3. Choose a **Relationship** (**depends on**, **runs on**, **supported by**, **documented by** or **related**), the **Type** of record (asset, software, vendor, document, KB article, service, network, domain, certificate, credential, contact, location or ticket), search for it, pick it, add an optional **Note** and select **Link**.
+4. To remove a link, select the unlink icon at the end of its row.
 
 A central article (no department) can be linked to a record of any department. A department article can only be linked to records of the same department. Rows labelled "from ..." are read-only and come from the older link lists; you cannot unlink those here. Both sides of the link see it: the asset page shows this article as "documented by". See [Assets](32-assets.md#relationships).
 
@@ -187,7 +192,7 @@ Every save first stores the previous text as a version (see below).
 
 ![The Review Schedule dialog](images/knowledge/32-kb-review-schedule.png)
 
-*Figure 11 — Review Schedule. (1) The date after which the article is flagged. (2) The reviewer.*
+*Figure 12 — Review Schedule. (1) The date after which the article is flagged. (2) The reviewer.*
 
 1. In the **Details** panel select the pencil next to **Review Schedule**.
 2. Choose a **Review Due Date** (1) and a **Reviewer** (2), then **Save**.
@@ -209,7 +214,7 @@ A learner sees an article only if all of these are true: **Show on Training Port
 
 ![The version history of an article](images/knowledge/08-kb-version-history.png)
 
-*Figure 12 — Version history. (1) The live article is marked **Current**. (2) **View** opens a read-only copy. (3) **Restore** brings it back.*
+*Figure 13 — Version history. (1) The live article is marked **Current**. (2) **View** opens a read-only copy. (3) **Restore** brings it back.*
 
 Each time someone saves an edit, the app stores the text the edit replaced as a numbered version. The list shows the version number, who saved the edit and when. The current article is the first row, marked **Current**, with a **Back to article** button; it is always newer than version 1.
 
@@ -219,7 +224,7 @@ Each time someone saves an edit, the app stores the text the edit replaced as a 
 
 ![A read-only view of version 1 of an article](images/knowledge/09-kb-version-view.png)
 
-*Figure 13 — Viewing an old version.*
+*Figure 14 — Viewing an old version.*
 
 Restore only replaces the article text. The title, department, category and portal visibility stay as they are. The text you are replacing is saved as a new version first, so a restore can itself be undone.
 
@@ -229,7 +234,7 @@ Select **Categories** on the list.
 
 ![The Manage Knowledge Base Categories dialog](images/knowledge/12-kb-categories.png)
 
-*Figure 14 — Categories. Each row has a **...** menu with **Edit** and **Delete**.*
+*Figure 15 — Categories. Each row has a **...** menu with **Edit** and **Delete**.*
 
 1. Select **New Category**.
 2. Enter a **Name**. **Parent Category** and **Department** are optional; **Department** defaults to **Central (Company-wide)**.
@@ -245,11 +250,11 @@ Administrators can bring an article back or remove it for good under **Administr
 
 ![Administration, Knowledge Base settings with the counts and the Archived number](images/knowledge/13-kb-settings.png)
 
-*Figure 15 — Administration → Settings → Knowledge Base. It shows the on/off switch, where the Knowledge Base appears, and counts for articles, department-visible, internal only, central library, categories and archived. A warning links to the articles past their review date.*
+*Figure 16 — Administration → Settings → Knowledge Base. It shows the on/off switch, where the Knowledge Base appears, and counts for articles, department-visible, internal only, central library, categories and archived. A warning links to the articles past their review date.*
 
 ![The archive page with Verify, Restore and Delete](images/knowledge/14-kb-archive.png)
 
-*Figure 16 — Archived articles. **Verify** previews the text, **Restore** puts the article back exactly where it was, **Delete** removes it permanently with its attachments and versions.*
+*Figure 17 — Archived articles. **Verify** previews the text, **Restore** puts the article back exactly where it was, **Delete** removes it permanently with its attachments and versions.*
 
 Permanent deletion cannot be undone.
 
@@ -259,7 +264,7 @@ Employees open **Knowledge Base** in the top bar of the Department Portal (see [
 
 ![The portal Knowledge Base as one department sees it](images/knowledge/15-kb-portal.png)
 
-*Figure 17 — The portal, shown through **Administration** → **Settings** → **Portal Preview** (read-only). (1) The search box. (2) The **Central** badge marks company-wide articles; the department's own articles carry no badge. The portal shows no Portal or Staff only chips, because every listed article is visible to that department.*
+*Figure 18 — The portal, shown through **Administration** → **Settings** → **Portal Preview** (read-only). (1) The search box. (2) The **Central** badge marks company-wide articles; the department's own articles carry no badge. The portal shows no Portal or Staff only chips, because every listed article is visible to that department.*
 
 ## Reference
 
