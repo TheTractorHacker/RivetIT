@@ -15,7 +15,7 @@ $section_pages = [
     'organization'  => ['clients.php', 'org_chart.php'],
     'crm'           => ['pipeline.php', 'opportunities.php', 'campaigns.php', 'segments.php'],
     'service_desk'  => ['tickets.php', 'ticket.php', 'recurring_tickets.php', 'service_catalog.php', 'service_catalog_approvals.php', 'hr_requests.php', 'workflows.php', 'workflow_run.php', 'csat.php', 'mail_requests.php', 'problems.php', 'problem_details.php', 'changes.php', 'change_details.php'],
-    'work'          => ['projects.php', 'project_details.php', 'calendar.php'],
+    'work'          => ['projects.php', 'project_details.php', 'calendar.php', 'todo.php'],
     'knowledge'     => ['kb_articles.php', 'kb_article.php', 'kb_article_versions.php', 'credentials.php', 'printers.php', 'network_drives.php'],
     'training'      => ['training.php', 'training_courses.php', 'training_course.php', 'training_quiz.php', 'training_banks.php', 'training_paths.php', 'training_achievements.php', 'training_cover_library.php', 'training_preview.php', 'training_dashboard.php', 'training_reports.php', 'training_transcript.php', 'training_assignments.php', 'training_rule.php', 'training_records.php', 'training_record.php', 'training_session.php', 'training_people.php', 'training_item_analysis.php', 'training_revision_compare.php'],
     'infrastructure'=> ['assets.php', 'asset_details.php', 'asset_trash.php', 'locations.php', 'vendors.php', 'software.php', 'domains.php', 'certificates.php', 'price_quotes.php', 'price_quote.php'],
@@ -246,6 +246,15 @@ foreach ($section_pages as $key => $pages) {
                             <span class="dropdown-item-icon"><i class="fas fa-calendar-alt"></i></span>
                             <span class="text-truncate">Calendar</span>
                         </a>
+                        <?php require_once dirname(__DIR__, 2) . '/includes/todo_functions.php'; if (rivetTodoCanUse() && rivetTodoAvailable($mysqli)) { $todo_overdue = rivetTodoOverdueCount($mysqli, intval($session_user_id)); ?>
+                        <a href="/agent/todo.php" class="dropdown-item<?php if ($current_page == "todo.php") { echo " active"; } ?>">
+                            <span class="dropdown-item-icon"><i class="fas fa-check-double"></i></span>
+                            <span class="text-truncate">My to-do</span>
+                            <?php if ($todo_overdue) { ?>
+                                <span class="ms-auto badge text-bg-danger" data-bs-toggle="tooltip" title="Overdue to-dos"><?php echo intval($todo_overdue); ?></span>
+                            <?php } ?>
+                        </a>
+                        <?php } ?>
                     </div>
                 </li>
                 <?php } ?>
