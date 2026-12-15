@@ -13429,3 +13429,12 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
             mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.255'");
         }
     }
+
+    if ($rivetit_db_version() == '2.6.255') {
+        // DB 2.6.256: the two RivetDocs settings (Administration > Settings > RivetDocs). The page and its save handler already used these columns, but no earlier
+        // update or db.sql created them, so the page said "run the database update first" forever and could not be saved. Additive and idempotent.
+        mysqli_query($mysqli, "ALTER TABLE `settings`
+            ADD COLUMN IF NOT EXISTS `config_rivetdocs_enabled` tinyint(1) NOT NULL DEFAULT 0,
+            ADD COLUMN IF NOT EXISTS `config_rivetdocs_url` varchar(255) NOT NULL DEFAULT ''");
+        mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.256'");
+    }

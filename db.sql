@@ -5198,6 +5198,8 @@ CREATE TABLE `settings` (
   `config_teams_tenant_id` varchar(64) NOT NULL DEFAULT '',
   `config_teams_link_by_email` tinyint(1) NOT NULL DEFAULT 0,
   `config_module_enable_quality` tinyint(1) NOT NULL DEFAULT 0,
+  `config_rivetdocs_enabled` tinyint(1) NOT NULL DEFAULT 0,
+  `config_rivetdocs_url` varchar(255) NOT NULL DEFAULT '',
   PRIMARY KEY (`company_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
