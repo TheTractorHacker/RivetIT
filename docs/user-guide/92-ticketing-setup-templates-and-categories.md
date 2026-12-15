@@ -17,6 +17,8 @@ This guide covers the Administration pages that shape how the service desk behav
 
 New in 26.10: statuses can **pause the SLA clock**; categories can be **SLA exempt** or **Non-billable**; the Ticket settings page is split into sections with a jump bar; the service catalog gained categories and approvals; the "Ticket automation" tile now leads to the new automation area (see [100](100-automation-and-event-rules.md)).
 
+New in 26.10.84 to 26.10.91: a status can be marked **Counts as closed** or **Parked** (see [Ticket statuses](#ticket-statuses)); a ticket template can carry a **Worksheet**; ticket templates, worksheet templates and ticket automation rules have a **Clone** command; and Administration has a new tile, **Mail domain routing** (see [91](91-mail-intake-and-email-templates.md#choose-which-domains-may-file-mail-into-a-department)).
+
 ## A quick tour
 
 ![The Ticketing directory with numbered call-outs](images/admin-config/41-ticketing-hub.png)
@@ -36,7 +38,7 @@ The directory has three groups. **Tickets**: Ticket statuses, Labor types, Ticke
 | Page | Path | Use it to |
 |---|---|---|
 | Ticket Settings | Settings → Ticketing | Numbering, defaults, auto-close, CSAT, kanban |
-| Ticket statuses | Ticketing → Ticket statuses | Add your own statuses, mark which pause the SLA |
+| Ticket statuses | Ticketing → Ticket statuses | Add your own statuses; mark which count as closed, pause the SLA or are parked |
 | Labor types | Ticketing → Labor types | Label the time on a ticket reply |
 | Business hours, SLA policies | Ticketing → Business hours, SLA policies | Calendars and response/resolution targets |
 | Holidays | Ticketing → Holidays | The list of holidays calendars pick from |
@@ -76,22 +78,34 @@ Go to **Settings → Ticketing**, change what you need and click **Save**. The p
 
 ### Ticket statuses
 
-Five built-in statuses always exist: **New**, **Open**, **On Hold**, **Resolved** and **Closed**. A sixth, **Unresolved**, is added by a database update as an ordinary open status that you can edit, deactivate or delete like your own. You can add more.
+Five built-in statuses always exist: **New**, **Open**, **On Hold**, **Resolved** and **Closed**. A sixth, **Unresolved**, is added by a database update as an ordinary status that you can edit, deactivate or delete like your own. You can add more.
 
 1. Go to **Ticketing → Ticket statuses** and click **New Ticket Status**.
 2. Enter a **Name** and pick a **Color**.
-3. Tick **Pauses the SLA clock** for statuses where the ticket waits on someone else (for example Waiting on Customer or Waiting on Vendor).
-4. Click **Create**.
+3. Tick **Counts as closed** for a status that ends a ticket without resolving it (for example Unresolved).
+4. Tick **Pauses the SLA clock** for statuses where the ticket waits on someone else (for example Waiting on Customer or Waiting on Vendor).
+5. Tick **Parked (hidden from dashboards and metrics)** for statuses where you deliberately leave a ticket alone for a while.
+6. Click **Create**.
 
 ![The Ticket statuses list with numbered call-outs](images/admin-config/46-ticket-statuses.png)
 
-*Figure 6 — Ticket statuses. (1) **New Ticket Status**. (2) **SLA clock**: **Runs** or **Paused**. (3) A custom status; click its name to edit.*
+*Figure 6 — Ticket statuses. (1) **New Ticket Status**. (2) **Counts as**: **Open** or **Closed**. (3) **SLA clock**: **Runs** or **Paused**. (4) **Parked**. (5) A custom status; click its name to edit.*
 
 ![The New Ticket Status pop-up](images/admin-config/47-ticket-status-add.png)
 
-*Figure 7 — New Ticket Status. (1) **Pauses the SLA clock**. While a ticket is in such a status its SLA does not run, and it is never shown as breached because of the wait.*
+*Figure 7 — New Ticket Status. (1) **Counts as closed**. (2) **Pauses the SLA clock**. (3) **Parked**.*
 
-Only statuses with an id above the built-in five can be edited: change the color, the **Order** and whether it is **Active**. The built-in five cannot be renamed, deactivated or deleted. Any other status can be deleted only after it is made inactive; the **Delete** entry then appears in its actions menu.
+The three switches are independent:
+
+| Switch | What a ticket in that status does |
+|---|---|
+| **Counts as closed** | The ticket leaves the open lists, tiles, sidebar counts and dashboards exactly like **Closed**, and gets resolved and closed time stamps. Nothing is emailed to the client, and no "closed" entry or satisfaction (CSAT) request is created. Moving it back to an open status reopens it. Saving the status also updates the tickets already in it. The **Counts as** column shows **Closed** for these, and for statuses named Resolved or Closed. |
+| **Pauses the SLA clock** | The SLA does not run while a ticket is in this status, and it is never shown as breached because of the wait. |
+| **Parked** | The ticket stays unresolved but disappears from the dashboards, the default ticket list and board, the open-ticket counts and the overdue and SLA-breach alerts. Search, the "All" view, **Show parked** on the ticket list and the ticket tabs of a department, person, asset or project still show it. **Parked does not pause the SLA clock**, so tick both for a "waiting" status. |
+
+**On Hold** is ticked as **Parked** when a database update first adds the column (26.10.89, DB 2.6.238), so On Hold tickets drop out of the default list on an older installation. A new installation has no parked status until you tick one. The "Waiting on ..." statuses are never ticked for you, because they still need follow-up. How parked tickets show on the ticket list is in [Tickets: List and Views](10-tickets-list-and-views.md).
+
+Only the statuses with an id above the built-in five have a clickable name. The **Edit** entry in the actions menu works for every status, but on a built-in one the name is read-only and **Inactive** is not allowed: you can still change its color, order and the three switches. The built-in five cannot be renamed, deactivated or deleted. Any other status can be deleted only after it is made inactive; the **Delete** entry then appears in its actions menu.
 
 ### Labor types
 
@@ -159,34 +173,42 @@ Good to know:
 **Ticket templates.** A ticket template pre-fills the New Ticket form and adds a checklist of tasks.
 
 1. Go to **Templates → Ticket templates** and click **New Ticket Template**.
-2. Enter the **Template Name**, **Subject**, the details text and a short **Description**. To include it in a project template, choose one under **Add it to a Project Template?**.
-3. Click the template name to open it. Type a task in **Create a task**; drag the handle to reorder; use the task menu to edit or delete.
+2. Enter the **Template Name**, **Subject**, the details text and a short **Description**.
+3. Under **Worksheet**, optionally choose a worksheet template. It is added to every ticket made from this template.
+4. To include it in a project template, choose one under **Add it to a Project Template?**.
+5. Click the template name to open it. Type a task in **Create a task**; drag the handle to reorder; use the task menu to edit it (its **Name** and **Estimated Completion Time** in minutes) or delete it.
 
 ![The Ticket templates list with numbered call-outs](images/admin-config/55-ticket-templates.png)
 
-*Figure 15 — Ticket templates. (1) **New Ticket Template**. (2) The number of tasks in each.*
+*Figure 15 — Ticket templates. (1) **New Ticket Template**. (2) The number of tasks in each. (3) The row menu, with **Clone** and **Delete**.*
 
 ![A ticket template with its tasks](images/admin-config/56-ticket-template-details.png)
 
-*Figure 16 — A template. (1) Edit its name, subject and details. (2) Add a task. (3) Drag to reorder.*
+*Figure 16 — A template. (1) **Clone**. (2) **Edit template**. (3) Add a task. (4) Drag to reorder.*
 
-Agents use a template from the **Template** list on the New Ticket form: it fills the subject and details, and its tasks are added to the new ticket. The subject is used as typed, with no merge fields. **Delete** removes the template and its tasks permanently.
+![The Edit Ticket Template pop-up with the Worksheet list](images/admin-config/65-ticket-template-edit.png)
+
+*Figure 17 — Editing a template. (1) **Worksheet**: choose a worksheet template, or **- None -**.*
+
+Agents use a template from the **Template** list on the New Ticket form: it fills the subject and details, and its tasks are added to the new ticket. When the template has a worksheet, a blank copy of it is attached to the ticket as well, ready for the technician to fill in on the ticket's **Worksheets** panel. The subject is used as typed, with no merge fields. **Delete** removes the template and its tasks permanently.
+
+**Clone** (in the row menu, or the button on the template page) makes a copy named "... (copy)" with the same subject, details, description, worksheet and tasks, and opens it so you can rename and adjust it. The copy is not added to any project template.
 
 **Canned responses.** Go to **Templates → Canned responses**, click **New Canned Response**, enter a **Name** and the **Message**, and click **Create Canned Response**. On a ticket, agents click **Insert Canned Response** above the reply box; the text lands in the reply for them to edit before sending. Deleting one is permanent.
 
 ![The Canned responses list with numbered call-outs](images/admin-config/57-canned-responses.png)
 
-*Figure 17 — Canned responses. (1) **New Canned Response**. (2) Click a name to edit it.*
+*Figure 18 — Canned responses. (1) **New Canned Response**. (2) Click a name to edit it.*
 
-**Worksheet templates.** A worksheet is a form a technician fills in on a ticket's **Worksheets** panel, for example an onsite visit checklist. Go to **Templates → Worksheet templates**, click **New Template**, then open it and click **Add Field**. A field has a **Field Name**, a **Field Type** (**Text (single line)**, **Text Area (multi-line)**, **Checkbox**, **Dropdown (select)** with options one per line, **Signature** or **Section Heading**) and a **Required field** tick. Drag rows to reorder. An automation rule can attach a worksheet to a ticket automatically.
+**Worksheet templates.** A worksheet is a form a technician fills in on a ticket's **Worksheets** panel, for example an onsite visit checklist. Go to **Templates → Worksheet templates**, click **New Template**, then open it and click **Add Field**. A field has a **Field Name**, a **Field Type** (**Text (single line)**, **Text Area (multi-line)**, **Checkbox**, **Dropdown (select)** with options one per line, **Signature** or **Section Heading**) and a **Required field** tick. Drag rows to reorder. An automation rule can attach a worksheet to a ticket automatically, and a ticket template can carry one (see [Templates and canned responses](#templates-and-canned-responses)). To reuse a worksheet as a starting point, use **Clone** in the row menu of the list: it copies the name (with "(copy)" added), the description and all the fields, and opens the copy.
 
 ![The Worksheet templates list with numbered call-outs](images/admin-config/58-worksheet-templates.png)
 
-*Figure 18 — Worksheet templates. (1) **New Template**. (2) The number of fields.*
+*Figure 19 — Worksheet templates. (1) **New Template**. (2) The number of fields. (3) The row menu: **Edit**, **Clone**, **Delete**.*
 
 ![A worksheet template and its fields](images/admin-config/59-worksheet-template-fields.png)
 
-*Figure 19 — The fields of the Onsite Visit Checklist template, with type, options and required ticks.*
+*Figure 20 — The fields of the Onsite Visit Checklist template, with type, options and required ticks.*
 
 **Other templates** under **Templates**: **Project templates** (reusable plans made of ticket templates), **Onboarding templates** (a project template marked for onboarding a new department), **Document templates** (starting text for new documents), **Contract templates** (preset contract terms), **Vendor templates** and **License templates** (pre-filled records). **Employee workflow templates** live under **Tags & Categories**; see [People Import, Lifecycle Workflows and the Org Chart](23-people-import-lifecycle-workflows-and-org-chart.md).
 
@@ -196,7 +218,7 @@ Agents use a template from the **Template** list on the New Ticket form: it fill
 
 ![The Service catalog with numbered call-outs](images/admin-config/60-service-catalog.png)
 
-*Figure 20 — Service catalog. (1) **New Catalog Item**. (2) **Order** controls where a tile sits. (3) **Active**: an inactive item is hidden.*
+*Figure 21 — Service catalog. (1) **New Catalog Item**. (2) **Order** controls where a tile sits. (3) **Active**: an inactive item is hidden.*
 
 Building items, forms, risk rules and approvals is covered in [Recurring Requests, the Catalog and Approvals](12-recurring-requests-catalog-and-approvals.md). For a basic item: click **New Catalog Item**, enter **Name**, **Description**, **Icon** and **Sort Order**, choose a **Catalog category**, the ticket subject, category and priority, leave **Active (visible on Request Something)** ticked and click **Create**. **Deactivate** hides an item without deleting it; **Delete** is permanent.
 
@@ -206,7 +228,7 @@ Go to **Tags & Categories → Categories**.
 
 ![Ticket categories with numbered call-outs](images/admin-config/61-ticket-categories.png)
 
-*Figure 21 — Ticket categories, on a wide screen because the tab row overlaps the search box at 1440 px. (1) The **Ticket** tab. (2) **New Ticket Category**. (3) A group; its children appear beneath as "Group / Name". Badges show **No SLA** and **Non-billable**.*
+*Figure 22 — Ticket categories, on a wide screen because the tab row overlaps the search box at 1440 px. (1) The **Ticket** tab. (2) **New Ticket Category**. (3) A group; its children appear beneath as "Group / Name". Badges show **No SLA** and **Non-billable**.*
 
 The page opens on the **Expense** tab. Expense, Income and Referral are leftovers from the removed billing features; click **Ticket** to manage ticket categories. The other tabs are option lists other modules use: Network Interface, Asset Status, Software Type, Rack Type and Contact Note Type.
 
@@ -214,7 +236,7 @@ A category at the top level is a **Group**. Give a category a Group and it becom
 
 ![The New Ticket Category pop-up with numbered call-outs](images/admin-config/62-category-add.png)
 
-*Figure 22 — New Ticket Category. (1) **Group**: leave "New Group / Ungrouped" to create a group. (2) **SLA exempt**. (3) **Non-billable**.*
+*Figure 23 — New Ticket Category. (1) **Group**: leave "New Group / Ungrouped" to create a group. (2) **SLA exempt**. (3) **Non-billable**.*
 
 **SLA exempt** means tickets in the category get no SLA policy, due dates or breaches. **Non-billable** makes tickets in it default to not billable. Changing a flag affects only new tickets and tickets later moved into or out of the category. To change tickets that are already open, save the flag first, then edit the category again: the pop-up then offers **Apply to existing open tickets** and shows how many would change.
 
@@ -224,13 +246,13 @@ A category at the top level is a **Group**. Give a category a Group and it becom
 
 ![Ticket tags with numbered call-outs](images/admin-config/63-ticket-tags.png)
 
-*Figure 23 — Ticket tags. (1) The **Ticket** type. (2) **New Ticket Tag**.*
+*Figure 24 — Ticket tags. (1) The **Ticket** type. (2) **New Ticket Tag**.*
 
 **Custom links.** Go to **Tags & Categories → Custom links** and click **New Link**. Enter a **Name**, **Order**, the **URI** (tick the box beside it to open a new tab) and an **Icon**. **Location** decides where the link appears.
 
 ![Custom links with numbered call-outs](images/admin-config/64-custom-links.png)
 
-*Figure 24 — Custom links. (1) **New Link**. (2) Address and new-tab flag. (3) Where each link shows.*
+*Figure 25 — Custom links. (1) **New Link**. (2) Address and new-tab flag. (3) Where each link shows.*
 
 | Location | Where it appears |
 |---|---|
@@ -253,14 +275,17 @@ A category at the top level is a **Group**. Give a category a Group and it becom
 |---|---|
 | Low, Medium, High | New Ticket form, catalog items, SLA targets (anything else uses High) |
 
-| Built-in status | Pauses SLA by default |
-|---|---|
-| New, Open, On Hold, Resolved, Closed | No (add the policy's **Pause Statuses** or tick the status to pause) |
+| Built-in status | Pauses SLA by default | Parked by default |
+|---|---|---|
+| New, Open, On Hold, Resolved, Closed | No (add the policy's **Pause Statuses** or tick the status to pause) | No, except **On Hold** on an installation updated to 26.10.89 or later from an older release |
 
 ## Tips and good practice
 
 - Start with one calendar and one default policy. Add a second only when a team truly needs different hours.
 - Tick **Pauses the SLA clock** on every "waiting on someone else" status, so no one has to edit policies.
+- Use **Parked** sparingly. A parked ticket is invisible on the default list and the dashboards, so it can be forgotten; park only statuses you review on purpose, and tick **Pauses the SLA clock** with it.
+- Give a status that ends a ticket without resolving it (such as Unresolved) **Counts as closed**, so it stops showing as open work. Remember that the client is not told.
+- Clone a ticket template, worksheet template or automation rule to make a variant; the copy of a rule starts switched off.
 - Set the **Default Category** and **Default Ticket Assignee** so nothing lands unsorted.
 - Name templates by task ("Laptop Replacement"), not by team.
 - Archive rather than delete when a category or policy is retired, so history stays readable.

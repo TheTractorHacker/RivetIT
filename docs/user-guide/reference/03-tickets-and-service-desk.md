@@ -100,9 +100,9 @@ This chapter lists every setting that shapes the service desk in RivetIT: how ti
 
 ![The Ticket statuses list](../images/reference/tickets/02-ticket-statuses.png)
 
-*Figure 2: Ticket statuses. The SLA clock column shows Runs or Paused.*
+*Figure 2: Ticket statuses. The **Counts as** column shows Open or Closed, the SLA clock column Runs or Paused, and the **Parked** column marks parked statuses.*
 
-Five statuses are built in (New, Open, On Hold, Resolved, Closed, ids 1 to 5). A built-in status keeps its name and cannot be made inactive or deleted; you may still change its color, order and pause switch. Your own statuses can also be deleted once inactive.
+Five statuses are built in (New, Open, On Hold, Resolved, Closed, ids 1 to 5). A built-in status keeps its name and cannot be made inactive or deleted; you may still change its color, order and the **Counts as closed**, **Pauses the SLA clock** and **Parked** switches. Your own statuses can also be deleted once inactive.
 
 ![Editing a status](../images/reference/tickets/03-status-edit.png)
 
@@ -112,9 +112,25 @@ Five statuses are built in (New, Open, On Hold, Resolved, Closed, ids 1 to 5). A
 |---|---|---|
 | **Ticket Status name** / **Name** <!--f:modals/ticket_status/ticket_status_add.php#name--> <!--f:modals/ticket_status/ticket_status_edit.php#name--> | Required | Shown on tickets and in filters. Read-only on built-in statuses. |
 | **Color** <!--f:modals/ticket_status/ticket_status_add.php#color--> <!--f:modals/ticket_status/ticket_status_edit.php#color--> | Required | Badge color on lists and kanban. |
+| **Counts as closed** <!--f:modals/ticket_status/ticket_status_add.php#closes_ticket--> <!--f:modals/ticket_status/ticket_status_edit.php#closes_ticket--> | Off | For a status such as Unresolved that ends a ticket without resolving it. The ticket leaves open lists and counts like Closed, with no client email and no CSAT request. [Details](#counts-as-closed). |
 | **Pauses the SLA clock** <!--f:modals/ticket_status/ticket_status_add.php#pauses_sla--> <!--f:modals/ticket_status/ticket_status_edit.php#pauses_sla--> | Off | For waiting statuses. [Details](#pauses-the-sla-clock). |
+| **Parked (hidden from dashboards and metrics)** <!--f:modals/ticket_status/ticket_status_add.php#parked--> <!--f:modals/ticket_status/ticket_status_edit.php#parked--> | Off (On Hold is ticked once, when the update to 26.10.89 first adds the setting) | Hides tickets in this status from dashboards, the default list and board, open counts and overdue and breach alerts. [Details](#parked). |
 | **Order** <!--f:modals/ticket_status/ticket_status_edit.php#order--> | 0 | Position in status pick lists and filters; lower first. Blank counts as 0. New statuses start at 0. |
 | **Status** <!--f:modals/ticket_status/ticket_status_edit.php#status--> | Active | **Inactive** hides the status from pick lists. Not allowed for the built-in five. |
+
+#### Counts as closed
+- **What it affects:** A ticket in the status leaves the open lists, tiles, sidebar counts and dashboards exactly like **Closed** and gets resolved and closed time stamps. The client is not emailed, no "closed" entry is made and no CSAT request is sent. It works from the list, the ticket page, the reply form, the board and the API. Moving the ticket to an open status (or **Reopen**) reopens it. Saving a changed setting stamps (or reopens) the tickets already in the status; a status named Resolved or Closed stays closed whatever the switch says. The **Counts as** column reads **Closed** for these.
+- **Default:** Off for every status.
+- **Example:** **Unresolved** ticked: a ticket the user abandoned is finished without a resolution email.
+- **If set badly:** Ticking it on a working status hides live tickets from every open view. Moving a ticket into it follows the same close rules as **Closed** (for example an unsigned outtake form blocks it). Because nothing is sent, the client is not told.
+- **See also:** [Ticket statuses in the guide](../92-ticketing-setup-templates-and-categories.md#ticket-statuses).
+
+#### Parked
+- **What it affects:** A parked ticket stays unresolved but is left out of the dashboards, the default ticket list and board, the stat cards, the open-ticket counts, the SLA warning and breach events and the overdue alerts. It is still found by search, the **All** view, a status filter that picks the status, **Show parked** on the list, and the ticket tabs of a department, person, asset or project. The `rpt_tickets` reporting view has a trailing `is_parked` column; `is_open` is unchanged.
+- **Default:** Off. The update that adds the setting ticks **On Hold** once; it never ticks the "Waiting on ..." statuses, and a later re-run never overrides your choice.
+- **Example:** **On Hold** parked for tickets waiting for next quarter's budget.
+- **If set badly:** A parked ticket can be forgotten. **Parked does not pause the SLA clock**, so a parked ticket whose clock still runs can breach unseen; tick **Pauses the SLA clock** as well. Changing it is written to the audit log.
+- **See also:** [Tickets: list and views](../10-tickets-list-and-views.md), [Power BI and reporting views](../63-power-bi-and-reporting-views.md).
 
 #### Pauses the SLA clock
 - **What it affects:** While a ticket is in this status its response and resolution timers stop and it is not shown as breached for the wait. Saving an edit re-checks every open ticket already in the status.
@@ -259,12 +275,15 @@ Five statuses are built in (New, Open, On Hold, Resolved, Closed, ids 1 to 5). A
 | **Subject** <!--f:modals/ticket_template/ticket_template_add.php#subject--> <!--f:modals/ticket_template/ticket_template_edit.php#subject--> | Empty | Pre-fills the ticket subject. Used exactly as typed; there are no merge fields. |
 | **Details** (ticket body) <!--f:modals/ticket_template/ticket_template_add.php#details--> <!--f:modals/ticket_template/ticket_template_edit.php#details--> | Empty | Pre-fills the ticket body; good for a short questions list. |
 | **Short description** / **Description** <!--f:modals/ticket_template/ticket_template_add.php#description--> <!--f:modals/ticket_template/ticket_template_edit.php#description--> | Empty | One line shown under the name in the list. |
+| **Worksheet (added to every ticket made from this template)** <!--f:modals/ticket_template/ticket_template_add.php#worksheet_template_id--> <!--f:modals/ticket_template/ticket_template_edit.php#worksheet_template_id--> | None | A worksheet template whose blank form is attached to every ticket created from this template. Archived worksheet templates are not offered. |
 | **Add it to a Project Template?** <!--f:modals/ticket_template/ticket_template_add.php#project_template--> | No | Also attaches the new template to a project template. Create only. |
 | **Create a task** <!--f:ticket_template_details.php#task_name--> | Empty | Adds a checklist task. Every ticket made from the template gets these tasks. |
-| **Name the task** <!--f:modals/ticket_template/ticket_template_task_edit.php#name--> | Required | Task wording; drag the handle on the page to reorder. |
-| **Estimated time to complete task in mins** <!--f:modals/ticket_template/ticket_template_task_edit.php#completion_estimate--> | 0 | Minutes copied onto each task created from the template (also used by project templates). |
+| **Name** (Editing task) <!--f:modals/ticket_template/ticket_template_task_edit.php#name--> | Required | Task wording; drag the handle on the page to reorder. |
+| **Estimated Completion Time (Minutes)** <!--f:modals/ticket_template/ticket_template_task_edit.php#completion_estimate--> | 0 | Minutes copied onto each task created from the template (also used by project templates). |
 | **Ticket Template** (project template pop-up) <!--f:modals/project_template/project_template_ticket_template_add.php#ticket_template_id--> | Required | Which ticket template to add as a step of a project template. |
 | **Order** (project template pop-up) <!--f:modals/project_template/project_template_ticket_template_add.php#order--> | 1 | Position of that step in the project; lower runs first. |
+
+**Clone:** the row menu and the template page have a **Clone** command. It makes "<name> (copy)" with the same subject, details, description, worksheet and (not archived) tasks, and opens it. It does not copy project template membership.
 
 **Note:** Deleting a ticket template is permanent and also deletes its tasks and its place in any project template. Tickets already made from it are not changed.
 
@@ -303,6 +322,8 @@ Five statuses are built in (New, Open, On Hold, Resolved, Closed, ids 1 to 5). A
 | **Field Type** <!--f:modals/worksheet_template/worksheet_field_add.php#field_type--> <!--f:modals/worksheet_template/worksheet_field_edit.php#field_type--> | Text | **Text (single line)**, **Text Area (multi-line)**, **Checkbox**, **Dropdown (select)**, **Signature** or **Section Heading**. |
 | **Options** <!--f:modals/worksheet_template/worksheet_field_add.php#field_options--> <!--f:modals/worksheet_template/worksheet_field_edit.php#field_options--> | Empty | One choice per line. Only used by **Dropdown (select)**. |
 | **Required field** <!--f:modals/worksheet_template/worksheet_field_add.php#field_required--> <!--f:modals/worksheet_template/worksheet_field_edit.php#field_required--> | Off | Marks the field as required on the worksheet form. |
+
+**Clone:** the row menu of the list has **Clone**: "<name> (copy)" with the same description and fields, opened for editing.
 
 **Note:** Deleting a worksheet template archives it; deleting a field removes it for good. An automation rule can attach a worksheet to a ticket by template (see [Ticket automation rules](#ticket-automation-rules)).
 
@@ -461,4 +482,6 @@ The pop-up also has a color swatch and an icon name (a Font Awesome name without
 - **Example:** Close ticket on "On Hold and more than 336 hours since last reply" (the disabled rule in the demo).
 - **If set badly:** **Close ticket** or **Run RMM script** with loose conditions acts on many tickets or machines at once. What a wrong user, status or script id does was not verified; try a new rule on one test ticket first.
 
-**Note:** A rule can be disabled and enabled from the list without losing its settings; deleting it is permanent.
+**Clone:** each row has a **Clone** button. The copy is named "<name> (copy)" and **starts disabled**; edit it and click **Enable**.
+
+**Note:** A rule can be disabled and enabled from the list without losing its settings; deleting it is permanent. Assign and escalate actions refuse a user who is not an active technician or is limited to other departments than the ticket's; set status and close follow **Counts as closed** and the outtake checks.

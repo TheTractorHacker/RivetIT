@@ -196,12 +196,24 @@ One form with a **Save** button, below the **Quarantined mail** list. Values are
 | **Repeat an alert at most every (hours)** | 6 (1 to 720) | The same problem alerts at most once in this window. |
 | **Alert email address(es)** <!--f:mailbox.php#alert_email--> | blank (all active administrators) | Comma-separated addresses for intake alerts. Alerts also always appear as in-app notifications. Invalid addresses are refused. |
 | **Use ClamAV (virus scan attachments)** <!--f:mailbox.php#clamav_enabled--> | Off | Scans incoming attachments with `clamdscan`. The label says "clamdscan not installed" when it is missing. [Details](#virus-scan) |
+| **Trusted Authentication-Results server name(s)** <!--f:mailbox.php#mail_auth_authserv_ids--> | blank | Comma-separated names (up to 250 characters, for example `mx.example.com, mail.protection.outlook.com`) of the servers whose `Authentication-Results` header is believed. Only that header, written by your own mail server or provider, can vouch for a sender. Blank relies on the built-in DKIM check. [Details](#sender-authentication) |
+| **The first Received header is written by our own MX** (SPF check) <!--f:mailbox.php#mail_auth_mx_trusted--> | Off | Turn on only when true. RivetIT reads the sending IP from that header for its own SPF check. [Details](#sender-authentication) |
+| **Hold the mail under Mail requests when its DKIM or SPF check failed** <!--f:mailbox.php#mail_auth_hold_unenforced_failures--> | Off (recommended) | Also holds mail whose check failed on a domain with no enforcing DMARC policy. Off: such mail is processed and gets an internal note "Sender not verified". [Details](#sender-authentication) |
 
 #### Intake limits
 - **What it affects:** How readily mail becomes tickets, and how much storage one email can use.
 - **Example:** A print-server alert mailing 60 times an hour: with the default 20, from the 21st message on the sender is held as **Rate limited** and one alert is raised; the other 20 are normal.
 - **If set badly:** Too low and real customers during an outage are held back; too high and a mail loop can create hundreds of tickets before anyone notices. Setting **Outbound emails per minute** lower than your mail provider's own limit avoids provider throttling; setting it above it only produces Failed rows.
 - **See also:** [Tune the intake limits](../91-mail-intake-and-email-templates.md#tune-the-intake-limits), `docs/MAIL_INTAKE.md` section 6.
+
+#### Sender authentication
+- **What it affects:** Whether an inbound message's From address is trusted. The three settings are stored apart from the main settings (no migration), apply to every mailbox and are saved with the intake form's **Save**.
+- **Order of evidence:** (1) the `Authentication-Results` header, only when its server name is one you listed; (2) RivetIT's own DKIM check of the raw message; (3) its own SPF check, only when the Received-header switch is on. An aligned pass from any of them means the sender is authentic. Otherwise the From domain's **DMARC** policy decides: with `quarantine` or `reject` and no pass, the mail is **held under Mail requests** (badge **Failed authentication** when a check failed, **Unauthenticated** when nothing vouched for it), is not matched to a contact and is not added to a ticket. With no DMARC record or `p=none`, a failed check processes the mail and adds the internal note "Sender not verified", unless the hold switch is on. A DMARC lookup that errors holds the mail (badge **DNS error**), raises a "Sender verification DNS errors" alert at most once an hour, and the cron re-checks it when DNS recovers (**DNS error (gave up)** after 7 days). Held mail is never dropped.
+- **Default:** No trusted names, SPF check off, hold switch off.
+- **Example:** A Microsoft 365 tenant adds `mail.protection.outlook.com`; mail Microsoft marked as passing is trusted and a forged mail claiming your own domain, which fails DMARC, is held.
+- **If set badly:** Listing a name your own server does not write lets a sender forge that header and be trusted. Turning on the SPF switch when another gateway sits in front of your MX makes every sender fail SPF. Turning on the hold switch holds real customers whose signatures a list footer or gateway broke.
+- **Not verified:** the demo has no mail server or sender DNS.
+- **See also:** [Check who really sent a message](../91-mail-intake-and-email-templates.md#check-who-really-sent-a-message-dkim-spf-and-dmarc).
 
 #### Virus scan
 - **What it affects:** Attachments in incoming mail only (not uploads in the app).
@@ -227,7 +239,7 @@ One form with a **Save** button, below the **Quarantined mail** list. Values are
 | **IMAP Port** <!--f:modals/mailbox/mailbox_add.php#mailbox_imap_port--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_imap_port--> | blank (placeholder 993) | Incoming port, 0 or more; blank stores none. Use 993 with SSL, 143 with TLS. |
 | **IMAP Encryption** <!--f:modals/mailbox/mailbox_add.php#mailbox_imap_encryption--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_imap_encryption--> | SSL on Add | None, TLS or SSL. The server certificate is validated, so a self-signed server fails; fix the certificate rather than lowering encryption. |
 | **IMAP Password** <!--f:modals/mailbox/mailbox_add.php#mailbox_imap_password--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_imap_password--> | blank | Mailbox password or app password, stored encrypted. On Edit, blank keeps the stored one. |
-| **Queue unknown senders as Requests** <!--f:modals/mailbox/mailbox_add.php#mailbox_parse_unknown_senders--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_parse_unknown_senders--> | Off on Add | When on, mail from senders matching no contact or domain appears under Ticketing → Mail requests. When off it is left flagged in the mailbox. [Details](#unknown-senders) |
+| **Queue unknown senders as Requests** <!--f:modals/mailbox/mailbox_add.php#mailbox_parse_unknown_senders--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_parse_unknown_senders--> | Off on Add | When on, mail from senders matching no contact or routed domain appears under Ticketing → Mail requests. When off it is left flagged in the mailbox. [Details](#unknown-senders) |
 | **Default Department (for unmatched senders)** <!--f:modals/mailbox/mailbox_add.php#mailbox_default_client_id--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_default_client_id--> | None (guest / unassigned) | Department that owns tickets from senders who match no contact. Archived departments are ignored. |
 | **Active** <!--f:modals/mailbox/mailbox_add.php#mailbox_active--> <!--f:modals/mailbox/mailbox_edit.php#mailbox_active--> | On | Off stops polling and shows **Inactive**; the mailbox is kept. |
 
@@ -243,13 +255,34 @@ One form with a **Save** button, below the **Quarantined mail** list. Values are
 - **Default:** Off for a new mailbox (database default 0).
 - **If set badly:** Off: a customer with a new address writes in and nothing visible happens; the message stays flagged in the mailbox and the Email log says "Ignored". On: spam shows up under Mail requests, so review it regularly.
 
+## Ticketing → Mail domain routing
+
+**Where:** Administration → Ticketing → **Mail domain routing** (tile in the Email intake group). **Permission:** administrators only.
+
+![Mail domain routing: the allow form and the list of pairs](../images/reference/mail/08-mail-domain-routing.png)
+
+*Figure 7: Mail domain routing with two example pairs.*
+
+The list shows Department, Domain, Added, By and a **Remove** button per row. With no rows it reads "No domains allowed. All unknown senders go to the review queue."
+
+| Setting | Default | What it does, and when to change it |
+|---|---|---|
+| **Department** <!--f:mail_domain_routing.php#routing_client_id--> | none (required) | The department that mail from the domain is filed into. Archived departments are not offered. |
+| **Domain** <!--f:mail_domain_routing.php#routing_domain--> | blank (required) | A domain such as `northwind.example`, up to 190 characters. A pasted `name@domain` is cut to the domain. Public mail providers (gmail.com, outlook.com, yahoo.com, icloud.com and similar) are refused. **Allow** adds the pair; a pair already listed is refused. [Details](#mail-domain-routing) |
+
+#### Mail domain routing
+- **What it affects:** Whether mail from an **unknown** sender (no contact with that exact address) is filed straight into a department. It needs the sender's domain to be recorded as a Domain of the department **and** the pair to be on this list; then a contact (note "Added automatically via email parsing.") and a ticket are created. Anything else goes to Mail requests (or stays in the mailbox when the mailbox does not queue unknown senders). Known contacts are unaffected. Adding and removing are audit-logged ("Mail Routing").
+- **Default:** Empty: every unknown sender goes to review. The older platform setting `mail_domain_routing_allow` is copied into the list once, by database update 2.6.245; the setting is only read while the table is missing.
+- **If set badly:** A domain on the list lets anyone who can send mail from it, or forge it when authentication is off, open tickets and become a contact of that department. Do not list a domain you do not control or trust.
+- **See also:** [Choose which domains may file mail into a department](../91-mail-intake-and-email-templates.md#choose-which-domains-may-file-mail-into-a-department).
+
 ## Maintenance → Email log
 
 **Where:** Administration → Maintenance → **Email log**. **Permission:** administrators only. Read-only.
 
 ![Email Log with outcome and mailbox filters](../images/reference/mail/06-email-log.png)
 
-*Figure 7: Email Log with example rows.*
+*Figure 8: Email Log with example rows.*
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
@@ -265,7 +298,7 @@ The funnel button opens a date range (default all time). Mailbox connection fail
 
 ![Email Queue](../images/reference/mail/07-mail-queue.png)
 
-*Figure 8: Email Queue (example rows): Queued, Sending, Failed with the green resend button, Sent.*
+*Figure 9: Email Queue (example rows): Queued, Sending, Failed with the green resend button, Sent.*
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
@@ -280,6 +313,6 @@ The funnel button opens a date range (default all time). Mailbox connection fail
 
 ## Findings in this area
 
-- **Note:** the Mailboxes intake form fields (the nine numeric limits) are generated by the page, so they are listed above without a scan marker.
+- **Note:** the Mailboxes intake form fields (the nine numeric limits) are generated by the page, so they are listed above without a scan marker. The sender-authentication fields on the same form do have markers.
 - **Note:** the Email Templates page breadcrumb reads "Ticketing / Email templates" although the tile is in the Settings directory.
 - **Note:** `docs/MAIL_INTAKE.md` describes adding a Google Workspace mailbox; the Add and Edit pop-ups hide that type.

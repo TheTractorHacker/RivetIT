@@ -14,7 +14,17 @@
 const path = require('path');
 const fs = require('fs');
 const { execSync } = require('child_process');
-const { launch, login, goto, shot, callout, clearCallouts, settle, OUT } = require('../lib.cjs');
+const { launch, login, goto: baseGoto, shot, callout, clearCallouts, settle, OUT } = require('../lib.cjs');
+
+// The shared demo can end a sign-in at any time (other writers sign in as the same user): open the page again after signing in once more.
+async function goto(page, url, ...rest) {
+  for (let i = 0; i < 5; i++) {
+    await baseGoto(page, url, ...rest);
+    if (!/login\.php/.test(page.url())) return;
+    await login(page, 'admin');
+    await page.waitForTimeout(1500 * (i + 1));
+  }
+}
 
 const ONLY = (process.argv.find((a) => a.startsWith('--only=')) || '').slice(7);
 const G = 'admin-config';
@@ -322,7 +332,7 @@ function refreshDemoRows() {
 
     // Sender authentication fields at the foot of the Mail intake settings card
     await callout(page, [
-      { selector: 'input[name=mail_auth_authserv_ids]', n: 1, side: 'tr' },
+      { selector: 'input[name=mail_auth_authserv_ids]', n: 1, side: 'tl' },
       { selector: '#mxTrustedSwitch', n: 2 },
       { selector: '#holdUnenforcedSwitch', n: 3 },
     ]);
@@ -601,6 +611,8 @@ function refreshDemoRows() {
     await page.locator('table tbody tr:first-child button[data-bs-toggle=dropdown]').click();
     await page.waitForSelector('table tbody tr:first-child .dropdown-menu.show');
     await callout(page, [
+      { selector: 'button[data-modal-url*="ticket_template_add"]', n: 1, side: 'tr' },
+      { selector: 'table thead th:nth-child(2)', n: 2, side: 'tr' },
       { selector: 'table tbody tr:first-child .dropdown-menu.show a[href*="clone_ticket_template"]', n: 3, side: 'tl' },
     ]);
     await shotEl(page, `${G}/55-ticket-templates`, '.card >> nth=0');
@@ -674,9 +686,11 @@ function refreshDemoRows() {
     await page.locator('table tbody tr:first-child button[data-bs-toggle=dropdown]').click();
     await page.waitForSelector('table tbody tr:first-child .dropdown-menu.show');
     await callout(page, [
+      { selector: 'button[data-modal-url*="worksheet_template_add"]', n: 1, side: 'tr' },
+      { selector: 'table thead th:nth-child(3)', n: 2, side: 'tr' },
       { selector: 'table tbody tr:first-child .dropdown-menu.show a[href*="clone_worksheet_template"]', n: 3, side: 'tl' },
     ]);
-    await shotEl(page, `${G}/58-worksheet-templates`, ".card >> nth=0", { pad: 90 });
+    await shotEl(page, `${G}/58-worksheet-templates`, ".card >> nth=0", { pad: 40 });
     await clearCallouts(page);
     await page.keyboard.press('Escape');
     await page.setViewportSize(VIEW);

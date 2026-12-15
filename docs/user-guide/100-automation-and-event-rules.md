@@ -148,11 +148,26 @@ Ticket rules (the older engine) scan tickets by age on every cron pass and react
 
 A ticket rule with no condition is not imported, because the old engine never ran such a rule. The older rules are edited under **Administration → Ticketing → Ticket automation**.
 
+### Edit, clone and run the older ticket rules
+
+The older rules have their own page, **Administration → Ticketing → Ticket automation** (also reached with **All automation** and **Run Log** buttons beside it). Each row has an edit button, **Enable** or **Disable**, a **Clone** button (the two overlapping squares) and a delete button. The last-run column reads, for example, "1 run in 30 days".
+
+![The Ticket Automation Rules page with the Enable and Clone buttons](images/admin-config/66-ticket-automation-rules.png)
+
+*Figure 12 — Ticket Automation Rules. (1) **Clone**. (2) **Disable** or **Enable**.*
+
+**Clone** makes a copy named "... (copy)" with the same trigger, conditions and actions, and **switches it off**. Edit the copy, then click **Enable**. Cloning is written to the activity log. The same **Clone** command exists for ticket templates and worksheet templates (see [Ticketing Set-up, Templates and Categories](92-ticketing-setup-templates-and-categories.md)).
+
+Two things about what the older actions now do:
+
+- **Assign** and **Escalate** refuse a person who is not an active technician, or who is limited to other departments than the ticket's. The run log says "refused" and the ticket is not changed; an escalation still applies its priority part.
+- **Set status** and **Close ticket** follow the status settings: a status that **Counts as closed** closes the ticket (and the name **Resolved** closes it like **Closed**). A ticket that still has an unsigned outtake form or an unfinished outtake worksheet is not closed by a rule.
+
 ### Lifecycle workflows
 
 ![The Lifecycle workflows tab with template counts, workflows in progress and auto-start](images/automation/12-lifecycle-tab.png)
 
-*Figure 12 — **Lifecycle workflows**: onboarding and offboarding templates, workflows in progress and whether auto-start is on. **Manage templates & auto-start** opens the template pages.*
+*Figure 13 — **Lifecycle workflows**: onboarding and offboarding templates, workflows in progress and whether auto-start is on. **Manage templates & auto-start** opens the template pages.*
 
 A workflow starts from an event rule whose action is **Start an employee workflow**, or by hand. The events `employee.created`, `employee.disabled` and `employee.offboarded` are raised for lifecycle changes: the first two only while **Employee workflows auto-start** is on and a rule or webhook listens for them. See [People Import and Employee Workflows](23-people-import-lifecycle-workflows-and-org-chart.md).
 

@@ -5,7 +5,17 @@
 //   GUIDE_CLEAN=1 ...    (call-out-free copies into images-clean/)
 //
 // Only opens pages and pop-ups; nothing is saved.
-const { launch, login, goto, shot, settle } = require('../lib.cjs');
+const { launch, login, goto: baseGoto, shot, settle } = require('../lib.cjs');
+
+// The shared demo can end a sign-in at any time: sign in again and re-open the page.
+async function goto(page, url, ...rest) {
+  for (let i = 0; i < 5; i++) {
+    await baseGoto(page, url, ...rest);
+    if (!/login\.php/.test(page.url())) return;
+    await login(page, 'admin');
+    await page.waitForTimeout(1500 * (i + 1));
+  }
+}
 
 const G = 'reference/tickets';
 const problems = [];

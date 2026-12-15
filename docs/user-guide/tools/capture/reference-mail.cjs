@@ -5,7 +5,17 @@
 //   GUIDE_CLEAN=1 ...    (call-out-free copies into images-clean/)
 //
 // Only opens pages and pop-ups; nothing is saved or sent. The demo has no mail server (UNVERIFIED LIVE).
-const { launch, login, goto, shot, settle } = require('../lib.cjs');
+const { launch, login, goto: baseGoto, shot, settle } = require('../lib.cjs');
+
+// The shared demo can end a sign-in at any time: sign in again and re-open the page.
+async function goto(page, url, ...rest) {
+  for (let i = 0; i < 5; i++) {
+    await baseGoto(page, url, ...rest);
+    if (!/login\.php/.test(page.url())) return;
+    await login(page, 'admin');
+    await page.waitForTimeout(1500 * (i + 1));
+  }
+}
 
 const G = 'reference/mail';
 const problems = [];
@@ -30,6 +40,7 @@ async function modal(page, url) {
     ['02-notifications', '/admin/settings_notification.php'],
     ['03-email-templates', '/admin/settings_mail_templates.php'],
     ['04-mailboxes', '/admin/mailbox.php'],
+    ['08-mail-domain-routing', '/admin/mail_domain_routing.php'],
     ['06-email-log', '/admin/email_log.php'],
     ['07-mail-queue', '/admin/mail_queue.php'],
   ];

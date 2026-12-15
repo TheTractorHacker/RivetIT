@@ -4,9 +4,11 @@ Email is how people reach IT and how RivetIT answers them. This guide covers the
 
 | | |
 |---|---|
-| **Where to find it** | Administration → **Settings → Mail** and **Settings → Email Templates**; **Ticketing → Mailboxes** and **Ticketing → Mail requests**; **Maintenance → Mail queue** and **Maintenance → Email log**. |
+| **Where to find it** | Administration → **Settings → Mail** and **Settings → Email Templates**; **Ticketing → Mailboxes**, **Ticketing → Mail requests** and **Ticketing → Mail domain routing**; **Maintenance → Mail queue** and **Maintenance → Email log**. |
 | **Who can use it** | Administrators only. Agents with the Tickets, assets & docs permission can also review unknown senders under **Service Desk → Requests** (see [Problems, Changes, Requests and CSAT](13-problems-changes-and-csat.md)). |
 | **Turn it on** | Sending needs an SMTP provider on **Settings → Mail**. Receiving needs a mailbox, the **Email-to-ticket parsing** switch on **Settings → Ticketing**, and the scheduler (**Settings → Notifications → Enable Cron Job**) with the mail scripts running. |
+
+New in 26.10.87: the **Mail domain routing** screen. Mail from an unknown sender is no longer filed into a department only because a technician recorded that domain on the department; an administrator must allow the pair. Mail authentication (DKIM, SPF and DMARC) settings are described under [Check who really sent a message](#check-who-really-sent-a-message-dkim-spf-and-dmarc).
 
 **UNVERIFIED LIVE.** The demo used for the pictures has no mail server. Every host name is a made-up `.example` address, the mailbox health, queue and log rows are example data, and nothing in this guide sends or fetches a real message. The behaviour described below is read from the application code and the maintainers' mail runbook (`docs/MAIL_INTAKE.md`). Test with your own mail service before you rely on it.
 
@@ -25,6 +27,7 @@ Email is how people reach IT and how RivetIT answers them. This guide covers the
 | Mail | Settings → Mail | Choose the outgoing provider, set sender addresses, send a test |
 | Mailboxes | Ticketing → Mailboxes | Add the inboxes to read, see their health, review quarantined mail, tune the limits |
 | Mail requests | Ticketing → Mail requests | Turn unknown senders' messages into tickets, or dismiss them |
+| Mail domain routing | Ticketing → Mail domain routing | Choose which department and domain pairs may be filed automatically |
 | Mail queue | Maintenance → Mail queue | See outgoing messages, retry or cancel them |
 | Email log | Maintenance → Email log | See what happened to every message the poller touched |
 | Email Templates | Settings → Email Templates | Edit the seven emails RivetIT sends |
@@ -75,7 +78,7 @@ A mailbox is an inbox RivetIT reads. You can have several.
 2. Enter a **Mailbox Name**, **Email Address** and an optional **From Name**.
 3. Choose the **Mailbox Type**: **Standard IMAP (Username/Password)** (then **IMAP Username**, **Host**, **Port**, **Encryption** None, TLS or SSL, and **IMAP Password**) or **Microsoft 365 (OAuth)** (username should be the mailbox address). Google Workspace is not offered for new mailboxes; a Google mailbox created earlier keeps working.
 4. Tick **Queue unknown senders as Requests** if strangers' messages should wait for review. Leave it off and they stay unread in the mailbox.
-5. Optionally pick a **Default Department (for unmatched senders)**. Without one, tickets from unmatched senders become guest tickets.
+5. Optionally pick a **Default Department (for unmatched senders)**. Without one, tickets from unmatched senders become guest tickets. This applies when you convert a request; it does not file mail automatically (see [Mail domain routing](#choose-which-domains-may-file-mail-into-a-department)).
 6. Leave **Active** ticked and click **Create**.
 7. For Microsoft 365, open the mailbox again with **Edit** and click **Connect Microsoft 365** (or **Connect as a shared mailbox** if you open it with Full Access from your own account). Save any changes first.
 8. On **Settings → Ticketing**, switch on **Email-to-ticket parsing**.
@@ -143,6 +146,50 @@ Under the mailbox list are two cards: **Quarantined mail** and **Mail intake set
 
 **Quarantined mail** lists messages that failed the set number of times so they are not fetched again on every run. A message that threw an error is moved to the mailbox folder `ITFlow-Quarantine`. A message that only matched no contact or domain stays in the inbox, flagged and marked read. **Reset** gives a message a fresh set of attempts (move it back to the inbox as unread to retry it). **Dismiss** removes the list entry.
 
+### Check who really sent a message (DKIM, SPF and DMARC)
+
+An email's From address can be forged. Before RivetIT trusts it, it asks whether the sender is authenticated. The three settings are at the foot of the **Mail intake settings** card on **Ticketing → Mailboxes**; they apply to every mailbox. Click **Save** below them.
+
+| Setting | What it does |
+|---|---|
+| **Trusted Authentication-Results server name(s)** | The name at the start of the `Authentication-Results` header that **your own** mail server or provider adds (for example `mx.example.com` or `mail.protection.outlook.com`; comma separated). Only headers with one of these names can vouch for a sender. Leave it blank to rely on RivetIT's own DKIM check. |
+| **SPF check: The first Received header is written by our own MX** | Switch on only when it is true. RivetIT then reads the sending address from that header and checks the sender's SPF record. Left off, no SPF check is made. |
+| **Hold the mail under Mail requests when its DKIM or SPF check failed** | Off by default (recommended). See below. |
+
+![The sender authentication settings at the foot of Mail intake settings](images/admin-config/34-mail-sender-authentication.png)
+
+*Figure 8 — The authentication settings. (1) **Trusted Authentication-Results server name(s)**. (2) **The first Received header is written by our own MX**. (3) **Hold the mail under Mail requests when its DKIM or SPF check failed**. The example leaves all three at their defaults.*
+
+The verdict follows the sender's published DMARC policy:
+
+- A passing, aligned check from the trusted header, RivetIT's own DKIM check or (when switched on) the SPF check means the sender is authentic and mail is processed as before.
+- If the sender's domain publishes a **quarantine** or **reject** policy and nothing passed, the mail is **held under Mail requests** and is not matched to any contact or ticket. The badge reads **Failed authentication** (a check failed) or **Unauthenticated** (nothing vouched for it). Nothing is deleted: a person reviews it.
+- If the DMARC record cannot be looked up (a DNS error), the mail is held with the badge **DNS error** and RivetIT re-checks it when DNS recovers. After 7 days of failures it shows **DNS error (gave up)**; you can still convert or release it.
+- If the domain has no DMARC policy, or publishes `p=none`, and a check failed, the mail is processed normally and an internal note **Sender not verified** is added to the ticket (a request shows the same badge). Valid signatures are often broken by list footers, link-rewriting gateways and Exchange or Graph re-encoding, so holding such mail would hold real customers. Switch on **Hold the mail under Mail requests when its DKIM or SPF check failed** only if you prefer to review those too.
+
+Mail from a known contact is checked the same way. **UNVERIFIED LIVE:** the demo has no mail server and no DNS for the sender domains, so these paths are read from the code (`src/Mail/SenderAuth.php`, `cron/ticket_email_parser.php`).
+
+### Choose which domains may file mail into a department
+
+Mail from a sender RivetIT does not know yet is normally held for review. **Ticketing → Mail domain routing** lists the department and domain pairs for which RivetIT may skip the review: mail from an unknown sender at a listed domain is filed straight into that department, a contact is created and a ticket opened.
+
+1. Go to **Ticketing → Mail domain routing** (a tile in the **Email intake** group).
+2. Choose a **Department** and type the **Domain**, for example `northwind.example` (a pasted `name@northwind.example` is shortened to the domain).
+3. Click **Allow**. The pair appears in the table with the date and who added it.
+4. To stop, click **Remove** on its row and confirm. Mail from that domain then waits in **Mail requests** again.
+
+![Mail domain routing with two allowed pairs](images/admin-config/35-mail-domain-routing.png)
+
+*Figure 9 — Mail domain routing. (1) **Department**. (2) **Domain**. (3) **Allow**. (4) **Remove**. The demo allows two example pairs.*
+
+Rules to know:
+
+- A domain only matches when it is also recorded as a **Domain** of that department (the same domain name, not a similar one). A domain a technician merely recorded on a department is **not** enough on its own: it must be on this list.
+- Public mail providers (gmail.com, outlook.com, yahoo.com, icloud.com and similar) are refused, because anyone can have an address there.
+- Adding and removing a pair is written to the audit log. An existing pair cannot be added twice.
+- A sender who is already a contact is not affected: their mail always goes to their own department.
+- An installation that kept this list in the older `mail_domain_routing_allow` setting has it copied into the screen by database update 2.6.245.
+
 ### How incoming email becomes a ticket
 
 The mail script polls each active mailbox, normally every five minutes. For each unread message it decides, in this order:
@@ -152,10 +199,11 @@ The mail script polls each active mailbox, normally every five minutes. For each
 | 1 | The Message-ID was imported before (ticket, reply or request, even a dismissed one) | **Duplicate (skipped)** in the Email log |
 | 2 | The message is machine generated (see below) | **Suppressed (auto-reply)**, or **Bounce (NDR)** for delivery failures. Never a ticket or a reply |
 | 3 | The sender is over the hourly cap | Held as a mail request with the badge **Rate limited**; one alert per sender |
+| 3a | The sender's authentication fails under the DMARC rules above | Held as a mail request (**Failed authentication**, **Unauthenticated** or **DNS error**); nothing below runs |
 | 4 | It answers a message RivetIT sent (matching `In-Reply-To` or `References`) | Reply added to that ticket |
 | 5 | The subject carries a ticket tag such as `[TCK-123]` (your ticket prefix plus number) | Reply added to that ticket |
 | 6 | The subject is at least 95% similar to an unresolved ticket the same department opened in the last 7 days | Reply added |
-| 7 | The sender is a known contact or belongs to a registered domain | New ticket |
+| 7 | The sender is a known contact, or is at a domain listed under **Mail domain routing** for a department that has that domain | New ticket (a new contact is created for a routed domain) |
 | 8 | The sender is unknown and the mailbox queues unknown senders | Mail request |
 | 9 | Nothing matched | Left flagged in the mailbox |
 
@@ -171,7 +219,7 @@ Outgoing email is queued first and sent by `cron/mail_queue.php`. Go to **Mainte
 
 ![The Email Queue with numbered call-outs](images/admin-config/28-mail-queue.png)
 
-*Figure 8 — Email Queue. (1) **Attempts**. (2) **Action**: view a message (eye), force a resend (green plane, shown only after all attempts failed) or cancel (red bin).*
+*Figure 10 — Email Queue. (1) **Attempts**. (2) **Action**: view a message (eye), force a resend (green plane, shown only after all attempts failed) or cancel (red bin).*
 
 | Status | Meaning |
 |---|---|
@@ -184,15 +232,15 @@ A permanent failure (an invalid address, no mail server for the domain) is marke
 
 ### Review emails from unknown senders
 
-**Ticketing → Mail requests** lists messages from senders that matched no contact or domain (for mailboxes that queue unknown senders), plus messages held with the badge **Rate limited** or **Not the ticket contact**.
+**Ticketing → Mail requests** lists messages from senders that matched no contact or routed domain (for mailboxes that queue unknown senders), plus messages held with a badge: **Rate limited**, **Not the ticket contact**, **Failed authentication**, **Unauthenticated**, **DNS error** or **DNS error (gave up)**. An unknown sender whose DKIM or SPF check failed softly is queued with the badge **Sender not verified**.
 
 ![The Requests list with numbered call-outs](images/admin-config/29-mail-requests.png)
 
-*Figure 9 — Requests. (1) **View** shows the message and its attachments. (2) **Convert to Ticket**. (3) **Dismiss**.*
+*Figure 11 — Requests. (1) **View** shows the message and its attachments. (2) **Convert to Ticket**. (3) **Dismiss**.*
 
 ![The Convert to Ticket pop-up](images/admin-config/30-mail-request-convert.png)
 
-*Figure 10 — Convert to Ticket: choose the department, or **None (Guest / unassigned)**.*
+*Figure 12 — Convert to Ticket: choose the department, or **None (Guest / unassigned)**.*
 
 1. Click **View** to read the message.
 2. To act on it, click **Convert to Ticket**, choose the **Department** and click **Create Ticket**. The sender is added as a person in that department if they are not there yet. **None** creates an unassigned guest ticket.
@@ -204,7 +252,7 @@ A permanent failure (an invalid address, no mail server for the domain) is marke
 
 ![The Email log with numbered call-outs](images/admin-config/31-email-log.png)
 
-*Figure 11 — Email Log. (1) The outcome filter. (2) **Outcome**. (3) **Detail**, which names the rule that fired or the ticket that was matched.*
+*Figure 13 — Email Log. (1) The outcome filter. (2) **Outcome**. (3) **Detail**, which names the rule that fired or the ticket that was matched.*
 
 The outcomes are **Ticket Created**, **Reply Added**, **Queued as Request**, **Bounce (NDR)**, **Ignored**, **Suppressed (auto-reply)**, **Duplicate (skipped)**, **Rate limited** and **Quarantined**. Filter by outcome or mailbox, or search the sender, subject or detail. Mailbox connection failures are in **Maintenance → App log**, not here.
 
@@ -214,11 +262,11 @@ Go to **Settings → Email Templates**. There are seven emails: **Ticket created
 
 ![The Email Templates list with numbered call-outs](images/admin-config/32-email-templates.png)
 
-*Figure 12 — Email Templates. (1) Click a name to open it. (2) The badge shows **Enabled** or **Disabled**.*
+*Figure 14 — Email Templates. (1) Click a name to open it. (2) The badge shows **Enabled** or **Disabled**.*
 
 ![A template opened with the block builder and live preview](images/admin-config/33-email-template-editor.png)
 
-*Figure 13 — The **Ticket created** template. (1) **Send this email**. (2) **Subject**, with buttons that insert placeholders. (3) The body, built from blocks you can drag to reorder. (4) A live preview with sample data. The row of block buttons and the **Save**, **Send test email to me** and **Reset to default** buttons are below the blocks.*
+*Figure 15 — The **Ticket created** template. (1) **Send this email**. (2) **Subject**, with buttons that insert placeholders. (3) The body, built from blocks you can drag to reorder. (4) A live preview with sample data. The row of block buttons and the **Save**, **Send test email to me** and **Reset to default** buttons are below the blocks.*
 
 1. Open a template and edit the **Subject**. Click a placeholder button such as `contact_name` to insert it. Placeholders are written in curly braces and filled in when the email is sent; an unknown one is left blank.
 2. Edit the body. It is made of blocks: **Text**, **Quote box**, **Button**, **Divider**, **Spacer**, **Reply marker** and **Advanced HTML**. Add a block with its button, drag a block by its handle to reorder, and delete it with the red bin. Text blocks have their own **Insert** row of placeholders.
@@ -258,6 +306,8 @@ At the bottom of the page, **Shared header and footer** takes optional HTML (a l
 - Check **Ticketing → Mailboxes** after a password or secret change. A client secret that expires silently is the most common cause of a failing Microsoft mailbox.
 - When someone says their email never became a ticket, search the sender in the **Email log** first.
 - Never remove the reply marker from a template that customers answer.
+- List a domain under **Mail domain routing** only for a company you trust to control its own mail; the pair lets any unknown sender at that domain open tickets in that department.
+- Leave **Hold the mail under Mail requests when its DKIM or SPF check failed** off unless you can review the held mail every day.
 
 ## Related guides
 

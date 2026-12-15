@@ -352,3 +352,19 @@ FROM (
 ) x
 WHERE EXISTS (SELECT 1 FROM ai_providers WHERE ai_provider_name = 'Local LLM Gateway')
   AND NOT EXISTS (SELECT 1 FROM ai_models m WHERE m.ai_model_use_case = x.uc AND m.ai_model_ai_provider_id = (SELECT ai_provider_id FROM ai_providers WHERE ai_provider_name = 'Local LLM Gateway' LIMIT 1));
+
+-- ---- Beta 26.10.91 additions (guide update): status switches, a template with a worksheet, mail domain routing ------------
+-- "Unresolved" ends a ticket without resolving it: it counts as closed. A new custom status is parked and pauses the SLA clock.
+-- Neither status holds any ticket, so no list or count another chapter shows changes.
+UPDATE ticket_statuses SET ticket_status_closes_ticket = 1 WHERE ticket_status_name = 'Unresolved' AND ticket_status_closes_ticket = 0;
+INSERT INTO ticket_statuses (ticket_status_name, ticket_status_color, ticket_status_active, ticket_status_order, ticket_status_pauses_sla, ticket_status_parked)
+SELECT 'Waiting for Budget', '#fd7e14', 1, 20, 1, 1
+WHERE NOT EXISTS (SELECT 1 FROM ticket_statuses s WHERE s.ticket_status_name = 'Waiting for Budget');
+-- The printer template carries the onsite checklist worksheet.
+UPDATE ticket_templates SET ticket_template_worksheet_id = (SELECT worksheet_template_id FROM worksheet_templates WHERE worksheet_template_name = 'Onsite Visit Checklist' AND worksheet_template_archived_at IS NULL LIMIT 1)
+WHERE ticket_template_name = 'Shared Printer Setup' AND ticket_template_worksheet_id IS NULL;
+-- Mail domain routing: two department and domain pairs the email parser may file by.
+INSERT IGNORE INTO mail_domain_routing (routing_client_id, routing_domain, routing_created_by)
+SELECT c.client_id, x.d, COALESCE((SELECT user_id FROM users WHERE user_email = 'alex.morgan@summitridge.example' LIMIT 1), 0)
+FROM (SELECT 'Finance & Accounting' AS n, 'ap-summitridge.example' AS d UNION ALL SELECT 'Sales & Marketing', 'summitridgeparts.example') x
+JOIN clients c ON c.client_name = x.n;
