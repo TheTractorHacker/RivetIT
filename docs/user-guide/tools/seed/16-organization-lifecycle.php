@@ -46,6 +46,10 @@ function q(string $sql) { global $mysqli; $r = mysqli_query($mysqli, $sql); if (
 function one(string $sql) { $row = mysqli_fetch_row(q($sql)); return $row ? $row[0] : null; }
 function e(string $s): string { global $mysqli; return mysqli_real_escape_string($mysqli, $s); }
 
+// Releases from 26.10.88 keep onboarding/offboarding workflows OFF by default (hires and leavers are requests/tickets). The guide documents the
+// workflow feature, so the demo switches it on (Administration > Employee Workflow Templates > Use workflows for onboarding and offboarding).
+q("UPDATE settings SET config_workflows_hire_leave = 1 WHERE company_id = 1");
+
 $uid = fn(string $mail) => (int) one("SELECT user_id FROM users WHERE user_email = '" . e($mail) . "'");
 $priya = $uid('priya.nair@summitridge.example');
 $marcus = $uid('marcus.lee@summitridge.example');
