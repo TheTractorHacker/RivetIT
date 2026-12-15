@@ -84,20 +84,24 @@ The **Add Integration** pop-up connects Tactical RMM, Level.io or Action1. (Soph
 
 ## Backups tab (Comet)
 
-**Turn on:** **Enable Comet Backup integration**. **Permission:** Administrator.
+**Turn on:** **Enable Comet Backup integration**, in its own **Comet Backup Module** card with its own **Save Module Settings** button. **Permission:** Administrator.
 
 ![The Backups tab with the Comet settings](../images/reference/integrations/05-integrations-backups.png)
 
-*Figure 3: Backups tab. The error line and "Cannot reach server" badge are expected in the demo.*
+*Figure 3: Backups tab. The module card on top, then the credentials card (dimmed while the integration is off), then the department mapping. The error line and "Cannot reach server" badge are expected in the demo.*
+
+The tab has two forms. The switch saves alone (it touches nothing else, so credentials and mappings are never wiped); everything below it is saved with **Save & Test Connection**. While the switch is off, the Backups page, backup alerts, the cron poll and the webhook are inactive and the second card is disabled.
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
-| **Enable Comet Backup integration** <!--f:settings_integrations.php#config_comet_enabled--> | Off | Turns on reading backup jobs from Comet Server and the Backups status page. |
+| **Enable Comet Backup integration** <!--f:settings_integrations.php#config_comet_enabled--> | Off | Turns on reading backup jobs from Comet Server and the Backups page (tabs Overview, Jobs, Storage, Devices, Verification). Its own card and Save button. Off also switches off backup alerts, the cron poll and the webhook; saved credentials and mappings are kept. |
 | **Server URL** <!--f:settings_integrations.php#config_comet_server_url--> | `http://10.1.0.35:8060` (database default; replace it) | Address of your Comet Server. |
 | **Admin Username** <!--f:settings_integrations.php#config_comet_admin_user--> | empty | A Comet admin account for the API. |
 | **Admin Password** <!--f:settings_integrations.php#config_comet_admin_pass--> | empty | Stored encrypted. Blank keeps the saved one. |
 | **TOTP Secret** <!--f:settings_integrations.php#config_comet_totp_secret--> | empty | The base32 secret of the admin's authenticator, only if that account uses two-factor sign-in. RivetIT then generates the codes itself. |
 | **Webhook Secret** <!--f:settings_integrations.php#config_comet_webhook_secret--> | empty | Comet sends it in the `X-Comet-Secret` header with each job event. Shown in clear so you can copy it into Comet. [Details](#comet-webhook-secret) |
+| **Verify the Comet server's TLS certificate (recommended)** <!--f:settings_integrations.php#comet_verify_tls--> | On | Checks the certificate of an `https://` Comet URL. Off shows a warning on the card and logs one on every cron run. [Details](#comet-tls-verification) |
+| **CA bundle path (optional)** <!--f:settings_integrations.php#comet_ca_bundle--> | empty (system trust store) | Full path of a PEM file with the CA, or the self-signed certificate, that signed the Comet server's certificate, for example `/etc/ssl/certs/comet-ca.pem`. Used only while verification is on, and only if the file exists and is readable. |
 | **Auto-create tickets on a failed or missed backup** <!--f:settings_integrations.php#config_comet_auto_ticket--> | Off | One ticket per device, closed automatically when a backup succeeds. Off: the alert still shows on the Backups page. [Details](#comet-auto-tickets) |
 
 The Department to Comet user mapping table below is saved with its own button; it has one drop-down per department (`comet_map[...]`) and is not a settings field.
@@ -107,6 +111,12 @@ The Department to Comet user mapping table below is saved with its own button; i
 - **Default:** empty, which skips verification: anyone who can reach the address could post events.
 - **Example (made up):** a 32-character random string, the same in Comet's webhook setup (event Job Completed 4201, custom header `X-Comet-Secret`).
 - **If set badly:** a mismatch makes Comet's events be refused.
+
+#### Comet TLS verification
+- **What it affects:** whether the admin password, TOTP code and session key sent to Comet are protected against interception and impersonation.
+- **Default:** On (a missing value counts as on).
+- **Example (made up):** a private CA: set **CA bundle path** to `/etc/ssl/certs/comet-ca.pem` and keep the switch on.
+- **If set badly:** Off lets anyone on the network path read or alter the traffic. On with a private certificate and no CA bundle makes every Comet call fail and the card shows "Cannot reach server".
 
 #### Comet auto tickets
 - **What it affects:** the ticket queue.

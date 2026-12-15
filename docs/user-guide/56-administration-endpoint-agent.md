@@ -33,7 +33,7 @@ The page header shows an **On/Off** badge and four counters: **Online**, **Offli
 | **Overview** | The **RMM module** master switch with a feature preset, **Service and defaults**, **Operating systems** (allow Linux), **Waiting for approval**, and the **Devices** table with **Rotate**, **Revoke** and **Retire**. |
 | **Agent updates** | Agent releases from GitHub, building a new version, **Agent binaries**, hosted Linux files, the MSI template and the per-department installer builder. |
 | **Checks** | The plain-language check schedule delivered to every agent. |
-| **Remote and Mesh** | Remote tools, file transfer and the MeshCentral connection (see [Remote access](54-remote-access-meshcentral-and-rivetpanel.md)). |
+| **Remote and Mesh** | Remote tools, the optional **Rivet Console**, file transfer and the MeshCentral connection (see [Remote access](54-remote-access-meshcentral-and-rivetpanel.md)). |
 | **Inventory and logs** | Software inventory, change monitoring, log collection and the Windows security presets, plus the scale, metric-storage and data-store cards. |
 | **Patching** | Patch management switch and limits (see [Patching, software, logs and hypervisors](53-patching-software-logs-and-hypervisors.md)). |
 | **Software deployment** | Software deployment switch and limits. |
@@ -56,7 +56,7 @@ The page header shows an **On/Off** badge and four counters: **Online**, **Offli
 
 1. Open the **Agent updates** tab.
 2. Under **Agent binaries > Publish the agent** drop the Windows `.exe` (the x64 and ARM64 files together if you have both). The architecture is read from the file; the version comes from the file name unless you type one.
-3. Tick **Use for new installers (make current)** and choose **Also offer as an update**: **No**, **Pilot ring** or **Stable ring**.
+3. Tick **Use for new installers (make current)** and choose **Also offer as an update**: **No**, **Pilot ring** or **Stable ring** (the drop-down is wider in 26.10.91).
 4. Press **Publish**. The table lists **Version**, **Arch**, **Size**, **SHA-256**, **State** and per-row **Make current**, **Offer as update** and **Deactivate**.
 
 ![Agent updates tab with the published agent binaries, hosted Linux files and the MSI template card](images/endpoints/56-02-tab-updates.png)
@@ -108,7 +108,7 @@ Each optional part has its own switch and a short "Cost" note:
 | Software deployment | **Software deployment** tab | **Software deployment (software_deploy)** |
 | Hypervisor visibility | **Hypervisors** tab | **Hypervisor visibility (hypervisor)** |
 | Software inventory, change monitoring, log collection | **Inventory and logs** tab | **Collect installed software**, **Monitor changes on devices**, **Collect logs from devices** |
-| Remote tools and file transfer | **Remote and Mesh** tab | **Allow the remote tools**, **Allow file transfer** |
+| Remote tools, Rivet Console and file transfer | **Remote and Mesh** tab | **Allow the remote tools**, **Offer the Rivet Console on the Connect button**, **Allow file transfer** |
 
 Patching and software deployment both have **Live installs by schedule** switches that are **off by default**: the scheduler only queues a daily dry run until you tick the box and confirm that you ran a dry run first and accept the risk. See [Patching and software](53-patching-software-logs-and-hypervisors.md).
 
@@ -132,7 +132,9 @@ On the **Security and policy** tab:
 
 ![The Remote and Mesh tab](images/endpoints/56-04-tab-remote.png)
 
-*Figure 7 — The Remote and Mesh tab: remote tools, file transfer and the MeshCentral connection (see the [remote access guide](54-remote-access-meshcentral-and-rivetpanel.md)).*
+*Figure 7 — The Remote and Mesh tab: remote tools, the Rivet Console card, file transfer and the MeshCentral connection (see the [remote access guide](54-remote-access-meshcentral-and-rivetpanel.md)). Each card has its own Save button.*
+
+*New in 26.10.91:* the **Rivet Console** card (an optional Windows app that opens **Connect** without a second MeshCentral sign-in; off by default) sits between **Remote tools** and **File transfer**. It has the switch, **Public address of this site**, **Download link** and **Save Rivet Console settings**; the [remote access guide](54-remote-access-meshcentral-and-rivetpanel.md#the-rivet-console-card) explains it. Not verified with a real Windows PC.
 
 ![The Software deployment tab](images/endpoints/56-07-tab-software.png)
 
@@ -149,7 +151,7 @@ The **Inventory and logs** tab ends with the scale cards. Their defaults suit a 
 - **Read cache**: how long fleet counts are reused (15 s fresh, then stale for up to 300 s by default).
 - **Ingest workers** and **Spreading the load after an outage**: a warm start and a per-department check-in limit so a returning fleet does not stampede the server.
 - **Time partitioning of the check history** and the **External metric store** (a separate VictoriaMetrics database, only for very large installs).
-- **RMM data store**: MariaDB by default, with an optional **PostgreSQL** store (beta). The card offers **Save connection**, **Test connection**, **Switch**, **Migrate data** (with a dry run) and **Purge old store**. Switching does not move history unless you migrate first. PostgreSQL needs the PHP `pgsql` extension and a server, so it is UNVERIFIED LIVE in the demo.
+- **RMM data store**: MariaDB by default, with an optional **PostgreSQL** store (beta). The card offers **Save connection**, **Test connection**, **Switch**, **Migrate data** (with a dry run) and **Purge old store**. Once a connection is saved and its last test passed, the one-time PostgreSQL setup script folds away under a **Connected** line (one click opens it again). Switching does not move history unless you migrate first. PostgreSQL needs the PHP `pgsql` extension and a server, so it is UNVERIFIED LIVE in the demo.
 
 ![The Inventory and logs tab: software inventory, change monitoring, log collection and scale cards](images/endpoints/56-05-tab-inventory.png)
 
