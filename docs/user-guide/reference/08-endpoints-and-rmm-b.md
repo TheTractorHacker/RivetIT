@@ -121,7 +121,7 @@ The six **Alerts** ticks (**VM stopped**, **Backup failed or stale**, **Snapshot
 | **CA certificate (PEM, optional)** <!--f:settings_endpoint_agent.php#ca_pem--> | Empty | Only for a server whose certificate comes from a private CA. Per-department installers embed it so the agent trusts the server. Public information, not a secret. [Details](#signing-key-and-ca-certificate). |
 | **Coexistence and ownership policy (shown to technicians)** <!--f:settings_endpoint_agent.php#coexistence_policy--> | Empty | Free text (4,000 characters) technicians read: the agent never removes or reconfigures another RMM, antivirus, backup or remote agent. Put your own rules here. |
 | **Policies (policies)** <!--f:settings_endpoint_agent.php#feature_policies--> | Off | Settings and check templates assigned to everything, a department, a site, a group, a tag or one device; the most specific wins. Cost: one extra database query per check-in. |
-| **Script library, schedules and approvals (scripts)** <!--f:settings_endpoint_agent.php#feature_scripts--> | Off | Signed, versioned scripts, runs, schedules, second-person approval and custom fields. Scripts run as SYSTEM or root on the device, so give edit rights carefully. |
+| **Script library, schedules and approvals (scripts)** <!--f:settings_endpoint_agent.php#feature_scripts--> | Off | Signed, versioned scripts, runs, schedules, second-person approval and custom fields. Scripts run by default as System (SYSTEM on Windows, root on Linux), or in the Restricted or Current User context where a device offers it, so give edit rights carefully. Also adds **Execution control** and **Execution audit** to the menu (see below). |
 | **Alerting (alerting)** <!--f:settings_endpoint_agent.php#feature_alerting--> | Off | Warning and critical thresholds, flap detection, maintenance windows, dependencies, storm control and escalation. |
 | **Technicians with RMM scripts level 3 may approve runs** <!--f:settings_endpoint_agent.php#approve_scripts_lvl3--> | Off | Lets level 3 script users approve runs. Administrators always can, and nobody approves their own request. |
 | **Approval needed above (devices)** <!--f:settings_endpoint_agent.php#approval_bulk_threshold--> | 0 (never) | A run or schedule on more devices than this needs a second person (0 to 100,000). A script marked "requires approval" always does. [Details](#approvals-and-bulk-limits). |
@@ -132,7 +132,29 @@ The six **Alerts** ticks (**VM stopped**, **Backup failed or stale**, **Snapshot
 | **Storm control: alerts per department** <!--f:settings_endpoint_agent.php#storm_client_max--> | 100 per 10 minutes | Most alerts one department may open in 10 minutes; the rest wait and one summary alert says so. 0 turns the limit off. [Details](#storm-control). |
 | **Storm control: alerts in total** <!--f:settings_endpoint_agent.php#storm_global_max--> | 500 per 10 minutes | The same limit across all departments. |
 
-The tab also holds the **Signing key** card (**Rotate signing key**) and the **Enrollment tokens** card (**Create**, **Revoke**, with Department, Location id, Update ring, Hours, Uses and Label, the same fields as in the Agent updates installer, see [Overview and Agent updates](08-endpoints-and-rmm-a.md#agent-updates-tab-programs-installers-and-rollouts)). The department chooser in these forms is a selection list, not a setting.
+The tab also holds the **Signing key** card (**Rotate signing key**) and the **Enrollment tokens** card (**Create**, **Revoke**, with Department, Location id, Update ring, Hours, Uses and Label, the same fields as in the Agent updates installer, plus the tick box **Managed by another RMM**, off by default; see [Overview and Agent updates](08-endpoints-and-rmm-a.md#agent-updates-tab-programs-installers-and-rollouts) and [Managed by another RMM](08-endpoints-and-rmm-a.md#managed-by-another-rmm)). The department chooser in these forms is a selection list, not a setting.
+
+#### Execution policy (Execution control page)
+
+The approval policy for scripts is not on the Endpoint agent page: it is on **Managed devices > Automation > Execution control**, card **Execution policy (instance default)**, and only administrators see it. The same page holds the emergency stop (**Suspend script execution**). The fields are built outside the field scan, so they carry `x` markers.
+
+| Setting | Default | What it does, and when to change it |
+|---|---|---|
+| **Enforce the approval chain for System scripts** <!--x:rmm_exec_control.php#exec_approval_enforcement--> | Off | While on, every System script run by a technician needs a second technician and then a final approval, and an administrator's run needs one other final approver. Runs through Tactical RMM and by automations cannot follow the chain and are refused. Turning it off is immediate and audited; requests already asked keep their chain. Nothing changes for existing runs until you turn it on. [Details](#approval-chain-and-suspension). |
+| **Restricted context** <!--x:rmm_exec_control.php#restricted_approval--> | One person: the requester needs the run permission | How a run in the Restricted context is approved: **One person: the requester needs the run permission**, **A second person must approve** or **The full chain: a second person, then a final approver**. |
+| **Current User context** <!--x:rmm_exec_control.php#current_user_approval--> | One person: the requester needs the run permission | The same three choices for the Current User context. |
+| **An administrator may approve his own request** <!--x:rmm_exec_control.php#allow_admin_self_approval--> | Off | Only for automation that runs as an administrator identity; self-approvals are recorded in the audit as **Self-approved (administrator)**. |
+| **Suspend script execution for** and **Reason** <!--x:rmm_exec_control.php#suspend--> | Nothing suspended | Stops new script jobs for a device, department, site, group or the whole instance and cancels queued ones; the reason (required) goes to the audit trail. Needs the role module **RMM execution control** at Modify; a group or the instance needs access to every department, and the instance also an administrator. **Resume** also needs a reason. |
+
+Two role modules belong to this: **RMM final approval** (the last approver of a System run; administrators always may) and **RMM execution control** (Read: the execution audit; Modify: also suspend and resume), described in [Users, roles and security (part B)](04-users-roles-and-security-b.md). Without the chain switch the approval flow is exactly as before.
+
+#### Approval chain and suspension
+
+- **What it affects:** who must agree before a script runs on devices, and whether any script may run at all.
+- **Default:** chain off; Restricted and Current User need one person; nothing suspended.
+- **Example:** turn the chain on after emptying the Approvals queue and giving **RMM final approval** to two senior technicians: a technician's System run then waits for a second technician and one of them.
+- **If set badly:** with the chain on and nobody holding **RMM final approval**, only administrators can finish a run. A suspension with a vague reason is hard to review later, and a suspension of the whole instance stops every script, schedule and automation action until someone resumes it.
+- **See also:** [Policies, scripts, schedules and checks](../52-rmm-policies-scripts-schedules-and-checks.md#execution-control-and-execution-audit).
 
 #### Signing key and CA certificate
 

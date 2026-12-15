@@ -7,7 +7,7 @@
 | | |
 |---|---|
 | **Where to find it** | Sidebar: **Managed devices**, then **Overview > RMM Dashboard**. **Alerts** is its own sidebar entry above **Organization**. |
-| **Who can use it** | A role with **RMM devices** (Read) sees the menu, dashboard, devices and the pages below. The **Alerts** page needs **RMM alerts**; acknowledging and resolving needs **Acknowledge RMM alerts**; the **Sync Now** button needs **RMM sync**; making a ticket from an alert needs **Tickets, assets & docs** (Modify). Maintenance windows and escalation policies are managed by roles with **RMM devices** (Modify) and administrators. |
+| **Who can use it** | A role with **RMM devices** (Read) sees the menu, dashboard, devices and the pages below. **Device groups** and **Device approvals** are visible to such a role but only an administrator changes anything on them. **Execution audit** needs the role module **RMM execution control** (Read) and **Asset Trash** needs **Assets** level 3. The **Alerts** page needs **RMM alerts**; acknowledging and resolving needs **Acknowledge RMM alerts**; the **Sync Now** button needs **RMM sync**; making a ticket from an alert needs **Tickets, assets & docs** (Modify). Maintenance windows and escalation policies are managed by roles with **RMM devices** (Modify) and administrators. |
 | **Turn it on** | An administrator switches the module on under **Administration > Settings > Endpoint agent** ([administration guide](56-administration-endpoint-agent.md)). Nothing shows in the menu while it is off. |
 
 > **Example data, not a live connection.** Every device, alert and number in these screenshots is sample data from the fictional Summit Ridge Manufacturing demo. No real agent or RMM tool is attached.
@@ -32,10 +32,12 @@ The menu has five groups, each remembering whether you left it open. Entries onl
 | Group | Entries |
 |---|---|
 | **Overview** (1) | **RMM Dashboard** (2), **Agent Fleet** (3) |
-| **Devices** | **Add device** (4), **Assets**, **Network**, **Hypervisors**, **Mobile devices**, **Intune Devices** |
-| **Automation** | **Policies**, **Scripts**, **Starter pack**, **Schedules**, **Approvals**, **Custom fields**, **Maintenance windows**, **Escalation policies**, **Log rules**, **Check Policies** |
-| **Patching & software** | Patch compliance, approvals and policies; the software catalog, assignments and report |
-| **Settings & logs** | Logs and log rules |
+| **Devices** | **Add device** (4), **Device groups**, **Device approvals**, **Approvals**, **Hypervisors**, **Assets**, **Asset Trash**, **Network**, **Mobile devices**, **Intune Devices** |
+| **Automation** | **Policies**, **Scripts**, **Starter pack**, **Schedules**, **Execution control**, **Execution audit**, **Maintenance windows**, **Escalation policies**, **Log rules**, **Check Policies** |
+| **Patching & software** | **Patch compliance**, **Patch approvals**, **Linux fleet**, **Patch policies**, **Software catalog**, **Software assignments**, **Software report** |
+| **Settings & logs** | **Custom fields**, **Logs** |
+
+New since the earlier release: **Device groups** and **Device approvals** (see [the fleet guide](51-endpoint-agent-installing-and-fleet.md#device-groups)), **Approvals**, which moved from **Automation** to **Devices**, **Execution control** and **Execution audit** ([policies guide](52-rmm-policies-scripts-schedules-and-checks.md#execution-control-and-execution-audit)), **Linux fleet** ([patching guide](53-patching-software-logs-and-hypervisors.md#linux-fleet)) and **Asset Trash** (deleted assets wait there 30 days; see [Assets](32-assets.md)). Entries whose switch is off (for example **Hypervisors** or **Linux fleet**) are left out, and **Execution audit**, **Starter pack** and the patching pages also need the matching ability.
 
 Callouts: 1 the group, 2 the dashboard, 3 the fleet of agent devices, 4 the installer builder.
 
@@ -48,7 +50,7 @@ Callouts: 1 the group, 2 the dashboard, 3 the fleet of agent devices, 4 the inst
 1. **Create installer** opens the same builder as **Add device**. It is hidden for people who may not install agents.
 2. The first row of cards: **Online**, **Offline**, **Managed** (every linked device from any source), **New Alerts** (with how many are critical or error), **Open Tickets** and **Script Runs** in the last 24 hours.
 3. **New Alerts** shows the number waiting for someone, with how many of them are critical or error.
-4. **Fleet Health** lists devices under pressure with CPU, RAM and Disk percentages (colour-coded green, amber or red) and a flag when a restart is needed or the device is in maintenance. The badges above it count **need reboot**, **pressured** and **maintenance**.
+4. **Fleet Health** lists devices under pressure (by their custom name when a technician has set one, see [rename a device](51-endpoint-agent-installing-and-fleet.md#give-a-device-a-friendly-name)) with CPU, RAM and Disk percentages (colour-coded green, amber or red) and a flag when a restart is needed or the device is in maintenance. The badges above it count **need reboot**, **pressured** and **maintenance**.
 5. **Patch Compliance** shows **Up to date**, **Pending** and **Unknown** devices, the percentage compliant, and a **Needs updates** list.
 
 The header also shows **Last sync**, an **Alerts** button, an integration picker and **Sync Now** for the connected RMM tool. Lower down, **Alert Volume (last 30 days)** and **Alerts by Severity** show trends.
@@ -57,7 +59,7 @@ The header also shows **Last sync**, an **Alerts** button, an integration picker
 
 *Figure 3 — The full dashboard, including the charts and the recent alerts.*
 
-> **Note.** The dashboard mixes devices from the endpoint agent and from a connected RMM tool, so **Managed** can be larger than the **Agent Fleet** count.
+> **Note.** The dashboard mixes devices from the endpoint agent and from a connected RMM tool, so **Managed** can be larger than the **Agent Fleet** count. Every figure counts one device per asset: an asset watched by two RMM tools is counted once. **New Alerts** also counts alerts whose automatic ticket failed.
 
 ### The Alerts centre
 
@@ -158,4 +160,5 @@ Endpoint-agent checks (disk, services, restart, thresholds), log rules, change m
 - [Installing the agent and the Agent Fleet](51-endpoint-agent-installing-and-fleet.md)
 - [Policies, scripts, schedules and checks](52-rmm-policies-scripts-schedules-and-checks.md)
 - [Third-party RMM, Intune, MDM, UniFi and backups](55-intune-mdm-unifi-backups-and-third-party-rmm.md)
+- [Assets and Asset Trash](32-assets.md)
 - [Administration: Endpoint agent](56-administration-endpoint-agent.md)

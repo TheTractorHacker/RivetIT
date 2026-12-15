@@ -102,6 +102,7 @@ The tab has seven cards. **Agent releases on GitHub** (Check for updates, reposi
 | **Max uses** <!--f:settings_endpoint_agent.php#max_uses--> | 25 in the installer card, 1 in the token form (**Uses**) | How many machines may enroll with the token, 1 to 5000. Use a small number when the installer sits on a share every user can read. |
 | **Label** <!--f:settings_endpoint_agent.php#label--> | Empty | Free text (up to 100 characters) shown in the token list so you know what a token was for, such as "Plant 1 reception PCs". |
 | **Also install the MeshCentral agent (after the device is approved)** <!--f:settings_endpoint_agent.php#install_mesh_agent--> | Off | Ticked: once the device is linked and approved, RivetIT pushes the MeshCentral agent from your own Mesh server. The installer itself carries nothing of Mesh, and a Mesh failure never breaks the RivetIT install. Shown only when the Mesh install settings are ready. |
+| **Managed by another RMM** <!--x:settings_endpoint_agent.php#managed_externally--> | Off | In the per-department installer card (and, with the same label, in the **Add device** page and the **Enrollment tokens** form on the Security and policy tab): the computers this installer or token enrolls are already looked after by another RMM or patch tool. RivetIT still monitors them and collects inventory, but runs no scheduled scripts, installs no patches and deploys no software on them; devices start with automation off. You can change it per computer later (device page, **Automation** card) or for many with the bulk action on **RMM Assets**. Ticking the Mesh box still installs the Mesh agent. [Details](#managed-by-another-rmm). |
 | **Package URL (https)** <!--f:settings_endpoint_agent.php#url--> | Empty | Manual release (legacy form): where enrolled agents download a package you host elsewhere. Must be https; the host is checked against the service URL. |
 | **SHA-256 of the package** <!--f:settings_endpoint_agent.php#sha256--> | Empty | The checksum agents verify before installing a manually hosted package. A wrong value makes every update fail verification. |
 | **Min version** <!--f:settings_endpoint_agent.php#min_version--> | 0.0.0 | The oldest agent version allowed to jump straight to this release; older ones need an intermediate release first. [Details](#agent-updates-and-rings-the-rollout-percentage). |
@@ -131,6 +132,14 @@ This is the setting administrators most often misread. A release has a ring (**1
 - **If set badly:** leaving a pilot release at 10 percent and then wondering why the test device never updates is the usual mistake. Going straight to 100 percent on the stable ring updates every device at once, including ones with the broken agent you meant to test.
 - **See also:** [Publish the agent programs](../56-administration-endpoint-agent.md#publish-the-agent-programs), [Agent fleet](../51-endpoint-agent-installing-and-fleet.md).
 
+#### Managed by another RMM
+
+- **What it affects:** whether RivetIT's own automation (scheduled scripts, scheduled patch installs and software deployment) may act on a device. Monitoring, inventory, patch scanning and compliance, and a script or patch install that a technician starts on purpose are not affected.
+- **Default:** off, so a new device is fully managed by RivetIT.
+- **Example:** a customer department already runs a third-party patch agent: build its installer with the box ticked, so RivetIT watches the computers without installing patches that the other tool also installs.
+- **If set badly:** left off on a computer that another tool patches, two tools may install updates and restart the machine at different times. Ticked by mistake, patch installs and scheduled scripts silently stop on those machines; clear it per device or with the **Clear managed by another RMM** bulk action on **RMM Assets**.
+- **See also:** [Add device](../51-endpoint-agent-installing-and-fleet.md#add-device).
+
 ## Checks tab: what every agent watches
 
 **Where:** Administration → Settings → **Endpoint agent** → **Checks**. **Permission:** administrators only. **Turn on:** module switch. The checks are signed with this instance's key and sent to every agent (a policy can add or change checks per group).
@@ -159,14 +168,17 @@ Colour and wording of alerts, thresholds and flap detection are in the policy an
 
 ![The Remote and Mesh tab](../images/reference/endpoints/05-remote-and-mesh.png)
 
-*Figure 5: Remote tools, File transfer and the MeshCentral card.*
+*Figure 5: Remote tools, Rivet Console, File transfer and the MeshCentral card.*
 
-The first two cards (remote tools and file transfer) and the Mesh install settings are built outside the field scan; they are listed without markers. The MeshCentral connection card has the marked rows.
+The first three cards (remote tools, Rivet Console and file transfer) and the Mesh install settings are built outside the field scan; they are listed without markers or with `x` markers the checker ignores. The MeshCentral connection card has the marked rows.
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
 | **Allow the remote tools (services, processes, terminal and files)** | Off | A technician can list and restart services, end processes and open a terminal or file view. A terminal is a shell on the device. Risky actions ask for confirmation, are never retried and are audited. [Details](#remote-tools-file-transfer-and-the-never-transferable-list). |
 | **Level 3 script users with remote access may use the remote tools** | Off | Lets technicians with RMM scripts level 3 and RMM remote connect use the tools too. Administrators always can. Uploading a file to a device stays administrator-only. |
+| **Offer the Rivet Console on the Connect button** <!--x:settings_endpoint_agent.php#remote_console--> | Off | The Rivet Console is an optional Windows app (opened by a `rivetconsole://` link) that starts a MeshCentral session from the **Connect** button without a second sign-in. On: **Connect** on **RMM Assets**, the asset page and the device page opens the Console with a single-use link (valid 60 seconds) and offers **Download Rivet Console**, **Open in browser instead** and **Try again**. Off: nothing about the Console is shown or sent and Connect opens the MeshCentral tab as before. It adds no permission: who may connect, the department limits and the audit log are the same as for the MeshCentral launch. [Details](#rivet-console). |
+| **Public address of this site** <!--x:settings_endpoint_agent.php#console_public_url--> | Empty | The https address that technicians' PCs can reach this site at, with no path or user name (for example `https://rmm.example.com`). The Console redeems its single-use link there, so the address is never taken from the request. While the switch is on and this is empty, launches are refused and the card shows a warning. Validated, saved and audited by RivetCore. |
+| **Download link** <!--x:settings_endpoint_agent.php#console_download_url--> | Empty (the project's releases page) | Where **Download Rivet Console** points. https only, at most 255 characters, no user name, query or fragment, and nothing shaped like a launch code. Leave it empty for the default releases page. Saved with **Save Rivet Console settings**; a refused form changes nothing. |
 | **Allow file transfer**, **I understand, and my security policy permits file transfer** | Off | Copies one file from a device to the server, or from the server to a device. The risk box must be ticked to switch it on. [Details](#remote-tools-file-transfer-and-the-never-transferable-list). |
 | **Folders that may be used** (**Windows devices**, **Linux devices**) | Empty: nothing allowed | One full path per line, at most 10 per platform, at least two levels deep (a whole drive, `/etc`, `/root` and `/home` are refused). |
 | **Largest file**, **Keep a transfer for**, **Space for stored transfers** | 50 MB, 24 hours, 1 GB | Limits for a file (1 KB to 512 MB), how long the stored copy lives (10 minutes to 7 days) and the disk budget (1 MB to 100 GB). A transfer that would not fit is refused. |
@@ -188,6 +200,14 @@ The first two cards (remote tools and file transfer) and the Mesh install settin
 - **Example (example data):** allow `D:\Shared\Imports` on Windows and `/srv/shared` on Linux; leave everything else closed. Passwords databases (`*.kdbx`), private keys, `.ssh`, `/etc/shadow`, `ntds.dit`, page and hibernation files can never be transferred, even inside an allowed folder.
 - **If set badly:** an allowed folder is a door: anything inside it can leave the device, including files with customer or personal data, and a file sent to a device can be a program. File transfer needs the risk acknowledgement for that reason. Stopping a service or ending a process can interrupt the person using the computer.
 - **See also:** [Remote access](../54-remote-access-meshcentral-and-rivetpanel.md).
+
+#### Rivet Console
+
+- **What it affects:** how the **Connect** button starts a remote session for every technician. It needs the Console app installed on each technician's PC; the stock MeshCentral launch stays available and turning the switch off restores today's behaviour for everyone. MeshCentral accounts, device groups and rights are still made in MeshCentral by an operator; RivetIT does not create them.
+- **Default:** off, no public address, default download link.
+- **Example:** public address `https://rmm.example.com` (example), switch on; a technician without the app presses **Connect**, sees the **Download Rivet Console** link, installs it and presses **Try again**.
+- **If set badly:** switched on without a public address, every launch is refused. A public address the technicians' PCs cannot reach makes the Console fail to redeem its link (use **Open in browser instead**). Not verified here: the demo has no Console client and no MeshCentral server, so this card was read from the code and its saved text only.
+- **See also:** [Remote access: MeshCentral and RivetPanel](../54-remote-access-meshcentral-and-rivetpanel.md), `docs/CONSOLE_CONNECT.md`.
 
 #### MeshCentral connection and login key
 

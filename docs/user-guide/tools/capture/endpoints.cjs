@@ -47,8 +47,13 @@ function cometUsers() {
   for (const [user, devs] of Object.entries(COMET)) {
     out[user] = { Username: user, Devices: {} };
     for (const [name, regDays] of devs) {
-      out[user].Devices[cometDevId(name)] = { FriendlyName: name, RegistrationTime: nowS() - regDays * 86400 };
+      out[user].Devices[cometDevId(name)] = { FriendlyName: name, RegistrationTime: nowS() - regDays * 86400, ClientVersion: '24.9.2' };
     }
+    // Comet reports tabs (Storage, Devices): protected items owned by each device (one device has none), a destination bucket and a policy
+    out[user].Sources = {};
+    for (const [name] of devs) if (name !== 'LT-OPS-12') out[user].Sources['src-' + cometDevId(name).slice(0, 8)] = { OwnerDevice: cometDevId(name), PolicySourceID: '' };
+    out[user].Destinations = { 'dst-1': { CometBucket: 'bkt-' + user, Statistics: { ClientProvidedSize: { Size: Math.round((2 + devs.length * 3) * GB) } } } };
+    out[user].PolicyID = 'pol-standard';
   }
   return out;
 }
@@ -63,6 +68,21 @@ function cometJobs(user) {
     // an older successful run, so "last job per device" really picks the newest
     jobs.push({ DeviceID: cometDevId(name), Username: user, Classification: 4001, Status: 5000, StartTime: start - 86400, EndTime: start - 86400 + 400,
                 UploadSize: 400 * MB, TotalSize: 400 * MB, ErrorString: '' });
+  }
+  return jobs;
+}
+
+// Comet reports tabs: every job of the last 7 days (a handful per device), with GUIDs, so Jobs, Devices and the job page have data
+function cometAllJobs() {
+  const jobs = [];
+  let n = 0;
+  for (const user of Object.keys(COMET)) {
+    for (const j of cometJobs(user)) { jobs.push({ ...j, GUID: 'job-' + String(++n).padStart(4, '0'), TotalFiles: 18000 + n * 311, TotalDirectories: 2100 + n * 17, ClientVersion: '24.9.2' }); }
+    for (const [name, , job] of COMET[user]) {
+      if (!job) continue;
+      for (let d = 2; d <= 5; d++) jobs.push({ DeviceID: cometDevId(name), Username: user, Classification: 4001, Status: 5000, StartTime: nowS() - d * 86400 - job[1] * 60, EndTime: nowS() - d * 86400 - job[1] * 60 + 380,
+        UploadSize: 300 * MB, TotalSize: Math.round(job[2]) || 300 * MB, ErrorString: '', GUID: 'job-' + String(++n).padStart(4, '0'), TotalFiles: 18000 + n * 311, TotalDirectories: 2100 + n * 17, ClientVersion: '24.9.2' });
+    }
   }
   return jobs;
 }
@@ -111,6 +131,20 @@ function startMock() {
       if (url === '/api/v1/admin/list-users-full') return json(cometUsers());
       if (url === '/api/v1/admin/get-jobs-for-user') return json(cometJobs(form.get('TargetUser')));
       if (url === '/api/v1/admin/get-jobs-recent') return json([]);
+      if (url === '/api/v1/admin/get-jobs-for-date-range') { const a = +form.get('Start'), b = +form.get('End'); return json(cometAllJobs().filter((j) => j.StartTime >= a && j.StartTime <= b)); }
+      if (url === '/api/v1/admin/get-job-properties') return json(cometAllJobs().find((j) => j.GUID === form.get('JobID')) || {});
+      if (url === '/api/v1/admin/get-job-log-entries') return json([
+        { Time: nowS() - 3600, Severity: 'I', Message: 'Starting backup of the protected items' },
+        { Time: nowS() - 3500, Severity: 'W', Message: 'Skipped C:\\Users\\Public\\pagefile.sys (in use by another program)' },
+        { Time: nowS() - 3300, Severity: 'E', Message: 'Could not read D:\\Shares (access is denied)' },
+        { Time: nowS() - 3200, Severity: 'I', Message: 'Backup finished' }]);
+      if (url === '/api/v1/admin/storage/list-buckets') { const o = {}; Object.keys(COMET).forEach((u, i) => { o['bkt-' + u] = { OrganizationID: '', Size: { Size: Math.round((12 + i * 7) * GB) }, CreateTime: nowS() - 200 * 86400 }; }); return json(o); }
+      if (url === '/api/v1/admin/storage/free-space') return json({ Unlimited: false, UsedPercent: 62, AvailableBytes: 1.4 * 1024 * GB });
+      if (url === '/api/v1/admin/squota/list-all') return json({ Entries: { 'q-1': { Description: 'Shared quota: Summit Ridge', OrganizationID: '', LimitBytes: 4 * 1024 * GB } } });
+      if (url === '/api/v1/admin/dispatcher/list-active') return json(Object.entries(cometUsers()).flatMap(([u, v]) => Object.keys(v.Devices).filter((id) => id !== cometDevId('LT-OPS-12') && id !== cometDevId('DT-WHSE-05')).map((id) => ({ Username: u, DeviceID: id, ReportedVersion: '24.9.2', ReportedPlatform: 'windows', ConnectionTime: nowS() - 7200 }))));
+      if (url === '/api/v1/admin/policies/list') return json({ 'pol-standard': 'Standard workstation' });
+      if (url === '/api/v1/admin/constellation/status') return json({ DeletionEnabled: false, Targets: ['t1', 't2'], TargetNames: ['Bucket group A', 'Bucket group B'], Stats: { LastCheckStart: nowS() - 86400, TotalChecksStarted: 14, TotalBucketsDeleted: 0, ChecksCurrentlyActive: 0 } });
+      if (url === '/api/v1/admin/constellation/last-report') return json({ CheckStarted: nowS() - 86400, CheckCompleted: nowS() - 86400 + 5400, Usage: { a: 1, b: 2 } });
       if (url === '/api/v1/admin/account/session-start') return json({ SessionKey: 'demo-session-key' });
       // ---- Tactical RMM ----
       if (url === '/agents/') return json(KNOWN_AGENTS.map(agentId).map(tacticalAgent));
@@ -141,11 +175,19 @@ async function clean(page, label) {
     throw new Error(`Error text on page: ${label}`);
   }
 }
-async function snap(page, rel, { selector = null, fullPage = false, clip = null } = {}) {
+async function snap(page, rel, { selector = null, fullPage = false, clip = null, tall = false } = {}) {
   fs.mkdirSync(path.dirname(file(rel)), { recursive: true });
   await page.mouse.move(2, 2);
   await settle(page, 500);
-  if (selector) await page.locator(selector).first().screenshot({ path: file(rel) });
+  if (tall || (fullPage && !clip && !selector)) {
+    // tall: resize the window to the page's own height (as lib.shot does) so the fixed sidebar is not cut off in a long picture
+    const vp = page.viewportSize();
+    const h = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    const target = Math.min(Math.max(h, vp.height), 4200);
+    if (target > vp.height) { await page.setViewportSize({ width: vp.width, height: target }); await settle(page, 350); }
+    await page.screenshot({ path: file(rel), clip: clip || undefined });
+    if (target > vp.height) { await page.setViewportSize(vp); await settle(page, 150); }
+  } else if (selector) await page.locator(selector).first().screenshot({ path: file(rel) });
   else await page.screenshot({ path: file(rel), fullPage: fullPage || !!clip, clip: clip || undefined });
   console.log('saved', path.relative(path.resolve(__dirname, '..', '..', '..'), file(rel)));
 }
@@ -214,8 +256,9 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
 
 // ---------------------------------------------------------------------------------------------
 (async () => {
-  const mock = await startMock();
-  const { browser, page } = await launch();
+  // The mock only serves the Comet and Tactical pages of 54 to 56; the pictures of 50 to 53 do not need it, and another run may already hold the port.
+  const mock = await startMock().catch((e) => { console.error('mock not started (' + e.message + '): pages that need Comet or Tactical RMM data will show less'); return null; });
+  const { browser, page } = await launch({ height: Number(process.env.GUIDE_HEIGHT) || 900 });
   try {
     await login(page, 'admin');
     refreshHeartbeats();
@@ -224,8 +267,10 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
     await step('50-01', async () => {
       await goto(page, '/agent/rmm_dashboard.php');
       await expandNav(page);
+      await page.evaluate(() => document.querySelectorAll('details.nav-subgroup').forEach((d) => { d.open = true; }));   // every group open for the picture
+      await page.waitForTimeout(300);
       await co(page, [{ t: 'Managed devices', tag: 'a', n: 1, side: 'tr' }, { t: 'RMM Dashboard', n: 2, side: 'tr' }, { t: 'Agent Fleet', n: 3, side: 'tr' }, { t: 'Add device', n: 4, side: 'tr' }]);
-      await snap(page, '50-01-sidebar', { clip: { x: 0, y: 380, width: 276, height: 520 } });
+      await snap(page, '50-01-sidebar', { tall: true, clip: { x: 0, y: 412, width: 262, height: 1162 } });
     });
     await step('50-02', async () => {
       await goto(page, '/agent/rmm_dashboard.php');
@@ -332,6 +377,34 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await snap(page, '51-13-enrollment-tokens', { selector: '.card:has(h4:has-text("Enrollment tokens"))' });
     });
 
+    // --- new in the 26.10.91 beta: Device groups, Device approvals, the Run as selector
+    await step('51-14', async () => {
+      await goto(page, '/agent/rmm_groups.php');
+      await clean(page, 'device groups');
+      await co(page, [{ t: 'Create group', tag: 'button', n: 1, side: 'tr' }, { t: 'Open', tag: 'a', exact: true, n: 2, side: 'tl' }]);
+      await snap(page, '51-14-device-groups', { tall: true });
+    });
+    await step('51-15', async () => {
+      await goto(page, '/agent/rmm_groups.php');
+      const href = await page.locator('a:text-is("Shop floor PCs")').first().getAttribute('href');
+      await goto(page, href + '&q=LT-');
+      await clean(page, 'device group detail');
+      await snap(page, '51-15-device-group-members', { tall: true });
+    });
+    await step('51-16', async () => {
+      await goto(page, '/agent/rmm_device_approvals.php');
+      await clean(page, 'device approvals');
+      await snap(page, '51-16-device-approvals', { tall: true });
+    });
+    await step('51-17', async () => {
+      await goto(page, await deviceUrl(page, 'DT-HR-33'));
+      await page.locator('a:text-is("Jobs"), button:text-is("Jobs")').first().click();
+      await page.waitForTimeout(900);
+      await page.locator('summary:has-text("What the contexts mean")').first().click();
+      await page.waitForTimeout(300);
+      await snap(page, '51-17-device-run-as', { tall: true });
+    });
+
     // ================= 52 Policies, scripts, schedules and checks =================
     await step('52-01', async () => {
       await goto(page, '/agent/rmm_policies.php');
@@ -375,6 +448,8 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
     await step('52-07', async () => {
       await goto(page, '/agent/rmm_approvals.php');
       await clean(page, 'approvals');
+      await page.locator('summary:has-text("Details and decision")').first().click().catch(() => {});
+      await page.waitForTimeout(400);
       await co(page, [{ t: 'State', tag: 'label', n: 1, side: 'tr' }, { t: 'Waiting for approval', tag: 'span,div', n: 2, side: 'tr' }]);
       await snap(page, '52-07-approvals');
     });
@@ -393,6 +468,50 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await goto(page, '/agent/rmm_checks.php');
       await clean(page, 'check policies (third party)');
       await snap(page, '52-10-check-policies-legacy');
+    });
+
+    // 52-11 / 51-18 / 52-12 share one short, real suspension of a quiet device (DT-WHSE-38), set and lifted again through the pages themselves, so the
+    // Suspensions list, the device banner and the audit trail show real rows. The suspension is always lifted again in the finally block.
+    await step('52-11', async () => {
+      await goto(page, '/agent/rmm_exec_control.php');
+      await page.evaluate(() => {
+        const t = document.getElementById('sus_type'); t.value = 'device'; t.dispatchEvent(new Event('change', { bubbles: true }));
+        const d = document.getElementById('sus_id_device');
+        const o = [...d.options].find((x) => x.textContent.trim() === 'DT-WHSE-38'); d.value = o.value; d.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await page.fill('#sus_reason', 'Paused while the account-rotation script is reviewed');
+      await page.locator('button:has-text("Suspend execution")').first().click();
+      await page.waitForSelector('.modal.show', { timeout: 5000 });
+      await page.locator('.modal.show button:has-text("Suspend")').last().click();
+      await page.waitForLoadState('domcontentloaded');
+      await page.waitForTimeout(7000);   // let the "suspended" toast fade out of the picture
+      try {
+        await clean(page, 'execution control');
+        await co(page, [{ t: 'Suspensions', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 1, side: 'tr' }, { t: 'Suspend script execution', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 2, side: 'tr' }, { t: 'Execution policy (instance default)', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 3, side: 'tr' }]);
+        await snap(page, '52-11-execution-control', { tall: true });
+        await goto(page, await deviceUrl(page, 'DT-WHSE-38'));
+        await page.locator('a:text-is("Jobs"), button:text-is("Jobs")').first().click();
+        await page.waitForTimeout(900);
+        await snap(page, '51-18-device-suspended', { tall: true });
+      } finally {
+        await goto(page, '/agent/rmm_exec_control.php');
+        await page.fill('input[name=reason][id^=res_]', 'Cause found and fixed; scripts may run again');
+        await page.locator('button:has-text("Resume")').first().click();
+        await page.waitForLoadState('domcontentloaded');
+        await page.waitForTimeout(1000);
+      }
+    });
+    await step('52-12', async () => {
+      await goto(page, '/agent/rmm_exec_audit.php');
+      await clean(page, 'execution audit');
+      await snap(page, '52-12-execution-audit', { tall: true });
+    });
+    await step('52-13', async () => {
+      await goto(page, '/agent/rmm_schedules.php');
+      await page.locator('a:has-text("New schedule"), button:has-text("New schedule")').first().click();
+      await page.waitForTimeout(1200);
+      await clean(page, 'new schedule');
+      await snap(page, '52-13-new-schedule', { tall: true });
     });
 
     // ================= 53 Patching, software, logs, hypervisors =================
@@ -417,6 +536,12 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await page.waitForTimeout(1500);
       await clean(page, 'hypervisor host');
       await snap(page, '53-10-hypervisor-host', { fullPage: true });
+    });
+    await step('53-11', async () => {
+      await goto(page, '/agent/rmm_linux_fleet.php');
+      await clean(page, 'linux fleet');
+      await co(page, [{ t: 'Group', tag: 'label', n: 1, side: 'tr' }, { t: 'Servers', tag: 'div,span', exact: true, n: 2, side: 'tr' }, { t: 'healthy', tag: 'span', n: 3, side: 'tr' }, { t: 'PostgreSQL', tag: 'th', n: 4, side: 'tr' }]);
+      await snap(page, '53-11-linux-fleet', { tall: true });
     });
     // ================= 54 Remote access =================
     await step('54-01', async () => {
@@ -490,6 +615,36 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await snap(page, '55-09-settings-comet', { fullPage: true });
     });
 
+    // 54-05: the Rivet Console card on the Remote and Mesh tab (clipped to the card)
+    await step('54-05', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'remote');
+      await snap(page, '54-05-rivet-console-card', { selector: '#rivet-console' });
+    });
+    // 55-10 .. 55-14: the Comet Backups tabs (the mock above answers their calls); 55-15: RMM Assets with devices ticked and the Bulk Action menu open
+    for (const [n, tab, rel] of [['10', 'jobs', 'backups-jobs'], ['12', 'storage', 'backups-storage'], ['13', 'devices', 'backups-devices'], ['14', 'verification', 'backups-verification']]) {
+      await step('55-' + n, async () => {
+        await goto(page, '/agent/backups.php?tab=' + tab);
+        await clean(page, 'backups ' + tab);
+        await snap(page, `55-${n}-${rel}`, { fullPage: tab !== 'jobs' });   // the Jobs table is long: first screen only
+      });
+    }
+    await step('55-11', async () => {
+      await goto(page, '/agent/backups.php?tab=jobs&range=7d&status=failed');
+      const href = await page.locator('a:text-is("Details")').first().getAttribute('href');
+      await goto(page, '/agent/backups.php' + href);
+      await clean(page, 'backup job');
+      await snap(page, '55-11-backup-job-detail', { fullPage: true });
+    });
+    await step('55-15', async () => {
+      await goto(page, '/agent/rmm_assets.php');
+      await page.locator('input.bulk-select').nth(0).check();
+      await page.locator('input.bulk-select').nth(1).check();
+      await page.locator('#bulkActionButton button.dropdown-toggle').first().click();
+      await page.waitForTimeout(400);
+      await snap(page, '55-15-rmm-assets-bulk');
+    });
+
     // ================= 56 Administration: Endpoint agent =================
     for (const [n, tab] of [['01', 'overview'], ['02', 'updates'], ['03', 'checks'], ['04', 'remote'], ['05', 'inventory'], ['06', 'patching'], ['07', 'software'], ['08', 'hypervisor'], ['09', 'security']]) {
       await step('56-' + n, async () => {
@@ -501,7 +656,7 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
     }
   } finally {
     await browser.close();
-    mock.close();
+    if (mock) mock.close();
     if (failures.length) { console.error('\nSOME PICTURES FAILED:\n' + failures.join('\n')); process.exitCode = 1; }
   }
 })().catch((e) => { console.error(e); process.exit(1); });
