@@ -200,7 +200,7 @@ One form with a **Save** button, below the **Quarantined mail** list. Values are
 #### Intake limits
 - **What it affects:** How readily mail becomes tickets, and how much storage one email can use.
 - **Example:** A print-server alert mailing 60 times an hour: with the default 20, from the 21st message on the sender is held as **Rate limited** and one alert is raised; the other 20 are normal.
-- **If set badly:** Too low and real customers during an outage are held back; too high and a mail loop can create hundreds of tickets before anyone notices. Setting **Outbound emails per minute** lower than your mail provider's own limit avoids provider throttling; setting it above it just produces Failed rows.
+- **If set badly:** Too low and real customers during an outage are held back; too high and a mail loop can create hundreds of tickets before anyone notices. Setting **Outbound emails per minute** lower than your mail provider's own limit avoids provider throttling; setting it above it only produces Failed rows.
 - **See also:** [Tune the intake limits](../91-mail-intake-and-email-templates.md#tune-the-intake-limits), `docs/MAIL_INTAKE.md` section 6.
 
 #### Virus scan
@@ -275,7 +275,7 @@ The funnel button opens a date range (default all time). Mailbox connection fail
 #### Queue actions
 - **What it affects:** Outgoing mail already queued. Per row: eye (view message), green plane (**force send**, shown only after all five attempts failed, gives a fresh set of attempts), red bin (cancel).
 - **Retry timing:** After failed attempts 1 to 4 the next try waits 5, 15, 60 and 240 minutes. After the fifth the message is exhausted and raises "Outbound email gave up". Invalid or undeliverable addresses fail at once with no retry. A row stuck in Sending for 10 minutes returns to Queued. Queue rows older than 90 days are removed by the scheduler.
-- **If set badly:** Cancelling in bulk discards mail that customers expected (cancelled rows are not recoverable). Force-sending before fixing the cause (credentials, From address, DNS) just burns the new attempts.
+- **If set badly:** Cancelling in bulk discards mail that customers expected (cancelled rows are not recoverable). Force-sending before fixing the cause (credentials, From address, DNS) only burns the new attempts.
 - **See also:** [Review the outgoing mail queue](../91-mail-intake-and-email-templates.md#review-the-outgoing-mail-queue).
 
 ## Findings in this area

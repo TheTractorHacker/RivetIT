@@ -150,6 +150,10 @@ Read the pages in the order shown. Each row lists the pages that role needs most
 | [API: getting started](110-api-getting-started.md) | Keys, tokens, the first call, limits. |
 | [API reference guide](111-api-reference-guide.md) | Endpoint families and scopes. |
 
+## Settings reference
+
+Looking for what a single setting does? The [settings reference](reference/README.md) lists every administration setting in one line each, with a longer entry for the settings that matter or can cause trouble, covering general settings, mail, tickets, users and security, the portal, training, endpoints, integrations and maintenance.
+
 ## How to read the pages
 
 - **Words in bold** are labels exactly as they appear on screen, for example **New Ticket**. An arrow shows a menu path: Administration → Settings → **Modules**.

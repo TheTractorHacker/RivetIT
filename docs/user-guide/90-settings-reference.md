@@ -8,6 +8,9 @@ The Administration area is where an administrator decides which parts of RivetIT
 | **Who can use it** | Administrators only: users whose role is flagged as Administrator (Administration → **Roles**). Anyone else who opens an `/admin/` address sees "You don't have access to this page". There are no Read, Modify or Full levels here, because the permission modules of the role editor do not apply to administrators. |
 | **Turn it on** | Nothing to enable. Some tiles appear only when a module is on (see [Turn modules on or off](#turn-modules-on-or-off)). |
 
+
+> **Every setting, one by one.** This page is a tour of the settings hubs. For each individual setting, with defaults and what goes wrong when it is set badly, see the [settings reference](reference/README.md).
+
 ## What it's for
 
 - Switch modules on or off, and set company details, language, time zone and look.

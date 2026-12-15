@@ -73,7 +73,7 @@ The **Add Integration** pop-up connects Tactical RMM, Level.io or Action1. (Soph
 - **What it affects:** asset records for machines whose RMM agent stopped reporting (retired laptops, rebuilt servers).
 - **Default:** Off, 90 days.
 - **Example:** 120 days: an asset last seen in August is archived in December and listed under Stale assets with **Restore** and **Confirm** buttons.
-- **If set badly:** too short a period retires machines that are just on long leave; they come back automatically when the agent reports again. Nothing is deleted.
+- **If set badly:** too short a period retires machines that are only on long leave; they come back automatically when the agent reports again. Nothing is deleted.
 
 #### RMM API URL and key
 - **What it affects:** where RivetIT sends the API key, and whether syncs work.
@@ -162,7 +162,7 @@ This tab holds the one Microsoft 365 connection used by both the Entra user sync
 | **Client secret expires on** <!--f:settings_integrations.php#secret_expires_at--> | empty | Optional but recommended date. Administrators are alerted 30 days and 7 days before it, and when it has passed. **Look up expiry in Entra** needs the optional `Application.Read.All` permission. |
 | **Enabled** (Entra, Google and Odoo forms) <!--f:settings_integrations.php#enabled--> | Off | Turns that connection on. Also passed (hidden) by the Device Sync form so saving it does not change this switch. |
 | **Sync users from Entra ID** <!--f:settings_integrations.php#directory_sync_enabled--> | Off | Reads users into People. Needs the `User.Read.All` application permission with admin consent. |
-| **Allow RivetIT to change Entra accounts** <!--f:settings_integrations.php#config_entra_allow_writes--> | Off | Lets lifecycle workflow tasks create accounts, disable sign-ins, revoke sessions and add users to groups. Administrators only. [Details](#allow-to-change-entra-accounts) |
+| **Allow RivetIT to change Entra accounts** <!--f:settings_integrations.php#config_entra_allow_writes--> | Off | Lets lifecycle workflow tasks create accounts, disable sign-ins, revoke sessions and add users to groups. Administrators only. [Details](#allow-rivetit-to-change-entra-accounts) |
 | **Run the directory sync automatically** <!--f:settings_integrations.php#directory_cron_enabled--> | Off | Runs the user sync from cron. Needs Sync users on and a saved connection. |
 | **How often** <!--f:settings_integrations.php#directory_cron_interval_min--> | Every 6 hours | Choices: every hour, 3, 6, 12 hours, once a day. |
 | **Incremental sync (Graph delta query)** <!--f:settings_integrations.php#directory_delta_enabled--> | Off | First run reads everyone and saves a token; later runs read only changes. A user deleted in Entra is archived like a disabled one. Turning it off drops the token. |

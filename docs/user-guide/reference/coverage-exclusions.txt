@@ -20,3 +20,23 @@ worksheet_template.php#q|List search box, not a setting
 holidays.php#country|List filter on the holiday catalog, not a setting
 holidays.php#year|List filter on the holiday catalog, not a setting
 holidays.php#holiday_ids[]|Row tick boxes for bulk delete, not a setting
+modals/payroll_deduction/payroll_deduction_add.php#description|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_deduction/payroll_deduction_add.php#name|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_deduction/payroll_deduction_edit.php#description|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_deduction/payroll_deduction_edit.php#name|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_deduction/payroll_deduction_edit.php#order|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_employee_deduction/payroll_employee_deduction_add.php#amount|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_employee_deduction/payroll_employee_deduction_add.php#category_id|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_job_hours/payroll_job_hours_add.php#hours_h|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_job_hours/payroll_job_hours_add.php#hours_m|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_job_hours/payroll_job_hours_add.php#note|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_job_hours/payroll_job_hours_add.php#rate|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_job_hours/payroll_job_hours_add.php#ticket_id|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_job_hours/payroll_job_hours_add.php#user_id|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_period/payroll_period_add.php#end_date|payroll is hidden and forced off in RivetIT (not part of this edition)
+modals/payroll_period/payroll_period_add.php#start_date|payroll is hidden and forced off in RivetIT (not part of this edition)
+payroll_employee.php#pay_amount|payroll is hidden and forced off in RivetIT (not part of this edition)
+payroll_employee.php#pay_type|payroll is hidden and forced off in RivetIT (not part of this edition)
+payroll_settings.php#default_pay_frequency|payroll is hidden and forced off in RivetIT (not part of this edition)
+payroll_settings.php#overtime_multiplier|payroll is hidden and forced off in RivetIT (not part of this edition)
+payroll_settings.php#overtime_threshold_hours|payroll is hidden and forced off in RivetIT (not part of this edition)
