@@ -241,7 +241,7 @@ $icon_for = static function (string $platform): string {
                 <td class="small"><?= nullable_htmlentities($reason_label[$u['reason']] ?? $u['reason']) ?><?= $cands ? '<br><span class="text-muted">Candidates: asset ' . implode(', ', array_map('intval', $cands)) . '</span>' : '' ?></td>
                 <td class="small text-muted"><?= nullable_htmlentities($u['user_name'] ?: $u['user_email']) ?: '&mdash;' ?></td>
                 <td class="small text-muted"><?= $u['last_contact_at'] ? nullable_htmlentities($u['last_contact_at']) : '&mdash;' ?></td>
-                <td style="min-width:340px">
+                <td class="mdm-act" style="min-width:360px">
                 <?php if ($can_edit && !$u['dismissed']) { ?>
                     <form action="post.php" method="post" class="d-flex gap-1 mb-1">
                         <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="unmatched_id" value="<?= (int) $u['id'] ?>">
@@ -251,7 +251,7 @@ $icon_for = static function (string $platform): string {
                                 <option value="<?= (int) $ma['asset_id'] ?>" <?= in_array((int) $ma['asset_id'], $cands, true) ? 'selected' : '' ?>><?= nullable_htmlentities($ma['asset_name'] . ($ma['asset_serial'] ? ' (SN ' . $ma['asset_serial'] . ')' : '') . ' #' . $ma['asset_id']) ?></option>
                             <?php } ?>
                         </select>
-                        <button type="submit" name="link_mdm_unmatched" class="btn btn-sm btn-primary text-nowrap"><i class="fas fa-link me-1"></i>Link</button>
+                        <button type="submit" name="link_mdm_unmatched" class="btn btn-sm btn-primary text-nowrap" title="Link this device to the chosen asset"><i class="fas fa-link me-1"></i>Link</button>
                     </form>
                     <form action="post.php" method="post" class="d-flex gap-1 mb-1">
                         <input type="hidden" name="csrf_token" value="<?= $csrf ?>"><input type="hidden" name="unmatched_id" value="<?= (int) $u['id'] ?>">

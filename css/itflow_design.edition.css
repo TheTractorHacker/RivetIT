@@ -302,3 +302,10 @@ td.rmm-host { max-width: 19rem; }
   .card-header { flex-wrap: wrap; gap: .35rem .75rem; }
   .card-header .badge { white-space: normal; max-width: 100%; text-align: left; }
 }
+
+/* Mobile devices > Needs review: the two action rows (link to an asset, create an asset) had buttons of different widths that cut
+   their own labels, and Ignore wrapped under them. Give both buttons one width, keep the pickers flexible, and put Ignore on its own line at the right. */
+td.mdm-act form.d-flex { align-items: center; }
+td.mdm-act form.d-flex .form-select { flex: 1 1 auto; min-width: 0; }
+td.mdm-act form.d-flex .btn { flex: 0 0 8.75rem; }
+td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
