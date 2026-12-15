@@ -84,7 +84,7 @@ $preview = $_SESSION['people_import_preview'] ?? null;
 
             <form action="post.php" method="post" autocomplete="off" class="d-inline">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
- <?php $bulk_templates = mysqli_fetch_all(mysqli_query($mysqli, "SELECT workflow_template_id, name, type FROM workflow_templates WHERE is_active = 1 AND archived_at IS NULL AND type = 'onboarding' ORDER BY name"), MYSQLI_ASSOC); if ($bulk_templates && $createCount > 0) { ?>
+ <?php $bulk_templates = mysqli_fetch_all(mysqli_query($mysqli, "SELECT workflow_template_id, name, type FROM workflow_templates WHERE is_active = 1 AND archived_at IS NULL AND type = 'onboarding' AND " . \ITFlow\Workflow\WorkflowService::startableTypesSql($mysqli) . " ORDER BY name"), MYSQLI_ASSOC); if ($bulk_templates && $createCount > 0) { ?>
                 <div class="mb-3" style="max-width:520px">
                     <label class="form-label" for="bulkWf">Also start an onboarding workflow for the <?= $createCount ?> new person(s)</label>
                     <select class="form-select" id="bulkWf" name="bulk_workflow_template_id">
