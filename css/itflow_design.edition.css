@@ -320,3 +320,17 @@ td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
 /* A badge sitting inside a line of small body text (a status word before a sentence) is sized to that text instead of the
    larger pill used in tables and headers, so it no longer dwarfs the sentence beside it. */
 p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .72rem; padding: .25em .55em; line-height: 1.2; vertical-align: baseline; }
+
+/* Task pop-up, read-only view: a summary strip, the description, and only the fields that are set in a two-column grid
+   (it used to be thirteen label/value rows, most of them "Not set"). */
+.task-view .tv-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1rem; }
+.task-view .tv-chip { display: inline-flex; align-items: center; padding: .3rem .7rem; border-radius: 999px; font-size: .85rem; font-weight: 600; border: 1px solid var(--bs-border-color, #dee2e6); background: var(--bs-tertiary-bg, #f8f9fa); }
+.task-view .tv-chip-priority { color: #fff; border-color: transparent; }
+.task-view .tv-chip-late { color: var(--bs-danger, #dc3545); border-color: var(--bs-danger, #dc3545); }
+.task-view .tv-desc { padding: .75rem 1rem; border-radius: .5rem; background: var(--bs-tertiary-bg, #f8f9fa); margin-bottom: 1rem; }
+.task-view .tv-desc-empty { color: var(--bs-secondary-color, #6c757d); font-style: italic; }
+.task-view .tv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem 1.5rem; }
+.task-view .tv-cell dt { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color, #6c757d); font-weight: 600; margin: 0 0 .15rem; }
+.task-view .tv-cell dd { margin: 0; }
+.task-view .tv-unset { margin-top: 1rem; font-size: .8rem; color: var(--bs-secondary-color, #6c757d); }
+@media (max-width: 575.98px) { .task-view .tv-grid { grid-template-columns: 1fr; } }

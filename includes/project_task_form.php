@@ -361,57 +361,53 @@ function projectTaskRenderView($mysqli, array $tf): void
     $repeat_text = $repeat_interval > 0 ? 'Every ' . $repeat_interval . ' ' . ($units[$repeat_unit] ?? $repeat_unit) : '';
     $reminder_text = !empty($t['task_reminder_at']) ? date('Y-m-d H:i', strtotime($t['task_reminder_at'])) . (!empty($t['task_reminder_sent_at']) ? ' (delivered)' : '') : '';
     $description = trim((string) ($t['task_description'] ?? ''));
+
+    // Layout: a summary strip (status, priority, who, due), the description, then only the fields that are set in a two-column grid.
+    // Fields with no value are listed in one quiet line instead of a "Not set" row each, so a bare task stays short.
+    $people_html = '';
+    if ($people) {
+        $parts = [];
+        foreach ($people as $p) { $parts[] = $esc($p['user_name']) . (!empty($p['primary']) && count($people) > 1 ? ' <small class="text-secondary">(primary)</small>' : ''); }
+        $people_html = implode(', ', $parts);
+    }
+    $due_overdue = !empty($t['task_due']) && empty($t['task_completed_at']) && strtotime((string) $t['task_due']) !== false && strtotime((string) $t['task_due']) < time();
+    $labels_html = '';
+    foreach ($labels as $l) { $labels_html .= projectTaskLabelChip($l) . ' '; }
+    $color_html = $color !== '' ? '<span class="d-inline-block align-middle rounded border me-2" style="width: 1.2rem; height: 1.2rem; background: ' . $color . ';"></span>' . $esc($color) : '';
+    $progress_html = $progress > 0 ? '<div class="d-flex align-items-center gap-2"><div class="progress flex-grow-1" style="max-width: 12rem; height: .5rem;" role="progressbar" aria-valuenow="' . $progress . '" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar" style="width: ' . max(0, min(100, $progress)) . '%;"></div></div><span>' . $progress . '%</span></div>' : '';
+    // [label, html, shown only when the feature is available]
+    $grid = [
+        ['Labels', $labels_html, $ready],
+        ['Milestone', (!$project_hidden && $milestone !== '') ? $esc($milestone) : '', !$project_hidden],
+        ['Start date', !empty($t['task_start']) ? $esc($t['task_start']) : '', true],
+        ['Time estimate', $estimate_text !== '' ? $esc($estimate_text) : '', true],
+        ['Progress', $progress_html, true],
+        ['Reminder', $reminder_text !== '' ? $esc($reminder_text) : '', $ready3],
+        ['Repeat', $repeat_text !== '' ? $esc($repeat_text) : '', $ready3],
+        ['Card colour', $color_html, $ready],
+    ];
+    $unset = [];
+    if ($people_html === '') { $unset[] = 'Assigned to'; }
+    if (empty($t['task_due'])) { $unset[] = 'Due date'; }
     ?>
-    <dl class="row task-view mb-0">
-        <dt class="col-sm-3">Task name</dt>
-        <dd class="col-sm-9 fw-bold"><?= $esc($t['task_name']) ?></dd>
+    <div class="task-view">
+        <div class="tv-chips">
+            <span class="tv-chip"><i class="fas fa-fw fa-circle-notch me-1 text-secondary" aria-hidden="true"></i><?= $esc($lane) ?></span>
+            <?php if ($ready) { ?><span class="tv-chip tv-chip-priority" style="background: <?= $priority['color'] ?>;"><i class="fas fa-fw <?= $priority['icon'] ?> me-1" aria-hidden="true"></i><?= $esc($priority['name']) ?></span><?php } ?>
+            <?php if ($people_html !== '') { ?><span class="tv-chip"><i class="fas fa-fw fa-user me-1 text-secondary" aria-hidden="true"></i><?= $people_html ?></span><?php } ?>
+            <?php if (!empty($t['task_due'])) { ?><span class="tv-chip<?= $due_overdue ? ' tv-chip-late' : '' ?>"><i class="far fa-fw fa-calendar me-1" aria-hidden="true"></i>Due <?= $esc($t['task_due']) ?><?= $due_overdue ? ' (overdue)' : '' ?></span><?php } ?>
+        </div>
         <?php if ($ready) { ?>
-            <dt class="col-sm-3">Description</dt>
-            <dd class="col-sm-9"><?= $description !== '' ? '<div style="white-space: pre-wrap; overflow-wrap: anywhere;">' . $esc($description) . '</div>' : $none ?></dd>
-            <dt class="col-sm-3">Priority</dt>
-            <dd class="col-sm-9"><span class="badge text-white" style="background: <?= $priority['color'] ?>;"><i class="fas fa-fw <?= $priority['icon'] ?> me-1"></i><?= $esc($priority['name']) ?></span></dd>
+            <div class="tv-desc<?= $description === '' ? ' tv-desc-empty' : '' ?>"><?= $description !== '' ? '<div style="white-space: pre-wrap; overflow-wrap: anywhere;">' . $esc($description) . '</div>' : 'No description.' ?></div>
         <?php } ?>
-        <dt class="col-sm-3">Status</dt>
-        <dd class="col-sm-9"><?= $esc($lane) ?></dd>
-        <?php if ($ready) { ?>
-            <dt class="col-sm-3">Labels</dt>
-            <dd class="col-sm-9"><?php if ($labels) { foreach ($labels as $l) { echo projectTaskLabelChip($l) . ' '; } } else { echo $none; } ?></dd>
-        <?php } ?>
-        <?php if (!$project_hidden) { ?>
-            <dt class="col-sm-3">Milestone</dt>
-            <dd class="col-sm-9"><?= $milestone !== '' ? $esc($milestone) : $none ?></dd>
-        <?php } ?>
-        <dt class="col-sm-3"><?= $ready3 ? 'Assigned to' : 'Assigned to' ?></dt>
-        <dd class="col-sm-9"><?php
-            if ($people) {
-                $parts = [];
-                foreach ($people as $p) { $parts[] = $esc($p['user_name']) . (!empty($p['primary']) && count($people) > 1 ? ' <small class="text-secondary">(primary)</small>' : ''); }
-                echo implode(', ', $parts);
-            } else { echo '<span class="text-secondary">Unassigned</span>'; }
-        ?></dd>
-        <dt class="col-sm-3">Start date</dt>
-        <dd class="col-sm-9"><?= !empty($t['task_start']) ? $esc($t['task_start']) : $none ?></dd>
-        <dt class="col-sm-3">Due date</dt>
-        <dd class="col-sm-9"><?= !empty($t['task_due']) ? $esc($t['task_due']) : $none ?></dd>
-        <dt class="col-sm-3">Time estimate</dt>
-        <dd class="col-sm-9"><?= $estimate_text !== '' ? $esc($estimate_text) : $none ?></dd>
-        <dt class="col-sm-3">Progress</dt>
-        <dd class="col-sm-9">
-            <div class="d-flex align-items-center gap-2">
-                <div class="progress flex-grow-1" style="max-width: 16rem; height: .6rem;" role="progressbar" aria-valuenow="<?= $progress ?>" aria-valuemin="0" aria-valuemax="100"><div class="progress-bar" style="width: <?= max(0, min(100, $progress)) ?>%;"></div></div>
-                <span><?= $progress ?>%</span>
-            </div>
-        </dd>
-        <?php if ($ready3) { ?>
-            <dt class="col-sm-3">Reminder</dt>
-            <dd class="col-sm-9"><?= $reminder_text !== '' ? $esc($reminder_text) : $none ?></dd>
-            <dt class="col-sm-3">Repeat</dt>
-            <dd class="col-sm-9"><?= $repeat_text !== '' ? $esc($repeat_text) : '<span class="text-secondary">Does not repeat</span>' ?></dd>
-        <?php } ?>
-        <?php if ($ready) { ?>
-            <dt class="col-sm-3">Card colour</dt>
-            <dd class="col-sm-9"><?= $color !== '' ? '<span class="d-inline-block align-middle rounded border me-2" style="width: 1.2rem; height: 1.2rem; background: ' . $color . ';"></span>' . $esc($color) : '<span class="text-secondary">No colour</span>' ?></dd>
-        <?php } ?>
-    </dl>
+        <dl class="tv-grid mb-0">
+            <?php foreach ($grid as [$gl, $gh, $gshow]) {
+                if (!$gshow) { continue; }
+                if ($gh === '') { $unset[] = $gl; continue; } ?>
+                <div class="tv-cell"><dt><?= $esc($gl) ?></dt><dd><?= $gh ?></dd></div>
+            <?php } ?>
+        </dl>
+        <?php if ($unset) { ?><div class="tv-unset">Not set: <?= $esc(implode(', ', $unset)) ?></div><?php } ?>
+    </div>
     <?php
 }
