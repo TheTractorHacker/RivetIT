@@ -16,7 +16,7 @@ use RivetCore\Navigation\NavigationManifest;
  * `aliases` are extra pages that highlight the entry (and a tab) without being a tab themselves (a detail page, the legacy script list).
  * Security and Configuration management have no RivetIT pages: their switches are never on here, so they are never drawn; the URLs are reserved.
  *
- * @return array<string,array{tabs?:array<string,string>,url?:string,reserved?:string,icon_fa:string,aliases?:array<string,?string>}>
+ * @return array<string,array{detail_pages?:list<string>,sources?:array<string,string>,tabs?:array<string,string>,url?:string,reserved?:string,icon_fa:string,aliases?:array<string,?string>}>
  */
 function rivetNavUrls(): array
 {
@@ -27,7 +27,10 @@ function rivetNavUrls(): array
             'escalations' => '/agent/rmm_escalations.php', 'log_rules' => '/agent/rmm_log_rules.php',
         ], 'aliases' => ['rmm_agent_alerts.php' => 'agent_alerts', 'rmm_alerts.php' => 'open']],
         'assets' => ['icon_fa' => 'fa-desktop', 'tabs' => ['active' => '/agent/assets.php', 'trash' => '/agent/asset_trash.php'],
-            'aliases' => ['asset_details.php' => 'active', 'rmm_asset.php' => 'active', 'rmm_assets.php' => 'active', 'mdm_devices.php' => 'active', 'intune_devices.php' => 'active', 'rmm_hypervisors.php' => 'active']],
+            'aliases' => ['asset_details.php' => 'active', 'rmm_asset.php' => 'active', 'rmm_assets.php' => 'active', 'mdm_devices.php' => 'active', 'intune_devices.php' => 'active', 'rmm_hypervisors.php' => 'active'],
+            'detail_pages' => ['asset_details.php', 'rmm_asset.php'], 'sources' => [
+                'agent' => '/agent/rmm_fleet.php', 'vendor' => '/agent/rmm_assets.php', 'mobile' => '/agent/mdm_devices.php', 'intune' => '/agent/intune_devices.php',
+                'hypervisor' => '/agent/rmm_hypervisors.php', 'unmanaged' => '/agent/assets.php?managed=none']],
         'locations' => ['url' => '/agent/locations.php', 'icon_fa' => 'fa-map-marker-alt'],
         'vendors' => ['url' => '/agent/vendors.php', 'icon_fa' => 'fa-building'],
         'licenses' => ['url' => '/agent/software.php', 'icon_fa' => 'fa-cube'],
@@ -175,7 +178,7 @@ function rivetNavContext(?\Closure $switchOn = null, ?\Closure $ability = null, 
 
                 return rivetRmmInstallerAllowed($GLOBALS['mysqli'], (int) ($GLOBALS['session_user_id'] ?? 0));
             case 'vendor_rmm':
-                return !empty($GLOBALS['config_module_enable_rmm']);
+                return !empty($GLOBALS['config_module_enable_rmm']) && lookupUserPermission('module_rmm') >= 1;
             case 'intune':
                 return !empty($GLOBALS['config_module_enable_intune']) && lookupUserPermission('module_client') >= 1;
             case 'mdm':
@@ -304,7 +307,7 @@ function rivetNavResolve(?ManifestContext $ctx = null, bool $checkEdition = true
 function rivetNavTabStrip(string $pageFile, array $query = [], ?ManifestContext $ctx = null): string
 {
     $loc = rivetNavLocate($pageFile, $query);
-    if ($loc === null || !in_array($loc[0], rivetNavMigrated(), true)) {
+    if ($loc === null || !in_array($loc[0], rivetNavMigrated(), true) || in_array($pageFile, rivetNavUrls()[$loc[0]]['detail_pages'] ?? [], true)) {
         return '';
     }
     foreach (rivetNavResolve($ctx) as $hub) {
@@ -323,11 +326,47 @@ function rivetNavTabStrip(string $pageFile, array $query = [], ?ManifestContext 
                     . ($active ? ' aria-current="page"' : '') . '>' . htmlspecialchars($tab['label'], ENT_QUOTES) . '</a></li>';
             }
 
-            return $html . '</ul>';
+            return $html . '</ul>' . rivetNavSourceBar($e['id'], $pageFile, $ctx);
         }
     }
 
     return '';
+}
+
+/**
+ * The Assets "Source" filter: a row of chips, one per source the viewer is offered (Core's fixed AssetSources list). Each source has its own
+ * device list in RivetIT (the vendor RMM, mobile, Intune and hypervisor lists carry columns the plain assets list does not), so a chip opens that
+ * list; the list you are on is marked. '' for entries other than Assets, for detail pages, and when only one source is offered.
+ */
+function rivetNavSourceBar(string $entryId, string $pageFile, ?ManifestContext $ctx = null): string
+{
+    $u = rivetNavUrls()[$entryId] ?? [];
+    if (!isset($u['sources']) || in_array($pageFile, $u['detail_pages'] ?? [], true) || $pageFile === 'asset_trash.php') {
+        return '';
+    }
+    $ctx ??= rivetNavContext();
+    $rmmOn = !empty($GLOBALS['config_module_enable_rmm']) && lookupUserPermission('module_rmm') >= 1 && function_exists('rivetRmmEnabled') && rivetRmmEnabled($GLOBALS['mysqli'] ?? null);
+    $current = null;
+    $managed = $_GET['managed'] ?? '';
+    foreach ($u['sources'] as $id => $url) {
+        $file = basename((string) parse_url($url, PHP_URL_PATH));
+        if ($file === $pageFile && ($id !== 'unmanaged' || $managed === 'none')) {
+            $current = $id;
+        }
+    }
+    $chips = '';
+    foreach (\RivetCore\Navigation\AssetSources::offered($ctx) as $src) {
+        if (!isset($u['sources'][$src['id']]) || (in_array($src['id'], ['agent', 'vendor', 'hypervisor'], true) && !$rmmOn)) {
+            continue;
+        }
+        $on = $src['id'] === $current;
+        $chips .= '<a class="btn btn-sm rounded-pill ' . ($on ? 'btn-primary' : 'btn-outline-secondary') . '" href="' . htmlspecialchars($u['sources'][$src['id']], ENT_QUOTES) . '"' . ($on ? ' aria-current="true"' : '') . '>'
+            . htmlspecialchars($src['label'], ENT_QUOTES) . '</a>';
+    }
+
+    return $chips === '' ? '' : '<div class="d-flex flex-wrap align-items-center gap-2 mb-3 nav-source-bar" role="group" aria-label="Source"><span class="small text-muted text-uppercase fw-bold me-1">Source</span>'
+        . '<a class="btn btn-sm rounded-pill ' . ($current === null ? 'btn-primary' : 'btn-outline-secondary') . '" href="' . htmlspecialchars(rivetNavUrl($entryId, 'active') ?? '#', ENT_QUOTES) . '"' . ($current === null ? ' aria-current="true"' : '') . '>All</a>'
+        . $chips . '</div>';
 }
 
 /**
@@ -338,7 +377,7 @@ function rivetNavTabStrip(string $pageFile, array $query = [], ?ManifestContext 
  */
 function rivetNavMigrated(): array
 {
-    return ['alerts', 'automation', 'patching_software', 'logs'];
+    return ['alerts', 'automation', 'patching_software', 'logs', 'assets'];
 }
 
 /**
@@ -350,6 +389,9 @@ function rivetNavMigratedPages(): array
 {
     $out = [];
     foreach (rivetNavMigrated() as $id) {
+        if (!rivetNavEntryAllowed($id)) {
+            continue; // the viewer does not get this entry from the manifest, so the old list keeps its items
+        }
         $u = rivetNavUrls()[$id] ?? [];
         foreach ($u['tabs'] ?? [] as $url) {
             $out[basename((string) parse_url($url, PHP_URL_PATH))] = true;
