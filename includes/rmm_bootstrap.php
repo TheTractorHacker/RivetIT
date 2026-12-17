@@ -94,6 +94,12 @@ function rivetRmmModule($mysqli = null): RmmModule
         $options['redis'] = $provider;
         $options['cache'] = new \RivetCore\Mcp\RedisMetadataCache($provider, 'rivetit:rmm_cache:');
     }
+    // RivetCore 1.0.0-rc.86 (Security module, every switch off by default): the sealed-secret envelope over the settings key ring (only with a usable key file, else
+    // integrations and Wazuh answer 501 and ClamAV is unaffected) and the approval role resolver (super admin = administrator, manager = RMM scripts level 3 while its switch is on).
+    if (\ITFlow\Core\Adapter\Security\SecurityEnvelope::available()) {
+        $options['security_envelope'] = new \ITFlow\Core\Adapter\Security\SecurityEnvelope();
+    }
+    $options['security_roles'] = new \ITFlow\Core\Adapter\Security\SecurityRoles($db);
     $metrics = new EndpointMetricSink($mysqli);
     $sink = $metrics;
     $ext = rivetRmmExternalStoreConfig($mysqli);

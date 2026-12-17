@@ -14,7 +14,7 @@ use RivetCore\Navigation\NavigationManifest;
 /**
  * Entry id => ['tabs' => [tab id => URL], 'url' => URL (entry without tabs), 'icon_fa' => Font Awesome class, 'aliases' => [page file => tab id|null]].
  * `aliases` are extra pages that highlight the entry (and a tab) without being a tab themselves (a detail page, the legacy script list).
- * Security and Configuration management have no RivetIT pages: their switches are never on here, so they are never drawn; the URLs are reserved.
+ * Security (RivetCore rc.86) maps its tabs that have a RivetIT page; a manifest tab without a page (Endpoint security, Reports) is left out.
  *
  * @return array<string,array{detail_pages?:list<string>,sources?:array<string,string>,tabs?:array<string,string>,url?:string,reserved?:string,icon_fa:string,aliases?:array<string,?string>}>
  */
@@ -49,11 +49,25 @@ function rivetNavUrls(): array
             'catalog' => '/agent/rmm_software.php', 'assignments' => '/agent/rmm_software_assignments.php', 'software_report' => '/agent/rmm_software_report.php',
         ], 'aliases' => ['rmm_software_report_csv.php' => 'software_report']],
         'logs' => ['url' => '/agent/rmm_logs.php', 'icon_fa' => 'fa-scroll'],
-        'security' => ['icon_fa' => 'fa-shield-alt', 'reserved' => '/agent/security.php'],
+        'security' => ['icon_fa' => 'fa-user-shield', 'tabs' => [
+            'overview' => '/agent/security.php', 'agents' => '/agent/security_agents.php', 'wazuh' => '/agent/security_wazuh.php', 'clamav' => '/agent/security_clamav.php',
+            'threats' => '/agent/security_threats.php', 'quarantine' => '/agent/security_quarantine.php', 'scans' => '/agent/security_scans.php', 'findings' => '/agent/security_findings.php',
+        ]],
         'modules' => ['url' => '/admin/modules.php', 'icon_fa' => 'fa-toggle-on'],
-        'configuration' => ['icon_fa' => 'fa-sliders-h', 'reserved' => '/agent/config.php'],
+        'configuration' => ['icon_fa' => 'fa-sliders-h', 'tabs' => [
+            'profiles' => '/agent/config_profiles.php', 'editor' => '/agent/config_editor.php', 'revisions' => '/agent/config_revisions.php',
+            'approvals' => '/agent/config_approvals.php', 'deployments' => '/agent/config_deployments.php', 'drift' => '/agent/config_drift.php',
+        ]],
         'price_quotes' => ['url' => '/agent/price_quotes.php', 'icon_fa' => 'fa-file-invoice-dollar', 'aliases' => ['price_quote.php' => null]],
     ];
+}
+
+/** The edition access policy over the request's connection (the one the RMM module is built with), for the Security abilities the manifest and the pages ask about. */
+function rivetNavSecurityPolicy(): \ITFlow\Core\Adapter\Endpoint\EndpointAccessPolicy
+{
+    require_once __DIR__ . '/event_bus.php';   // rivetCoreDb
+
+    return new \ITFlow\Core\Adapter\Endpoint\EndpointAccessPolicy(rivetCoreDb($GLOBALS['mysqli']));
 }
 
 /** The URL an entry (or one of its tabs) is served at, or null when RivetIT has none. */
@@ -142,7 +156,13 @@ function rivetNavReservedLabels(): array
  */
 function rivetNavContext(?\Closure $switchOn = null, ?\Closure $ability = null, ?\Closure $gate = null, array $deviceFacts = []): ManifestContext
 {
-    $switchOn ??= static fn (string $s): bool => function_exists('rivetRmmFeatureOn') && rivetRmmFeatureOn($s);
+    $switchOn ??= static function (string $s): bool {
+        if (!function_exists('rivetRmmFeatureOn')) {
+            require_once __DIR__ . '/rmm_bootstrap.php';   // the module state file; pages that never loaded the RMM bootstrap (the Administration menu) need it too
+        }
+
+        return rivetRmmFeatureOn($s);
+    };
     $on = [];
     foreach (rivetNavSwitchIds() as $id) {
         if ($switchOn($id)) {
@@ -155,6 +175,10 @@ function rivetNavContext(?\Closure $switchOn = null, ?\Closure $ability = null, 
             return false;
         }
         try {
+            if (in_array($a, \RivetCore\Security\SecurityAbility::all(), true)) {
+                // Security module abilities: the role-level question (department 0) through the edition's own policy, the one Core asks
+                return rivetNavSecurityPolicy()->can($uid, $a, 'client', 0);
+            }
             $full = str_starts_with($a, 'rmm.') ? $a : 'rmm.' . $a;
             $authz = rivetRmmModule()->authorizer();
 
@@ -226,6 +250,20 @@ function rivetNavEntryAllowed(string $entryId): bool
             return !empty($GLOBALS['config_module_enable_itdoc']) && itflow_can_assets(1);
         case 'price_quotes':
             return lookupUserPermission('module_client') >= 1;
+        case 'security':
+            if (empty($GLOBALS['config_module_enable_rmm']) || lookupUserPermission('module_rmm') < 1) {
+                return false;
+            }
+            require_once __DIR__ . '/rmm_bootstrap.php';
+
+            return rivetRmmEnabled($GLOBALS['mysqli']);
+        case 'configuration': // Administration > Configuration management: administrators only; the pages and Core check again
+            if (empty($GLOBALS['session_is_admin']) || empty($GLOBALS['config_module_enable_rmm']) || lookupUserPermission('module_rmm') < 1) {
+                return false;
+            }
+            require_once __DIR__ . '/rmm_bootstrap.php';
+
+            return rivetRmmEnabled($GLOBALS['mysqli']);
         default:
             return true;
     }
@@ -244,6 +282,7 @@ function rivetNavExtraAbilities(): array
         'patching_software' => ['patch_compliance' => 'patch.view', 'patch_approvals' => 'patch.view', 'patch_policies' => 'patch.view',
             'catalog' => 'software.view', 'assignments' => 'software.view', 'software_report' => 'software.view'],
         'logs' => ['*' => 'job.run_saved'],
+        'security' => ['*' => 'security.view'],
     ];
 }
 
@@ -275,7 +314,7 @@ function rivetNavResolve(?ManifestContext $ctx = null, bool $checkEdition = true
         $sorted = $e->tabs;
         usort($sorted, static fn ($a, $b): int => [$a->order, $a->id] <=> [$b->order, $b->id]);
         foreach ($sorted as $t) {
-            if ($ctx->passes($t->switch, $t->ability, $t->gate) && (!isset($extra[$e->id][$t->id]) || $ability($extra[$e->id][$t->id]))) {
+            if (rivetNavUrl($e->id, $t->id) !== null && $ctx->passes($t->switch, $t->ability, $t->gate) && (!isset($extra[$e->id][$t->id]) || $ability($extra[$e->id][$t->id]))) {
                 $tabs[] = ['id' => $t->id, 'label' => $t->label];
             }
         }
@@ -377,7 +416,7 @@ function rivetNavSourceBar(string $entryId, string $pageFile, ?ManifestContext $
  */
 function rivetNavMigrated(): array
 {
-    return ['alerts', 'automation', 'patching_software', 'logs', 'assets'];
+    return ['alerts', 'automation', 'patching_software', 'logs', 'assets', 'security', 'configuration'];
 }
 
 /**

@@ -19,6 +19,7 @@ function rivetEaTabList(): array
         'patching'  => ['Patching', 'band-aid'],
         'software'  => ['Software deployment', 'box-open'],
         'hypervisor' => ['Hypervisors', 'server'],
+        'secmodule' => ['Security module', 'user-shield'],
         'security'  => ['Security and policy', 'shield-alt'],
     ];
 }

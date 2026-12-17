@@ -158,13 +158,26 @@ $admin_current_page = basename($_SERVER['PHP_SELF']);
                 </li>
 
                 <!-- Keep the global menu short; the settings directory groups all destinations. -->
-                <?php $nav_open_settings = in_array(basename($_SERVER['PHP_SELF']), ['settings.php', 'settings_company.php', 'settings_it_department.php', 'settings_localization.php', 'settings_theme.php', 'settings_appearance.php', 'settings_compliance.php', 'compliance_status.php', 'compliance_framework.php', 'security_trust.php', 'reporting.php', 'automation_test.php', 'automation.php', 'event_rules.php', 'job_queue.php', 'settings_security.php', 'settings_mail.php', 'settings_notification.php', 'settings_mail_templates.php', 'settings_default.php', 'settings_project.php', 'settings_ticket.php', 'settings_ai.php', 'ai_model.php', 'settings_custom_fields.php', 'identity_provider.php', 'settings_mcp.php', 'settings_redis.php', 'server_tasks.php', 'settings_module.php', 'portal_preview.php', 'settings_calendar_sync.php', 'settings_webhooks.php', 'webhook_new.php', 'webhook_edit.php', 'settings_webhook_guides.php', 'settings_integrations.php', 'settings_comet.php', 'comet_status.php', 'settings_rmm.php', 'settings_endpoint_agent.php', 'settings_mesh_wizard.php', 'settings_unifi.php', 'settings_manageengine_mdm.php', 'settings_kb.php', 'settings_portal.php', 'portal_announcements.php', 'entra_status.php', 'settings_training.php'], true); ?>
+                <?php $nav_open_settings = in_array(basename($_SERVER['PHP_SELF']), ['settings.php', 'settings_company.php', 'settings_it_department.php', 'settings_localization.php', 'settings_theme.php', 'settings_appearance.php', 'settings_compliance.php', 'compliance_status.php', 'compliance_framework.php', 'security_trust.php', 'reporting.php', 'automation_test.php', 'automation.php', 'event_rules.php', 'job_queue.php', 'settings_security.php', 'settings_mail.php', 'settings_notification.php', 'settings_mail_templates.php', 'settings_default.php', 'settings_project.php', 'settings_ticket.php', 'settings_ai.php', 'ai_model.php', 'settings_custom_fields.php', 'identity_provider.php', 'settings_mcp.php', 'settings_redis.php', 'server_tasks.php', 'settings_module.php', 'portal_preview.php', 'settings_calendar_sync.php', 'settings_webhooks.php', 'webhook_new.php', 'webhook_edit.php', 'settings_webhook_guides.php', 'settings_integrations.php', 'settings_comet.php', 'comet_status.php', 'settings_rmm.php', 'settings_endpoint_agent.php', 'settings_security_connections.php', 'settings_mesh_wizard.php', 'settings_unifi.php', 'settings_manageengine_mdm.php', 'settings_kb.php', 'settings_portal.php', 'portal_announcements.php', 'entra_status.php', 'settings_training.php'], true); ?>
                 <li class="nav-item<?php echo ($nav_open_settings ? ' active' : ''); ?>">
                     <a href="/admin/settings.php" class="nav-link<?php echo ($nav_open_settings ? ' active' : ''); ?>"<?php echo (basename($_SERVER['PHP_SELF']) === 'settings.php' ? ' aria-current="page"' : ''); ?>>
                         <span class="nav-link-icon"><i class="fas fa-cog"></i></span>
                         <span class="nav-link-title">Settings</span>
                     </a>
                 </li>
+
+                <?php
+                // Configuration management (RivetCore rc.86): administrators only, under Administration; drawn only while the switch is on and a page is available (navigation manifest).
+                require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php';
+                foreach (rivetNavSidebarEntries('administration') as $cfg_entry) {
+                    if ($cfg_entry['id'] !== 'configuration') { continue; } ?>
+                <li class="nav-item">
+                    <a href="<?php echo nullable_htmlentities($cfg_entry['url']); ?>" class="nav-link">
+                        <span class="nav-link-icon"><i class="fas <?php echo nullable_htmlentities($cfg_entry['icon']); ?>"></i></span>
+                        <span class="nav-link-title"><?php echo nullable_htmlentities($cfg_entry['label']); ?></span>
+                    </a>
+                </li>
+                <?php } ?>
 
                 <?php
                 $sql_custom_links = mysqli_query($mysqli, "SELECT * FROM custom_links

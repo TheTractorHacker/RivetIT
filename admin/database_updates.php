@@ -13453,3 +13453,18 @@ if (version_compare(LATEST_DATABASE_VERSION, CURRENT_DATABASE_VERSION, '>')) {
         }
         mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.257'");
     }
+
+    if ($rivetit_db_version() == '2.6.257') {
+        // DB 2.6.258: RivetCore rc.86 Security module (migrations 0066 to 0072: provider connections and findings, device state, ClamAV, configuration profiles, approvals,
+        // deployments, drift). Core's own runner creates the tables (idempotent, its ledger is rivet_core_migrations); the module's switches are OFF by default
+        // (Administration > Endpoint agent > Security module), so nothing is drawn, scheduled or written until an administrator turns it on. A database already at the latest
+        // version number never reached the catch-up at the end of this file, hence a numbered step. Skipped (version NOT advanced, so it retries) until rivet/rivet-core is installed.
+        if (class_exists(\RivetCore\Migration\MigrationRunner::class)) {
+            (new \RivetCore\Migration\MigrationRunner(
+                new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($mysqli),
+                \RivetCore\Migration\CoreMigrations::all(),
+                new \RivetCore\Support\SystemClock()
+            ))->run();
+            mysqli_query($mysqli, "UPDATE `settings` SET `config_current_database_version` = '2.6.258'");
+        }
+    }

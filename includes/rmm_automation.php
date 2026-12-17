@@ -31,7 +31,15 @@ const RIVET_RMM_AUTO_FEATURES = [
     'patching' => 'Patch management',
     'software_deploy' => 'Software deployment',
     'hypervisor' => 'Hypervisor visibility',
+    'security_config' => 'Security',
+    'security_providers' => 'Security provider connections and findings',
+    'wazuh' => 'Wazuh',
+    'clamav' => 'ClamAV',
+    'config_management' => 'Configuration management',
 ];
+
+/** The switches of the Security module (RivetCore rc.86): turned on under Administration > Endpoint agent > Security module, not with the automation switches. */
+const RIVET_RMM_SECURITY_FEATURES = ['security_config', 'security_providers', 'wazuh', 'clamav', 'config_management'];
 
 // ------------------------------------------------------------------ the internal call into the technician API
 
@@ -104,7 +112,7 @@ function rivetRmmAutoPage(\mysqli $mysqli, string $feature, int $userId, string 
         return null;
     }
     if ($feature !== '' && !rivetRmmFeatureOn($feature, $mysqli)) {   // '' = a page of the core device module that has no sub-switch (device groups, device approvals)
-        itflow_render_denied((RIVET_RMM_AUTO_FEATURES[$feature] ?? 'This part of the endpoint agent') . ' is switched off. An administrator can turn it on under Administration > Endpoint agent > ' . ($feature === 'patching' ? 'Patch management' : ($feature === 'software_deploy' ? 'Software deployment' : 'Policies, scripts and alerting')) . '.',
+        itflow_render_denied((RIVET_RMM_AUTO_FEATURES[$feature] ?? 'This part of the endpoint agent') . ' is switched off. An administrator can turn it on under Administration > Endpoint agent > ' . (in_array($feature, RIVET_RMM_SECURITY_FEATURES, true) ? 'Security module' : ($feature === 'patching' ? 'Patch management' : ($feature === 'software_deploy' ? 'Software deployment' : 'Policies, scripts and alerting'))) . '.',
             'Switched off');
 
         return null;
@@ -380,7 +388,7 @@ function rivetRmmAutoReadScope(string $prefix, array $types): array
 function rivetRmmAutoSafeReturn(?string $to, string $default = '/agent/rmm_fleet.php'): string
 {
     $to = (string) $to;
-    if (preg_match('~^/agent/(rmm_[a-z_]+|asset_details)\.php(\?[A-Za-z0-9_=&%.\-\[\]+]*)?(#[A-Za-z0-9_-]*)?$~', $to) === 1 && !str_contains($to, '//')) {
+    if (preg_match('~^/(agent/(rmm_[a-z_]+|security_[a-z_]+|config_[a-z_]+|asset_details)|admin/settings_security_connections)\.php(\?[A-Za-z0-9_=&%.\-\[\]+]*)?(#[A-Za-z0-9_-]*)?$~', $to) === 1 && !str_contains($to, '//')) {
         return $to;
     }
 

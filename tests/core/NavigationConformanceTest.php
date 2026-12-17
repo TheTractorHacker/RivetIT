@@ -42,11 +42,18 @@ final class NavigationConformanceTest extends NavigationConformanceTestCase
         return rivetNavUrl($entryId);
     }
 
+    /** Manifest tabs RivetIT has no page for (they are left out of the strip and the sidebar, never linked). */
+    private const UNBUILT_TABS = ['security/endpoints', 'security/reports'];
+
     public function testEveryTabOfEveryEntryMapsToAUrl(): void
     {
         foreach (Navigation::visible($this->fullContext()) as $hub) {
             foreach ($hub['entries'] as $e) {
                 foreach ($e['tabs'] as $tab) {
+                    if (in_array($e['id'] . '/' . $tab['id'], self::UNBUILT_TABS, true)) {
+                        $this->assertNull(rivetNavUrl($e['id'], $tab['id']));
+                        continue;
+                    }
                     $this->assertNotNull(rivetNavUrl($e['id'], $tab['id']), 'no URL for ' . $e['id'] . '/' . $tab['id']);
                 }
             }
@@ -65,6 +72,8 @@ final class NavigationConformanceTest extends NavigationConformanceTestCase
 
     public function testPageFileLocatesItsEntryAndTab(): void
     {
+        $this->assertSame(['security', 'wazuh'], rivetNavLocate('security_wazuh.php'));
+        $this->assertSame(['configuration', 'drift'], rivetNavLocate('config_drift.php'));
         $this->assertSame(['alerts', 'open'], rivetNavLocate('alerts.php'));
         $this->assertSame(['alerts', 'agent_alerts'], rivetNavLocate('alerts.php', ['source' => 'agent']));
         $this->assertSame(['alerts', 'log_rules'], rivetNavLocate('rmm_log_rules.php'));

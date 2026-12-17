@@ -549,6 +549,18 @@ foreach ($section_pages as $key => $pages) {
                 </li>
                 <?php } ?>
 
+                <?php require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php';
+                // Security (RivetCore rc.86): drawn from the navigation manifest only while the switches are on, the user holds security.view and a page is available.
+                foreach (rivetNavSidebarEntries('security') as $nav_m) {
+                    $nav_m_active = in_array($current_page, $nav_m['pages'], true); ?>
+                <li class="nav-item mt-2<?php echo $nav_m_active ? ' active' : ''; ?>">
+                    <a href="<?php echo nullable_htmlentities($nav_m['url']); ?>" class="nav-link<?php echo $nav_m_active ? ' active' : ''; ?>"<?php echo $nav_m_active ? ' aria-current="page"' : ''; ?>>
+                        <span class="nav-link-icon"><i class="fas <?php echo nullable_htmlentities($nav_m['icon']); ?>"></i></span>
+                        <span class="nav-link-title"><?php echo nullable_htmlentities($nav_m['label']); ?></span>
+                    </a>
+                </li>
+                <?php } ?>
+
                 <?php if (!empty($config_comet_enabled) && lookupUserPermission("module_rmm") >= 1) { ?>
                 <li class="nav-item mt-3<?php if ($current_page == 'backups.php') { echo ' active'; } ?>">
                     <a href="/agent/backups.php" class="nav-link<?php if ($current_page == 'backups.php') { echo ' active'; } ?>">
