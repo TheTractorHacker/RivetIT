@@ -69,7 +69,7 @@ $type_badge = ['onboarding' => 'text-bg-success', 'offboarding' => 'text-bg-dang
         <?php if (!$rows) { ?>
             <p class="text-muted text-center my-4">No workflows match. <?= $can_edit ? 'Use <strong>Start workflow</strong> to begin one.' : '' ?></p>
         <?php } else { ?>
-        <div>
+        <div class="table-responsive">
         <table class="table table-hover align-middle mb-0">
             <thead><tr><th>Person</th><th>Workflow</th><th>Progress</th><th>Status</th><th>Started</th><th class="text-end"></th></tr></thead>
             <tbody>

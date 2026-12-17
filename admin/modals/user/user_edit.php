@@ -122,7 +122,7 @@ ob_start();
                         <span class="input-group-text" title="Show password"><i class="fa fa-fw fa-eye"></i></span>
                         <button type="button" class="btn btn-outline-secondary js-generate-password" title="Generate a random password" aria-label="Generate a random password"><i class="fa fa-fw fa-dice"></i></button>
                     </div>
-                    <small class="form-text text-muted">Leave blank to keep the current password. Use at least 8 characters.</small>
+                    <small class="form-text text-muted">Leave blank to keep the current password. Use at least <?= (int) secMinPasswordLength($mysqli) ?> characters (the sign-in policy setting).</small>
                 </div>
 
                 <div class="form-group">

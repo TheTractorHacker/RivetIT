@@ -104,7 +104,8 @@ function projectTaskClientAccessOk($mysqli, int $user_id, bool $is_admin, int $c
 /** A task the panels apply to: a project task (it has a project and is not a ticket's checklist item). */
 function projectTaskIsProjectTask(array $ctx): bool
 {
-    return !empty($ctx['project_id']) && empty($ctx['row']['task_ticket_id']);
+    // a personal to-do (DB 2.6.257) takes the same panels as a project task: checklist, subtasks, comments, files
+    return (!empty($ctx['project_id']) || !empty($ctx['personal_owner'])) && empty($ctx['row']['task_ticket_id']);
 }
 
 // ---------------------------------------------------------------- checklist
@@ -232,7 +233,7 @@ function projectTaskSetParent($mysqli, int $task_id, ?int $parent_id): string
     if (!projectTaskPhase2Ready($mysqli)) {
         return 'Subtasks turn on after an administrator runs Update Database.';
     }
-    $task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_id, task_project_id, task_ticket_id FROM tasks WHERE task_id = $task_id LIMIT 1"));
+    $task = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_id, task_project_id, task_ticket_id, task_owner_user_id FROM tasks WHERE task_id = $task_id LIMIT 1"));
     if (!$task) {
         return 'That task no longer exists.';
     }
@@ -244,14 +245,18 @@ function projectTaskSetParent($mysqli, int $task_id, ?int $parent_id): string
     if ($parent_id === $task_id) {
         return 'A task cannot be its own parent.';
     }
-    $parent = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_id, task_project_id, task_ticket_id, task_parent_id FROM tasks WHERE task_id = $parent_id LIMIT 1"));
+    $parent = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT task_id, task_project_id, task_ticket_id, task_parent_id, task_owner_user_id FROM tasks WHERE task_id = $parent_id LIMIT 1"));
     if (!$parent) {
         return 'The parent task does not exist.';
     }
-    if (!intval($task['task_project_id']) || intval($task['task_ticket_id']) || !intval($parent['task_project_id']) || intval($parent['task_ticket_id'])) {
+    if (intval($task['task_owner_user_id']) || intval($parent['task_owner_user_id'])) {
+        // personal to-dos: both must belong to the same person (no project, no ticket)
+        if (intval($task['task_owner_user_id']) !== intval($parent['task_owner_user_id']) || intval($task['task_ticket_id']) || intval($parent['task_ticket_id'])) {
+            return 'A to-do can only have subtasks that are your own to-dos.';
+        }
+    } elseif (!intval($task['task_project_id']) || intval($task['task_ticket_id']) || !intval($parent['task_project_id']) || intval($parent['task_ticket_id'])) {
         return 'Only project tasks can have subtasks.';
-    }
-    if (intval($task['task_project_id']) !== intval($parent['task_project_id'])) {
+    } elseif (intval($task['task_project_id']) !== intval($parent['task_project_id'])) {
         return 'A subtask must be in the same project as its parent.';
     }
     // Cycle: walk up from the proposed parent; if we meet the task, the link would close a loop
@@ -288,8 +293,10 @@ function projectTaskAddSubtask($mysqli, array $parent_ctx, string $name): int
     $project_id = intval($parent_ctx['project_id']);
     $milestone = $parent_ctx['row']['task_milestone_id'] !== null ? intval($parent_ctx['row']['task_milestone_id']) : null;
     $order = intval(mysqli_fetch_row(mysqli_query($mysqli, "SELECT COALESCE(MAX(task_order), 0) + 1 FROM tasks WHERE task_parent_id = $parent_id"))[0] ?? 1);
-    $stmt = mysqli_prepare($mysqli, "INSERT INTO tasks (task_name, task_status, task_order, task_project_id, task_milestone_id, task_parent_id) VALUES (?, 'To Do', ?, ?, ?, ?)");
-    mysqli_stmt_bind_param($stmt, 'siiii', $name, $order, $project_id, $milestone, $parent_id);
+    $owner = intval($parent_ctx['personal_owner'] ?? 0) ?: null;   // a subtask of a personal to-do is that person's too
+    $project_sql = $project_id ?: null;
+    $stmt = mysqli_prepare($mysqli, "INSERT INTO tasks (task_name, task_status, task_order, task_project_id, task_milestone_id, task_parent_id, task_owner_user_id) VALUES (?, 'To Do', ?, ?, ?, ?, ?)");
+    mysqli_stmt_bind_param($stmt, 'siiiii', $name, $order, $project_sql, $milestone, $parent_id, $owner);
     mysqli_stmt_execute($stmt);
     $id = intval(mysqli_stmt_insert_id($stmt));
     mysqli_stmt_close($stmt);

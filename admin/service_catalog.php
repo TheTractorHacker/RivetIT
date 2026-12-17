@@ -34,7 +34,7 @@ $catalog_worker_on = \ITFlow\ITSM\ServiceCatalogService::timeoutsEnabled($mysqli
         <div class="card-header py-2">
             <h3 class="card-title mt-2"><i class="fas fa-fw fa-th-large me-2"></i>Service Catalog</h3>
             <div class="card-tools">
-                <button type="button" class="btn btn-primary ajax-modal" data-modal-url="modals/service_catalog/service_catalog_item_add.php"><i class="fas fa-plus me-2"></i>New Catalog Item</button>
+                <button type="button" class="btn btn-primary ajax-modal" data-modal-size="xl" data-modal-url="modals/service_catalog/service_catalog_item_add.php"><i class="fas fa-plus me-2"></i>New Catalog Item</button>
             </div>
         </div>
 
@@ -140,7 +140,7 @@ $catalog_worker_on = \ITFlow\ITSM\ServiceCatalogService::timeoutsEnabled($mysqli
                             <tr class="<?php if (!$is_active) { echo 'text-muted'; } ?>">
                                 <td><?php echo $sort_order; ?></td>
                                 <td>
-                                    <a class="<?php echo $is_active ? 'text-dark' : 'text-muted'; ?> ajax-modal" href="#" data-modal-size="lg"
+                                    <a class="<?php echo $is_active ? 'text-dark' : 'text-muted'; ?> ajax-modal" href="#" data-modal-size="xl"
                                         data-modal-url="modals/service_catalog/service_catalog_item_edit.php?id=<?= $catalog_item_id ?>">
                                         <?php if ($icon) { ?><i class="fas fa-fw <?php echo $icon; ?> me-2"></i><?php } ?><?php echo $name; ?>
                                         <?php if ($description) { ?><div><small class="text-secondary"><?php echo $description; ?></small></div><?php } ?>
@@ -165,7 +165,7 @@ $catalog_worker_on = \ITFlow\ITSM\ServiceCatalogService::timeoutsEnabled($mysqli
                                             <i class="fas fa-ellipsis-h"></i>
                                         </button>
                                         <div class="dropdown-menu">
-                                            <a class="dropdown-item ajax-modal" href="#" data-modal-size="lg"
+                                            <a class="dropdown-item ajax-modal" href="#" data-modal-size="xl"
                                                 data-modal-url="modals/service_catalog/service_catalog_item_edit.php?id=<?= $catalog_item_id ?>">
                                                 <i class="fas fa-fw fa-edit me-2"></i>Edit
                                             </a>

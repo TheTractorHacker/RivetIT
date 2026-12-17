@@ -2320,7 +2320,7 @@ if (isset($_POST['update_project_task_kanban'])) {
     header('Content-Type: application/json');
 
     $positions = $_POST['positions'] ?? [];
-    $allowed_statuses = ['To Do', 'In Progress', 'Blocked', 'Done'];
+    $allowed_statuses = ['To Do', 'In Progress', 'Blocked', 'Back Burner', 'Done'];   // Back Burner only counts for a personal to-do (checked per task below)
     $kanban_refused = [];
 
     foreach ($positions as $position) {
@@ -2338,6 +2338,9 @@ if (isset($_POST['update_project_task_kanban'])) {
         $task_ctx = taskEnforceAccess($mysqli, $task_id);
         if (!$task_ctx) {
             continue;
+        }
+        if (!in_array($status_raw, projectTaskLanes(!empty($task_ctx['personal_owner'])), true)) {
+            continue;   // Blocked is a project lane, Back Burner a personal one
         }
 
         // IR20 / IT-DS-99: no Done lane for a task waiting for approval (or declined)

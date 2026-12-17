@@ -42,7 +42,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
     if ($t) {
         if (!empty($t['task_completed_at'])) {
             $lane = 'Done';
-        } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(), true)) {
+        } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(!empty($t['task_owner_user_id'])), true)) {
             $lane = trim((string) $t['task_status']);
         } elseif ($progress >= 100) {
             $lane = 'Done';
@@ -96,7 +96,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
                     </div>
                     <input type="hidden" name="status_orig" value="<?= nullable_htmlentities($lane) ?>">
                     <select class="form-control select2" name="status">
-                        <?php foreach (projectTaskLanes() as $ln) { ?>
+                        <?php foreach (projectTaskLanes(!empty($t['task_owner_user_id'])) as $ln) { ?>
                             <option value="<?= nullable_htmlentities($ln) ?>" <?= $lane === $ln ? 'selected' : '' ?>><?= nullable_htmlentities($ln) ?></option>
                         <?php } ?>
                     </select>
@@ -171,6 +171,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
         }
     }
     ?>
+    <?php if (empty($t['task_owner_user_id'])) { /* a personal to-do is not assigned to anyone */ ?>
     <div class="form-group">
         <label>Assigned To<?= $ready3 ? ' <small class="text-secondary">(primary)</small>' : '' ?></label>
         <div class="input-group">
@@ -201,6 +202,7 @@ function projectTaskRenderFields($mysqli, array $tf): void
             </div>
             <small class="text-secondary">The primary person above plus anyone here. Everyone listed sees the task on their filter and gets its reminder.</small>
         </div>
+    <?php } ?>
     <?php } ?>
     <div class="form-row">
         <div class="form-group col-md-6">
@@ -320,7 +322,7 @@ function projectTaskRenderView($mysqli, array $tf): void
     $lane = 'To Do';
     if (!empty($t['task_completed_at'])) {
         $lane = 'Done';
-    } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(), true)) {
+    } elseif (in_array(trim((string) $t['task_status']), projectTaskLanes(!empty($t['task_owner_user_id'])), true)) {
         $lane = trim((string) $t['task_status']);
     } elseif ($progress >= 100) {
         $lane = 'Done';
