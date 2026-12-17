@@ -1,0 +1,33 @@
+/* Security module and Configuration management pages (includes/security_ui.php). Built on the shared RMM UI kit (.rmmx-*); only what the kit does not cover lives here.
+   Tokens come from Tabler/Bootstrap (--bs-*) so light and dark follow the rest of the app. Loaded right after itflow_rmm_ui.css. */
+
+/* Department chooser in the page header: a small control on the right, a plain pill when there is only one department. */
+.secx-dept { display: inline-flex; align-items: center; gap: .45rem; margin: 0; max-width: 100%; }
+.secx-dept .form-select { width: auto; min-width: 11rem; max-width: 100%; }
+.secx-dept-fixed { font-size: .875rem; padding: .3rem .75rem; border: 1px solid var(--bs-border-color, #dadfe5); border-radius: 999px; background: var(--bs-body-bg, #fff); }
+
+/* Filter row: one bordered strip with inline labels, the same control height everywhere. */
+.secx-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: 0 0 1rem; padding: .6rem .85rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); border-radius: .5rem; }
+.secx-filter { display: inline-flex; align-items: center; gap: .4rem; margin: 0; }
+.secx-filter > span { font-size: .8rem; color: var(--bs-secondary-color, #5d6f76); white-space: nowrap; }
+.secx-filter .form-select { width: auto; min-width: 6.5rem; }
+
+/* Tables keep one line per cell and scroll sideways inside their card on a narrow screen; the descriptive column (.secx-wrap) is the one that wraps. */
+.secx-table th, .secx-table td { white-space: nowrap; vertical-align: middle; }
+.secx-table td.secx-wrap, .secx-table th.secx-wrap { white-space: normal; min-width: 15rem; }
+.secx-table .btn + .btn, .secx-table form + form { margin-left: .25rem; }
+
+.secx-empty { margin: 0 0 1rem; }
+
+@media (max-width: 575.98px) {
+  .secx-dept { width: 100%; }
+  .secx-dept .form-select { flex: 1 1 auto; }
+  .rmmx-head .rmmx-head-actions { width: 100%; }
+  .secx-toolbar { padding: .6rem; }
+  .secx-filter { flex: 1 1 8rem; }
+  .secx-filter .form-select { flex: 1 1 auto; }
+}
+
+/* Critical is the one strong colour (the kit's own rule loses to .rmmx-pill.text-bg-danger on specificity). */
+.rmmx-pill.rmmx-pill-sev-critical.text-bg-danger { background: #c2272d !important; color: #fff !important; border-color: #c2272d; }
+:root[data-bs-theme="dark"] .rmmx-pill.rmmx-pill-sev-critical.text-bg-danger { background: #d6393f !important; color: #fff !important; border-color: #d6393f; }
