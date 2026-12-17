@@ -388,7 +388,7 @@ function rivetRmmAutoReadScope(string $prefix, array $types): array
 function rivetRmmAutoSafeReturn(?string $to, string $default = '/agent/rmm_fleet.php'): string
 {
     $to = (string) $to;
-    if (preg_match('~^/(agent/(rmm_[a-z_]+|security_[a-z_]+|config_[a-z_]+|asset_details)|admin/settings_security_connections)\.php(\?[A-Za-z0-9_=&%.\-\[\]+]*)?(#[A-Za-z0-9_-]*)?$~', $to) === 1 && !str_contains($to, '//')) {
+    if (preg_match('~^/(agent/(rmm_[a-z_]+|security_[a-z_]+|config_[a-z_]+|asset_details)|admin/settings_security_connections|admin/config_[a-z_]+)\.php(\?[A-Za-z0-9_=&%.\-\[\]+]*)?(#[A-Za-z0-9_-]*)?$~', $to) === 1 && !str_contains($to, '//')) {
         return $to;
     }
 

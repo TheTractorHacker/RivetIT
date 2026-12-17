@@ -154,3 +154,7 @@ if (empty($admin_area_crumb_done) && !isset($admin_settings_labels[$admin_settin
         <span aria-current="page"><?php echo nullable_htmlentities($loose_label); ?></span>
     </nav>
 <?php }
+
+// The tab strip of a navigation-manifest entry that lives in Administration (Configuration management); '' for every other page.
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/nav_manifest.php';
+echo rivetNavTabStrip(basename($_SERVER['PHP_SELF'] ?? ''), $_GET);

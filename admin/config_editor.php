@@ -1,0 +1,21 @@
+<?php
+/*
+ * Administration > Configuration management > Editor. Needs the RMM module, `security_config` and `config_management`. Everything goes through RivetCore's technician API as the signed-in user (includes/security_ui.php).
+ */
+
+require_once "includes/inc_all_admin.php";   // administrators only; Core still checks the Configuration management abilities on every read and write
+require_once dirname(__DIR__) . '/includes/rmm_bootstrap.php';
+require_once dirname(__DIR__) . '/includes/security_ui.php';
+
+mysqli_report(MYSQLI_REPORT_OFF);
+
+$ctx = rivetSecPage($mysqli, (int) $session_user_id, (string) $session_name, 'config_management');   // renders the notice and returns null when off or not allowed
+if ($ctx === null) {
+    require_once "../includes/footer.php";
+    return;
+}
+$sel = rivetSecClient($ctx, $_GET);
+$int = static fn (string $k): int => isset($_GET[$k]) && is_string($_GET[$k]) && ctype_digit($_GET[$k]) ? (int) $_GET[$k] : 0;
+echo rivetSecCfgEditorPage($ctx, $sel['clients'], $sel['id'], $int('profile_id'));
+
+require_once "../includes/footer.php";

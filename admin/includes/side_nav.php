@@ -158,7 +158,7 @@ $admin_current_page = basename($_SERVER['PHP_SELF']);
                 </li>
 
                 <!-- Keep the global menu short; the settings directory groups all destinations. -->
-                <?php $nav_open_settings = in_array(basename($_SERVER['PHP_SELF']), ['settings.php', 'settings_company.php', 'settings_it_department.php', 'settings_localization.php', 'settings_theme.php', 'settings_appearance.php', 'settings_compliance.php', 'compliance_status.php', 'compliance_framework.php', 'security_trust.php', 'reporting.php', 'automation_test.php', 'automation.php', 'event_rules.php', 'job_queue.php', 'settings_security.php', 'settings_mail.php', 'settings_notification.php', 'settings_mail_templates.php', 'settings_default.php', 'settings_project.php', 'settings_ticket.php', 'settings_ai.php', 'ai_model.php', 'settings_custom_fields.php', 'identity_provider.php', 'settings_mcp.php', 'settings_redis.php', 'server_tasks.php', 'settings_module.php', 'portal_preview.php', 'settings_calendar_sync.php', 'settings_webhooks.php', 'webhook_new.php', 'webhook_edit.php', 'settings_webhook_guides.php', 'settings_integrations.php', 'settings_comet.php', 'comet_status.php', 'settings_rmm.php', 'settings_endpoint_agent.php', 'settings_security_connections.php', 'settings_mesh_wizard.php', 'settings_unifi.php', 'settings_manageengine_mdm.php', 'settings_kb.php', 'settings_portal.php', 'portal_announcements.php', 'entra_status.php', 'settings_training.php'], true); ?>
+                <?php $nav_open_settings = in_array(basename($_SERVER['PHP_SELF']), ['settings.php', 'settings_company.php', 'settings_it_department.php', 'settings_localization.php', 'settings_theme.php', 'settings_appearance.php', 'settings_compliance.php', 'compliance_status.php', 'compliance_framework.php', 'security_trust.php', 'reporting.php', 'automation_test.php', 'automation.php', 'event_rules.php', 'job_queue.php', 'settings_security.php', 'settings_mail.php', 'settings_notification.php', 'settings_mail_templates.php', 'settings_default.php', 'settings_project.php', 'settings_ticket.php', 'settings_ai.php', 'ai_model.php', 'settings_custom_fields.php', 'identity_provider.php', 'settings_mcp.php', 'settings_redis.php', 'server_tasks.php', 'settings_module.php', 'portal_preview.php', 'settings_calendar_sync.php', 'settings_webhooks.php', 'webhook_new.php', 'webhook_edit.php', 'settings_webhook_guides.php', 'settings_integrations.php', 'settings_comet.php', 'comet_status.php', 'settings_rmm.php', 'settings_endpoint_agent.php', 'settings_mesh_wizard.php', 'settings_unifi.php', 'settings_manageengine_mdm.php', 'settings_kb.php', 'settings_portal.php', 'portal_announcements.php', 'entra_status.php', 'settings_training.php'], true); ?>
                 <li class="nav-item<?php echo ($nav_open_settings ? ' active' : ''); ?>">
                     <a href="/admin/settings.php" class="nav-link<?php echo ($nav_open_settings ? ' active' : ''); ?>"<?php echo (basename($_SERVER['PHP_SELF']) === 'settings.php' ? ' aria-current="page"' : ''); ?>>
                         <span class="nav-link-icon"><i class="fas fa-cog"></i></span>
@@ -167,14 +167,28 @@ $admin_current_page = basename($_SERVER['PHP_SELF']);
                 </li>
 
                 <?php
-                // Configuration management (RivetCore rc.86): administrators only, under Administration; drawn only while the switch is on and a page is available (navigation manifest).
+                // Security configuration (RivetCore rc.86): administrators only, in Administration, drawn only while its switch is on and a page is available (navigation manifest).
+                // Two short entries in one group: the tool configuration pages, and the connections to Wazuh.
                 require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php';
+                $sec_page = basename($_SERVER['PHP_SELF']);
+                $sec_cfg_active = strncmp($sec_page, 'config_', 7) === 0;
+                $sec_conn_active = $sec_page === 'settings_security_connections.php';
+                $sec_nav = [];
                 foreach (rivetNavSidebarEntries('administration') as $cfg_entry) {
-                    if ($cfg_entry['id'] !== 'configuration') { continue; } ?>
-                <li class="nav-item">
-                    <a href="<?php echo nullable_htmlentities($cfg_entry['url']); ?>" class="nav-link">
-                        <span class="nav-link-icon"><i class="fas <?php echo nullable_htmlentities($cfg_entry['icon']); ?>"></i></span>
-                        <span class="nav-link-title"><?php echo nullable_htmlentities($cfg_entry['label']); ?></span>
+                    if ($cfg_entry['id'] === 'configuration') {
+                        $sec_nav[] = ['url' => $cfg_entry['url'], 'icon' => 'fa-clipboard-check', 'label' => 'Security config', 'title' => 'Configuration management: profiles for ClamAV and Wazuh settings, approval, staged deployment and drift', 'active' => $sec_cfg_active];
+                    }
+                }
+                require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
+                if ($sec_conn_active || (rivetRmmEnabled($mysqli) && rivetRmmFeatureOn('security_config', $mysqli) && rivetRmmFeatureOn('security_providers', $mysqli))) {
+                    // Security connections is its own entry; it needs the Security and Provider switches (Wazuh being on is checked by the page itself).
+                    $sec_nav[] = ['url' => '/admin/settings_security_connections.php', 'icon' => 'fa-plug', 'label' => 'Security connections', 'title' => 'Connect each department to its Wazuh manager', 'active' => $sec_conn_active];
+                }
+                foreach ($sec_nav as $sec_item) { ?>
+                <li class="nav-item<?php echo ($sec_item['active'] ? ' active' : ''); ?>">
+                    <a href="<?php echo nullable_htmlentities($sec_item['url']); ?>" class="nav-link<?php echo ($sec_item['active'] ? ' active' : ''); ?>" title="<?php echo nullable_htmlentities($sec_item['title']); ?>">
+                        <span class="nav-link-icon"><i class="fas <?php echo nullable_htmlentities($sec_item['icon']); ?>"></i></span>
+                        <span class="nav-link-title"><?php echo nullable_htmlentities($sec_item['label']); ?></span>
                     </a>
                 </li>
                 <?php } ?>
