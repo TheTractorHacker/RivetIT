@@ -34,7 +34,7 @@ if ($client < 1) {
     rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a department first.'], '', $ret);
 }
 $q = ['client_id' => (string) $client];
-$editor = '/agent/config_editor.php?client_id=' . $client . '&profile_id=' . $pid;
+$editor = '/admin/config_editor.php?client_id=' . $client . '&profile_id=' . $pid;
 
 switch ($action) {
     case 'config_profile_create':
@@ -47,7 +47,7 @@ switch ($action) {
         if (!$r['ok'] && !empty($r['data']['problems']) && is_array($r['data']['problems'])) {
             $r['error'] = 'The settings are not valid: ' . implode(' ', array_map('strval', array_slice($r['data']['problems'], 0, 5)));
         }
-        rivetRmmAutoDone($r, 'Draft created. Validate it, then publish a revision.', $r['ok'] ? '/agent/config_editor.php?client_id=' . $client . '&profile_id=' . (int) ($r['data']['id'] ?? 0) : $ret);
+        rivetRmmAutoDone($r, 'Draft created. Validate it, then publish a revision.', $r['ok'] ? '/admin/config_editor.php?client_id=' . $client . '&profile_id=' . (int) ($r['data']['id'] ?? 0) : $ret);
 
     case 'config_profile_save':
         $r = rivetSecApi($ctx, 'PUT', array_merge($base, ['profiles', $pid]), [], ['client_id' => $client, 'body' => $bodyText()]);
@@ -66,17 +66,17 @@ switch ($action) {
         $r = rivetSecApi($ctx, 'POST', array_merge($base, ['profiles', $pid, 'publish']), [], ['client_id' => $client]);
         $unchanged = !empty($r['data']['unchanged']);
         rivetRmmAutoDone($r, $unchanged ? 'Nothing changed since the last revision, so no new revision was made.' : 'Revision ' . (int) ($r['data']['number'] ?? 0) . ' published.' . (($r['data']['approval']['status'] ?? '') === 'pending' ? ' It waits for approval.' : ''),
-            $r['ok'] ? '/agent/config_revisions.php?client_id=' . $client . '&profile_id=' . $pid : $editor);
+            $r['ok'] ? '/admin/config_revisions.php?client_id=' . $client . '&profile_id=' . $pid : $editor);
 
     case 'config_profile_delete':
         $r = rivetSecApi($ctx, 'DELETE', array_merge($base, ['profiles', $pid]), $q);
-        rivetRmmAutoDone($r, 'Profile deleted.', '/agent/config_profiles.php?client_id=' . $client);
+        rivetRmmAutoDone($r, 'Profile deleted.', '/admin/config_profiles.php?client_id=' . $client);
 
     case 'config_revision_approve':
     case 'config_revision_reject':
         $verb = $action === 'config_revision_approve' ? 'approve' : 'reject';
         $r = rivetSecApi($ctx, 'POST', array_merge($base, ['revisions', $rid, $verb]), [], ['client_id' => $client, 'reason' => rivetRmmAutoStr('reason', 200)]);
-        rivetRmmAutoDone($r, $verb === 'approve' ? 'Revision approved.' : 'Revision rejected.', '/agent/config_approvals.php?client_id=' . $client);
+        rivetRmmAutoDone($r, $verb === 'approve' ? 'Revision approved.' : 'Revision rejected.', '/admin/config_approvals.php?client_id=' . $client);
 
     case 'config_deployment_create':
         $ids = static function (string $k): array {
@@ -89,7 +89,7 @@ switch ($action) {
             rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a revision and at least one computer.'], '', $ret);
         }
         $r = rivetSecApi($ctx, 'POST', array_merge($base, ['deployments']), [], ['client_id' => $client, 'revision_id' => $rid, 'device_ids' => $devs, 'test_device_ids' => array_values(array_intersect($ids('test_device_ids'), $devs))]);
-        rivetRmmAutoDone($r, 'Draft deployment created. Open it to start.', $r['ok'] ? '/agent/config_deployments.php?client_id=' . $client . '&deployment_id=' . (int) ($r['data']['id'] ?? 0) : $ret);
+        rivetRmmAutoDone($r, 'Draft deployment created. Open it to start.', $r['ok'] ? '/admin/config_deployments.php?client_id=' . $client . '&deployment_id=' . (int) ($r['data']['id'] ?? 0) : $ret);
 
     case 'config_deployment_start':
     case 'config_deployment_promote':
@@ -103,9 +103,9 @@ switch ($action) {
             rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a deployment' . ($dev < 1 && in_array($verb, ['retry', 'rollback'], true) ? ' and a computer' : '') . '.'], '', $ret);
         }
         $r = rivetSecApi($ctx, 'POST', array_merge($base, ['deployments', $did, $verb]), [], ['client_id' => $client] + ($dev > 0 ? ['device_id' => $dev] : []));
-        $to = '/agent/config_deployments.php?client_id=' . $client . '&deployment_id=' . $did;
+        $to = '/admin/config_deployments.php?client_id=' . $client . '&deployment_id=' . $did;
         if ($verb === 'rollback' && $r['ok'] && isset($r['data']['rollback_deployment_id'])) {
-            $to = '/agent/config_deployments.php?client_id=' . $client . '&deployment_id=' . (int) $r['data']['rollback_deployment_id'];
+            $to = '/admin/config_deployments.php?client_id=' . $client . '&deployment_id=' . (int) $r['data']['rollback_deployment_id'];
         }
         rivetRmmAutoDone($r, ['start' => 'Deployment started.', 'promote' => 'Promoted to the remaining computers.', 'cancel' => 'Deployment canceled.', 'retry' => 'Retry queued.', 'rollback' => 'Rollback started.'][$verb], $to);
 

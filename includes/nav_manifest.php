@@ -55,8 +55,8 @@ function rivetNavUrls(): array
         ]],
         'modules' => ['url' => '/admin/modules.php', 'icon_fa' => 'fa-toggle-on'],
         'configuration' => ['icon_fa' => 'fa-sliders-h', 'tabs' => [
-            'profiles' => '/agent/config_profiles.php', 'editor' => '/agent/config_editor.php', 'revisions' => '/agent/config_revisions.php',
-            'approvals' => '/agent/config_approvals.php', 'deployments' => '/agent/config_deployments.php', 'drift' => '/agent/config_drift.php',
+            'profiles' => '/admin/config_profiles.php', 'editor' => '/admin/config_editor.php', 'revisions' => '/admin/config_revisions.php',
+            'approvals' => '/admin/config_approvals.php', 'deployments' => '/admin/config_deployments.php', 'drift' => '/admin/config_drift.php',
         ]],
         'price_quotes' => ['url' => '/agent/price_quotes.php', 'icon_fa' => 'fa-file-invoice-dollar', 'aliases' => ['price_quote.php' => null]],
     ];
