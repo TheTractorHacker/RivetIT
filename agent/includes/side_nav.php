@@ -391,14 +391,11 @@ foreach ($section_pages as $key => $pages) {
                         <span class="nav-link-title">Infrastructure</span>
                     </a>
                     <div class="dropdown-menu<?php echo $section_open['infrastructure'] ? ' show' : ''; ?>" id="nav-group-infrastructure">
-                        <a href="/agent/assets.php" class="dropdown-item<?php if ($current_page == "assets.php" || $current_page == "asset_details.php") { echo " active"; } ?>">
-                            <span class="dropdown-item-icon"><i class="fas fa-desktop"></i></span>
-                            <span class="text-truncate">Assets</span>
-                        </a>
-                        <?php if (itflow_can_assets(3)) { ?>
-                        <a href="/agent/asset_trash.php" class="dropdown-item<?php if ($current_page == "asset_trash.php") { echo " active"; } ?>">
-                            <span class="dropdown-item-icon"><i class="fas fa-trash"></i></span>
-                            <span class="text-truncate">Asset Trash</span>
+                        <?php require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php'; foreach (rivetNavSidebarEntries('infrastructure') as $nav_m) { // Assets: one entry (Active / Trash tabs, Source filter) from the RivetCore navigation manifest
+                            $nav_m_active = in_array($current_page, $nav_m['pages'], true); ?>
+                        <a href="<?php echo nullable_htmlentities($nav_m['url']); ?>" class="dropdown-item<?php echo $nav_m_active ? ' active' : ''; ?>"<?php echo $nav_m_active ? ' aria-current="page"' : ''; ?>>
+                            <span class="dropdown-item-icon"><i class="fas <?php echo nullable_htmlentities($nav_m['icon']); ?>"></i></span>
+                            <span class="text-truncate"><?php echo nullable_htmlentities($nav_m['label']); ?></span>
                         </a>
                         <?php } ?>
                     </div>
@@ -412,14 +409,11 @@ foreach ($section_pages as $key => $pages) {
                         <span class="nav-link-title">Infrastructure</span>
                     </a>
                     <div class="dropdown-menu<?php echo $section_open['infrastructure'] ? ' show' : ''; ?>" id="nav-group-infrastructure">
-                        <a href="/agent/assets.php" class="dropdown-item<?php if ($current_page == "assets.php") { echo " active"; } ?>">
-                            <span class="dropdown-item-icon"><i class="fas fa-desktop"></i></span>
-                            <span class="text-truncate">Assets</span>
-                        </a>
-                        <?php if (itflow_can_assets(3)) { ?>
-                        <a href="/agent/asset_trash.php" class="dropdown-item<?php if ($current_page == "asset_trash.php") { echo " active"; } ?>">
-                            <span class="dropdown-item-icon"><i class="fas fa-trash"></i></span>
-                            <span class="text-truncate">Asset Trash</span>
+                        <?php require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php'; foreach (rivetNavSidebarEntries('infrastructure') as $nav_m) { // Assets: one entry (Active / Trash tabs, Source filter) from the RivetCore navigation manifest
+                            $nav_m_active = in_array($current_page, $nav_m['pages'], true); ?>
+                        <a href="<?php echo nullable_htmlentities($nav_m['url']); ?>" class="dropdown-item<?php echo $nav_m_active ? ' active' : ''; ?>"<?php echo $nav_m_active ? ' aria-current="page"' : ''; ?>>
+                            <span class="dropdown-item-icon"><i class="fas <?php echo nullable_htmlentities($nav_m['icon']); ?>"></i></span>
+                            <span class="text-truncate"><?php echo nullable_htmlentities($nav_m['label']); ?></span>
                         </a>
                         <?php } ?>
                         <a href="/agent/locations.php" class="dropdown-item<?php if ($current_page == "locations.php") { echo " active"; } ?>">
