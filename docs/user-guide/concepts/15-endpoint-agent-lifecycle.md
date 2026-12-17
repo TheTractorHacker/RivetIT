@@ -87,7 +87,7 @@ A 64-character random credential, valid 365 days. RivetIT stores only its hash. 
 - Each check-in has a number, so a repeated delivery is not counted twice. Limit: 40 check-ins per minute per device, counted in Redis; without Redis this limit is not applied. The jobs (120 per minute), update (60 per minute) and download (10 per hour) limits work the same way. The body is capped at 1 MiB.
 - Under heavy load RivetIT lengthens the interval, and at the highest load level answers `503` with a delay.
 - A reading outside a believable range (a CPU above 100 percent) is treated as missing, never stored as zero.
-- The reply carries the signed list of checks to run, the next interval, how many jobs wait and any update offer. See [Agent updates and rollout](16-agent-updates-and-rollout.md). In this beta no screen changes a device's ring or clears its failed-update list; the ring is set at enrollment (see that page for the exact rules).
+- The reply carries the signed list of checks to run, the next interval, how many jobs wait and any update offer. See [Agent updates and rollout](16-agent-updates-and-rollout.md). In this beta no screen changes a device's ring; the ring is set at enrollment. A device that reported a failed update shows it on the Devices table, where **Clear failed updates** forgets it, and the asset page has an **Agent update** line with a **Push now** button (see that page for the exact rules).
 
 ### Jobs
 

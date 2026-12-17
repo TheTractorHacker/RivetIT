@@ -1,6 +1,6 @@
 # RivetIT user guide
 
-How each part of RivetIT works, one topic per page, with screenshots. This guide describes release **26.10** (the beta line), updated to **26.10.91** (database version 2.6.254), of RivetIT, an internal IT operations platform: service desk, documentation, assets, training, managed devices, reporting, an employee portal, automation and administration.
+How each part of RivetIT works, one topic per page, with screenshots. This guide describes release **26.10** (the beta line), updated to **26.10.91** (database version 2.6.257), of RivetIT, an internal IT operations platform: service desk, documentation, assets, training, managed devices, reporting, an employee portal, automation and administration.
 
 Every page has the same shape: what the feature is for, where to find it, who can use it, a screenshot tour with numbered call-outs, step-by-step tasks, a reference section and tips. If you only want pictures, the [visual tour](visual-tour.md) shows every area on one page.
 
@@ -67,7 +67,7 @@ Read the pages in the order shown. Each row lists the pages that role needs most
 
 | Page | What it covers |
 |---|---|
-| [Projects and tasks](20-projects-and-tasks.md) | Projects, milestones, the task board and task details. |
+| [Projects and tasks](20-projects-and-tasks.md) | Projects, milestones, the task board and task details, and your private My to-do list. |
 | [Calendar and appointments](21-calendar-and-appointments.md) | The shared calendar and ticket appointments. |
 | [Departments and people](22-departments-and-people.md) | Departments, their workspaces, people, moving and archiving. |
 | [People import, lifecycle workflows and org chart](23-people-import-lifecycle-workflows-and-org-chart.md) | Importing people, onboarding and offboarding workflows. |

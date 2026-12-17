@@ -10,7 +10,7 @@ This is the second half of the Endpoint agent settings reference. Part 1 ([Overv
 
 *Figure 6: The Inventory and logs tab (a very long page; the picture shows the top, the log collection and scale cards continue below).*
 
-Only the two marked fields are in the scan; the other cards (change monitoring presets, log sources, scale, partitioning, external store, data store) are built by their own include files and are listed here without markers.
+Only the two marked fields are in the scan; the other cards (change monitoring presets, log sources, scale, metric storage and partitioning, external store, data store) are built by their own include files and are listed here without markers.
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|
@@ -28,7 +28,8 @@ Only the two marked fields are in the scan; the other cards (change monitoring p
 | **Limit check-ins per department**, **Burst**, **Refill** | Off; suggested from your largest department | A token bucket per department. Both numbers must be above 0 for the limit to apply. |
 | **Do not refresh an unchanged check more often than (seconds)** | 0 (every check-in) | Saves one database write per check per check-in on a big fleet when above 0 (maximum 3,600). |
 | **Send extra health details (memory, disks, per-core, battery)** | On | Fills the Metrics tab charts. Turn off on very large fleets to reduce volume. |
-| **Days per partition**, **Partitions created in advance** | 1, 7 | Time partitioning of the check history, which is switched on with its own button. Set the span before enabling. |
+| **Days per partition**, **Partitions created in advance** | 1, 7 | Time partitioning of the check history on the MariaDB store, which is switched on with its own **Enable partitioning** button after **Check this server**. Set the span before enabling (1 to 7; the box turns read-only once a table is partitioned) and the advance count is 1 to 60. |
+| **Split the check history by day** (`pg_partitioning`, **Metric storage and partitioning** card, PostgreSQL store only) | Off | A switch with its own **Save**. Off: all rows sit in one default partition and expired rows are removed by batched deletes. On: removing an expired day drops one partition, which is cheaper on a very large install. Nothing is copied or locked when you turn it on; the next housekeeping run does the work, and turning it off later keeps the partitions that exist. The card replaces the probe and convert steps while the PostgreSQL store is active, and shows each table with its partition count and retention. Needs the PostgreSQL store, so it is not verified live. |
 | **Copy metric history to an external store** and its **Write address**, **Read address**, **Bearer token** | Off | A separate VictoriaMetrics-style database for very large installs. https only, public address, no credentials in the URL; the token is stored encrypted. Not verified live. |
 | **RMM data store** (Host, Port, Database, Role, Password, SSL mode, Schema, SSL root CA file, acknowledgements, **Purge the inactive store**) | MariaDB | Optional PostgreSQL store (beta). Save, test, switch and migrate are separate buttons; switching does not move history unless you migrate first. Needs PHP `pgsql` and a server, so it is not verified live. |
 

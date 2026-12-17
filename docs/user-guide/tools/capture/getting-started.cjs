@@ -330,6 +330,9 @@ async function departmentId(page, name) {
     {
       await goto(page, '/agent/clients.php');
       await assertClean(page, 'Departments');
+      // Open the Work group so My to-do (and its overdue badge) shows in the sidebar.
+      await page.click('a[href="#nav-group-work"]');
+      await page.waitForTimeout(400);
       await page.click('li.user-menu > a');
       await page.waitForSelector('li.user-menu .dropdown-menu.show');
       await page.waitForTimeout(300);

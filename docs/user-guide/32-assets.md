@@ -189,7 +189,9 @@ To add or change a port, use the interface's **...** menu or the **Interfaces** 
 
 ### Endpoint-managed assets
 
-When the asset is linked to a device managed by the built-in endpoint agent, a third-party RMM or Intune, a strip at the top shows its status (**Online** or **Offline**), the number of open alerts, the operating system, the last-seen time, CPU, RAM and disk gauges, and flags such as **Reboot required**, **Maintenance** and **Updates pending**. With the right permissions it also has **Connect**, **Reboot** and **Run Command** buttons. Tabs below the strip show the device's own pages. An asset moves department together with its device. These come from the integrations, not from this page; see [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md). Inventory sync fills make, model, operating system, CPU, RAM, IP and MAC addresses from the agent and the RMMs, so you rarely type them for managed devices.
+When the asset is linked to a device managed by the built-in endpoint agent, a third-party RMM or Intune, a strip at the top shows its status (**Online** or **Offline**), the number of open alerts, the operating system, the last-seen time, CPU, RAM and disk gauges, and flags such as **Reboot required**, **Maintenance** and **Updates pending**. With the right permissions it also has **Connect**, **Reboot** and **Run Command** buttons. Tabs below the strip show the device's own pages. The device panel loads after the rest of the page, so the asset opens faster and the check trends fill in a moment later. An asset moves department together with its device. These come from the integrations, not from this page; see [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md). Inventory sync fills make, model, operating system, CPU, RAM, IP and MAC addresses from the agent and the RMMs, so you rarely type them for managed devices.
+
+Under the device's facts an **Agent update** line says whether the device is offered the newest endpoint agent and, when it is not, why: it is on a different update ring, outside the rollout percent, marked failed, below the minimum version, has no build for its operating system or architecture, has no https service URL, or agent updates are switched off. When the cause is the ring, the rollout percent, a failed mark or a minimum version, a **Push X now** button (X is the version) offers that version on the device's next check-in whatever the ring and rollout percent say, and clears the failed mark. The push is written to the audit log as **Agent Update Pushed**. The line needs a RivetCore version that supports it (rc.83 or later); on an older one it stays hidden and nothing else on the page changes.
 
 A technician with RMM **Modify** can give a device a **Custom name** with the pencil beside it in the **Overview** tab. The hostname stays in its own row; the custom name is a display name only, up to 100 characters, and no sync overwrites it. Clearing it brings the hostname back. The RMM lists, the dashboard, the script picker and a ticket's asset card show the custom name in bold with the hostname small beside it. See [Managed devices overview and alerts](50-managed-devices-overview-and-alerts.md).
 
@@ -252,14 +254,14 @@ The **History** tab of the Edit pop-up lists every change made to the asset.
 An asset passes through up to three states: active, **archived** and **in the Trash**. Nothing is lost until the Trash is emptied.
 
 1. Click the **...** button on the row and choose **Archive** (Modify). Archive keeps everything and hides the asset from normal lists. You can also use the bulk **Archive** action or **Archive asset** in the [Manage menu](#the-manage-menu) of the asset page.
-2. Click **Archived** to see archived assets. The row menu then offers **Edit**, **Copy**, **Restore** and **Move to Trash**.
+2. Click **Archived** to see archived assets. The row menu then offers **Edit**, **Copy**, **Restore** (Modify) and **Move to Trash** (Full).
 3. **Restore** (or **Unarchive asset** on the asset page) puts the asset back in the list.
 
 ![Archived assets with the row menu open](images/infrastructure/20-archived-assets.png)
 
 *Figure 22 — The archived view.*
 
-The **...** menu's **Archive**, **Restore** and **Move to Trash** entries are shown to administrators and to custom roles. The built-in Technician and Accountant roles do not see them there; they use the bulk actions or the Manage menu on the asset page instead.
+The **...** menu follows the same permission levels as the rest of the page: **Archive** and **Restore** show for anyone with Modify on Assets, and **Move to Trash** shows for Full. Technicians with Modify therefore see **Archive** and **Restore** in the row menu; the bulk actions and the Manage menu on the asset page offer the same entries.
 
 **An archived asset's endpoint agent keeps working.** Archive no longer retires the agent at once. If the asset is still archived 30 days later, the daily job retires the agent (its credential is revoked, queued jobs are cancelled, monitoring stops). Unarchiving before then cancels that. To cut the agent now, use **Retire device** in the Manage menu. **Unarchive never brings a retired or revoked agent back**; the computer must be enrolled again.
 

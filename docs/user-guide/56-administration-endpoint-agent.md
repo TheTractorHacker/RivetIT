@@ -26,11 +26,11 @@ The **Endpoint agent** settings page is the control room for the built-in RivetI
 
 *Figure 1 — The Overview tab. An orange dot on a tab title means that tab needs attention (for example a missing agent program).*
 
-The page header shows an **On/Off** badge and four counters: **Online**, **Offline**, **Stale** (no contact for 7 days or more) and **Never** (enrolled but no check-in yet). Below it are nine tabs:
+The page header shows an **On/Off** badge and a legend of four compact status badges with a counter each: **Online**, **Offline**, **Stale** (no contact for 7 days or more) and **Never** (enrolled but no check-in yet). Below it are nine tabs:
 
 | Tab | What lives there |
 |---|---|
-| **Overview** | The **RMM module** master switch with a feature preset, **Service and defaults**, **Operating systems** (allow Linux), **Waiting for approval**, and the **Devices** table with **Rotate**, **Revoke** and **Retire**. |
+| **Overview** | The **RMM module** master switch with a feature preset, **Service and defaults**, **Operating systems** (allow Linux), **Waiting for approval**, and the **Devices** table with **Rotate**, **Revoke**, **Retire** and, for a device whose last agent update failed, **Clear failed updates**. |
 | **Agent updates** | Agent releases from GitHub, building a new version, **Agent binaries**, hosted Linux files, the MSI template and the per-department installer builder. |
 | **Checks** | The plain-language check schedule delivered to every agent. |
 | **Remote and Mesh** | Remote tools, the optional **Rivet Console**, file transfer and the MeshCentral connection (see [Remote access](54-remote-access-meshcentral-and-rivetpanel.md)). |
@@ -57,11 +57,11 @@ The page header shows an **On/Off** badge and four counters: **Online**, **Offli
 1. Open the **Agent updates** tab.
 2. Under **Agent binaries > Publish the agent** drop the Windows `.exe` (the x64 and ARM64 files together if you have both). The architecture is read from the file; the version comes from the file name unless you type one.
 3. Tick **Use for new installers (make current)** and choose **Also offer as an update**: **No**, **Pilot ring** or **Stable ring** (the drop-down is wider in 26.10.91).
-4. Press **Publish**. The table lists **Version**, **Arch**, **Size**, **SHA-256**, **State** and per-row **Make current**, **Offer as update** and **Deactivate**.
+4. Press **Publish**. The list shows one card per version, not one row per file. Each card has the version, a **Current**, **Available** or **Inactive** badge, and one chip per build ("Windows x64", "Windows arm64", "Linux amd64" and so on, each with its size and a check mark on the build that new installers use). **Make current**, **Offer as update** (with a ring and a rollout percentage, set once for the version), **Deactivate** and **Reactivate** act on every build of that version at once; the server still checks each build separately and reports any build it could not change. The SHA-256 and upload time of each build are behind **SHA-256 and upload time**. Only the current version, anything newer and the version before it are shown; the rest fold under **Older versions**. A line above the cards shows which agent version the enrolled devices run, for example "14 devices: 1.4.0 (14)". The old one-row-per-build table, with a **Platform** column, remains under **Advanced: per build** for acting on a single file, such as one bad arm64 build.
 
 ![Agent updates tab with the published agent binaries, hosted Linux files and the MSI template card](images/endpoints/56-02-tab-updates.png)
 
-*Figure 2 — Agent updates. The demo shows small stand-in files; a real install shows the executables built from the rivet-core release.*
+*Figure 2 — Agent updates (the Agent binaries cards are at the bottom of the tab). The demo shows small stand-in files; a real install shows the executables built from the rivet-core release.*
 
 The server checks the file header, machine type and that it is not already an installer, then stores it outside the web-served area. Linux files (`install-linux.sh` and `rivetit-agent-linux-amd64`/`arm64`) are hosted in the card below; without them the Linux tab of Add device says "not published". An optional **MSI template** (for Intune and Group Policy) is uploaded in its own card.
 
@@ -134,7 +134,7 @@ On the **Security and policy** tab:
 
 *Figure 7 — The Remote and Mesh tab: remote tools, the Rivet Console card, file transfer and the MeshCentral connection (see the [remote access guide](54-remote-access-meshcentral-and-rivetpanel.md)). Each card has its own Save button.*
 
-*New in 26.10.91:* the **Rivet Console** card (an optional Windows app that opens **Connect** without a second MeshCentral sign-in; off by default) sits between **Remote tools** and **File transfer**. It has the switch, **Public address of this site**, **Download link** and **Save Rivet Console settings**; the [remote access guide](54-remote-access-meshcentral-and-rivetpanel.md#the-rivet-console-card) explains it. Not verified with a real Windows PC.
+*New in 26.10.91:* the **Rivet Console** card (an optional Windows app that opens **Connect** without a second MeshCentral sign-in; off by default) sits between **Remote tools** and **File transfer**. It has the switch, **Public address of this site**, **Download link** and **Save Rivet Console settings**; the [remote access guide](54-remote-access-meshcentral-and-rivetpanel.md#the-rivet-console-card) explains it. The default download link points at the `rivet-console` repository (renamed from `rivet-mesh`); a link saved before the rename still works. Not verified with a real Windows PC.
 
 ![The Software deployment tab](images/endpoints/56-07-tab-software.png)
 
@@ -144,14 +144,19 @@ On the **Security and policy** tab:
 
 *Figure 9 — The Hypervisors tab: storage and snapshot thresholds and the alert choices.*
 
+### Clear a failed agent update
+
+When an update to a new agent version fails on a device (for example a checksum mismatch), the **Devices** table on the **Overview** tab shows a red line under its agent version, "Update to 1.4.1 failed" with the reason, and the device is not offered that version again. After you have dealt with the cause, press **Clear failed updates** in that row and confirm. The device is offered the version again on its next check-in if its ring and the rollout allow it. The button appears only on rows with a failure.
+
 ### Plan for a large fleet
 
 The **Inventory and logs** tab ends with the scale cards. Their defaults suit a small team; change them only when the **Performance and capacity** panel on the Agent fleet page tells you to.
 
 - **Read cache**: how long fleet counts are reused (15 s fresh, then stale for up to 300 s by default).
 - **Ingest workers** and **Spreading the load after an outage**: a warm start and a per-department check-in limit so a returning fleet does not stampede the server.
-- **Time partitioning of the check history** and the **External metric store** (a separate VictoriaMetrics database, only for very large installs).
+- **Metric storage and partitioning** (time partitioning of the check history; on MariaDB it has a probe and convert step, on PostgreSQL the switch described below) and the **External metric store** (a separate VictoriaMetrics database, only for very large installs).
 - **RMM data store**: MariaDB by default, with an optional **PostgreSQL** store (beta). The card offers **Save connection**, **Test connection**, **Switch**, **Migrate data** (with a dry run) and **Purge old store**. Once a connection is saved and its last test passed, the one-time PostgreSQL setup script folds away under a **Connected** line (one click opens it again). Switching does not move history unless you migrate first. PostgreSQL needs the PHP `pgsql` extension and a server, so it is UNVERIFIED LIVE in the demo.
+- **Metric storage and partitioning (PostgreSQL).** While the data store is PostgreSQL the card has no probe or convert step. It has the switch **Split the check history by day** with its own **Save** button. Off (the default): all rows sit in one default partition and expired rows are removed by batched deletes, which suits most installs. On: removing an expired day drops one partition, which is much cheaper on a large install (tens of thousands of devices). Turning it on copies and locks nothing at once; the next housekeeping run creates the next days of partitions (or TimescaleDB chunks) and drops the ones past retention. Turning it off later keeps the partitions that already exist. The demo runs MariaDB, so this switch is not shown in the screenshot and is written from the code.
 
 ![The Inventory and logs tab: software inventory, change monitoring, log collection and scale cards](images/endpoints/56-05-tab-inventory.png)
 
@@ -179,6 +184,7 @@ The menus and device pages are hidden, the agent service answers `503 module_dis
 - Turn on one optional part at a time and read its "Cost" note.
 - Do not rotate the signing key without a plan to re-enroll every device.
 - Leave **Live installs by schedule** off until you have read a few dry runs.
+- When a device shows **Update to x failed** in the Devices table, fix the cause first, then press **Clear failed updates** so it is offered that version again on its next check-in (if its ring and the rollout allow it).
 
 ## Related guides
 

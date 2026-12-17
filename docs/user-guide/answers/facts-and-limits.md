@@ -18,7 +18,7 @@ Most limits in RivetIT are either a setting an administrator can change or a fix
 | Fact | Value | Where it can change | Source page |
 |---|---|---|---|
 | Application version | beta 26.10.91 | Each release | [Upgrade and roll back](../operators/04-upgrade-and-rollback.md) |
-| Database version | 2.6.254. Steps are numbered 2.6.x. One run of the database update applies every pending step | Each release | [Upgrade and roll back](../operators/04-upgrade-and-rollback.md) |
+| Database version | 2.6.257. Steps are numbered 2.6.x. One run of the database update applies every pending step | Each release | [Upgrade and roll back](../operators/04-upgrade-and-rollback.md) |
 | Release channels | Production (follows the git branch `production`, called `main` before) or Beta | Administration, Maintenance, Update, card Release channel | [Upgrade and roll back](../operators/04-upgrade-and-rollback.md) |
 | PHP | The setup page checks for 8.2.0 or newer. The bare-metal installer installs 8.5. The Docker image uses 8.5 | Server | [Install on a server](../operators/02-install-baremetal.md) |
 | PHP extensions the setup page checks | mysqli, intl, curl, mbstring, gd, xml. The installer also adds zip and bcmath (the Docker image builds mysqli, pdo_mysql, gd, intl, zip, bcmath, opcache, mbstring and curl) | Server | [Install on a server](../operators/02-install-baremetal.md) |
@@ -54,7 +54,7 @@ Most limits in RivetIT are either a setting an administrator can change or a fix
 
 | Fact | Value | Where it can change | Source page |
 |---|---|---|---|
-| Staff password minimum length | 12 by default, range 12 to 128; a lower value is raised to 12 and a higher one is clamped to 128. A password is also refused when it is longer than 1024 characters, or when it is exactly the person's name, username, e-mail address or the part of the e-mail before the @. There are no other composition rules (no required digits, symbols or mixed case). The same minimum applies to portal passwords a person sets or resets. A portal password set by an administrator is not checked against the 12-character policy. The Department logins page requires at least 8 characters for a password an administrator types, on create and on every new password; the contact add and edit forms apply no length check, and only level 3 can type one. A typed portal password lets whoever knows it sign in to the portal as that contact | Sign-in policy, **Minimum length** | [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md) |
+| Staff password minimum length | 12 by default, range 12 to 128; a lower value is raised to 12 and a higher one is clamped to 128. A password is also refused when it is longer than 1024 characters, or when it is exactly the person's name, username, e-mail address or the part of the e-mail before the @. There are no other composition rules (no required digits, symbols or mixed case). The same minimum applies to portal passwords a person sets or resets. A portal password set by an administrator is not checked against the 12-character policy. The Department logins page requires at least 8 characters for a password an administrator types, on create and on every new password; the contact add and edit forms apply no length check, and only level 3 can type one. The New User and Edit User forms show the configured staff minimum in their hint (they printed a fixed 8 in older builds). A typed portal password lets whoever knows it sign in to the portal as that contact | Sign-in policy, **Minimum length** | [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md) |
 | Breached-password check | Off by default; when on, it checks a range of known breached passwords and lets the password through if the check cannot run | Sign-in policy | [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md) |
 | Who must use two-factor | Nobody (default), Administrators, or All agents | Sign-in policy, **Who must use two-factor** | [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md) |
 | Two-factor grace period | 7 days by default, 0 to 90. The per-user "require two-factor" flag has no grace period | Sign-in policy, **Grace period** | [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md) |
@@ -234,6 +234,10 @@ Most limits in RivetIT are either a setting an administrator can change or a fix
 | Agent update rings | Pilot or Stable. A pilot device is eligible for pilot and stable releases; a stable device for stable only | Set at enrollment (token or **Add device**); a policy **Update ring** changes the offer but the download re-checks the ring stored on the device; no screen changes a device's ring later | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
 | Rollout percentage | Bucket `crc32(device id | version) mod 100` below the percentage. 0 or less offers nobody; 100 or more everybody. Defaults: drop-zone Publish, Offer as update, single-file upload and manual form 10; Linux upload, GitHub release and Build 100. The bucket function is in the RivetCore package: documented in the reference chapter, not verified in this repository | Release row (percentage and Active flag) | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
 | Agent update safety | Offer signed with the instance key over the package checksum. Probation default 10 minutes, up to 3 start attempts, then rollback; the last 20 failed versions are kept per device (these numbers: not verified in this repository, RivetCore) | Fixed | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
+| Failed agent update memory | A device that reports a failed update will not be offered that version again; the list keeps the last 20 failed versions. Cleared per device by **Clear failed updates** (all its failed versions) or **Push** (the version pushed), and per operating system by offering the same build again | Devices table; device page | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
+| Agent binaries list | One card per version with a chip per build (operating system, architecture, size). Shown: the current version, anything newer and the version before it; the rest fold under **Older versions**. Whole-version buttons act on every build of the version; **Advanced: per build** acts on one file | Administration, Endpoint agent, Agent updates | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
+| Agent update line | Shown on the device page after the device has checked in; needs RivetCore rc.83 or later (older Core hides it). **Push X now** appears for four causes (ring, rollout percent, failed mark, minimum version) and needs administrator rights | Device page | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
+| Execution control list | Lists active and lifted suspensions (up to 100); a lifted one shows who lifted it and why, and has no **Resume** | RMM, Execution control | [Endpoint agent lifecycle](../concepts/15-endpoint-agent-lifecycle.md) |
 | Patch rings | Delays in days for automatic approval: pilot 0, broad 7, last 14 (you can add more). Unrelated to agent update rings | Patching | [Patching](../53-patching-software-logs-and-hypervisors.md) |
 | Device metrics retention | Raw 14 days, hourly 90 days, daily kept forever (defaults; settings exist) | Device metrics settings | [Data retention: Archive, Trash and Delete](../concepts/14-data-retention-archive-trash-delete.md) |
 | Windows patch installs | The Windows install path has never been run on a real machine (the read-only scan has). Treat the first install as a test | n/a | [Endpoint agent lifecycle](../concepts/15-endpoint-agent-lifecycle.md) |
@@ -271,11 +275,20 @@ Most limits in RivetIT are either a setting an administrator can change or a fix
 | Scheduled report CSV link | 64-character token, only its hash stored; expires after 7 days; any number of downloads | Fixed | [Portal and guest access](../concepts/04-portal-and-guest-access.md) |
 | Portal data per person | Any contact: own tickets, own devices, knowledge base. Primary or technical contact: whole department's tickets, assets and more. Portal role manager or supervisor lands on Training | Department login settings | [Portal and guest access](../concepts/04-portal-and-guest-access.md) |
 
+## My to-do list
+
+| Fact | Value | Where it can change | Source page |
+|---|---|---|---|
+| Who may use it | Technician and administrator accounts with at least Read on Tickets, assets & docs; never a module-only login. No switch; needs database 2.6.257 and RivetCore rc.83 or later | Administration, Roles | [Projects and tasks](../20-projects-and-tasks.md#your-own-to-do-list) |
+| Privacy | A to-do is a task with an owner and no project or ticket. Only the owner opens it; administrators and the API get "Task not found" | Fixed | [Projects and tasks](../20-projects-and-tasks.md#your-own-to-do-list) |
+| Views and statuses | List, Board, Schedule, Calendar. Board lanes: To do, In progress, Back burner, Done. **Back Burner** is for personal to-dos only and **Blocked** for project tasks only. The star is High priority | Fixed | [Projects and tasks](../20-projects-and-tasks.md#your-own-to-do-list) |
+| Deleting a to-do | Deleting one also deletes its subtasks. **Clear done** removes the Done items after a confirmation | Fixed | [Projects and tasks](../20-projects-and-tasks.md#your-own-to-do-list) |
+
 ## Retention and deletion
 
 | Fact | Value | Where it can change | Source page |
 |---|---|---|---|
-| Asset Trash period | 30 days, fixed. After 30 days archived (not in Trash) the agent is retired; after 30 days in Trash the agent is revoked and the asset deleted. Up to 100 assets per run | Not a setting | [Data retention: Archive, Trash and Delete](../concepts/14-data-retention-archive-trash-delete.md) |
+| Asset Trash period | 30 days, fixed (unchanged in this beta). After 30 days archived (not in Trash) the agent is retired; after 30 days in Trash the agent is revoked and the asset deleted. Up to 100 assets per run | Not a setting | [Data retention: Archive, Trash and Delete](../concepts/14-data-retention-archive-trash-delete.md) |
 | Log retention | Activity log, App log, sign-in log, event-rule run log, webhook delivery log and finished jobs: 90 days by default; 0 keeps forever | Settings, Security or Compliance, **Log retention** | [Data retention: Archive, Trash and Delete](../concepts/14-data-retention-archive-trash-delete.md) |
 | Audit trail retention | 365 days by default; 0 keeps forever; RivetCore raises the value to a floor (1 to 89 to 90, and preset minimums 365 and HIPAA 2190: not verified in this repository). The settings form accepts 0 to 36500; a preset is a floor and 0 is always allowed | Administration, Compliance | [The audit log and the hash chain](../concepts/06-audit-log-and-chain.md) |
 | Other automatic deletion | Queued webhooks 30 days; dismissed notifications 90 days after dismissal; sign-in address recognition 31 days after last sign-in; domain history keeps the newest 25 entries per domain | Fixed | [Data retention: Archive, Trash and Delete](../concepts/14-data-retention-archive-trash-delete.md) |
@@ -332,7 +345,7 @@ Rows added or re-checked for this page, beyond the concept pages they link to.
 
 | Row | Code |
 |---|---|
-| Application and database version | includes/app_version.php; admin/database_updates.php (the 2.6.254 step) |
+| Application and database version | includes/app_version.php; admin/database_updates.php (the 2.6.257 step) |
 | Password, idle, grace, vault defaults | includes/security_policy.php, function secSettingDefaults |
 | Session length floor and cap | includes/security_sessions.php |
 | Address lockout 15 and 60 | login.php (near the top) |

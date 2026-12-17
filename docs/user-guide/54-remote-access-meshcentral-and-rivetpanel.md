@@ -56,7 +56,7 @@ The **Rivet Console** is an optional Windows app (it registers the `rivetconsole
 
 - **Offer the Rivet Console on the Connect button** (`remote_console`): the switch.
 - **Public address of this site** (`console_public_url`): the `https://` address technician PCs use to reach RivetIT, with no path or user name. The app redeems its one-time link there, so the address is never taken from the browser request. Until it is set, launches are refused and the card says so.
-- **Download link** (`console_download_url`): where **Download Rivet Console** points. `https://` only; leave it empty to use the project's releases page.
+- **Download link** (`console_download_url`): where **Download Rivet Console** points. `https://` only; leave it empty to use the project's releases page. The default is the `rivet-console` repository's latest release (`https://github.com/TheTractorHacker/rivet-console/releases/latest`). The repository was renamed from `rivet-mesh`; a link saved before the rename still works, because GitHub redirects it, and is accepted without a message.
 - **Save Rivet Console settings**: this card has its own Save button. Saving is audited.
 
 The card adds no new permission: who may connect, the department limits and the audit log are the same as for the MeshCentral launch. MeshCentral itself must already work with an `https://` address, and the technician needs an existing MeshCentral account; RivetIT does not create them. The technical notes are in `docs/CONSOLE_CONNECT.md` in the repository. **Not verified:** the app was not installed or run for this guide.

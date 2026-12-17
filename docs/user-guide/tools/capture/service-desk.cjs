@@ -644,8 +644,8 @@ async function openCard(page, id) {
     ]);
     await shot(page, `${G}/45-admin-service-catalog`);
     await clearCallouts(page);
-    // The item pop-up is a fixed 720 px wide, so its two wide tables are cramped on screen: show the top (name, tile group, ticket
-    // category, priority) and the Approval + Risk rules part, which read well, and describe the rest in the text.
+    // The item pop-up opens at extra-large size (about 1140 px): show the top (name, tile group, ticket
+    // category, priority) and the Approval + Risk rules part; the rest is described in the text.
     await page.setViewportSize({ width: 1440, height: 3400 });
     await openModal(page, 'a[data-modal-url*="service_catalog_item_edit"]:has-text("Order a laptop or workstation")', { wait: 1800 });
     const regions = await page.evaluate(() => {

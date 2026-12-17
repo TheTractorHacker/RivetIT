@@ -33,7 +33,7 @@ Since 26.10.88 a new RivetIT install handles hiring and leaving with **tickets**
 
 | | Switch **off** (default) | Switch **on** |
 |---|---|---|
-| Onboarding and Offboarding templates | Stay in the list but cannot be started: not from a person's page, **Start workflow**, **New from workflow...**, **Start for many people**, an event rule, or an approved HR request. People import still shows its "Also start an onboarding workflow" box, but every start is refused and reported as a problem in the import summary. | Work as described in this guide. |
+| Onboarding and Offboarding templates | Stay in the list but cannot be started: not from a person's page, **Start workflow**, **New from workflow...**, **Start for many people**, an event rule, or an approved HR request. **People import** does not show its "Also start an onboarding workflow" box, and the template pickers on **Start workflow**, **New from workflow...** and **Start for many people** list only templates that can be started. | Work as described in this guide. |
 | Employee portal | **Request onboarding** and the onboarding and offboarding **HR requests** are hidden. **Request something** gets two items, **New hire** and **Leaver**, each a short form that opens a ticket (edit them under **Service Catalog**). | **Request onboarding** (if **Allow onboarding requests from the portal** is on) and HR requests for onboarding and offboarding appear. |
 | Role change and Department transfer | Keep working. | Keep working. |
 
@@ -77,7 +77,7 @@ Things to know:
 - **An update changes only the columns that have a value.** A blank cell keeps what is stored (earlier versions blanked it). Name, email and department are always written, so check the `department` of existing people.
 - Importing an existing person with a different `department` moves them to that department. For one person, **Move department** on the People list is simpler (see [Departments and people](22-departments-and-people.md#move-a-person-to-another-department)).
 - Imported people have no **Department / Group** text, are not primary contacts and get no portal login.
-- If the file contains new people and an active onboarding template exists, the preview offers **Also start an onboarding workflow for the N new person(s)**. It applies only to people this import created, and a template with a required onboarding-form question cannot be used here; use [Start for many people](#start-a-workflow-for-many-people).
+- If the file contains new people, an active onboarding template exists and the [onboarding and offboarding switch](#onboarding-and-offboarding-workflows-or-tickets) is on, the preview offers **Also start an onboarding workflow for the N new person(s)**. It applies only to people this import created, and a template with a required onboarding-form question cannot be used here; use [Start for many people](#start-a-workflow-for-many-people). With the switch off the box is not shown at all.
 - Each row that creates a hire, a leaver, a new job title or a department move is checked for [automatic workflow starts](#start-workflows-automatically).
 - Previewing and approving are both recorded in the audit log.
 
@@ -240,6 +240,8 @@ A simple checklist, with no advanced options, looks like this:
 
 **Service Desk → Workflows** lists every employee workflow in the company (the ones for departments you can access), newest first, up to 300 rows.
 
+On a phone or other narrow screen the list sits in a scrolling wrapper: swipe the table sideways to reach the columns on the right, including the row's **Open** button. The page itself does not scroll sideways.
+
 ![The Workflows page with filters, the Start workflow button and a row's Open button](images/organization/35-workflows-page.png)
 
 *Figure 14 — Search (1), status filter (2), type filter (3), **Start workflow** (4), **Edit templates** (5) and **Open** (6).*
@@ -271,13 +273,13 @@ It behaves exactly like **Start** on the person's page: the tasks are created fo
 
 ## Start a workflow for many people
 
-Open **Employee workflow templates** → **Start for many people**.
+Open **Employee workflow templates** → **Start for many people**. The page is titled **Start a workflow for many people**, and its breadcrumb (Tags & categories → Start a workflow for many people) uses the same words.
 
 ![Start a workflow for many people](images/organization/32-bulk-start.png)
 
 *Figure 17 — The template (1), email addresses or CSV text (2), **Preview** (3).*
 
-1. Choose an active template.
+1. Choose an active template. The list holds only templates that can be started: with the [onboarding and offboarding switch](#onboarding-and-offboarding-workflows-or-tickets) off, Onboarding and Offboarding templates are not listed, so you see Role change and Department transfer templates. If none can be started, the page says there is no active workflow template yet.
 2. Paste email addresses, one per line, or upload a CSV with an `email` column (plus one column per onboarding-form question, named by its field).
 3. Click **Preview**. Each row shows **Start**, **Skip** (the person already has the workflow open) or **Problem** (an unknown or ambiguous email, a missing answer). Nothing is guessed.
 4. Click **Start N workflow(s)**. At most 200 people per batch; each row is checked again when you confirm.

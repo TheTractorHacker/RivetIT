@@ -75,17 +75,29 @@ The **Device Sync** tab has **Intune Devices Module** (shows the menu entry, ind
 
 ManageEngine Mobile Device Manager Plus is read-only: RivetIT lists your managed phones and tablets and links each to an asset (by serial number, then IMEI or UDID, then name), optionally creating a Phone or Tablet asset when there is none. It never locks or wipes a device. The page shows counters (**Linked devices**, **Not compliant or lost**, **Not seen in 7+ days**, **Unmatched (need review)**), a platform breakdown, the tabs **Linked devices**, **Needs review**, **Mapping** and **Users to contacts**, filters, and per-device battery and last contact. In the review list you choose **Link**, **Create asset** or **Ignore** (and **Restore to review**).
 
+![The Needs review tab with Link, Create asset and Ignore on each device](images/endpoints/55-05b-mdm-needs-review.png)
+
+*Figure 7 — Mobile devices > Needs review: **Link** and **Create asset** share one width, and **Ignore** sits on its own line under them.*
+
+Each row shows the device, why it matched no asset, its user and last contact. In the **Action** column, the first line picks an existing asset (**Link to existing asset...**) and **Link** attaches the device to it. The second line picks a department (or **No department**) and **Create asset** adds a new asset. **Ignore** hides the device; **Show ignored** lists the hidden ones, where **Restore to review** brings a device back.
+
+![The Users to contacts tab with search, status and Filter on one line](images/endpoints/55-05c-mdm-users-to-contacts.png)
+
+*Figure 8 — Mobile devices > Users to contacts: search box, status list and **Filter** on one line, **Rescan users** at the right.*
+
+**Users to contacts** matches each MDM user to a contact by e-mail address: a user matches when exactly one live contact has that e-mail (exact, ignoring case). Search by user name or e-mail, pick a status (for example **Needs mapping**) and press **Filter**. **Rescan users** re-reads the MDM users. Mappings are only recorded; no asset is changed.
+
 Setup is the **ManageEngine Mobile Device Manager Plus** card of the Device Sync tab: **Edition** (on-premises with an API key, cloud with a Zoho sign-in, or an MSP edition that maps each customer to a department), data centre, sync interval, stale days and automatic asset creation. **UNVERIFIED LIVE.**
 
 ### Network and UniFi
 
 ![The Network page](images/endpoints/55-06-network.png)
 
-*Figure 7 — Network: firewalls, switches and access points with online or offline status and alerts, and **Sync Firewalls** for Sophos Central.*
+*Figure 9 — Network: firewalls, switches and access points with online or offline status and alerts, and **Sync Firewalls** for Sophos Central.*
 
 ![UniFi settings with controllers, sync log and site mappings](images/endpoints/55-07-settings-unifi.png)
 
-*Figure 8 — Administration > Integrations > UniFi.*
+*Figure 10 — Administration > Integrations > UniFi.*
 
 The UniFi integration syncs access points and switches to **Assets**, Wi-Fi SSIDs to **Credentials** and networks (VLANs and subnets) to **Networks**. UniFi sites are matched to departments by name, ignoring case. Add each **controller** (name, host and port, API key), then **Test**, **Sync Now** and **Sites**. The **Recent Sync Log** shows created, updated and removed counts for devices, Wi-Fi and networks, and any error (a controller that was unreachable). The **Site → Department Mappings** card fixes a site that does not match by name.
 
@@ -95,7 +107,7 @@ The **Backups** page (sidebar) is titled **Backup Dashboard** and has five read-
 
 ![The Backup Dashboard, Overview tab](images/endpoints/55-08-backup-dashboard.png)
 
-*Figure 9 — Backups > Overview: counts of **Healthy**, **Warnings**, **Failed** and **Unknown** devices and one row per device with its last backup, size and error.*
+*Figure 11 — Backups > Overview: counts of **Healthy**, **Warnings**, **Failed** and **Unknown** devices and one row per device with its last backup, size and error.*
 
 | Tab | What it shows |
 |---|---|
@@ -109,29 +121,29 @@ The success rate is succeeded divided by succeeded, warnings and failed; running
 
 ![The Jobs tab with filters, success-rate cards and a job table](images/endpoints/55-10-backups-jobs.png)
 
-*Figure 10 — Backups > Jobs.*
+*Figure 12 — Backups > Jobs.*
 
 ![A single backup job with its log](images/endpoints/55-11-backup-job-detail.png)
 
-*Figure 11 — A job's page: details, the job log (warnings and errors first) and a **Close** button back to the list.*
+*Figure 13 — A job's page: details, the job log (warnings and errors first) and a **Close** button back to the list.*
 
 ![The Storage tab](images/endpoints/55-12-backups-storage.png)
 
-*Figure 12 — Backups > Storage.*
+*Figure 14 — Backups > Storage.*
 
 ![The Devices tab](images/endpoints/55-13-backups-devices.png)
 
-*Figure 13 — Backups > Devices.*
+*Figure 15 — Backups > Devices.*
 
 ![The Verification tab](images/endpoints/55-14-backups-verification.png)
 
-*Figure 14 — Backups > Verification.*
+*Figure 16 — Backups > Verification.*
 
 The four new tabs use the Comet admin API calls listed in `docs/COMET_BACKUPS.md`; field shapes follow Comet's SDK and an unexpected shape shows an empty state, not an error page. The demo answers them from a small mock server, so the numbers are sample data. **Not verified against a live Comet server.**
 
 ![Comet Backup settings](images/endpoints/55-09-settings-comet.png)
 
-*Figure 15 — Administration > Integrations > Backups.*
+*Figure 17 — Administration > Integrations > Backups.*
 
 The **Backups** tab of Integrations has two cards:
 
@@ -152,7 +164,7 @@ The **Backups** tab of Integrations has two cards:
 ### Review mobile devices that matched no asset
 
 1. **Mobile devices > Needs review**.
-2. For each device pick the asset and **Link**, or **Create asset**, or **Ignore**.
+2. For each device pick the asset and press **Link**, or pick a department and press **Create asset**, or press **Ignore**.
 3. Use **Mapping** and **Users to contacts** to tie MDM groups to departments and MDM users to contacts.
 
 ### Check why a backup failed

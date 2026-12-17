@@ -405,6 +405,25 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await snap(page, '51-17-device-run-as', { tall: true });
     });
 
+    // --- RivetIT beta after 26.10.91: the Agent update line with Push button (needs RivetCore rc.83) and the failed-update note on Administration > Devices.
+    // Both need a device that skipped an agent version after a failed update (the demo seed does not leave one: set update_state_json of DT-SALES-34 to
+    // {"failed_versions":["1.4.0"],"last":{"detail":"checksum mismatch after download"}} and its agent_version to 1.3.2 before this runs, and put it back afterwards).
+    await step('51-19', async () => {
+      await goto(page, await deviceUrl(page, 'DT-SALES-34'));
+      await page.waitForSelector('#rmm-update-line:not([hidden])', { timeout: 10000 });
+      await clean(page, 'device page agent update line');
+      await co(page, [{ css: '#rmm-update-line', n: 1, side: 'tl' }, { t: 'Push 1.4.0 now', tag: 'button', n: 2, side: 'tr' }]);
+      await page.locator('#rmm-update-line').scrollIntoViewIfNeeded();
+      await snap(page, '51-19-device-agent-update');
+    });
+    await step('51-20', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'overview');
+      await page.locator('#devices').scrollIntoViewIfNeeded();
+      await co(page, [{ t: 'Update to 1.4.0 failed', tag: 'div', n: 1, side: 'tr' }, { t: 'Clear failed updates', tag: 'button', n: 2, side: 'tl' }]);
+      await snap(page, '51-20-fleet-failed-update', { selector: '#devices' });
+    });
+
     // ================= 52 Policies, scripts, schedules and checks =================
     await step('52-01', async () => {
       await goto(page, '/agent/rmm_policies.php');
@@ -412,11 +431,47 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await co(page, [{ t: 'New policy', tag: 'a,button', n: 1, side: 'bl' }, { t: 'Reaches', tag: 'th', n: 2, side: 'tr' }, { t: 'Edit', tag: 'a,button', n: 3, side: 'tl' }, { t: 'Turn on', tag: 'a,button', n: 4, side: 'tl' }]);
       await snap(page, '52-01-policies');
     });
-    await step('52-02', async () => {
+    // 52-02 / 52-14 / 52-15: one policy page (summary card, grouped settings with Inherited / Set badges, two-step Assign panel, Explain a device)
+    const openPolicy = async () => {
       await goto(page, '/agent/rmm_policies.php');
-      await page.locator('a:has-text("Production floor: quiet hours"), button:has-text("Production floor: quiet hours"), td:has-text("Production floor: quiet hours")').first().click();
+      await page.locator('a:has-text("Production floor: quiet hours")').first().click();
+      await page.waitForSelector('#pol-summary, #pol-assignments', { timeout: 8000 }).catch(() => {});
       await page.waitForTimeout(1200);
+    };
+    await step('52-02', async () => {
+      await openPolicy();
+      await clean(page, 'policy page');
+      await co(page, [{ t: 'What this policy does', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 1, side: 'tr' }, { t: 'Reporting schedule', tag: 'legend', n: 2, side: 'tr' }, { t: 'Set by this policy', tag: 'span', nth: 0, n: 3, side: 'tr' },
+        { t: 'Inherited', tag: 'span', nth: 0, n: 4, side: 'tr' }, { t: 'Assign this policy', tag: 'h6', n: 5, side: 'tr' }, { t: 'Explain a device', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 6, side: 'tr' }]);
       await snap(page, '52-02-policy-detail', { fullPage: true });
+    });
+    await step('52-14', async () => {
+      await openPolicy();
+      await page.locator('label[for=as_type_tag]').click();
+      await page.waitForSelector('#as_sel option', { timeout: 8000 });
+      await page.fill('#as_q', 'd');
+      await page.waitForTimeout(900);
+      await page.locator('#as_sel option').first().click();
+      await page.locator('#as_sel').scrollIntoViewIfNeeded();
+      await clean(page, 'assign panel');
+      await co(page, [{ t: '1. Choose what it applies to', tag: 'span', n: 1, side: 'tr' }, { t: '2. Choose which one', tag: 'label', n: 2, side: 'tr' }, { css: '#as_priority', n: 3, side: 'tr' }, { css: '#as_enforce', n: 4, side: 'tr' }, { t: 'Assign', tag: 'button', exact: true, n: 5, side: 'tr' }]);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      const box = await page.locator('#pol-assignments').boundingBox();
+      await snap(page, '52-14-policy-assign', { fullPage: true, clip: { x: box.x - 8, y: box.y - 8 + (await page.evaluate(() => window.scrollY)), width: box.width + 16, height: box.height + 16 } });
+    });
+    await step('52-15', async () => {
+      await openPolicy();
+      await page.fill('#explain_q', 'WS-PROD-37');
+      await page.waitForSelector('#explain_sel option', { timeout: 8000 });
+      await page.waitForTimeout(500);
+      await page.locator('#explain_sel option').first().click();
+      await Promise.all([page.waitForLoadState('domcontentloaded'), page.locator('button:has-text("Show its effective policy")').click()]);
+      await page.waitForTimeout(1200);
+      await clean(page, 'explain a device');
+      await co(page, [{ t: 'Show its effective policy', tag: 'button', n: 1, side: 'tr' }]);
+      const box = await page.locator('#pol-explain-card').boundingBox();
+      const sy = await page.evaluate(() => window.scrollY);
+      await snap(page, '52-15-policy-explain', { fullPage: true, clip: { x: box.x - 8, y: box.y + sy - 8, width: box.width + 16, height: Math.min(box.height, 620) + 16 } });
     });
     await step('52-03', async () => {
       await goto(page, '/agent/rmm_script_library.php');
@@ -473,18 +528,32 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
     // 52-11 / 51-18 / 52-12 share one short, real suspension of a quiet device (DT-WHSE-38), set and lifted again through the pages themselves, so the
     // Suspensions list, the device banner and the audit trail show real rows. The suspension is always lifted again in the finally block.
     await step('52-11', async () => {
-      await goto(page, '/agent/rmm_exec_control.php');
-      await page.evaluate(() => {
-        const t = document.getElementById('sus_type'); t.value = 'device'; t.dispatchEvent(new Event('change', { bubbles: true }));
-        const d = document.getElementById('sus_id_device');
-        const o = [...d.options].find((x) => x.textContent.trim() === 'DT-WHSE-38'); d.value = o.value; d.dispatchEvent(new Event('change', { bubbles: true }));
-      });
-      await page.fill('#sus_reason', 'Paused while the account-rotation script is reviewed');
-      await page.locator('button:has-text("Suspend execution")').first().click();
-      await page.waitForSelector('.modal.show', { timeout: 5000 });
-      await page.locator('.modal.show button:has-text("Suspend")').last().click();
-      await page.waitForLoadState('domcontentloaded');
-      await page.waitForTimeout(7000);   // let the "suspended" toast fade out of the picture
+      const suspend = async (reason) => {
+        await goto(page, '/agent/rmm_exec_control.php');
+        await page.evaluate(() => {
+          const t = document.getElementById('sus_type'); t.value = 'device'; t.dispatchEvent(new Event('change', { bubbles: true }));
+          const d = document.getElementById('sus_id_device');
+          const o = [...d.options].find((x) => x.textContent.trim() === 'DT-WHSE-38'); d.value = o.value; d.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await page.fill('#sus_reason', reason);
+        await page.locator('button:has-text("Suspend execution")').first().click();
+        await page.waitForSelector('.modal.show', { timeout: 5000 });
+        await page.locator('.modal.show button:has-text("Suspend")').last().click();
+        await page.waitForLoadState('domcontentloaded');
+        await page.waitForTimeout(1000);
+      };
+      const resume = async (reason) => {
+        await goto(page, '/agent/rmm_exec_control.php');
+        await page.fill('input[name=reason][id^=res_]', reason);
+        await page.locator('button:has-text("Resume")').first().click();
+        await page.waitForLoadState('domcontentloaded');
+        await page.waitForTimeout(1000);
+      };
+      // A first, short suspension that is lifted again, so the Suspensions list also shows a lifted row.
+      await suspend('Paused while a failing patch script is checked');
+      await resume('Script fixed and signed again; scripts may run again');
+      await suspend('Paused while the account-rotation script is reviewed');
+      await page.waitForTimeout(6000);   // let the "suspended" toast fade out of the picture
       try {
         await clean(page, 'execution control');
         await co(page, [{ t: 'Suspensions', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 1, side: 'tr' }, { t: 'Suspend script execution', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 2, side: 'tr' }, { t: 'Execution policy (instance default)', tag: 'h3,h4,h5,h6,div,span', exact: true, n: 3, side: 'tr' }]);
@@ -494,11 +563,7 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
         await page.waitForTimeout(900);
         await snap(page, '51-18-device-suspended', { tall: true });
       } finally {
-        await goto(page, '/agent/rmm_exec_control.php');
-        await page.fill('input[name=reason][id^=res_]', 'Cause found and fixed; scripts may run again');
-        await page.locator('button:has-text("Resume")').first().click();
-        await page.waitForLoadState('domcontentloaded');
-        await page.waitForTimeout(1000);
+        await resume('Cause found and fixed; scripts may run again');
       }
     });
     await step('52-12', async () => {
@@ -593,6 +658,16 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
       await clean(page, 'mdm');
       await snap(page, '55-05-mdm-devices', { fullPage: true });
     });
+    await step('55-05b', async () => {
+      await goto(page, '/agent/mdm_devices.php?view=unmatched');
+      await clean(page, 'mdm needs review');
+      await snap(page, '55-05b-mdm-needs-review', { fullPage: true });
+    });
+    await step('55-05c', async () => {
+      await goto(page, '/agent/mdm_devices.php?view=users');
+      await clean(page, 'mdm users to contacts');
+      await snap(page, '55-05c-mdm-users-to-contacts', { fullPage: true });
+    });
     await step('55-06', async () => {
       await goto(page, '/agent/network.php');
       await clean(page, 'network');
@@ -654,6 +729,47 @@ const VIEWPORT = { x: 0, y: 0, width: 1440, height: 900 };
         await snap(page, `56-${n}-tab-${tab}`, { fullPage: true });
       });
     }
+
+    // ================= 57 Agent updates: how they work =================
+    // The Agent binaries card as one card per version. The demo has only two Windows versions, so for this picture add (and afterwards remove) temporary rows:
+    //   INSERT INTO endpoint_agent_binaries (binary_id,version,arch,sha256,size_bytes,storage_name,uploaded_by,active,is_current,created_at,os) SELECT binary_id+900,'1.4.0',arch,SHA2(CONCAT('lx',binary_id),256),size_bytes,CONCAT('tmp_lx_',binary_id),uploaded_by,1,1,created_at,'linux' FROM endpoint_agent_binaries WHERE version='1.4.0';
+    //   and copies of binary 1 as versions 1.3.3 and 1.3.2 (binary_id 901 .. 903); set DT-SALES-34 to agent 1.3.2 for the fleet line.
+    await step('57-01', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await clean(page, 'agent binaries cards');
+      await openTab(page, 'updates');
+      await page.evaluate(() => {
+        const body = document.querySelector('#binaries .card-body');
+        [...body.children].forEach((el, i, all) => {
+          const keep = (el.tagName === 'P' && el.querySelector('.fa-server')) || el.matches('div.border.rounded.p-3') || (el.tagName === 'DETAILS' && /Older versions|Advanced: per build/.test(el.textContent.slice(0, 40)));
+          if (!keep) el.style.display = 'none';
+        });
+        const first = body.querySelector('div.border.rounded.p-3 details');
+        if (first) first.open = true;
+      });
+      await page.locator('#binaries').scrollIntoViewIfNeeded();
+      await co(page, [
+        { css: '#binaries .fa-server', n: 1, side: 'tl' },
+        { css: '#binaries div.border.rounded.p-3 .badge.border', n: 2, side: 'tl' },
+        { t: 'Offer as update', tag: 'button', n: 3, side: 'tr' },
+        { t: 'SHA-256 and upload time', tag: 'summary', n: 4, side: 'tr' },
+        { t: 'Older versions', tag: 'summary', n: 5, side: 'tr' },
+        { t: 'Advanced: per build', tag: 'summary', n: 6, side: 'tr' },
+      ]);
+      await snap(page, '57-01-agent-binaries-cards', { selector: '#binaries' });
+    });
+    await step('57-02', async () => {
+      await goto(page, '/admin/settings_endpoint_agent.php');
+      await openTab(page, 'updates');
+      await page.evaluate(() => {
+        const body = document.querySelector('#binaries .card-body');
+        const d = [...body.children].find((el) => el.tagName === 'DETAILS' && /Advanced: per build/.test(el.textContent.slice(0, 40)));
+        d.open = true;
+        [...body.children].forEach((el) => { if (el !== d) el.style.display = 'none'; });
+      });
+      await co(page, [{ t: 'Platform', tag: 'th', n: 1, side: 'tl' }, { t: 'Deactivate', tag: 'button', n: 2, side: 'tr' }]);
+      await snap(page, '57-02-agent-binaries-per-build', { selector: '#binaries' });
+    });
   } finally {
     await browser.close();
     if (mock) mock.close();

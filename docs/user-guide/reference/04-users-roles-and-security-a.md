@@ -126,7 +126,7 @@ The **Vault Encryption** panel (button **Establish from my session**) and the **
 - **What it affects:** every new staff password (New User, Edit user, password changes). A password may not equal the person's name, username or e-mail address, and may not pass 1024 characters.
 - **Default:** 12, which is also the floor: a stored lower number is raised to 12. Maximum 128.
 - **Example:** 16 for administrators-heavy teams.
-- **If set badly:** a high value surprises people during resets. **Note:** the New User and Edit user forms still say "Minimum 8 characters" / "Use at least 8 characters". The server applies this setting (12 or more), so an 8-character password is refused with "The password must be at least 12 characters long." The restore (**Restore** on an archived user) did not show the policy check in the code read for this chapter: not verified.
+- **If set badly:** a high value surprises people during resets. The New User and Edit user forms show the current minimum in their hint ("Minimum 12 characters (the sign-in policy setting)"), so the hint follows this setting. The restore (**Restore** on an archived user) does not run the policy check in the code: a restore password is not checked against this minimum.
 - **See also:** [Staff passwords and sessions](../81-sign-in-security-and-single-sign-on.md#staff-passwords-and-sessions).
 
 #### Reject passwords found in public breaches
@@ -192,7 +192,7 @@ The **Vault Encryption** panel (button **Establish from my session**) and the **
 
 #### New User password
 
-- **What it affects:** the first sign-in. The password must meet **Minimum length** and may not equal the name or e-mail. The field's own hint says 8; the server requires the policy length.
+- **What it affects:** the first sign-in. The password must meet **Minimum length** and may not equal the name or e-mail. The field's hint shows the current minimum from the sign-in policy, and the server enforces it.
 - **Default:** none. The welcome e-mail option is ticked and only appears when SMTP is configured; it never contains the password, so pass it on separately (phone, not chat).
 - **Example:** `Quarter-Maple-7391!` for a new technician, with **Force MFA** ticked.
 - **If set badly:** a shared or emailed password defeats the policy. The e-mail's sign-in link includes the login key when one is set.

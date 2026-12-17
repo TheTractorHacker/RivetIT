@@ -6,7 +6,7 @@ What the Archive, Trash and Delete buttons really do for each kind of record, wh
 
 The words on the buttons are not always what happens. **Archive** hides a record and can be undone with **Restore**. **Delete** is permanent for most records, but for a few it only archives: a Knowledge Base article, a Knowledge Base category and a contract are "deleted" by hiding them. Assets have a third step, the **Trash**, where a deleted asset waits 30 days before RivetIT removes it for good.
 
-Roles decide who may do what: **Modify** is enough to archive and restore; **Full** is needed to delete. Separately, RivetIT deletes old log rows, old queued mail and similar housekeeping data on a timer, using the retention numbers an administrator sets. Records you work with (tickets, documents, credentials) are never removed by a timer, except an asset left in the Trash for 30 days.
+Roles decide who may do what: **Modify** is enough to archive and restore; **Full** is needed to delete. A private to-do on **My to-do** is a task that belongs to one person; it is deleted for good by its owner and is not part of the Trash. Separately, RivetIT deletes old log rows, old queued mail and similar housekeeping data on a timer, using the retention numbers an administrator sets. Records you work with (tickets, documents, credentials) are never removed by a timer, except an asset left in the Trash for 30 days.
 
 ## How it works
 
@@ -56,6 +56,7 @@ Levels below are the role permission levels: **Read**, **Modify**, **Full** (see
 | Person (contact) | Modify | Modify | Full. Button only when **Allow permanent deletes of archived records** is on. Also removes the plain portal login. Refused if the person has training records | No |
 | Location, printer, network drive, software licence | Modify | Modify (no restore found for software) | Full. Button only when **Allow permanent deletes of archived records** is on | No |
 | Ticket | Not offered (a ticket cannot be archived) | n/a | Full. The single **Delete** removes only a ticket that is not closed and does nothing for a closed one. Removes replies, attachments, watchers, chat and tasks | No |
+| My to-do item (private task) | Not offered | n/a | Its owner only: the task pop-up, and **Clear done** on the List view for finished items. Removes the to-do with its subtasks, checklist, comments and files. Administrators cannot see or delete another person's to-do | No. There is no Trash and no archive, and no timer removes a to-do |
 | Ticket reply | Modify. Hides the reply | none found | Modify. Removes the reply and its attachments | Archive: no restore found. Delete: no |
 | Document | Modify. Also removes its links to people, assets, software, vendors, services and files | Modify. The links are not restored | Full. Removes the document, all versions and uploaded files. A single version: Full | Restore brings the text back, not the links. Delete: no |
 | Credential, domain, certificate, network, rack, project | Modify | Modify | Full | Delete: no |
@@ -69,6 +70,10 @@ Levels below are the role permission levels: **Read**, **Modify**, **Full** (see
 | Role | Administrator. Refused while active users have it, and for the last administrator role | Not found | none | n/a |
 
 The Delete buttons for people, locations, printers, network drives, software and vendors are hidden unless an administrator turns on the setting; the server itself checks the role level and department, not the setting. See [Log retention and permanent deletes](../81-sign-in-security-and-single-sign-on.md#log-retention-and-permanent-deletes) and the [settings reference](../reference/04-users-roles-and-security-a.md#allow-permanent-deletes-of-archived-records).
+
+### To-do items
+
+Items on **Work → My to-do** are stored as tasks owned by one user. Deleting one, or pressing **Clear done**, removes it at once with its subtasks, checklist, comments and attached files. It does not go to a Trash, and no setting or timer removes to-dos by themselves, so finished items stay until their owner clears them. The items of the first to-do list were copied across once by the 2.6.257 database update; the old rows were left in place and are no longer used, so deleting a to-do does not touch them. See [Your own to-do list](../20-projects-and-tasks.md#your-own-to-do-list).
 
 ### The asset Trash
 

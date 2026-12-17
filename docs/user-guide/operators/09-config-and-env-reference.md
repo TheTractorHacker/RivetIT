@@ -99,7 +99,7 @@ The following exist only so tests can run as a normal user, and are honoured onl
 
 ## Settings that live in the database
 
-The backup and recovery settings (passphrase, schedule, drill account, tolerance, stale hours, alert email) are on the Backups page: [Maintenance settings reference](../reference/10-operations-and-maintenance.md). Redis and the API rate limit: same chapter, section Redis. Everything else on screen: [Settings reference](../reference/README.md).
+The backup and recovery settings (passphrase, schedule, drill account, tolerance, stale hours, alert email) are on the Backups page: [Maintenance settings reference](../reference/10-operations-and-maintenance.md). Redis and the API rate limit: same chapter, section Redis. Everything else on screen: [Settings reference](../reference/README.md). The RivetDocs switch and address (database update 2.6.256) are also saved in the database, not in `config.php`: see [RivetDocs](../reference/01-general-and-appearance.md#rivetdocs).
 
 ## What can go wrong
 
@@ -108,6 +108,7 @@ The backup and recovery settings (passphrase, schedule, drill account, tolerance
 | Stored secrets read as empty after editing `config.php` | `$config_settings_enc_key` or the key file path was changed. Put the old value back. |
 | Redis variable ignored | The worker does not see your shell. Put it in `/etc/rivetit/redis.env`. |
 | Passkeys or emails show the wrong address | `$config_base_url` is wrong. |
+| A page says "Run the database update first" after an upgrade | The code is newer than the database. Run `php scripts/update_cli.php --update_db` (or `update.sh`); RivetCore rc.83 and database 2.6.255 to 2.6.257 need `composer install` first. |
 | Endpoint gate answers wrongly after moving `RMM_STATE_DIR` | `RMM_GATE_STATE_DIR` was not set to the same path in the web server environment. |
 
 ## Related guides

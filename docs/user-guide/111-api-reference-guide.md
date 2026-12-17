@@ -92,6 +92,8 @@ An integration key can only call routes that one of its scopes covers. The metho
 
 Routes for **people**, never available to a key, whatever it holds: `/credentials`, `/me`, `/notifications`, `/approvals`, `/endpoint_devices`, `/service_catalog`, `/workflow_tasks`, `/hr_requests` and `/automation_rules`. An unknown route answers `403 No scope grants access to this route.`
 
+**Task statuses and personal to-dos.** `PATCH /tasks/{id}` accepts a `status` of `To Do`, `In Progress`, `Blocked` or `Done` for a project task. A personal to-do (a private task on someone's My to-do list) uses `Back Burner` in place of `Blocked`, and `Blocked` is refused for it. `Back Burner` is refused for a project task. A status outside the lanes of that task answers `400` with `status must be one of:` followed by that task's lanes. A personal to-do belongs to its owner alone: every other caller, administrators included, gets `404 Task not found` on it and on its checklist, subtasks, comments and attachments, as if it did not exist. (Not verified against the running demo; taken from the application code.)
+
 ### Real examples from the demo
 
 A few more calls and their real answers (shortened with `…`).

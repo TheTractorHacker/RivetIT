@@ -12,7 +12,7 @@ The endpoint agent is the small program installed on managed computers. To publi
 - Root access (`sudo`).
 - An `https` address for RivetIT with a certificate the build host trusts. The script refuses `http://` (it sends the token with every request) unless you pass `--allow-http` for a throwaway test server. With `install.sh`, `--skip-tls` leaves a self-signed certificate and the build host is not installed in that case.
 - The build host must reach your RivetIT address over `https`, and `github.com` and `raw.githubusercontent.com` (it downloads three pinned files from the RivetCore repository and later the agent source).
-- Database steps up to date. If they are not, the Agent updates card says it needs the database update first.
+- Database steps up to date. The Endpoint agent page checks that the `endpoint_agent_binaries` table (the table behind **Agent binaries**) and the agent settings columns exist. If they do not, it shows only "Run the database update first (Administration, Updates)" until you run the update, including after an upgrade to a release with new database steps.
 - Administrator rights in RivetIT.
 
 ## Steps: build on the RivetIT server itself

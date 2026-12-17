@@ -162,12 +162,16 @@ If you switched on the newer sealed-secret format with `keys_cli.php generate`, 
 ## Details
 
 - The release channel (Production or Beta) is a setting in Administration, Maintenance, Update, card **Release channel**; see [Maintenance settings reference](../reference/10-operations-and-maintenance.md#release-channel). The server only moves forward along a branch.
-- The database version in this release is 2.6.254, shown in the **Database** tile. Step numbers are 2.6.x. One run of `update_cli.php --update_db` applies all pending steps; older documentation that says one step per run is out of date. The installer repeats the command until it reports "already at the latest version".
+- The database version in this release is 2.6.257, shown in the **Database** tile. Step numbers are 2.6.x. One run of `update_cli.php --update_db` applies all pending steps; older documentation that says one step per run is out of date. The installer repeats the command until it reports "already at the latest version".
 - `update.sh` deliberately never uses `--force_update`. The in-app **FORCE Update App** discards files changed by hand on the server by resetting to the channel's branch.
 - Every git command in the update runs with system and user git settings ignored, hooks and command-running options switched off, and only for the one checkout.
 - Root-owned tooling: a root-owned copy of `deploy/` in `/usr/local/lib/rivetit/deploy` is what the timers and the update run. It records the web account name in `/usr/local/lib/rivetit/web-user` (run `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` once if backups refuse to run). Docker installs have no systemd units and are not affected.
 - Existing hosts that predate the hardened Cron Manager helper need one step so the Maintenance, Scheduled jobs page can edit schedules: `sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>`, after refreshing the root-owned copy.
 - Existing installs gain the dedicated Redis on `127.0.0.1:6380` at their next update.
+- What the steps from 2.6.255 to 2.6.257 do (the update applies them on its own, in order, and each is safe to run again):
+  - **2.6.255** needs RivetCore 1.0.0-rc.83, which the `composer install` step of the update fetches (`composer.json` asks for `^1.0.0-rc.83`, and `composer.lock` changes with it). It runs six RivetCore migrations: 0059 audit chain start, 0060 storage scan, 0061 reporting feed tokens, 0062 document templates, 0063 personal to-do items and 0064 vulnerability scanning. They only create tables and one guarded column, write no rows, and switch nothing on: every new feature stays off until you enable it. If the installed RivetCore is older, the step is skipped and the version does not advance, so it retries after composer has run.
+  - **2.6.256** adds the two RivetDocs settings columns (Administration, Settings, RivetDocs). Until it runs, that page shows "Run the database update first".
+  - **2.6.257** adds `task_owner_user_id` to the `tasks` table, which marks a task as a private personal to-do, and copies the items of the first to-do list across once (owner, due date, star as high priority, notes and done state). The old rows stay in place. See [Projects and tasks](../20-projects-and-tasks.md).
 
 ## Related guides
 

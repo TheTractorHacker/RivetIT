@@ -195,7 +195,7 @@ async function card(page, selector, rel) {
     await page.waitForTimeout(500);
     await co(page, [
       { selector: '.modal.show input[name="email"]', n: 1, side: 'tr' },
-      { selector: '.modal.show .select2-container', n: 2, side: 'tr' },
+      { selector: '.modal.show select[name="role"] + .ts-wrapper', n: 2, side: 'tr' },
       { selector: '.modal.show input[name="password"]', n: 3, side: 'tr' },
       { selector: '.modal.show input[name="force_mfa"]', n: 4, side: 'tl' },
       { selector: '.modal.show a.nav-link[href="#pills-user-access"]', n: 5, side: 'tr' },

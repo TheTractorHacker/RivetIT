@@ -48,7 +48,7 @@ New in this release (26.10): posture chips on the **Users** list, a one-line sum
 
 1. Go to **Administration → Users** and select **New User**.
 2. On the **Details** tab, fill in **Name**, **Email** (also the sign-in name) and **Role**. The role decides everything the person can do.
-3. Enter a **Password**. The eye button shows it and the dice button fills in a readable random one. Staff passwords follow the policy under **Settings → Security** (at least 12 characters by default, and not the person's name or email). See the [sign-in security guide](81-sign-in-security-and-single-sign-on.md#staff-passwords-and-sessions).
+3. Enter a **Password**. The eye button shows it and the dice button fills in a readable random one. Staff passwords follow the policy under **Settings → Security** (at least 12 characters by default, and not the person's name or email); the hint under the box shows the current minimum. See the [sign-in security guide](81-sign-in-security-and-single-sign-on.md#staff-passwords-and-sessions).
 4. Tick **Force MFA on next login** if the person must set up an authenticator app straight away.
 5. Optionally choose an **Avatar**.
 6. Open the **Access** tab to limit the person to some departments (next task). Leave everything unticked for all departments.
@@ -60,7 +60,7 @@ New in this release (26.10): posture chips on the **Users** list, a one-line sum
 
 If outgoing mail is set up, a tick box offers to email the person a welcome message with the sign-in link. The password is never included, so hand it over separately. If mail is not set up, the pop-up says so and nothing is sent. Two logins cannot share an email address, and archived people keep theirs.
 
-**Note.** The pop-up says "Minimum 8 characters" under the password box, but the server enforces the staff password policy (12 by default) and refuses a shorter password with a message. Use at least the length shown under **Settings → Security**.
+**Note.** The hint under the password box shows the minimum from the staff password policy under **Settings → Security** (12 characters by default), for example "Minimum 12 characters (the sign-in policy setting)". **Edit** shows the same minimum under **New Password**. The server refuses a shorter password with a message.
 
 Create users and set passwords while you are signed in with your password, not a passkey. The new person's vault key is made from your unlocked session.
 
@@ -169,7 +169,7 @@ The portal role decides what the person sees in the portal **Training** tab: **S
 2. Choose the **Department**. **Person** then lists people in it who have no login yet. Pick one, or keep **New person** and enter a **Name**, **Email** (also the sign-in name) and optional **Title**.
 3. Choose the **Role**: **Supervisor** or **Manager**. Set **Standard** later with **Edit**.
 4. Optionally choose **Agent module access** (below). Keep **None - portal only** otherwise.
-5. Enter a **Password** of at least 8 characters (the dice button makes one). Nothing is emailed; hand it over separately.
+5. Enter a **Password** of at least 8 characters (the dice button makes one). Department logins have their own fixed minimum of 8 and do not follow the staff password policy. Nothing is emailed; hand it over separately.
 6. Tick **Require 2FA** if the person must set up an authenticator app at first sign-in.
 7. Select **Create**.
 

@@ -19,6 +19,7 @@ Most wrong answers come from five habits: assuming a number that was true in an 
 | The backup contains everything | It never contains the key file, `config.php` or the passphrase | [Key file](#is-the-key-file-in-the-backup) |
 | The in-app backup zip is encrypted | Only its small manifest is | [In-app zip](#is-the-in-app-backup-zip-encrypted) |
 | The rollout percentage is a share of the ring | It is a fixed bucket per device and version, applied after the ring | [Rollout](#what-does-the-rollout-percentage-mean) |
+| My to-do list is shared or visible to administrators | It is private to its owner; nobody else can open it, administrators included | [My to-do](#where-is-my-to-do-list) |
 | Parked tickets stop the SLA clock | They do not; only **Pauses the SLA clock** does | [Parked](#does-parked-pause-the-sla-clock) |
 | A module switch is an access control | It hides menus and some pages; roles decide access | [Module switch](#is-the-install-wide-module-switch-an-access-control) |
 | Empty department list means no access | It means every department | [Department ticks](#what-does-an-empty-department-list-mean) |
@@ -27,7 +28,7 @@ Most wrong answers come from five habits: assuming a number that was true in an 
 
 ### What is the minimum password length?
 
-**12 characters by default, and an administrator can set it from 12 to 128 (12 is the floor; it cannot be lowered).** There are no "complexity" rules (capitals, symbols). A check against known breached passwords exists but is off by default and lets the password through if the check cannot run. The same minimum applies when a portal person changes or resets their password; a password an administrator types for a portal login is held to 8 characters on the Department logins page (every time it is set there), and the contact add and edit forms do not check its length. Only a level-3 user can type a portal password; a technician at Modify gets the invite and reset flow instead. A typed password lets whoever knows it sign in to the portal as that contact, so share it with care. See [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md).
+**12 characters by default, and an administrator can set it from 12 to 128 (12 is the floor; it cannot be lowered).** The hint under the password box in New User and Edit User shows the configured number; older builds printed a fixed "Minimum 8 characters" there, which was wrong for staff. There are no "complexity" rules (capitals, symbols). A check against known breached passwords exists but is off by default and lets the password through if the check cannot run. The same minimum applies when a portal person changes or resets their password; a password an administrator types for a portal login is held to 8 characters on the Department logins page (every time it is set there), and the contact add and edit forms do not check its length. Only a level-3 user can type a portal password; a technician at Modify gets the invite and reset flow instead. A typed password lets whoever knows it sign in to the portal as that contact, so share it with care. See [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md).
 
 ### Does turning on two-factor lock people out at once?
 
@@ -193,6 +194,16 @@ Most wrong answers come from five habits: assuming a number that was true in an 
 
 **The older ticket rules do not.** They run on tickets created by email, an agent, the API or an RMM alert; tickets raised in the portal and recurring tickets do not run them. Event rules react to events whatever their source. See [Ticket lifecycle](../concepts/11-ticket-lifecycle.md).
 
+## My to-do list
+
+### Where is my to-do list?
+
+**Work, My to-do, in the sidebar.** A red badge on the entry counts your overdue to-dos. The entry is for technician and administrator accounts with at least Read on Tickets, assets & docs; a module-only login does not see it, and there is no switch to turn it on. If the page says the list needs a database update, an administrator runs **Administration, Update** (the list needs database version 2.6.257 and RivetCore rc.83 or later). See [Your own to-do list](../20-projects-and-tasks.md#your-own-to-do-list).
+
+### Can anyone else see my to-do list?
+
+**No. A to-do is a private task that only its owner can open, and administrators cannot either.** Anyone else, the REST API included, gets "Task not found", as if it did not exist. Each to-do opens in the same pop-up as a project task (checklist, subtasks, comments, files, priority, labels). The board has the lanes To do, In progress, Back burner and Done; Back burner exists only for personal to-dos, and Blocked only for project tasks. See [Your own to-do list](../20-projects-and-tasks.md#your-own-to-do-list).
+
 ## Archive, Trash and Delete
 
 ### What is the difference between Archive, Trash and Delete?
@@ -289,13 +300,17 @@ Most wrong answers come from five habits: assuming a number that was true in an 
 
 ### What does the version number mean?
 
-**26.10.91 is the application release (year, month, build). The database has its own version, 2.6.254 in this release, with steps numbered 2.6.x.** Both appear on the Update page. See [Upgrade and roll back](../operators/04-upgrade-and-rollback.md).
+**26.10.91 is the application release (year, month, build). The database has its own version, 2.6.257 in this release, with steps numbered 2.6.x.** Both appear on the Update page. See [Upgrade and roll back](../operators/04-upgrade-and-rollback.md).
 
 ## Endpoint agent
 
 ### What does the rollout percentage mean?
 
 **It is not a share of the ring and not a schedule.** The ring (pilot or stable) first decides which devices may see the release. Each device then has a fixed bucket from 0 to 99 worked out from its id and the release version, and is offered the release when the bucket is below the percentage. Raising the percentage only adds devices. A pilot release left at the default 10 percent reaches only about one pilot device in ten. See [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md). The bucket formula is documented in the reference chapter; the code that applies it is in the RivetCore package, which this repository does not hold.
+
+### A device failed an agent update. How do I get it to try again?
+
+**Press Clear failed updates in that device's row, or Push the version from the device page.** A failed version is remembered per device and is not offered to it again. **Administration, Settings, Endpoint agent, Overview, Devices** shows "Update to X failed" with the reason under the agent version; **Clear failed updates** removes the device's failed versions, and the device is offered the version again at its next check-in if its ring and the rollout allow it. The **Agent update** line on the device page says why a device is not offered the newest agent and offers **Push X now** when the cause is the ring, the rollout percent, a failed mark or the minimum version. Neither screen is shown for revoked or retired devices. See [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md).
 
 ### Are agent update rings and patch rings the same?
 

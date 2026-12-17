@@ -209,6 +209,7 @@ Over the limit the API answers **`429`** with a **`Retry-After`** header (second
 | `403` | `{"error":"No scope grants access to this route."}` | The route is unknown, or no scope covers it. |
 | `403` | `{"error":"This endpoint is only available to a signed-in user (user API token), not to an integration client."}` | A person-only route such as `/me`. Machine keys can never use `/credentials`, `/me`, `/notifications`, `/approvals`, `/endpoint_devices`, `/service_catalog`, `/workflow_tasks`, `/hr_requests` or `/automation_rules`. |
 | `403` | `{"error":"Access denied"}` | The record is outside the key's departments, or does not exist. |
+| `404` | `{"error":"Task not found"}` | The task does not exist, or it is another person's personal to-do (administrators get the same answer). |
 | `422` | `{"error":"…"}` | Validation failed; the message says which field. |
 | `429` | `{"error":"Rate limit exceeded"}` and `Retry-After` | Too many requests. Wait. |
 

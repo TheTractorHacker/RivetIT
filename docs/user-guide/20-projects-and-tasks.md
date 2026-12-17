@@ -6,7 +6,10 @@ Projects group the tickets, milestones and tasks for a piece of work that takes 
 |---|---|
 | **Where to find it** | Sidebar → **Work** → **Projects**. Inside a department workspace, **Projects** in that department's sidebar lists only that department's projects. |
 | **Who can use it** | Permission module **Tickets, assets & docs**. **Read** to view projects, the Details, Gantt and Kanban tabs and task pop-ups. **Modify** to create and edit projects, milestones and tasks, drag cards, close and archive a project, and add checklist items, subtasks, comments and files. **Full** to delete a project, a task or a milestone. The built-in Technician role has Modify; the Accountant role has Read. |
+| **Your own list** | **Work → My to-do** is a separate, private list for technician and administrator accounts; it needs no module switch (see [Your own to-do list](#your-own-to-do-list)). |
 | **Turn it on** | **Work → Projects** appears when **Show Ticketing** is on under **Administration → Settings → General → Modules**. Project templates and the project number prefix are set up by an administrator (see [Set up project templates](#set-up-project-templates-administrators)). |
+
+> **New: My to-do list.** **Work → My to-do** is a private list of your own to-dos with List, Board, Schedule and Calendar views, a **Back burner** lane, search, a starred filter and an overdue badge. See [Your own to-do list](#your-own-to-do-list).
 
 > **New in 26.10.84 to 26.10.91.** A task pop-up now opens **read-only** with an **Edit** button. The project page's summary card holds the **Hours** bar next to **Tickets** and **Tasks** (there is no separate **Effort** card any more), the **Tasks** list is wider, an empty Gantt tab shows a centred hint, and the task form's **Priority**, **Status**, **Reminder** and **Repeat** drop-downs use the same polished picker as the other fields.
 
@@ -125,7 +128,7 @@ Use a milestone to group tasks into a phase.
 | **Task Name** | Required. |
 | **Description** | Plain text up to 20,000 characters; line breaks are kept. A small "lines" icon on the task shows it has one. |
 | **Priority** | **None**, **Low**, **Medium**, **High** or **Urgent**. Shown as a coloured badge and a coloured edge on the Kanban card. |
-| **Status** | **To Do**, **In Progress**, **Blocked** or **Done**: the Kanban lane. |
+| **Status** | **To Do**, **In Progress**, **Blocked** or **Done**: the Kanban lane. A to-do on your own list offers **Back Burner** instead of **Blocked** (see [Your own to-do list](#your-own-to-do-list)). |
 | **Labels** | Pick existing labels or type new ones, comma separated, with a colour. Users with Full access can tick **Make new labels available in every project**; other new labels belong to this project only. |
 | **Milestone** | Puts the task under a milestone. |
 | **Assigned To (primary)** | The main owner. |
@@ -233,13 +236,75 @@ The panels below the fields (checklist, subtasks, comments, files) work **in bot
 - **Reminder.** A background job notifies everyone on the task inside the app (and by phone push if the mobile app is set up). It sends no email. Change the time to be reminded again.
 - **Repeat.** When a repeating task is completed, the next copy is created with its dates moved on and its checklist reset. Subtasks are not copied.
 
+### Your own to-do list
+
+**Work → My to-do** (the **My to-do list** page) keeps your own to-dos, apart from any project. A to-do is a task that belongs to you alone: it has no project and no ticket, and it opens in the same task pop-up described above, read-only first with an **Edit** button, with the same checklist, subtasks, comments, files, priority, reminder and repeat.
+
+| | |
+|---|---|
+| **Where to find it** | Sidebar → **Work** → **My to-do**. A red badge beside the entry counts your overdue to-dos. |
+| **Who can use it** | Technician and administrator accounts with at least **Read** on **Tickets, assets & docs**. A module-only login does not see the entry or the page. There is no switch to turn it on. |
+| **What it needs** | RivetCore 1.0.0-rc.83 and database version 2.6.257 (**Administration → Update** runs the database step). Until then the page says the list needs a database update. |
+
+![My to-do list in the List view with numbered call-outs](images/work/24-todo-list.png)
+
+*Figure 14 — The **List** view. (1) **My to-do** with the overdue badge. (2) The four views. (3) The add row. (4) Search. (5) **Starred only**. (6) A group heading with its count. (7) The star.*
+
+The heading shows how many to-dos are open, how many are overdue and how many are due today, with the reminder "only you can see this list".
+
+**Add a to-do.** Type a title in the add row, choose **No date**, **Today** or **Tomorrow** (or pick a date, which wins over the buttons), tick **Star** for a high-priority item and click **Add**. Open the to-do afterwards to add a description, labels, checklist and the rest.
+
+**Complete, star and open.** Click the circle to complete a to-do, and again to reopen it. Click the star to mark it high priority (the star is the **High** priority; a starred item shows a filled star). Click a title to open the task pop-up.
+
+**Search and filter.** The search box filters the List, Board and Schedule views as you type, on the title and description. **Starred only** shows high-priority items. Both filters work together. The Calendar view has neither.
+
+#### The four views
+
+Use the buttons at the top right to switch. Each view shows the same to-dos.
+
+| View | What it shows |
+|---|---|
+| **List** | Groups by when the to-do is due: **Overdue**, **Today**, **Tomorrow**, **This week**, **Later** and **No date**. Done items sit in a collapsed **Done** group with a **Clear done** button that removes them after you confirm. |
+| **Board** | One lane per status: **To do**, **In progress**, **Back burner** and **Done**. Drag a card to another lane to change its status, or up and down to reorder it. Dropping on **Done** completes it. |
+| **Schedule** | One column per due date bucket: **Overdue**, **Today**, **Tomorrow**, **Later** (this week and beyond), **No date** and **Done**. Drag a card to another column to change when it is due. Dropping on **Done** completes it. |
+| **Calendar** | A month grid with each to-do on its due date. Click an entry to open it. Use the arrows to change month and **Today** to come back. Entries past due are shaded red and done ones are struck through. To-dos without a date are not shown, and a note says how many. |
+
+![The Board view with the Back burner lane](images/work/25-todo-board.png)
+
+*Figure 15 — The **Board** view. (1) The **Back burner** lane, for items you are parking. (2) A card: tick, title, due date, subtask and checklist counts, star.*
+
+![The Schedule view](images/work/26-todo-schedule.png)
+
+*Figure 16 — The **Schedule** view. (1) The **Today** column.*
+
+![The Calendar view](images/work/27-todo-calendar.png)
+
+*Figure 17 — The **Calendar** view. (1) Today. (2) An overdue entry.*
+
+A card or row also shows small facts under the title: the due date (red when overdue, amber for today), the priority when it is set and is not High, the subtasks done out of the total, and the checklist items done out of the total.
+
+![A to-do in the task pop-up](images/work/28-todo-popup.png)
+
+*Figure 18 — A to-do opened from the list. (1) **Edit** switches the pop-up to the editing form.*
+
+#### How a to-do differs from a project task
+
+- **Status lanes differ.** A to-do uses **To Do**, **In Progress**, **Back Burner** and **Done**. **Blocked** exists only on project tasks, and **Back Burner** only on to-dos.
+- **No assignees.** The **Assigned To** and **Also assigned to** fields are hidden in the edit form, because the to-do is yours. The read-only pop-up shows **Assigned to** as **Unassigned**. Nobody else is notified about it.
+- **Private.** Nobody else can open a to-do, an administrator included; to everyone else it looks like a task that does not exist. It never appears on a project page, the Kanban board or the Gantt tab.
+- **Subtasks stay private.** A subtask of a to-do belongs to its parent and is private with it.
+
+#### Copied from the first to-do list
+
+An earlier build of the to-do list lived in RivetCore's own to-do module. When the database moves to 2.6.257 the items of that list are copied across once, if you have no to-dos in the new list yet: title (cut at 255 characters), due date, notes (as the description), done state and owner, with a star becoming **High** priority. Deleted items are left out, and the old rows stay where they are but are no longer used. The copy does not run again, so changes made later in either place do not carry over.
+
 ### See the schedule on the Gantt tab
 
 Open the **Gantt** tab and choose **Day**, **Week** or **Month**.
 
 ![The Gantt tab](images/work/07-project-gantt.png)
 
-*Figure 14 — The Gantt tab. (1) Zoom. (2) A task bar; the dark part is progress. (3) A milestone diamond. (4) Today.*
+*Figure 19 — The Gantt tab. (1) Zoom. (2) A task bar; the dark part is progress. (3) A milestone diamond. (4) Today.*
 
 A summary line above the chart reads "Nothing overdue" or "N overdue of M unfinished", with a key for **Progress**, **Remaining** and **Overdue**; bars past their end date and not finished are red. Only tasks with both a start and a due date appear, plus milestones with a due date. Drag a bar to move it, drag its ends to change the dates, or drag the progress handle. Changes save at once and need Modify.
 
@@ -247,7 +312,7 @@ A project with no task that has both dates shows a centred hint instead of an em
 
 ![The Gantt tab of a project that has no scheduled task](images/work/23-gantt-empty.png)
 
-*Figure 15 — The empty Gantt tab.*
+*Figure 20 — The empty Gantt tab.*
 
 ### Link tickets to a project
 
@@ -260,7 +325,7 @@ A project with no task that has both dates shows a centred hint instead of an em
 
 ![Closing and archiving](images/work/10-close-archive.png)
 
-*Figure 16 — The Closed list with the **Action** menu open. (1) **Closed**. (2) **Action**. (3) **Archive**.*
+*Figure 21 — The Closed list with the **Action** menu open. (1) **Closed**. (2) **Action**. (3) **Archive**.*
 
 1. **Close:** the **Close** button appears in the project header when every linked ticket is closed or resolved, or the project has no tickets. Tasks are not checked. A closed project can no longer be edited.
 2. **Archive:** in the **Closed** list open **Action → Archive**, or use the project's **⋮** menu.
@@ -272,7 +337,7 @@ A project with no task that has both dates shows a centred hint instead of an em
 
 ![Projects inside the Production department](images/work/11-department-projects.png)
 
-*Figure 17 — Projects in a department workspace. (1) **Projects** in the sidebar with its open count. (2) The department header. (3) **New Project**.*
+*Figure 22 — Projects in a department workspace. (1) **Projects** in the sidebar with its open count. (2) The department header. (3) **New Project**.*
 
 A project with **No Department** is not listed in any department; find it at **Work → Projects**.
 
@@ -282,7 +347,7 @@ A project template is an ordered list of ticket templates. Each ticket template 
 
 ![A project template](images/work/09-project-template.png)
 
-*Figure 18 — A project template. (1) **Add Ticket Template**. (2) Ticket templates in order. (3) Their tasks.*
+*Figure 23 — A project template. (1) **Add Ticket Template**. (2) Ticket templates in order. (3) Their tasks.*
 
 1. Create the ticket templates and their tasks under **Administration → Templates → Ticket templates** (see [Ticketing setup, templates and categories](92-ticketing-setup-templates-and-categories.md)).
 2. Go to **Administration → Templates → Project templates** and click **New Project Template**.

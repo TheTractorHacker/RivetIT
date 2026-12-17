@@ -105,7 +105,7 @@ To decide many at once, tick rows (or **Select all**) and press **Approve select
 
 *Figure 9 — A device page. This is the RMM panel on the device's asset page.*
 
-1. The status line: the device name (with a pencil to set a custom name and the real hostname in small type when you have), online or offline, operating system, last seen, agent version and ring, then **CPU**, **RAM**, **Disk C:** (bars, or "no data"), uptime and a **Reboot pending** badge. Under it come the device tags and the **Groups** the device belongs to. A **Clock** badge appears when the device's own clock is noticeably wrong (the Agent Fleet page shows badges such as "Clock 4 min behind").
+1. The status line: the device name (with a pencil to set a custom name and the real hostname in small type when you have), online or offline, operating system, last seen, agent version and ring, then **CPU**, **RAM**, **Disk C:** (bars, or "no data"), uptime and a **Reboot pending** badge. Under it come the device tags and the **Groups** the device belongs to. A **Clock** badge appears when the device's own clock is noticeably wrong (the Agent Fleet page shows badges such as "Clock 4 min behind"). Under the status line sits the **Agent update** line, described below.
 2. **Run script** runs a library script on this one device.
 3. **Reboot** queues a restart as a signed job (the device must be reachable; a destructive job is offered only once). While script execution is suspended for the device, a red banner on the **Jobs** card says so and links to **Execution control**.
 4. **Map Mesh node** links the device to a MeshCentral node for remote access (see the remote access guide).
@@ -115,6 +115,18 @@ To decide many at once, tick rows (or **Select all**) and press **Approve select
 
 *Figure 10 — Overview: **Live health** (CPU, Memory, Disk, Network, Uptime, **Agent contact** with "expected every 5 min; offline after 15 min") and **Performance** with ranges from 1 hour to 90 days. A reading the agent could not take shows as "no data", never as zero.*
 
+On the per-core CPU chart, hovering a point lists the **eight busiest cores**, busiest first, with a "+ N more (see the legend)" line when the machine has more cores, so the tooltip always fits inside the chart.
+
+#### The Agent update line and Push now
+
+![A device page with the Agent update line and the Push 1.4.0 now button](images/endpoints/51-19-device-agent-update.png)
+
+*Figure 11 — The **Agent update** line (1) says whether the device is offered the newest agent and, if not, why. **Push 1.4.0 now** (2) forces it.*
+
+The line appears a moment after the page opens. It answers "what will this device be offered at its next check-in?": for example "Version 1.4.0 is not newer than the running agent (1.4.0)", "Version 1.4.0 is not built for linux amd64", or an offered version. When the newest version is held back for one of four reasons (the device is on a different **ring**, it is below the minimum version the update allows, that version is **marked failed** for it, or it falls **outside the rollout percentage**), a **Push X now** button (X is the version) appears next to the explanation. Pressing it offers that version to this device on its next check-in whatever its ring and the rollout percent say; the line then shows the answer and refreshes itself. Use it to move one machine ahead of a staged roll-out, or to retry after you fixed the cause of a failed update. [Agent updates: how they work](57-agent-updates-how-they-work.md) explains rings and rollout.
+
+The line and the button need RivetCore 1.0.0-rc.83 or newer; on an older core the line stays hidden. Your permissions and the device's department are checked as for any other action on the device.
+
 Below the live health, the **Overview** tab carries a row of cards: **Alerts**, **Remote access**, **Automation** (administrators: the switch **Another tool already manages this device** turns off this one device's scheduled scripts and scheduled patch installs, while monitoring, inventory and a deliberate manual run carry on) and **Department** (for people who may manage devices: **Move to Department**, see below).
 
 | Tab | What it shows |
@@ -123,7 +135,7 @@ Below the live health, the **Overview** tab carries a row of cards: **Alerts**, 
 | **Software** | The installed-software list (search, **Include removed**, **Ask for a full list**), change history, and deployment assignments with **Detect now**. |
 | **Jobs** | Run a library script (the list starts on **Choose a script...** and the button stays off until you pick one; parameters appear when it has any; **Run as** chooses the [execution context](52-rmm-policies-scripts-schedules-and-checks.md#execution-contexts)), and the last 15 jobs with state, context and output (secrets redacted, size-capped). A job the agent declined shows **Refused**, one that ran in another context than requested shows **Context mismatch**. |
 | **Policy and fields** | The policies that reach this device and the **Settings in force**, each with the policy and scope it came from. |
-| **Alerting** | Maintenance state, **Depends on** (a parent device whose outage should silence this one), the alerting state of every check, and per-device **Thresholds**. |
+| **Alerting** | Maintenance state, **Depends on** (a parent device whose outage should silence this one), the alerting state of every check, and per-device **Thresholds**. The **Checks** card of the asset's RMM panel loads each check's 24-hour trend only when you scroll to it; until then the Trend column shows "Loading history...". |
 | **Remote** | MeshCentral actions and the service, process and file tools (see [Remote access](54-remote-access-meshcentral-and-rivetpanel.md)). |
 | **Logs** | Collected event-log and system-log entries (see [logs](53-patching-software-logs-and-hypervisors.md#logs)). |
 | **Patches** | Patch status, policy and the updates this device is missing, with approve, decline, dry run and **Install now** (see [patching](53-patching-software-logs-and-hypervisors.md#patching)). |
@@ -132,27 +144,27 @@ Below the live health, the **Overview** tab carries a row of cards: **Alerts**, 
 
 ![The Software tab with the installed software list](images/endpoints/51-09-device-software.png)
 
-*Figure 11 — Software.*
+*Figure 12 — Software.*
 
 ![The Jobs tab with the script picker and job history](images/endpoints/51-10-device-jobs.png)
 
-*Figure 12 — Jobs.*
+*Figure 13 — Jobs.*
 
 ![The Jobs tab of a device that offers the Restricted and Current User contexts, with the explanation open](images/endpoints/51-17-device-run-as.png)
 
-*Figure 13 — **Run as** appears on the Jobs tab only for a device whose agent announced more than System (here a demo device that does).*
+*Figure 14 — **Run as** appears on the Jobs tab only for a device whose agent announced more than System (here a demo device that does).*
 
 ![The Jobs tab of a device while script execution is suspended](images/endpoints/51-18-device-suspended.png)
 
-*Figure 14 — The red banner shown while script execution is suspended for the device.*
+*Figure 15 — The red banner shown while script execution is suspended for the device.*
 
 ![The Policy and fields tab with the effective policy](images/endpoints/51-11-device-policy-fields.png)
 
-*Figure 15 — Policy and fields.*
+*Figure 16 — Policy and fields.*
 
 ![The Alerting tab with the state of every check](images/endpoints/51-12-device-alerting.png)
 
-*Figure 16 — Alerting.*
+*Figure 17 — Alerting.*
 
 ## Common tasks
 
@@ -176,7 +188,7 @@ A device enrolls with a token for one department. If its serial number or MAC ad
 
 ![The Waiting for approval card with link, create and reject options](images/endpoints/51-06-approval-queue.png)
 
-*Figure 17 — The same queue as a card in the administration area.*
+*Figure 18 — The same queue as a card in the administration area.*
 
 An administrator can change the default so that unmatched devices create a new asset automatically (**A device that matches no asset** in the settings).
 
@@ -190,13 +202,21 @@ On the device page (and on the asset page) the **Department** card has **Move to
 
 ### Fix a device that is acting up
 
-On **Administration > Endpoint agent > Overview > Devices** each device has three actions:
+On **Administration > Endpoint agent > Overview > Devices** each device has three actions (a fourth, **Clear failed updates**, appears only after a failed agent update, see below). The status legend above the list (Online, Offline, Stale, Never) uses compact badges that line up with their text.
 
 | Action | Use it when |
 |---|---|
 | **Rotate** | You want to issue a new device credential. |
 | **Revoke** | A device is lost, stolen or untrusted. It stops being accepted at once. |
 | **Retire** | The machine is gone. It is marked **Retired** and no longer counted as a live device. |
+
+#### A device whose agent update failed
+
+![The Devices card with an Update to 1.4.0 failed note and the Clear failed updates button](images/endpoints/51-20-fleet-failed-update.png)
+
+*Figure 19 — A failed update shows under the agent version (1) with the reason the agent reported, and **Clear failed updates** (2) appears among the row's actions.*
+
+When a device could not install a new agent version, the **Agent** column of the **Devices** list shows **Update to X failed** in red, followed by the reason when the agent gave one (for example "checksum mismatch after download"). The device is not offered that version again until the failure is cleared. Press **Clear failed updates** and confirm: the device is offered the version again at its next check-in if its ring and the roll-out allow it. For a single machine you can instead use **Push X now** on its [device page](#the-agent-update-line-and-push-now), which offers the version straight away. The button is not shown for revoked or retired devices.
 
 The asset page's **Manage** menu has the same two cuts as **Retire device** and **Revoke device** (with a reason). Archiving an asset no longer retires its agent at once: the agent keeps working, and a daily job retires it 30 days after the archive if the asset is still archived (unarchiving cancels that). Deleting an asset moves it to **Asset Trash**, and the agent is revoked when the asset is removed for good. See [Assets](32-assets.md).
 
@@ -206,7 +226,7 @@ The asset page's **Manage** menu has the same two cuts as **Retire device** and 
 
 ![The Enrollment tokens card](images/endpoints/51-13-enrollment-tokens.png)
 
-*Figure 18 — Enrollment tokens.*
+*Figure 20 — Enrollment tokens.*
 
 ## Reference
 

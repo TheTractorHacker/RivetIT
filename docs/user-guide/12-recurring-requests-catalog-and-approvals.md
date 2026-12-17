@@ -173,7 +173,7 @@ An item has these parts:
 *Figure 11 — **Approval** and **Risk rules**. This item starts at risk 20 and adds 25 for a CAD workstation, 15 for three or more table rows and 10 when remote access is needed.*
 
 > **Note**
-> The item pop-up is a fixed width, so its **Request form** and **Approval steps** tables are cramped on screen. Work in a wide window, and use **Preview the saved form** inside the pop-up to check how the questions and conditions behave before you save.
+> The item pop-up opens at extra-large size, so the **Request form** and **Approval steps** tables have room for all their columns. Use **Preview the saved form** inside the pop-up to check how the questions and conditions behave before you save.
 
 ## HR requests
 

@@ -130,9 +130,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Work → Projects.*
 
-![A card with its action menu open](images/work/17-kanban-card-menu.png)
+![The task pop-up, reminder, repeat and checklist](images/work/19-task-detail-options.png)
 
-*The card menu.*
+*Lower down in edit mode: (1) **Reminder** and (2) **Repeat** each have a row of their own, so the repeat number shows all three digits and the unit ("day(s)") is not cut off, on a phone as well.*
 
 ![A project template](images/work/09-project-template.png)
 
@@ -452,9 +452,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Add device / Build installer.*
 
-![A device page: status strip, tags, actions and the tabs](images/endpoints/51-07-device-page.png)
+![A device page with the Agent update line and the Push 1.4.0 now button](images/endpoints/51-19-device-agent-update.png)
 
-*A device page.*
+*The **Agent update** line (1) says whether the device is offered the newest agent and, if not, why.*
 
 ![The Enrollment tokens card](images/endpoints/51-13-enrollment-tokens.png)
 
@@ -468,9 +468,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Administration > Endpoint agent > Checks.*
 
-![The Schedules page](images/endpoints/52-06-schedules.png)
+![The Approvals page](images/endpoints/52-07-approvals.png)
 
-*Schedules.*
+*Approvals.*
 
 ![The legacy Check Policies page](images/endpoints/52-10-check-policies-legacy.png)
 
@@ -516,9 +516,9 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *Managed devices > Devices > Assets lists every device linked to an RMM, with its integration, status and an **Open** link.*
 
-![UniFi settings with controllers, sync log and site mappings](images/endpoints/55-07-settings-unifi.png)
+![The Network page](images/endpoints/55-06-network.png)
 
-*Administration > Integrations > UniFi.*
+*Network: firewalls, switches and access points with online or offline status and alerts, and **Sync Firewalls** for Sophos Central.*
 
 ![Comet Backup settings](images/endpoints/55-09-settings-comet.png)
 
@@ -548,9 +548,13 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 *The Agent updates tab in the demo.*
 
-![A device's Policy and fields tab with the Effective policy card and the Update ring row](images/endpoints/51-11-device-policy-fields.png)
+![The Advanced: per build table, one row per file with Platform and the buttons for that file](images/endpoints/57-02-agent-binaries-per-build.png)
 
-*Policy and fields for a demo laptop.*
+*The per-build table.*
+
+![A device page with the Agent update line and the Push button](images/endpoints/51-19-device-agent-update.png)
+
+*The Agent update line of a demo laptop that skipped 1.4.0 after a failure.*
 
 ## Dashboard and reports
 
@@ -900,4 +904,4 @@ Start with [Signing in and the app shell](01-signing-in-and-the-app-shell.md) if
 
 ---
 
-This page is generated from the guide by `tools/build-visual-tour.py` (163 pictures). Do not edit it by hand.
+This page is generated from the guide by `tools/build-visual-tour.py` (164 pictures). Do not edit it by hand.

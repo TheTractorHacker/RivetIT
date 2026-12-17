@@ -16,6 +16,7 @@ RivetIT uses a few words in a special way: a **Department** is what the code cal
 | Administrator | A staff account whose role has Admin access. Level 3 on every module and every department | [Permissions: who can do what](../concepts/02-permissions-who-can-do-what.md) |
 | Agent (person) | A staff member who works tickets. Also called a technician. Not the endpoint agent | [Users, roles and department logins](../80-users-roles-and-department-logins.md) |
 | Agent (endpoint) | The small program on a managed Windows or Linux computer that reports and takes jobs. Also "endpoint agent" | [Endpoint agent lifecycle](../concepts/15-endpoint-agent-lifecycle.md) |
+| Agent update line | A line on the device page, filled in after the page opens, that says whether the device is offered the newest endpoint agent and, when not, why. It shows **Push X now** for four causes (ring, rollout percent, failed mark, minimum version). Needs RivetCore rc.83 or later | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
 | Agent updates | The switch and releases that offer new endpoint agent versions to devices | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
 | Alerting | The endpoint feature (off by default) for thresholds, maintenance windows, dependencies, storm control and escalation | [Settings reference: endpoints and RMM](../reference/08-endpoints-and-rmm-b.md) |
 | API key | A Client ID plus a secret created under Administration, API Keys, for programs. Swapped for a 10-minute access token. Never acts as a person | [API authentication](../concepts/07-api-authentication.md) |
@@ -29,6 +30,7 @@ RivetIT uses a few words in a special way: a **Department** is what the code cal
 | Audit log | The plain activity log. No tamper check. Kept for Activity log retention | [The audit log and the hash chain](../concepts/06-audit-log-and-chain.md) |
 | Audit trail | The structured record of security events (sign-ins, setting changes, credential reveals, key changes) with the hash chain | [The audit log and the hash chain](../concepts/06-audit-log-and-chain.md) |
 | Bounce (NDR) | A delivery failure report received in the mailbox; logged, never turned into a ticket | [Mail in and out](../concepts/10-mail-in-and-out.md) |
+| Back Burner | The lane of a personal to-do for items you are parking. It replaces Blocked, which exists only for project tasks | [Projects and tasks](../20-projects-and-tasks.md#your-own-to-do-list) |
 | Bucket | A device's fixed number 0 to 99 for one agent release, worked out from the device id and the version (formula not verified in this repository); the device is offered the release when the bucket is below the rollout percentage | [Agent updates and rollout](../concepts/16-agent-updates-and-rollout.md) |
 | Build host | A machine that builds the endpoint agent in Docker and uploads the files to the server | [Agent build host](../operators/11-agent-build-host.md) |
 | Check-in | The agent's regular call to RivetIT: it reports and asks for work. Default every 300 seconds (the stored default) | [Endpoint agent lifecycle](../concepts/15-endpoint-agent-lifecycle.md) |
@@ -81,6 +83,7 @@ RivetIT uses a few words in a special way: a **Department** is what the code cal
 | Modify | Permission level 2: adds, edits, archives and restores | [Permissions: who can do what](../concepts/02-permissions-who-can-do-what.md) |
 | Module | A part of RivetIT a role holds a level for. Also an install-wide switch for optional parts (Training, Knowledge Base, Remote MCP and others). The two are separate | [Permissions: who can do what](../concepts/02-permissions-who-can-do-what.md) |
 | Module-only login | A non-administrator role holding none of Departments, Tickets assets and docs, Assets; fenced to its own modules | [Permissions: who can do what](../concepts/02-permissions-who-can-do-what.md) |
+| My to-do | Your private list under Work in the sidebar. Each to-do is a task only its owner can open (administrators cannot), with List, Board, Schedule and Calendar views | [Projects and tasks](../20-projects-and-tasks.md#your-own-to-do-list) |
 | Outtake | The equipment-return form and worksheet that must be signed or finalized before a ticket can close | [Ticket lifecycle](../concepts/11-ticket-lifecycle.md) |
 | Parked | A status switch that hides a ticket from dashboards, the default list and alerts while keeping it unresolved. Does not pause the SLA clock | [Ticket lifecycle](../concepts/11-ticket-lifecycle.md) |
 | Passkey | A sign-in credential held by a browser or device, used without a password. It signs staff in without a code but does not count for the two-factor rule | [Sign-in and sessions](../concepts/03-sign-in-and-sessions.md) |

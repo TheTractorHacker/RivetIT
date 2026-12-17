@@ -237,11 +237,11 @@ Click **Save** to apply to everyone at once. A switch hides pages; it never dele
 
 ## RivetDocs
 
-**Where:** Administration → Settings → Access & communication → **RivetDocs**. **Permission:** Administrator. **Turn on:** nothing to enable. **Known problem in 26.10.91:** the page's code says its two settings are added by database update 2.6.151, but no database update in this release creates them. On a database that lacks them the page shows only the notice **Run the database update first (Administration → Update)** and no form, and running the update does not change that, so the settings below cannot be saved yet (checked on the demo at database version 2.6.254).
+**Where:** Administration → Settings → Access & communication → **RivetDocs**. **Permission:** Administrator. **Turn on:** nothing to enable. **Before you start:** the two settings are added by database update 2.6.256 (Administration → Update). Until that update has run, the page shows only the notice **Run the database update first (Administration → Update)** and no form; after it, the form appears and **Save** works.
 
 ![The RivetDocs page](../images/reference/general/14-rivetdocs.png)
 
-*Figure 14: RivetDocs as it opens on the demo: the Off badge and the "Run the database update first" notice. The form (a switch and an address box) is shown only when the two settings exist in the database.*
+*Figure 14: RivetDocs as it opens after the database update: the Off badge, the switch, the address box and Save.*
 
 | Setting | Default | What it does, and when to change it |
 |---|---|---|

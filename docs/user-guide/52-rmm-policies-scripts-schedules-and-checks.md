@@ -44,16 +44,26 @@ A **policy** says how often devices check in, which features are on (software in
 
 1. **New policy** creates your own.
 2. **Reaches** shows what it applies to ("Everything (global)", "Department Production", "Tag Domain controller" or "nothing").
-3. **Edit** changes settings, **Turn on**/**Turn off** switches it, **Delete** removes it.
+3. **Edit** (or the policy name) opens the policy page, **Turn on**/**Turn off** switches it, **Delete** removes it.
 4. Columns: **Version** (it increases when settings change), **Status**, **Assigned** (number of assignments), **Updated**.
 
-The demo has a department policy of its own (Production floor: quiet hours: slower check-in for shop-floor PCs) and starter policies switched on for everything and for the domain controllers. The device page's **Policy and fields** tab shows which policy decided every setting, and why.
-
-![The Policies page in full, with the starter policies card below the list](images/endpoints/52-02-policy-detail.png)
-
-*Figure 3 — The whole page. Under the list, **Starter policies** offers a pack of ready-made policies with filters **All**, **Not installed**, **Installed**, **Update available** and **Edited**, install-time parameters (for example the Linux service names) and **Plan** / **Install selected**.*
+The demo has a department policy of its own (Production floor: quiet hours: slower check-in for shop-floor PCs) and starter policies switched on for everything and for the domain controllers. Under the list, **Starter policies** offers a pack of ready-made policies with filters **All**, **Not installed**, **Installed**, **Update available** and **Edited**, install-time parameters (for example the Linux service names) and **Plan** / **Install selected**.
 
 > Installing starter policies is safe: they are created **switched off and assigned to nothing**. Nothing changes on a device until you turn one on and assign it. Alerting presets (for example **Pack alerting: Workstation thresholds**) add warning and critical limits for CPU and memory.
+
+#### One policy
+
+![A policy page: summary, grouped settings, assignments, versions and Explain a device](images/endpoints/52-02-policy-detail.png)
+
+*Figure 3 — A policy page: summary card (1), **Reporting schedule** (2), a **Set by this policy** badge (3), an **Inherited** badge (4), **Assign this policy** (5), **Explain a device** (6).*
+
+Open a policy to see five cards:
+
+1. **What this policy does** sums the policy up in plain sentences: which intervals, features, update ring and checks it sets (with the global value it would otherwise use), whether it is on, and where it applies. A policy that sets nothing says so; one that is off or not assigned says it reaches no device.
+2. **Settings**, in four groups. **Reporting schedule** holds the **Check-in interval** and **Reading interval** (check-in 60 to 3600 seconds, reading 30 to 3600). **Features** holds **Software inventory**, **Script checks** and **Check execution**. **Update ring** chooses **Stable** or **Pilot**. **Checks** adds checks to the devices the policy reaches; a check with the same key as one in the global list replaces it. Each setting has a help line and a badge: **Inherited** (the policy says nothing, the device uses the next less specific policy or the global value), **Set by this policy**, or **Not used by this policy** (a schedule value switched to **Do not use**). The badge changes as you change the choice, before you save. A policy can only narrow a feature an administrator allowed under Endpoint agent settings: **On** does not switch on a feature that is off there. Only administrators edit; others see a read-only table.
+3. **Assignments** lists where the policy applies (see [Assign a policy](#assign-a-policy)).
+4. **Versions** lists every version with who changed it, when, and which settings changed since the previous one. A new version is made by changing settings; renaming or switching off does not make one.
+5. **Explain a device** shows what one device ends up with (see [Explain a device](#explain-a-device)).
 
 ### The script library
 
@@ -133,8 +143,8 @@ In the job list the context shows under the state, for example "Context: Restric
 
 **Managed devices > Automation > Execution control** holds the emergency stop and the approval policy for scripts that run on devices.
 
-1. **Suspensions** lists every suspension in force, with its scope, reason, who set it and how many queued jobs were cancelled. Each has a **Resume** box that needs a reason; a lifted suspension leaves the list and stays in the audit.
-2. **Suspend script execution**: choose the scope (a device, a department, a site, a group or the whole instance), give a **Reason** (required, kept in the audit trail) and press **Suspend execution**. Queued script jobs on that scope are cancelled and nothing new runs until it is resumed. Check-ins, monitoring and inventory carry on. A group or the whole instance needs access to every department, and the whole instance also needs an administrator. While a suspension reaches a device, its page shows a red banner, and a script run on it is refused.
+1. **Suspensions** lists every suspension in force, with its scope, reason, who set it and how many queued jobs were cancelled. Each has a **Resume** box that needs a reason; a lifted suspension stays in the list as **Lifted**, with who lifted it and the reason, and in the audit. A lifted suspension has no **Resume** box.
+2. **Suspend script execution**: choose the scope (a device, a department, a site, a group or the whole instance), give a **Reason** (required, kept in the audit trail) and press **Suspend execution**. Queued script jobs on that scope are cancelled and nothing new runs until it is resumed. Check-ins, monitoring and inventory carry on. A group or the whole instance needs access to every department, and the whole instance also needs an administrator. While a suspension reaches a device, its page shows a red banner, and a script run on it is refused. A whole-instance suspension that has been lifted no longer shows the red banner; it is history in the list.
 3. **Execution policy (instance default)** (administrators; the demo changes nothing here): the switch **Enforce the approval chain for System scripts**, the approval mode of the **Restricted context** and of the **Current User context** (**One person: the requester needs the run permission**, **A second person must approve**, **The full chain: a second person, then a final approver**), and **An administrator may approve his own request** (only for automation that runs as an administrator identity). With the chain on, every System script run by a technician needs a second technician and then a final approval, and an administrator's run needs one other final approver. Runs through Tactical RMM and by automations cannot follow the chain and are refused, so empty the approval queue and grant **RMM final approval** to the right roles before turning it on. Turning it off is immediate and audited; requests already asked keep their chain.
 
 Who may do what: suspending and resuming needs the role module **RMM execution control** at Modify (administrators always may); reading the audit needs it at Read; the final approval needs **RMM final approval** (administrators always may).
@@ -187,8 +197,24 @@ Needs RMM scripts Modify for saved scripts. Free-form code needs Full. Every run
 
 ### Assign a policy
 
-1. **Policies**: **Turn on** the policy, then open it with **Edit** to set its settings and assign it to a scope (everything, department, site, group, tag or device) with a priority.
-2. Open any affected device, **Policy and fields**, to confirm it arrived.
+![The Assignments card with the two-step Assign panel](images/endpoints/52-14-policy-assign.png)
+
+*Figure 13 — Assign this policy: type (1), search and list (2), **Priority** (3), **Enforce** (4), **Assign** (5).*
+
+1. **Policies**: **Turn on** the policy, then open it with **Edit**.
+2. In the **Assignments** card, under **Assign this policy**, choose **1. Choose what it applies to**: **Everything**, **Department**, **Site**, **Group**, **Tag** or **Device**. **Everything** needs no second step.
+3. In **2. Choose which one**, type part of a name in the search box; the list below fills as you type (only the departments you may see are offered, and a long list shows the first matches with a note to type more). Select one entry. The lists load when you use them, so the page opens quickly even with many devices, tags and groups.
+4. Set the **Priority** (0 to 1000000; a higher number wins inside the same place, default 100) and tick **Enforce** if nothing more specific may change these settings.
+5. Press **Assign**. **Remove** on an assignment row takes it away again; devices fall back to their next policy or the global configuration.
+6. Open any affected device, **Policy and fields**, to confirm it arrived.
+
+### Explain a device
+
+![Explain a device with the result for one workstation](images/endpoints/52-15-policy-explain.png)
+
+*Figure 14 — Explain a device (shortened): the result opens with the policies and values that reach the device.*
+
+At the bottom of a policy page, type part of a device name in **Device**, select it and press **Show its effective policy** (1). The result lists the policies that reach the device, the interval, features and update ring it ends up with, **Settings in force** with the policy and scope that set each one and why it won over others, and **Checks this device receives** with where each comes from. It is the same view as the device page's **Policy and fields** tab, reached from the policy side.
 
 ## Reference
 
@@ -219,7 +245,7 @@ Disk, service, pending restart, script, CPU, memory, process, port, ping, HTTP, 
 
 ![The legacy Check Policies page](images/endpoints/52-10-check-policies-legacy.png)
 
-*Figure 13 — Check Policies (Tactical RMM).*
+*Figure 15 — Check Policies (Tactical RMM).*
 
 ## Tips and good practice
 
