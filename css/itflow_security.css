@@ -31,3 +31,20 @@
 /* Critical is the one strong colour (the kit's own rule loses to .rmmx-pill.text-bg-danger on specificity). */
 .rmmx-pill.rmmx-pill-sev-critical.text-bg-danger { background: #c2272d !important; color: #fff !important; border-color: #c2272d; }
 :root[data-bs-theme="dark"] .rmmx-pill.rmmx-pill-sev-critical.text-bg-danger { background: #d6393f !important; color: #fff !important; border-color: #d6393f; }
+
+/* Overview charts: one stacked bar per card, a legend that links to the filtered list. Colours match the pills (critical strong, high red, medium amber, low blue, info grey). */
+.secx-bar { display: flex; height: .9rem; border-radius: 999px; overflow: hidden; background: var(--bs-border-color, #dadfe5); }
+.secx-bar > span { display: block; min-width: 2px; }
+.secx-bar-empty { opacity: .5; }
+.secx-s-critical { background: #c2272d; } .secx-s-high { background: #e5686d; } .secx-s-medium { background: #e8a33d; } .secx-s-low { background: #4aa3d9; } .secx-s-info { background: #9aa5b1; }
+:root[data-bs-theme="dark"] .secx-s-critical { background: #d6393f; } :root[data-bs-theme="dark"] .secx-s-high { background: #c9545a; }
+.secx-legend { list-style: none; margin: .9rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .4rem .9rem; }
+.secx-legend a { display: flex; align-items: center; gap: .45rem; color: inherit !important; text-decoration: none !important; font-size: .875rem; }
+.secx-legend a:hover { text-decoration: underline !important; }
+.secx-legend strong { margin-left: auto; font-variant-numeric: tabular-nums; }
+.secx-legend .is-zero { opacity: .55; }
+.secx-dot { width: .65rem; height: .65rem; border-radius: 50%; flex: none; }
+.secx-tool + .secx-tool { margin-top: 1rem; }
+.secx-tool-head { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; font-weight: 600; }
+.secx-tool-head .small { font-weight: 400; }
+.secx-table td.secx-wrap.font-monospace { min-width: 24rem; }

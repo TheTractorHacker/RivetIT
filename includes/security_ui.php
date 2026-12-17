@@ -296,6 +296,62 @@ function rivetSecAge(?int $seconds): string
     return $seconds < 3600 ? intdiv($seconds, 60) . ' min' : ($seconds < 172800 ? intdiv($seconds, 3600) . ' h' : intdiv($seconds, 86400) . ' d');
 }
 
+/** The severity colours of the bars; the same four steps as the pills (critical strong, then red, amber, blue, grey). */
+const RIVET_SEC_SEV_CLASS = ['critical' => 'secx-s-critical', 'high' => 'secx-s-high', 'medium' => 'secx-s-medium', 'low' => 'secx-s-low', 'info' => 'secx-s-info'];
+
+/**
+ * Two cards under the KPIs: open findings by severity (one stacked bar and a legend that links to the filtered list) and by tool.
+ *
+ * @param array<string,mixed> $sev severity => count
+ * @param array<string,mixed> $byProvider provider => {total, critical, high, ...}
+ * @param array<string,mixed> $covByProvider provider => devices covered
+ */
+function rivetSecOverviewCharts(array $sev, array $byProvider, array $covByProvider, int $openTotal, string $clientQuery): string
+{
+    $bar = static function (array $parts, int $total): string {
+        if ($total < 1) {
+            return '<div class="secx-bar secx-bar-empty" role="img" aria-label="No open findings"></div>';
+        }
+        $b = '<div class="secx-bar" role="img" aria-label="' . rmmH(implode(', ', array_map(static fn (string $k, int $n): string => $n . ' ' . $k, array_keys($parts), $parts))) . '">';
+        foreach ($parts as $k => $n) {
+            if ($n > 0) {
+                $b .= '<span class="' . RIVET_SEC_SEV_CLASS[$k] . '" style="width:' . round($n * 100 / $total, 2) . '%" title="' . rmmH(ucfirst($k) . ': ' . $n) . '"></span>';
+            }
+        }
+
+        return $b . '</div>';
+    };
+    $parts = [];
+    foreach (RIVET_SEC_SEVERITIES as $k) {
+        $parts[$k] = max(0, (int) ($sev[$k] ?? 0));
+    }
+    $legend = '<ul class="secx-legend">';
+    foreach ($parts as $k => $n) {
+        $legend .= '<li class="' . ($n === 0 ? 'is-zero' : '') . '"><a href="/agent/security_findings.php?min_severity=' . $k . '&status=open' . $clientQuery . '"><span class="secx-dot ' . RIVET_SEC_SEV_CLASS[$k] . '" aria-hidden="true"></span>' . rmmH(ucfirst($k)) . '<strong>' . $n . '</strong></a></li>';
+    }
+    $legend .= '</ul>';
+    $left = '<div class="card h-100"><div class="card-header"><h4 class="card-title mb-0">Open findings by severity</h4><span class="ms-auto text-muted small">' . $openTotal . ' open</span></div><div class="card-body">'
+        . $bar($parts, array_sum($parts)) . $legend . '</div></div>';
+
+    $rows = '';
+    foreach ($byProvider as $prov => $x) {
+        if (!is_array($x)) {
+            continue;
+        }
+        $p = [];
+        foreach (RIVET_SEC_SEVERITIES as $k) {
+            $p[$k] = max(0, (int) ($x[$k] ?? 0));
+        }
+        $rows .= '<div class="secx-tool"><div class="secx-tool-head"><span>' . rmmH(rivetSecProvLabel((string) $prov)) . '</span><span class="text-muted small">' . (int) ($x['total'] ?? array_sum($p)) . ' open &middot; ' . (($cd = (int) ($covByProvider[$prov] ?? 0)) . ($cd === 1 ? ' device' : ' devices')) . '</span></div>' . $bar($p, array_sum($p)) . '</div>';
+    }
+    if ($rows === '') {
+        $rows = '<p class="text-muted mb-0">No tool has reported findings yet.</p>';
+    }
+    $right = '<div class="card h-100"><div class="card-header"><h4 class="card-title mb-0">By tool</h4></div><div class="card-body">' . $rows . '</div></div>';
+
+    return '<div class="row g-3 mb-3"><div class="col-lg-6">' . $left . '</div><div class="col-lg-6">' . $right . '</div></div>';
+}
+
 function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
 {
     $page = '/agent/security.php';
@@ -325,6 +381,8 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
         ['icon' => 'fa-hourglass-half', 'value' => (string) (int) ($stale['signatures_count'] ?? 0), 'label' => 'Stale signatures', 'tone' => (int) ($stale['signatures_count'] ?? 0) > 0 ? 'warn' : 'neutral',
             'sub' => (int) ($stale['rules_count'] ?? 0) . ' stale rule sets'],
     ]);
+    $q = $vm['client_id'] > 0 ? '&client_id=' . $vm['client_id'] : '';
+    $o .= rivetSecOverviewCharts($sev, is_array($fin['by_provider'] ?? null) ? $fin['by_provider'] : [], is_array($cov['by_provider'] ?? null) ? $cov['by_provider'] : [], (int) ($fin['open_total'] ?? 0), $q);
     $ids = [];
     foreach (['top_devices', 'recent_threats'] as $k) {
         foreach (is_array($d[$k] ?? null) ? $d[$k] : [] as $x) {
@@ -623,11 +681,11 @@ function rivetSecQuarantinePage(array $vm, array $ctx, array $clients): string
     if ($vm['client_id'] < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
-    $o .= '<form method="get" action="' . $page . '" class="d-flex align-items-end mb-3" style="gap:10px"><input type="hidden" name="client_id" value="' . $vm['client_id'] . '"><div><label class="form-label small mb-0" for="qs">Status</label><select class="form-select form-select-sm" id="qs" name="status"><option value="">Any</option>';
+    $o .= '<form method="get" action="' . $page . '" class="secx-toolbar"><input type="hidden" name="client_id" value="' . $vm['client_id'] . '"><label class="secx-filter" for="qs"><span>Status</span><select class="form-select form-select-sm" id="qs" name="status"><option value="">Any</option>';
     foreach (['quarantined' => 'In quarantine', 'restored' => 'Restored', 'false_positive' => 'Not a threat', 'deleted' => 'Deleted'] as $v => $l) {
         $o .= '<option value="' . $v . '"' . ($vm['status'] === $v ? ' selected' : '') . '>' . rmmH($l) . '</option>';
     }
-    $o .= '</select></div><button class="btn btn-sm btn-outline-secondary">Filter</button></form>';
+    $o .= '</select></label><button class="btn btn-sm btn-outline-primary"><i class="fas fa-filter me-1" aria-hidden="true"></i>Filter</button></form>';
     if ($vm['error'] !== '') {
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
@@ -915,12 +973,12 @@ function rivetSecCfgRevisionsPage(array $ctx, array $clients, int $clientId, int
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
     $profiles = rivetSecCfgProfiles($ctx, $clientId);
-    $o .= '<form method="get" action="' . $page . '" class="d-flex align-items-end mb-3" style="gap:8px"><input type="hidden" name="client_id" value="' . $clientId . '"><div><label class="form-label small mb-0" for="rp">Profile</label><select class="form-select form-select-sm" id="rp" name="profile_id" data-sec-autosubmit>';
+    $o .= '<form method="get" action="' . $page . '" class="secx-toolbar"><input type="hidden" name="client_id" value="' . $clientId . '"><label class="secx-filter" for="rp"><span>Profile</span><select class="form-select form-select-sm" id="rp" name="profile_id" data-sec-autosubmit>';
     $o .= '<option value="0">Choose...</option>';
     foreach ($profiles['items'] as $p) {
         $o .= '<option value="' . (int) $p['id'] . '"' . ((int) $p['id'] === $profileId ? ' selected' : '') . '>' . rmmH((string) $p['name']) . ' (' . rmmH((string) $p['provider']) . ')</option>';
     }
-    $o .= '</select></div><noscript><button class="btn btn-sm btn-outline-secondary">Show</button></noscript></form><script nonce="' . rmmH($GLOBALS['csp_nonce'] ?? '') . '">document.querySelectorAll("[data-sec-autosubmit]").forEach(function(s){s.addEventListener("change",function(){s.form.submit();});});</script>';
+    $o .= '</select></label><noscript><button class="btn btn-sm btn-outline-secondary">Show</button></noscript></form><script nonce="' . rmmH($GLOBALS['csp_nonce'] ?? '') . '">document.querySelectorAll("[data-sec-autosubmit]").forEach(function(s){s.addEventListener("change",function(){s.form.submit();});});</script>';
     if ($profileId < 1) {
         return $o . rivetSecEmpty('history', 'Choose a profile', 'Pick one above to see its revisions.');
     }
@@ -1180,15 +1238,15 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
     $state = in_array($get['state'] ?? '', ['queued', 'running', 'succeeded', 'failed', 'timed_out', 'cancelled', 'expired', 'refused'], true) ? (string) $get['state'] : '';
     $off = isset($get['offset']) && is_string($get['offset']) && ctype_digit($get['offset']) ? min((int) $get['offset'], 100000) : 0;
     $limit = 50;
-    $o .= '<form method="get" action="' . $page . '" class="d-flex flex-wrap align-items-end mb-3" style="gap:8px"><input type="hidden" name="client_id" value="' . $clientId . '">';
+    $o .= '<form method="get" action="' . $page . '" class="secx-toolbar"><input type="hidden" name="client_id" value="' . $clientId . '">';
     foreach (['kind' => ['Kind', ['scan' => 'Scan', 'status' => 'Status check', 'quarantine' => 'Quarantine'], $kind], 'state' => ['Result', ['queued' => 'Queued', 'running' => 'Running', 'succeeded' => 'Succeeded', 'failed' => 'Failed', 'timed_out' => 'Timed out', 'cancelled' => 'Cancelled', 'expired' => 'Expired', 'refused' => 'Refused'], $state]] as $name => [$label, $opts, $cur]) {
-        $o .= '<div><label class="form-label small mb-0" for="sc_' . $name . '">' . $label . '</label><select class="form-select form-select-sm" id="sc_' . $name . '" name="' . $name . '"><option value="">Any</option>';
+        $o .= '<label class="secx-filter" for="sc_' . $name . '"><span>' . $label . '</span><select class="form-select form-select-sm" id="sc_' . $name . '" name="' . $name . '"><option value="">Any</option>';
         foreach ($opts as $v => $l) {
             $o .= '<option value="' . $v . '"' . ($v === $cur ? ' selected' : '') . '>' . $l . '</option>';
         }
-        $o .= '</select></div>';
+        $o .= '</select></label>';
     }
-    $o .= '<button class="btn btn-sm btn-outline-secondary">Filter</button></form>';
+    $o .= '<button class="btn btn-sm btn-outline-primary"><i class="fas fa-filter me-1" aria-hidden="true"></i>Filter</button></form>';
     $q = ['client_id' => (string) $clientId, 'limit' => (string) $limit, 'offset' => (string) $off];
     if ($kind !== '') { $q['kind'] = $kind; }
     if ($state !== '') { $q['state'] = $state; }
