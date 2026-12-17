@@ -44,7 +44,7 @@ function rivetNavUrls(): array
         'patching_software' => ['icon_fa' => 'fa-box-open', 'tabs' => [
             'patch_compliance' => '/agent/rmm_patches.php', 'patch_approvals' => '/agent/rmm_patch_updates.php', 'patch_policies' => '/agent/rmm_patch_policies.php',
             'catalog' => '/agent/rmm_software.php', 'assignments' => '/agent/rmm_software_assignments.php', 'software_report' => '/agent/rmm_software_report.php',
-        ]],
+        ], 'aliases' => ['rmm_software_report_csv.php' => 'software_report']],
         'logs' => ['url' => '/agent/rmm_logs.php', 'icon_fa' => 'fa-scroll'],
         'security' => ['icon_fa' => 'fa-shield-alt', 'reserved' => '/agent/security.php'],
         'modules' => ['url' => '/admin/modules.php', 'icon_fa' => 'fa-toggle-on'],
@@ -228,6 +228,72 @@ function rivetNavEntryAllowed(string $entryId): bool
     }
 }
 
+
+/**
+ * Abilities RivetIT requires on top of the manifest, per entry (key '*') or per tab: the manifest carries no abilities for these, the old sidebar
+ * and pages did check them. Same ability strings as the manifest ('patch.view' means rmm.patch.view).
+ *
+ * @return array<string,array<string,string>>
+ */
+function rivetNavExtraAbilities(): array
+{
+    return [
+        'patching_software' => ['patch_compliance' => 'patch.view', 'patch_approvals' => 'patch.view', 'patch_policies' => 'patch.view',
+            'catalog' => 'software.view', 'assignments' => 'software.view', 'software_report' => 'software.view'],
+        'logs' => ['*' => 'job.run_saved'],
+    ];
+}
+
+/**
+ * The entries of the manifest as RivetIT draws them: Core's visibility rules (switch, ability, gate, "an entry with tabs needs one visible tab",
+ * a hub with nothing visible is absent) plus RivetIT's own module checks and extra abilities. Same shape as Navigation::visible(), except that
+ * `tabs` always lists every visible tab (the caller decides whether a one-tab entry draws a strip).
+ *
+ * @return list<array{id:string,label:string,order:int,plain_link:bool,entries:list<array{id:string,label:string,icon:string,order:int,pages:list<string>,first_tab:?string,tabs:list<array{id:string,label:string}>}>}>
+ */
+function rivetNavResolve(?ManifestContext $ctx = null, bool $checkEdition = true): array
+{
+    $ctx ??= rivetNavContext();
+    $extra = rivetNavExtraAbilities();
+    $ability = static fn (string $a): bool => $ctx->passes(null, $a, null);
+    $hubs = NavigationManifest::hubs();
+    $byHub = [];
+    foreach (NavigationManifest::entries() as $e) {
+        if (($e->editions !== 'both' && $e->editions !== 'it') || !$ctx->passes($e->switch, $e->ability, $e->gate)) {
+            continue;
+        }
+        if (isset($extra[$e->id]['*']) && !$ability($extra[$e->id]['*'])) {
+            continue;
+        }
+        if ($checkEdition && !rivetNavEntryAllowed($e->id)) {
+            continue;
+        }
+        $tabs = [];
+        $sorted = $e->tabs;
+        usort($sorted, static fn ($a, $b): int => [$a->order, $a->id] <=> [$b->order, $b->id]);
+        foreach ($sorted as $t) {
+            if ($ctx->passes($t->switch, $t->ability, $t->gate) && (!isset($extra[$e->id][$t->id]) || $ability($extra[$e->id][$t->id]))) {
+                $tabs[] = ['id' => $t->id, 'label' => $t->label];
+            }
+        }
+        if ($e->tabs !== [] && $tabs === []) {
+            continue;
+        }
+        $byHub[$e->hub][] = ['id' => $e->id, 'label' => $e->label, 'icon' => $e->icon, 'order' => $e->order, 'pages' => $e->pages, 'first_tab' => $tabs[0]['id'] ?? null, 'tabs' => $tabs];
+    }
+    $out = [];
+    foreach ($hubs as $id => $hub) {
+        $entries = $byHub[$id] ?? [];
+        if ($entries === []) {
+            continue;
+        }
+        usort($entries, static fn (array $a, array $b): int => [$a['order'], $a['id']] <=> [$b['order'], $b['id']]);
+        $out[] = ['id' => $id, 'label' => $hub['label'], 'order' => $hub['order'], 'plain_link' => count($entries) === 1, 'entries' => $entries];
+    }
+
+    return $out;
+}
+
 /**
  * The tab strip for the page being shown: a row of links to the other tabs of its entry. '' when the page is not in the manifest, the entry
  * has fewer than two visible tabs, or the viewer may not see the entry. `$entryIds` limits the strip to entries already moved onto the
@@ -238,11 +304,10 @@ function rivetNavEntryAllowed(string $entryId): bool
 function rivetNavTabStrip(string $pageFile, array $query = [], ?ManifestContext $ctx = null): string
 {
     $loc = rivetNavLocate($pageFile, $query);
-    if ($loc === null || !in_array($loc[0], rivetNavMigrated(), true) || !rivetNavEntryAllowed($loc[0])) {
+    if ($loc === null || !in_array($loc[0], rivetNavMigrated(), true)) {
         return '';
     }
-    $ctx ??= rivetNavContext();
-    foreach (Navigation::visible($ctx) as $hub) {
+    foreach (rivetNavResolve($ctx) as $hub) {
         foreach ($hub['entries'] as $e) {
             if ($e['id'] !== $loc[0] || count($e['tabs']) < 2) {
                 continue;
@@ -273,7 +338,7 @@ function rivetNavTabStrip(string $pageFile, array $query = [], ?ManifestContext 
  */
 function rivetNavMigrated(): array
 {
-    return ['alerts', 'automation'];
+    return ['alerts', 'automation', 'patching_software', 'logs'];
 }
 
 /**
@@ -307,14 +372,13 @@ function rivetNavMigratedPages(): array
  */
 function rivetNavSidebarEntries(string $hubId, ?ManifestContext $ctx = null): array
 {
-    $ctx ??= rivetNavContext();
     $out = [];
-    foreach (Navigation::visible($ctx) as $hub) {
+    foreach (rivetNavResolve($ctx) as $hub) {
         if ($hub['id'] !== $hubId) {
             continue;
         }
         foreach ($hub['entries'] as $e) {
-            if (!in_array($e['id'], rivetNavMigrated(), true) || !rivetNavEntryAllowed($e['id'])) {
+            if (!in_array($e['id'], rivetNavMigrated(), true)) {
                 continue;
             }
             $url = rivetNavUrl($e['id'], $e['first_tab']);

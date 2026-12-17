@@ -107,4 +107,26 @@ final class NavigationConformanceTest extends NavigationConformanceTestCase
             $this->assertContains($m, $ids);
         }
     }
+
+    public function testExtraAbilitiesHidePatchSoftwareAndLogsTabs(): void
+    {
+        $only = static fn (array $allowed): \Closure => static fn (string $a): bool => in_array($a, $allowed, true);
+        $ctx = rivetNavContext(static fn (): bool => true, $only(['patch.view']), static fn (): bool => true);
+        $ids = [];
+        foreach (rivetNavResolve($ctx, false) as $hub) {
+            foreach ($hub['entries'] as $e) {
+                if ($e['id'] === 'patching_software') {
+                    $ids = array_column($e['tabs'], 'id');
+                }
+                $this->assertNotSame('logs', $e['id'], 'Logs needs job.run_saved');
+            }
+        }
+        $this->assertSame(['patch_compliance', 'patch_approvals', 'patch_policies'], $ids);
+        $none = rivetNavContext(static fn (): bool => true, static fn (): bool => false, static fn (): bool => true);
+        foreach (rivetNavResolve($none, false) as $hub) {
+            foreach ($hub['entries'] as $e) {
+                $this->assertNotContains($e['id'], ['patching_software', 'logs']);
+            }
+        }
+    }
 }
