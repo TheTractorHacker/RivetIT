@@ -93,7 +93,7 @@ foreach ($section_pages as $key => $pages) {
                 <?php } ?>
 
                 <?php if (lookupUserPermission("module_rmm_alerts") >= 1) { ?>
-                <?php $nav_alert_pages = ['alerts.php', 'rmm_alerts.php', 'rmm_agent_alerts.php']; $nav_alerts_active = in_array($current_page, $nav_alert_pages, true); ?>
+                <?php require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php'; $nav_alert_pages = array_merge(['alerts.php'], array_keys(rivetNavUrls()['alerts']['aliases']), array_map(static fn ($u) => basename((string) parse_url($u, PHP_URL_PATH)), rivetNavUrls()['alerts']['tabs'])); $nav_alerts_active = in_array($current_page, $nav_alert_pages, true); ?>
                 <li class="nav-item<?php if ($nav_alerts_active) { echo " active"; } ?>">
                     <a href="/agent/alerts.php" class="nav-link<?php if ($nav_alerts_active) { echo " active"; } ?>"<?php if ($nav_alerts_active) { echo ' aria-current="page"'; } ?>>
                         <span class="nav-link-icon"><i class="fas fa-bell"></i></span>
@@ -310,7 +310,7 @@ foreach ($section_pages as $key => $pages) {
                     <div class="dropdown-menu<?php echo $section_open['training'] ? ' show' : ''; ?>" id="nav-group-training">
                         <a href="/agent/training.php" class="dropdown-item<?php if (in_array($current_page, ['training.php', 'training_dashboard.php'], true)) { echo " active"; } ?>">
                             <span class="dropdown-item-icon"><i class="fas fa-chart-pie"></i></span>
-                            <span class="text-truncate">Overview</span>
+                            <span class="text-truncate">Training overview</span>
                         </a>
                         <a href="/agent/training_courses.php" class="dropdown-item<?php if (in_array($current_page, ['training_courses.php', 'training_course.php', 'training_quiz.php', 'training_preview.php'], true)) { echo " active"; } ?>">
                             <span class="dropdown-item-icon"><i class="fas fa-graduation-cap"></i></span>
@@ -486,7 +486,9 @@ foreach ($section_pages as $key => $pages) {
                         // Managed devices, grouped. Every page stays reachable in two clicks (open the section, open the group); the group with the current page
                         // is open, the others remember their state in this browser (js below). Permission and module-off hiding is exactly the old rules.
                         $nav_ep = ['overview' => [], 'devices' => [], 'automation' => [], 'patching' => [], 'settings' => []];
-                        $nav_add = static function (string $g, string $href, string $label, string $icon, array $pages) use (&$nav_ep): void { $nav_ep[$g][] = [$href, $label, $icon, $pages]; };
+                        require_once dirname(__DIR__, 2) . '/includes/nav_manifest.php';
+                        $nav_moved = rivetNavMigratedPages(); // pages of entries drawn from the navigation manifest: the old lists leave them out
+                        $nav_add = static function (string $g, string $href, string $label, string $icon, array $pages) use (&$nav_ep, $nav_moved): void { if (isset($nav_moved[basename($href)])) { return; } $nav_ep[$g][] = [$href, $label, $icon, $pages]; };
                         $nav_rmm_on = $config_module_enable_rmm && lookupUserPermission("module_rmm") >= 1;
                         if ($nav_rmm_on) {
                             $nav_add('overview', '/agent/rmm_dashboard.php', 'RMM Dashboard', 'fa-tachometer-alt', ['rmm_dashboard.php']);
@@ -517,6 +519,13 @@ foreach ($section_pages as $key => $pages) {
                         }
                         if ($nav_mdm) { $nav_add('devices', '/agent/mdm_devices.php', 'Mobile devices', 'fa-tablet-alt', ['mdm_devices.php']); }
                         if ($nav_intune) { $nav_add('devices', '/agent/intune_devices.php', 'Intune Devices', 'fa-laptop', ['intune_devices.php']); }
+                        foreach (rivetNavSidebarEntries('endpoints') as $nav_m) { // entries drawn from the RivetCore navigation manifest (includes/nav_manifest.php)
+                            $nav_m_active = in_array($current_page, $nav_m['pages'], true); ?>
+                        <a href="<?php echo nullable_htmlentities($nav_m['url']); ?>" class="dropdown-item<?php echo $nav_m_active ? ' active' : ''; ?>"<?php echo $nav_m_active ? ' aria-current="page"' : ''; ?>>
+                            <span class="dropdown-item-icon"><i class="fas <?php echo nullable_htmlentities($nav_m['icon']); ?>"></i></span>
+                            <span class="text-truncate"><?php echo nullable_htmlentities($nav_m['label']); ?></span>
+                        </a>
+                        <?php }
                         $nav_titles = ['overview' => 'Overview', 'devices' => 'Devices', 'automation' => 'Automation', 'patching' => 'Patching & software', 'settings' => 'Settings & logs'];
                         foreach ($nav_ep as $gk => $items) {
                             if (!$items) { continue; }

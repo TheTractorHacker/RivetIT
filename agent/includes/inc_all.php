@@ -20,3 +20,7 @@ require_once 'includes/side_nav.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/inc_wrapper.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/inc_alert_feedback.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/filter_header.php';
+
+// The shared tab strip of a navigation-manifest entry (includes/nav_manifest.php); '' for pages that are not in it.
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/nav_manifest.php';
+echo rivetNavTabStrip(basename($_SERVER['PHP_SELF'] ?? ''), $_GET);

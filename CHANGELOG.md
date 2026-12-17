@@ -6,6 +6,8 @@ continues unchanged.
 
 ## [Unreleased]
 
+- **Navigation moves onto the shared RivetCore manifest (step 1: Alerts and Automation).** RivetCore 1.0.0-rc.85 is pinned. RivetIT's side of the new navigation manifest is includes/nav_manifest.php: it maps the manifest's entries and tabs to RivetIT pages and answers its switch, ability and gate questions. Alerts now has one tab strip on every alerts page (Open alerts, Agent alerts, Maintenance windows, Escalation policies, Log rules). Automation is one sidebar item under Managed devices with one tab strip (Scripts, Schedules, Script approvals, Execution control, Execution audit, Policies, Check policies, Custom fields, Starter pack); the nine separate sidebar items are gone, and every old URL still works. Tabs appear only when their module switch, ability or gate allows. The Training section's "Overview" is now "Training overview" so no two menu labels match. No database change.
+
 - **Task pop-up opens read-only first.** Opening an existing project task shows its fields as plain values (name, description, priority, status, labels, milestone, assignees, dates, estimate, progress, reminder, repeat, colour) with an Edit button; Save and Cancel go back to the view. The checklist, subtasks, comments and files stay usable without editing, and people who cannot edit tasks get no Edit button. The Reminder and Repeat fields now sit on their own rows, so the repeat number shows three digits and the unit is not clipped (phone width included). No database change.
 
 ### Changed
