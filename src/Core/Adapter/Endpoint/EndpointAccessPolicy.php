@@ -7,6 +7,7 @@ namespace ITFlow\Core\Adapter\Endpoint;
 use RivetCore\Contracts\AccessPolicyInterface;
 use RivetCore\Database\DatabaseInterface;
 use RivetCore\Rmm\Authz\RmmAbility;
+use RivetCore\Security\SecurityAbility;
 
 /**
  * Maps the rmm.* abilities onto RivetIT's role grants, with the SAME rules the old ITFlow\EndpointAgent\Authz applied (Administrator and
@@ -85,7 +86,7 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
 
     private function decide(?int $userId, string $ability): bool
     {
-        if ($userId === null || $userId <= 0 || !in_array($ability, RmmAbility::all(), true)) {
+        if ($userId === null || $userId <= 0 || !in_array($ability, [...RmmAbility::all(), ...SecurityAbility::all()], true)) {
             return false;
         }
         // Cached per request under a web SAPI only; a CLI process (cron, workers, tests) can outlive many units of work, so it always reads.
@@ -103,8 +104,11 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
             return false;
         }
         $p = itflow_user_access_profile($userId);
-        if (RmmAbility::isAdministrative($ability)) {
-            return !empty($p['admin']);
+        if (RmmAbility::isAdministrative($ability) || $ability === SecurityAbility::WAZUH_MANAGER_EDIT) {
+            return !empty($p['admin']);   // wazuh.manager.edit (the networks a Wazuh manager may live in): administrators only
+        }
+        if (!empty($p['admin']) && in_array($ability, SecurityAbility::all(), true)) {
+            return true;   // Security module (rc.86): an administrator holds every ability; the client scope and the author-never-approves rule are Core's
         }
         if (!empty($p['admin']) && in_array($ability, [RmmAbility::SCRIPT_RUN_SYSTEM, RmmAbility::SCRIPT_RUN_RESTRICTED, RmmAbility::SCRIPT_RUN_CURRENT_USER, RmmAbility::SCRIPT_APPROVE_FINAL, RmmAbility::EXEC_SUSPEND, RmmAbility::AUDIT_READ], true)) {
             return true;   // execution contexts, final approval, suspension and the execution audit: administrators hold all six (rc.80)
@@ -142,6 +146,11 @@ final class EndpointAccessPolicy implements AccessPolicyInterface
             RmmAbility::REMOTE_LAUNCH => itflow_profile_level($p, 'module_rmm_remote_connect') >= 1,
             RmmAbility::ALERT_MANAGE, RmmAbility::CHANGE_MANAGE, RmmAbility::HYPERVISOR_MANAGE => itflow_profile_level($p, 'module_rmm') >= 2,
             RmmAbility::REMOTE_MANAGE => itflow_profile_level($p, 'module_rmm_scripts') >= 3 && itflow_profile_level($p, 'module_rmm_remote_connect') >= 1 && $this->level3MayManageRemote(),
+            SecurityAbility::VIEW => true,   // module_rmm >= 1 was checked above (like rmm.device.view)
+            SecurityAbility::MANAGE => itflow_profile_level($p, 'module_rmm') >= 2,
+            SecurityAbility::CONFIG_EDIT => itflow_profile_level($p, 'module_rmm_scripts') >= 2,
+            SecurityAbility::CONFIG_APPROVE => itflow_profile_level($p, 'module_rmm_scripts') >= 3 && $this->level3MayApprove(),
+            SecurityAbility::CONFIG_DEPLOY => itflow_profile_level($p, 'module_rmm_scripts') >= 3,
             RmmAbility::JOB_APPROVE => !empty($p['admin']) || (itflow_profile_level($p, 'module_rmm_scripts') >= 3 && $this->level3MayApprove()),
             default => false,
         };

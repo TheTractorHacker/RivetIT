@@ -1,0 +1,182 @@
+<?php
+if (defined('FROM_POST_HANDLER')) return;
+/*
+ * Form posts of the Security pages (RivetCore rc.86): save_integration, delete_integration, test_integration (the per-client connection of a provider) set_finding_status, finding_quarantine, the Wazuh actions (wazuh_sync, wazuh_group_create, wazuh_group_assign), and the ClamAV actions (clamav_status, clamav_scan, quarantine_restore, quarantine_false_positive, quarantine_delete).
+ *
+ * A direct endpoint like agent/post/rmm_patch.php: the prologue checks POST, CSRF, the module and the `security_config` switch; every action then calls RivetCore's technician API as
+ * the signed-in user, which decides again (the provider's switch, rmm.device.view, the client scope, security.manage, the super-admin rule of allowed_networks, audit).
+ * Secrets are only ever sent, never read back. Browser forms get a flash message and a redirect; a request that asks for JSON gets JSON.
+ */
+
+require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_global_settings.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_user_session.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_ui.php';
+
+$ctx = rivetRmmAutoPostBegin($mysqli, 'security_config', (int) $session_user_id, (string) $session_name);
+$ctx['mysqli'] = $mysqli;
+$ret = $ctx['return'];
+$action = rivetRmmAutoStr('action', 40);
+$provider = rivetRmmAutoStr('provider', 20);
+$client = rivetRmmAutoInt('client_id') ?? 0;
+if ($action === 'set_finding_status') {
+    $fid = rivetRmmAutoInt('finding_id') ?? 0;
+    $to = rivetRmmAutoStr('status', 20);
+    if ($client < 1 || $fid < 1 || !in_array($to, ['open', 'acknowledged', 'resolved', 'ignored'], true)) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'That finding or status is not valid.'], '', $ret);
+    }
+    $r = rivetSecApi($ctx, 'POST', ['security_findings', $fid, 'status'], [], ['client_id' => $client, 'status' => $to]);
+    rivetRmmAutoDone($r, !empty($r['data']['changed']) ? 'Finding marked ' . $to . '.' : 'It already had that status.', $ret);
+}
+if ($action === 'finding_quarantine') {
+    // Quarantine the file a ClamAV finding names (RivetCore rc.87). The path never comes from this form: Core takes it from the finding itself.
+    $fid = rivetRmmAutoInt('finding_id') ?? 0;
+    if ($client < 1 || $fid < 1) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a finding first.'], '', $ret);
+    }
+    $r = rivetSecApi($ctx, 'POST', ['clamav', 'findings', $fid, 'quarantine'], [], ['client_id' => $client]);
+    rivetRmmAutoDone($r, 'Quarantine requested. The computer answers at its next check-in; the finding is resolved when it confirms.', $ret);
+}
+if (in_array($action, ['clamav_status', 'clamav_scan', 'quarantine_restore', 'quarantine_false_positive', 'quarantine_delete'], true)) {
+    // ClamAV (RivetCore rc.86): signed jobs queued through Core's routes, which check the clamav switch, the device's own client, the scope and security.manage.
+    $queued = static fn (array $r): string => !empty($r['data']['skipped']) ? 'A job for this computer is already waiting. Its answer arrives at the next check-in.' : 'Requested. The computer answers at its next check-in.';
+    $dev = rivetRmmAutoInt('device_id') ?? 0;
+    $item = rivetRmmAutoInt('item_id') ?? 0;
+    if ($action === 'clamav_status' || $action === 'clamav_scan') {
+        if ($dev < 1) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a computer first.'], '', $ret);
+        }
+        if ($action === 'clamav_status') {
+            $r = rivetSecApi($ctx, 'POST', ['clamav', 'devices', $dev, 'status']);
+            rivetRmmAutoDone($r, $queued($r), $ret);
+        }
+        $paths = array_values(array_filter(array_map('trim', preg_split('/\R/', mb_substr(rivetRmmAutoStr('paths', 4000), 0, 4000)) ?: []), static fn (string $x): bool => $x !== ''));
+        if ($paths === []) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Enter at least one folder to scan.'], '', $ret);
+        }
+        $r = rivetSecApi($ctx, 'POST', ['clamav', 'devices', $dev, 'scan'], [], ['paths' => array_slice($paths, 0, 20), 'recursive' => !empty($_POST['recursive'])]);
+        rivetRmmAutoDone($r, $queued($r), $ret);
+    }
+    if ($client < 1 || $item < 1) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose an item first.'], '', $ret);
+    }
+    $op = substr($action, strlen('quarantine_'));   // restore | false_positive | delete
+    $r = rivetSecApi($ctx, 'POST', ['clamav', 'quarantine', $item, $op], [], ['client_id' => $client]);
+    rivetRmmAutoDone($r, $queued($r), $ret);
+}
+if (in_array($action, ['wazuh_sync', 'wazuh_group_create', 'wazuh_group_assign'], true)) {
+    // Wazuh management (RivetCore rc.86): the switch, client scope, security.manage (sync) or wazuh.manager.edit (groups) are Core's; a manager that does not answer is a sentence.
+    if ($client < 1) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a department first.'], '', $ret);
+    }
+    if ($action === 'wazuh_sync') {
+        $r = rivetSecApi($ctx, 'POST', ['wazuh', 'sync'], [], ['client_id' => $client]);
+        $d = $r['data'];
+        $n = static fn (string $k): int => is_array($d[$k] ?? null) ? count($d[$k]) : 0;
+        rivetRmmAutoDone($r, 'Linked ' . $n('linked') . ', already linked ' . $n('already_linked') . '. Needs a look: ' . $n('ambiguous') . ' with more than one possible computer, ' . $n('unmatched') . ' with no computer of that name.', $ret);
+    }
+    if ($action === 'wazuh_group_create') {
+        $name = rivetRmmAutoStr('name', 64);
+        if (preg_match('/^[A-Za-z0-9_.\-]{1,64}$/', $name) !== 1) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'A group name uses letters, digits, dot, dash and underscore.'], '', $ret);
+        }
+        $r = rivetSecApi($ctx, 'POST', ['wazuh', 'groups'], [], ['client_id' => $client, 'name' => $name]);
+        rivetRmmAutoDone($r, 'Group created in Wazuh.', $ret);
+    }
+    $dev = rivetRmmAutoInt('device_id') ?? 0;
+    $group = rivetRmmAutoStr('group', 64);
+    if ($dev < 1 || preg_match('/^[A-Za-z0-9_.\-]{1,64}$/', $group) !== 1) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a computer and a group.'], '', $ret);
+    }
+    $r = rivetSecApi($ctx, 'POST', ['wazuh', 'groups', $group, 'assign'], [], ['client_id' => $client, 'device_id' => $dev]);
+    rivetRmmAutoDone($r, 'Added to the group in Wazuh.', $ret);
+}
+if ($client < 1 || $provider !== 'wazuh') {
+    rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a department first.'], '', $ret);
+}
+$segments = ['security_integrations', $provider];
+
+// Connecting a tool (save, test, remove a connection) is configuration: it lives in Administration (admin/settings_security_connections.php), for administrators. Core still checks
+// security.manage / wazuh.manager.edit and the department scope on top of this.
+if (in_array($action, ['save_integration', 'delete_integration', 'test_integration'], true) && empty($session_is_admin)) {
+    rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Only an administrator can change a security connection (Administration > Settings > Security connections).'], '', $ret);
+}
+
+switch ($action) {
+    case 'save_integration':
+        $schema = rivetRmmModule($mysqli)->securityProviders()->get($provider)?->configSchema();
+        if ($schema === null) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => 'That provider is not available.'], '', $ret);
+        }
+        $cur = rivetSecApi($ctx, 'GET', $segments, ['client_id' => (string) $client]);
+        $exists = $cur['ok'];
+        if (!$exists && $cur['status'] !== 404) {
+            rivetRmmAutoDone($cur, '', $ret);
+        }
+        $super = rivetSecIsSuperAdmin($mysqli, $ctx['uid']);
+        $old = $exists && is_array($cur['data']['settings'] ?? null) ? $cur['data']['settings'] : [];
+        $settings = [];
+        $secrets = [];
+        foreach ($schema as $name => $f) {
+            if (!empty($f['secret'])) {
+                $val = $_POST['secret_' . $name] ?? '';
+                $val = is_string($val) ? mb_substr($val, 0, 1024) : '';
+                if (!empty($_POST['clear_' . $name])) {
+                    $secrets[$name] = '';   // an empty value removes the stored one
+                } elseif ($val !== '') {
+                    $secrets[$name] = $val;
+                }
+                continue;
+            }
+            if ($name === 'allowed_networks' && !$super) {
+                if (isset($old[$name])) {
+                    $settings[$name] = $old[$name];   // unchanged: only a super administrator may change it
+                }
+                continue;
+            }
+            $raw = $_POST[$name] ?? '';
+            $raw = is_string($raw) ? $raw : '';
+            if (($f['type'] ?? 'string') === 'list') {
+                $items = array_values(array_filter(array_map('trim', preg_split('/\R/', mb_substr($raw, 0, 4000)) ?: []), static fn (string $x): bool => $x !== ''));
+                if ($items !== []) {
+                    $settings[$name] = array_slice($items, 0, 50);
+                }
+            } else {
+                $v = trim(mb_substr($raw, 0, $name === 'ca_pem' ? 16000 : 2048));
+                if ($v !== '') {
+                    $settings[$name] = $v;
+                }
+            }
+        }
+        $body = ['client_id' => $client, 'enabled' => !empty($_POST['enabled']), 'settings' => $settings];
+        if ($secrets !== []) {
+            $body['secrets'] = $secrets;
+        }
+        if ($exists) {
+            $r = rivetSecApi($ctx, 'PUT', $segments, [], $body);
+        } else {
+            $r = rivetSecApi($ctx, 'POST', ['security_integrations'], [], $body + ['provider' => $provider]);
+        }
+        if (!$r['ok'] && !empty($r['data']['problems']) && is_array($r['data']['problems'])) {
+            $r['error'] = 'The settings are not valid: ' . implode(' ', array_map('strval', array_slice($r['data']['problems'], 0, 5)));
+        }
+        rivetRmmAutoDone($r, $exists ? 'Connection saved.' : 'Connected. Use Test connection to check it.', $ret);
+
+    case 'delete_integration':
+        $r = rivetSecApi($ctx, 'DELETE', $segments, ['client_id' => (string) $client]);
+        rivetRmmAutoDone($r, 'Connection removed.', $ret);
+
+    case 'test_integration':
+        $r = rivetSecApi($ctx, 'POST', array_merge($segments, ['test']), [], ['client_id' => $client]);
+        $st = (string) ($r['data']['status'] ?? '');
+        $msg = $st === 'ok' ? 'The manager answered and looks healthy.' : ('The manager reports: ' . ($st !== '' ? $st : 'no answer') . ((string) ($r['data']['message'] ?? '') !== '' ? ' (' . (string) $r['data']['message'] . ')' : '') . '.');
+        // A connection that answers but is not healthy is information, not a failed request.
+        rivetRmmAutoDone($r, $msg, $ret);
+
+    default:
+        rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Unknown action.'], '', $ret);
+}

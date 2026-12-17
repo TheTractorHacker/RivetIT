@@ -637,6 +637,42 @@ if (isset($_POST['save_hypervisor_settings'])) {
     ea_flash_result($r, 'Hypervisor settings saved.' . (isset($in['features_json']) ? ' Hypervisor visibility is now ' . ($wantOn ? 'on' : 'off') . '.' : ''));
 }
 
+// Security module (RivetCore 1.0.0-rc.86, migrations 0066-0072): the five switches, all off by default. `security_config` is the parent; the others need it (and Wazuh and
+// ClamAV also need `security_providers`), which RmmSettings::validateFeatures enforces again. Turning a parent off turns its children off in the same save, so the stored
+// value never says "on" under an "off" parent. Only a changed value is written; RmmAdmin validates and audits.
+if (isset($_POST['save_security_module'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    $cur = $rmm->readModel()->settingsSummary();
+    $features = $cur['features'];
+    $secKeys = ['security_config', 'security_providers', 'config_management', 'wazuh', 'clamav'];
+    $want = [];
+    foreach ($secKeys as $f) {
+        $want[$f] = !empty($_POST['feature_' . $f]);
+    }
+    if (!$want['security_config']) {
+        $want = array_fill_keys($secKeys, false);
+    } elseif (!$want['security_providers']) {
+        $want['wazuh'] = false;
+        $want['clamav'] = false;
+    }
+    $changed = false;
+    foreach ($want as $f => $v) {
+        if ($v !== !empty($features[$f])) {
+            $features[$f] = $v;
+            $changed = true;
+        }
+    }
+    if (!$changed) {
+        flash_alert('No change to save.', 'info');
+        redirect();
+    }
+    $r = $ea_admin->saveSettings($ea_who, ['features_json' => $features]);
+    if ($r->ok) {
+        logAction('RMM', 'Settings Changed', "$session_name changed the Security module switches (" . implode(', ', array_keys(array_filter($want))) . ')');
+    }
+    ea_flash_result($r, 'Security module settings saved.');
+}
+
 // ---------------------------------------------------------------- agent binaries and per-department installers
 
 if (isset($_POST['upload_agent_binary'])) {

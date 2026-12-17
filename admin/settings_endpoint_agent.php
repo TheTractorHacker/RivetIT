@@ -457,6 +457,50 @@ $swLim = (array) $cfg['limits'];
 $swNum = static fn (string $key, int $def): int => (int) ($swLim[$key] ?? $def);
 $swLive = $swNum('software_live_install', 0) === 1;
 ?>
+<?php $eaTab('secmodule'); ?>
+<?php $secOn = static fn (string $k): bool => !empty($cfg['features'][$k]); ?>
+<div class="card mb-3" id="secmodule">
+    <div class="card-header"><h4 class="card-title mb-0">Security module</h4></div>
+    <div class="card-body">
+        <p class="small text-muted">Rivet manages, configures and watches the security tools on your endpoints (Wazuh, ClamAV) without replacing them: Rivet orchestrates and records, the tool detects. Everything here is <strong>off by default</strong>; with it off there is no menu entry, page, scheduled work or database write. Turning on <em>Security</em> shows the Security section in the menu to technicians whose role allows it; the tabs below add the parts you choose. Secrets of a connection (a Wazuh password) are stored sealed and never shown again.</p>
+        <form action="post.php" method="post" autocomplete="off">
+            <input type="hidden" name="csrf_token" value="<?= $csrf ?>">
+            <div class="form-check form-switch mb-1">
+                <input type="checkbox" class="form-check-input" id="ea_sw_security_config" name="feature_security_config" value="1" <?= $secOn('security_config') ? 'checked' : '' ?> aria-describedby="ea_sw_security_config_h">
+                <label class="form-check-label fw-semibold" for="ea_sw_security_config">Security (<code>security_config</code>)</label>
+            </div>
+            <p class="small text-muted" id="ea_sw_security_config_h">The parent switch. Nothing below counts while it is off.</p>
+            <div class="ms-4">
+                <div class="form-check form-switch mb-1">
+                    <input type="checkbox" class="form-check-input" id="ea_sw_security_providers" name="feature_security_providers" value="1" <?= $secOn('security_providers') ? 'checked' : '' ?> aria-describedby="ea_sw_security_providers_h">
+                    <label class="form-check-label fw-semibold" for="ea_sw_security_providers">Provider connections and findings (<code>security_providers</code>)</label>
+                </div>
+                <p class="small text-muted" id="ea_sw_security_providers_h"><strong>Cost:</strong> a health check of each connection and a pass over findings about every five minutes; findings and device state are kept in the database. Adds the Overview, Endpoint security, Managed agents, Threat detections, Findings and Reports tabs.</p>
+                <div class="ms-4">
+                    <div class="form-check form-switch mb-1">
+                        <input type="checkbox" class="form-check-input" id="ea_sw_wazuh" name="feature_wazuh" value="1" <?= $secOn('wazuh') ? 'checked' : '' ?> aria-describedby="ea_sw_wazuh_h">
+                        <label class="form-check-label fw-semibold" for="ea_sw_wazuh">Wazuh (<code>wazuh</code>)</label>
+                    </div>
+                    <p class="small text-muted" id="ea_sw_wazuh_h">Connects each department to its own Wazuh manager (the Manager API, optionally the Indexer): health, agents linked to your devices by host name, groups, and vulnerability, configuration-assessment and file-integrity counts as findings. Needs Wazuh 5.x. <strong>Not run against a real Wazuh manager yet:</strong> try one department first. It reads; the only thing it changes is Wazuh groups, and only for administrators.</p>
+                    <div class="form-check form-switch mb-1">
+                        <input type="checkbox" class="form-check-input" id="ea_sw_clamav" name="feature_clamav" value="1" <?= $secOn('clamav') ? 'checked' : '' ?> aria-describedby="ea_sw_clamav_h">
+                        <label class="form-check-label fw-semibold" for="ea_sw_clamav">ClamAV (<code>clamav</code>)</label>
+                    </div>
+                    <p class="small text-muted" id="ea_sw_clamav_h">Scans on demand or on a schedule through the endpoint agent, with quarantine (restore, false positive, delete) and signature age. Needs an agent built with the ClamAV jobs and ClamAV installed on the computer. <strong>Not run on a real machine yet:</strong> try one pilot computer first.</p>
+                </div>
+            </div>
+            <div class="ms-4">
+                <div class="form-check form-switch mb-1 mt-2">
+                    <input type="checkbox" class="form-check-input" id="ea_sw_config_management" name="feature_config_management" value="1" <?= $secOn('config_management') ? 'checked' : '' ?> aria-describedby="ea_sw_config_management_h">
+                    <label class="form-check-label fw-semibold" for="ea_sw_config_management">Configuration management (<code>config_management</code>)</label>
+                </div>
+                <p class="small text-muted" id="ea_sw_config_management_h">Profiles, revisions, approvals and staged deployments of a security tool's configuration, with a drift check every six hours. A technician's change waits for a super admin or manager (a "manager" is a role with scripts level 3 while "level 3 users may approve" is on); you never approve your own. Adds Administration &gt; Configuration management. <strong>The agent-side apply has not run on a real machine yet.</strong></p>
+            </div>
+            <button type="submit" name="save_security_module" class="btn btn-primary mt-2"><i class="fas fa-save me-1"></i>Save Security module settings</button>
+        </form>
+        <hr><p class="mb-0 small">How a department connects to its tools (the Wazuh manager and indexer, credentials, certificate, test) is set under <a href="/admin/settings_security_connections.php">Administration &gt; Settings &gt; Security connections</a>.</p>
+    </div>
+</div>
 <?php $eaTab('software'); ?>
 <div class="card mb-3" id="software-deployment">
     <div class="card-header"><h4 class="card-title mb-0">Software deployment <?= $swOn ? '<span class="badge text-bg-success ms-2">On</span>' : '<span class="badge text-bg-secondary ms-2">Off</span>' ?><?= $swOn && $swLive ? '<span class="badge text-bg-warning ms-2">Live installs on</span>' : '' ?></h4></div>
