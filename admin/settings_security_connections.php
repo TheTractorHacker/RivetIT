@@ -1,6 +1,6 @@
 <?php
 /*
- * Administration > Settings > Security connections (RivetCore rc.86): how the company, and each department that wants its own, connects to the security tools (today: a Wazuh manager and optional indexer).
+ * Administration > Settings > Security connections (RivetCore rc.86): how the whole company connects to the security tools (today: one Wazuh manager and optional indexer).
  * All configuration for connecting lives here, next to the Security module switches (Administration > Endpoint agent > Security module); the Security menu stays operational.
  * Reads and writes go through RivetCore's technician API as the signed-in administrator (includes/security_ui.php), which applies the switch, the department scope and the
  * abilities (security.manage, wazuh.manager.edit). Secrets are write-only: the form shows "Set" and a Replace box, never a value.
@@ -28,9 +28,7 @@ if (!rivetRmmFeatureOn('wazuh', $mysqli)) {
     require_once "../includes/footer.php";
     return;
 }
-$sel = rivetSecClient($ctx, $_GET);
-// Company-wide is the default scope (Core rc.88); a department is picked with ?client_id=N and may override it with a connection of its own.
-$global = !isset($_GET['client_id']) || $_GET['client_id'] === '0' || $_GET['client_id'] === '';
-echo rivetSecWazuhPage(rivetSecWazuhView($ctx, $global ? 0 : $sel['id'], $global), $ctx, $sel['clients'], true);
+// One connection for the whole company (Core rc.88: the row with client_id 0, `scope=global`); there is no per-department connection in RivetIT.
+echo rivetSecWazuhPage(rivetSecWazuhView($ctx), $ctx, true);
 
 require_once "../includes/footer.php";
