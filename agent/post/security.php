@@ -23,6 +23,7 @@ $ret = $ctx['return'];
 $action = rivetRmmAutoStr('action', 40);
 $provider = rivetRmmAutoStr('provider', 20);
 $client = rivetRmmAutoInt('client_id') ?? 0;
+$globalScope = rivetRmmAutoStr('scope', 10) === 'global';   // a company-wide connection (Core rc.88): no department, `scope=global` in the query
 if ($action === 'set_finding_status') {
     $fid = rivetRmmAutoInt('finding_id') ?? 0;
     $to = rivetRmmAutoStr('status', 20);
@@ -95,10 +96,12 @@ if (in_array($action, ['wazuh_sync', 'wazuh_group_create', 'wazuh_group_assign']
     $r = rivetSecApi($ctx, 'POST', ['wazuh', 'groups', $group, 'assign'], [], ['client_id' => $client, 'device_id' => $dev]);
     rivetRmmAutoDone($r, 'Added to the group in Wazuh.', $ret);
 }
-if ($client < 1 || $provider !== 'wazuh') {
+if ((!$globalScope && $client < 1) || $provider !== 'wazuh') {
     rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a department first.'], '', $ret);
 }
 $segments = ['security_integrations', $provider];
+$scopeQuery = $globalScope ? ['scope' => 'global'] : ['client_id' => (string) $client];   // where the connection lives: the company, or one department
+$scopeBody = $globalScope ? [] : ['client_id' => $client];
 
 // Connecting a tool (save, test, remove a connection) is configuration: it lives in Administration (admin/settings_security_connections.php), for administrators. Core still checks
 // security.manage / wazuh.manager.edit and the department scope on top of this.
@@ -112,7 +115,7 @@ switch ($action) {
         if ($schema === null) {
             rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => 'That provider is not available.'], '', $ret);
         }
-        $cur = rivetSecApi($ctx, 'GET', $segments, ['client_id' => (string) $client]);
+        $cur = rivetSecApi($ctx, 'GET', $segments, $scopeQuery);
         $exists = $cur['ok'];
         if (!$exists && $cur['status'] !== 404) {
             rivetRmmAutoDone($cur, '', $ret);
@@ -152,14 +155,14 @@ switch ($action) {
                 }
             }
         }
-        $body = ['client_id' => $client, 'enabled' => !empty($_POST['enabled']), 'settings' => $settings];
+        $body = $scopeBody + ['enabled' => !empty($_POST['enabled']), 'settings' => $settings];
         if ($secrets !== []) {
             $body['secrets'] = $secrets;
         }
         if ($exists) {
-            $r = rivetSecApi($ctx, 'PUT', $segments, [], $body);
+            $r = rivetSecApi($ctx, 'PUT', $segments, $scopeQuery, $body);
         } else {
-            $r = rivetSecApi($ctx, 'POST', ['security_integrations'], [], $body + ['provider' => $provider]);
+            $r = rivetSecApi($ctx, 'POST', ['security_integrations'], $globalScope ? ['scope' => 'global'] : [], $body + ['provider' => $provider]);
         }
         if (!$r['ok'] && !empty($r['data']['problems']) && is_array($r['data']['problems'])) {
             $r['error'] = 'The settings are not valid: ' . implode(' ', array_map('strval', array_slice($r['data']['problems'], 0, 5)));
@@ -167,13 +170,15 @@ switch ($action) {
         rivetRmmAutoDone($r, $exists ? 'Connection saved.' : 'Connected. Use Test connection to check it.', $ret);
 
     case 'delete_integration':
-        $r = rivetSecApi($ctx, 'DELETE', $segments, ['client_id' => (string) $client]);
+        $r = rivetSecApi($ctx, 'DELETE', $segments, $scopeQuery);
         rivetRmmAutoDone($r, 'Connection removed.', $ret);
 
     case 'test_integration':
-        $r = rivetSecApi($ctx, 'POST', array_merge($segments, ['test']), [], ['client_id' => $client]);
+        $r = rivetSecApi($ctx, 'POST', array_merge($segments, ['test']), $globalScope ? ['scope' => 'global'] : [], $scopeBody);
         $st = (string) ($r['data']['status'] ?? '');
-        $msg = $st === 'ok' ? 'The manager answered and looks healthy.' : ('The manager reports: ' . ($st !== '' ? $st : 'no answer') . ((string) ($r['data']['message'] ?? '') !== '' ? ' (' . (string) $r['data']['message'] . ')' : '') . '.');
+        $why = trim((string) ($r['data']['message'] ?? ''));
+        // Core says why (not configured / switched off / incomplete / unreachable); show its sentence rather than a bare status word.
+        $msg = $st === 'ok' ? 'The manager answered and looks healthy.' : ($why !== '' ? ($st === 'unknown' ? $why : 'The manager is ' . $st . ': ' . $why) : 'The manager reports: ' . ($st !== '' ? $st : 'no answer') . '.');
         // A connection that answers but is not healthy is information, not a failed request.
         rivetRmmAutoDone($r, $msg, $ret);
 

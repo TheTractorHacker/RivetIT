@@ -59,14 +59,14 @@ function rivetSecClient(array $ctx, array $get): array
 }
 
 /** A department chooser for the page header (a GET form back to the same page). One department shows as a plain label, not a control. */
-function rivetSecClientPicker(string $page, array $clients, int $selected, bool $withAll = false): string
+function rivetSecClientPicker(string $page, array $clients, int $selected, bool $withAll = false, string $allLabel = 'All departments'): string
 {
     if (count($clients) < 2 && !$withAll) {
         return $clients === [] ? '' : '<span class="secx-dept secx-dept-fixed" title="Department"><i class="fas fa-building text-secondary" aria-hidden="true"></i>' . rmmH((string) reset($clients)) . '</span>';
     }
     $o = '<form method="get" action="' . rmmH($page) . '" class="secx-dept"><label for="sec-client" class="visually-hidden">Department</label><i class="fas fa-building text-secondary" aria-hidden="true"></i>'
         . '<select id="sec-client" name="client_id" class="form-select form-select-sm" data-sec-autosubmit>'
-        . ($withAll ? '<option value="0"' . ($selected === 0 ? ' selected' : '') . '>All departments</option>' : '');
+        . ($withAll ? '<option value="0"' . ($selected === 0 ? ' selected' : '') . '>' . rmmH($allLabel) . '</option>' : '');
     foreach ($clients as $id => $name) {
         $o .= '<option value="' . (int) $id . '"' . ($id === $selected ? ' selected' : '') . '>' . rmmH($name) . '</option>';
     }
@@ -95,11 +95,11 @@ function rivetSecHealthPill(string $status): string
 /**
  * Everything the Wazuh page needs for one department (Core decides access; a refusal comes back as a sentence).
  *
- * @return array{error:string,client_id:int,schema:array<string,array<string,mixed>>,integration:?array<string,mixed>,super:bool,ready:bool,note:string}
+ * @return array{error:string,client_id:int,global:bool,inherited:?array<string,mixed>,schema:array<string,array<string,mixed>>,integration:?array<string,mixed>,super:bool,ready:bool,note:string}
  */
-function rivetSecWazuhView(array $ctx, int $clientId): array
+function rivetSecWazuhView(array $ctx, int $clientId, bool $global = false): array
 {
-    $vm = ['error' => '', 'client_id' => $clientId, 'schema' => [], 'integration' => null, 'super' => rivetSecIsSuperAdmin($ctx['mysqli'], $ctx['uid']), 'ready' => false, 'note' => ''];
+    $vm = ['error' => '', 'client_id' => $clientId, 'global' => $global, 'schema' => [], 'integration' => null, 'inherited' => null, 'super' => rivetSecIsSuperAdmin($ctx['mysqli'], $ctx['uid']), 'ready' => false, 'note' => ''];
     $provider = null;
     try {
         $provider = rivetRmmModule($ctx['mysqli'])->securityProviders()->get('wazuh');
@@ -115,14 +115,21 @@ function rivetSecWazuhView(array $ctx, int $clientId): array
     }
     $vm['ready'] = true;
     $vm['schema'] = $provider->configSchema();
-    if ($clientId < 1) {
+    if (!$global && $clientId < 1) {
         return $vm;
     }
-    $r = rivetSecApi($ctx, 'GET', ['security_integrations', 'wazuh'], ['client_id' => (string) $clientId]);
+    $r = rivetSecApi($ctx, 'GET', ['security_integrations', 'wazuh'], $global ? ['scope' => 'global'] : ['client_id' => (string) $clientId]);
     if ($r['ok']) {
         $vm['integration'] = $r['data'];
     } elseif ($r['status'] !== 404) {
         $vm['error'] = $r['error'] !== '' ? $r['error'] : 'Could not read the connection.';
+    }
+    if (!$global && $vm['integration'] === null && $vm['error'] === '') {
+        // A department without a connection of its own uses the company-wide one, when there is one (its secrets are never returned to this page).
+        $g = rivetSecApi($ctx, 'GET', ['security_integrations', 'wazuh'], ['client_id' => (string) $clientId, 'effective' => '1']);
+        if ($g['ok'] && ($g['data']['scope'] ?? '') === 'global') {
+            $vm['inherited'] = $g['data'];
+        }
     }
 
     return $vm;
@@ -135,35 +142,60 @@ function rivetSecWazuhView(array $ctx, int $clientId): array
 function rivetSecWazuhPage(array $vm, array $ctx, array $clients, bool $editable = false): string
 {
     $page = $editable ? '/admin/settings_security_connections.php' : '/agent/security_wazuh.php';
-    $o = rmmxHead('shield-alt', $editable ? 'Security connections' : 'Wazuh', 'Each department brings its own Wazuh manager. Rivet reads its health, agents and findings; it does not copy the Wazuh index and does not change anything on the manager except groups (administrators only).', rivetSecClientPicker($page, $clients, $vm['client_id']));
+    $global = !empty($vm['global']);
+    $o = rmmxHead('shield-alt', $editable ? 'Security connections' : 'Wazuh', 'One Wazuh manager can serve every department, or a department can bring its own. Rivet reads its health, agents and findings; it does not copy the Wazuh index and does not change anything on the manager except groups (administrators only).',
+        rivetSecClientPicker($page, $clients, $global ? 0 : $vm['client_id'], $editable, 'Company-wide (all departments)'));
     if ($vm['note'] !== '') {
         return $o . '<div class="alert alert-warning" role="alert">' . rmmH($vm['note']) . '</div>';
     }
-    if ($vm['client_id'] < 1) {
+    if (!$global && $vm['client_id'] < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
     if ($vm['error'] !== '') {
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
     $cur = $vm['integration'];
+    $inh = $vm['inherited'] ?? null;
+    $deptName = (string) ($clients[$vm['client_id']] ?? 'this department');
+    $title = $global ? 'Company-wide connection' : 'Connection for ' . $deptName;
+    $statePill = $cur === null ? rivetRmmUiPill('off', 'Not connected') : (!empty($cur['enabled']) ? rivetRmmUiPill('ok', 'Enabled') : rivetRmmUiPill('warn', 'Disabled'));
+    $sharedPill = !$global && $cur === null && $inh !== null ? ($inh['enabled'] ?? false ? rivetRmmUiPill('info', 'Uses the company-wide connection') : rivetRmmUiPill('warn', 'Company-wide connection is disabled')) : '';
+    $mgr = static fn (?array $i): string => $i === null ? '' : rmmH((string) ($i['settings']['manager_url'] ?? ''));
     if (!$editable) {
-        $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">Connection for ' . rmmH($clients[$vm['client_id']] ?? 'this department') . '</h4>'
-            . ($cur === null ? rivetRmmUiPill('off', 'Not connected') : (!empty($cur['enabled']) ? rivetRmmUiPill('ok', 'Enabled') : rivetRmmUiPill('warn', 'Disabled'))) . '</div><div class="card-body">'
-            . '<p class="mb-2">' . ($cur === null ? 'This department has no Wazuh connection yet.' : 'Manager: <code>' . rmmH((string) (($cur['settings']['manager_url'] ?? ''))) . '</code>') . '</p>'
-            . (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-outline-primary btn-sm" href="/admin/settings_security_connections.php?client_id=' . (int) $vm['client_id'] . '"><i class="fas fa-cog me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect Wazuh' : 'Change the connection') . ' in Administration</a>'
-                : '<p class="text-muted small mb-0">An administrator sets up the connection under Administration &gt; Settings &gt; Security connections.</p>')
-            . '</div></div>';
+        $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">' . rmmH($title) . '</h4>' . ($sharedPill !== '' ? $sharedPill : $statePill) . '</div><div class="card-body">';
+        if ($cur !== null) {
+            $o .= '<p class="mb-2">Manager: <code>' . $mgr($cur) . '</code>' . ($inh === null && empty($cur['enabled']) ? ' <span class="text-muted">This department has switched Wazuh off for itself.</span>' : '') . '</p>';
+        } elseif ($inh !== null) {
+            $o .= '<p class="mb-2">This department has no connection of its own and uses the company-wide manager: <code>' . $mgr($inh) . '</code></p>';
+        } else {
+            $o .= '<p class="mb-2">This department has no Wazuh connection yet.</p>';
+        }
+        $o .= !empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-outline-primary btn-sm" href="/admin/settings_security_connections.php?client_id=' . (int) $vm['client_id'] . '"><i class="fas fa-cog me-1" aria-hidden="true"></i>' . ($cur === null && $inh === null ? 'Connect Wazuh' : 'Change the connection') . ' in Administration</a>'
+            : '<p class="text-muted small mb-0">An administrator sets up the connection under Administration &gt; Settings &gt; Security connections.</p>';
+
+        return $o . '</div></div>';
+    }
+    $return = $page . '?client_id=' . ($global ? 0 : $vm['client_id']);
+    $scopeFields = $global ? ['scope' => 'global'] : ['client_id' => $vm['client_id']];
+    $canWrite = !$global || $vm['super'];   // a company-wide change needs the highest role (Core enforces it too)
+    if ($global) {
+        $o .= '<div class="alert alert-info" role="note"><i class="fas fa-globe me-2" aria-hidden="true"></i>One connection here serves every department that has no connection of its own. A department&rsquo;s own connection (even a disabled one) always wins over it. Each finding stays with the department of its computer, and no computer is counted for two departments.</div>';
+    } elseif ($cur === null && $inh !== null) {
+        $o .= '<div class="alert alert-info" role="note"><i class="fas fa-globe me-2" aria-hidden="true"></i>' . rmmH($deptName) . ' uses the company-wide Wazuh connection (<code>' . $mgr($inh) . '</code>)' . (empty($inh['enabled']) ? ', which is switched off' : '') . '. Fill in the form below to give this department a connection of its own instead.</div>';
+    } elseif ($cur !== null && empty($cur['enabled'])) {
+        $o .= '<div class="alert alert-warning" role="note"><i class="fas fa-ban me-2" aria-hidden="true"></i>This department&rsquo;s own connection is switched off, so Wazuh is off for this department even if a company-wide connection exists.</div>';
+    }
+    $settings = is_array($cur['settings'] ?? null) ? $cur['settings'] : [];
+    $secretNames = is_array($cur['secret_names'] ?? null) ? $cur['secret_names'] : [];
+    $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">' . rmmH($global ? $title : ($cur === null && $inh !== null ? 'Own connection for ' . $deptName . ' (optional)' : $title)) . '</h4>' . $statePill . '</div><div class="card-body">';
+    if (!$canWrite) {
+        $o .= '<p class="mb-2">' . ($cur === null ? 'There is no company-wide connection yet.' : 'Manager: <code>' . $mgr($cur) . '</code>') . '</p><p class="text-muted small mb-0">Only a super administrator can change the company-wide connection.</p></div></div>';
 
         return $o;
     }
-    $canManage = true;   // the form is always shown; Core refuses a role without security.manage with its own sentence
-    $return = $page . '?client_id=' . $vm['client_id'];
-    $settings = is_array($cur['settings'] ?? null) ? $cur['settings'] : [];
-    $secretNames = is_array($cur['secret_names'] ?? null) ? $cur['secret_names'] : [];
-    $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">Connection for ' . rmmH($ctx['client_name'] ?? ($clients[$vm['client_id']] ?? 'this department')) . '</h4>'
-        . ($cur === null ? rivetRmmUiPill('off', 'Not connected') : (!empty($cur['enabled']) ? rivetRmmUiPill('ok', 'Enabled') : rivetRmmUiPill('warn', 'Disabled'))) . '</div><div class="card-body">';
     $o .= '<form method="post" action="/agent/post/security.php" autocomplete="off">' . rivetRmmAutoHidden($ctx['csrf'], $return)
-        . '<input type="hidden" name="action" value="save_integration"><input type="hidden" name="provider" value="wazuh"><input type="hidden" name="client_id" value="' . (int) $vm['client_id'] . '"><div class="row g-3">';
+        . '<input type="hidden" name="action" value="save_integration"><input type="hidden" name="provider" value="wazuh">'
+        . ($global ? '<input type="hidden" name="scope" value="global">' : '<input type="hidden" name="client_id" value="' . (int) $vm['client_id'] . '">') . '<div class="row g-3">';
     foreach ($vm['schema'] as $name => $f) {
         $label = (string) ($f['label'] ?? $name);
         $req = !empty($f['required']) && $cur === null ? ' required' : '';
@@ -189,11 +221,14 @@ function rivetSecWazuhPage(array $vm, array $ctx, array $clients, bool $editable
         $o .= '</div>';
     }
     $o .= '</div><div class="form-check form-switch mt-3"><input type="checkbox" class="form-check-input" id="sec_enabled" name="enabled" value="1"' . ($cur === null || !empty($cur['enabled']) ? ' checked' : '') . '><label class="form-check-label" for="sec_enabled">Connection enabled</label></div>';
-    $o .= '<div class="mt-3 d-flex flex-wrap" style="gap:8px"><button type="submit" class="btn btn-primary"' . ($canManage ? '' : ' disabled') . '><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect' : 'Save') . '</button></div></form>';
+    $o .= '<div class="mt-3 d-flex flex-wrap" style="gap:8px"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($cur === null ? ($global ? 'Connect company-wide' : 'Connect') : 'Save') . '</button></div></form>';
     if ($cur !== null) {
         $o .= '<hr><div class="d-flex flex-wrap" style="gap:8px">'
-            . rivetRmmAutoActionForm('security', 'test_integration', ['provider' => 'wazuh', 'client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-plug me-1" aria-hidden="true"></i>Test connection', 'btn btn-outline-secondary', '', 'Asks the manager for its health now')
-            . rivetRmmAutoActionForm('security', 'delete_integration', ['provider' => 'wazuh', 'client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-trash me-1" aria-hidden="true"></i>Remove connection', 'btn btn-outline-danger', 'Remove this department\'s Wazuh connection? Stored passwords are deleted. Linked agents and findings stay.')
+            . rivetRmmAutoActionForm('security', 'test_integration', ['provider' => 'wazuh'] + $scopeFields, $ctx['csrf'], $return, '<i class="fas fa-plug me-1" aria-hidden="true"></i>Test connection', 'btn btn-outline-secondary', '', 'Asks the manager for its health now')
+            . rivetRmmAutoActionForm('security', 'delete_integration', ['provider' => 'wazuh'] + $scopeFields, $ctx['csrf'], $return,
+                '<i class="fas fa-trash me-1" aria-hidden="true"></i>' . ($global ? 'Remove company-wide connection' : 'Remove connection'), 'btn btn-outline-danger',
+                $global ? 'Remove the company-wide Wazuh connection? Stored passwords are deleted. Departments with no connection of their own stop using Wazuh. Linked agents and findings stay.'
+                    : 'Remove this department\'s Wazuh connection? Stored passwords are deleted. Linked agents and findings stay.' . ($vm['inherited'] === null ? ' The department then uses the company-wide connection, if there is one.' : ''))
             . '</div>' . rivetRmmAutoConfirmModal();
     }
 
