@@ -151,6 +151,8 @@ $sort_map = [
     'asset_make'          => fn() => $_blank_last('asset_make') . ", asset_model $order",
     'interface_ip'        => fn() => "(NULLIF(interface_ip, '') IS NULL), INET_ATON(interface_ip) $order, interface_ip $order",
     'interface_mac'       => fn() => $_blank_last('interface_mac'),
+    // The RMM-reported user, taken from the device's first link (the same link the list shows).
+    'logged_in_user'      => fn() => "(NULLIF((SELECT arl_s.logged_in_user FROM asset_rmm_links arl_s WHERE arl_s.asset_id = assets.asset_id ORDER BY arl_s.id ASC LIMIT 1), '') IS NULL), (SELECT arl_s.logged_in_user FROM asset_rmm_links arl_s WHERE arl_s.asset_id = assets.asset_id ORDER BY arl_s.id ASC LIMIT 1) $order",
     'asset_purchase_date' => fn() => "(asset_purchase_date IS NULL), asset_purchase_date $order",
     'asset_install_date'  => fn() => "(asset_install_date IS NULL), asset_install_date $order",
     'asset_warranty_expire' => fn() => "(asset_warranty_expire IS NULL), asset_warranty_expire $order",
@@ -342,7 +344,7 @@ $rmm_alert_map     = [];
 $rmm_link_map      = [];
 if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
     $sql_rmm_bulk = mysqli_query($mysqli,
-        "SELECT arl.asset_id, arl.rmm_status, arl.id AS rmm_link_id, arl.tactical_agent_id, arl.mesh_node_id,
+        "SELECT arl.asset_id, arl.rmm_status, arl.logged_in_user, arl.id AS rmm_link_id, arl.tactical_agent_id, arl.mesh_node_id,
                 i.type AS integration_type,
                 (SELECT COUNT(*) FROM rmm_alerts ra WHERE ra.asset_id=arl.asset_id AND ra.status IN ('new','ticket_failed')) as alert_cnt
          FROM asset_rmm_links arl
@@ -373,11 +375,15 @@ if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) {
                 'tactical_agent_id' => $rr['tactical_agent_id'],
                 'mesh_node_id'      => $rr['mesh_node_id'],
                 'integration_type'  => $rr['integration_type'],
+                'logged_in_user'    => trim((string) ($rr['logged_in_user'] ?? '')),
             ];
         }
     }
 }
 $can_rmm_remote_connect = lookupUserPermission('module_rmm_remote_connect') >= 1;
+// "Last signed in" is the user the RMM agent last saw on the computer, so it needs the RMM data loaded above.
+$show_last_signed_in = $config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1
+    && isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Last_Signed_In', $_GET['show_column']);
 
 // ManageEngine MDM: one query for the visible assets, shown as a small badge (read-only data from the cloud sync).
 $mdm_badge_map = [];
@@ -633,6 +639,11 @@ if (array_sum($_att)) { ?>
                             <option
                                 <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Mac_Address', $_GET['show_column'])) { echo 'selected'; } ?>>Mac_Address
                             </option>
+                            <?php if ($config_module_enable_rmm && lookupUserPermission('module_rmm') >= 1) { ?>
+                            <option
+                                <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Last_Signed_In', $_GET['show_column'])) { echo 'selected'; } ?>>Last_Signed_In
+                            </option>
+                            <?php } ?>
                             <option
                                 <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Purchase_Date', $_GET['show_column'])) { echo 'selected'; } ?>>Purchase_Date
                             </option>
@@ -857,6 +868,7 @@ if (array_sum($_att)) { ?>
                         <?php if ($_GET['type'] !== 'virtual') { echo rivet_sortable_th('Model', 'asset_make'); } ?>
                         <?= rivet_sortable_th('IP', 'interface_ip') ?>
                         <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Mac_Address', $_GET['show_column'])) { echo rivet_sortable_th('MAC Address', 'interface_mac'); } ?>
+                        <?php if ($show_last_signed_in) { echo rivet_sortable_th('Last Signed In', 'logged_in_user'); } ?>
                         <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Purchase_Date', $_GET['show_column'])) { echo rivet_sortable_th('Purchase Date', 'asset_purchase_date'); } ?>
                         <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Install_Date', $_GET['show_column'])) { echo rivet_sortable_th('Install Date', 'asset_install_date'); } ?>
                         <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Warranty_Expire', $_GET['show_column'])) { echo rivet_sortable_th('Warranty Expire', 'asset_warranty_expire'); } ?>
@@ -1070,6 +1082,9 @@ if (array_sum($_att)) { ?>
                                 </td>
                             <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Mac_Address', $_GET['show_column'])) { ?>
                                 <td><?php echo $asset_mac; ?></td>
+                            <?php } ?>
+                            <?php if ($show_last_signed_in) { $lsi_user = $rmm_link_map[$asset_id]['logged_in_user'] ?? ''; ?>
+                                <td><?php if ($lsi_user !== '') { ?><span class="text-break"><?= str_replace('\\', '\\<wbr>', nullable_htmlentities($lsi_user)) ?></span><?php } else { ?><span class="text-secondary">-</span><?php } ?></td>
                             <?php } ?>
                             <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Purchase_Date', $_GET['show_column'])) { ?>
                                 <td><?php echo $asset_purchase_date_display; ?></td>
