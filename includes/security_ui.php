@@ -95,6 +95,90 @@ function rivetSecDeptNote(int $viewClientId, array $clients, int $clientId): str
     return $viewClientId === 0 && isset($clients[$clientId]) ? '<div class="small text-muted">' . rmmH($clients[$clientId]) . '</div>' : '';
 }
 
+/** One chip of the status strip. */
+function rivetSecChip(string $icon, string $label, string $valueHtml, string $sub = '', string $href = ''): string
+{
+    $in = '<i class="fas ' . rmmH($icon) . '" aria-hidden="true"></i><div class="min-w-0"><div class="secx-chip-l">' . rmmH($label) . '</div><div class="secx-chip-v">' . $valueHtml . '</div>'
+        . ($sub !== '' ? '<div class="secx-chip-s" title="' . rmmH($sub) . '">' . rmmH($sub) . '</div>' : '') . '</div>';
+
+    return $href !== '' ? '<a class="secx-chip" href="' . rmmH($href) . '">' . $in . '</a>' : '<div class="secx-chip">' . $in . '</div>';
+}
+
+/**
+ * The status strip every operational Security page shows under its header: Wazuh connection and health, ClamAV coverage, open findings. One read of Core's overview
+ * (what the tools last reported; no provider is called), for the department in the filter or for all of them.
+ */
+function rivetSecSummary(array $ctx, int $clientId): string
+{
+    $r = rivetSecApi($ctx, 'GET', ['security'], $clientId > 0 ? ['client_id' => (string) $clientId] : []);
+    if (!$r['ok']) {
+        return '';
+    }
+    $d = $r['data'];
+    $providers = is_array($d['providers'] ?? null) ? $d['providers'] : [];
+    $cov = is_array($d['coverage'] ?? null) ? $d['coverage'] : [];
+    $fin = is_array($d['findings'] ?? null) ? $d['findings'] : [];
+    $sev = is_array($fin['by_severity'] ?? null) ? $fin['by_severity'] : [];
+    $admin = !empty($GLOBALS['session_is_admin']);
+    $wz = null;
+    $rank = ['down' => 3, 'degraded' => 2, 'unknown' => 1, 'ok' => 0];
+    foreach ($providers as $p) {
+        if (($p['provider'] ?? '') === 'wazuh' && ($wz === null || ($rank[(string) ($p['status'] ?? 'unknown')] ?? 1) > ($rank[(string) ($wz['status'] ?? 'unknown')] ?? 1))) {
+            $wz = $p;
+        }
+    }
+    $conn = $admin ? '/admin/settings_security_connections.php' : '';
+    $chips = $wz === null
+        ? rivetSecChip('fa-shield-alt', 'Wazuh', rivetRmmUiPill('off', 'Not connected'), $admin ? 'Set it up under Security connections' : 'An administrator sets it up', $conn)
+        : rivetSecChip('fa-shield-alt', 'Wazuh', rivetSecHealthPill((string) ($wz['status'] ?? 'unknown')), (string) ($wz['message'] ?? ''), $conn);
+    $total = (int) ($cov['devices_total'] ?? 0);
+    $clam = (int) (is_array($cov['by_provider'] ?? null) ? ($cov['by_provider']['clamav'] ?? 0) : 0);
+    $chips .= rivetSecChip('fa-virus-slash', 'ClamAV', $total === 0 ? rivetRmmUiPill('off', 'No computers') : ($clam === 0 ? rivetRmmUiPill('warn', 'Never checked') : '<span>' . $clam . ' of ' . $total . '</span>'),
+        $total === 0 ? '' : ($clam < $total ? 'Use Check all computers on the ClamAV page' : 'computers have reported'), '/agent/security_clamav.php' . ($clientId > 0 ? '?client_id=' . $clientId : ''));
+    $crit = (int) ($sev['critical'] ?? 0);
+    $chips .= rivetSecChip('fa-clipboard-list', 'Open findings', '<span>' . (int) ($fin['open_total'] ?? 0) . '</span>' . ($crit > 0 ? rivetRmmUiPill('crit', $crit . ' critical', 'rmmx-pill-sev-critical') : ''), '', '/agent/security_findings.php?status=open' . ($clientId > 0 ? '&client_id=' . $clientId : ''));
+
+    return '<div class="secx-strip">' . $chips . '</div>';
+}
+
+/** A Security page header: the shared header plus the status strip. */
+function rivetSecHead(array $ctx, string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
+{
+    $cid = isset($_GET['client_id']) && is_string($_GET['client_id']) && ctype_digit($_GET['client_id']) ? (int) $_GET['client_id'] : 0;
+
+    return rmmxHead($icon, $title, $intro, $actionsHtml) . rivetSecSummary($ctx, $cid);
+}
+
+/**
+ * The status strip of the Configuration pages: profiles, revisions waiting for approval, deployments in flight, computers that drifted. Four small reads of Core, for the department in view.
+ */
+function rivetSecCfgSummary(array $ctx, int $clientId): string
+{
+    if ($clientId < 1) {
+        return '';
+    }
+    $q = ['client_id' => (string) $clientId];
+    $n = static fn (array $r, string $k = 'items'): int => $r['ok'] && is_array($r['data'][$k] ?? null) ? count($r['data'][$k]) : 0;
+    $profiles = $n(rivetSecApi($ctx, 'GET', ['security_config', 'profiles'], $q + ['limit' => '100']));
+    $pending = $n(rivetSecApi($ctx, 'GET', ['security_config', 'revisions'], $q + ['approval' => 'pending', 'limit' => '100']));
+    $dep = rivetSecApi($ctx, 'GET', ['security_config', 'deployments'], $q + ['limit' => '50']);
+    $active = 0;
+    foreach ($dep['ok'] && is_array($dep['data']['items'] ?? null) ? $dep['data']['items'] : [] as $x) {
+        if (!in_array((string) ($x['state'] ?? ''), ['successful', 'failed', 'rolled_back', 'canceled', 'draft', 'offline'], true)) {
+            ++$active;
+        }
+    }
+    $drift = $n(rivetSecApi($ctx, 'GET', ['security_config', 'drift'], $q + ['status' => 'open']));
+    $base = '/admin/config_';
+
+    return '<div class="secx-strip secx-cfg-strip">'
+        . rivetSecChip('fa-sliders-h', 'Profiles', '<span>' . $profiles . '</span>', '', $base . 'profiles.php?client_id=' . $clientId)
+        . rivetSecChip('fa-check-double', 'Waiting for approval', '<span>' . $pending . '</span>' . ($pending > 0 ? rivetRmmUiPill('warn', 'Needs a decision') : ''), '', $base . 'approvals.php?client_id=' . $clientId)
+        . rivetSecChip('fa-rocket', 'Deployments in progress', '<span>' . $active . '</span>', '', $base . 'deployments.php?client_id=' . $clientId)
+        . rivetSecChip('fa-exchange-alt', 'Computers drifted', '<span>' . $drift . '</span>' . ($drift > 0 ? rivetRmmUiPill('warn', 'Review') : ''), '', $base . 'drift.php?client_id=' . $clientId)
+        . '</div>';
+}
+
 /** An empty state inside its own card, so the page keeps the same shape with or without data. */
 function rivetSecEmpty(string $icon, string $title, string $text = '', string $actionsHtml = ''): string
 {
@@ -146,12 +230,38 @@ function rivetSecWazuhView(array $ctx): array
 }
 
 /**
+ * The live state of the connection for the status card: the worst Wazuh health Core has stored, and how many computers are matched to agents. Reads what was last stored; the
+ * Test connection button is the one that asks the manager now.
+ *
+ * @return array{health:?array<string,mixed>,matched:int,total:int}
+ */
+function rivetSecWazuhLive(array $ctx): array
+{
+    $out = ['health' => null, 'matched' => 0, 'total' => 0];
+    $r = rivetSecApi($ctx, 'GET', ['security']);
+    if (!$r['ok']) {
+        return $out;
+    }
+    $rank = ['down' => 3, 'degraded' => 2, 'unknown' => 1, 'ok' => 0];
+    foreach (is_array($r['data']['providers'] ?? null) ? $r['data']['providers'] : [] as $p) {
+        if (($p['provider'] ?? '') === 'wazuh' && ($out['health'] === null || ($rank[(string) ($p['status'] ?? 'unknown')] ?? 1) > ($rank[(string) ($out['health']['status'] ?? 'unknown')] ?? 1))) {
+            $out['health'] = $p;
+        }
+    }
+    $cov = is_array($r['data']['coverage'] ?? null) ? $r['data']['coverage'] : [];
+    $out['total'] = (int) ($cov['devices_total'] ?? 0);
+    $out['matched'] = (int) (is_array($cov['by_provider'] ?? null) ? ($cov['by_provider']['wazuh'] ?? 0) : 0);
+
+    return $out;
+}
+
+/**
  * The Wazuh connection. `$editable` is the Administration page (admin/settings_security_connections.php), where the one company-wide connection is configured (super administrator
  * only) and agents are linked to computers; on the Security > Wazuh tab it is a read-only status with a link there for administrators.
  */
 function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): string
 {
-    $o = rmmxHead('shield-alt', $editable ? 'Security connections' : 'Wazuh', 'One Wazuh manager serves the whole company. Rivet reads its health, agents and findings; it does not copy the Wazuh index and does not change anything on the manager except groups (administrators only). Agents are matched to computers by host name.');
+    $o = rmmxHead('shield-alt', $editable ? 'Security connections' : 'Wazuh', 'One Wazuh manager serves the whole company. Rivet reads its health, agents and findings, and changes nothing on the manager except groups (administrators only). Agents are matched to computers by host name.');
     if ($vm['note'] !== '') {
         return $o . '<div class="alert alert-warning" role="alert">' . rmmH($vm['note']) . '</div>';
     }
@@ -159,63 +269,98 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
     $cur = $vm['integration'];
-    $statePill = $cur === null ? rivetRmmUiPill('off', 'Not connected') : (!empty($cur['enabled']) ? rivetRmmUiPill('ok', 'Enabled') : rivetRmmUiPill('warn', 'Disabled'));
+    $live = $cur === null ? ['health' => null, 'matched' => 0, 'total' => 0] : rivetSecWazuhLive($ctx);
+    $h = $live['health'];
     $mgr = $cur === null ? '' : rmmH((string) ($cur['settings']['manager_url'] ?? ''));
-    if (!$editable) {
-        $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">Wazuh connection</h4>' . $statePill . '</div><div class="card-body">'
-            . '<p class="mb-2">' . ($cur === null ? 'Wazuh is not connected yet.' : 'Manager: <code>' . $mgr . '</code>') . '</p>'
-            . (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-outline-primary btn-sm" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect Wazuh' : 'Change the connection') . ' in Administration</a>'
-                : '<p class="text-muted small mb-0">An administrator sets up the connection under Administration &gt; Settings &gt; Security connections.</p>')
-            . '</div></div>';
+    $enabled = $cur !== null && !empty($cur['enabled']);
+    $statusPill = $cur === null ? rivetRmmUiPill('off', 'Not connected') : (!$enabled ? rivetRmmUiPill('warn', 'Switched off') : ($h === null ? rivetRmmUiPill('off', 'Not checked yet') : rivetSecHealthPill((string) ($h['status'] ?? 'unknown'))));
+    $return = '/admin/settings_security_connections.php';
+    $canWrite = $vm['super'];
 
+    // ---- Status card: what is connected right now and the two buttons that check it.
+    $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center flex-wrap" style="gap:.5rem"><h4 class="card-title mb-0 me-auto"><i class="fas fa-heartbeat text-secondary me-2" aria-hidden="true"></i>Connection status</h4>'
+        . ($editable && $canWrite && $cur !== null ? rivetRmmAutoActionForm('security', 'test_integration', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-plug me-1" aria-hidden="true"></i>Test connection', 'btn btn-sm btn-outline-primary', '', 'Asks the manager for its health now') : '')
+        . '</div><div class="card-body">';
+    if ($cur === null) {
+        $o .= rmmxEmpty('plug', 'Wazuh is not connected', $editable ? ($canWrite ? 'Fill in the steps below. Rivet needs the manager API address and an API user; the indexer is optional.' : 'A super administrator sets up the connection.') : 'An administrator sets it up under Administration > Settings > Security connections.',
+            !$editable && !empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Set up the connection</a>' : '');
+    } else {
+        $o .= '<dl class="secx-live mb-0"><div><dt>Status</dt><dd>' . $statusPill . '</dd></div><div><dt>Manager</dt><dd><code>' . $mgr . '</code></dd></div>'
+            . '<div><dt>Last check</dt><dd>' . ($h !== null && !empty($h['checked_at']) ? rmmxWhen($h['checked_at']) : '<span class="text-muted">never</span>') . '</dd></div>'
+            . '<div><dt>Computers matched</dt><dd>' . $live['matched'] . ' of ' . $live['total'] . '</dd></div>'
+            . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH((string) $h['message']) . '</dd></div>' : '') . '</dl>'
+            . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
+    }
+    $o .= '</div></div>';
+    if (!$editable) {
         return $o;
     }
-    $return = '/admin/settings_security_connections.php';
-    $canWrite = $vm['super'];   // the connection is company-wide: the highest role changes it (Core enforces it too)
+    if (!$canWrite) {
+        return $o . '<p class="text-muted small">Only a super administrator can change the connection.</p>';
+    }
+
+    // ---- The form, as four steps.
     $settings = is_array($cur['settings'] ?? null) ? $cur['settings'] : [];
     $secretNames = is_array($cur['secret_names'] ?? null) ? $cur['secret_names'] : [];
-    $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">Wazuh connection</h4>' . $statePill . '</div><div class="card-body">';
-    if (!$canWrite) {
-        $o .= '<p class="mb-2">' . ($cur === null ? 'Wazuh is not connected yet.' : 'Manager: <code>' . $mgr . '</code>') . '</p><p class="text-muted small mb-0">Only a super administrator can change the connection.</p></div></div>';
-    } else {
-        $o .= '<form method="post" action="/agent/post/security.php" autocomplete="off">' . rivetRmmAutoHidden($ctx['csrf'], $return)
-            . '<input type="hidden" name="action" value="save_integration"><input type="hidden" name="provider" value="wazuh"><input type="hidden" name="scope" value="global"><div class="row g-3">';
-        foreach ($vm['schema'] as $name => $f) {
-            $label = (string) ($f['label'] ?? $name);
-            $req = !empty($f['required']) && $cur === null ? ' required' : '';
-            $id = 'sec_f_' . $name;
-            $o .= '<div class="col-md-6"><label class="form-label" for="' . rmmH($id) . '">' . rmmH($label) . (!empty($f['required']) ? ' <span class="text-danger" aria-hidden="true">*</span>' : '') . '</label>';
-            if (!empty($f['secret'])) {
-                $isSet = in_array($name, $secretNames, true);
-                $o .= '<input type="password" class="form-control" id="' . rmmH($id) . '" name="secret_' . rmmH($name) . '" autocomplete="new-password" maxlength="1024"' . ($isSet ? '' : $req)
-                    . ' placeholder="' . ($isSet ? 'Set. Leave empty to keep it.' : 'Not set') . '">';
-                if ($isSet) {
-                    $o .= '<div class="form-check mt-1"><input type="checkbox" class="form-check-input" id="' . rmmH($id) . '_clear" name="clear_' . rmmH($name) . '" value="1"><label class="form-check-label small" for="' . rmmH($id) . '_clear">Remove the stored value</label></div>';
-                }
-            } elseif (($f['type'] ?? 'string') === 'list') {
-                $val = implode("\n", array_map('strval', is_array($settings[$name] ?? null) ? $settings[$name] : []));
-                $o .= '<textarea class="form-control" rows="3" id="' . rmmH($id) . '" name="' . rmmH($name) . '" placeholder="10.0.0.0/24">' . rmmH($val) . '</textarea><div class="form-text">One per line.</div>';
-            } elseif ($name === 'ca_pem') {
-                $o .= '<textarea class="form-control font-monospace" rows="4" id="' . rmmH($id) . '" name="' . rmmH($name) . '" placeholder="-----BEGIN CERTIFICATE-----">' . rmmH((string) ($settings[$name] ?? '')) . '</textarea>';
-            } else {
-                $o .= '<input type="text" class="form-control" id="' . rmmH($id) . '" name="' . rmmH($name) . '" value="' . rmmH((string) ($settings[$name] ?? '')) . '" maxlength="2048"' . $req . '>';
+    $help = [
+        'manager_url' => 'The Wazuh server API, for example https://wazuh.example.local:55000.',
+        'api_user' => 'A Wazuh API user with read access. Rivet only reads, except for groups.',
+        'api_password' => 'Stored sealed. Never shown again; leave empty to keep the stored one.',
+        'indexer_url' => 'Optional. Needed for findings (vulnerabilities, configuration checks, file changes). Without it only health and agents show.',
+        'indexer_user' => 'Read access to the Wazuh state indices.',
+        'indexer_password' => 'Stored sealed.',
+        'dashboard_url' => 'Optional. Lets each finding link to the Wazuh dashboard.',
+        'dashboard_link_template' => 'Optional. Use {agent_id} and {kind} where they belong in the link.',
+        'ca_pem' => 'Only for a manager with its own certificate authority. Empty uses the system store; certificates are always verified.',
+        'allowed_networks' => 'The network the manager lives in, for example 10.0.0.0/8. An internal manager is refused unless its address is inside one of these. Loopback, link-local and cloud-metadata addresses are never allowed.',
+    ];
+    $field = static function (string $name) use ($vm, $settings, $secretNames, $cur, $help): string {
+        $f = $vm['schema'][$name] ?? null;
+        if ($f === null) {
+            return '';
+        }
+        $id = 'sec_f_' . $name;
+        $req = !empty($f['required']) && $cur === null ? ' required' : '';
+        $o = '<div class="' . ($name === 'ca_pem' || $name === 'allowed_networks' ? 'col-md-6' : 'col-md-6') . '"><label class="form-label" for="' . rmmH($id) . '">' . rmmH((string) ($f['label'] ?? $name)) . (!empty($f['required']) ? ' <span class="text-danger" aria-hidden="true">*</span>' : '') . '</label>';
+        if (!empty($f['secret'])) {
+            $isSet = in_array($name, $secretNames, true);
+            $o .= '<input type="password" class="form-control" id="' . rmmH($id) . '" name="secret_' . rmmH($name) . '" autocomplete="new-password" maxlength="1024"' . ($isSet ? '' : $req) . ' placeholder="' . ($isSet ? 'Set. Leave empty to keep it.' : 'Not set') . '" aria-describedby="' . rmmH($id) . '_h">';
+            if ($isSet) {
+                $o .= '<div class="form-check mt-1"><input type="checkbox" class="form-check-input" id="' . rmmH($id) . '_clear" name="clear_' . rmmH($name) . '" value="1"><label class="form-check-label small" for="' . rmmH($id) . '_clear">Remove the stored value</label></div>';
             }
-            $o .= '</div>';
+        } elseif (($f['type'] ?? 'string') === 'list') {
+            $val = implode("\n", array_map('strval', is_array($settings[$name] ?? null) ? $settings[$name] : []));
+            $o .= '<textarea class="form-control" rows="3" id="' . rmmH($id) . '" name="' . rmmH($name) . '" placeholder="10.0.0.0/24" aria-describedby="' . rmmH($id) . '_h">' . rmmH($val) . '</textarea>';
+        } elseif ($name === 'ca_pem') {
+            $o .= '<textarea class="form-control font-monospace" rows="3" id="' . rmmH($id) . '" name="' . rmmH($name) . '" placeholder="-----BEGIN CERTIFICATE-----" aria-describedby="' . rmmH($id) . '_h">' . rmmH((string) ($settings[$name] ?? '')) . '</textarea>';
+        } else {
+            $o .= '<input type="text" class="form-control" id="' . rmmH($id) . '" name="' . rmmH($name) . '" value="' . rmmH((string) ($settings[$name] ?? '')) . '" maxlength="2048"' . $req . ' aria-describedby="' . rmmH($id) . '_h">';
         }
-        $o .= '</div><div class="form-check form-switch mt-3"><input type="checkbox" class="form-check-input" id="sec_enabled" name="enabled" value="1"' . ($cur === null || !empty($cur['enabled']) ? ' checked' : '') . '><label class="form-check-label" for="sec_enabled">Connection enabled</label></div>';
-        $o .= '<div class="mt-3 d-flex flex-wrap" style="gap:8px"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect' : 'Save') . '</button></div></form>';
-        if ($cur !== null) {
-            $o .= '<hr><div class="d-flex flex-wrap" style="gap:8px">'
-                . rivetRmmAutoActionForm('security', 'test_integration', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-plug me-1" aria-hidden="true"></i>Test connection', 'btn btn-outline-secondary', '', 'Asks the manager for its health now')
-                . rivetRmmAutoActionForm('security', 'delete_integration', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-trash me-1" aria-hidden="true"></i>Remove connection', 'btn btn-outline-danger', 'Remove the Wazuh connection? Stored passwords are deleted and Wazuh stops being read for every department. Linked agents and findings stay.')
-                . '</div>' . rivetRmmAutoConfirmModal();
+
+        return $o . '<div class="form-text" id="' . rmmH($id) . '_h">' . rmmH($help[$name] ?? '') . ($name === 'allowed_networks' ? ' One per line.' : '') . '</div></div>';
+    };
+    $step = static function (int $n, string $title, string $desc, array $names) use ($field): string {
+        $fields = '';
+        foreach ($names as $nm) {
+            $fields .= $field($nm);
         }
-        $o .= '<p class="small text-muted mt-3 mb-0">Passwords are stored sealed and never shown again. An internal manager (the usual case) needs its network listed under "Internal networks"; loopback, link-local and cloud-metadata addresses are never allowed.</p></div></div>';
-    }
-    if ($cur !== null && !empty($cur['enabled'])) {
-        $o .= '<div class="card mb-3"><div class="card-header"><h4 class="card-title mb-0">Computers</h4></div><div class="card-body"><p class="mb-3">Wazuh agents are matched to RivetIT computers by host name across the whole company. A host name that fits computers of two departments is listed for review and never linked; an agent with no computer of that name is listed and never creates one. This also runs by itself every 15 minutes.</p>'
+
+        return '<div class="card mb-3"><div class="card-body"><div class="secx-step"><div class="secx-step-n" aria-hidden="true">' . $n . '</div><div class="secx-step-b"><h5 class="secx-step-h">' . rmmH($title) . '</h5><p class="secx-step-d">' . rmmH($desc) . '</p><div class="row g-3">' . $fields . '</div></div></div></div></div>';
+    };
+    $o .= '<form method="post" action="/agent/post/security.php" autocomplete="off" class="secx-form">' . rivetRmmAutoHidden($ctx['csrf'], $return)
+        . '<input type="hidden" name="action" value="save_integration"><input type="hidden" name="provider" value="wazuh"><input type="hidden" name="scope" value="global">'
+        . $step(1, 'Manager API', 'How Rivet reaches the Wazuh manager.', ['manager_url', 'api_user', 'api_password'])
+        . $step(2, 'Indexer (optional)', 'Findings come from the Wazuh indexer. Skip this step to see only health and agents.', ['indexer_url', 'indexer_user', 'indexer_password'])
+        . $step(3, 'Network and certificate', 'Which networks the manager may be in, and how its certificate is trusted.', ['allowed_networks', 'ca_pem'])
+        . $step(4, 'Dashboard links (optional)', 'So a finding can open the Wazuh dashboard.', ['dashboard_url', 'dashboard_link_template'])
+        . '<div class="card mb-3"><div class="card-body"><div class="form-check form-switch mb-0"><input type="checkbox" class="form-check-input" id="sec_enabled" name="enabled" value="1"' . ($cur === null || $enabled ? ' checked' : '') . '><label class="form-check-label" for="sec_enabled">Connection enabled</label><div class="form-text">Switched off, Rivet stops reading Wazuh for every department; stored settings stay.</div></div></div></div>'
+        . '<div class="secx-actionbar"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect' : 'Save changes') . '</button><span class="text-muted small">Then use Test connection above.</span>'
+        . ($cur !== null ? '<span class="ms-auto">' . rivetRmmAutoActionForm('security', 'delete_integration', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-trash me-1" aria-hidden="true"></i>Remove connection', 'btn btn-outline-danger', 'Remove the Wazuh connection? Stored passwords are deleted and Wazuh stops being read for every department. Linked agents and findings stay.') . '</span>' : '')
+        . '</div></form>' . ($cur !== null ? rivetRmmAutoConfirmModal() : '');
+    if ($cur !== null && $enabled) {
+        $o .= '<div class="card mt-3"><div class="card-body"><div class="secx-step"><div class="secx-step-n" aria-hidden="true">5</div><div class="secx-step-b"><h5 class="secx-step-h">Match computers</h5><p class="secx-step-d">Wazuh agents are matched to RivetIT computers by host name across the whole company. A host name that fits computers of two departments is listed for review and never linked; an agent with no computer of that name is listed and never creates one. This also runs by itself every 15 minutes.</p>'
             . rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => 0], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents', 'btn btn-outline-primary', '', 'Match every Wazuh agent to the computer with the same host name. Nothing is created.')
-            . ' <a class="btn btn-link" href="/agent/security_agents.php">View managed agents</a></div></div>';
+            . ' <a class="btn btn-link" href="/agent/security_agents.php">View managed agents</a></div></div></div></div>';
     }
 
     return $o;
@@ -523,8 +668,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
     $page = $threats ? '/agent/security_threats.php' : '/agent/security_findings.php';
     $picker = rivetSecClientPicker($page, $clients, $vm['client_id']);
     $o = $threats
-        ? rmmxHead('virus', 'Threat detections', 'Malware, virus and intrusion detections reported by your security tools. Acknowledge a detection to say someone is on it, resolve it when it is dealt with, or ignore it when it is a false alarm.', $picker)
-        : rmmxHead('clipboard-list', 'Findings', 'Everything the security tools reported for one department: vulnerabilities, configuration problems, file changes and detections. Each links to the tool that found it; Rivet keeps a summary, not a copy.', $picker);
+        ? rivetSecHead($ctx, 'virus', 'Threat detections', 'Malware, virus and intrusion detections reported by your security tools. Acknowledge a detection to say someone is on it, resolve it when it is dealt with, or ignore it when it is a false alarm.', $picker)
+        : rivetSecHead($ctx, 'clipboard-list', 'Findings', 'Everything the security tools reported for your computers: vulnerabilities, configuration problems, file changes and detections. Each links to the tool that found it; Rivet keeps a summary, not a copy.', $picker);
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -544,7 +689,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
     if ($vm['items'] === []) {
-        return $o . rivetSecEmpty($threats ? 'check-circle' : 'clipboard-check', $threats ? 'No detections' : 'No findings', 'Nothing matches. If a tool is connected, results arrive after its next sync.');
+        return $o . rivetSecEmpty($threats ? 'check-circle' : 'clipboard-check', $threats ? 'No detections' : 'No findings', 'Nothing matches. If a tool is connected, results arrive after its next sync (every 15 minutes for Wazuh; ClamAV after a check or scan).', (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Security connections</a> ' : '') . '<a class="btn btn-outline-secondary" href="/agent/security_clamav.php">Check ClamAV</a>');
     }
     $devices = rivetSecDevices($ctx['mysqli'], array_map(static fn (array $x): int => (int) ($x['device_id'] ?? 0), $vm['items']));
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
@@ -634,7 +779,7 @@ function rivetSecClamavView(array $ctx, int $clientId): array
 function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
 {
     $page = '/agent/security_clamav.php';
-    $o = rmmxHead('virus-slash', 'ClamAV', 'On-demand and scheduled virus scans through the endpoint agent. ClamAV stays a separate program on each computer; Rivet starts it, reads what it finds and, when a person asks, moves one file into quarantine. It is not real-time protection. A computer shows "Never checked" until it has answered a check; use Check all computers after the agent is updated.', rivetSecClientPicker($page, $clients, $vm['client_id'])
+    $o = rivetSecHead($ctx, 'virus-slash', 'ClamAV', 'On-demand and scheduled virus scans through the endpoint agent. ClamAV stays a separate program on each computer; Rivet starts it, reads what it finds and, when a person asks, moves one file into quarantine. It is not real-time protection. A computer shows "Never checked" until it has answered a check; use Check all computers after the agent is updated.', rivetSecClientPicker($page, $clients, $vm['client_id'])
         . rivetRmmAutoActionForm('security', 'clamav_status_all', ['client_id' => $vm['client_id']], $ctx['csrf'], $page . '?client_id=' . $vm['client_id'], '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check all computers', 'btn btn-sm btn-outline-primary', '', 'Ask every computer in view which ClamAV version and signatures it has'));
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
@@ -643,7 +788,7 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
     if ($vm['devices'] === []) {
-        return $o . rivetSecEmpty('desktop', 'No enrolled computers', 'Enrol a computer with the endpoint agent first.');
+        return $o . rivetSecEmpty('desktop', 'No enrolled computers', 'Enrol a computer with the endpoint agent first.', (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_endpoint_agent.php">Endpoint agent setup</a>' : ''));
     }
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
     $return = $page . '?client_id=' . $vm['client_id'];
@@ -716,7 +861,7 @@ function rivetSecQuarantineView(array $ctx, array $get, int $clientId): array
 function rivetSecQuarantinePage(array $vm, array $ctx, array $clients): string
 {
     $page = '/agent/security_quarantine.php';
-    $o = rmmxHead('lock', 'Quarantine', 'Files ClamAV found that have been moved into quarantine. The file stays on its computer, locked away from running; Rivet keeps only a record. Restore puts it back where it was, "Not a threat" restores it and records that the scanner was wrong, Delete removes it for good.', rivetSecClientPicker($page, $clients, $vm['client_id']));
+    $o = rivetSecHead($ctx, 'lock', 'Quarantine', 'Files ClamAV found that have been moved into quarantine on your computers. The file stays on its computer, locked away from running; Rivet keeps only a record. Restore puts it back where it was, "Not a threat" restores it and records that the scanner was wrong, Delete removes it for good.', rivetSecClientPicker($page, $clients, $vm['client_id']));
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -729,7 +874,7 @@ function rivetSecQuarantinePage(array $vm, array $ctx, array $clients): string
         return $o . '<div class="alert alert-danger" role="alert">' . rmmH($vm['error']) . '</div>';
     }
     if ($vm['items'] === []) {
-        return $o . rivetSecEmpty('lock-open', 'Nothing in quarantine', 'Files appear here once they have been quarantined.');
+        return $o . rivetSecEmpty('lock-open', 'Nothing in quarantine', 'Files appear here once they have been quarantined. Quarantine is offered on a ClamAV detection under Threat detections.', '<a class="btn btn-outline-secondary" href="/agent/security_threats.php">Threat detections</a>');
     }
     $devices = rivetSecDevices($ctx['mysqli'], array_map(static fn (array $x): int => (int) $x['device_id'], $vm['items']));
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
@@ -776,8 +921,9 @@ function rivetSecAgentsView(array $ctx, int $clientId): array
         // Under the company-wide connection each department lists the agents linked to its own computers; a department with no connection at all answers 404.
         $a = rivetSecApi($ctx, 'GET', ['wazuh', 'agents'], ['client_id' => (string) $cid]);
         if (!$a['ok']) {
-            if ($a['status'] !== 404 && $a['status'] !== 501 && $firstError === '') {
+            if ($a['status'] !== 404 && $a['status'] !== 501) {
                 $firstError = $a['error'] !== '' ? $a['error'] : 'The Wazuh manager did not answer.';
+                break;   // one manager serves every department: do not wait for it once per department
             }
             continue;
         }
@@ -818,7 +964,7 @@ function rivetSecAgentStatusPill(string $status): string
 function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage, bool $managerEdit): string
 {
     $page = '/agent/security_agents.php';
-    $o = rmmxHead('network-wired', 'Managed agents', 'The Wazuh agents of the company and the computers they belong to (pick a department to narrow the list). Rivet links an agent to a computer only when exactly one computer has the same host name; it never creates a computer and never guesses.', rivetSecClientPicker($page, $clients, $vm['client_id']));
+    $o = rivetSecHead($ctx, 'network-wired', 'Managed agents', 'The Wazuh agents of the company and the computers they belong to (pick a department to narrow the list). Rivet links an agent to a computer only when exactly one computer has the same host name; it never creates a computer and never guesses.', rivetSecClientPicker($page, $clients, $vm['client_id']));
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -933,6 +1079,7 @@ function rivetSecCfgProfilesPage(array $ctx, array $clients, int $clientId): str
 {
     $page = '/admin/config_profiles.php';
     $o = rmmxHead('sliders-h', 'Profiles and templates', 'Configuration management keeps the settings of ClamAV and Wazuh on your computers as profiles, so a change is reviewed before it reaches anything. A profile is the configuration of a security tool for one department. Write it as a draft, validate it, then publish a numbered revision; a technician\'s revision waits for a super administrator or manager to approve it.', rivetSecClientPicker($page, $clients, $clientId, false));
+    $o .= rivetSecCfgSummary($ctx, $clientId);
     if ($clientId < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -1019,6 +1166,7 @@ function rivetSecCfgRevisionsPage(array $ctx, array $clients, int $clientId, int
 {
     $page = '/admin/config_revisions.php';
     $o = rmmxHead('history', 'Revisions', 'Published revisions never change. Each one shows who published it and whether it has been approved.', rivetSecClientPicker($page, $clients, $clientId, false));
+    $o .= rivetSecCfgSummary($ctx, $clientId);
     if ($clientId < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -1062,6 +1210,7 @@ function rivetSecCfgApprovalsPage(array $ctx, array $clients, int $clientId): st
 {
     $page = '/admin/config_approvals.php';
     $o = rmmxHead('check-double', 'Pending approvals', 'A technician\'s revision needs a super administrator or manager. You can never approve or reject your own.', rivetSecClientPicker($page, $clients, $clientId, false));
+    $o .= rivetSecCfgSummary($ctx, $clientId);
     if ($clientId < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -1113,6 +1262,7 @@ function rivetSecCfgDeploymentsPage(array $ctx, array $clients, int $clientId, i
 {
     $page = '/admin/config_deployments.php';
     $o = rmmxHead('rocket', 'Deployments', 'A deployment sends one approved revision to chosen computers. With test computers it goes to them first and waits for you to promote it to the rest. Each computer checks the result and reports back.', rivetSecClientPicker($page, $clients, $clientId, false));
+    $o .= rivetSecCfgSummary($ctx, $clientId);
     if ($clientId < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -1241,6 +1391,7 @@ function rivetSecCfgDriftPage(array $ctx, array $clients, int $clientId, string 
 {
     $page = '/admin/config_drift.php';
     $o = rmmxHead('exchange-alt', 'Drift', 'A computer drifts when the configuration it reports differs from the revision deployed to it. Accept the change to keep it, or ignore it; the next deployment puts the approved revision back.', rivetSecClientPicker($page, $clients, $clientId, false));
+    $o .= rivetSecCfgSummary($ctx, $clientId);
     if ($clientId < 1) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -1280,7 +1431,7 @@ function rivetSecCfgDriftPage(array $ctx, array $clients, int $clientId, string 
 function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get): string
 {
     $page = '/agent/security_scans.php';
-    $o = rmmxHead('history', 'Scan history', 'Every ClamAV request sent to your computers, newest first: scans, status checks and quarantine jobs, and how each ended. File names and threat names are on the Threat detections and Quarantine tabs.', rivetSecClientPicker($page, $clients, $clientId));
+    $o = rivetSecHead($ctx, 'history', 'Scan history', 'Every ClamAV request sent to your computers, newest first: scans, status checks and quarantine jobs, and how each ended. File names and threat names are on the Threat detections and Quarantine tabs.', rivetSecClientPicker($page, $clients, $clientId));
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -1325,7 +1476,7 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         $items = array_slice($items, $off, $limit);
     }
     if ($items === []) {
-        return $o . rivetSecEmpty('history', 'Nothing yet', 'Scans and checks appear here after they are requested.');
+        return $o . rivetSecEmpty('history', 'Nothing yet', 'Scans and checks appear here after they are requested.', '<a class="btn btn-primary" href="/agent/security_clamav.php">Open ClamAV</a>');
     }
     $names = rivetSecDevices($ctx['mysqli'], array_map(static fn (array $x): int => (int) $x['device_id'], $items));
     $o .= '<div class="card"><div class="table-responsive"><table class="table table-vcenter card-table secx-table"><thead><tr><th>Requested</th><th>Computer</th><th>Kind</th><th>Source</th><th>Result</th><th>Files</th><th>Summary</th></tr></thead><tbody>';
