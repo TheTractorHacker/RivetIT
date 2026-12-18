@@ -95,6 +95,19 @@ function rivetSecDeptNote(int $viewClientId, array $clients, int $clientId): str
     return $viewClientId === 0 && isset($clients[$clientId]) ? '<div class="small text-muted">' . rmmH($clients[$clientId]) . '</div>' : '';
 }
 
+/** When Core's scheduled ClamAV status pass last ran (security_job_run slot `clamav_status`, every 15 minutes while the ClamAV switch is on), or null when it never has. */
+function rivetSecLastStatusPass(\mysqli $mysqli): ?string
+{
+    try {
+        $r = mysqli_query($mysqli, "SELECT last_run_at FROM security_job_run WHERE name = 'clamav_status' LIMIT 1");
+        $row = $r ? mysqli_fetch_assoc($r) : null;
+
+        return $row && (string) $row['last_run_at'] !== '' ? (string) $row['last_run_at'] : null;
+    } catch (\Throwable) {
+        return null;
+    }
+}
+
 /** One chip of the status strip. */
 function rivetSecChip(string $icon, string $label, string $valueHtml, string $sub = '', string $href = ''): string
 {
@@ -134,7 +147,7 @@ function rivetSecSummary(array $ctx, int $clientId): string
     $total = (int) ($cov['devices_total'] ?? 0);
     $clam = (int) (is_array($cov['by_provider'] ?? null) ? ($cov['by_provider']['clamav'] ?? 0) : 0);
     $chips .= rivetSecChip('fa-virus-slash', 'ClamAV', $total === 0 ? rivetRmmUiPill('off', 'No computers') : ($clam === 0 ? rivetRmmUiPill('warn', 'Never checked') : '<span>' . $clam . ' of ' . $total . '</span>'),
-        $total === 0 ? '' : ($clam < $total ? 'Use Check all computers on the ClamAV page' : 'computers have reported'), '/agent/security_clamav.php' . ($clientId > 0 ? '?client_id=' . $clientId : ''));
+        $total === 0 ? '' : (($pass = rivetSecLastStatusPass($ctx['mysqli'])) !== null ? 'Last automatic check ' . strip_tags(rivetRmmAutoUtc($pass)) : ($clam < $total ? 'Use Check all computers on the ClamAV page' : 'computers have reported')), '/agent/security_clamav.php' . ($clientId > 0 ? '?client_id=' . $clientId : ''));
     $crit = (int) ($sev['critical'] ?? 0);
     $chips .= rivetSecChip('fa-clipboard-list', 'Open findings', '<span>' . (int) ($fin['open_total'] ?? 0) . '</span>' . ($crit > 0 ? rivetRmmUiPill('crit', $crit . ' critical', 'rmmx-pill-sev-critical') : ''), '', '/agent/security_findings.php?status=open' . ($clientId > 0 ? '&client_id=' . $clientId : ''));
 
@@ -547,6 +560,8 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
         ['icon' => 'fa-hourglass-half', 'value' => (string) (int) ($stale['signatures_count'] ?? 0), 'label' => 'Stale signatures', 'tone' => (int) ($stale['signatures_count'] ?? 0) > 0 ? 'warn' : 'neutral',
             'sub' => (int) ($stale['rules_count'] ?? 0) . ' stale rule sets'],
     ]);
+    $pass = rivetSecLastStatusPass($ctx['mysqli']);
+    $o .= '<p class="small text-muted mb-3"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i>ClamAV status pass: ' . ($pass !== null ? 'last ran ' . rmmH(strip_tags(rivetRmmAutoUtc($pass))) . '; it runs every 15 minutes and asks computers that never answered, or last answered over a day ago.' : 'has not run yet (it runs every 15 minutes once ClamAV is switched on and a computer reports ClamAV support).') . '</p>';
     $q = $vm['client_id'] > 0 ? '&client_id=' . $vm['client_id'] : '';
     $o .= rivetSecOverviewCharts($sev, is_array($fin['by_provider'] ?? null) ? $fin['by_provider'] : [], is_array($cov['by_provider'] ?? null) ? $cov['by_provider'] : [], (int) ($fin['open_total'] ?? 0), $q);
     $ids = [];
