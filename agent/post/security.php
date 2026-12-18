@@ -42,6 +42,33 @@ if ($action === 'finding_quarantine') {
     $r = rivetSecApi($ctx, 'POST', ['clamav', 'findings', $fid, 'quarantine'], [], ['client_id' => $client]);
     rivetRmmAutoDone($r, 'Quarantine requested. The computer answers at its next check-in; the finding is resolved when it confirms.', $ret);
 }
+if ($action === 'clamav_status_all') {
+    // One signed clamav_status job per enrolled computer of the department in view (or of every department the user may see). Core checks the switch, the Jobs switch,
+    // security.view and the department on each; a computer that cannot take the job is counted with the first reason Core gave.
+    $ids = $client > 0 ? [$client] : array_keys(rivetRmmLogClients($mysqli, $ctx['uid']));
+    $queued = 0;
+    $waiting = 0;
+    $refused = 0;
+    $why = '';
+    $total = 0;
+    if ($ids !== []) {
+        $q = mysqli_query($mysqli, 'SELECT device_id FROM endpoint_agent_devices WHERE client_id IN (' . implode(',', array_map('intval', $ids)) . ') AND revoked_at IS NULL AND retired_at IS NULL ORDER BY device_id LIMIT 1000');
+        while ($q && ($row = mysqli_fetch_assoc($q))) {
+            ++$total;
+            $r = rivetSecApi($ctx, 'POST', ['clamav', 'devices', (int) $row['device_id'], 'status']);
+            if (!$r['ok']) {
+                ++$refused;
+                $why = $why !== '' ? $why : rtrim($r['error'] !== '' ? $r['error'] : 'refused', '.');
+            } elseif (!empty($r['data']['skipped'])) {
+                ++$waiting;
+            } else {
+                ++$queued;
+            }
+        }
+    }
+    $msg = $total === 0 ? 'There are no enrolled computers to check.' : 'Check requested on ' . $queued . ' of ' . $total . ' computers' . ($waiting > 0 ? ' (' . $waiting . ' already had one waiting)' : '') . ($refused > 0 ? ', ' . $refused . ' could not take it: ' . $why : '') . ($queued + $waiting > 0 ? '. Each answers at its next check-in.' : '. Nothing was queued: if the reason is that the agent does not support it, build and publish a newer agent (Administration > Endpoint agent > Agent updates) and let the computers update.');
+    rivetRmmAutoDone(['ok' => $total === 0 || $queued + $waiting > 0, 'status' => $queued + $waiting > 0 || $total === 0 ? 200 : 422, 'data' => [], 'error' => $msg], $msg, $ret);
+}
 if (in_array($action, ['clamav_status', 'clamav_scan', 'quarantine_restore', 'quarantine_false_positive', 'quarantine_delete'], true)) {
     // ClamAV (RivetCore rc.86): signed jobs queued through Core's routes, which check the clamav switch, the device's own client, the scope and security.manage.
     $queued = static fn (array $r): string => !empty($r['data']['skipped']) ? 'A job for this computer is already waiting. Its answer arrives at the next check-in.' : 'Requested. The computer answers at its next check-in.';

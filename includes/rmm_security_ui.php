@@ -20,7 +20,8 @@ function rivetRmmSecurityPanelSection(array $vm, \mysqli $mysqli, string $csrf):
     $client = (int) ($d['device']['client_id'] ?? $vm['client_id']);
     $o = '<div id="rmm-security"><p class="small text-muted">What the security tools report for this computer. Read-only here; the Security pages are where findings are handled.</p>';
     if (empty($d['covered'])) {
-        $o .= '<p class="text-muted mb-0">No security tool reports for this computer yet.</p>';
+        $o .= '<p class="text-muted mb-2">ClamAV has never been checked on this computer, and no other security tool reports for it yet.</p>'
+            . rivetRmmAutoActionForm('security', 'clamav_status', ['client_id' => $client, 'device_id' => $dev], $csrf, (string) ($_SERVER['REQUEST_URI'] ?? '/agent/security.php'), '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check ClamAV now', 'btn btn-sm btn-outline-primary', '', 'Ask this computer which ClamAV version and signatures it has; the answer arrives at its next check-in');
     } else {
         $o .= '<div class="table-responsive mb-3"><table class="table table-sm mb-0"><caption class="visually-hidden">Security tools on this computer</caption><thead><tr><th>Tool</th><th>Version</th><th>Health</th><th>Updated</th><th>Last seen</th></tr></thead><tbody>';
         foreach ((array) $d['providers'] as $p) {

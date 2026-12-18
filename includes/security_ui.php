@@ -634,7 +634,8 @@ function rivetSecClamavView(array $ctx, int $clientId): array
 function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
 {
     $page = '/agent/security_clamav.php';
-    $o = rmmxHead('virus-slash', 'ClamAV', 'On-demand and scheduled virus scans through the endpoint agent. ClamAV stays a separate program on each computer; Rivet starts it, reads what it finds and, when a person asks, moves one file into quarantine. It is not real-time protection.', rivetSecClientPicker($page, $clients, $vm['client_id']));
+    $o = rmmxHead('virus-slash', 'ClamAV', 'On-demand and scheduled virus scans through the endpoint agent. ClamAV stays a separate program on each computer; Rivet starts it, reads what it finds and, when a person asks, moves one file into quarantine. It is not real-time protection. A computer shows "Never checked" until it has answered a check; use Check all computers after the agent is updated.', rivetSecClientPicker($page, $clients, $vm['client_id'])
+        . rivetRmmAutoActionForm('security', 'clamav_status_all', ['client_id' => $vm['client_id']], $ctx['csrf'], $page . '?client_id=' . $vm['client_id'], '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check all computers', 'btn btn-sm btn-outline-primary', '', 'Ask every computer in view which ClamAV version and signatures it has'));
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -651,12 +652,12 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
         $name = rmmH($d['hostname'] !== '' ? $d['hostname'] : 'Device ' . $d['device_id']);
         $host = ($d['asset_id'] > 0 ? '<a href="/agent/asset_details.php?asset_id=' . $d['asset_id'] . '">' . $name . '</a>' : $name) . rivetSecDeptNote($vm['client_id'], $clients, (int) $d['client_id']);
         if (!$d['reported']) {
-            $state = rivetRmmUiPill('off', 'Not checked yet');
+            $state = rivetRmmUiPill('off', 'Never checked');
             $ver = '<span class="text-muted">-</span>';
             $sig = '<span class="text-muted">-</span>';
         } else {
             $state = rivetSecHealthPill($d['health']);
-            $ver = $d['version'] !== null ? rmmH($d['version']) : '<span class="text-muted">Not installed</span>';
+            $ver = $d['version'] !== null ? rmmH($d['version']) : '<span class="text-muted">Not installed (the computer answered)</span>';
             $sig = $d['sig_age'] === null ? '<span class="text-muted">-</span>' : rmmH(rivetSecAge($d['sig_age'])) . ' old' . ($d['sig_age'] > 259200 ? ' ' . rivetRmmUiPill('warn', 'Stale') : '');
         }
         $t .= '<tr><td>' . $host . '<div class="small text-muted">' . rmmH($d['os']) . '</div></td><td>' . $ver . '</td><td>' . $state . '</td><td>' . $sig . '</td><td>' . ($d['last_seen'] !== '' ? rmmxWhen($d['last_seen']) : '<span class="text-muted">-</span>') . '</td>';
