@@ -14,7 +14,7 @@ if ($ctx === null) {
     require_once "../includes/footer.php";
     return;
 }
-$sel = rivetSecClient($ctx, $_GET);
+$sel = rivetSecClient($ctx, $_GET, true);
 $int = static fn (string $k): int => isset($_GET[$k]) && is_string($_GET[$k]) && ctype_digit($_GET[$k]) ? (int) $_GET[$k] : 0;
 echo rivetSecCfgDriftPage($ctx, $sel['clients'], $sel['id'], is_string($_GET['status'] ?? null) ? $_GET['status'] : 'open');
 

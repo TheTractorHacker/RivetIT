@@ -71,6 +71,39 @@ if (in_array($action, ['clamav_status', 'clamav_scan', 'quarantine_restore', 'qu
 }
 if (in_array($action, ['wazuh_sync', 'wazuh_group_create', 'wazuh_group_assign'], true)) {
     // Wazuh management (RivetCore rc.86): the switch, client scope, security.manage (sync) or wazuh.manager.edit (groups) are Core's; a manager that does not answer is a sentence.
+    if ($action === 'wazuh_sync' && $client < 1) {
+        // Company-wide: Core links one department's computers per call, so ask once per department the user may see and combine the answers. An agent is unmatched
+        // only when no department had a computer of that name.
+        $linked = 0;
+        $already = 0;
+        $ambiguous = [];
+        $unmatched = null;
+        $answered = 0;
+        $last = ['ok' => false, 'status' => 502, 'data' => [], 'error' => 'The Wazuh manager did not answer.'];
+        foreach (array_keys(rivetRmmLogClients($mysqli, $ctx['uid'])) as $cid) {
+            $r = rivetSecApi($ctx, 'POST', ['wazuh', 'sync'], [], ['client_id' => $cid]);
+            if (!$r['ok']) {
+                $last = $r;
+                continue;
+            }
+            ++$answered;
+            $d = $r['data'];
+            $linked += is_array($d['linked'] ?? null) ? count($d['linked']) : 0;
+            $already += is_array($d['already_linked'] ?? null) ? count($d['already_linked']) : 0;
+            foreach (is_array($d['ambiguous'] ?? null) ? $d['ambiguous'] : [] as $id => $x) {
+                $ambiguous[(string) $id] = true;
+            }
+            $u = is_array($d['unmatched'] ?? null) ? $d['unmatched'] : [];
+            $unmatched = $unmatched === null ? $u : array_intersect_key($unmatched, $u);
+        }
+        if ($answered === 0) {
+            rivetRmmAutoDone($last, '', $ret);
+        }
+        $unmatched ??= [];
+        $names = array_values(array_filter(array_map('strval', $unmatched), static fn (string $n): bool => $n !== ''));
+        rivetRmmAutoDone(['ok' => true, 'status' => 200, 'data' => [], 'error' => ''], 'Linked ' . $linked . ', already linked ' . $already . '. Needs a look: ' . count($ambiguous) . ' with a host name that fits computers of more than one department, ' . count($unmatched) . ' with no computer of that name'
+            . ($names !== [] ? ' (' . implode(', ', array_slice($names, 0, 8)) . (count($names) > 8 ? ', ...' : '') . ')' : '') . '.', $ret);
+    }
     if ($client < 1) {
         rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a department first.'], '', $ret);
     }
@@ -96,8 +129,8 @@ if (in_array($action, ['wazuh_sync', 'wazuh_group_create', 'wazuh_group_assign']
     $r = rivetSecApi($ctx, 'POST', ['wazuh', 'groups', $group, 'assign'], [], ['client_id' => $client, 'device_id' => $dev]);
     rivetRmmAutoDone($r, 'Added to the group in Wazuh.', $ret);
 }
-if ((!$globalScope && $client < 1) || $provider !== 'wazuh') {
-    rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'Choose a department first.'], '', $ret);
+if (!$globalScope || $provider !== 'wazuh') {
+    rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'The security connection is one for the whole company.'], '', $ret);
 }
 $segments = ['security_integrations', $provider];
 $scopeQuery = $globalScope ? ['scope' => 'global'] : ['client_id' => (string) $client];   // where the connection lives: the company, or one department

@@ -21,7 +21,6 @@ if ($ctx === null) {
     require_once "../includes/footer.php";
     return;
 }
-$sel = rivetSecClient($ctx, $_GET);
-echo rivetSecWazuhPage(rivetSecWazuhView($ctx, $sel['id']), $ctx, $sel['clients']);
+echo rivetSecWazuhPage(rivetSecWazuhView($ctx), $ctx);
 
 require_once "../includes/footer.php";
