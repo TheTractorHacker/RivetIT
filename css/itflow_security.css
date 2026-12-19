@@ -48,3 +48,30 @@
 .secx-tool-head { display: flex; justify-content: space-between; gap: .5rem; margin-bottom: .35rem; font-weight: 600; }
 .secx-tool-head .small { font-weight: 400; }
 .secx-table td.secx-wrap.font-monospace { min-width: 24rem; }
+
+/* Status strip under each Security page header: what is connected, how much is covered, what is open. One line of chips that wraps. */
+.secx-strip { display: flex; flex-wrap: wrap; gap: .6rem; margin: 0 0 1rem; }
+.secx-chip { display: flex; align-items: center; gap: .6rem; padding: .5rem .8rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); border-radius: .5rem; color: inherit !important; text-decoration: none !important; min-width: 0; }
+a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
+.secx-chip > i { color: var(--bs-secondary-color, #5d6f76); width: 1.1rem; text-align: center; }
+.secx-chip-l { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color, #5d6f76); line-height: 1.1; }
+.secx-chip-v { font-weight: 600; line-height: 1.3; display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+.secx-chip-s { font-size: .8rem; color: var(--bs-secondary-color, #5d6f76); line-height: 1.2; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Connection setup: numbered step cards, a live status card, and a sticky action bar. */
+.secx-live { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .75rem 1.5rem; }
+.secx-live dt { font-size: .72rem; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color, #5d6f76); font-weight: 400; margin: 0; }
+.secx-live dd { margin: .15rem 0 0; font-weight: 600; word-break: break-word; }
+.secx-step { display: flex; gap: .9rem; }
+.secx-step-n { flex: none; width: 1.9rem; height: 1.9rem; border-radius: 50%; background: var(--bs-primary-bg-subtle, #e6effa); color: var(--bs-primary-text-emphasis, #0a4a99); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: .9rem; }
+.secx-step-b { flex: 1; min-width: 0; }
+.secx-step-h { margin: 0; font-size: 1rem; font-weight: 600; }
+.secx-step-d { margin: .15rem 0 .9rem; color: var(--bs-secondary-color, #5d6f76); font-size: .875rem; max-width: 60ch; }
+.secx-actionbar { position: sticky; bottom: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .75rem 1rem; margin: 0 -1rem -1rem; background: var(--bs-body-bg, #fff); border-top: 1px solid var(--bs-border-color, #dadfe5); border-radius: 0 0 .5rem .5rem; }
+.secx-actionbar .ms-auto { margin-left: auto; }
+.secx-form .form-text { font-size: .8rem; }
+.secx-cfg-strip { margin-bottom: 1rem; }
+@media (max-width: 575.98px) { .secx-chip { flex: 1 1 100%; } .secx-chip-s { white-space: normal; } .secx-step { gap: .6rem; } }
+
+/* Screen-reader labels inside a scrolling table are absolutely positioned; without a positioned cell they escape the scroll box and widen the page on a phone. */
+.secx-table td, .secx-table th { position: relative; }
