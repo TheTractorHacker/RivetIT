@@ -75,3 +75,65 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
 
 /* Screen-reader labels inside a scrolling table are absolutely positioned; without a positioned cell they escape the scroll box and widen the page on a phone. */
 .secx-table td, .secx-table th { position: relative; }
+
+/* ---- Redesign: tab bar with counts, filter bar, list table, detail row (includes/security_list.php) ---- */
+.secx-tabs { margin: 0 0 1rem; border-bottom: 1px solid var(--bs-border-color, #dadfe5); overflow-x: auto; scrollbar-width: thin; }
+.secx-tabs ul { display: flex; gap: .15rem; list-style: none; margin: 0; padding: 0; min-width: max-content; }
+.secx-tab { display: inline-flex; align-items: center; gap: .45rem; padding: .6rem .95rem; border-bottom: 2px solid transparent; margin-bottom: -1px; color: var(--bs-secondary-color, #5d6f76) !important; text-decoration: none !important; font-weight: 500; white-space: nowrap; border-radius: .4rem .4rem 0 0; }
+.secx-tab:hover { color: var(--bs-body-color, #1b2430) !important; background: var(--bs-tertiary-bg, rgba(127,127,127,.08)); }
+.secx-tab.is-active { color: var(--bs-primary, #206bc4) !important; border-bottom-color: var(--bs-primary, #206bc4); font-weight: 600; }
+.secx-tab-n { display: inline-block; min-width: 1.5rem; padding: .05rem .45rem; border-radius: 999px; font-size: .72rem; font-weight: 600; text-align: center; line-height: 1.35; background: var(--bs-tertiary-bg, #eef2f6); color: var(--bs-body-color, #1b2430); border: 1px solid var(--bs-border-color, #dadfe5); }
+.secx-tab.is-active .secx-tab-n { background: var(--bs-primary, #206bc4); border-color: var(--bs-primary, #206bc4); color: #fff; }
+.secx-tab-n.is-zero { opacity: .6; }
+
+.secx-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 .6rem; padding: .6rem .75rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); border-radius: .5rem; }
+.secx-filterbar .secx-search { flex: 1 1 15rem; max-width: 26rem; }
+.secx-filterbar .secx-filter .form-select { min-width: 8.5rem; }
+.secx-chiprow { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 0 .75rem; min-height: 1.6rem; }
+.secx-count { margin-left: auto; font-size: .8rem; color: var(--bs-secondary-color, #5d6f76); }
+
+.secx-list .secx-tog { width: 2.25rem; padding-right: 0; }
+.secx-expand { display: inline-flex; align-items: center; justify-content: center; width: 1.7rem; height: 1.7rem; padding: 0; border: 1px solid transparent; border-radius: .35rem; background: transparent; color: var(--bs-secondary-color, #5d6f76); }
+.secx-expand:hover, .secx-expand:focus-visible { background: var(--bs-tertiary-bg, rgba(127,127,127,.12)); color: var(--bs-body-color, #1b2430); }
+.secx-expand .fa-chevron-right { transition: transform .15s ease; font-size: .75rem; }
+.secx-expand[aria-expanded="true"] .fa-chevron-right { transform: rotate(90deg); }
+.secx-row.is-open > td { background: var(--bs-tertiary-bg, rgba(127,127,127,.07)); }
+.secx-detail > td { padding: 0 !important; border-top: 0; background: var(--bs-tertiary-bg, rgba(127,127,127,.05)); white-space: normal !important; }
+.secx-detail-body { padding: .9rem 1.1rem 1.1rem 3.25rem; max-width: 100%; overflow-x: auto; }
+.secx-dl { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .6rem 1.5rem; margin: 0 0 .9rem; }
+.secx-dl > div { min-width: 0; }
+.secx-dl dt { font-size: .72rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--bs-secondary-color, #5d6f76); margin: 0 0 .15rem; }
+.secx-dl dd { margin: 0; overflow-wrap: anywhere; }
+.secx-body { max-height: 22rem; overflow: auto; white-space: pre-wrap; margin: 0; padding: .6rem .75rem; font-size: .8rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); border-radius: .4rem; }
+.secx-diff { max-height: 22rem; overflow: auto; margin: 0; padding: .4rem 0; font-size: .8rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); border-radius: .4rem; }
+.secx-diff span { display: block; padding: 0 .75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.secx-diff-add { background: rgba(47, 179, 68, .16); }
+.secx-diff-del { background: rgba(214, 57, 57, .16); }
+.secx-diff-ctx { opacity: .75; }
+.secx-diff-gap { opacity: .5; text-align: center; }
+.secx-sticky.table-sticky-head { max-height: calc(100vh - 14rem); }
+.secx-list .sort-link { color: inherit; text-decoration: none; white-space: nowrap; }
+.secx-list .sort-link.is-active { color: var(--bs-primary, #206bc4); }
+.secx-list .sort-icon { opacity: .45; font-size: .7rem; }
+.secx-list .sort-link.is-active .sort-icon { opacity: 1; }
+.secx-pop { z-index: 6; min-width: 18rem; }
+.secx-decide { min-width: 22rem; }
+
+@media (max-width: 575.98px) {
+  .secx-filterbar { padding: .5rem; }
+  .secx-filterbar .secx-search { flex: 1 1 100%; max-width: none; }
+  .secx-filterbar .secx-filter { flex: 1 1 8rem; }
+  .secx-filterbar .secx-filter .form-select { width: 100%; min-width: 0; }
+  .secx-count { margin-left: 0; width: 100%; }
+  .secx-detail-body { padding: .75rem; }
+  .secx-sticky.table-sticky-head { max-height: none; }
+}
+.secx-menu { display: inline-block; }
+/* The app moves an open dropdown menu to <body>, so the menu is styled on its own class, not as a child of .secx-menu. */
+.secx-menu-pop { min-width: 11rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); box-shadow: 0 .5rem 1.25rem rgba(0, 0, 0, .25); border-radius: .5rem; }
+.secx-menu-pop .secx-menu-item + .secx-menu-item { margin-top: .3rem; }
+.secx-menu-pop .secx-menu-item form { margin: 0; }
+.secx-menu-pop .secx-menu-item .btn { display: block; width: 100%; text-align: left; }
+/* In a table that scrolls sideways (phones) the open detail stays in view instead of scrolling away with the columns. */
+.secx-detail-body { position: sticky; left: 0; box-sizing: border-box; }
+@media (max-width: 767.98px) { .secx-detail-body { max-width: calc(100vw - 2rem); } }

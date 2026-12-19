@@ -346,6 +346,9 @@ function rivetNavResolve(?ManifestContext $ctx = null, bool $checkEdition = true
 function rivetNavTabStrip(string $pageFile, array $query = [], ?ManifestContext $ctx = null): string
 {
     $loc = rivetNavLocate($pageFile, $query);
+    if ($loc !== null && in_array($loc[0], ['security', 'configuration'], true)) {
+        return '';   // these pages draw their own tab bar with counts (includes/security_list.php rivetSecTabs)
+    }
     if ($loc === null || !in_array($loc[0], rivetNavMigrated(), true) || in_array($pageFile, rivetNavUrls()[$loc[0]]['detail_pages'] ?? [], true)) {
         return '';
     }

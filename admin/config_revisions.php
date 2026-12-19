@@ -14,7 +14,7 @@ if ($ctx === null) {
     require_once "../includes/footer.php";
     return;
 }
-$sel = rivetSecClient($ctx, $_GET, true);
+$sel = rivetSecClient($ctx, $_GET);
 $int = static fn (string $k): int => isset($_GET[$k]) && is_string($_GET[$k]) && ctype_digit($_GET[$k]) ? (int) $_GET[$k] : 0;
 echo rivetSecCfgRevisionsPage($ctx, $sel['clients'], $sel['id'], $int('profile_id'), $int('revision_id'));
 
