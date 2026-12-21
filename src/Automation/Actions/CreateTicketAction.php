@@ -27,7 +27,7 @@ final class CreateTicketAction extends BuiltinAction
         require_once dirname(__DIR__, 3) . '/includes/ticket_text.php';
         $out = parent::filled($config, $context);
         $out['subject'] = rivetTicketSubjectText(Template::render((string) ($config['subject'] ?? ''), $context, 'text'));
-        $out['details'] = Template::render((string) ($config['details'] ?? ''), $context, 'node');
+        $out['details'] = Template::renderTicketHtml((string) ($config['details'] ?? ''), $context);
 
         return $out;
     }

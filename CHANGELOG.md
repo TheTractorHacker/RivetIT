@@ -8,6 +8,8 @@ continues unchanged.
 
 ### Fixed
 - Text from alerts, computers and the requester panel is shown in tickets exactly as written.
+- Endpoint agent settings: the page also keeps its scroll position after actions that return to a card rather than a tab (for example the agent build settings).
+
 ### Changed
 - Security pages say what is really going on: the Wazuh connection shows Not configured, Configured but not checked, Connected but not synced, Connected, Degraded or Down with the reason. When scheduled checks cannot run, the page names the switch, the endpoint agent or cron that stops them.
 - ClamAV: computers whose agent predates ClamAV support are counted and linked to the agent builds, instead of showing "No computers".

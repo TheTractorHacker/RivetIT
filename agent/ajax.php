@@ -1831,6 +1831,7 @@ if (isset($_GET['ai_ticket_summary'])) {
             rivet_html_policy_apply($purifier_config, 'strict');
             $purifier_config->set('Cache.DefinitionImpl', null);
             $purifier_config->set('URI.AllowedSchemes', ['http' => true, 'https' => true]);
+            $purifier_config->set('HTML.Allowed', 'h3,h4,p,ul,ol,li,strong,em,br');   // a summary needs no links or images, and the ticket text it reads may quote markup
             $purifier = new HTMLPurifier($purifier_config);
             $summary  = $purifier->purify($raw);
 
