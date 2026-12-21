@@ -61,6 +61,16 @@ function rivetSecDetections(\mysqli $mysqli, array $clientIds, array $kinds, arr
     }
 }
 
+/** What to say after Start, from the state Core put the deployment in: only a queued one has started. */
+function rivetSecStartMessage(string $state): string
+{
+    return match ($state) {
+        'awaiting_approval' => 'Nothing was sent: the deployment is waiting for the revision to be approved. Start it again afterwards.',
+        'scheduled' => 'Scheduled. It starts at its planned time.',
+        default => 'Deployment started.',
+    };
+}
+
 /**
  * The buttons a deployment offers, following RivetCore: Start for a draft or one awaiting approval, Promote while test computers are done and others wait, Cancel until it ends,
  * Retry for a failed or offline computer of a started deployment, Roll back for a successful one that ran a revision before.

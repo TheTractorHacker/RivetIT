@@ -137,11 +137,9 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
 .secx-detail-body { position: sticky; left: 0; box-sizing: border-box; }
 @media (max-width: 767.98px) { .secx-detail-body { max-width: calc(100vw - 2rem); } }
 
-/* Phones: every tab is visible, so the open one is never off screen (the tab bar wraps instead of scrolling sideways). */
+/* Phones: one row that scrolls sideways; the page brings the open tab into view (rivetSecTabs). */
 @media (max-width: 767.98px) {
-    .secx-tabs { overflow-x: visible; }
-    .secx-tabs ul { flex-wrap: wrap; min-width: 0; }
-    .secx-tab { padding: .45rem .6rem; }
+    .secx-tab { padding: .55rem .7rem; }
 }
 /* Dark theme: the open tab in the lighter emphasis colour, for contrast. */
 [data-bs-theme="dark"] .secx-tab.is-active { color: var(--bs-link-color, #6ea8fe) !important; border-bottom-color: var(--bs-link-color, #6ea8fe); }

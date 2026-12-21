@@ -396,9 +396,11 @@ function rivetSecDevices(\mysqli $mysqli, array $ids): array
         return [];
     }
     $out = [];
-    $r = mysqli_query($mysqli, 'SELECT device_id, hostname, asset_id FROM endpoint_agent_devices WHERE device_id IN (' . implode(',', array_slice($ids, 0, 500)) . ')');
-    while ($r && ($row = mysqli_fetch_assoc($r))) {
-        $out[(int) $row['device_id']] = ['hostname' => (string) $row['hostname'], 'asset_id' => (int) $row['asset_id']];
+    foreach (array_chunk($ids, 500) as $chunk) {
+        $r = mysqli_query($mysqli, 'SELECT device_id, hostname, asset_id FROM endpoint_agent_devices WHERE device_id IN (' . implode(',', $chunk) . ')');
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $out[(int) $row['device_id']] = ['hostname' => (string) $row['hostname'], 'asset_id' => (int) $row['asset_id']];
+        }
     }
 
     return $out;
@@ -643,7 +645,7 @@ function rivetSecFindingsView(array $ctx, array $get, int $clientId, bool $threa
         array_push($items, ...$got);
     }
     if ($threats) {
-        $found = rivetSecDetections($ctx['mysqli'], $viewable, RIVET_SEC_THREAT_KINDS, $f['status'] !== '' ? [$f['status']] : ['open', 'acknowledged']);
+        $found = rivetSecDetections($ctx['mysqli'], $viewable, RIVET_SEC_THREAT_KINDS, $f['status'] !== '' ? [$f['status']] : (isset($get['status']) ? RIVET_SEC_STATUSES : ['open', 'acknowledged']));
         $items = $found['items'];
         $vm['capped'] = $found['capped'];
     }

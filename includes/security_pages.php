@@ -363,8 +363,9 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
 function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
 {
     $page = '/agent/security_clamav.php';
+    $mayCheck = lookupUserPermission('module_rmm') >= 2;   // asking a computer is an action: read-only users only look
     $o = rivetSecHead($ctx, 'virus-slash', 'ClamAV', 'On-demand and scheduled virus scans through the endpoint agent. ClamAV stays a separate program on each computer; Rivet starts it, reads what it finds and, when a person asks, moves one file into quarantine. It is not real-time protection. A computer shows "Never checked" until it has answered a check; use Check all computers after the agent is updated.',
-        rivetRmmAutoActionForm('security', 'clamav_status_all', ['client_id' => $vm['client_id']], $ctx['csrf'], (string) ($_SERVER['REQUEST_URI'] ?? $page), '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check all computers', 'btn btn-sm btn-outline-primary', '', 'Ask every computer in view which ClamAV version and signatures it has'));
+        $mayCheck ? rivetRmmAutoActionForm('security', 'clamav_status_all', ['client_id' => $vm['client_id']], $ctx['csrf'], (string) ($_SERVER['REQUEST_URI'] ?? $page), '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check all computers', 'btn btn-sm btn-outline-primary', '', 'Ask every computer in view which ClamAV version and signatures it has') : '');
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -397,8 +398,8 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
         'state' => ['label' => 'State', 'sort' => '_state', 'cell' => static fn (array $d): string => !$d['reported'] ? rivetRmmUiPill('off', 'Never checked') : rivetSecHealthPill((string) $d['health'])],
         'sig' => ['label' => 'Signatures', 'sort' => static fn (array $d): string => $d['sig_age'] === null ? '' : (string) $d['sig_age'], 'cell' => static fn (array $d): string => $d['sig_age'] === null ? '<span class="text-muted">-</span>' : rmmH(rivetSecAge($d['sig_age'])) . ' old' . ($d['sig_age'] > 259200 ? ' ' . rivetRmmUiPill('warn', 'Stale') : '')],
         'last' => ['label' => 'Last reported', 'sort' => static fn (array $d): string => (string) $d['last_seen'], 'cell' => static fn (array $d): string => $d['last_seen'] !== '' ? rmmxWhen($d['last_seen']) : '<span class="text-muted">-</span>'],
-        'actions' => ['label' => '', 'class' => 'text-nowrap', 'cell' => static function (array $d) use ($ctx, $return, $manage): string {
-            $check = rivetRmmAutoActionForm('security', 'clamav_status', ['client_id' => $d['client_id'], 'device_id' => $d['device_id']], $ctx['csrf'], $return, 'Check now', 'btn btn-sm btn-outline-secondary', '', 'Ask the computer what ClamAV version and signatures it has');
+        'actions' => ['label' => '', 'class' => 'text-nowrap', 'cell' => static function (array $d) use ($ctx, $return, $manage, $mayCheck): string {
+            $check = !$mayCheck ? '' : rivetRmmAutoActionForm('security', 'clamav_status', ['client_id' => $d['client_id'], 'device_id' => $d['device_id']], $ctx['csrf'], $return, 'Check now', 'btn btn-sm btn-outline-secondary', '', 'Ask the computer what ClamAV version and signatures it has');
             if (!$manage) {
                 return $check;
             }

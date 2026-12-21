@@ -10,3 +10,13 @@ function rivetSecConfigAllowed(\mysqli $mysqli, int $userId): bool
 {
     return in_array((new \ITFlow\Core\Adapter\Security\SecurityRoles(rivetCoreDb($mysqli)))->roleOf($userId, 0), ['super_admin', 'manager'], true);
 }
+
+/** The same rule for the REST API: everything under security_config, reads included, needs an administrator or a manager. @param list<string|int> $segments */
+function rivetSecApiConfigAllowed(\mysqli $mysqli, int $userId, string $method, array $segments): bool
+{
+    if (strtolower(trim((string) ($segments[0] ?? ''))) !== 'security_config' || strtoupper($method) === 'OPTIONS') {
+        return true;
+    }
+
+    return rivetSecConfigAllowed($mysqli, $userId);
+}

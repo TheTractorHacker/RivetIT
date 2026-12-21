@@ -257,8 +257,9 @@ function rivetNavEntryAllowed(string $entryId): bool
             require_once __DIR__ . '/rmm_bootstrap.php';
 
             return rivetRmmEnabled($GLOBALS['mysqli']);
-        case 'configuration': // Administration > Configuration management: administrators only; the pages and Core check again
-            if (empty($GLOBALS['session_is_admin']) || empty($GLOBALS['config_module_enable_rmm']) || lookupUserPermission('module_rmm') < 1) {
+        case 'configuration': // Administration > Configuration management: administrators and managers; the pages and Core check again
+            require_once __DIR__ . '/security_roles_guard.php';
+            if ((empty($GLOBALS['session_is_admin']) && !rivetSecConfigAllowed($GLOBALS['mysqli'], (int) ($GLOBALS['session_user_id'] ?? 0))) || empty($GLOBALS['config_module_enable_rmm']) || lookupUserPermission('module_rmm') < 1) {
                 return false;
             }
             require_once __DIR__ . '/rmm_bootstrap.php';

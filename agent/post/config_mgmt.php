@@ -111,7 +111,7 @@ switch ($action) {
         if ($verb === 'rollback' && $r['ok'] && isset($r['data']['rollback_deployment_id'])) {
             $to = '/admin/config_deployments.php?client_id=' . $client . '&deployment_id=' . (int) $r['data']['rollback_deployment_id'];
         }
-        rivetRmmAutoDone($r, ['start' => 'Deployment started.', 'promote' => 'Promoted to the remaining computers.', 'cancel' => 'Deployment canceled.', 'retry' => 'Retry queued.', 'rollback' => 'Rollback started.'][$verb], $to);
+        rivetRmmAutoDone($r, ['start' => rivetSecStartMessage((string) ($r['data']['state'] ?? '')), 'promote' => 'Promoted to the remaining computers.', 'cancel' => 'Deployment canceled.', 'retry' => 'Retry queued.', 'rollback' => 'Rollback started.'][$verb], $to);
 
     case 'config_drift_accept':
     case 'config_drift_ignore':

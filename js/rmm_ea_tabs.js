@@ -72,7 +72,10 @@
     try {
         var saved = JSON.parse(sessionStorage.getItem('eaScroll') || 'null');
         sessionStorage.removeItem('eaScroll');
-        var hashTab = (location.hash || '').indexOf('#tab-') === 0 ? location.hash.slice(5) : '';
+        // the redirect names the tab (#tab-updates) or a card inside it (#agent-updates): both count as coming back to that tab
+        var id = (location.hash || '').replace(/^#/, ''), el = id && id.indexOf('tab-') !== 0 ? document.getElementById(id) : null;
+        var pane = el && el.closest ? el.closest('.ea-pane') : null;
+        var hashTab = id.indexOf('tab-') === 0 ? id.slice(4) : (pane ? pane.id.slice(4) : '');
         if (saved && saved.path === location.pathname && saved.tab === hashTab && Date.now() - saved.t < 120000 && saved.y > 0) {
             var back = function () { window.scrollTo(0, saved.y); };
             back();
