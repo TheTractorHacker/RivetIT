@@ -355,7 +355,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Security connections</a> ' : '') . '<a class="btn btn-outline-secondary" href="/agent/security_clamav.php">Check ClamAV</a>'],
     ]);
 
-    return $o . $html . ($confirmUsed ? rivetRmmAutoConfirmModal() : '') . ($vm['capped'] ? '<p class="small text-muted mt-2">The newest findings of each department are shown; narrow the filters to see others.</p>' : '');
+    return $o . $html . ($confirmUsed ? rivetRmmAutoConfirmModal() : '') . ($vm['capped'] ? '<div class="alert alert-warning mt-2" role="status">This list is cut short: ' . ($threats ? 'not every detection could be shown.' : 'only the newest findings of each department are shown, so older ones are missing. The Threat detections tab lists every open detection.') . '</div>' : '');
 }
 
 // ---------------------------------------------------------------- ClamAV
@@ -363,8 +363,9 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
 function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
 {
     $page = '/agent/security_clamav.php';
+    $mayCheck = lookupUserPermission('module_rmm') >= 2;   // asking a computer is an action: read-only users only look
     $o = rivetSecHead($ctx, 'virus-slash', 'ClamAV', 'On-demand and scheduled virus scans through the endpoint agent. ClamAV stays a separate program on each computer; Rivet starts it, reads what it finds and, when a person asks, moves one file into quarantine. It is not real-time protection. A computer shows "Never checked" until it has answered a check; use Check all computers after the agent is updated.',
-        rivetRmmAutoActionForm('security', 'clamav_status_all', ['client_id' => $vm['client_id']], $ctx['csrf'], (string) ($_SERVER['REQUEST_URI'] ?? $page), '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check all computers', 'btn btn-sm btn-outline-primary', '', 'Ask every computer in view which ClamAV version and signatures it has'));
+        $mayCheck ? rivetRmmAutoActionForm('security', 'clamav_status_all', ['client_id' => $vm['client_id']], $ctx['csrf'], (string) ($_SERVER['REQUEST_URI'] ?? $page), '<i class="fas fa-sync-alt me-1" aria-hidden="true"></i>Check all computers', 'btn btn-sm btn-outline-primary', '', 'Ask every computer in view which ClamAV version and signatures it has') : '');
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
@@ -397,8 +398,8 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
         'state' => ['label' => 'State', 'sort' => '_state', 'cell' => static fn (array $d): string => !$d['reported'] ? rivetRmmUiPill('off', 'Never checked') : rivetSecHealthPill((string) $d['health'])],
         'sig' => ['label' => 'Signatures', 'sort' => static fn (array $d): string => $d['sig_age'] === null ? '' : (string) $d['sig_age'], 'cell' => static fn (array $d): string => $d['sig_age'] === null ? '<span class="text-muted">-</span>' : rmmH(rivetSecAge($d['sig_age'])) . ' old' . ($d['sig_age'] > 259200 ? ' ' . rivetRmmUiPill('warn', 'Stale') : '')],
         'last' => ['label' => 'Last reported', 'sort' => static fn (array $d): string => (string) $d['last_seen'], 'cell' => static fn (array $d): string => $d['last_seen'] !== '' ? rmmxWhen($d['last_seen']) : '<span class="text-muted">-</span>'],
-        'actions' => ['label' => '', 'class' => 'text-nowrap', 'cell' => static function (array $d) use ($ctx, $return, $manage): string {
-            $check = rivetRmmAutoActionForm('security', 'clamav_status', ['client_id' => $d['client_id'], 'device_id' => $d['device_id']], $ctx['csrf'], $return, 'Check now', 'btn btn-sm btn-outline-secondary', '', 'Ask the computer what ClamAV version and signatures it has');
+        'actions' => ['label' => '', 'class' => 'text-nowrap', 'cell' => static function (array $d) use ($ctx, $return, $manage, $mayCheck): string {
+            $check = !$mayCheck ? '' : rivetRmmAutoActionForm('security', 'clamav_status', ['client_id' => $d['client_id'], 'device_id' => $d['device_id']], $ctx['csrf'], $return, 'Check now', 'btn btn-sm btn-outline-secondary', '', 'Ask the computer what ClamAV version and signatures it has');
             if (!$manage) {
                 return $check;
             }
@@ -521,13 +522,16 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
 {
     $page = '/agent/security_agents.php';
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
-    $head = $manage ? rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers', 'btn btn-sm btn-outline-secondary', '', 'Match agents to computers by host name' . ($vm['client_id'] > 0 ? ' in this department' : ' across the company') . '. Nothing is created.') : '';
+    $head = $manage && !$vm['none'] ? rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers', 'btn btn-sm btn-outline-secondary', '', 'Match agents to computers by host name' . ($vm['client_id'] > 0 ? ' in this department' : ' across the company') . '. Nothing is created.') : '';
     $o = rivetSecHead($ctx, 'network-wired', 'Managed agents', 'The Wazuh agents of the company and the computers they belong to. Rivet links an agent to a computer only when exactly one computer has the same host name; it never creates a computer and never guesses.', $head);
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
     if ($vm['none']) {
-        return $o . rivetSecEmpty('plug', 'Wazuh is not connected', 'Connect the company\'s Wazuh manager first.', (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Open Security connections</a>' : ''));
+        $wz = rivetSecWazuhState($ctx['mysqli'], null, false);
+
+        return $o . rivetSecEmpty('plug', $wz['key'] === 'off' ? 'Wazuh is switched off' : 'Wazuh is not connected', !empty($GLOBALS['session_is_admin']) ? 'Set up the company\'s Wazuh connection first.' : 'An administrator sets up the company\'s Wazuh connection first.',
+            (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Set up the connection</a>' : ''));
     }
     if ($vm['error'] !== '') {
         return $o . rivetSecAlert($vm['error']);
@@ -987,6 +991,14 @@ function rivetSecCfgDeploymentsPage(array $ctx, array $clients, int $clientId, i
 
         return $x;
     }, $d['deployments']);
+    // ?deployment_id=N (after creating or acting on one): show that deployment, opened, with a way back to all of them.
+    $only = $depId > 0 ? array_values(array_filter($rows, static fn (array $x): bool => (int) $x['id'] === $depId)) : [];
+    if ($only !== []) {
+        $rows = $only;
+        $o .= '<p class="mb-2">Showing deployment #' . $depId . '. <a href="' . $page . ($clientId > 0 ? '?client_id=' . $clientId : '') . '">Show all deployments</a></p>';
+    } elseif ($depId > 0) {
+        $o .= '<div class="alert alert-warning" role="status">Deployment #' . $depId . ' was not found. All deployments are shown.</div>';
+    }
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
     $cols = [
         'id' => ['label' => '#', 'sort' => static fn (array $x): int => (int) $x['id'], 'cell' => static fn (array $x): string => '<strong>' . (int) $x['id'] . '</strong>'],
@@ -1002,6 +1014,7 @@ function rivetSecCfgDeploymentsPage(array $ctx, array $clients, int $clientId, i
         'filters' => ['state' => ['label' => 'State', 'get' => 'state', 'label_of' => static fn (string $v): string => ucfirst(str_replace('_', ' ', $v))], 'provider' => ['label' => 'Tool', 'get' => '_provider', 'label_of' => static fn (string $v): string => rivetSecProvLabel($v)]],
         'extra_chips' => rivetSecDeptChips($clients, $clientId),
         'detail' => static fn (array $x): string => rivetSecCfgDeploymentDetail($ctx, (int) $x['client_id'], (int) $x['id'], rivetSecCan($ctx, 'config.deploy', (int) $x['client_id']), $return),
+        'open' => $only !== [],
         'empty' => ['rocket', 'No deployments yet', 'Create one below from an approved revision.'],
     ]) . rivetRmmAutoConfirmModal();
     // Create: approved revisions and the computers of one department.
@@ -1076,14 +1089,15 @@ function rivetSecCfgDeploymentDetail(array $ctx, int $clientId, int $depId, bool
         $counts[] = rmmH(ucfirst(str_replace('_', ' ', (string) $k))) . ': <strong>' . (int) $n . '</strong>';
     }
     $acts = '';
+    $can = rivetSecDeploymentActions($state, $devs);
     if ($deploy) {
-        if ($state === 'draft') {
-            $acts .= $btn('config_deployment_start', 'Start', 'btn-primary', [], 'Start this deployment? Computers will be asked to apply the revision.') . ' ';
+        if (in_array('start', $can['deployment'], true)) {
+            $acts .= $btn('config_deployment_start', 'Start', 'btn-primary', [], 'Start this deployment? Computers will be asked to apply the revision.' . ($state === 'awaiting_approval' ? ' It stays waiting until the revision is approved.' : '')) . ' ';
         }
-        if (in_array($state, ['successful', 'applying', 'verifying', 'queued', 'downloading', 'validating'], true) && array_filter($devs, static fn (array $x): bool => ($x['wave'] ?? '') === 'main' && ($x['state'] ?? '') === 'draft') !== []) {
+        if (in_array('promote', $can['deployment'], true)) {
             $acts .= $btn('config_deployment_promote', 'Promote to the rest', 'btn-success', [], 'Promote? The remaining computers will be asked to apply the revision.') . ' ';
         }
-        if (!in_array($state, ['successful', 'failed', 'rolled_back', 'canceled'], true)) {
+        if (in_array('cancel', $can['deployment'], true)) {
             $acts .= $btn('config_deployment_cancel', 'Cancel', 'btn-outline-danger', [], 'Cancel this deployment? Computers that have not applied it yet will not.');
         }
     }
@@ -1095,10 +1109,10 @@ function rivetSecCfgDeploymentDetail(array $ctx, int $clientId, int $depId, bool
     foreach ($devs as $x) {
         $did = (int) $x['device_id'];
         $o .= '<tr><td>' . rivetSecDeviceLink($names, $did) . '</td><td>' . rmmH(ucfirst((string) $x['wave'])) . '</td><td>' . rivetSecDepStatePill((string) $x['state']) . '</td><td class="small secx-wrap">' . rmmH((string) ($x['error'] ?? '')) . (!empty($x['verified_hash']) ? '<span class="font-monospace text-muted">verified ' . rmmH(substr((string) $x['verified_hash'], 0, 12)) . '</span>' : '') . '</td><td>' . rmmxWhen($x['updated_at'] ?? null) . '</td><td class="text-nowrap">';
-        if ($deploy && ($x['state'] ?? '') === 'failed') {
+        if ($deploy && in_array('retry', $can['devices'][$did] ?? [], true)) {
             $o .= $btn('config_deployment_retry', 'Retry', 'btn-outline-secondary', ['device_id' => $did]) . ' ';
         }
-        if ($deploy && ($x['state'] ?? '') === 'successful' && ($x['previous_revision_id'] ?? null) !== null) {
+        if ($deploy && in_array('rollback', $can['devices'][$did] ?? [], true)) {
             $o .= $btn('config_deployment_rollback', 'Roll back', 'btn-outline-danger', ['device_id' => $did], 'Roll this computer back to its previous revision?');
         }
         $o .= '</td></tr>';

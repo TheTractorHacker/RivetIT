@@ -8,8 +8,15 @@ continues unchanged.
 
 ### Changed
 - Endpoint agent releases: one row per version and ring instead of one per build, and one Save button for the whole table.
+- Security and Configuration tabs on phones are one row that scrolls sideways and opens on the current tab, and show a number only above zero. Managed agents shows a set-up prompt instead of an error when Wazuh is not connected, and messages say "department".
+- Configuration management is open to managers as well as administrators; through the API it follows the pages' permission rule.
+- Read-only remote management users no longer see or use the ClamAV "Check now" and "Check all computers" actions.
 
 ### Fixed
+- Threat detections lists every open detection, and any list that is cut short now says so.
+- New deployment: choosing another department now updates the form. A link to one deployment opens it, Retry is offered for an offline computer and Start for a deployment awaiting approval.
+- Configuration management actions are limited to administrators and managers, and Security actions check the department they name.
+- Text from alerts, computers and the requester panel is shown in tickets exactly as written.
 - Satisfaction comments and worksheet signer names are shown in ticket notes exactly as written.
 - Endpoint agent: a version card now shows what is offered as an update and keeps the ring and rollout you saved, instead of showing pilot and 10 again.
 

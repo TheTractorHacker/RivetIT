@@ -25,6 +25,10 @@ $action = rivetRmmAutoStr('action', 40);
 $provider = rivetRmmAutoStr('provider', 20);
 $client = rivetRmmAutoInt('client_id') ?? 0;
 $globalScope = rivetRmmAutoStr('scope', 10) === 'global';   // a company-wide connection (Core rc.88): no department, `scope=global` in the query
+// A department id the person cannot see is refused before anything is read or counted for it.
+if (!rivetSecClientVisible(rivetRmmLogClients($mysqli, $ctx['uid']), $client)) {
+    rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => 'That department was not found.'], '', $ret);
+}
 if ($action === 'set_finding_status') {
     $fid = rivetRmmAutoInt('finding_id') ?? 0;
     $to = rivetRmmAutoStr('status', 20);
@@ -42,6 +46,9 @@ if ($action === 'finding_quarantine') {
     }
     $r = rivetSecApi($ctx, 'POST', ['clamav', 'findings', $fid, 'quarantine'], [], ['client_id' => $client]);
     rivetRmmAutoDone($r, 'Quarantine requested. The computer answers at its next check-in; the finding is resolved when it confirms.', $ret);
+}
+if (($action === 'clamav_status' || $action === 'clamav_status_all') && lookupUserPermission('module_rmm') < 2) {
+    rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Checking a computer needs more than read-only remote management access.'], '', $ret);
 }
 if ($action === 'clamav_status_all') {
     // One signed clamav_status job per enrolled computer of the department in view (or of every department the user may see). Core checks the switch, the Jobs switch,

@@ -39,11 +39,12 @@ if (!function_exists('runTicketCreatedAutomation')) {
                 return;
             }
 
+            require_once __DIR__ . '/ticket_text.php';
             $context = [
                 'tid'       => intval($t['ticket_id']),
                 'client_id' => intval($t['ticket_client_id']),
                 'subject'   => (string) ($t['ticket_subject'] ?? ''),
-                'details'   => (string) ($t['ticket_details'] ?? ''),
+                'details'   => rivetTicketPlain((string) ($t['ticket_details'] ?? '')),   // rules match what people read, not entity codes
                 'category'  => intval($t['ticket_category']),
                 'priority'  => strtolower((string) ($t['ticket_priority'] ?? '')),
             ];

@@ -48,7 +48,8 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
     $client_id     = intval($row['ticket_client_id']);
     $ticket_num    = $row['ticket_prefix'] . intval($row['ticket_number']);
     $ticket_subj   = $row['ticket_subject'];
-    $ticket_detail = $row['ticket_details'] ? trim(strip_tags($row['ticket_details'])) : '';
+    require_once __DIR__ . '/ticket_text.php';
+    $ticket_detail = rivetTicketPlain($row['ticket_details']);
     $client_name   = $row['client_name'];
     $contact_name  = $row['contact_name'];
     $tech_notes    = $row['outtake_tech_notes'];
@@ -91,7 +92,7 @@ function signOuttakeForm($mysqli, $outtake_id, $signed_name, $signature, $signat
     }
 
     // Clean ticket_detail of HTML entities
-    $ticket_detail_clean = html_entity_decode(trim(strip_tags($ticket_detail)), ENT_HTML5, 'UTF-8');
+    $ticket_detail_clean = $ticket_detail;
 
     $webroot = dirname(__DIR__);
 

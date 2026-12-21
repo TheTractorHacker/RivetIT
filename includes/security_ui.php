@@ -30,7 +30,10 @@ function rivetSecPage(\mysqli $mysqli, int $userId, string $userName, string $fe
 function rivetSecApi(array $ctx, string $method, array $segments, array $query = [], ?array $body = null): array
 {
     try {
-        return rivetRmmAutoApi($ctx['mysqli'], $ctx['uid'], $ctx['name'], $method, $segments, $query, $body);
+        $r = rivetRmmAutoApi($ctx['mysqli'], $ctx['uid'], $ctx['name'], $method, $segments, $query, $body);
+        $r['error'] = rivetSecWording((string) $r['error']);
+
+        return $r;
     } catch (\Throwable $e) {
         error_log('Security call failed: ' . get_class($e) . ': ' . $e->getMessage());
 
@@ -276,7 +279,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
         $o .= '<dl class="secx-live mb-0"><div><dt>Status</dt><dd>' . $statusPill . '</dd></div><div><dt>Manager</dt><dd><code>' . $mgr . '</code></dd></div>'
             . '<div><dt>Last check</dt><dd>' . ($h !== null && !empty($h['checked_at']) ? rmmxWhen($h['checked_at']) : '<span class="text-muted">never</span>') . '</dd></div>'
             . '<div><dt>Computers matched</dt><dd>' . $matchedText . '</dd></div>'
-            . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH((string) $h['message']) . '</dd></div>' : '') . '</dl>'
+            . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH(rivetSecWording((string) $h['message'])) . '</dd></div>' : '') . '</dl>'
             . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
     }
     $o .= '</div></div>';
@@ -393,9 +396,11 @@ function rivetSecDevices(\mysqli $mysqli, array $ids): array
         return [];
     }
     $out = [];
-    $r = mysqli_query($mysqli, 'SELECT device_id, hostname, asset_id FROM endpoint_agent_devices WHERE device_id IN (' . implode(',', array_slice($ids, 0, 500)) . ')');
-    while ($r && ($row = mysqli_fetch_assoc($r))) {
-        $out[(int) $row['device_id']] = ['hostname' => (string) $row['hostname'], 'asset_id' => (int) $row['asset_id']];
+    foreach (array_chunk($ids, 500) as $chunk) {
+        $r = mysqli_query($mysqli, 'SELECT device_id, hostname, asset_id FROM endpoint_agent_devices WHERE device_id IN (' . implode(',', $chunk) . ')');
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $out[(int) $row['device_id']] = ['hostname' => (string) $row['hostname'], 'asset_id' => (int) $row['asset_id']];
+        }
     }
 
     return $out;
@@ -560,7 +565,7 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
         $t = '<div class="table-responsive"><table class="table table-vcenter card-table secx-table"><thead><tr><th>Department</th><th>Provider</th><th>State</th><th>Checked</th><th>Message</th></tr></thead><tbody>';
         foreach ($providers as $p) {
             $t .= '<tr><td>' . $cname((int) $p['client_id']) . '</td><td>' . rmmH(ucfirst((string) $p['provider'])) . (empty($p['enabled']) ? ' <span class="text-muted small">(disabled)</span>' : '') . '</td><td>' . rivetSecHealthPill((string) ($p['status'] ?? 'unknown'))
-                . (!empty($p['stale']) ? ' <span class="small text-muted">out of date</span>' : '') . '</td><td>' . rmmxWhen($p['checked_at'] ?? null) . '</td><td class="small secx-wrap">' . rmmH((string) ($p['message'] ?? '')) . '</td></tr>';
+                . (!empty($p['stale']) ? ' <span class="small text-muted">out of date</span>' : '') . '</td><td>' . rmmxWhen($p['checked_at'] ?? null) . '</td><td class="small secx-wrap">' . rmmH(rivetSecWording((string) ($p['message'] ?? ''))) . '</td></tr>';
         }
         $o .= $card('Connections', $t . '</tbody></table></div>');
     }
@@ -618,8 +623,10 @@ function rivetSecFindingsView(array $ctx, array $get, int $clientId, bool $threa
     $ids = rivetSecScopeIds($ctx, $clientId);
     $per = count($ids) > 1 ? 150 : 500;
     $items = [];
+    $viewable = [];
     foreach ($ids as $cid) {
-        $q = ['client_id' => (string) $cid, 'limit' => (string) $per];   // the page filters, sorts and pages what Core returns
+        // detections: Core only answers whether this department may be viewed; the list itself is read in full below
+        $q = ['client_id' => (string) $cid, 'limit' => $threats ? '1' : (string) $per];   // the page filters, sorts and pages what Core returns
         $r = rivetSecApi($ctx, 'GET', ['security_findings'], $q);
         if (!$r['ok']) {
             if (count($ids) === 1) {
@@ -629,17 +636,23 @@ function rivetSecFindingsView(array $ctx, array $get, int $clientId, bool $threa
             }
             continue;   // company-wide: a department Core refuses or cannot read is left out, the rest still show
         }
+        $viewable[] = (int) $cid;
+        if ($threats) {
+            continue;
+        }
         $got = is_array($r['data']['items'] ?? null) ? $r['data']['items'] : [];
         $vm['capped'] = $vm['capped'] || count($got) >= $per;
         array_push($items, ...$got);
     }
-    $items = array_values(array_filter($items, static function (array $x) use ($f, $threats): bool {
-        return !$threats || in_array((string) ($x['kind'] ?? ''), RIVET_SEC_THREAT_KINDS, true);
-    }));
+    if ($threats) {
+        $found = rivetSecDetections($ctx['mysqli'], $viewable, RIVET_SEC_THREAT_KINDS, $f['status'] !== '' ? [$f['status']] : (isset($get['status']) ? RIVET_SEC_STATUSES : ['open', 'acknowledged']));
+        $items = $found['items'];
+        $vm['capped'] = $found['capped'];
+    }
     $rank = array_flip(RIVET_SEC_SEVERITIES);
     usort($items, static fn (array $a, array $b): int => [$rank[$a['severity'] ?? 'info'] ?? 9, (string) ($b['last_seen'] ?? '')] <=> [$rank[$b['severity'] ?? 'info'] ?? 9, (string) ($a['last_seen'] ?? '')]);   // most severe first, newest first
-    $vm['items'] = array_slice($items, 0, 600);
-    $vm['capped'] = $vm['capped'] || count($items) > 600;
+    $vm['items'] = $threats ? $items : array_slice($items, 0, 600);   // detections are never cut here; the list pages them
+    $vm['capped'] = $vm['capped'] || (!$threats && count($items) > 600);
 
     return $vm;
 }
@@ -710,6 +723,12 @@ function rivetSecAgentsView(array $ctx, int $clientId): array
     $vm = ['error' => '', 'none' => false, 'client_id' => $clientId, 'agents' => [], 'groups' => [], 'capped' => false];
     $ids = rivetSecScopeIds($ctx, $clientId);
     if ($ids === []) {
+        return $vm;
+    }
+    // The same states as the strip and the connection card: without a connection that is switched on there are no agents to ask for.
+    if (in_array(rivetSecWazuhState($ctx['mysqli'], null, false)['key'], ['none', 'off'], true)) {
+        $vm['none'] = true;
+
         return $vm;
     }
     $answered = 0;
@@ -810,4 +829,5 @@ function rivetSecCfgStatusPill(string $status): string
 
 require_once __DIR__ . '/security_pages.php';
 require_once __DIR__ . '/security_sync.php';
+require_once __DIR__ . '/security_guards.php';
 require_once __DIR__ . '/security_status.php';

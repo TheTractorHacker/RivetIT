@@ -561,6 +561,18 @@ foreach ($section_pages as $key => $pages) {
                 </li>
                 <?php } ?>
 
+                <?php // Managers have no Administration menu: their one entry there, Configuration management, is drawn here.
+                foreach (empty($session_is_admin) ? rivetNavSidebarEntries('administration') : [] as $nav_m) {
+                    if ($nav_m['id'] !== 'configuration') { continue; }
+                    $nav_m_active = in_array($current_page, $nav_m['pages'], true); ?>
+                <li class="nav-item<?php echo $nav_m_active ? ' active' : ''; ?>">
+                    <a href="<?php echo nullable_htmlentities($nav_m['url']); ?>" class="nav-link<?php echo $nav_m_active ? ' active' : ''; ?>"<?php echo $nav_m_active ? ' aria-current="page"' : ''; ?>>
+                        <span class="nav-link-icon"><i class="fas fa-clipboard-check"></i></span>
+                        <span class="nav-link-title">Security config</span>
+                    </a>
+                </li>
+                <?php } ?>
+
                 <?php if (!empty($config_comet_enabled) && lookupUserPermission("module_rmm") >= 1) { ?>
                 <li class="nav-item mt-3<?php if ($current_page == 'backups.php') { echo ' active'; } ?>">
                     <a href="/agent/backups.php" class="nav-link<?php if ($current_page == 'backups.php') { echo ' active'; } ?>">
