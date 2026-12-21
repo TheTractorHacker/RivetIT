@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- Workflows: the status and type filters work again (their inline handlers were blocked by the security policy).
+
 ### Changed
 - Security and Configuration on phones: each list row is a card. No status tiles on Configuration tabs; New profile opens on request and asks for a department; filters read "Any ..."; row details no longer repeat the row.
 
