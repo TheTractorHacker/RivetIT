@@ -409,7 +409,7 @@ if (lookupUserPermission('module_client') >= 1) {
 
 <div class="col-sm-12 mb-3">
     <div class="btn-toolbar">
-        <div class="btn-group btn-block">
+        <div class="btn-group btn-block asset-types">
             <?php if($all_count) { ?>
             <a href="?<?php echo $url_query_strings_sort; ?>&type=" class="btn <?php if ($_GET['type'] == 'all' || empty($_GET['type'])) { echo 'btn-primary'; } else { echo 'btn-default'; } ?>">All Assets<span class="right badge text-bg-light ms-2"><?php echo $all_count; ?></span></a>
             <?php } ?>
@@ -657,12 +657,12 @@ if (array_sum($_att)) { ?>
                     </div>
                 </div>
                 <div class="col-md-2">
-                    <div class="btn-group float-end">
+                    <div class="d-flex flex-wrap justify-content-end gap-2 assets-head-actions">
                         <a href="?<?php echo $client_url . $scope_url; ?>&archived=<?php if($archived == 1){ echo 0; } else { echo 1; } ?>"
                             class="btn btn-<?php if($archived == 1){ echo "primary"; } else { echo "default"; } ?>">
                             <i class="fa fa-fw fa-archive me-2"></i>Archived
                         </a>
-                        <div class="dropdown ms-2" id="bulkActionButton" hidden>
+                        <div class="dropdown" id="bulkActionButton" hidden>
                             <button class="btn btn-secondary dropdown-toggle" type="button" data-bs-toggle="dropdown">
                                 <i class="fas fa-fw fa-layer-group me-2"></i>Bulk Action (<span id="selectedCount"></span>)
                             </button>
@@ -766,7 +766,7 @@ if (array_sum($_att)) { ?>
             ?>
             <div class="d-md-none mt-3">
                 <button type="button" class="btn btn-default w-100" data-bs-toggle="collapse" data-bs-target="#assetMoreFilters" aria-expanded="<?= $_active_filter_count ? 'true' : 'false' ?>" aria-controls="assetMoreFilters">
-                    <i class="fas fa-fw fa-sliders-h me-2"></i>More filters<?= $_active_filter_count ? " ($_active_filter_count)" : '' ?>
+                    <i class="fas fa-fw fa-sliders-h me-2"></i>Filters<?= $_active_filter_count ? " ($_active_filter_count)" : '' ?>
                 </button>
             </div>
             <div class="collapse<?= $_active_filter_count ? ' show' : '' ?> mt-md-3" id="assetMoreFilters">
@@ -784,7 +784,7 @@ if (array_sum($_att)) { ?>
                     </div>
                     <div class="col-md-4 col-lg-3 col-xxl">
                         <select class="form-control select2 auto-submit-select" name="assigned" aria-label="Filter by assigned person">
-                            <option value="">Anyone assigned</option>
+                            <option value="">Assignee</option>
                             <option value="none"<?= $f_assigned === 'none' ? ' selected' : '' ?>>Unassigned</option>
                             <?php $r = mysqli_query($mysqli, "SELECT DISTINCT contact_id, contact_name FROM assets JOIN contacts ON asset_contact_id = contact_id LEFT JOIN clients ON client_id = asset_client_id WHERE $archive_query $access_permission_query $client_query ORDER BY contact_name LIMIT 500");
                             while ($r && ($o = mysqli_fetch_assoc($r))) { $v = intval($o['contact_id']); echo "<option value=\"$v\"" . ($f_assigned === (string) $v ? ' selected' : '') . ">" . nullable_htmlentities($o['contact_name']) . "</option>"; } ?>
@@ -819,7 +819,7 @@ if (array_sum($_att)) { ?>
                     </div>
                     <div class="col-md-4 col-lg-3 col-xxl">
                         <select class="form-control select2 auto-submit-select" name="managed" aria-label="Filter by management">
-                            <option value="">Managed or not</option>
+                            <option value="">Managed</option>
                             <option value="mdm"<?= $f_managed === 'mdm' ? ' selected' : '' ?>>In MDM</option>
                             <option value="rmm"<?= $f_managed === 'rmm' ? ' selected' : '' ?>>In RMM</option>
                             <option value="none"<?= $f_managed === 'none' ? ' selected' : '' ?>>Not managed</option>
@@ -864,7 +864,7 @@ if (array_sum($_att)) { ?>
                             </div>
                         </td>
                         <?= rivet_sortable_th('Name', 'asset_name') ?>
-                        <?= rivet_sortable_th('Type', 'asset_type') ?>
+                        <?= rivet_sortable_th('Type', 'asset_type', 'asset-col-type') ?>
                         <?php if ($_GET['type'] !== 'virtual') { echo rivet_sortable_th('Model', 'asset_make'); } ?>
                         <?= rivet_sortable_th('IP', 'interface_ip') ?>
                         <?php if (isset($_GET['show_column']) && is_array($_GET['show_column']) && in_array('Mac_Address', $_GET['show_column'])) { echo rivet_sortable_th('MAC Address', 'interface_mac'); } ?>
@@ -1014,7 +1014,7 @@ if (array_sum($_att)) { ?>
                             <td>
                                 <a class="text-dark" href="asset_details.php?<?= $client_id ? "client_id=$client_id&" : '' ?>asset_id=<?= $asset_id ?>">
                                     <div class="media">
-                                        <i class="fa fa-fw fa-2x fa-<?= $device_icon ?> me-3 mt-1"></i>
+                                        <i class="fa fa-fw fa-2x fa-<?= $device_icon ?> me-3 mt-1 asset-icon"></i>
                                         <div class="media-body">
                                             <div>
                                                 <?= $asset_name ?>
@@ -1032,9 +1032,11 @@ if (array_sum($_att)) { ?>
                                         </div>
                                     </div>
                                 </a>
+                                <?php // laptop widths have no Type column: the same facts as one small line under the name ?>
+                                <div class="asset-type-line small text-secondary"><?= $asset_type ?><?= $asset_os ? ' &middot; ' . $asset_os : '' ?><?php foreach ([$asset_uri, $asset_uri_2, $asset_uri_client] as $_u) { if ($_u) { ?> <a href="<?= $_u ?>" target="_blank" rel="noopener" title="<?= $_u ?>" aria-label="Open link"><i class="fas fa-external-link-alt" aria-hidden="true"></i></a><?php } } ?></div>
                             </td>
 
-                            <td>
+                            <td class="asset-col-type">
                                 <div>
                                     <?= $asset_type ?>
                                     <?php if ( !empty($asset_uri) || !empty($asset_uri_2) || !empty($asset_uri_client)) { ?>

@@ -10,6 +10,7 @@ continues unchanged.
 - A company-wide connection is shown once with one state; "Published by" names the person; scan history says why a job failed; row actions stay on screen on Profiles, Drift and Quarantine; the agent releases table fits a phone.
 
 ### Fixed
+- Layout: the Assets row menu and the Tickets Created column stay on screen at laptop widths; on phones the Assets and Tickets headers take less room, Users and dashboard tables show as cards; dashboard dates use the company format and mark overdue; long warranty notes wrap.
 - Push notifications are sent after the response, so submitting a request, approving or completing a task no longer waits for them.
 - API: POST service_catalog accepts an optional request_id, and repeating it returns the first ticket instead of creating another.
 - API: opening an endpoint file by its own path (/api/v1/<name>.php) answers 404 with an explanation instead of an empty success.
