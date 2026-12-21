@@ -4,7 +4,7 @@
 // The device id comes from the credential. Only the release the update manifest offers THIS device right now is served, only for its
 // own architecture, and only when the stored file still matches the manifest's SHA-256. Anything else is a generic 404.
 // Handled by rivet/rivet-core (RivetCore\Rmm\Http\DeviceApi::update).
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/agent_device_api.php';
 
 ea_dispatch('agent_update');

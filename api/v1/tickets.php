@@ -3,7 +3,7 @@
 // GET    /api/v1/tickets/{id}         detail
 // POST   /api/v1/tickets/{id}/reply   add reply
 // POST   /api/v1/tickets/{id}/time    log time
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 // Stamp times in the company zone, exactly like the web app (includes/inc_set_timezone.php). The API connection otherwise runs in the database server's

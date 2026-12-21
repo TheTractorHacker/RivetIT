@@ -1,5 +1,5 @@
 <?php
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 if ($_SERVER['REQUEST_METHOD'] !== "GET") {
     header("HTTP/1.1 405 Method Not Allowed");
     $return_arr['success'] = "False";

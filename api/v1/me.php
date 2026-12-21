@@ -1,7 +1,7 @@
 <?php
 // GET    /api/v1/me                  - current user profile
 // PUT    /api/v1/me                  - update profile
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 if ($method === 'GET') {
     $me_profile = itflow_user_access_profile(intval($api_user_id));

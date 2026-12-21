@@ -2,7 +2,7 @@
 // GET  /api/v1/ticket_attachments.php?ticket_id=N          list a ticket's attachments
 // GET  /api/v1/ticket_attachments.php?id=A&download=1      stream one attachment
 // POST /api/v1/ticket_attachments.php (multipart: ticket_id, optional reply_id, file)  upload
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
 

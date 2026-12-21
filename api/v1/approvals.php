@@ -1,7 +1,7 @@
 <?php
 // GET  /api/v1/approvals.php   approvals the caller may decide right now (catalog requests + workflow approval tasks)
 // POST /api/v1/approvals.php   {"kind":"catalog_request"|"workflow_task","id":N,"decision":"approve"|"reject","comment":"..."}
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
 require_once $DOCUMENT_ROOT . '/src/ITSM/ServiceCatalogService.php';

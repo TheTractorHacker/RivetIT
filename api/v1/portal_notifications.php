@@ -3,7 +3,7 @@
 // POST /api/v1/portal_notifications {"action":"mark_read"}  -> 200 {ok:true, unread:N}   (sticky items stay unread until dealt with)
 // The employee's own notification feed (announcements, replies and closures on their requests, approvals waiting, due checklist tasks,
 // device warranties running out). Built from existing data; nothing is sent to anyone.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/portal_api.php';
 require_once $DOCUMENT_ROOT . '/src/Portal/EmployeeHome.php';
 require_once $DOCUMENT_ROOT . '/src/Portal/Announcements.php';

@@ -2,7 +2,7 @@
 // GET  /api/v1/notifications               list unread
 // POST /api/v1/notifications/{id}/read     mark read
 // POST /api/v1/notifications/read-all      mark all read
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 $uid = $api_user_id;

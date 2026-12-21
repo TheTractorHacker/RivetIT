@@ -7,7 +7,7 @@
 // Logged via the existing logApp() -> app_logs pipeline (category
 // 'mobile_crash') so reports show up in the existing App Logs admin page
 // (admin/app_log.php) without a bespoke new screen.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 if ($method !== 'POST') api_error(405, 'Method not allowed');
 
 $body = json_decode((string) file_get_contents('php://input', false, null, 0, 65536), true) ?? [];   // IT-RT8: never read more than 64 KB

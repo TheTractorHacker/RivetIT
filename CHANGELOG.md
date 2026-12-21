@@ -8,6 +8,8 @@ continues unchanged.
 
 ### Fixed
 - Layout: the Assets row menu and the Tickets Created column stay on screen at laptop widths; on phones the Assets and Tickets headers take less room, Users and dashboard tables show as cards; dashboard dates use the company format and mark overdue; long warranty notes wrap.
+- API: opening an endpoint file by its own path (/api/v1/<name>.php) answers 404 with an explanation instead of an empty success.
+- ClamAV list: each row and the State filter use the same five groups as the counts; Scan is offered only where it can run.
 
 ### Fixed
 - The API follows the pages: read-only remote management users cannot queue a ClamAV status check.

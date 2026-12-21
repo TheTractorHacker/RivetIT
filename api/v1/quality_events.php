@@ -6,7 +6,7 @@
 // Layers: the token's scope, then the Quality module + "accept events" switch (503 module_disabled while off), then the signature and timestamp, then the
 // body checks and the (source, event id) replay table. See src/Quality/InboundEvents.php and docs/QUALITY_CONTRACT.md. The caller is the integration client in
 // $integration_client / $integration_scopes; there is no user and no session. Department scope does not apply: an event carries no department data.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 use ITFlow\Integration\ApiResponse;
 use ITFlow\Quality\InboundEvents;
