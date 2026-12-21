@@ -12,6 +12,10 @@ function firebase_load_sa(): ?array {
 }
 
 function firebase_get_access_token(): ?string {
+    static $cached = null;   // one token per process: a push to several devices must not sign in once for each
+    if ($cached !== null && $cached[1] > time()) {
+        return $cached[0];
+    }
     $sa = firebase_load_sa();
     if (!$sa) return null;
 
@@ -46,6 +50,10 @@ function firebase_get_access_token(): ?string {
 
     if (empty($resp['access_token'])) {
         error_log(APP_NAME . " - Firebase OAuth token fetch failed: " . $raw);
+    }
+
+    if (!empty($resp['access_token'])) {
+        $cached = [(string) $resp['access_token'], $now + 3000];
     }
 
     return $resp['access_token'] ?? null;
@@ -85,7 +93,38 @@ function firebase_send_push(string $fcm_token, string $title, string $body, arra
     return $code === 200;
 }
 
+/**
+ * In a web or API request the push goes out after the answer: nobody waits for Google (a slow or blocked connection held requests for up to 20 seconds
+ * per device). From cron and the command line it is sent at once.
+ */
 function firebase_send_push_to_user(int $user_id, string $title, string $body, array $data = []): void {
+    static $waiting = [];
+    static $registered = false;
+    if (PHP_SAPI === 'cli' || !function_exists('fastcgi_finish_request')) {
+        firebase_deliver_push_to_user($user_id, $title, $body, $data);
+
+        return;
+    }
+    $waiting[] = [$user_id, $title, $body, $data];
+    if (!$registered) {
+        $registered = true;
+        register_shutdown_function(static function () use (&$waiting): void {
+            if (session_status() === PHP_SESSION_ACTIVE) {
+                session_write_close();
+            }
+            fastcgi_finish_request();
+            foreach ($waiting as $push) {
+                try {
+                    firebase_deliver_push_to_user(...$push);
+                } catch (\Throwable $e) {
+                    error_log('push after response failed: ' . get_class($e));
+                }
+            }
+        });
+    }
+}
+
+function firebase_deliver_push_to_user(int $user_id, string $title, string $body, array $data = []): void {
     global $mysqli;
     $uid = intval($user_id);
     // IT-RT3: no pushes (ticket titles, message previews) to the devices of a user the API now refuses with 403 mfa_required
