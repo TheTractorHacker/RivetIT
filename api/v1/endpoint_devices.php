@@ -25,6 +25,14 @@ if (rivetRmmScriptCreateBlocked($mysqli, intval($api_user_id), (string) ($_SERVE
     exit;
 }
 
+// Configuration management has one permission rule on every route (the pages'): administrators and managers only, for reading and changing.
+require_once $DOCUMENT_ROOT . '/includes/security_roles_guard.php';
+if (!rivetSecApiConfigAllowed($mysqli, intval($api_user_id), (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), array_slice($segments, 1))) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Configuration management needs an administrator or a manager.', 'code' => 'forbidden']);
+    exit;
+}
+
 $ea_response = rivetRmmModule()->technicianApi()->handle(
     rivetRmmRequest('endpoint_devices', array_slice($segments, 1)),
     rivetRmmPrincipal(intval($api_user_id), (string) $session_name)

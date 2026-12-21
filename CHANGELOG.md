@@ -6,10 +6,16 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- Configuration management is open to managers as well as administrators; through the API it follows the pages' permission rule.
+- Read-only remote management users no longer see or use the ClamAV "Check now" and "Check all computers" actions.
+
 ### Fixed
 - Threat detections lists every open detection, and any list that is cut short now says so.
 - New deployment: choosing another department now updates the form. A link to one deployment opens it, Retry is offered for an offline computer and Start for a deployment awaiting approval.
 - Configuration management actions are limited to administrators and managers, and Security actions check the department they name.
+- Endpoint agent settings: the page also keeps its scroll position after actions that return to a card rather than a tab (for example the agent build settings).
+
 ### Changed
 - Security pages say what is really going on: the Wazuh connection shows Not configured, Configured but not checked, Connected but not synced, Connected, Degraded or Down with the reason. When scheduled checks cannot run, the page names the switch, the endpoint agent or cron that stops them.
 - ClamAV: computers whose agent predates ClamAV support are counted and linked to the agent builds, instead of showing "No computers".

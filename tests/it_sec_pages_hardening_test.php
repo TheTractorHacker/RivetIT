@@ -25,6 +25,9 @@ $a = rivetSecDeploymentActions('queued', [$dev(1, 'offline'), $dev(2, 'failed'),
 $ok($a['devices'][1] === ['retry'] && $a['devices'][2] === ['retry'] && $a['devices'][3] === ['rollback'] && $a['devices'][4] === [], 'offline and failed computers offer Retry');
 $ok(rivetSecDeploymentActions('canceled', [$dev(1, 'offline')])['devices'][1] === [], 'a canceled deployment offers no Retry');
 
+echo "== Start message\n";
+$ok(str_starts_with(rivetSecStartMessage('awaiting_approval'), 'Nothing was sent') && rivetSecStartMessage('queued') === 'Deployment started.', 'Start says what happened');
+
 echo "== New deployment selector\n";
 $js = file_get_contents("$root/includes/security_list.php");
 $ok(str_contains($js, 'document.addEventListener("change"') && str_contains($js, '[data-sec-autosubmit]'), 'the autosubmit listener is delegated, so a select printed after the script works');

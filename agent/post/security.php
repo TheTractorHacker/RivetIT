@@ -47,6 +47,9 @@ if ($action === 'finding_quarantine') {
     $r = rivetSecApi($ctx, 'POST', ['clamav', 'findings', $fid, 'quarantine'], [], ['client_id' => $client]);
     rivetRmmAutoDone($r, 'Quarantine requested. The computer answers at its next check-in; the finding is resolved when it confirms.', $ret);
 }
+if (($action === 'clamav_status' || $action === 'clamav_status_all') && lookupUserPermission('module_rmm') < 2) {
+    rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Checking a computer needs more than read-only remote management access.'], '', $ret);
+}
 if ($action === 'clamav_status_all') {
     // One signed clamav_status job per enrolled computer of the department in view (or of every department the user may see). Core checks the switch, the Jobs switch,
     // security.view and the department on each; a computer that cannot take the job is counted with the first reason Core gave.
