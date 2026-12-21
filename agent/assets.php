@@ -409,7 +409,7 @@ if (lookupUserPermission('module_client') >= 1) {
 
 <div class="col-sm-12 mb-3">
     <div class="btn-toolbar">
-        <div class="btn-group btn-block">
+        <div class="btn-group btn-block asset-types">
             <?php if($all_count) { ?>
             <a href="?<?php echo $url_query_strings_sort; ?>&type=" class="btn <?php if ($_GET['type'] == 'all' || empty($_GET['type'])) { echo 'btn-primary'; } else { echo 'btn-default'; } ?>">All Assets<span class="right badge text-bg-light ms-2"><?php echo $all_count; ?></span></a>
             <?php } ?>
@@ -766,7 +766,7 @@ if (array_sum($_att)) { ?>
             ?>
             <div class="d-md-none mt-3">
                 <button type="button" class="btn btn-default w-100" data-bs-toggle="collapse" data-bs-target="#assetMoreFilters" aria-expanded="<?= $_active_filter_count ? 'true' : 'false' ?>" aria-controls="assetMoreFilters">
-                    <i class="fas fa-fw fa-sliders-h me-2"></i>More filters<?= $_active_filter_count ? " ($_active_filter_count)" : '' ?>
+                    <i class="fas fa-fw fa-sliders-h me-2"></i>Filters<?= $_active_filter_count ? " ($_active_filter_count)" : '' ?>
                 </button>
             </div>
             <div class="collapse<?= $_active_filter_count ? ' show' : '' ?> mt-md-3" id="assetMoreFilters">
@@ -784,7 +784,7 @@ if (array_sum($_att)) { ?>
                     </div>
                     <div class="col-md-4 col-lg-3 col-xxl">
                         <select class="form-control select2 auto-submit-select" name="assigned" aria-label="Filter by assigned person">
-                            <option value="">Anyone assigned</option>
+                            <option value="">Assignee</option>
                             <option value="none"<?= $f_assigned === 'none' ? ' selected' : '' ?>>Unassigned</option>
                             <?php $r = mysqli_query($mysqli, "SELECT DISTINCT contact_id, contact_name FROM assets JOIN contacts ON asset_contact_id = contact_id LEFT JOIN clients ON client_id = asset_client_id WHERE $archive_query $access_permission_query $client_query ORDER BY contact_name LIMIT 500");
                             while ($r && ($o = mysqli_fetch_assoc($r))) { $v = intval($o['contact_id']); echo "<option value=\"$v\"" . ($f_assigned === (string) $v ? ' selected' : '') . ">" . nullable_htmlentities($o['contact_name']) . "</option>"; } ?>
@@ -819,7 +819,7 @@ if (array_sum($_att)) { ?>
                     </div>
                     <div class="col-md-4 col-lg-3 col-xxl">
                         <select class="form-control select2 auto-submit-select" name="managed" aria-label="Filter by management">
-                            <option value="">Managed or not</option>
+                            <option value="">Managed</option>
                             <option value="mdm"<?= $f_managed === 'mdm' ? ' selected' : '' ?>>In MDM</option>
                             <option value="rmm"<?= $f_managed === 'rmm' ? ' selected' : '' ?>>In RMM</option>
                             <option value="none"<?= $f_managed === 'none' ? ' selected' : '' ?>>Not managed</option>

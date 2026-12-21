@@ -7,6 +7,9 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Layout: the Assets row menu and the Tickets Created column stay on screen at laptop widths; on phones the Assets and Tickets headers take less room, Users and dashboard tables show as cards; dashboard dates use the company format and mark overdue; long warranty notes wrap.
+
+### Fixed
 - The API follows the pages: read-only remote management users cannot queue a ClamAV status check.
 
 ### Changed
