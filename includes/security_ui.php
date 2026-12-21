@@ -250,12 +250,17 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
     $h = $live['health'];
     $mgr = $cur === null ? '' : rmmH((string) ($cur['settings']['manager_url'] ?? ''));
     $enabled = $cur !== null && !empty($cur['enabled']);
+    $sync = $cur === null ? null : rivetSecSyncLast();
+    // matched / Wazuh agents as of the last sync; before any sync (nothing matched, nothing known) it says so instead of "0 of 0"
+    $matchedText = $sync !== null ? $sync['matched'] . ' of ' . $sync['agents'] . ' Wazuh agents <span class="text-muted small">(synced ' . rmmxWhen($sync['at']) . ')</span>'
+        : ($live['matched'] > 0 ? $live['matched'] . ' matched' : '<span class="text-muted">Not synced yet</span>');
     $statusPill = $cur === null ? rivetRmmUiPill('off', 'Not connected') : (!$enabled ? rivetRmmUiPill('warn', 'Switched off') : ($h === null ? rivetRmmUiPill('off', 'Not checked yet') : rivetSecHealthPill((string) ($h['status'] ?? 'unknown'))));
     $return = '/admin/settings_security_connections.php';
     $canWrite = $vm['super'];
 
     // ---- Status card: what is connected right now and the two buttons that check it.
     $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center flex-wrap" style="gap:.5rem"><h4 class="card-title mb-0 me-auto"><i class="fas fa-heartbeat text-secondary me-2" aria-hidden="true"></i>Connection status</h4>'
+        . ($editable && $canWrite && $cur !== null && $enabled ? rivetRmmAutoActionForm('security', 'wazuh_sync_now', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-sync me-1" aria-hidden="true"></i>Sync now', 'btn btn-sm btn-primary', '', 'Checks the manager and matches its agents to computers now, instead of waiting for the schedule') : '')
         . ($editable && $canWrite && $cur !== null ? rivetRmmAutoActionForm('security', 'test_integration', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-plug me-1" aria-hidden="true"></i>Test connection', 'btn btn-sm btn-outline-primary', '', 'Asks the manager for its health now') : '')
         . '</div><div class="card-body">';
     if ($cur === null) {
@@ -264,7 +269,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
     } else {
         $o .= '<dl class="secx-live mb-0"><div><dt>Status</dt><dd>' . $statusPill . '</dd></div><div><dt>Manager</dt><dd><code>' . $mgr . '</code></dd></div>'
             . '<div><dt>Last check</dt><dd>' . ($h !== null && !empty($h['checked_at']) ? rmmxWhen($h['checked_at']) : '<span class="text-muted">never</span>') . '</dd></div>'
-            . '<div><dt>Computers matched</dt><dd>' . $live['matched'] . ' of ' . $live['total'] . '</dd></div>'
+            . '<div><dt>Computers matched</dt><dd>' . $matchedText . '</dd></div>'
             . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH((string) $h['message']) . '</dd></div>' : '') . '</dl>'
             . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
     }
@@ -795,3 +800,4 @@ function rivetSecCfgStatusPill(string $status): string
 // ---------------------------------------------------------------- ClamAV scan history (RivetCore rc.87: GET clamav/scans)
 
 require_once __DIR__ . '/security_pages.php';
+require_once __DIR__ . '/security_sync.php';
