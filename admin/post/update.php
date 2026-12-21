@@ -184,8 +184,18 @@ if (isset($_GET['update_db'])) {
     // Get the current version
     require_once ('../includes/database_version.php');
 
-    // Perform upgrades, if required
-    require_once ('database_updates.php');
+    // Perform upgrades, if required. A step that throws has not advanced the version: show why, and it is safe to run again.
+    try {
+        require_once ('database_updates.php');
+    } catch (\Throwable $e) {
+        if ($update_lock !== null) {
+            $update_lock->release();
+        }
+        logAction("Database", "Update", "$session_name: the database update stopped");
+        error_log('Database update stopped: ' . $e->getMessage());
+        flash_alert('The database update stopped: ' . htmlspecialchars($e->getMessage(), ENT_QUOTES) . ' Fix the cause and run it again.', 'error');
+        redirect();
+    }
 
     // RivetCore's own migrations, whether or not this release has a numbered step for them (issue #95): only the pending ones run.
     require_once __DIR__ . '/../../includes/core_migrations.php';

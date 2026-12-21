@@ -6,6 +6,8 @@ namespace ITFlow\Core\Adapter\Endpoint;
 
 use RivetCore\Panel\Contracts\PanelTicketGatewayInterface;
 
+require_once dirname(__DIR__, 4) . '/includes/ticket_text.php';
+
 /**
  * RivetPanel's ticket storage over RivetIT's own schema (tickets, ticket_replies, categories, contacts). Core has already decided WHO may do
  * WHAT (device, client, contact, ownership, limits, text hygiene) before calling any method here; this adapter only stores and fetches, and
@@ -94,7 +96,8 @@ final class EndpointPanelGateway implements PanelTicketGatewayInterface
             $ticketId = $this->insert(
                 'INSERT INTO tickets SET ticket_prefix = ?, ticket_number = ?, ticket_source = ?, ticket_category = ?, ticket_subject = ?, ticket_details = ?,
                     ticket_priority = ?, ticket_status = ?, ticket_created_by = 0, ticket_contact_id = ?, ticket_url_key = ?, ticket_client_id = ?, ticket_assigned_to = ?',
-                [$prefix, $ticketNumber, 'Panel', $categoryId !== null ? (string) $categoryId : null, $subject, $body, 'Medium', $statusId, $contactId ?? 0, $urlKey, $clientId, $assignedTo]
+                // what the person at the computer typed: details are stored as HTML, so it is escaped
+                [$prefix, $ticketNumber, 'Panel', $categoryId !== null ? (string) $categoryId : null, rivetTicketSubjectText($subject), rivetTicketTextHtml($body), 'Medium', $statusId, $contactId ?? 0, $urlKey, $clientId, $assignedTo]
             );
 
             // Per-category SLA-exempt / Non-billable (DB 2.6.205).
@@ -196,9 +199,10 @@ final class EndpointPanelGateway implements PanelTicketGatewayInterface
     private function insertVisibleReply(int $ticketId, ?int $contactId, string $body, string $requesterHint): int
     {
         $by = $contactId ?? 0;
-        $stored = $body;
+        $stored = rivetTicketTextHtml($body);
         if ($contactId === null && trim($requesterHint) !== '') {
-            $stored = '[reported as: ' . str_replace([']', "\n"], ' ', mb_substr(trim($requesterHint), 0, 100)) . "]\n\n" . $body;
+            // the prefix keeps its two newlines: HINT_RE strips it again for the panel
+            $stored = '[reported as: ' . htmlspecialchars(str_replace([']', "\n"], ' ', mb_substr(trim($requesterHint), 0, 100)), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8') . "]\n\n" . $stored;
         }
 
         return $this->insert('INSERT INTO ticket_replies SET ticket_reply = ?, ticket_reply_type = ?, ticket_reply_by = ?, ticket_reply_ticket_id = ?',

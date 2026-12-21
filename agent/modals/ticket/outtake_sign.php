@@ -45,7 +45,8 @@ if (!$row) {
 <?php
 } else {
     $ticket_num    = nullable_htmlentities($row['ticket_prefix']) . intval($row['ticket_number']);
-    $ticket_detail = $row['ticket_details'] ? trim(strip_tags($row['ticket_details'])) : '';
+    require_once dirname(__DIR__, 3) . '/includes/ticket_text.php';
+    $ticket_detail = rivetTicketPlain($row['ticket_details']);
     $default_name  = nullable_htmlentities($row['contact_name'] ?: $row['client_name']);
 ?>
 <div class="modal-header bg-dark">
