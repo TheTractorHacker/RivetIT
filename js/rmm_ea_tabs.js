@@ -62,7 +62,21 @@
             h = document.createElement('input'); h.type = 'hidden'; h.name = 'ea_tab'; f.appendChild(h);
         }
         if (h) { h.value = pane.id.slice(4); }
+        // Remember how far down the tab was, so the redirect after the Save lands in the same spot instead of at the top.
+        try { sessionStorage.setItem('eaScroll', JSON.stringify({ tab: pane.id.slice(4), y: Math.round(window.pageYOffset), t: Date.now(), path: location.pathname })); } catch (err) { /* storage blocked */ }
     }, true);
 
     fromHash(true);
+
+    // After a Save: scroll back to where the person was, when this is the same tab, the same page and within two minutes (a plain visit or a #card link is left alone).
+    try {
+        var saved = JSON.parse(sessionStorage.getItem('eaScroll') || 'null');
+        sessionStorage.removeItem('eaScroll');
+        var hashTab = (location.hash || '').indexOf('#tab-') === 0 ? location.hash.slice(5) : '';
+        if (saved && saved.path === location.pathname && saved.tab === hashTab && Date.now() - saved.t < 120000 && saved.y > 0) {
+            var back = function () { window.scrollTo(0, saved.y); };
+            back();
+            window.addEventListener('load', back);   // images and late layout can move things: once more when the page is complete
+        }
+    } catch (err) { /* nothing saved */ }
 })();
