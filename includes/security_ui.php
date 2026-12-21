@@ -120,43 +120,6 @@ function rivetSecChip(string $icon, string $label, string $valueHtml, string $su
     return $href !== '' ? '<a class="secx-chip" href="' . rmmH($href) . '">' . $in . '</a>' : '<div class="secx-chip">' . $in . '</div>';
 }
 
-/**
- * The status strip every operational Security page shows under its header: Wazuh connection and health, ClamAV coverage, open findings. One read of Core's overview
- * (what the tools last reported; no provider is called), for the department in the filter or for all of them.
- */
-function rivetSecSummary(array $ctx, int $clientId): string
-{
-    $r = rivetSecApi($ctx, 'GET', ['security'], $clientId > 0 ? ['client_id' => (string) $clientId] : []);
-    if (!$r['ok']) {
-        return '';
-    }
-    $d = $r['data'];
-    $providers = is_array($d['providers'] ?? null) ? $d['providers'] : [];
-    $cov = is_array($d['coverage'] ?? null) ? $d['coverage'] : [];
-    $fin = is_array($d['findings'] ?? null) ? $d['findings'] : [];
-    $sev = is_array($fin['by_severity'] ?? null) ? $fin['by_severity'] : [];
-    $admin = !empty($GLOBALS['session_is_admin']);
-    $wz = null;
-    $rank = ['down' => 3, 'degraded' => 2, 'unknown' => 1, 'ok' => 0];
-    foreach ($providers as $p) {
-        if (($p['provider'] ?? '') === 'wazuh' && ($wz === null || ($rank[(string) ($p['status'] ?? 'unknown')] ?? 1) > ($rank[(string) ($wz['status'] ?? 'unknown')] ?? 1))) {
-            $wz = $p;
-        }
-    }
-    $conn = $admin ? '/admin/settings_security_connections.php' : '';
-    $st = rivetSecWazuhState($ctx['mysqli'], $wz, rivetSecWazuhSynced($ctx['mysqli']));
-    $chips = rivetSecChip('fa-shield-alt', 'Wazuh', rivetRmmUiPill($st['tone'], $st['label']), $st['key'] === 'none' ? ($admin ? 'Set it up under Security connections' : 'An administrator sets it up') : $st['text'], $conn);
-    $total = (int) ($cov['devices_total'] ?? 0);
-    $clam = (int) (is_array($cov['by_provider'] ?? null) ? ($cov['by_provider']['clamav'] ?? 0) : 0);
-    $old = rivetSecAgentsNeedingUpdate($ctx['mysqli'], $clientId > 0 ? [$clientId] : array_keys(rivetRmmLogClients($ctx['mysqli'], $ctx['uid'])));
-    $clamPill = $old > 0 && $clam === 0 ? rivetRmmUiPill('warn', $old . ' need an agent update') : ($total === 0 ? rivetRmmUiPill('off', 'No computers') : ($clam === 0 ? rivetRmmUiPill('warn', 'Never checked') : '<span>' . $clam . ' of ' . $total . '</span>'));
-    $clamText = $old > 0 ? $old . ' computer' . ($old === 1 ? ' runs' : 's run') . ' an agent without ClamAV support' : ($total === 0 ? '' : (($pass = rivetSecLastStatusPass($ctx['mysqli'])) !== null ? 'Last automatic check ' . strip_tags(rivetRmmAutoUtc($pass)) : ($clam < $total ? 'Use Check all computers on the ClamAV page' : 'computers have reported')));
-    $chips .= rivetSecChip('fa-virus-slash', 'ClamAV', $clamPill, $clamText, '/agent/security_clamav.php' . ($clientId > 0 ? '?client_id=' . $clientId : ''));
-    $crit = (int) ($sev['critical'] ?? 0);
-    $chips .= rivetSecChip('fa-clipboard-list', 'Open findings', '<span>' . (int) ($fin['open_total'] ?? 0) . '</span>' . ($crit > 0 ? rivetRmmUiPill('crit', $crit . ' critical', 'rmmx-pill-sev-critical') : ''), '', '/agent/security_findings.php?status=open' . ($clientId > 0 ? '&client_id=' . $clientId : ''));
-
-    return '<div class="secx-strip">' . $chips . '</div>';
-}
 
 
 
@@ -546,9 +509,11 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $pass = rivetSecLastStatusPass($ctx['mysqli']);
     $o .= '<p class="small text-muted mb-3"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i>ClamAV status pass: ' . ($pass !== null ? 'last ran ' . rmmH(strip_tags(rivetRmmAutoUtc($pass))) . '; it runs every 15 minutes and asks computers that never answered, or last answered over a day ago.' : 'has not run yet (it runs every 15 minutes once ClamAV is switched on and a computer reports ClamAV support).') . '</p>';
     $q = $vm['client_id'] > 0 ? '&client_id=' . $vm['client_id'] : '';
+    $clam = rivetSecClamavBreakdown($ctx['mysqli'], $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients));
     if (is_array($cov['by_provider'] ?? null) && isset($cov['by_provider']['clamav'])) {
-        $cov['by_provider']['clamav'] = rivetSecClamavInstalled($ctx['mysqli'], $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients));   // installed, not merely answered
+        $cov['by_provider']['clamav'] = $clam['installed'];   // installed, not merely answered
     }
+    $o .= rivetSecClamavLine($clam, !empty($GLOBALS['session_is_admin']));
     $o .= rivetSecOverviewCharts($sev, is_array($fin['by_provider'] ?? null) ? $fin['by_provider'] : [], is_array($cov['by_provider'] ?? null) ? $cov['by_provider'] : [], (int) ($fin['open_total'] ?? 0), $q);
     $ids = [];
     foreach (['top_devices', 'recent_threats'] as $k) {

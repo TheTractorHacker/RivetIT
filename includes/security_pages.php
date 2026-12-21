@@ -406,12 +406,7 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
     $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['clamav']);
-    $scope = $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients);
-    $needUpdate = rivetSecAgentsNeedingUpdate($ctx['mysqli'], $scope);
-    $installed = rivetSecClamavInstalled($ctx['mysqli'], $scope);
-    $o .= '<p class="mb-3"><strong>' . $installed . '</strong> of ' . count($vm['devices']) . ' computers ha' . ($installed === 1 ? 's' : 've') . ' ClamAV'
-        . ($needUpdate > 0 ? ' &middot; ' . $needUpdate . ' need' . ($needUpdate === 1 ? 's' : '') . ' an agent update to report it'
-            . (!empty($GLOBALS['session_is_admin']) ? ' (<a href="/admin/settings_endpoint_agent.php#tab-updates">agent builds</a>)' : '') : '') . '</p>';
+    $o .= rivetSecClamavLine(rivetSecClamavBreakdown($ctx['mysqli'], $scope = $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients)), !empty($GLOBALS['session_is_admin']));
     $rows = array_map(static function (array $d): array {
         $d['_state'] = !$d['reported'] ? 'never' : ($d['version'] === null ? 'not_installed' : ($d['health'] === 'ok' ? 'healthy' : ($d['health'] === 'unknown' ? 'unknown' : 'attention')));
         $d['_stale'] = $d['reported'] && $d['sig_age'] !== null && $d['sig_age'] > 259200 ? 'stale' : '';
