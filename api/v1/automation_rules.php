@@ -11,7 +11,7 @@
 // GET    /api/v1/automation_rules/runs/{run_id}      one run
 // POST   /api/v1/automation_rules/retry/{run_id}     run a FAILED run again by hand (same event, new run, source "manual")
 // GET    /api/v1/automation_rules/meta               the events, actions and risky-action switches the editor offers
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
 require_once $DOCUMENT_ROOT . '/includes/event_bus.php';

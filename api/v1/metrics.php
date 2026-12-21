@@ -35,7 +35,7 @@
  * asset id exists.
  */
 
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 // Only includes/redis_functions.php pulls in the Composer autoloader today, and

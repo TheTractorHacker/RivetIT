@@ -2,7 +2,7 @@
 // GET /api/v1/portal_home   (Authorization: Bearer <employee token>)
 //   -> 200 {contact, announcements[], open_requests[], devices[], approvals_waiting, checklist, kb:{popular[],recent[]}, unread_notifications}
 // The employee home in one call, for the mobile app. Read-only; scoped to the token's contact and department.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/portal_api.php';
 require_once $DOCUMENT_ROOT . '/src/Portal/EmployeeHome.php';
 require_once $DOCUMENT_ROOT . '/src/Portal/Announcements.php';

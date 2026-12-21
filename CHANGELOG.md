@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- API: opening an endpoint file by its own path (/api/v1/<name>.php) answers 404 with an explanation instead of an empty success.
 - ClamAV list: each row and the State filter use the same five groups as the counts; Scan is offered only where it can run.
 
 ### Fixed

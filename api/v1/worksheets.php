@@ -3,7 +3,7 @@
 // GET    /api/v1/worksheets/{id}             - worksheet detail with fields
 // POST   /api/v1/worksheets/{id}/sign        - sign a worksheet
 // GET    /api/v1/worksheet-templates         - list available templates
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 $uid = $api_user_id;

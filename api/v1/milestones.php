@@ -1,6 +1,6 @@
 <?php
 // POST /api/v1/milestones/{id}/toggle    toggle a project milestone's completed state
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 if ($method !== 'POST' || $id === null || $sub !== 'toggle') api_error(404, 'Not found');
