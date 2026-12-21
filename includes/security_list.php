@@ -176,13 +176,14 @@ function rivetSecList(array $o): string
     $body = '';
     foreach ($run['rows'] as $i => $r) {
         $id = 'secd_' . substr(md5((string) ($o['base'] ?? '') . $run['page'] . '_' . $i), 0, 8);
-        $body .= '<tr class="secx-row">' . ($detail ? '<td class="secx-tog"><button type="button" class="secx-expand" aria-expanded="false" aria-controls="' . $id . '" title="Show details"><i class="fas fa-chevron-right" aria-hidden="true"></i><span class="visually-hidden">Show details</span></button></td>' : '');
+        $open = !empty($o['open']);
+        $body .= '<tr class="secx-row' . ($open ? ' is-open' : '') . '">' . ($detail ? '<td class="secx-tog"><button type="button" class="secx-expand" aria-expanded="' . ($open ? 'true' : 'false') . '" aria-controls="' . $id . '" title="Show details"><i class="fas fa-chevron-right" aria-hidden="true"></i><span class="visually-hidden">Show details</span></button></td>' : '');
         foreach ($o['cols'] as $c) {
             $body .= '<td class="' . rmmH((string) ($c['class'] ?? '')) . '">' . $c['cell']($r) . '</td>';
         }
         $body .= '</tr>';
         if ($detail) {
-            $body .= '<tr class="secx-detail" id="' . $id . '" hidden><td colspan="' . $span . '"><div class="secx-detail-body">' . $o['detail']($r) . '</div></td></tr>';
+            $body .= '<tr class="secx-detail" id="' . $id . '"' . ($open ? '' : ' hidden') . '><td colspan="' . $span . '"><div class="secx-detail-body">' . $o['detail']($r) . '</div></td></tr>';
         }
     }
     if ($run['rows'] === []) {
@@ -203,7 +204,8 @@ function rivetSecListJs(): string
     $done = true;
 
     return '<script nonce="' . rmmH((string) ($GLOBALS['csp_nonce'] ?? '')) . '">(function(){document.addEventListener("click",function(e){var b=e.target.closest(".secx-expand");if(!b)return;var r=document.getElementById(b.getAttribute("aria-controls"));if(!r)return;var open=r.hidden;r.hidden=!open;b.setAttribute("aria-expanded",open?"true":"false");b.closest("tr").classList.toggle("is-open",open);});'
-        . 'document.querySelectorAll("[data-sec-autosubmit]").forEach(function(s){s.addEventListener("change",function(){s.form.submit();});});})();</script>';
+        // delegated, so a select printed after this script (the New deployment form) submits too
+        . 'document.addEventListener("change",function(e){var s=e.target.closest("[data-sec-autosubmit]");if(s&&s.form)s.form.submit();});})();</script>';
 }
 
 /**
