@@ -33,6 +33,12 @@ if (!rivetSecApiConfigAllowed($mysqli, intval($api_user_id), (string) ($_SERVER[
     exit;
 }
 
+if (!rivetSecApiStatusAllowed(intval($api_user_id), (string) ($_SERVER['REQUEST_METHOD'] ?? 'GET'), array_slice($segments, 1))) {
+    http_response_code(403);
+    echo json_encode(['error' => 'Checking a computer needs more than read-only remote management access.', 'code' => 'forbidden']);
+    exit;
+}
+
 $ea_response = rivetRmmModule()->technicianApi()->handle(
     rivetRmmRequest('endpoint_devices', array_slice($segments, 1)),
     rivetRmmPrincipal(intval($api_user_id), (string) $session_name)

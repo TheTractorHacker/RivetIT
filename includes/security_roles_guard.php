@@ -20,3 +20,20 @@ function rivetSecApiConfigAllowed(\mysqli $mysqli, int $userId, string $method, 
 
     return rivetSecConfigAllowed($mysqli, $userId);
 }
+
+/** Asking a computer for its ClamAV status is an action: read-only remote management may not, over the API as on the page. @param list<string|int> $segments */
+function rivetSecApiStatusCheck(string $method, array $segments): bool
+{
+    return strtoupper($method) === 'POST' && count($segments) === 4 && strtolower((string) $segments[0]) === 'clamav' && strtolower((string) $segments[1]) === 'devices' && strtolower((string) $segments[3]) === 'status';
+}
+
+function rivetSecApiStatusAllowed(int $userId, string $method, array $segments): bool
+{
+    if (!rivetSecApiStatusCheck($method, $segments)) {
+        return true;
+    }
+    require_once __DIR__ . '/module_access.php';
+    $p = itflow_user_access_profile($userId);
+
+    return !empty($p['admin']) || itflow_profile_level($p, 'module_rmm') >= 2;
+}
