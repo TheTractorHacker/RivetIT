@@ -137,3 +137,6 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
 /* In a table that scrolls sideways (phones) the open detail stays in view instead of scrolling away with the columns. */
 .secx-detail-body { position: sticky; left: 0; box-sizing: border-box; }
 @media (max-width: 767.98px) { .secx-detail-body { max-width: calc(100vw - 2rem); } }
+/* A card that follows the settings form (Wazuh "Match computers") leaves room under the Save bar and reads at full contrast. */
+.secx-form + .card, .secx-form + .modal + .card { margin-top: 1.5rem; }
+.secx-step-d { color: var(--bs-body-color); opacity: .8; }
