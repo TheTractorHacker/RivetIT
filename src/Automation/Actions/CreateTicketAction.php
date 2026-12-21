@@ -2,6 +2,7 @@
 
 namespace ITFlow\Automation\Actions;
 
+use ITFlow\Automation\Template;
 use ITFlow\Workflow\ActionGateway;
 
 /** Event-rule action kept from before the engine; see BuiltinAction. */
@@ -15,6 +16,20 @@ final class CreateTicketAction extends BuiltinAction
     public function label(): string
     {
         return 'Create a ticket';
+    }
+
+    /**
+     * Event values (an alert message, a computer or contact name) are escaped in the ticket text, which is stored as HTML; the subject is plain text.
+     * The admin's own wording is kept as written.
+     */
+    protected function filled(array $config, array $context): array
+    {
+        require_once dirname(__DIR__, 3) . '/includes/ticket_text.php';
+        $out = parent::filled($config, $context);
+        $out['subject'] = rivetTicketSubjectText(Template::render((string) ($config['subject'] ?? ''), $context, 'text'));
+        $out['details'] = Template::render((string) ($config['details'] ?? ''), $context, 'html');
+
+        return $out;
     }
 
     public function validate(\mysqli $mysqli, array $input, string $triggerEvent): array

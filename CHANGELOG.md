@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- Text from alerts, computers and the requester panel is shown in tickets exactly as written.
+
 ### Added
 - Security connections: a **Sync now** button next to Test connection. It checks the Wazuh manager, matches its agents to computers and reads findings right away (the same work the scheduler does every 15 minutes), then the status card shows the result. Test connection now also stores its health answer, so "Last check" no longer says "never" after a test.
 - The status card reads "Computers matched" as matched of Wazuh agents (as of the last Sync now), and says "Not synced yet" instead of "0 of 0".
