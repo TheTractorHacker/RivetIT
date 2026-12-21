@@ -7,6 +7,9 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- ClamAV list: each row and the State filter use the same five groups as the counts; Scan is offered only where it can run.
+
+### Fixed
 - The API follows the pages: read-only remote management users cannot queue a ClamAV status check.
 
 ### Changed
