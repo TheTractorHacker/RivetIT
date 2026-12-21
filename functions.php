@@ -3594,7 +3594,8 @@ function syncTicketToOutlook($ticket_id) {
     if (!empty($t['location_address'])) {
         $location .= ' — ' . $t['location_address'];
     }
-    $body_text = strip_tags($t['ticket_details'] ?? '');
+    require_once __DIR__ . '/includes/ticket_text.php';
+    $body_text = rivetTicketPlain($t['ticket_details'] ?? '');
     if ($t['ticket_appointment_notes']) {
         $body_text .= "\n\nAppointment Notes: " . $t['ticket_appointment_notes'];
     }
@@ -3666,7 +3667,8 @@ function syncScheduleEntryToOutlook($schedule_id) {
         : date('Y-m-d\TH:i:s', strtotime($s['schedule_start']) + 3600);
     $location  = $s['schedule_onsite'] ? 'Onsite' : 'Remote';
     if (!empty($s['location_address'])) $location .= ' — ' . $s['location_address'];
-    $body_text = strip_tags($s['ticket_details'] ?? '');
+    require_once __DIR__ . '/includes/ticket_text.php';
+    $body_text = rivetTicketPlain($s['ticket_details'] ?? '');
     if ($s['schedule_notes']) $body_text .= "\n\nAppointment Notes: " . $s['schedule_notes'];
 
     $payload = json_encode([

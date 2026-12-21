@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Text from alerts, computers and the requester panel is shown in tickets exactly as written.
 - Satisfaction comments and worksheet signer names are shown in ticket notes exactly as written.
 - Endpoint agent: a version card now shows what is offered as an update and keeps the ring and rollout you saved, instead of showing pilot and 10 again.
 

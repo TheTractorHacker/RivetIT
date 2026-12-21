@@ -235,7 +235,8 @@ function automationExecuteAction($mysqli, array $action, array &$context, array 
                     $body    = (string) $trow['ticket_details'];
                 }
             }
-            $body = trim(strip_tags($body));
+            require_once __DIR__ . '/ticket_text.php';
+            $body = rivetTicketPlain($body);
 
             // Build name -> id maps for validation. Categories and technicians are
             // company-wide; priorities are the fixed ticket enum.

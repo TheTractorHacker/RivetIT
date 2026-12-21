@@ -3602,7 +3602,6 @@ if (isset($_POST['edit_ticket_schedule'])) {
     $row = mysqli_fetch_assoc($sql);
 
     $client_name = sanitizeInput($row['client_name']);
-    $ticket_details = sanitizeInput($row['ticket_details']);
     $contact_name = sanitizeInput($row['contact_name']);
     $contact_email = sanitizeInput($row['contact_email']);
     $ticket_prefix = sanitizeInput($row['ticket_prefix']);
@@ -3611,7 +3610,9 @@ if (isset($_POST['edit_ticket_schedule'])) {
     $user_name = sanitizeInput($row['user_name']);
     $user_email = sanitizeInput($row['user_email']);
     $cal_subject = $ticket_number . ": " . $client_name . " - " . $ticket_subject;
-    $ticket_details_truncated = substr($ticket_details, 0, 100);
+    require_once dirname(__DIR__, 2) . '/includes/ticket_text.php';
+    // the invite is plain text: decode the stored HTML, one line, and cut by characters so nothing is left half
+    $ticket_details_truncated = mb_substr(trim((string) preg_replace('/\s+/u', ' ', rivetTicketPlain($row['ticket_details']))), 0, 100);
     $cal_description = $ticket_details_truncated . " - " . $full_ticket_url;
     $cal_location = sanitizeInput($row["location_address"]);
     $email_datetime = date('l, F j, Y \a\t g:ia', strtotime($schedule));
