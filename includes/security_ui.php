@@ -488,6 +488,14 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $sev = is_array($fin['by_severity'] ?? null) ? $fin['by_severity'] : [];
     $stale = is_array($d['stale'] ?? null) ? $d['stale'] : [];
     $providers = is_array($d['providers'] ?? null) ? $d['providers'] : [];
+    // one company-wide connection is one row and one state, not a row per department
+    $global = [];
+    $gr = mysqli_query($ctx['mysqli'], 'SELECT provider FROM security_integration WHERE client_id = 0 AND enabled = 1');
+    while ($gr && ($g = mysqli_fetch_assoc($gr))) {
+        $global[] = (string) $g['provider'];
+    }
+    $providers = rivetSecOneRowPerConnection($providers, $global);
+    $ps = ['ok' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'ok')), 'down' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'down')), 'degraded' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'degraded'))];
     $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers']);
     if ($providers === [] && (int) ($cov['devices_covered'] ?? 0) === 0 && (int) ($fin['open_total'] ?? 0) === 0) {
         $wz = rivetSecWazuhState($ctx['mysqli'], null, rivetSecWazuhSynced($ctx['mysqli']));
@@ -498,7 +506,7 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $down = (int) ($ps['down'] ?? 0) + (int) ($ps['degraded'] ?? 0);
     $pct = $cov['percent'] ?? null;
     // no tile for connections when there are none, and none for "devices covered": it counted computers that only answered, next to the ClamAV numbers below
-    $o .= rmmxKpiGrid(array_merge(count($providers) > 0 ? [['icon' => 'fa-plug', 'value' => (string) (int) ($ps['ok'] ?? 0) . '/' . count($providers), 'label' => 'Connections healthy', 'tone' => $down > 0 ? 'warn' : 'ok', 'sub' => $down > 0 ? $down . ' need attention' : '']] : [], [
+    $o .= rmmxKpiGrid(array_merge(count($providers) > 0 ? [['icon' => 'fa-plug', 'value' => (string) (int) ($ps['ok'] ?? 0) . '/' . count($providers), 'label' => 'Connections healthy', 'tone' => $down > 0 || (int) ($ps['ok'] ?? 0) < count($providers) ? 'warn' : 'ok', 'sub' => $down > 0 ? $down . ' need attention' : '']] : [], [
         ['icon' => 'fa-bug', 'value' => (string) (int) ($sev['critical'] ?? 0), 'label' => 'Critical findings', 'tone' => (int) ($sev['critical'] ?? 0) > 0 ? 'danger' : 'neutral', 'sub' => (int) ($sev['high'] ?? 0) . ' high'],
         ['icon' => 'fa-clipboard-list', 'value' => (string) (int) ($fin['open_total'] ?? 0), 'label' => 'Open findings', 'tone' => 'neutral'],
         ['icon' => 'fa-hourglass-half', 'value' => (string) (int) ($stale['signatures_count'] ?? 0), 'label' => 'Stale signatures', 'tone' => (int) ($stale['signatures_count'] ?? 0) > 0 ? 'warn' : 'neutral',
@@ -530,7 +538,9 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     if ($providers !== []) {
         $t = '<div class="table-responsive"><table class="table table-vcenter card-table secx-table"><thead><tr><th>Department</th><th>Provider</th><th>State</th><th>Checked</th><th>Message</th></tr></thead><tbody>';
         foreach ($providers as $p) {
-            $t .= '<tr><td>' . $cname((int) $p['client_id']) . '</td><td>' . rmmH(ucfirst((string) $p['provider'])) . (empty($p['enabled']) ? ' <span class="text-muted small">(disabled)</span>' : '') . '</td><td>' . rivetSecHealthPill((string) ($p['status'] ?? 'unknown'))
+            $t .= '<tr><td>' . ((int) $p['client_id'] === 0 ? 'Company-wide' : $cname((int) $p['client_id'])) . '</td><td>' . rmmH(ucfirst((string) $p['provider'])) . (empty($p['enabled']) ? ' <span class="text-muted small">(disabled)</span>' : '') . '</td><td>' . ((int) $p['client_id'] === 0 && $p['provider'] === 'wazuh'
+                    ? rivetRmmUiPill(($wzs = rivetSecWazuhState($ctx['mysqli'], $p, rivetSecWazuhSynced($ctx['mysqli'])))['tone'], $wzs['label'])
+                    : rivetSecHealthPill((string) ($p['status'] ?? 'unknown')))
                 . (!empty($p['stale']) ? ' <span class="small text-muted">out of date</span>' : '') . '</td><td>' . rmmxWhen($p['checked_at'] ?? null) . '</td><td class="small secx-wrap">' . rmmH(rivetSecWording((string) ($p['message'] ?? ''))) . '</td></tr>';
         }
         $o .= $card('Connections', $t . '</tbody></table></div>');

@@ -292,7 +292,7 @@ function rivetSecRevisionDetail(array $ctx, array $v, array $revisionsOfProfile)
 
     return rivetSecDetailGrid([
         'Fingerprint' => '<span class="font-monospace">' . rmmH((string) ($v['content_hash'] ?? '')) . '</span>',
-        'Published by' => rmmH((string) ($v['created_by_role'] ?? '')),
+        'Published by' => rmmH(rivetSecUserNames($ctx['mysqli'], [(int) ($v['created_by'] ?? 0)])[(int) ($v['created_by'] ?? 0)] ?? (string) ($v['created_by_role'] ?? '')),
         'Approval' => rivetSecCfgStatusPill((string) ($ap['status'] ?? '')) . (($ap['reason'] ?? '') !== '' ? ' <span class="small text-muted">' . rmmH((string) $ap['reason']) . '</span>' : ''),
         'Decided' => !empty($ap['decided_at']) ? rmmxWhen((string) $ap['decided_at']) : '',
     ], $o);
@@ -662,8 +662,12 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         return $o . rivetSecAlert($f['error']);
     }
     $names = rivetSecDevices($ctx['mysqli'], array_map(static fn (array $x): int => (int) $x['device_id'], $f['items']));
-    $rows = array_map(static function (array $x) use ($names): array {
+    $why = rivetSecJobReasons($ctx['mysqli'], array_map(static fn (array $x): string => (string) ($x['id'] ?? ''), $f['items']));
+    $rows = array_map(static function (array $x) use ($names, $why): array {
         $x['_host'] = (string) ($names[(int) $x['device_id']]['hostname'] ?? '');
+        // Core's summary is only the state word unless files were counted: show the reason for a failure, and nothing where there is nothing to add
+        $summary = (string) ($x['summary'] ?? '');
+        $x['summary'] = ($why[(string) ($x['id'] ?? '')] ?? '') !== '' ? $why[(string) $x['id']] : (($x['scanned_files'] ?? null) !== null ? $summary : '');
 
         return $x;
     }, $f['items']);
@@ -680,7 +684,7 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
 
             return ($x['scanned_files'] ?? null) !== null ? (int) $x['scanned_files'] . ($inf ? ' <span class="text-danger">(' . (int) $inf . ' infected)</span>' : '') : '-';
         }],
-        'summary' => ['label' => 'Summary', 'class' => 'secx-wrap small', 'cell' => static fn (array $x): string => rmmH(mb_substr((string) ($x['summary'] ?? ''), 0, 200))],
+        'summary' => ['label' => 'Details', 'class' => 'secx-wrap small', 'cell' => static fn (array $x): string => rmmH(mb_substr((string) ($x['summary'] ?? ''), 0, 200))],
     ];
 
     return $o . rivetSecList([
@@ -700,7 +704,7 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
             'Result' => $pill((string) ($x['state'] ?? '')),
             'Files scanned' => ($x['scanned_files'] ?? null) !== null ? (string) (int) $x['scanned_files'] : '',
             'Infected files' => ($x['infected_files'] ?? null) !== null ? (string) (int) $x['infected_files'] : '',
-            'Summary' => rmmH((string) ($x['summary'] ?? '')),
+            'Details' => rmmH((string) ($x['summary'] ?? '')),
         ]),
         'empty' => ['history', 'Nothing yet', 'Scans and checks appear here after they are requested.', '<a class="btn btn-primary" href="/agent/security_clamav.php">Open ClamAV</a>'],
     ]);
@@ -906,6 +910,10 @@ function rivetSecCfgRevisionsPage(array $ctx, array $clients, int $clientId, int
             $all[] = $v;
         }
     }
+    $names = rivetSecUserNames($ctx['mysqli'], array_map(static fn (array $v): int => (int) ($v['created_by'] ?? 0), $all));
+    foreach ($all as $i => $v) {
+        $all[$i]['_by'] = $names[(int) ($v['created_by'] ?? 0)] ?? 'Unknown user';
+    }
     if ($all === [] && $err !== '') {
         return $o . rivetSecAlert($err);
     }
@@ -917,7 +925,7 @@ function rivetSecCfgRevisionsPage(array $ctx, array $clients, int $clientId, int
         'number' => ['label' => 'Revision', 'sort' => static fn (array $v): int => (int) $v['number'], 'cell' => static fn (array $v): string => '<strong>#' . (int) $v['number'] . '</strong>'],
         'profile' => ['label' => 'Profile', 'sort' => '_profile', 'cell' => static fn (array $v): string => rmmH((string) $v['_profile']) . '<div class="small text-muted">' . rmmH(rivetSecProvLabel((string) $v['provider'])) . '</div>'],
     ] + rivetSecDeptCol($clients) + [
-        'by' => ['label' => 'Published by', 'sort' => 'created_by_role', 'cell' => static fn (array $v): string => rmmH((string) ($v['created_by_role'] ?? ''))],
+        'by' => ['label' => 'Published by', 'sort' => '_by', 'cell' => static fn (array $v): string => rmmH((string) $v['_by']) . '<div class="small text-muted">' . rmmH(ucfirst(str_replace('_', ' ', (string) ($v['created_by_role'] ?? '')))) . '</div>'],
         'when' => ['label' => 'When', 'sort' => 'created_at', 'cell' => static fn (array $v): string => rmmxWhen($v['created_at'] ?? null)],
         'hash' => ['label' => 'Fingerprint', 'cell' => static fn (array $v): string => '<span class="font-monospace small">' . rmmH(substr((string) $v['content_hash'], 0, 12)) . '</span>'],
         'approval' => ['label' => 'Approval', 'sort' => '_approval', 'cell' => static fn (array $v): string => rivetSecCfgStatusPill((string) $v['_approval']) . (($v['approval']['reason'] ?? '') !== '' ? '<div class="small text-muted">' . rmmH((string) $v['approval']['reason']) . '</div>' : '')],
@@ -925,7 +933,7 @@ function rivetSecCfgRevisionsPage(array $ctx, array $clients, int $clientId, int
 
     return $o . rivetSecList([
         'base' => $page, 'keep' => ['client_id' => $clientId, 'profile_id' => $profileId], 'rows' => $all, 'cols' => $cols, 'sort' => ['when', 'DESC'], 'per' => 15, 'search_hint' => 'Search profiles and publishers',
-        'search' => static fn (array $v): string => rivetSecSearchText($v, $clients, ['_profile', 'provider', 'created_by_role']),
+        'search' => static fn (array $v): string => rivetSecSearchText($v, $clients, ['_profile', 'provider', '_by']),
         'filters' => [
             'provider' => ['label' => 'Tool', 'get' => 'provider', 'label_of' => static fn (string $v): string => rivetSecProvLabel($v)],
             'approval' => ['label' => 'Approval', 'get' => '_approval', 'label_of' => static fn (string $v): string => ucfirst(str_replace('_', ' ', $v))],
@@ -946,8 +954,10 @@ function rivetSecCfgApprovalsPage(array $ctx, array $clients, int $clientId): st
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
     $d = rivetSecCfgData($ctx, $clientId);
-    $rows = array_map(static function (array $v): array {
+    $names = rivetSecUserNames($ctx['mysqli'], array_map(static fn (array $v): int => (int) ($v['created_by'] ?? 0), $d['pending']));
+    $rows = array_map(static function (array $v) use ($names): array {
         $v['_profile'] = (string) ($v['profile_name'] ?? 'Profile removed');
+        $v['_by'] = $names[(int) ($v['created_by'] ?? 0)] ?? 'Unknown user';
 
         return $v;
     }, $d['pending']);
@@ -956,7 +966,7 @@ function rivetSecCfgApprovalsPage(array $ctx, array $clients, int $clientId): st
         'profile' => ['label' => 'Profile', 'sort' => '_profile', 'cell' => static fn (array $v): string => rmmH($v['_profile']) . '<div class="small text-muted">' . rmmH(rivetSecProvLabel((string) $v['provider'])) . '</div>'],
         'number' => ['label' => 'Revision', 'sort' => static fn (array $v): int => (int) $v['number'], 'cell' => static fn (array $v): string => '#' . (int) $v['number']],
     ] + rivetSecDeptCol($clients) + [
-        'by' => ['label' => 'Published by', 'sort' => 'created_by_role', 'cell' => static fn (array $v): string => rmmH((string) ($v['created_by_role'] ?? ''))],
+        'by' => ['label' => 'Published by', 'sort' => '_by', 'cell' => static fn (array $v): string => rmmH((string) $v['_by']) . '<div class="small text-muted">' . rmmH(ucfirst(str_replace('_', ' ', (string) ($v['created_by_role'] ?? '')))) . '</div>'],
         'when' => ['label' => 'Waiting since', 'sort' => 'created_at', 'cell' => static fn (array $v): string => rmmxWhen($v['created_at'] ?? null)],
         'decide' => ['label' => 'Decision', 'class' => 'secx-decide', 'cell' => static function (array $v) use ($ctx, $return): string {
             if ((int) ($v['created_by'] ?? 0) === $ctx['uid']) {
@@ -974,8 +984,8 @@ function rivetSecCfgApprovalsPage(array $ctx, array $clients, int $clientId): st
 
     return $o . rivetSecList([
         'base' => $page, 'keep' => ['client_id' => $clientId], 'rows' => $rows, 'cols' => $cols, 'sort' => ['when', 'ASC'], 'per' => 15, 'search_hint' => 'Search profiles and publishers',
-        'search' => static fn (array $v): string => rivetSecSearchText($v, $clients, ['_profile', 'provider', 'created_by_role']),
-        'filters' => ['provider' => ['label' => 'Tool', 'get' => 'provider', 'label_of' => static fn (string $v): string => rivetSecProvLabel($v)], 'by' => ['label' => 'Published by', 'get' => 'created_by_role', 'label_of' => static fn (string $v): string => $v]],
+        'search' => static fn (array $v): string => rivetSecSearchText($v, $clients, ['_profile', 'provider', '_by']),
+        'filters' => ['provider' => ['label' => 'Tool', 'get' => 'provider', 'label_of' => static fn (string $v): string => rivetSecProvLabel($v)], 'by' => ['label' => 'Published by', 'get' => '_by', 'label_of' => static fn (string $v): string => $v]],
         'extra_chips' => rivetSecDeptChips($clients, $clientId),
         'detail' => static function (array $v) use ($ctx, $d): string {
             $siblings = [];
@@ -1199,7 +1209,8 @@ function rivetSecCfgDriftPage(array $ctx, array $clients, int $clientId, string 
             }
             $f = ['client_id' => (int) $x['client_id'], 'drift_id' => (int) $x['id']];
 
-            return rivetRmmAutoActionForm('config_mgmt', 'config_drift_accept', $f, $ctx['csrf'], $return, 'Accept', 'btn btn-sm btn-outline-secondary') . ' ' . rivetRmmAutoActionForm('config_mgmt', 'config_drift_ignore', $f, $ctx['csrf'], $return, 'Ignore', 'btn btn-sm btn-outline-secondary');
+            return rivetSecActionMenu([rivetRmmAutoActionForm('config_mgmt', 'config_drift_accept', $f, $ctx['csrf'], $return, 'Accept', 'btn btn-sm btn-outline-secondary'),
+                rivetRmmAutoActionForm('config_mgmt', 'config_drift_ignore', $f, $ctx['csrf'], $return, 'Ignore', 'btn btn-sm btn-outline-secondary')]);
         }],
     ];
 
