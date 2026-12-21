@@ -3,6 +3,7 @@ require_once "includes/inc_all_admin.php";
 
 require_once "../includes/database_version.php";
 require_once "../includes/update_checks.php";
+require_once "../includes/core_migrations.php";
 require_once "../includes/rmm_bootstrap.php";   // rivetRmmModule(), for the RMM data store tile below
 
 // After an update the web server may need a new route (see docs/WEB_ROUTES.md). Cheap on purpose: the routes file on disk plus the last
@@ -41,7 +42,8 @@ if (!empty($git_log_raw)) {
 
 /*
  * Presentation only from here on. Which buttons appear is decided exactly as before:
- *   - the database is behind the code (LATEST_DATABASE_VERSION > CURRENT_DATABASE_VERSION): Update Database;
+ *   - the database is behind the code (LATEST_DATABASE_VERSION > CURRENT_DATABASE_VERSION), or RivetCore migrations are waiting (issue #95:
+ *     a Core bump does not always come with a new database version number): Update Database;
  *   - otherwise, the channel has commits this server does not: Update App and FORCE Update App;
  *   - otherwise: nothing to run.
  * The headline below only describes that state (plus the two cases the old page showed as "up to date": a database newer
@@ -49,9 +51,11 @@ if (!empty($git_log_raw)) {
  */
 $db_current = (string) CURRENT_DATABASE_VERSION;
 $db_latest = (string) LATEST_DATABASE_VERSION;
-$db_update_pending = LATEST_DATABASE_VERSION > CURRENT_DATABASE_VERSION;
-$app_update_pending = !$db_update_pending && $pending_commits !== [];
 $db_cmp = version_compare($db_latest, $db_current);
+$core_pending = rivetitCoreMigrationsPending($mysqli) ?? [];
+// Never offered for a database newer than the code: that is the "do not run more updates" case below.
+$db_update_pending = $db_cmp > 0 || ($db_cmp === 0 && $core_pending !== []);
+$app_update_pending = !$db_update_pending && $pending_commits !== [];
 $fetch_failed = $result !== 0;
 $channel_label = $channels[$updates->channel]['label'] ?? ucfirst((string) $updates->channel);
 $rivetcore_version = class_exists(\Composer\InstalledVersions::class) && \Composer\InstalledVersions::isInstalled('rivet/rivet-core')
@@ -60,15 +64,15 @@ $csrf_url = urlencode($_SESSION['csrf_token']);
 $h = static fn($v): string => htmlspecialchars((string) $v, ENT_QUOTES);
 $short_hash = static fn($hash): string => strlen((string) $hash) > 12 ? substr((string) $hash, 0, 9) : (string) $hash;
 
-if ($db_update_pending) {
+if ($db_update_pending && $db_cmp === 0) {
+    $status = ['warn', 'Database update needed', count($core_pending) . ' RivetCore migration' . (count($core_pending) === 1 ? ' has' : 's have') . ' not been applied yet. Run the database update to finish installing this release.'];
+} elseif ($db_update_pending) {
     $status = ['warn', 'Database update needed', 'The code on this server expects database version ' . $db_latest . ', but the database is at ' . $db_current . '. Run the database update to finish installing this release.'];
 } elseif ($app_update_pending) {
     $status = ['info', 'Update available', count($pending_commits) . ' change' . (count($pending_commits) === 1 ? ' is' : 's are') . ' waiting on the ' . $channel_label . ' channel'
         . ($latest_version_tag !== $current_version_tag ? ': ' . $current_version_tag . ' to ' . $latest_version_tag . '.' : ' (newer commits, no new release number yet).')];
 } elseif ($db_cmp < 0) {
     $status = ['crit', 'Database is newer than this code', 'The database (' . $db_current . ') is ahead of this code (' . $db_latest . '). Do not run more updates; see Checks below.'];
-} elseif ($db_cmp > 0) {
-    $status = ['warn', 'Database and code do not match', 'The code expects database version ' . $db_latest . ', but the database is at ' . $db_current . '. See Checks below.'];
 } elseif ($fetch_failed) {
     $status = ['warn', 'Could not check for updates', 'The update source could not be reached, so this page cannot tell whether a newer release exists. What is installed is shown below.'];
 } else {
@@ -209,11 +213,9 @@ $changelog_link = APP_CHANGELOG_URL !== ''
                     <div class="upd-tile-value"><?= $h($db_current) ?></div>
                     <div class="upd-tile-note">
                         <?php if ($db_update_pending) { ?>
-                            <?= $pill('warn', 'Needs ' . $db_latest) ?>
+                            <?= $pill('warn', $db_cmp === 0 ? 'Core migrations waiting' : 'Needs ' . $db_latest) ?>
                         <?php } elseif ($db_cmp < 0) { ?>
                             <?= $pill('crit', 'Newer than code (' . $db_latest . ')') ?>
-                        <?php } elseif ($db_cmp > 0) { ?>
-                            <?= $pill('warn', 'Code expects ' . $db_latest) ?>
                         <?php } else { ?>
                             <?= $pill('ok', 'Matches the code') ?>
                         <?php } ?>
@@ -271,7 +273,7 @@ $changelog_link = APP_CHANGELOG_URL !== ''
                 <div class="upd-actions mt-3">
                     <?php if ($db_update_pending) { ?>
                         <a class="btn btn-primary confirm-link" href="post.php?update_db&csrf_token=<?php echo $csrf_url; ?>" data-upd data-upd-what="database" data-upd-action="database"><i class="fas fa-fw fa-database me-2" aria-hidden="true"></i>Update Database</a>
-                        <span class="small text-muted"><?= $h($db_current) ?> &rarr; <?= $h($db_latest) ?></span>
+                        <span class="small text-muted"><?= $db_cmp === 0 ? $h(count($core_pending) . ' RivetCore migration(s) waiting') : $h($db_current) . ' &rarr; ' . $h($db_latest) ?></span>
                     <?php } else { ?>
                         <a class="btn btn-primary confirm-link" href="post.php?update&csrf_token=<?php echo $csrf_url; ?>" data-upd data-upd-what="app" data-upd-action="app"><i class="fas fa-fw fa-download me-2" aria-hidden="true"></i>Update App</a>
                         <a class="btn btn-outline-danger confirm-link" href="post.php?update&force_update=1&csrf_token=<?php echo $csrf_url; ?>" data-upd data-upd-what="force" data-upd-action="app"><i class="fas fa-fw fa-hammer me-2" aria-hidden="true"></i>FORCE Update App</a>
@@ -303,7 +305,7 @@ $changelog_link = APP_CHANGELOG_URL !== ''
                 <ol class="small mb-0 upd-steps" data-upd-steps="database" hidden>
                     <li data-upd-backup-step>Take a full backup first (unless "Back up first" is switched off).</li>
                     <li>Make sure no other database update is running.</li>
-                    <li>Apply each database step from <?= $h($db_current) ?> to <?= $h($db_latest) ?>, in order.</li>
+                    <li><?= $db_cmp === 0 ? 'Apply the waiting RivetCore migrations, in order.' : 'Apply each database step from ' . $h($db_current) . ' to ' . $h($db_latest) . ', in order.' ?></li>
                     <li>Come back here with the result.</li>
                 </ol>
             </div>

@@ -79,9 +79,10 @@ function createTicketFromRmmAlert($mysqli, array $alert, int $created_by, string
     }
     if (!empty($alert['tactical_alert_id'])) { $details_lines[] = "Alert ID: " . $alert['tactical_alert_id']; }
 
-    $subject     = 'RMM Alert: ' . mb_substr(mb_scrub((string) ($alert['message'] ?? ''), 'UTF-8'), 0, 200, 'UTF-8');
+    require_once __DIR__ . '/ticket_text.php';
+    $subject     = rivetTicketSubjectText('RMM Alert: ' . mb_substr(mb_scrub((string) ($alert['message'] ?? ''), 'UTF-8'), 0, 200, 'UTF-8'));
     $subject_esc = mysqli_real_escape_string($mysqli, $subject);
-    $details_esc = mysqli_real_escape_string($mysqli, implode("\n", $details_lines));
+    $details_esc = mysqli_real_escape_string($mysqli, rivetTicketLinesHtml(array_map('strval', $details_lines)));
     $source_esc  = mysqli_real_escape_string($mysqli, $source);
     $priority_esc = mysqli_real_escape_string($mysqli, $priority);
 
