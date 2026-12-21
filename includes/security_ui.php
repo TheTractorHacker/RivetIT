@@ -308,7 +308,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
         . $step(3, 'Network and certificate', 'Which networks the manager may be in, and how its certificate is trusted.', ['allowed_networks', 'ca_pem'])
         . $step(4, 'Dashboard links (optional)', 'So a finding can open the Wazuh dashboard.', ['dashboard_url', 'dashboard_link_template'])
         . '<div class="card mb-3"><div class="card-body"><div class="form-check form-switch mb-0"><input type="checkbox" class="form-check-input" id="sec_enabled" name="enabled" value="1"' . ($cur === null || $enabled ? ' checked' : '') . '><label class="form-check-label" for="sec_enabled">Connection enabled</label><div class="form-text">Switched off, Rivet stops reading Wazuh for every department; stored settings stay.</div></div></div></div>'
-        . '<div class="secx-actionbar"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect' : 'Save changes') . '</button><span class="text-muted small">Then use Test connection above.</span>'
+        . '<div class="secx-actionbar"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($cur === null ? 'Connect' : 'Save changes') . '</button><span class="text-muted small">' . ($cur === null ? 'Test connection appears after connecting.' : 'Then use Test connection above.') . '</span>'
         . ($cur !== null ? '<span class="ms-auto">' . rivetRmmAutoActionForm('security', 'delete_integration', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], $return, '<i class="fas fa-trash me-1" aria-hidden="true"></i>Remove connection', 'btn btn-outline-danger', 'Remove the Wazuh connection? Stored passwords are deleted and Wazuh stops being read for every department. Linked agents and findings stay.') . '</span>' : '')
         . '</div></form>' . ($cur !== null ? rivetRmmAutoConfirmModal() : '');
     if ($cur !== null && $enabled) {
@@ -490,18 +490,25 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $providers = is_array($d['providers'] ?? null) ? $d['providers'] : [];
     // one company-wide connection is one row and one state, not a row per department
     $global = [];
-    $gr = mysqli_query($ctx['mysqli'], 'SELECT provider FROM security_integration WHERE client_id = 0 AND enabled = 1');
+    $own = [];
+    $gr = mysqli_query($ctx['mysqli'], 'SELECT client_id, provider, enabled FROM security_integration');
     while ($gr && ($g = mysqli_fetch_assoc($gr))) {
-        $global[] = (string) $g['provider'];
+        if ((int) $g['client_id'] === 0) {
+            if ((int) $g['enabled'] === 1) {
+                $global[] = (string) $g['provider'];
+            }
+        } else {
+            $own[(string) $g['provider']][] = (int) $g['client_id'];
+        }
     }
-    $providers = rivetSecOneRowPerConnection($providers, $global);
+    $providers = rivetSecOneRowPerConnection($providers, $global, $own);
     $ps = ['ok' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'ok')), 'down' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'down')), 'degraded' => count(array_filter($providers, static fn (array $p): bool => ($p['status'] ?? '') === 'degraded'))];
     $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers']);
     if ($providers === [] && (int) ($cov['devices_covered'] ?? 0) === 0 && (int) ($fin['open_total'] ?? 0) === 0) {
         $wz = rivetSecWazuhState($ctx['mysqli'], null, rivetSecWazuhSynced($ctx['mysqli']));
         return $o . rivetSecEmpty('shield-alt', $wz['key'] === 'none' ? 'Nothing connected yet' : 'No results yet',
             $wz['key'] === 'none' ? 'Connect Wazuh, or switch on ClamAV, and the first results appear here.' : 'Wazuh is set up (' . strtolower($wz['label']) . '). Results appear after the next check.',
-            '<a class="btn btn-primary" href="/agent/security_wazuh.php">Open Wazuh</a>');
+            '<a class="btn btn-primary" href="/agent/security_wazuh.php">Open Wazuh</a> <a class="btn btn-outline-secondary" href="/agent/security_clamav.php">Open ClamAV</a>');
     }
     $down = (int) ($ps['down'] ?? 0) + (int) ($ps['degraded'] ?? 0);
     $pct = $cov['percent'] ?? null;

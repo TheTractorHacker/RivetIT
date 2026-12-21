@@ -6,6 +6,12 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- Security and Configuration on phones: each list row is a card. No status tiles on Configuration tabs; New profile opens on request and asks for a department; filters read "Any ..."; row details no longer repeat the row.
+
+### Fixed
+- A department with its own Wazuh connection keeps its own row; a failed job never shows raw JSON as its reason; the Save bar no longer covers fields.
+
 ### Fixed
 - A company-wide connection is shown once with one state; "Published by" names the person; scan history says why a job failed; row actions stay on screen on Profiles, Drift and Quarantine; the agent releases table fits a phone.
 

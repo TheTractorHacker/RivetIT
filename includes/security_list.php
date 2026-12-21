@@ -100,7 +100,7 @@ function rivetSecListBar(array $o, array $run): string
         $f .= '<div class="input-group input-group-sm secx-search"><span class="input-group-text"><i class="fas fa-search" aria-hidden="true"></i></span><input type="search" class="form-control" name="q" value="' . rmmH($run['q']) . '" placeholder="' . rmmH((string) ($o['search_hint'] ?? 'Search')) . '" aria-label="Search" maxlength="100"></div>';
     }
     foreach ($o['filters'] ?? [] as $key => $flt) {
-        $f .= '<label class="secx-filter" for="sl_' . rmmH($key) . '"><span class="visually-hidden">' . rmmH($flt['label']) . '</span><select class="form-select form-select-sm" id="sl_' . rmmH($key) . '" name="' . rmmH($key) . '" data-sec-autosubmit><option value="">' . rmmH($flt['all'] ?? ('All ' . strtolower($flt['label']))) . '</option>';
+        $f .= '<label class="secx-filter" for="sl_' . rmmH($key) . '"><span class="visually-hidden">' . rmmH($flt['label']) . '</span><select class="form-select form-select-sm" id="sl_' . rmmH($key) . '" name="' . rmmH($key) . '" data-sec-autosubmit><option value="">' . rmmH($flt['all'] ?? ('Any ' . strtolower($flt['label']))) . '</option>';
         foreach ($run['options'][$key] as $v => $label) {
             $f .= '<option value="' . rmmH((string) $v) . '"' . (($run['active'][$key] ?? '') === (string) $v ? ' selected' : '') . '>' . rmmH((string) $label) . '</option>';
         }
@@ -179,7 +179,7 @@ function rivetSecList(array $o): string
         $open = !empty($o['open']);
         $body .= '<tr class="secx-row' . ($open ? ' is-open' : '') . '">' . ($detail ? '<td class="secx-tog"><button type="button" class="secx-expand" aria-expanded="' . ($open ? 'true' : 'false') . '" aria-controls="' . $id . '" title="Show details"><i class="fas fa-chevron-right" aria-hidden="true"></i><span class="visually-hidden">Show details</span></button></td>' : '');
         foreach ($o['cols'] as $c) {
-            $body .= '<td class="' . rmmH((string) ($c['class'] ?? '')) . '">' . $c['cell']($r) . '</td>';
+            $body .= '<td class="' . rmmH((string) ($c['class'] ?? '')) . '" data-label="' . rmmH((string) $c['label']) . '">' . $c['cell']($r) . '</td>';
         }
         $body .= '</tr>';
         if ($detail) {
@@ -190,7 +190,7 @@ function rivetSecList(array $o): string
         $body = '<tr><td colspan="' . $span . '" class="text-center text-secondary py-4">Nothing matches these filters.</td></tr>';
     }
 
-    return $bar . '<div class="card"><div class="table-responsive table-sticky-head secx-sticky"><table class="table table-vcenter card-table secx-table secx-list"><thead>' . $head . '</thead><tbody>' . $body . '</tbody></table></div></div>'
+    return $bar . '<div class="card"><div class="table-responsive table-sticky-head secx-sticky"><table class="table table-vcenter card-table secx-table secx-list secx-cards"><thead>' . $head . '</thead><tbody>' . $body . '</tbody></table></div></div>'
         . rivetSecListPager($run) . rivetSecListJs();
 }
 
