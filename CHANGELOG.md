@@ -6,6 +6,15 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- The API follows the pages: read-only remote management users cannot queue a ClamAV status check.
+
+### Changed
+- Security and Configuration pages are less crowded: one sentence under each title (the rest under About this page), no status tiles repeated on every tab, numbers on tabs only where something needs doing.
+
+### Fixed
+- ClamAV counts only computers that have ClamAV installed, and lists them first.
+
 ### Changed
 - Security and Configuration tabs on phones are one row that scrolls sideways and opens on the current tab, and show a number only above zero. Managed agents shows a set-up prompt instead of an error when Wazuh is not connected, and messages say "department".
 - Configuration management is open to managers as well as administrators; through the API it follows the pages' permission rule.
