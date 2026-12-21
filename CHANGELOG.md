@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- Endpoint agent releases: one row per version and ring instead of one per build, and one Save button for the whole table.
+
 ### Fixed
 - Satisfaction comments and worksheet signer names are shown in ticket notes exactly as written.
 - Endpoint agent: a version card now shows what is offered as an update and keeps the ring and rollout you saved, instead of showing pilot and 10 again.
