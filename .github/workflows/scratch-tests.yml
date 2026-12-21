@@ -1,11 +1,11 @@
-# The scratch-database tests under tests/, against a throwaway MariaDB inside the runner (the tests want a private unix socket, not a TCP
-# service container) and a throwaway Redis. Tests listed in tests/support/ci_tests.txt must pass; tests/support/ci_excluded.md says why
-# the others are not listed. workflow_dispatch with "discover" runs everything and reports, without failing.
+# The scratch-database tests under tests/, against a throwaway MariaDB inside each runner (the tests want a private unix socket, not a TCP
+# service container) and a throwaway Redis, split over parallel shards so each stays near 10 minutes. tests/support/ci_tests.txt lists
+# what runs; tests/support/ci_excluded.md lists what does not and why.
 name: Scratch database tests
 
 on:
   push:
-    branches: [beta, production, 'chore/tests-ci']
+    branches: [beta, production]
   pull_request:
   workflow_dispatch:
 
@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -40,8 +40,8 @@ jobs:
         run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
       - name: Run the scratch tests
         env:
-          SHARD: ${{ matrix.shard }}/8
-        run: tests/support/ci_scratch_tests.sh discover
+          SHARD: ${{ matrix.shard }}/10
+        run: tests/support/ci_scratch_tests.sh tests/support/ci_tests.txt
       - name: Keep the logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
