@@ -10,8 +10,9 @@ set -u
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "$root" || exit 2
 [ ! -e config.php ] || { echo "Refusing: config.php already exists." >&2; exit 2; }
 mode="${1:?usage: discover | <list file>}"
-work="${RUNNER_TEMP:-/tmp}/scratch-tests"; mkdir -p "$work/logs"
-db=ci_scratch; user=ci; pass="ci-$(openssl rand -hex 12)"
+# under /tmp: several tests insist on a socket there. SHARD="i/n" runs every n-th test (parallel CI jobs).
+work="/tmp/rt-ci"; mkdir -p "$work/logs"
+db=grp_scratch_ci; user=ci; pass="ci-$(openssl rand -hex 12)"
 
 mariadb-install-db --no-defaults --datadir="$work/data" --auth-root-authentication-method=normal >"$work/mariadb-install.log" 2>&1 || { cat "$work/mariadb-install.log"; exit 2; }
 sock="$work/db.sock"
@@ -27,6 +28,7 @@ mkdir -p "$work/ini"; echo "mysqli.default_socket=\"$sock\"" > "$work/ini/zz.ini
 export PHP_INI_SCAN_DIR="$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;'):$work/ini"
 export RIVETIT_KEYFILE="$work/keys.json" RIVETIT_REDIS_HOST=127.0.0.1 RIVETIT_REDIS_PORT=6390 RIVETIT_REDIS_ENV_FILE=/nonexistent
 export DSC_SOCK="$sock" DSC_DB="$db" DSC_USER="$user" DSC_PASS="$pass"
+export RIVETIT_TEST_MYSQL_ROOT="mariadb --no-defaults -S $sock -uroot"
 export RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_SOCK="$sock" RIVETIT_TEST_DB_NAME="$db" RIVETIT_TEST_DB_USER="$user" RIVETIT_TEST_DB_PASS="$pass"
 
 # one real install, then a dump of it: each test starts from a fresh copy
@@ -34,6 +36,8 @@ export RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_SOCK="$sock" RIVETIT_TEST_DB_NAME="$db"
     --currency=USD --company-name=CI --country="United States" --user-name="CI Admin" --user-email=admin@example.test --user-password="Ci-$(openssl rand -hex 10)" \
     --keyfile="$RIVETIT_KEYFILE" --non-interactive </dev/null ) >"$work/setup.log" 2>&1 || { tail -30 "$work/setup.log"; exit 2; }
 grep -q "config_https_only *= *FALSE" config.php || echo '$config_https_only = FALSE;' >> config.php
+sed -i '/config_enable_setup/d' config.php                          # some tests require a config without that line
+echo "define('EA_ALLOW_INSECURE_HTTP', true);" >> config.php        # and some require this (plain-http loopback servers)
 for _ in $(seq 1 600); do out="$(cd scripts && php update_cli.php --update_db </dev/null 2>&1)" || { echo "$out" | tail -20; exit 2; }; grep -q 'already at the latest' <<<"$out" && break; done
 mariadb-dump --no-defaults -S "$sock" -uroot --routines --triggers "$db" > "$work/template.sql" || exit 2
 cp config.php "$work/config.php"; rm config.php
@@ -42,6 +46,11 @@ if [ "$mode" = discover ]; then
   shopt -s nullglob; files=(tests/*.php tests/*.sh tests/*.js tests/*.mjs); shopt -u nullglob
 else
   mapfile -t files < <(sed -e 's/#.*//' -e 's/[[:space:]]*$//' "$mode" | grep -v '^$')
+fi
+if [ -n "${SHARD:-}" ]; then
+  i="${SHARD%/*}"; n="${SHARD#*/}"; pick=()
+  for k in "${!files[@]}"; do [ $((k % n + 1)) -eq "$i" ] && pick+=("${files[$k]}"); done
+  files=("${pick[@]}")
 fi
 
 run_one() {  # $1 test, $2 log, $3 with|without config.php
@@ -63,7 +72,10 @@ for t in "${files[@]}"; do
   if [ $rc -eq 0 ] && ! grep -qE '^[[:space:]]*SKIP' "$log"; then res=PASS; pass_n=$((pass_n+1))
   elif [ $rc -eq 0 ] || [ $rc -eq 77 ]; then res=SKIP; skip_n=$((skip_n+1))
   else res=FAIL; fail_n=$((fail_n+1)); fi
-  why="$(grep -m1 -iE 'refus|^FAIL|fatal|^SKIP|error' "$log" | tr '\t' ' ' | cut -c1-160)"
+  why=""
+  for pat in '^[[:space:]]*FAIL' 'fatal error' '^Refusing' '^[[:space:]]*SKIP' 'refusing' 'error'; do
+    why="$(grep -m1 -iE "$pat" "$log" | tr '\t' ' ' | cut -c1-200)"; [ -n "$why" ] && break
+  done
   [ $rc -eq 124 ] && why="timed out after ${RT_TIMEOUT:-120}s"
   printf '%s\t%s\t%s\t%s\t%s\n' "$res" "$t" "$rc" "$cfg" "$([ $res = PASS ] || echo "$why")" >> "$work/results.tsv"
   echo "$res    $t${why:+$([ $res = PASS ] || echo "  [rc=$rc] $why")}"
