@@ -8,6 +8,8 @@ continues unchanged.
 
 ### Fixed
 - Layout: the Assets row menu and the Tickets Created column stay on screen at laptop widths; on phones the Assets and Tickets headers take less room, Users and dashboard tables show as cards; dashboard dates use the company format and mark overdue; long warranty notes wrap.
+- Push notifications are sent after the response, so submitting a request, approving or completing a task no longer waits for them.
+- API: POST service_catalog accepts an optional request_id, and repeating it returns the first ticket instead of creating another.
 - API: opening an endpoint file by its own path (/api/v1/<name>.php) answers 404 with an explanation instead of an empty success.
 - ClamAV list: each row and the State filter use the same five groups as the counts; Scan is offered only where it can run.
 
