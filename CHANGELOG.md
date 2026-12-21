@@ -7,6 +7,9 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Satisfaction comments and worksheet signer names are shown in ticket notes exactly as written.
+
+### Fixed
 - Endpoint agent settings: the page also keeps its scroll position after actions that return to a card rather than a tab (for example the agent build settings).
 
 ### Changed
