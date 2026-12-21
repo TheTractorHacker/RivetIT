@@ -10,6 +10,9 @@ continues unchanged.
 - Threat detections lists every open detection, and any list that is cut short now says so.
 - New deployment: choosing another department now updates the form. A link to one deployment opens it, Retry is offered for an offline computer and Start for a deployment awaiting approval.
 - Configuration management actions are limited to administrators and managers, and Security actions check the department they name.
+### Changed
+- Security pages say what is really going on: the Wazuh connection shows Not configured, Configured but not checked, Connected but not synced, Connected, Degraded or Down with the reason. When scheduled checks cannot run, the page names the switch, the endpoint agent or cron that stops them.
+- ClamAV: computers whose agent predates ClamAV support are counted and linked to the agent builds, instead of showing "No computers".
 
 ### Added
 - Security connections: a **Sync now** button next to Test connection. It checks the Wazuh manager, matches its agents to computers and reads findings right away (the same work the scheduler does every 15 minutes), then the status card shows the result. Test connection now also stores its health answer, so "Last check" no longer says "never" after a test.
