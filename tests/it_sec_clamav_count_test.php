@@ -4,10 +4,14 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 // The ClamAV numbers: a mix of all five groups. php tests/it_sec_clamav_count_test.php (add a scratch database as for the other Security tests to check the query).
 $root = dirname(__DIR__);
 require_once $root . '/includes/security_status.php';
+if (!function_exists('rmmH')) { function rmmH($v): string { return htmlspecialchars((string) $v, ENT_QUOTES, 'UTF-8'); } }
 $fail = 0;
 $ok = function (bool $c, string $l) use (&$fail) { echo ($c ? '  ok   ' : '  FAIL ') . "$l\n"; $fail += $c ? 0 : 1; };
 $ok(rivetSecClamavBucket(true, '1.5.2', 'ok', true) === 'healthy', 'installed and healthy');
 $ok(rivetSecClamavBucket(true, '1.5.2', 'degraded', true) === 'problem', 'installed with a problem');
+$ok(rivetSecClamavBucket(true, '1.5.2', 'ok', true, 259200) === 'healthy' && rivetSecClamavBucket(true, '1.5.2', 'ok', true, 259201) === 'problem', 'signatures over 3 days old are a problem');
+$line = rivetSecClamavLine(['total' => 2, 'installed' => 1, 'healthy' => 1, 'problem' => 0, 'missing' => 1, 'unchecked' => 0, 'update' => 0], false);
+$ok(str_contains($line, '1 healthy · 1 not installed') && !str_contains($line, '\\u{'), 'the groups are separated by a dot, not an escape code');
 $ok(rivetSecClamavBucket(true, null, 'unknown', true) === 'missing', 'answered, not installed');
 $ok(rivetSecClamavBucket(false, null, null, true) === 'unchecked', 'never checked');
 $ok(rivetSecClamavBucket(false, null, null, false) === 'update', 'agent needs an update');
