@@ -17,6 +17,7 @@ $ok(rivetSecClientVisible($visible, 0) && rivetSecClientVisible($visible, 22), '
 $ok(!rivetSecClientVisible($visible, 23) && !rivetSecClientVisible($visible, -1), 'a hidden or unknown department is refused');
 $ok(str_contains(file_get_contents("$root/agent/post/security.php"), 'rivetSecClientVisible('), 'the Security form handler uses the check');
 
+$ok(rivetSecWording('Wazuh is not configured for this client.') === 'Wazuh is not configured for this department.' && rivetSecWording('Clients') === 'Departments', 'messages say department, not client');
 
 echo "== deployment buttons\n";
 $dev = static fn (int $id, string $state, string $wave = 'main', ?int $prev = null): array => ['device_id' => $id, 'state' => $state, 'wave' => $wave, 'previous_revision_id' => $prev];
