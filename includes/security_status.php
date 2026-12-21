@@ -229,3 +229,86 @@ function rivetSecClamavRow(array $d, array $can): array
 
     return ['state' => $state, 'check' => $can['status'], 'scan' => $can['scan'] && ($state === 'healthy' || $state === 'problem')];
 }
+
+/**
+ * Why an agent job ended badly, in one line: Core's reason code in words, else the last line it printed, else its exit code. '' for a job that did not fail.
+ *
+ * @param array{state?:?string,reason?:?string,output?:?string,exit_code?:int|string|null} $job
+ */
+function rivetSecJobReason(array $job): string
+{
+    if (!in_array((string) ($job['state'] ?? ''), ['failed', 'timed_out', 'refused', 'expired', 'cancelled'], true)) {
+        return '';
+    }
+    $reason = trim((string) ($job['reason'] ?? ''));
+    if ($reason !== '') {
+        return ucfirst(str_replace('_', ' ', $reason));
+    }
+    $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', (string) ($job['output'] ?? '')) ?: []), static fn (string $l): bool => $l !== ''));
+    if ($lines !== []) {
+        return mb_substr((string) end($lines), 0, 160);
+    }
+
+    return $job['exit_code'] === null || !isset($job['exit_code']) ? 'No reason was reported.' : 'Ended with exit code ' . (int) $job['exit_code'] . '.';
+}
+
+/** The reasons for the listed jobs (their ids come from Core's history, which has already checked access). @param list<string> $jobIds @return array<string,string> */
+function rivetSecJobReasons(\mysqli $mysqli, array $jobIds): array
+{
+    $ids = array_values(array_filter($jobIds, static fn (string $i): bool => preg_match('/^[A-Za-z0-9-]{1,36}$/D', $i) === 1));
+    $out = [];
+    try {
+        foreach (array_chunk($ids, 200) as $chunk) {
+            $r = mysqli_query($mysqli, "SELECT job_id, state, reason, RIGHT(output, 600) AS output, exit_code FROM endpoint_agent_jobs WHERE job_id IN ('" . implode("','", $chunk) . "')");
+            while ($r && ($row = mysqli_fetch_assoc($r))) {
+                $out[(string) $row['job_id']] = rivetSecJobReason($row);
+            }
+        }
+    } catch (\Throwable) {
+        return $out;
+    }
+
+    return $out;
+}
+
+/** Names of the given users, for "Published by". @param list<int> $ids @return array<int,string> */
+function rivetSecUserNames(\mysqli $mysqli, array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids), static fn (int $i): bool => $i > 0)));
+    $out = [];
+    foreach (array_chunk($ids, 500) as $chunk) {
+        $r = mysqli_query($mysqli, 'SELECT user_id, user_name FROM users WHERE user_id IN (' . implode(',', $chunk) . ')');
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $out[(int) $row['user_id']] = (string) $row['user_name'];
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * A company-wide connection is one connection: Core keeps a health row per department it serves, shown here as one row with the worst state.
+ *
+ * @param list<array<string,mixed>> $providers Core's health rows
+ * @param list<string> $global providers connected company-wide
+ * @return list<array<string,mixed>> the collapsed rows have client_id 0
+ */
+function rivetSecOneRowPerConnection(array $providers, array $global): array
+{
+    $rank = ['down' => 3, 'degraded' => 2, 'unknown' => 1, 'ok' => 0];
+    $out = [];
+    $merged = [];
+    foreach ($providers as $p) {
+        $name = (string) ($p['provider'] ?? '');
+        if (!in_array($name, $global, true)) {
+            $out[] = $p;
+            continue;
+        }
+        if (!isset($merged[$name]) || ($rank[(string) ($p['status'] ?? 'unknown')] ?? 1) > ($rank[(string) ($merged[$name]['status'] ?? 'unknown')] ?? 1)) {
+            $merged[$name] = ['client_id' => 0] + $p;
+            $merged[$name]['client_id'] = 0;
+        }
+    }
+
+    return array_merge(array_values($merged), $out);
+}

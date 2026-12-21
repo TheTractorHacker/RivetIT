@@ -1083,7 +1083,7 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
         <?php require_once dirname(__DIR__) . '/includes/rmm_release_rows.php'; $relGroups = rivetReleaseGroups($releases); ?>
         <form action="post.php" method="post">
         <input type="hidden" name="csrf_token" value="<?= $csrf ?>">
-        <div class="table-responsive"><table class="table table-sm align-middle mb-2"><thead><tr><th>Version</th><th>Ring</th><th>Builds</th><th>Rollout %</th><th>Offered</th></tr></thead><tbody>
+        <div class="table-responsive"><table class="table table-sm align-middle mb-2 ea-releases"><thead><tr><th>Version</th><th>Ring</th><th>Builds</th><th>Rollout %</th><th>Offered</th></tr></thead><tbody>
         <?php foreach ($relGroups as $i => $g) { $k = 'rel[' . $i . ']'; ?>
             <tr>
                 <td class="fw-semibold"><?= $h($g['version']) ?></td>
@@ -1091,8 +1091,8 @@ $hvNum = static fn (string $key, int $def): int => (int) ($hvLim[$key] ?? $def);
                 <td><details><summary class="small"><?= count($g['ids']) ?> build<?= count($g['ids']) === 1 ? '' : 's' ?></summary>
                     <?php foreach ($g['builds'] as $r) { ?><div class="small text-muted mt-1"><?= $h(($r['os'] ?? '') . ' ' . ($r['arch'] ?? '')) ?> &middot; <?= $r['active'] ? 'on' : 'off' ?>, <?= (int) $r['rollout_pct'] ?>%, min <?= $h($r['min_version']) ?><?= $r['hosted'] ? ', hosted' : '' ?><br><span class="font-monospace text-break"><?= $h($r['sha256']) ?></span></div><?php } ?>
                 </details></td>
-                <td style="max-width:7rem"><input type="hidden" name="<?= $k ?>[was]" value="<?= $h(rivetReleaseSnapshot($g['builds'])) ?>"><input class="form-control form-control-sm" type="number" name="<?= $k ?>[pct]" min="0" max="100" value="<?= $g['pct'] === null ? '' : (int) $g['pct'] ?>"<?= $g['pct'] === null ? ' placeholder="mixed"' : '' ?> aria-label="Rollout percent for <?= $h($g['version'] . ' ' . $g['ring']) ?>"></td>
-                <td style="max-width:12rem"><select class="form-select form-select-sm" name="<?= $k ?>[active]" aria-label="Offered: <?= $h($g['version'] . ' ' . $g['ring']) ?>">
+                <td class="ea-rel-pct" data-label="Rollout %" style="max-width:7rem"><input type="hidden" name="<?= $k ?>[was]" value="<?= $h(rivetReleaseSnapshot($g['builds'])) ?>"><input class="form-control form-control-sm" type="number" name="<?= $k ?>[pct]" min="0" max="100" value="<?= $g['pct'] === null ? '' : (int) $g['pct'] ?>"<?= $g['pct'] === null ? ' placeholder="mixed"' : '' ?> aria-label="Rollout percent for <?= $h($g['version'] . ' ' . $g['ring']) ?>"></td>
+                <td class="ea-rel-on" data-label="Offered" style="max-width:12rem"><select class="form-select form-select-sm" name="<?= $k ?>[active]" aria-label="Offered: <?= $h($g['version'] . ' ' . $g['ring']) ?>">
                     <?php if ($g['active'] === null) { ?><option value="" selected>Leave as is (<?= (int) $g['on'] ?> of <?= count($g['ids']) ?> on)</option><?php } ?>
                     <option value="1" <?= $g['active'] === 1 ? 'selected' : '' ?>>On</option><option value="0" <?= $g['active'] === 0 ? 'selected' : '' ?>>Off</option>
                 </select></td></tr>

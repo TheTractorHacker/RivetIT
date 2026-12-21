@@ -381,3 +381,26 @@ p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .
     .card .table.rwg-table tbody tr > td { display: block; flex: 0 0 auto; width: auto !important; border: 0 !important; padding: .1rem 0; box-shadow: none !important; background: transparent !important; }
     .card .table.rwg-table tbody tr > td:nth-child(2) { order: 3; flex: 1 1 100%; }
 }
+/* Endpoint agent releases on phones: one card per version and ring. */
+@media (max-width: 767.98px) {
+    .ea-releases thead { display: none; }
+    .ea-releases, .ea-releases tbody { display: block; width: 100%; }
+    .card .table.ea-releases tbody tr { display: flex; flex-wrap: wrap; align-items: flex-start; column-gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+    .card .table.ea-releases tbody tr > td { display: block; width: auto; max-width: 100% !important; border: 0 !important; padding: .15rem 0; box-shadow: none !important; background: transparent !important; }
+    .card .table.ea-releases tbody tr > td:nth-child(3) { flex: 1 1 100%; overflow-wrap: anywhere; }
+    .card .table.ea-releases tbody tr > td.ea-rel-pct { flex: 0 0 7rem; }
+    .card .table.ea-releases tbody tr > td.ea-rel-on { flex: 1 1 10rem; }
+    .ea-releases td[data-label]::before { content: attr(data-label); display: block; font-size: .7rem; font-weight: 600; text-transform: uppercase; color: var(--tblr-secondary-color, #667085); }
+}
+
+/* Agent releases on GitHub, on phones: one card per release, so the files wrap and Publish stays on screen. */
+@media (max-width: 767.98px) {
+    #af-table thead { display: none; }
+    #af-table, #af-table tbody { display: block; width: 100%; }
+    .card .table#af-table tbody tr:not(.collapse) { display: flex; flex-wrap: wrap; align-items: center; column-gap: .75rem; padding: .6rem 0; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+    .card .table#af-table tbody tr > :is(td, th) { display: block; width: auto; border: 0 !important; padding: .15rem 0; box-shadow: none !important; background: transparent; text-align: left !important; }
+    .card .table#af-table tbody tr:not(.collapse) > :is(td:nth-child(3), td:nth-child(4)) { flex: 1 1 100%; overflow-wrap: anywhere; }
+    .card .table#af-table tbody tr:not(.collapse) > td:nth-child(5)::before { content: "Devices: "; color: var(--tblr-secondary-color, #667085); }
+    .card .table#af-table tbody tr:not(.collapse) > td:nth-child(6) { margin-left: auto; }
+    #af-table tbody tr.collapse.show, #af-table tbody tr.collapsing, #af-table tbody tr.collapse.show > td { display: block; }
+}

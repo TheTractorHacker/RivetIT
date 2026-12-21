@@ -143,3 +143,12 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
 }
 /* Dark theme: the open tab in the lighter emphasis colour, for contrast. */
 [data-bs-theme="dark"] .secx-tab.is-active { color: var(--bs-link-color, #6ea8fe) !important; border-bottom-color: var(--bs-link-color, #6ea8fe); }
+
+/* Laptop widths: cells wrap and sit closer, so the row's actions stay on screen. Headers keep one line. */
+@media (min-width: 768px) and (max-width: 1599.98px) {
+    .secx-list td { white-space: normal; }
+    .secx-list th { white-space: nowrap; }
+    .card .table.secx-list > :not(caption) > * > * { padding-left: .35rem; padding-right: .35rem; }
+    .secx-list td .font-monospace, .secx-list td.secx-wrap { overflow-wrap: anywhere; min-width: 0; }
+    .secx-list td.secx-wrap.font-monospace { min-width: 12rem; }
+}
