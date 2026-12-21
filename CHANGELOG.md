@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Satisfaction comments and worksheet signer names are shown in ticket notes exactly as written.
 - Endpoint agent: a version card now shows what is offered as an update and keeps the ring and rollout you saved, instead of showing pilot and 10 again.
 
 ### Fixed
