@@ -138,8 +138,14 @@ if (isset($options['update_db'])) {
     DEFINE("CURRENT_DATABASE_VERSION", $row['config_current_database_version']);
     $old_db_version = $row['config_current_database_version'];
 
-    // Now include the update logic
-    require_once "../admin/database_updates.php";
+    // Now include the update logic. A step that throws (a failed RivetCore migration inside a numbered step, for example) has not advanced
+    // the version, so say why and stop; running the update again is safe.
+    try {
+        require_once "../admin/database_updates.php";
+    } catch (\Throwable $e) {
+        fwrite(STDERR, "The database update stopped: " . $e->getMessage() . "\nFix the cause and run it again.\n");
+        exit(1);
+    }
 
     // RivetCore's own migrations (issue #95): only the pending ones run, with or without a numbered step in database_updates.php.
     require_once "../includes/core_migrations.php";
@@ -160,7 +166,9 @@ if (isset($options['update_db'])) {
     if ($old_db_version !== $latest_db_version) {
         echo "Database updated from version $old_db_version to $new_db_version.\n";
         echo "The latest database version is $latest_db_version.\n";
-    } else {
+    } elseif ($core_migrations['applied'] !== []) {
+        echo "Database version was already $latest_db_version; the pending RivetCore migrations were applied.\n";
+    } elseif ($core_migrations['ok']) {
         echo "Database is already at the latest version ($latest_db_version). No updates were applied.\n";
     }
 }

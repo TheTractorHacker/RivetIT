@@ -3594,7 +3594,8 @@ function syncTicketToOutlook($ticket_id) {
     if (!empty($t['location_address'])) {
         $location .= ' — ' . $t['location_address'];
     }
-    $body_text = strip_tags($t['ticket_details'] ?? '');
+    require_once __DIR__ . '/includes/ticket_text.php';
+    $body_text = rivetTicketPlain($t['ticket_details'] ?? '');
     if ($t['ticket_appointment_notes']) {
         $body_text .= "\n\nAppointment Notes: " . $t['ticket_appointment_notes'];
     }
@@ -3666,7 +3667,8 @@ function syncScheduleEntryToOutlook($schedule_id) {
         : date('Y-m-d\TH:i:s', strtotime($s['schedule_start']) + 3600);
     $location  = $s['schedule_onsite'] ? 'Onsite' : 'Remote';
     if (!empty($s['location_address'])) $location .= ' — ' . $s['location_address'];
-    $body_text = strip_tags($s['ticket_details'] ?? '');
+    require_once __DIR__ . '/includes/ticket_text.php';
+    $body_text = rivetTicketPlain($s['ticket_details'] ?? '');
     if ($s['schedule_notes']) $body_text .= "\n\nAppointment Notes: " . $s['schedule_notes'];
 
     $payload = json_encode([
@@ -4499,12 +4501,13 @@ function applyCsatRating(mysqli $mysqli, int $ticket_id, int $rating, string $co
 
         mysqli_query($mysqli, "UPDATE tickets SET " . ticketReopenSql() . "ticket_status = 2, ticket_resolved_at = NULL, ticket_closed_at = NULL, ticket_closed_by = 0 WHERE ticket_id = $ticket_id");
 
-        $rater_label_esc = mysqli_real_escape_string($mysqli, $rater_label);
-        $note = "Automatically reopened — $rater_label_esc rated this ticket $rating/5" . ($comment_esc !== '' ? ": \"$comment_esc\"" : '.');
+        require_once __DIR__ . '/includes/ticket_note_text.php';
+        // the note is HTML: the name and the comment are what a person typed
+        $note = mysqli_real_escape_string($mysqli, "Automatically reopened — " . rivetNoteText($rater_label) . " rated this ticket $rating/5" . ($comment !== '' ? ': "' . rivetNoteText($comment) . '"' : '.'));
         mysqli_query($mysqli, "INSERT INTO ticket_replies SET ticket_reply = '$note', ticket_reply_type = 'Internal', ticket_reply_by = 0, ticket_reply_ticket_id = $ticket_id");
 
         logAction("Ticket", "Reopened", "Auto-reopened after a low CSAT rating ($rating/5) from $rater_label", $ticket_client_id, $ticket_id);
-        appNotify("Feedback", ucfirst($rater_label) . " rated ticket " . nullable_htmlentities($ticket_prefix) . "$ticket_number $rating/5 — ticket automatically reopened for follow-up (ID: $ticket_id)", "/agent/ticket.php?ticket_id=$ticket_id", $ticket_client_id, $ticket_id);
+        appNotify("Feedback", ucfirst($rater_label) . " rated ticket " . $ticket_prefix . "$ticket_number $rating/5 — ticket automatically reopened for follow-up (ID: $ticket_id)", "/agent/ticket.php?ticket_id=$ticket_id", $ticket_client_id, $ticket_id);
     }
 
     return true;

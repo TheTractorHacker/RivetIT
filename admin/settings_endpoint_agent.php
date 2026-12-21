@@ -735,7 +735,14 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
             $bnFleet[(string) ($d['agent_version'] ?: 'unknown')] = ($bnFleet[(string) ($d['agent_version'] ?: 'unknown')] ?? 0) + 1;
         }
         uksort($bnFleet, static fn ($a, $c) => version_compare((string) $a, (string) $c));
-        $bnVersionCard = function (string $v, array $rows) use ($h, $dt, $csrf, $bnOs, $bnCurV): string {
+        // What is offered now, per version: ring => rollout percent. The card shows it and starts its two fields from it (it used to fall back to pilot / 10 after every save).
+        $bnOffered = [];
+        foreach ($read->releases(200) as $r) {
+            if (!empty($r['active'])) {
+                $bnOffered[(string) $r['version']][(string) $r['ring']] = max((int) ($bnOffered[(string) $r['version']][(string) $r['ring']] ?? 0), (int) $r['rollout_pct']);
+            }
+        }
+        $bnVersionCard = function (string $v, array $rows) use ($h, $dt, $csrf, $bnOs, $bnCurV, $bnOffered): string {
             $anyActive = false; $anyInactive = false; $allCurrent = true;
             foreach ($rows as $b) { if ((int) $b['active']) { $anyActive = true; if (!(int) $b['is_current']) { $allCurrent = false; } } else { $anyInactive = true; } }
             $state = !$anyActive ? '<span class="badge bg-secondary">Inactive</span>' : ($v === $bnCurV ? '<span class="badge bg-success">Current</span>' : '<span class="badge bg-info text-dark">Available</span>');
@@ -749,10 +756,20 @@ echo rivetAgentFeedCard($mysqli, $rmm, ['csrf' => $csrf, 'module_on' => $moduleO
             foreach ($rows as $b) { $sha .= '<div class="mb-1"><span class="fw-semibold">' . $bnOs($b) . '</span> <span class="text-muted">uploaded ' . $h($dt($b['created_at'])) . '</span><br><span class="font-monospace text-break">' . $h($b['sha256']) . '</span></div>'; }
             $o = '<div class="border rounded p-3 mb-2"><form action="post.php" method="post" class="d-flex flex-wrap gap-2 align-items-center"><input type="hidden" name="csrf_token" value="' . $csrf . '"><input type="hidden" name="version" value="' . $h($v) . '">'
                 . '<div class="w-100"><span class="fw-bold fs-5 me-2">' . $h($v) . '</span>' . $state . '</div><div class="w-100 d-flex flex-wrap gap-1">' . $chips . '</div>';
+            $offered = $bnOffered[$v] ?? [];
+            $ring = isset($offered['stable']) ? 'stable' : 'pilot';
+            $pct = (int) ($offered[$ring] ?? 10);
+            if ($offered !== []) {
+                $parts = [];
+                foreach (['stable', 'pilot'] as $k) {
+                    if (isset($offered[$k])) { $parts[] = $k . ' ' . (int) $offered[$k] . '%'; }
+                }
+                $o .= '<div class="w-100 small text-muted">Offered as an update: ' . $h(implode(', ', $parts)) . '</div>';
+            }
             if ($anyActive) {
                 $o .= ($allCurrent ? '' : '<button class="btn btn-sm btn-outline-primary" name="version_action" value="make_current">Make current</button>')
-                    . '<select name="release_ring" class="form-select form-select-sm w-auto" style="min-width:6.5rem" aria-label="Ring"><option>pilot</option><option>stable</option></select>'
-                    . '<input type="number" name="rollout_pct" min="0" max="100" value="10" class="form-control form-control-sm" style="width:5rem" aria-label="Rollout percent">'
+                    . '<select name="release_ring" class="form-select form-select-sm w-auto" style="min-width:6.5rem" aria-label="Ring"><option' . ($ring === 'pilot' ? ' selected' : '') . '>pilot</option><option' . ($ring === 'stable' ? ' selected' : '') . '>stable</option></select>'
+                    . '<input type="number" name="rollout_pct" min="0" max="100" value="' . $pct . '" class="form-control form-control-sm" style="width:5rem" aria-label="Rollout percent">'
                     . '<button class="btn btn-sm btn-outline-secondary" name="version_action" value="offer_update">Offer as update</button>'
                     . '<button class="btn btn-sm btn-outline-danger" name="version_action" value="deactivate" data-ea-confirm="Deactivate every build of ' . $h($v) . '? It stops being used for installers and updates. The files are kept.">Deactivate</button>';
             }

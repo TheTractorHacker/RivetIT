@@ -141,7 +141,8 @@ if ($resource === 'worksheets' && $id !== null && $sub === 'sign' && $method ===
     $ws = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT worksheet_ticket_id FROM ticket_worksheets WHERE worksheet_id = $id"));
     if ($ws) {
         $ticket_id = intval($ws['worksheet_ticket_id']);
-        $msg = mysqli_real_escape_string($mysqli, "Worksheet signed by $signed_name");
+        require_once dirname(__DIR__, 2) . '/includes/ticket_note_text.php';
+        $msg = mysqli_real_escape_string($mysqli, 'Worksheet signed by ' . rivetNoteText(trim((string) ($body['signed_name'] ?? ''))));
         mysqli_query($mysqli,
             "INSERT INTO ticket_replies (ticket_reply, ticket_reply_type, ticket_reply_by, ticket_reply_ticket_id)
              VALUES ('$msg', 'note', $uid, $ticket_id)"
