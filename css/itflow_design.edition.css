@@ -321,9 +321,29 @@ td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
    larger pill used in tables and headers, so it no longer dwarfs the sentence beside it. */
 p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .72rem; padding: .25em .55em; line-height: 1.2; vertical-align: baseline; }
 
-/* Assets: the row menu stays in view when the table is wider than the screen. */
-.assets-table > thead > tr > th:last-child, .assets-table > tbody > tr > td:last-child { position: sticky; right: 0; z-index: 2; background-color: var(--tblr-bg-surface, #fff); box-shadow: -6px 0 6px -6px rgba(0, 0, 0, .18); }
+/* Assets: the row menu stays in view when the table is wider than the screen. It keeps the row's own hover / selected / striped tint. */
+.assets-table > thead > tr > th:last-child, .assets-table > tbody > tr > td:last-child {
+    position: sticky; right: 0; z-index: 2; background-color: var(--tblr-bg-surface, #fff);
+    box-shadow: inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg, transparent))), -6px 0 6px -6px rgba(0, 0, 0, .18);
+}
 .assets-table > thead > tr > th:last-child { z-index: 4; background-color: var(--tblr-bg-surface-secondary, #f6f8fb); }
+/* Hover tints the cells themselves; the pinned one must stay opaque, so the same two tints are laid over its own background. */
+.card .table.assets-table > tbody > tr:hover > td:last-child {
+    background-color: var(--tblr-bg-surface, #fff) !important;
+    background-image: linear-gradient(rgba(37, 99, 235, .05), rgba(37, 99, 235, .05)), linear-gradient(color-mix(in srgb, var(--tblr-body-color, #1b2430) 7.5%, transparent), color-mix(in srgb, var(--tblr-body-color, #1b2430) 7.5%, transparent));
+}
+.asset-type-line { display: none; }
+
+/* Assets at laptop widths: tighter cells, a small icon, Type under the name and long names wrapping, so the table fits. */
+@media (min-width: 992px) and (max-width: 1599.98px) {
+    .assets-table .asset-col-type { display: none; }
+    .assets-table .asset-type-line { display: block; padding-left: 2.1rem; }
+    .assets-table .asset-icon { font-size: 1.1rem; margin-right: .5rem !important; }
+    .card .table.assets-table > :not(caption) > * > * { padding-left: .3rem; padding-right: .3rem; }
+    .assets-table td, .assets-table th { white-space: normal; }
+    .assets-table .asset-inline-cell .asset-inline-text { white-space: normal; }
+    .assets-table > thead > tr > th { white-space: nowrap; }
+}
 
 /* Tickets: tighter cells on laptop widths, so the last column (Created) is not cut off. */
 @media (min-width: 992px) and (max-width: 1599.98px) {
