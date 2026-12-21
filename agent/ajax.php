@@ -1723,7 +1723,7 @@ if (isset($_GET['ai_ticket_summary'])) {
         exit;
     }
     $ticket_subject = $row['ticket_subject'];
-    $ticket_details = strip_tags($row['ticket_details']); // strip HTML for cleaner prompt
+    $ticket_details = rivetTicketPlain($row['ticket_details']); // plain text for a cleaner prompt
     $ticket_status = $row['ticket_status_name'];
     $ticket_category = $row['category_name'];
     $ticket_source = $row['ticket_source'];
@@ -1765,7 +1765,7 @@ if (isset($_GET['ai_ticket_summary'])) {
         $all_replies_text = "";
         while ($reply = mysqli_fetch_assoc($sql_replies)) {
             $reply_type = $reply['ticket_reply_type'];
-            $reply_text = strip_tags($reply['ticket_reply']);
+            $reply_text = rivetTicketPlain($reply['ticket_reply']);
             $reply_by = $reply['user_name'];
             $all_replies_text .= "\nReply Type: $reply_type Reply By: $reply_by: Reply Text: $reply_text";
         }
@@ -1908,7 +1908,7 @@ if (isset($_GET['ai_ticket_reply_draft'])) {
     }
 
     $ticket_subject = (string) $row['ticket_subject'];
-    $ticket_details = strip_tags((string) $row['ticket_details']);
+    $ticket_details = rivetTicketPlain((string) $row['ticket_details']);
     $client_id      = intval($row['ticket_client_id']);
 
     // Same client-access gate as the summary handler (uses global $client_id)
@@ -1941,7 +1941,7 @@ if (isset($_GET['ai_ticket_reply_draft'])) {
         $reply_author = $reply['ticket_reply_type'] === 'Client'
             ? ($reply['contact_name'] ?: 'Client')
             : ($reply['user_name'] ?: 'Agent');
-        $reply_body = trim(strip_tags((string) $reply['ticket_reply']));
+        $reply_body = rivetTicketPlain((string) $reply['ticket_reply']);
         if ($reply_body === '') {
             continue;
         }
@@ -1965,7 +1965,7 @@ if (isset($_GET['ai_ticket_reply_draft'])) {
     $search_terms = $ticket_subject;
     for ($i = count($recent_replies) - 1; $i >= 0; $i--) {
         if ($recent_replies[$i]['ticket_reply_type'] === 'Client') {
-            $search_terms .= ' ' . strip_tags((string) $recent_replies[$i]['ticket_reply']);
+            $search_terms .= ' ' . rivetTicketPlain((string) $recent_replies[$i]['ticket_reply']);
             break;
         }
     }

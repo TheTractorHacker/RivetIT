@@ -202,7 +202,7 @@ final class EndpointPanelGateway implements PanelTicketGatewayInterface
         $stored = rivetTicketTextHtml($body);
         if ($contactId === null && trim($requesterHint) !== '') {
             // the prefix keeps its two newlines: HINT_RE strips it again for the panel
-            $stored = '[reported as: ' . htmlspecialchars(str_replace([']', "\n"], ' ', mb_substr(trim($requesterHint), 0, 100)), ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . "]\n\n" . $stored;
+            $stored = '[reported as: ' . htmlspecialchars(str_replace([']', "\n"], ' ', mb_substr(trim($requesterHint), 0, 100)), ENT_NOQUOTES | ENT_SUBSTITUTE, 'UTF-8') . "]\n\n" . $stored;
         }
 
         return $this->insert('INSERT INTO ticket_replies SET ticket_reply = ?, ticket_reply_type = ?, ticket_reply_by = ?, ticket_reply_ticket_id = ?',

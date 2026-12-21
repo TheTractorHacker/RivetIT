@@ -141,13 +141,14 @@ function rivetSecSummary(array $ctx, int $clientId): string
         }
     }
     $conn = $admin ? '/admin/settings_security_connections.php' : '';
-    $chips = $wz === null
-        ? rivetSecChip('fa-shield-alt', 'Wazuh', rivetRmmUiPill('off', 'Not connected'), $admin ? 'Set it up under Security connections' : 'An administrator sets it up', $conn)
-        : rivetSecChip('fa-shield-alt', 'Wazuh', rivetSecHealthPill((string) ($wz['status'] ?? 'unknown')), (string) ($wz['message'] ?? ''), $conn);
+    $st = rivetSecWazuhState($ctx['mysqli'], $wz, rivetSecWazuhSynced($ctx['mysqli']));
+    $chips = rivetSecChip('fa-shield-alt', 'Wazuh', rivetRmmUiPill($st['tone'], $st['label']), $st['key'] === 'none' ? ($admin ? 'Set it up under Security connections' : 'An administrator sets it up') : $st['text'], $conn);
     $total = (int) ($cov['devices_total'] ?? 0);
     $clam = (int) (is_array($cov['by_provider'] ?? null) ? ($cov['by_provider']['clamav'] ?? 0) : 0);
-    $chips .= rivetSecChip('fa-virus-slash', 'ClamAV', $total === 0 ? rivetRmmUiPill('off', 'No computers') : ($clam === 0 ? rivetRmmUiPill('warn', 'Never checked') : '<span>' . $clam . ' of ' . $total . '</span>'),
-        $total === 0 ? '' : (($pass = rivetSecLastStatusPass($ctx['mysqli'])) !== null ? 'Last automatic check ' . strip_tags(rivetRmmAutoUtc($pass)) : ($clam < $total ? 'Use Check all computers on the ClamAV page' : 'computers have reported')), '/agent/security_clamav.php' . ($clientId > 0 ? '?client_id=' . $clientId : ''));
+    $old = rivetSecAgentsNeedingUpdate($ctx['mysqli'], $clientId > 0 ? [$clientId] : array_keys(rivetRmmLogClients($ctx['mysqli'], $ctx['uid'])));
+    $clamPill = $old > 0 && $clam === 0 ? rivetRmmUiPill('warn', $old . ' need an agent update') : ($total === 0 ? rivetRmmUiPill('off', 'No computers') : ($clam === 0 ? rivetRmmUiPill('warn', 'Never checked') : '<span>' . $clam . ' of ' . $total . '</span>'));
+    $clamText = $old > 0 ? $old . ' computer' . ($old === 1 ? ' runs' : 's run') . ' an agent without ClamAV support' : ($total === 0 ? '' : (($pass = rivetSecLastStatusPass($ctx['mysqli'])) !== null ? 'Last automatic check ' . strip_tags(rivetRmmAutoUtc($pass)) : ($clam < $total ? 'Use Check all computers on the ClamAV page' : 'computers have reported')));
+    $chips .= rivetSecChip('fa-virus-slash', 'ClamAV', $clamPill, $clamText, '/agent/security_clamav.php' . ($clientId > 0 ? '?client_id=' . $clientId : ''));
     $crit = (int) ($sev['critical'] ?? 0);
     $chips .= rivetSecChip('fa-clipboard-list', 'Open findings', '<span>' . (int) ($fin['open_total'] ?? 0) . '</span>' . ($crit > 0 ? rivetRmmUiPill('crit', $crit . ' critical', 'rmmx-pill-sev-critical') : ''), '', '/agent/security_findings.php?status=open' . ($clientId > 0 ? '&client_id=' . $clientId : ''));
 
@@ -254,9 +255,14 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
     // matched / Wazuh agents as of the last sync; before any sync (nothing matched, nothing known) it says so instead of "0 of 0"
     $matchedText = $sync !== null ? $sync['matched'] . ' of ' . $sync['agents'] . ' Wazuh agents <span class="text-muted small">(synced ' . rmmxWhen($sync['at']) . ')</span>'
         : ($live['matched'] > 0 ? $live['matched'] . ' matched' : '<span class="text-muted">Not synced yet</span>');
-    $statusPill = $cur === null ? rivetRmmUiPill('off', 'Not connected') : (!$enabled ? rivetRmmUiPill('warn', 'Switched off') : ($h === null ? rivetRmmUiPill('off', 'Not checked yet') : rivetSecHealthPill((string) ($h['status'] ?? 'unknown'))));
+    $state = rivetSecWazuhState($ctx['mysqli'], $h, rivetSecWazuhSynced($ctx['mysqli']));
+    $statusPill = rivetRmmUiPill($state['tone'], $state['label']);
     $return = '/admin/settings_security_connections.php';
     $canWrite = $vm['super'];
+
+    if ($cur !== null) {
+        $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers', 'wazuh']);
+    }
 
     // ---- Status card: what is connected right now and the two buttons that check it.
     $o .= '<div class="card mb-3"><div class="card-header d-flex align-items-center flex-wrap" style="gap:.5rem"><h4 class="card-title mb-0 me-auto"><i class="fas fa-heartbeat text-secondary me-2" aria-hidden="true"></i>Connection status</h4>'
@@ -514,9 +520,12 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $sev = is_array($fin['by_severity'] ?? null) ? $fin['by_severity'] : [];
     $stale = is_array($d['stale'] ?? null) ? $d['stale'] : [];
     $providers = is_array($d['providers'] ?? null) ? $d['providers'] : [];
+    $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['security_providers']);
     if ($providers === [] && (int) ($cov['devices_covered'] ?? 0) === 0 && (int) ($fin['open_total'] ?? 0) === 0) {
-        return $o . rivetSecEmpty('shield-alt', 'Nothing connected yet', 'Connect a department to Wazuh, or switch on ClamAV, and the first results appear here.',
-            '<a class="btn btn-primary" href="/agent/security_wazuh.php' . ($vm['client_id'] > 0 ? '?client_id=' . $vm['client_id'] : '') . '">Open Wazuh</a>');
+        $wz = rivetSecWazuhState($ctx['mysqli'], null, rivetSecWazuhSynced($ctx['mysqli']));
+        return $o . rivetSecEmpty('shield-alt', $wz['key'] === 'none' ? 'Nothing connected yet' : 'No results yet',
+            $wz['key'] === 'none' ? 'Connect Wazuh, or switch on ClamAV, and the first results appear here.' : 'Wazuh is set up (' . strtolower($wz['label']) . '). Results appear after the next check.',
+            '<a class="btn btn-primary" href="/agent/security_wazuh.php">Open Wazuh</a>');
     }
     $down = (int) ($ps['down'] ?? 0) + (int) ($ps['degraded'] ?? 0);
     $pct = $cov['percent'] ?? null;
@@ -801,3 +810,4 @@ function rivetSecCfgStatusPill(string $status): string
 
 require_once __DIR__ . '/security_pages.php';
 require_once __DIR__ . '/security_sync.php';
+require_once __DIR__ . '/security_status.php';

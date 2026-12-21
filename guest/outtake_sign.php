@@ -174,7 +174,8 @@ $sql_replies = mysqli_query($mysqli, "SELECT tr.ticket_reply, tr.ticket_reply_ty
         <?php while ($reply = mysqli_fetch_assoc($sql_replies)) {
             $by = $reply['ticket_reply_type'] == 'Agent' ? nullable_htmlentities($reply['user_name']) : nullable_htmlentities($reply['reply_contact']);
             $dt = date('M j, Y', strtotime($reply['ticket_reply_created_at']));
-            $body = htmlspecialchars(substr(strip_tags($reply['ticket_reply']), 0, 400));
+            require_once dirname(__DIR__) . '/includes/ticket_text.php';
+            $body = htmlspecialchars(mb_substr(rivetTicketPlain($reply['ticket_reply']), 0, 400));
         ?>
         <div class="mb-3">
             <div style="font-size:11px;color:#888;"><?= $by ?> &mdash; <?= $dt ?></div>

@@ -8,6 +8,9 @@ continues unchanged.
 
 ### Fixed
 - Text from alerts, computers and the requester panel is shown in tickets exactly as written.
+### Changed
+- Security pages say what is really going on: the Wazuh connection shows Not configured, Configured but not checked, Connected but not synced, Connected, Degraded or Down with the reason. When scheduled checks cannot run, the page names the switch, the endpoint agent or cron that stops them.
+- ClamAV: computers whose agent predates ClamAV support are counted and linked to the agent builds, instead of showing "No computers".
 
 ### Added
 - Security connections: a **Sync now** button next to Test connection. It checks the Wazuh manager, matches its agents to computers and reads findings right away (the same work the scheduler does every 15 minutes), then the status card shows the result. Test connection now also stores its health answer, so "Last check" no longer says "never" after a test.

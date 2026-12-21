@@ -373,6 +373,12 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
     }
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
+    $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['clamav']);
+    $needUpdate = rivetSecAgentsNeedingUpdate($ctx['mysqli'], $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients));
+    if ($needUpdate > 0) {
+        $o .= '<div class="alert alert-info" role="status">' . $needUpdate . ' computer' . ($needUpdate === 1 ? ' needs' : 's need') . ' an agent update before ' . ($needUpdate === 1 ? 'it' : 'they') . ' can report ClamAV.'
+            . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_endpoint_agent.php#tab-updates">Open the agent builds</a>' : ' An administrator updates the agent.') . '</div>';
+    }
     $rows = array_map(static function (array $d): array {
         $d['_state'] = !$d['reported'] ? 'never' : ($d['version'] === null ? 'not_installed' : ($d['health'] === 'ok' ? 'healthy' : ($d['health'] === 'unknown' ? 'unknown' : 'attention')));
         $d['_stale'] = $d['reported'] && $d['sig_age'] !== null && $d['sig_age'] > 259200 ? 'stale' : '';
