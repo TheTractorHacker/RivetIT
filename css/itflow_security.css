@@ -84,7 +84,6 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
 .secx-tab.is-active { color: var(--bs-primary, #206bc4) !important; border-bottom-color: var(--bs-primary, #206bc4); font-weight: 600; }
 .secx-tab-n { display: inline-block; min-width: 1.5rem; padding: .05rem .45rem; border-radius: 999px; font-size: .72rem; font-weight: 600; text-align: center; line-height: 1.35; background: var(--bs-tertiary-bg, #eef2f6); color: var(--bs-body-color, #1b2430); border: 1px solid var(--bs-border-color, #dadfe5); }
 .secx-tab.is-active .secx-tab-n { background: var(--bs-primary, #206bc4); border-color: var(--bs-primary, #206bc4); color: #fff; }
-.secx-tab-n.is-zero { opacity: .6; }
 
 .secx-filterbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: 0 0 .6rem; padding: .6rem .75rem; background: var(--bs-body-bg, #fff); border: 1px solid var(--bs-border-color, #dadfe5); border-radius: .5rem; }
 .secx-filterbar .secx-search { flex: 1 1 15rem; max-width: 26rem; }
@@ -137,3 +136,12 @@ a.secx-chip:hover { border-color: var(--bs-primary, #206bc4); }
 /* In a table that scrolls sideways (phones) the open detail stays in view instead of scrolling away with the columns. */
 .secx-detail-body { position: sticky; left: 0; box-sizing: border-box; }
 @media (max-width: 767.98px) { .secx-detail-body { max-width: calc(100vw - 2rem); } }
+
+/* Phones: every tab is visible, so the open one is never off screen (the tab bar wraps instead of scrolling sideways). */
+@media (max-width: 767.98px) {
+    .secx-tabs { overflow-x: visible; }
+    .secx-tabs ul { flex-wrap: wrap; min-width: 0; }
+    .secx-tab { padding: .45rem .6rem; }
+}
+/* Dark theme: the open tab in the lighter emphasis colour, for contrast. */
+[data-bs-theme="dark"] .secx-tab.is-active { color: var(--bs-link-color, #6ea8fe) !important; border-bottom-color: var(--bs-link-color, #6ea8fe); }

@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- Security and Configuration tabs wrap on phones so the open tab is always visible, and show a number only above zero. Managed agents shows a set-up prompt instead of an error when Wazuh is not connected, and messages say "department".
+
 ### Fixed
 - Threat detections lists every open detection, and any list that is cut short now says so.
 - New deployment: choosing another department now updates the form. A link to one deployment opens it, Retry is offered for an offline computer and Start for a deployment awaiting approval.

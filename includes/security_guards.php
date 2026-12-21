@@ -3,6 +3,12 @@
  * Small rules of the Security pages, kept apart so they can be tested: which departments a posted id may name, the detections read, and which deployment buttons apply.
  */
 
+/** Core's sentences say "client"; in this edition they are departments, so nobody here reads the other word. */
+function rivetSecWording(string $text): string
+{
+    return (string) preg_replace_callback('/\b([Cc])lient(s?)\b/', static fn (array $m): string => ($m[1] === 'C' ? 'Department' : 'department') . $m[2], $text);
+}
+
 /** True when `$clientId` is "no department chosen" (0) or one of the departments the person may see. @param array<int,string> $visible id => name */
 function rivetSecClientVisible(array $visible, int $clientId): bool
 {
