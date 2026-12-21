@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- The API follows the pages: read-only remote management users cannot queue a ClamAV status check.
+
 ### Changed
 - Security and Configuration pages are less crowded: one sentence under each title (the rest under About this page), no status tiles repeated on every tab, numbers on tabs only where something needs doing.
 

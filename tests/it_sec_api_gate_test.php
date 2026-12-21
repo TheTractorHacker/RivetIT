@@ -49,6 +49,19 @@ foreach (['GET' => '/api/v1/endpoint_devices/security_config/profiles', 'POST' =
         $ok($code > 0 && $code !== 401 && !str_contains($body, $gate), "$who $method passes the rule (HTTP $code)");
     }
 }
+// ClamAV status check: read-only remote management is refused, a level 2 technician is not.
+$roles['reader'] = $role('t-reader', 0);
+$q('UPDATE user_role_permissions SET user_role_permission_level = 1 WHERE user_role_id = ' . $roles['reader'] . " AND module_id = (SELECT module_id FROM modules WHERE module_name = 'module_rmm')");
+$q("INSERT INTO users SET user_name = 't-reader', user_email = 't-reader-" . bin2hex(random_bytes(4)) . "@example.invalid', user_password = 'x', user_type = 1, user_status = 1, user_role_id = {$roles['reader']}");
+$uid = (int) mysqli_insert_id($db);
+$tokens['reader'] = bin2hex(random_bytes(24));
+$q("INSERT INTO api_tokens SET token_user_id = $uid, token_hash = '" . hash('sha256', $tokens['reader']) . "', token_created_at = NOW(), token_last_used_at = NOW()");
+$path = '/api/v1/endpoint_devices/clamav/devices/1/status';
+[$code, $body] = $call('reader', 'POST', $path);
+$ok($code === 403 && str_contains($body, 'read-only remote management'), "read-only user cannot queue a status check (HTTP $code)");
+[$code, $body] = $call('technician', 'POST', $path);
+$ok($code > 0 && !str_contains($body, 'read-only remote management'), "a level 2 technician passes the rule (HTTP $code)");
+
 $q("DELETE FROM api_tokens WHERE token_hash IN ('" . implode("','", array_map(static fn (string $t): string => hash('sha256', $t), $tokens)) . "')");
 echo "\n$pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

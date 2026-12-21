@@ -11,6 +11,8 @@ $ok(rivetSecClamavBucket(true, '1.5.2', 'degraded', true) === 'problem', 'instal
 $ok(rivetSecClamavBucket(true, null, 'unknown', true) === 'missing', 'answered, not installed');
 $ok(rivetSecClamavBucket(false, null, null, true) === 'unchecked', 'never checked');
 $ok(rivetSecClamavBucket(false, null, null, false) === 'update', 'agent needs an update');
+require_once $root . '/includes/security_roles_guard.php';
+$ok(rivetSecApiStatusCheck('POST', ['clamav', 'devices', '5', 'status']) && !rivetSecApiStatusCheck('GET', ['clamav', 'devices', '5', 'status']) && !rivetSecApiStatusCheck('POST', ['clamav', 'devices', '5', 'scan']), 'the status check route is recognised');
 if (getenv('RIVETIT_TEST_DB') === '1') {
     $name = (string) getenv('RIVETIT_TEST_DB_NAME');
     if (!str_contains($name, 'scratch') && !str_starts_with($name, 'scr_')) { fwrite(STDERR, "Refusing: the test database name must be a scratch one.\n"); exit(2); }
