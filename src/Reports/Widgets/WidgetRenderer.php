@@ -5,6 +5,22 @@ namespace ITFlow\Reports\Widgets;
 /** Turns WidgetRegistry::data() output into escaped HTML. Everything user-controlled goes through esc(). */
 final class WidgetRenderer
 {
+    /** A stored date or date-time in the company's own format; a passed due date says so. Returns HTML. */
+    private static function when(string $value, bool $due): string
+    {
+        $t = strtotime($value);
+        if ($t === false) {
+            return self::esc($value);
+        }
+        $format = (string) ($GLOBALS['config_date_format'] ?? '') ?: 'Y-m-d';
+        if (strlen($value) > 10) {
+            $format .= ' ' . ((string) ($GLOBALS['config_time_format'] ?? '') ?: 'H:i');
+        }
+        $late = $due && $t < (strlen($value) > 10 ? time() : strtotime('today'));
+
+        return self::esc(date($format, $t)) . ($late ? ' <span class="badge text-bg-danger ms-1">Overdue</span>' : '');
+    }
+
     private static function esc($v): string
     {
         return htmlspecialchars((string) $v, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
@@ -51,7 +67,7 @@ final class WidgetRenderer
                 if (empty($d['rows'])) {
                     return '<div class="text-muted">' . self::esc($d['empty'] ?? 'Nothing to show.') . '</div>';
                 }
-                $h = '<div class="table-responsive-sm"><table class="table table-sm mb-0" style="min-width:26rem"><thead><tr>';
+                $h = '<div class="table-responsive-sm"><table class="table table-sm mb-0 rwg-table" style="min-width:26rem"><thead><tr>';
                 foreach ($d['columns'] as $c) {
                     $h .= '<th>' . self::esc($c) . '</th>';
                 }
@@ -71,7 +87,11 @@ final class WidgetRenderer
                             }
                         }
                         // Short identifiers (ticket numbers, types) and timestamps stay on one line; long subjects wrap.
-                        $nowrap = ($n === 0 || (is_string($cell) && preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/', $cell))) ? ' class="text-nowrap"' : '';
+                        $isWhen = is_string($cell) && preg_match('/^\d{4}-\d{2}-\d{2}( \d{2}:\d{2}(:\d{2})?)?$/', $cell) === 1;
+                        if ($isWhen) {
+                            $txt = self::when($cell, (string) ($d['columns'][$n] ?? '') === 'Due');
+                        }
+                        $nowrap = ($n === 0 || $isWhen) ? ' class="text-nowrap"' : '';
                         $h .= '<td' . $nowrap . '>' . $txt . '</td>';
                     }
                     $h .= '</tr>';

@@ -100,7 +100,7 @@ require "includes/users_toggle.php";
         </div>
         <hr>
         <div class="table-responsive-sm">
-            <table class="table table-striped table-borderless table-hover">
+            <table class="table table-striped table-borderless table-hover users-table">
                 <thead class="text-dark <?php if ($num_rows[0] == 0) { echo "d-none"; } ?>">
                 <tr>
                     <th class="text-center">

@@ -320,3 +320,64 @@ td.mdm-act > form:not(.d-flex) { display: flex; justify-content: flex-end; }
 /* A badge sitting inside a line of small body text (a status word before a sentence) is sized to that text instead of the
    larger pill used in tables and headers, so it no longer dwarfs the sentence beside it. */
 p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .72rem; padding: .25em .55em; line-height: 1.2; vertical-align: baseline; }
+
+/* Assets: the row menu stays in view when the table is wider than the screen. It keeps the row's own hover / selected / striped tint. */
+.assets-table > thead > tr > th:last-child, .assets-table > tbody > tr > td:last-child {
+    position: sticky; right: 0; z-index: 2; background-color: var(--tblr-bg-surface, #fff);
+    box-shadow: inset 0 0 0 9999px var(--bs-table-bg-state, var(--bs-table-bg-type, var(--bs-table-accent-bg, transparent))), -6px 0 6px -6px rgba(0, 0, 0, .18);
+}
+.assets-table > thead > tr > th:last-child { z-index: 4; background-color: var(--tblr-bg-surface-secondary, #f6f8fb); }
+/* Hover tints the cells themselves; the pinned one must stay opaque, so the same two tints are laid over its own background. */
+.card .table.assets-table > tbody > tr:hover > td:last-child {
+    background-color: var(--tblr-bg-surface, #fff) !important;
+    background-image: linear-gradient(rgba(37, 99, 235, .05), rgba(37, 99, 235, .05)), linear-gradient(color-mix(in srgb, var(--tblr-body-color, #1b2430) 7.5%, transparent), color-mix(in srgb, var(--tblr-body-color, #1b2430) 7.5%, transparent));
+}
+.asset-type-line { display: none; }
+
+/* Assets at laptop widths: tighter cells, a small icon, Type under the name and long names wrapping, so the table fits. */
+@media (min-width: 992px) and (max-width: 1599.98px) {
+    .assets-table .asset-col-type { display: none; }
+    .assets-table .asset-type-line { display: block; padding-left: 2.1rem; }
+    .assets-table .asset-icon { font-size: 1.1rem; margin-right: .5rem !important; }
+    .card .table.assets-table > :not(caption) > * > * { padding-left: .3rem; padding-right: .3rem; }
+    .assets-table td, .assets-table th { white-space: normal; }
+    .assets-table .asset-inline-cell .asset-inline-text { white-space: normal; }
+    .assets-table > thead > tr > th { white-space: nowrap; }
+}
+
+/* Tickets: tighter cells on laptop widths, so the last column (Created) is not cut off. */
+@media (min-width: 992px) and (max-width: 1599.98px) {
+    .card .table.tk-table > :not(caption) > * > * { padding-left: .3rem; padding-right: .3rem; }
+}
+
+/* Asset details: a long warranty note wraps instead of being cut. */
+.asset-facts .badge { white-space: normal; text-align: left; }
+
+@media (max-width: 767.98px) {
+    /* Assets on phones: chips and type tabs are one scrolling row each; the other filters open with the Filters button. */
+    .nav-source-bar, .asset-attention, .btn-group.asset-types { display: flex; flex-wrap: nowrap !important; overflow-x: auto; max-width: 100%; }
+    .nav-source-bar > *, .asset-attention > *, .btn-group.asset-types > * { flex: 0 0 auto !important; white-space: nowrap; width: auto !important; }
+    form:has(#assetMoreFilters:not(.show):not(.collapsing)) > .row:first-of-type > [class*="col-"]:not(:first-child) { display: none; }
+
+    /* Tickets on phones: the counts are one row. */
+    .ticket-stat-row { display: flex !important; overflow-x: auto; }
+    .ticket-stat-row > * { flex: 0 0 8.5rem; }
+
+    /* Users on phones: one card per person instead of columns squeezed until words break. */
+    .users-table thead { display: none; }
+    .users-table, .users-table tbody { display: block; width: 100%; }
+    .card .table.users-table tr { display: flex; flex-wrap: wrap; align-items: center; position: relative; padding: .6rem 0; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+    .card .table.users-table tbody tr > td { display: block; width: auto !important; border: 0 !important; padding: .15rem .5rem; box-shadow: none !important; background: transparent !important; }
+    .card .table.users-table tbody tr > td:nth-child(1) { flex: 1 1 100%; text-align: left !important; padding-right: 6rem; }
+    .card .table.users-table tbody tr > td:nth-child(2) { flex: 1 1 100%; overflow-wrap: anywhere; }
+    .card .table.users-table tbody tr > td:nth-child(6) { flex: 1 1 100%; color: var(--tblr-secondary-color, #667085); font-size: .85rem; }
+    .card .table.users-table tbody tr > td:last-child { position: absolute; top: .6rem; right: 0; }
+
+    /* Dashboard tables on phones: number and date on one line, the subject under them. */
+    .rwg-table { min-width: 0 !important; }
+    .rwg-table thead { display: none; }
+    .rwg-table, .rwg-table tbody { display: block; width: 100%; }
+    .card .table.rwg-table tbody tr { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; column-gap: .75rem; padding: .4rem 0; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+    .card .table.rwg-table tbody tr > td { display: block; flex: 0 0 auto; width: auto !important; border: 0 !important; padding: .1rem 0; box-shadow: none !important; background: transparent !important; }
+    .card .table.rwg-table tbody tr > td:nth-child(2) { order: 3; flex: 1 1 100%; }
+}
