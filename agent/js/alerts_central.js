@@ -55,11 +55,27 @@
         if (!boxes.length) { return; }
         var verb = action === 'acknowledge' ? 'Acknowledge' : 'Resolve';
         if (!(await RivetDialog.confirm(verb + ' ' + boxes.length + ' alert' + (boxes.length === 1 ? '' : 's') + '?', { title: verb + ' selected', okText: verb }))) { return; }
-        var failed = 0;
-        await Promise.all(boxes.map(function (c) {
-            return request(c.dataset.source, c.dataset.id, action).then(function (d) { if (d.success) { done(c.dataset.row); } else { failed++; } }).catch(function () { failed++; });
-        }));
-        if (failed) { RivetDialog.alert(failed + ' alert' + (failed === 1 ? '' : 's') + ' could not be updated; the rest were.'); } else { setTimeout(function () { location.reload(); }, 600); }
+        // Acknowledging an alert that is already acknowledged is a no-op the server may refuse: leave those out instead of counting them as failures.
+        var skipped = 0, errors = {}, failed = 0;
+        if (action === 'acknowledge') {
+            boxes = boxes.filter(function (c) { if (c.dataset.status && c.dataset.status !== 'new') { skipped++; return false; } return true; });
+        }
+        // Two at a time: a burst of parallel requests is refused or locked by the server and the API behind it.
+        var queue = boxes.slice();
+        async function worker() {
+            while (queue.length) {
+                var c = queue.shift();
+                try {
+                    var d = await request(c.dataset.source, c.dataset.id, action);
+                    if (d.success) { done(c.dataset.row); } else { failed++; var m = d.error || 'Unknown error'; errors[m] = (errors[m] || 0) + 1; }
+                } catch (err) { failed++; errors['The request did not complete.'] = (errors['The request did not complete.'] || 0) + 1; }
+            }
+        }
+        await Promise.all([worker(), worker()]);
+        if (failed) {
+            var why = Object.keys(errors).map(function (m) { return errors[m] + '\u00d7 ' + m; }).join('; ');
+            RivetDialog.alert(failed + ' alert' + (failed === 1 ? '' : 's') + ' could not be updated; the rest were. Reason: ' + why + (skipped ? ' (' + skipped + ' already acknowledged, left as they are.)' : ''));
+        } else { setTimeout(function () { location.reload(); }, 600); }
     }
 
     document.addEventListener('click', function (e) {

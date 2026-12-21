@@ -240,7 +240,7 @@ button.kx-tile:hover, a.kx-tile:hover { border-color: var(--kx-border-strong); b
 .kx-btn--ghost:hover { background: var(--kx-bg); border-color: transparent; }
 .kx-btn--xl { min-height: 72px; padding: 0 32px; font-size: 22px; border-radius: 10px; }
 .kx-btn--block { width: 100%; }
-.kx-btn--link { background: transparent; border: 0; padding: 0 6px; color: var(--kx-accent); text-decoration: underline; text-underline-offset: 4px; }
+.kx-btn--link { background: transparent; border: 0; padding: 0 6px; color: var(--kx-accent); text-decoration: none; }
 .kx-btn--link:hover { color: var(--kx-accent-hover); }
 .kx-btn .fas { font-size: .95em; }
 .kx-done { min-height: 52px; height: 52px; padding: 0 24px; margin: 6px 0; }
