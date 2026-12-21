@@ -7,6 +7,9 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Endpoint agent: a version card now shows what is offered as an update and keeps the ring and rollout you saved, instead of showing pilot and 10 again.
+
+### Fixed
 - Endpoint agent settings: the page also keeps its scroll position after actions that return to a card rather than a tab (for example the agent build settings).
 
 ### Changed
