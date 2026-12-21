@@ -1006,14 +1006,24 @@ if (isset($_POST['add_agent_release'])) {
 if (isset($_POST['save_agent_releases'])) {
     validateCSRFToken($_POST['csrf_token']);
     require_once dirname(__DIR__, 2) . '/includes/rmm_release_rows.php';
-    $changes = rivetReleaseChanges($rmm->readModel()->releases(200), is_array($_POST['rel'] ?? null) ? $_POST['rel'] : []);
+    ['changes' => $changes, 'stale' => $stale] = rivetReleaseChanges($rmm->readModel()->releases(200), is_array($_POST['rel'] ?? null) ? $_POST['rel'] : []);
     $ok = 0;
     $fail = [];
     foreach ($changes as $id => $c) {
         $r = $ea_admin->updateRelease($ea_who, $id, $c['pct'], $c['active']);
         $r->ok ? $ok++ : $fail[] = $r->message;
     }
-    flash_alert(nullable_htmlentities($changes === [] ? 'Nothing was changed.' : ($ok . ' release' . ($ok === 1 ? '' : 's') . ' saved.' . ($fail ? ' Not saved: ' . implode('; ', array_unique($fail)) : ''))), $fail ? ($ok ? 'warning' : 'error') : 'success');
+    $said = [];
+    if ($ok > 0) {
+        $said[] = $ok . ' release' . ($ok === 1 ? '' : 's') . ' saved.';
+    }
+    if ($fail) {
+        $said[] = 'Not saved: ' . implode('; ', array_unique($fail)) . '.';
+    }
+    if ($stale) {
+        $said[] = 'Not saved, changed by someone else since you loaded the page: ' . implode(', ', array_unique($stale)) . '. Check it and save again.';
+    }
+    flash_alert(nullable_htmlentities($said === [] ? 'Nothing was changed.' : implode(' ', $said)), $fail || $stale ? ($ok ? 'warning' : 'error') : 'success');
     redirect();
 }
 
