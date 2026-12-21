@@ -408,8 +408,9 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
     $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['clamav']);
     $o .= rivetSecClamavLine(rivetSecClamavBreakdown($ctx['mysqli'], $scope = $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients)), !empty($GLOBALS['session_is_admin']));
     $rows = array_map(static function (array $d): array {
-        $d['_state'] = !$d['reported'] ? 'never' : ($d['version'] === null ? 'not_installed' : ($d['health'] === 'ok' ? 'healthy' : ($d['health'] === 'unknown' ? 'unknown' : 'attention')));
-        $d['_stale'] = $d['reported'] && $d['sig_age'] !== null && $d['sig_age'] > 259200 ? 'stale' : '';
+        $d['_stale'] = $d['reported'] && $d['sig_age'] !== null && $d['sig_age'] > RIVET_SEC_SIGNATURES_STALE ? 'stale' : '';
+        // old signatures are a problem here as in the counts above the list
+        $d['_state'] = !$d['reported'] ? 'never' : ($d['version'] === null ? 'not_installed' : ($d['health'] === 'ok' && $d['_stale'] === '' ? 'healthy' : ($d['health'] === 'unknown' ? 'unknown' : 'attention')));
 
         return $d;
     }, $vm['devices']);
@@ -422,7 +423,7 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
         }],
     ] + rivetSecDeptCol($clients) + [
         'version' => ['label' => 'ClamAV', 'sort' => static fn (array $d): string => (string) ($d['version'] ?? ''), 'cell' => static fn (array $d): string => !$d['reported'] ? '<span class="text-muted">-</span>' : ($d['version'] !== null ? rmmH((string) $d['version']) : '<span class="text-muted">Not installed</span>')],
-        'state' => ['label' => 'State', 'sort' => '_state', 'cell' => static fn (array $d): string => !$d['reported'] ? rivetRmmUiPill('off', 'Never checked') : rivetSecHealthPill((string) $d['health'])],
+        'state' => ['label' => 'State', 'sort' => '_state', 'cell' => static fn (array $d): string => !$d['reported'] ? rivetRmmUiPill('off', 'Never checked') : ($d['_state'] === 'attention' && $d['health'] === 'ok' ? rivetRmmUiPill('warn', 'Old signatures') : rivetSecHealthPill((string) $d['health']))],
         'sig' => ['label' => 'Signatures', 'sort' => static fn (array $d): string => $d['sig_age'] === null ? '' : (string) $d['sig_age'], 'cell' => static fn (array $d): string => $d['sig_age'] === null ? '<span class="text-muted">-</span>' : rmmH(rivetSecAge($d['sig_age'])) . ' old' . ($d['sig_age'] > 259200 ? ' ' . rivetRmmUiPill('warn', 'Stale') : '')],
         'last' => ['label' => 'Last reported', 'sort' => static fn (array $d): string => (string) $d['last_seen'], 'cell' => static fn (array $d): string => $d['last_seen'] !== '' ? rmmxWhen($d['last_seen']) : '<span class="text-muted">-</span>'],
         'actions' => ['label' => '', 'class' => 'text-nowrap', 'cell' => static function (array $d) use ($ctx, $return, $manage, $mayCheck): string {
