@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- API: opening an endpoint file by its own path (/api/v1/<name>.php) answers 404 with an explanation instead of an empty success.
+
 ### Changed
 - Security and Configuration tabs on phones are one row that scrolls sideways and opens on the current tab, and show a number only above zero. Managed agents shows a set-up prompt instead of an error when Wazuh is not connected, and messages say "department".
 - Configuration management is open to managers as well as administrators; through the API it follows the pages' permission rule.

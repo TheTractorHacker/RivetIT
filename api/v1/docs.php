@@ -1,7 +1,7 @@
 <?php
 // Public, read-only API reference. Scalar renders the same OpenAPI file that
 // integrations can download; its assets are hosted by this installation.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 $csp_nonce = base64_encode(random_bytes(16));
 $docs_dark = ($_GET['theme'] ?? '') === 'dark';

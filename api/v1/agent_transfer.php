@@ -5,7 +5,7 @@
 //                                                               from the device); X-Transfer-Last: 1 and X-Transfer-Sha256 on the final chunk -> {"ok":true,...}
 // A device only ever moves the transfers of its OWN device id (the id comes from the credential, never from the request) and only with the one-time token of that
 // transfer (only its SHA-256 is stored). Answers 503 feature_disabled while the filetransfer sub-switch is off. Handled by rivet/rivet-core (RivetCore\Rmm\Http\DeviceApi::transfer).
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/agent_device_api.php';
 
 ea_dispatch('agent_transfer');

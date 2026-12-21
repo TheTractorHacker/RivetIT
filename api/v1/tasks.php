@@ -18,7 +18,7 @@
 //   GET|POST /tasks/{id}/attachments, GET|DELETE /tasks/{id}/attachments/{file}     files (multipart field "file"); GET one = the download
 // The scope check (api:tasks:read / write / delete by HTTP verb) runs in index.php before this file; the role check below mirrors the
 // web handlers (module_support level 1 read, 2 write, 3 delete).
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once dirname(__DIR__, 2) . '/includes/project_tasks.php';
 

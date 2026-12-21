@@ -6,7 +6,7 @@
 //   -> 404 not_found (credential fine, file not hosted) / 429 rate limited / 503 module off
 // The credential is derived from a still-valid enrollment token for ONE file at ONE version; it does not use up an enrollment. Dispatched from index.php before any
 // authentication or body read (a device is not an api_tokens row).
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__, 2) . '/includes/rmm_linux_store.php';

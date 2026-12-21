@@ -1,7 +1,7 @@
 <?php
 // GET  /api/v1/alerts   - list RMM + backup alerts (combined)
 // POST /api/v1/alerts   - body: {source: 'rmm'|'backup', id: <int>, action: 'acknowledge'|'resolve'}
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 // Require module_rmm_alerts permission (mirrors enforceUserPermission on the web page). An integration client is decided by its scopes

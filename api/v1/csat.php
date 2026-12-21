@@ -1,4 +1,5 @@
 <?php
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 // Public CSAT summary - GET /api/v1/csat. No auth (see the public-endpoint
 // carve-out in index.php). Returns only the aggregate rating a visitor could
 // already infer from a Google review badge - never client names, contact

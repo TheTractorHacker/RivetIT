@@ -94,7 +94,7 @@
  * those belong exclusively to includes/class_rmm_asset_mapper.php.
  */
 
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 // ---------------------------------------------------------------------------
 // Autoloader. index.php pulls in includes/redis_functions.php, which is the only

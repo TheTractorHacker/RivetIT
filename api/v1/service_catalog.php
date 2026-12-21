@@ -1,7 +1,7 @@
 <?php
 // GET  /api/v1/service_catalog.php   active catalog items with their request-form fields, popular + recent item ids
 // POST /api/v1/service_catalog.php   {"catalog_item_id":N,"answers":{"<key>":value},"client_id":N|null} -> raises the ticket
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
 require_once $DOCUMENT_ROOT . '/src/ITSM/ServiceCatalogService.php';

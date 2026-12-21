@@ -7,7 +7,7 @@
 // Read-only rows derived from the older link tables (asset_documents, software_assets, ...) are returned with "derived": true and
 // cannot be deleted here. Record types: asset, software, vendor, document, kb_article, service, network, domain, certificate,
 // credential, contact, location, ticket.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
 
