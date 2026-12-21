@@ -7,6 +7,10 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Push notifications are sent after the response, so submitting a request, approving or completing a task no longer waits for them.
+- API: POST service_catalog accepts an optional request_id, and repeating it returns the first ticket instead of creating another.
+
+### Fixed
 - The API follows the pages: read-only remote management users cannot queue a ClamAV status check.
 
 ### Changed

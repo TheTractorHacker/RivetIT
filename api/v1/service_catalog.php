@@ -1,6 +1,6 @@
 <?php
 // GET  /api/v1/service_catalog.php   active catalog items with their request-form fields, popular + recent item ids
-// POST /api/v1/service_catalog.php   {"catalog_item_id":N,"answers":{"<key>":value},"client_id":N|null} -> raises the ticket
+// POST /api/v1/service_catalog.php   {"catalog_item_id":N,"answers":{"<key>":value},"client_id":N|null,"request_id":"<optional, 8-128 chars>"} -> raises the ticket; the same request_id returns the first answer
 defined('FROM_API') || die();
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
@@ -88,8 +88,33 @@ if ($method === 'POST') {
 
     // Validation, the ticket, the stored answers, the computed risk and the approval hold all happen in the service, which is also
     // the entry point for chat (Slack / Teams). Access was decided above; the service trusts its caller for that.
+    // A repeated submit (a timeout, a double tap) with the same request_id gets the first answer instead of a second ticket.
+    $request_key = (string) ($body['request_id'] ?? $_SERVER['HTTP_IDEMPOTENCY_KEY'] ?? '');
+    $claimed = false;
+    if ($request_key !== '') {
+        if (!\ITFlow\Integration\Idempotency::keyValid($request_key)) {
+            api_error(422, 'request_id must be 8 to 128 characters (letters, digits . _ : ~ = -)');
+        }
+        $hashed = $body;
+        unset($hashed['request_id']);
+        $claim = \ITFlow\Integration\Idempotency::begin($mysqli, -$uid, $request_key, \ITFlow\Integration\Idempotency::requestHash('POST', '/service_catalog', $hashed));
+        if ($claim['state'] === 'replay') {
+            api_response((int) $claim['status'], (array) json_decode((string) $claim['body'], true));
+        }
+        if ($claim['state'] === 'reuse') {
+            api_error(422, 'This request_id was already used for a different request');
+        }
+        if ($claim['state'] === 'busy') {
+            api_error(409, 'This request is still being processed; try again shortly');
+        }
+        $claimed = true;
+    }
+
     $made = $catalog_service->createRequest($item_id, $answers, $client_id, $contact_id, $uid, 'API', 'Requested via the mobile app: ' . (string) $item['name']);
     if (!$made['ok']) {
+        if ($claimed) {
+            \ITFlow\Integration\Idempotency::release($mysqli, -$uid, $request_key);   // nothing was created: the same request_id may be used again
+        }
         if ($made['code'] === 422 && count($made['errors']) > 0 && $made['error'] !== 'client_id does not exist') {
             api_response(422, ['error' => $made['error'], 'errors' => $made['errors']]);
         }
@@ -101,6 +126,10 @@ if ($method === 'POST') {
     $next_num = $made['ticket_number'];
     $assigned = $made['assigned_to'];
     $category = $made['category_id'];
+    if ($claimed) {
+        // the ticket exists: remember the answer now, before the slower follow-up work
+        \ITFlow\Integration\Idempotency::finish($mysqli, -$uid, $request_key, 201, (string) json_encode(['ok' => true, 'ticket_id' => $ticket_id, 'status' => $status_out]));
+    }
 
     // Per-category SLA-exempt / Non-billable (DB 2.6.205), before the SLA engine runs.
     require_once $DOCUMENT_ROOT . '/includes/ticket_category_rules.php';
