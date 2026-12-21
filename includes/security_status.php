@@ -120,3 +120,19 @@ function rivetSecAgentsNeedingUpdate(\mysqli $mysqli, array $clientIds): int
     return (int) rivetSecScalar($mysqli, "SELECT COUNT(*) FROM endpoint_agent_devices d WHERE d.client_id IN ($ids) AND d.revoked_at IS NULL AND d.retired_at IS NULL AND d.link_state <> 'panel'
         AND NOT EXISTS (SELECT 1 FROM rmm_device_state r WHERE r.device_id = d.device_id AND r.capabilities_json LIKE '%\"clamav:status\"%')");
 }
+
+/**
+ * Computers that actually have ClamAV: they reported a version. A computer that only answered "not installed" is not one of them.
+ *
+ * @param list<int> $clientIds the departments the person may see
+ */
+function rivetSecClamavInstalled(\mysqli $mysqli, array $clientIds): int
+{
+    $ids = implode(',', array_map('intval', $clientIds));
+    if ($ids === '') {
+        return 0;
+    }
+
+    return (int) rivetSecScalar($mysqli, "SELECT COUNT(*) FROM security_device_state s JOIN endpoint_agent_devices d ON d.device_id = s.device_id AND d.client_id = s.client_id
+        WHERE s.provider = 'clamav' AND s.installed_version IS NOT NULL AND s.installed_version <> '' AND d.client_id IN ($ids) AND d.revoked_at IS NULL AND d.retired_at IS NULL");
+}

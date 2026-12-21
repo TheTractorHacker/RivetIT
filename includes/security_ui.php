@@ -546,6 +546,9 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $pass = rivetSecLastStatusPass($ctx['mysqli']);
     $o .= '<p class="small text-muted mb-3"><i class="fas fa-sync-alt me-1" aria-hidden="true"></i>ClamAV status pass: ' . ($pass !== null ? 'last ran ' . rmmH(strip_tags(rivetRmmAutoUtc($pass))) . '; it runs every 15 minutes and asks computers that never answered, or last answered over a day ago.' : 'has not run yet (it runs every 15 minutes once ClamAV is switched on and a computer reports ClamAV support).') . '</p>';
     $q = $vm['client_id'] > 0 ? '&client_id=' . $vm['client_id'] : '';
+    if (is_array($cov['by_provider'] ?? null) && isset($cov['by_provider']['clamav'])) {
+        $cov['by_provider']['clamav'] = rivetSecClamavInstalled($ctx['mysqli'], $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients));   // installed, not merely answered
+    }
     $o .= rivetSecOverviewCharts($sev, is_array($fin['by_provider'] ?? null) ? $fin['by_provider'] : [], is_array($cov['by_provider'] ?? null) ? $cov['by_provider'] : [], (int) ($fin['open_total'] ?? 0), $q);
     $ids = [];
     foreach (['top_devices', 'recent_threats'] as $k) {
