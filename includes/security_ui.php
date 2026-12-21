@@ -609,8 +609,10 @@ function rivetSecFindingsView(array $ctx, array $get, int $clientId, bool $threa
     $ids = rivetSecScopeIds($ctx, $clientId);
     $per = count($ids) > 1 ? 150 : 500;
     $items = [];
+    $viewable = [];
     foreach ($ids as $cid) {
-        $q = ['client_id' => (string) $cid, 'limit' => (string) $per];   // the page filters, sorts and pages what Core returns
+        // detections: Core only answers whether this department may be viewed; the list itself is read in full below
+        $q = ['client_id' => (string) $cid, 'limit' => $threats ? '1' : (string) $per];   // the page filters, sorts and pages what Core returns
         $r = rivetSecApi($ctx, 'GET', ['security_findings'], $q);
         if (!$r['ok']) {
             if (count($ids) === 1) {
@@ -620,17 +622,23 @@ function rivetSecFindingsView(array $ctx, array $get, int $clientId, bool $threa
             }
             continue;   // company-wide: a department Core refuses or cannot read is left out, the rest still show
         }
+        $viewable[] = (int) $cid;
+        if ($threats) {
+            continue;
+        }
         $got = is_array($r['data']['items'] ?? null) ? $r['data']['items'] : [];
         $vm['capped'] = $vm['capped'] || count($got) >= $per;
         array_push($items, ...$got);
     }
-    $items = array_values(array_filter($items, static function (array $x) use ($f, $threats): bool {
-        return !$threats || in_array((string) ($x['kind'] ?? ''), RIVET_SEC_THREAT_KINDS, true);
-    }));
+    if ($threats) {
+        $found = rivetSecDetections($ctx['mysqli'], $viewable, RIVET_SEC_THREAT_KINDS, $f['status'] !== '' ? [$f['status']] : ['open', 'acknowledged']);
+        $items = $found['items'];
+        $vm['capped'] = $found['capped'];
+    }
     $rank = array_flip(RIVET_SEC_SEVERITIES);
     usort($items, static fn (array $a, array $b): int => [$rank[$a['severity'] ?? 'info'] ?? 9, (string) ($b['last_seen'] ?? '')] <=> [$rank[$b['severity'] ?? 'info'] ?? 9, (string) ($a['last_seen'] ?? '')]);   // most severe first, newest first
-    $vm['items'] = array_slice($items, 0, 600);
-    $vm['capped'] = $vm['capped'] || count($items) > 600;
+    $vm['items'] = $threats ? $items : array_slice($items, 0, 600);   // detections are never cut here; the list pages them
+    $vm['capped'] = $vm['capped'] || (!$threats && count($items) > 600);
 
     return $vm;
 }
@@ -801,3 +809,4 @@ function rivetSecCfgStatusPill(string $status): string
 
 require_once __DIR__ . '/security_pages.php';
 require_once __DIR__ . '/security_sync.php';
+require_once __DIR__ . '/security_guards.php';

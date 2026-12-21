@@ -25,6 +25,10 @@ $action = rivetRmmAutoStr('action', 40);
 $provider = rivetRmmAutoStr('provider', 20);
 $client = rivetRmmAutoInt('client_id') ?? 0;
 $globalScope = rivetRmmAutoStr('scope', 10) === 'global';   // a company-wide connection (Core rc.88): no department, `scope=global` in the query
+// A department id the person cannot see is refused before anything is read or counted for it.
+if (!rivetSecClientVisible(rivetRmmLogClients($mysqli, $ctx['uid']), $client)) {
+    rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => 'That department was not found.'], '', $ret);
+}
 if ($action === 'set_finding_status') {
     $fid = rivetRmmAutoInt('finding_id') ?? 0;
     $to = rivetRmmAutoStr('status', 20);

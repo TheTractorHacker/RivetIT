@@ -6,6 +6,11 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- Threat detections lists every open detection, and any list that is cut short now says so.
+- New deployment: choosing another department now updates the form. A link to one deployment opens it, Retry is offered for an offline computer and Start for a deployment awaiting approval.
+- Configuration management actions are limited to administrators and managers, and Security actions check the department they name.
+
 ### Added
 - Security connections: a **Sync now** button next to Test connection. It checks the Wazuh manager, matches its agents to computers and reads findings right away (the same work the scheduler does every 15 minutes), then the status card shows the result. Test connection now also stores its health answer, so "Last check" no longer says "never" after a test.
 - The status card reads "Computers matched" as matched of Wazuh agents (as of the last Sync now), and says "Not synced yet" instead of "0 of 0".
