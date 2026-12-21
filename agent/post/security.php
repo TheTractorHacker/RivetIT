@@ -16,6 +16,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/load_user_session.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/vendor/autoload.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/rmm_bootstrap.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_ui.php';
+require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/security_sync.php';
 
 $ctx = rivetRmmAutoPostBegin($mysqli, 'security_config', (int) $session_user_id, (string) $session_name);
 $ctx['mysqli'] = $mysqli;
@@ -156,6 +157,14 @@ if (in_array($action, ['wazuh_sync', 'wazuh_group_create', 'wazuh_group_assign']
     $r = rivetSecApi($ctx, 'POST', ['wazuh', 'groups', $group, 'assign'], [], ['client_id' => $client, 'device_id' => $dev]);
     rivetRmmAutoDone($r, 'Added to the group in Wazuh.', $ret);
 }
+if ($action === 'wazuh_sync_now') {
+    // The scheduler's Wazuh work, now (it acts as the system, so the permission is checked here): administrators who are super administrators, like Test connection.
+    if (empty($session_is_admin) || !rivetSecIsSuperAdmin($mysqli, $ctx['uid'])) {
+        rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Only a super administrator can run the Wazuh sync.'], '', $ret);
+    }
+    $s = rivetSecWazuhSyncNow($mysqli);
+    rivetRmmAutoDone(['ok' => $s['ok'], 'status' => 502, 'data' => [], 'error' => $s['error']], 'Synced. ' . $s['matched'] . ' of ' . $s['agents'] . ' Wazuh agents are matched to a computer; ' . $s['findings'] . ' finding' . ($s['findings'] === 1 ? '' : 's') . ' read.', $ret);
+}
 if (!$globalScope || $provider !== 'wazuh') {
     rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'The security connection is one for the whole company.'], '', $ret);
 }
@@ -235,6 +244,9 @@ switch ($action) {
 
     case 'test_integration':
         $r = rivetSecApi($ctx, 'POST', array_merge($segments, ['test']), $globalScope ? ['scope' => 'global'] : [], $scopeBody);
+        if ($r['ok'] && $globalScope) {
+            rivetSecRecordHealth($mysqli);   // the answer is stored too, so the status card shows when it was checked
+        }
         $st = (string) ($r['data']['status'] ?? '');
         $why = trim((string) ($r['data']['message'] ?? ''));
         // Core says why (not configured / switched off / incomplete / unreachable); show its sentence rather than a bare status word.
