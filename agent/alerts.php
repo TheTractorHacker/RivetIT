@@ -177,7 +177,7 @@ if ($f['group'] !== '') {
             $msg = $shortMsg($a);
             ?>
             <tr id="alert-row-<?= rmmxH($rk) ?>" class="<?= trim($sevRowClass($a['severity'])) ?>" data-source="<?= rmmxH($a['source']) ?>">
-                <td class="checkbox-column"><?php if ($can_ack && $a['status'] !== 'resolved') { ?><input type="checkbox" class="form-check-input alert-chk" data-id="<?= (int) $a['id'] ?>" data-source="<?= rmmxH($a['source']) ?>" data-row="<?= rmmxH($rk) ?>" aria-label="Select this alert"><?php } ?></td>
+                <td class="checkbox-column"><?php if ($can_ack && $a['status'] !== 'resolved') { ?><input type="checkbox" class="form-check-input alert-chk" data-status="<?= rmmxH($a['status']) ?>" data-id="<?= (int) $a['id'] ?>" data-source="<?= rmmxH($a['source']) ?>" data-row="<?= rmmxH($rk) ?>" aria-label="Select this alert"><?php } ?></td>
                 <td><?= rmmxSeverity($a['severity']) ?></td>
                 <td><?= rmmxState(['new' => 'New', 'acknowledged' => 'Acknowledged', 'resolved' => 'Resolved'][$a['status']] ?? $a['status'], $stateTone[$a['status']] ?? 'neutral') ?><?php if ($a['status'] === 'acknowledged' && $a['ack_by']) { ?><div class="small text-muted">by <?= rmmxH($a['ack_by']) ?></div><?php } ?></td>
                 <td style="min-width:9rem"><?php if ($a['subject_url']) { ?><a href="<?= rmmxH($a['subject_url']) ?>" class="rmmx-mono"><?= rmmxH($a['subject']) ?></a><?php } elseif ($a['subject']) { ?><span class="rmmx-mono"><?= rmmxH($a['subject']) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
