@@ -30,7 +30,10 @@ function rivetSecPage(\mysqli $mysqli, int $userId, string $userName, string $fe
 function rivetSecApi(array $ctx, string $method, array $segments, array $query = [], ?array $body = null): array
 {
     try {
-        return rivetRmmAutoApi($ctx['mysqli'], $ctx['uid'], $ctx['name'], $method, $segments, $query, $body);
+        $r = rivetRmmAutoApi($ctx['mysqli'], $ctx['uid'], $ctx['name'], $method, $segments, $query, $body);
+        $r['error'] = rivetSecWording((string) $r['error']);
+
+        return $r;
     } catch (\Throwable $e) {
         error_log('Security call failed: ' . get_class($e) . ': ' . $e->getMessage());
 
@@ -276,7 +279,7 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
         $o .= '<dl class="secx-live mb-0"><div><dt>Status</dt><dd>' . $statusPill . '</dd></div><div><dt>Manager</dt><dd><code>' . $mgr . '</code></dd></div>'
             . '<div><dt>Last check</dt><dd>' . ($h !== null && !empty($h['checked_at']) ? rmmxWhen($h['checked_at']) : '<span class="text-muted">never</span>') . '</dd></div>'
             . '<div><dt>Computers matched</dt><dd>' . $matchedText . '</dd></div>'
-            . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH((string) $h['message']) . '</dd></div>' : '') . '</dl>'
+            . ($h !== null && (string) ($h['message'] ?? '') !== '' ? '<div style="grid-column:1/-1"><dt>Message</dt><dd class="fw-normal">' . rmmH(rivetSecWording((string) $h['message'])) . '</dd></div>' : '') . '</dl>'
             . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
     }
     $o .= '</div></div>';
@@ -562,7 +565,7 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
         $t = '<div class="table-responsive"><table class="table table-vcenter card-table secx-table"><thead><tr><th>Department</th><th>Provider</th><th>State</th><th>Checked</th><th>Message</th></tr></thead><tbody>';
         foreach ($providers as $p) {
             $t .= '<tr><td>' . $cname((int) $p['client_id']) . '</td><td>' . rmmH(ucfirst((string) $p['provider'])) . (empty($p['enabled']) ? ' <span class="text-muted small">(disabled)</span>' : '') . '</td><td>' . rivetSecHealthPill((string) ($p['status'] ?? 'unknown'))
-                . (!empty($p['stale']) ? ' <span class="small text-muted">out of date</span>' : '') . '</td><td>' . rmmxWhen($p['checked_at'] ?? null) . '</td><td class="small secx-wrap">' . rmmH((string) ($p['message'] ?? '')) . '</td></tr>';
+                . (!empty($p['stale']) ? ' <span class="small text-muted">out of date</span>' : '') . '</td><td>' . rmmxWhen($p['checked_at'] ?? null) . '</td><td class="small secx-wrap">' . rmmH(rivetSecWording((string) ($p['message'] ?? ''))) . '</td></tr>';
         }
         $o .= $card('Connections', $t . '</tbody></table></div>');
     }
@@ -720,6 +723,12 @@ function rivetSecAgentsView(array $ctx, int $clientId): array
     $vm = ['error' => '', 'none' => false, 'client_id' => $clientId, 'agents' => [], 'groups' => [], 'capped' => false];
     $ids = rivetSecScopeIds($ctx, $clientId);
     if ($ids === []) {
+        return $vm;
+    }
+    // The same states as the strip and the connection card: without a connection that is switched on there are no agents to ask for.
+    if (in_array(rivetSecWazuhState($ctx['mysqli'], null, false)['key'], ['none', 'off'], true)) {
+        $vm['none'] = true;
+
         return $vm;
     }
     $answered = 0;

@@ -522,13 +522,16 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
 {
     $page = '/agent/security_agents.php';
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
-    $head = $manage ? rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers', 'btn btn-sm btn-outline-secondary', '', 'Match agents to computers by host name' . ($vm['client_id'] > 0 ? ' in this department' : ' across the company') . '. Nothing is created.') : '';
+    $head = $manage && !$vm['none'] ? rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers', 'btn btn-sm btn-outline-secondary', '', 'Match agents to computers by host name' . ($vm['client_id'] > 0 ? ' in this department' : ' across the company') . '. Nothing is created.') : '';
     $o = rivetSecHead($ctx, 'network-wired', 'Managed agents', 'The Wazuh agents of the company and the computers they belong to. Rivet links an agent to a computer only when exactly one computer has the same host name; it never creates a computer and never guesses.', $head);
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
     if ($vm['none']) {
-        return $o . rivetSecEmpty('plug', 'Wazuh is not connected', 'Connect the company\'s Wazuh manager first.', (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Open Security connections</a>' : ''));
+        $wz = rivetSecWazuhState($ctx['mysqli'], null, false);
+
+        return $o . rivetSecEmpty('plug', $wz['key'] === 'off' ? 'Wazuh is switched off' : 'Wazuh is not connected', !empty($GLOBALS['session_is_admin']) ? 'Set up the company\'s Wazuh connection first.' : 'An administrator sets up the company\'s Wazuh connection first.',
+            (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Set up the connection</a>' : ''));
     }
     if ($vm['error'] !== '') {
         return $o . rivetSecAlert($vm['error']);

@@ -255,10 +255,12 @@ function rivetSecTabs(string $entry, array $counts = []): string
         }
         $on = $loc !== null && $loc[0] === $entry && $loc[1] === $t['id'];
         $n = $counts[$t['id']] ?? null;
-        $o .= '<li><a class="secx-tab' . ($on ? ' is-active' : '') . '" href="' . rmmH($url . $carry) . '"' . ($on ? ' aria-current="page"' : '') . '>' . rmmH($label($t)) . ($n !== null ? '<span class="secx-tab-n' . ($n > 0 ? '' : ' is-zero') . '">' . (int) $n . '</span>' : '') . '</a></li>';
+        $o .= '<li><a class="secx-tab' . ($on ? ' is-active' : '') . '" href="' . rmmH($url . $carry) . '"' . ($on ? ' aria-current="page"' : '') . '>' . rmmH($label($t)) . ($n !== null && $n > 0 ? '<span class="secx-tab-n">' . (int) $n . '</span>' : '') . '</a></li>';
     }
 
-    return $o . '</ul></nav>';
+    // on a narrow screen the row scrolls: start it with the open tab in view
+    return $o . '</ul></nav><script nonce="' . rmmH((string) ($GLOBALS['csp_nonce'] ?? '')) . '">(function(){var n=document.currentScript.previousElementSibling,a=n&&n.querySelector(".is-active");if(!a)return;'
+        . 'var nr=n.getBoundingClientRect(),ar=a.getBoundingClientRect();n.scrollLeft+=ar.left-nr.left-(n.clientWidth-ar.width)/2;})();</script>';
 }
 
 /**

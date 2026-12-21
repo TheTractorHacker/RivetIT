@@ -75,7 +75,7 @@ function rivetSecSchedulerNotice(\mysqli $mysqli, array $features = []): string
 function rivetSecWazuhState(\mysqli $mysqli, ?array $health, bool $synced): array
 {
     $enabled = rivetSecScalar($mysqli, "SELECT enabled FROM security_integration WHERE client_id = 0 AND provider = 'wazuh' LIMIT 1");
-    $msg = trim((string) ($health['message'] ?? ''));
+    $msg = rivetSecWording(trim((string) ($health['message'] ?? '')));
     if ($enabled === null) {
         return ['key' => 'none', 'tone' => 'off', 'label' => 'Not configured', 'text' => ''];
     }
