@@ -1,7 +1,7 @@
 <?php
 // POST   /api/v1/auth  -> login (returns token, or requires_2fa: true)
 // DELETE /api/v1/auth  -> logout (revoke token)
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
 

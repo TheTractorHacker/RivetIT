@@ -4,7 +4,7 @@
 // GET    /api/v1/outtakes/{id}          - outtake detail
 // POST   /api/v1/outtakes/{id}/sign     - sign an outtake
 // DELETE /api/v1/outtakes/{id}          - delete an outtake
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 $uid = $api_user_id;

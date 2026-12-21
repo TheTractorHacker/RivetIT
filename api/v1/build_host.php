@@ -1,7 +1,7 @@
 <?php
 // POST /api/v1/build_host/{poll|status|upload|complete}    Authorization: Bearer rbh_<id>_<secret>   (a BUILD HOST token, not an API key)
 // Server half of rivet-core docs/rmm/BUILD_HOST_PROTOCOL.md. JSON in, JSON out. Rules and limits: includes/rmm_build_host.php.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once dirname(__DIR__, 2) . '/vendor/autoload.php';
 require_once dirname(__DIR__, 2) . '/includes/rmm_bootstrap.php';
 require_once dirname(__DIR__, 2) . '/includes/rmm_build_host.php';

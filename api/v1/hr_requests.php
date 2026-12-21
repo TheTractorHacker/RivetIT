@@ -1,7 +1,7 @@
 <?php
 // GET  /api/v1/hr_requests.php   HR requests from the employee portal that the caller may decide (status=pending|approved|rejected|cancelled, default pending)
 // POST /api/v1/hr_requests.php   {"id":N,"decision":"approve"|"reject","template_id":N,"comment":"..."}
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 require_once __DIR__ . '/includes/api_mobile.php';
 require_once $DOCUMENT_ROOT . '/src/Portal/EmployeeHome.php';

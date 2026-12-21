@@ -6,7 +6,7 @@
 // detail page's Schedule section — labeled "Appointment added" there), not the legacy
 // single ticket_schedule/ticket_schedule_end columns on tickets, which are a separate,
 // older single-slot field and would miss anything scheduled through the modern flow.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 $uid = $api_user_id;

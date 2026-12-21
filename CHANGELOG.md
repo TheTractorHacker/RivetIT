@@ -9,6 +9,8 @@ continues unchanged.
 ### Fixed
 - Push notifications are sent after the response, so submitting a request, approving or completing a task no longer waits for them.
 - API: POST service_catalog accepts an optional request_id, and repeating it returns the first ticket instead of creating another.
+- API: opening an endpoint file by its own path (/api/v1/<name>.php) answers 404 with an explanation instead of an empty success.
+- ClamAV list: each row and the State filter use the same five groups as the counts; Scan is offered only where it can run.
 
 ### Fixed
 - The API follows the pages: read-only remote management users cannot queue a ClamAV status check.
@@ -20,6 +22,7 @@ continues unchanged.
 - ClamAV counts only computers that have ClamAV installed, and lists them first.
 
 ### Changed
+- Endpoint agent releases: one row per version and ring instead of one per build, and one Save button for the whole table.
 - Security and Configuration tabs on phones are one row that scrolls sideways and opens on the current tab, and show a number only above zero. Managed agents shows a set-up prompt instead of an error when Wazuh is not connected, and messages say "department".
 - Configuration management is open to managers as well as administrators; through the API it follows the pages' permission rule.
 - Read-only remote management users no longer see or use the ClamAV "Check now" and "Check all computers" actions.

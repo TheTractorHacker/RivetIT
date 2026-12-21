@@ -1003,6 +1003,30 @@ if (isset($_POST['add_agent_release'])) {
         trim((string) ($_POST['min_version'] ?? '0.0.0')) ?: '0.0.0', (string) ($_POST['ring'] ?? 'stable'), ea_post_int('rollout_pct', 0, 100, 0), trim((string) ($_POST['notes'] ?? ''))));
 }
 
+if (isset($_POST['save_agent_releases'])) {
+    validateCSRFToken($_POST['csrf_token']);
+    require_once dirname(__DIR__, 2) . '/includes/rmm_release_rows.php';
+    ['changes' => $changes, 'stale' => $stale] = rivetReleaseChanges($rmm->readModel()->releases(200), is_array($_POST['rel'] ?? null) ? $_POST['rel'] : []);
+    $ok = 0;
+    $fail = [];
+    foreach ($changes as $id => $c) {
+        $r = $ea_admin->updateRelease($ea_who, $id, $c['pct'], $c['active']);
+        $r->ok ? $ok++ : $fail[] = $r->message;
+    }
+    $said = [];
+    if ($ok > 0) {
+        $said[] = $ok . ' release' . ($ok === 1 ? '' : 's') . ' saved.';
+    }
+    if ($fail) {
+        $said[] = 'Not saved: ' . implode('; ', array_unique($fail)) . '.';
+    }
+    if ($stale) {
+        $said[] = 'Not saved, changed by someone else since you loaded the page: ' . implode(', ', array_unique($stale)) . '. Check it and save again.';
+    }
+    flash_alert(nullable_htmlentities($said === [] ? 'Nothing was changed.' : implode(' ', $said)), $fail || $stale ? ($ok ? 'warning' : 'error') : 'success');
+    redirect();
+}
+
 if (isset($_POST['update_agent_release'])) {
     validateCSRFToken($_POST['csrf_token']);
     ea_flash_result($ea_admin->updateRelease($ea_who, intval($_POST['release_id'] ?? 0), ea_post_int('rollout_pct', 0, 100, 0), isset($_POST['active'])));

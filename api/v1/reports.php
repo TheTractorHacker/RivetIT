@@ -1,7 +1,7 @@
 <?php
 // Dispatches GET /api/v1/reports/{report} to the matching file in reports/.
 // $sub is parsed by index.php's router from the path segment after "reports/".
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 if ($method !== 'GET') api_error(405, 'Method not allowed');
 
 require_once __DIR__ . '/includes/api_permissions.php';

@@ -2,7 +2,7 @@
 // GET /api/v1/kb/categories          - list KB categories
 // GET /api/v1/kb/articles            - list KB articles (category_id, client_id, search, page, limit)
 // GET /api/v1/kb/articles/{id}       - KB article detail (content + attachments)
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/api_permissions.php';
 
 if ($method !== 'GET') api_error(405, 'Method not allowed');

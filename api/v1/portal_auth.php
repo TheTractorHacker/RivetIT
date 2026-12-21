@@ -6,7 +6,7 @@
 // portal user (user_type 2), active, not archived, whose contact and department are not archived, with the portal switched on and 2FA
 // honoured. Single sign-on (Microsoft / OIDC / Odoo) accounts have no local password and cannot use this. UNVERIFIED LIVE against a real
 // directory; covered by tests/employee_portal_i32.php on a scratch install.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/portal_api.php';
 require_once $DOCUMENT_ROOT . '/plugins/totp/totp.php';
 require_once $DOCUMENT_ROOT . '/includes/security_crypto.php';

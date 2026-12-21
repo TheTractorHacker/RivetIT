@@ -12,7 +12,7 @@
 //
 // Errors are {"error":{"code","message","correlation_id"}}; X-Correlation-Id is echoed. The caller is the integration client in
 // $integration_client / $integration_scopes (set by index.php); there is no user and no session.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 use ITFlow\Integration\ApiResponse;
 use ITFlow\Integration\DirectoryApi;

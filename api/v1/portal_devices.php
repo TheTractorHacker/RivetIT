@@ -3,7 +3,7 @@
 // GET /api/v1/portal_devices/{id}   -> 200 {device:{...}} | 404 (not theirs, archived, or no such asset)
 // Device facts: name, type, make/model, serial, OS, status, purchase/install date, warranty (date, days left, state), last seen
 // (built-in agent check-in or RMM link, whichever is newer) and restart-pending. No credentials, IPs, notes or logged-in user.
-defined('FROM_API') || die();
+defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 require_once __DIR__ . '/includes/portal_api.php';
 require_once $DOCUMENT_ROOT . '/src/Portal/EmployeeHome.php';
 

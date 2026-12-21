@@ -188,3 +188,44 @@ function rivetSecClamavLine(array $b, bool $admin): string
     return '<p class="mb-3"><strong>ClamAV is installed on ' . $b['installed'] . ' of ' . $b['total'] . ' computers.</strong> <span class="text-muted">' . rmmH(implode(' · ', $parts)) . '</span>'
         . ($admin && $b['update'] > 0 ? ' <a href="/admin/settings_endpoint_agent.php#tab-updates">Agent builds</a>' : '') . '</p>';
 }
+
+/** The five groups and their words, for the State filter and each row. */
+const RIVET_SEC_CLAMAV_STATES = ['healthy' => 'Healthy', 'problem' => 'Installed with a problem', 'missing' => 'Not installed', 'unchecked' => 'Never checked', 'update' => 'Needs agent update'];
+
+/**
+ * What each computer's agent says it can do for ClamAV.
+ *
+ * @param list<int> $deviceIds
+ * @return array<int,array{status:bool,scan:bool}> devices that announced nothing are absent
+ */
+function rivetSecClamavCapabilities(\mysqli $mysqli, array $deviceIds): array
+{
+    $out = [];
+    try {
+        foreach (array_chunk(array_values(array_filter(array_map('intval', $deviceIds))), 500) as $chunk) {
+            $r = mysqli_query($mysqli, 'SELECT device_id, capabilities_json FROM rmm_device_state WHERE device_id IN (' . implode(',', $chunk) . ')');
+            while ($r && ($row = mysqli_fetch_assoc($r))) {
+                $c = (string) $row['capabilities_json'];
+                $out[(int) $row['device_id']] = ['status' => str_contains($c, '"clamav:status"'), 'scan' => str_contains($c, '"clamav:scan"')];
+            }
+        }
+    } catch (\Throwable) {
+        return $out;
+    }
+
+    return $out;
+}
+
+/**
+ * One row of the ClamAV list: its group (the same rule as the counts) and which actions make sense.
+ *
+ * @param array<string,mixed> $d a row of rivetSecClamavView
+ * @param array{status:bool,scan:bool} $can
+ * @return array{state:string,check:bool,scan:bool}
+ */
+function rivetSecClamavRow(array $d, array $can): array
+{
+    $state = rivetSecClamavBucket((bool) $d['reported'], $d['version'] === null ? null : (string) $d['version'], (string) $d['health'], $can['status'], $d['sig_age'] === null ? null : (int) $d['sig_age']);
+
+    return ['state' => $state, 'check' => $can['status'], 'scan' => $can['scan'] && ($state === 'healthy' || $state === 'problem')];
+}
