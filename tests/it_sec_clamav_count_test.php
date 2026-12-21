@@ -15,6 +15,11 @@ $ok(str_contains($line, '1 healthy · 1 not installed') && !str_contains($line, 
 $ok(rivetSecClamavBucket(true, null, 'unknown', true) === 'missing', 'answered, not installed');
 $ok(rivetSecClamavBucket(false, null, null, true) === 'unchecked', 'never checked');
 $ok(rivetSecClamavBucket(false, null, null, false) === 'update', 'agent needs an update');
+$row = static fn (bool $reported, ?string $v, bool $status, bool $scan) => rivetSecClamavRow(['reported' => $reported, 'version' => $v, 'health' => 'ok', 'sig_age' => 10], ['status' => $status, 'scan' => $scan]);
+$ok($row(true, null, true, true) === ['state' => 'missing', 'check' => true, 'scan' => false], 'not installed: check, no scan');
+$ok($row(false, null, false, false) === ['state' => 'update', 'check' => false, 'scan' => false], 'agent too old: neither check nor scan');
+$ok($row(true, '1.5.2', true, true) === ['state' => 'healthy', 'check' => true, 'scan' => true] && $row(true, '1.5.2', true, false)['scan'] === false, 'scan needs ClamAV and a scanning agent');
+$ok(array_keys(RIVET_SEC_CLAMAV_STATES) === ['healthy', 'problem', 'missing', 'unchecked', 'update'], 'the filter offers the same five groups');
 require_once $root . '/includes/security_roles_guard.php';
 $ok(rivetSecApiStatusCheck('POST', ['clamav', 'devices', '5', 'status']) && !rivetSecApiStatusCheck('GET', ['clamav', 'devices', '5', 'status']) && !rivetSecApiStatusCheck('POST', ['clamav', 'devices', '5', 'scan']), 'the status check route is recognised');
 if (getenv('RIVETIT_TEST_DB') === '1') {
