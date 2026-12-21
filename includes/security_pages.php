@@ -103,7 +103,6 @@ function rivetSecSecurityCounts(array $ctx, int $clientId): array
     return $memo[$clientId] = [
         'findings' => isset($fin['open_total']) ? (int) $fin['open_total'] : null,
         'threats' => $open['error'] === '' ? $threats : null,
-        'clamav' => isset($cov['by_provider']) && is_array($cov['by_provider']) ? (int) ($cov['by_provider']['clamav'] ?? 0) : null,
         'quarantine' => $quar['error'] === '' ? count($quar['items']) : null,
     ];
 }
@@ -140,6 +139,9 @@ function rivetSecCfgCounts(array $ctx, int $clientId): array
 function rivetSecCfgSummary(array $ctx, int $clientId): string
 {
     $n = rivetSecCfgCounts($ctx, $clientId);
+    if ($n['approvals'] + $n['drift'] + $n['deployments'] === 0) {
+        return '';   // nothing waiting: four zeros say nothing
+    }
     $q = $clientId > 0 ? '?client_id=' . $clientId : '';
     $base = '/admin/config_';
 
@@ -154,7 +156,36 @@ function rivetSecCfgSummary(array $ctx, int $clientId): string
 /** A Configuration page header: the tab bar with counts, the title, the status strip. */
 function rivetSecCfgHead(array $ctx, int $clientId, string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
 {
-    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rmmxHead($icon, $title, $intro, $actionsHtml) . rivetSecCfgSummary($ctx, $clientId);
+    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml) . rivetSecCfgSummary($ctx, $clientId);
+}
+
+/** The page title with its first sentence; anything longer opens on request, so the content starts near the top. */
+function rivetSecPageHead(string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
+{
+    $cut = strpos($intro, '. ');
+    $short = $cut === false ? $intro : substr($intro, 0, $cut + 1);
+    $more = $cut === false ? '' : trim(substr($intro, $cut + 2));
+
+    return rmmxHead($icon, $title, $short, $actionsHtml)
+        . ($more !== '' ? '<details class="secx-about mb-3"><summary class="small text-muted">About this page</summary><p class="small text-muted mt-1 mb-0">' . rmmH($more) . '</p></details>' : '');
+}
+
+/** One line, only when the Wazuh connection needs attention. */
+function rivetSecConnectionNotice(array $ctx): string
+{
+    $d = rivetSecOverviewData($ctx, 0);
+    $health = null;
+    foreach (is_array($d['providers'] ?? null) ? $d['providers'] : [] as $p) {
+        if (($p['provider'] ?? '') === 'wazuh' && ($health === null || ($p['status'] ?? '') !== 'ok')) {
+            $health = $p;
+        }
+    }
+    $st = rivetSecWazuhState($ctx['mysqli'], $health, true);
+    if (!in_array($st['key'], ['down', 'degraded'], true)) {
+        return '';
+    }
+
+    return '<div class="alert alert-warning py-2" role="status">Wazuh is ' . rmmH(strtolower($st['label'])) . ($st['text'] !== '' ? ': ' . rmmH($st['text']) : '.') . '</div>';
 }
 
 /** A Security page header: the tab bar with counts, the title, the status strip. */
@@ -162,7 +193,7 @@ function rivetSecHead(array $ctx, string $icon, string $title, string $intro = '
 {
     $cid = rivetSecGetClient($ctx);
 
-    return rivetSecTabs('security', rivetSecSecurityCounts($ctx, $cid)) . rmmxHead($icon, $title, $intro, $actionsHtml) . rivetSecSummary($ctx, $cid);
+    return rivetSecTabs('security', rivetSecSecurityCounts($ctx, $cid)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml) . rivetSecConnectionNotice($ctx);
 }
 
 // ---------------------------------------------------------------- A line diff for revisions and drafts
@@ -375,14 +406,11 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
     $o .= rivetSecSchedulerNotice($ctx['mysqli'], ['clamav']);
-    $needUpdate = rivetSecAgentsNeedingUpdate($ctx['mysqli'], $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients));
-    if ($needUpdate > 0) {
-        $o .= '<div class="alert alert-info" role="status">' . $needUpdate . ' computer' . ($needUpdate === 1 ? ' needs' : 's need') . ' an agent update before ' . ($needUpdate === 1 ? 'it' : 'they') . ' can report ClamAV.'
-            . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_endpoint_agent.php#tab-updates">Open the agent builds</a>' : ' An administrator updates the agent.') . '</div>';
-    }
+    $o .= rivetSecClamavLine(rivetSecClamavBreakdown($ctx['mysqli'], $scope = $vm['client_id'] > 0 ? [$vm['client_id']] : array_keys($clients)), !empty($GLOBALS['session_is_admin']));
     $rows = array_map(static function (array $d): array {
-        $d['_state'] = !$d['reported'] ? 'never' : ($d['version'] === null ? 'not_installed' : ($d['health'] === 'ok' ? 'healthy' : ($d['health'] === 'unknown' ? 'unknown' : 'attention')));
-        $d['_stale'] = $d['reported'] && $d['sig_age'] !== null && $d['sig_age'] > 259200 ? 'stale' : '';
+        $d['_stale'] = $d['reported'] && $d['sig_age'] !== null && $d['sig_age'] > RIVET_SEC_SIGNATURES_STALE ? 'stale' : '';
+        // old signatures are a problem here as in the counts above the list
+        $d['_state'] = !$d['reported'] ? 'never' : ($d['version'] === null ? 'not_installed' : ($d['health'] === 'ok' && $d['_stale'] === '' ? 'healthy' : ($d['health'] === 'unknown' ? 'unknown' : 'attention')));
 
         return $d;
     }, $vm['devices']);
@@ -395,7 +423,7 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
         }],
     ] + rivetSecDeptCol($clients) + [
         'version' => ['label' => 'ClamAV', 'sort' => static fn (array $d): string => (string) ($d['version'] ?? ''), 'cell' => static fn (array $d): string => !$d['reported'] ? '<span class="text-muted">-</span>' : ($d['version'] !== null ? rmmH((string) $d['version']) : '<span class="text-muted">Not installed</span>')],
-        'state' => ['label' => 'State', 'sort' => '_state', 'cell' => static fn (array $d): string => !$d['reported'] ? rivetRmmUiPill('off', 'Never checked') : rivetSecHealthPill((string) $d['health'])],
+        'state' => ['label' => 'State', 'sort' => '_state', 'cell' => static fn (array $d): string => !$d['reported'] ? rivetRmmUiPill('off', 'Never checked') : ($d['_state'] === 'attention' && $d['health'] === 'ok' ? rivetRmmUiPill('warn', 'Old signatures') : rivetSecHealthPill((string) $d['health']))],
         'sig' => ['label' => 'Signatures', 'sort' => static fn (array $d): string => $d['sig_age'] === null ? '' : (string) $d['sig_age'], 'cell' => static fn (array $d): string => $d['sig_age'] === null ? '<span class="text-muted">-</span>' : rmmH(rivetSecAge($d['sig_age'])) . ' old' . ($d['sig_age'] > 259200 ? ' ' . rivetRmmUiPill('warn', 'Stale') : '')],
         'last' => ['label' => 'Last reported', 'sort' => static fn (array $d): string => (string) $d['last_seen'], 'cell' => static fn (array $d): string => $d['last_seen'] !== '' ? rmmxWhen($d['last_seen']) : '<span class="text-muted">-</span>'],
         'actions' => ['label' => '', 'class' => 'text-nowrap', 'cell' => static function (array $d) use ($ctx, $return, $manage, $mayCheck): string {
@@ -415,7 +443,7 @@ function rivetSecClamavPage(array $vm, array $ctx, array $clients): string
     ];
 
     return $o . rivetSecList([
-        'base' => $page, 'keep' => ['client_id' => $vm['client_id']], 'rows' => $rows, 'cols' => $cols, 'sort' => ['host', 'ASC'], 'per' => 15, 'search_hint' => 'Search computers, systems, departments',
+        'base' => $page, 'keep' => ['client_id' => $vm['client_id']], 'rows' => $rows, 'cols' => $cols, 'sort' => ['version', 'DESC'], 'per' => 15, 'search_hint' => 'Search computers, systems, departments',
         'search' => static fn (array $d): string => rivetSecSearchText($d, $clients, ['hostname', 'os', 'version']),
         'filters' => [
             'state' => ['label' => 'State', 'get' => '_state', 'options' => $stateLabels],

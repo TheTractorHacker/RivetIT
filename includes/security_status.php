@@ -120,3 +120,71 @@ function rivetSecAgentsNeedingUpdate(\mysqli $mysqli, array $clientIds): int
     return (int) rivetSecScalar($mysqli, "SELECT COUNT(*) FROM endpoint_agent_devices d WHERE d.client_id IN ($ids) AND d.revoked_at IS NULL AND d.retired_at IS NULL AND d.link_state <> 'panel'
         AND NOT EXISTS (SELECT 1 FROM rmm_device_state r WHERE r.device_id = d.device_id AND r.capabilities_json LIKE '%\"clamav:status\"%')");
 }
+
+const RIVET_SEC_SIGNATURES_STALE = 259200;   // seconds: 3 days
+
+/**
+ * Which of five groups a computer is in for ClamAV: healthy, problem (installed, but not reporting ok or with signatures over 3 days old), missing (answered: not installed),
+ * unchecked (can answer, never did) or update (its agent cannot report ClamAV). Each computer is in exactly one.
+ *
+ * @param bool $reported the computer has answered a ClamAV check
+ */
+function rivetSecClamavBucket(bool $reported, ?string $version, ?string $health, bool $agentCanReport, ?int $signatureAge = null): string
+{
+    if ($reported && $version !== null && $version !== '') {
+        // a scanner with old signatures is not healthy (the same 3 days as the MSP edition)
+        return $health === 'ok' && ($signatureAge === null || $signatureAge <= RIVET_SEC_SIGNATURES_STALE) ? 'healthy' : 'problem';
+    }
+    if ($reported) {
+        return 'missing';
+    }
+
+    return $agentCanReport ? 'unchecked' : 'update';
+}
+
+/**
+ * The same numbers for every place that shows them. `installed` is healthy plus problem, out of `total` computers.
+ *
+ * @param list<int> $clientIds the departments the person may see
+ * @return array{total:int,installed:int,healthy:int,problem:int,missing:int,unchecked:int,update:int}
+ */
+function rivetSecClamavBreakdown(\mysqli $mysqli, array $clientIds): array
+{
+    $out = ['total' => 0, 'installed' => 0, 'healthy' => 0, 'problem' => 0, 'missing' => 0, 'unchecked' => 0, 'update' => 0];
+    $ids = implode(',', array_map('intval', $clientIds));
+    if ($ids === '') {
+        return $out;
+    }
+    try {
+        $r = mysqli_query($mysqli, "SELECT s.device_id IS NOT NULL AS reported, s.installed_version, s.service_health, TIMESTAMPDIFF(SECOND, s.signatures_updated_at, UTC_TIMESTAMP()) AS sig_age,
+                EXISTS (SELECT 1 FROM rmm_device_state c WHERE c.device_id = d.device_id AND c.capabilities_json LIKE '%\"clamav:status\"%') AS can_report
+            FROM endpoint_agent_devices d LEFT JOIN security_device_state s ON s.device_id = d.device_id AND s.client_id = d.client_id AND s.provider = 'clamav'
+            WHERE d.client_id IN ($ids) AND d.revoked_at IS NULL AND d.retired_at IS NULL AND d.link_state <> 'panel'");
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            ++$out['total'];
+            ++$out[rivetSecClamavBucket((bool) $row['reported'], $row['installed_version'], $row['service_health'], (bool) $row['can_report'], $row['sig_age'] === null ? null : (int) $row['sig_age'])];
+        }
+    } catch (\Throwable) {
+        return $out;
+    }
+    $out['installed'] = $out['healthy'] + $out['problem'];
+
+    return $out;
+}
+
+/** The headline and the groups, as one line of text. */
+function rivetSecClamavLine(array $b, bool $admin): string
+{
+    if ($b['total'] === 0) {
+        return '<p class="mb-3 text-muted">No computers are enrolled yet.</p>';
+    }
+    $parts = [];
+    foreach (['healthy' => 'healthy', 'problem' => 'installed with a problem', 'missing' => 'not installed', 'unchecked' => 'never checked', 'update' => 'need an agent update'] as $k => $label) {
+        if ($b[$k] > 0) {
+            $parts[] = $b[$k] . ' ' . ($k === 'update' && $b[$k] === 1 ? 'needs an agent update' : $label);
+        }
+    }
+
+    return '<p class="mb-3"><strong>ClamAV is installed on ' . $b['installed'] . ' of ' . $b['total'] . ' computers.</strong> <span class="text-muted">' . rmmH(implode(' · ', $parts)) . '</span>'
+        . ($admin && $b['update'] > 0 ? ' <a href="/admin/settings_endpoint_agent.php#tab-updates">Agent builds</a>' : '') . '</p>';
+}
