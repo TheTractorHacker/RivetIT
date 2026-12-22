@@ -40,9 +40,12 @@ compare() {  # compare <before prefix> <after prefix> <label>
   local part
   # The restore adds empty index.php guards to upload folders (scripts/guard_upload_folders.php). Those alone are not a difference; a missing or
   # changed original still is, and so is any other new file.
-  grep -E '^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .*/index\.php$' "$2.files" > /tmp/guards || true
+  # A restore adds its own guard files to upload folders (empty index.php, .htaccess). A NEW one of those is not a difference; a missing or
+  # changed original still is, and so is any other new file.
+  grep -vxF -f "$1.files" "$2.files" | grep -E '^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .*/index\.php$|  .*/\.htaccess$' > /tmp/guards || true
+  [ -s /tmp/guards ] && echo "NOTE  $3: guard files added by the restore: $(awk '{print $2}' /tmp/guards | tr '\n' ' ')"
   grep -vxF -f /tmp/guards "$2.files" > /tmp/cmp-after || true
-  grep -vxF -f /tmp/guards "$1.files" > /tmp/cmp-before || true
+  cp "$1.files" /tmp/cmp-before
   for part in objects files secret; do
     local x="$1.$part" y="$2.$part"; [ "$part" = files ] && { x=/tmp/cmp-before; y=/tmp/cmp-after; }
     if diff "$x" "$y" >/dev/null; then ok "$3: $part identical ($(wc -l < "$x") lines)"; else fail "$3: $part differ"; diff "$x" "$y" | head -20 || true; fi
@@ -76,5 +79,5 @@ signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser w
   tok="$(grep -o 'name="csrf_token" value="[^"]*"' /tmp/login.html | head -1 | sed 's/.*value="//; s/"$//' || true)"   # absent on some login pages
   sleep 1
   where="$("${c[@]}" --retry 5 --retry-connrefused --retry-delay 3 -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode email=admin@example.test --data-urlencode "password=$pw" --data-urlencode "csrf_token=$tok" --data login= "https://$1/login.php" || true)"
-  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: POST $where (login page HTTP $code)"; sed 's/<[^>]*>/ /g' /tmp/login.html | tr -s ' \n' ' ' | cut -c1-400; systemctl is-active nginx php8.5-fpm mariadb | tr '\n' ' '; echo; ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | head -3; tail -5 "/var/log/nginx/$1.error.log" 2>/dev/null || tail -5 /var/log/nginx/error.log || true;; esac
+  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: POST $where (login page HTTP $code)"; { head -c 600 /tmp/login.html 2>/dev/null || true; echo; }; systemctl is-active nginx php8.5-fpm mariadb | tr '\n' ' '; echo; ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | head -3; tail -5 "/var/log/nginx/$1.error.log" 2>/dev/null || tail -5 /var/log/nginx/error.log || true;; esac
 }
