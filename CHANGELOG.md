@@ -16,6 +16,7 @@ continues unchanged.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
 ### Fixed
+- Command-line update: on a server where the code belongs to an administrator account, the update stops if another account can change files it would load.
 - Android app links: this server now lists the released RivetIT app, and only it.
 - Docker: installing the PHP packages at container start runs as the web user.
 - Updated the bundled HTTP and date libraries (symfony/http-foundation 7.4.27, nesbot/carbon 3.16.1); CI now checks the locked PHP packages for published advisories.
