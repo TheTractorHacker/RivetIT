@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /* Backup dump keeps device_metric_samples' structure but not its rows (it held a PHP worker for minutes: Cloudflare 524).
  * Scratch DB only: DSC_SOCK DSC_DB (name contains 'scratch') [DSC_USER=root]. */
 $dbn = getenv('DSC_DB') ?: ''; if (!str_contains($dbn, 'scratch')) { fwrite(STDERR, "Refusing: scratch database required\n"); exit(2); }

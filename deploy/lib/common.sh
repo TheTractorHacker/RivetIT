@@ -81,6 +81,8 @@ die() {
 # (Only the MariaDB client is exercised by the tests; the MySQL flag set follows its documentation.)
 MYSQL_SANDBOX_ARGS=()
 RIVETIT_PINNED_SQL_MODE='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'
+# The restore tools give the target account to the client with --defaults-file (not --defaults-extra-file): with the latter a ~/.my.cnf of the
+# invoking user overrides the account, and another account would be checked and used.
 mysql_require_sandbox() {
     local help_text
     # No pipe into "grep -q": under pipefail a closed pipe (SIGPIPE) made this fail at random and blame the client.
@@ -126,7 +128,7 @@ _COMMON_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # Throwaway-schema state for the scratch import; cleaned from the single EXIT trap (and INT/TERM, which exit through it).
 _PREFLIGHT_SCRATCH_DEFAULTS=""
-_PREFLIGHT_SCRATCH_OPT=""       # --defaults-file=<f> (the private temporary server: nothing else is read) or --defaults-extra-file=<f> (the operator's own)
+_PREFLIGHT_SCRATCH_OPT=""       # --defaults-file=<f> (the private temporary server: nothing else is read) or --defaults-file=<f> (the operator's own)
 _PREFLIGHT_CTL_DIR=""           # root-only 0700 folder with the temporary server's client.cnf and logs (never owned by the server's OS user)
 _PREFLIGHT_SCRATCH_DB=""
 _PREFLIGHT_CHILD=""
@@ -255,7 +257,7 @@ _preflight_start_temp_instance() {
     trap 'exit 129' HUP   # IT-RT8: a dropped SSH session ends the restore through the exit hooks too
     if _rivetit_is_root; then
         if [[ -n "${target_defaults}" ]]; then
-            datadir="$(mysql --defaults-extra-file="${target_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@datadir' 2>/dev/null || true)"
+            datadir="$(mysql --defaults-file="${target_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@datadir' 2>/dev/null || true)"
         fi
         _preflight_pick_svc_user "${datadir}" || return 1
         svc_user="${_PREFLIGHT_SVC_USER}"
@@ -398,23 +400,23 @@ _restore_account_reason_in() {
     # IT-RT8: plain SHOW GRANTS (the account's own and its roles' lines) PLUS the grants made TO PUBLIC (MariaDB >= 10.11 only; the statement fails on other
     # servers, which have no PUBLIC): FOR CURRENT_USER() left them out, so an account holding only a schema grant looked confined while PUBLIC gave it
     # FILE / CREATE USER / SELECT on mysql.global_priv
-    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
+    mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS' > "${grants_file}" 2>/dev/null || { echo "SHOW GRANTS failed"; return 1; }
     # IT-RT13: parity with the setup wizard (setupCheckRestoreSql): a failure of the PUBLIC statement means "no PUBLIC grants" only where the server cannot have a PUBLIC
     # role (MySQL, MariaDB < 10.11) or on a plain syntax error (1064); on MariaDB >= 10.11 any other failure (a dropped connection, a privilege error) could be hiding
     # table- or routine-level PUBLIC grants, so the restore is refused instead of reading "|| true" as "none"
     local pub_err pub_rc=0 pub_ver pub_vc
-    pub_err="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' 2>&1 >> "${grants_file}")" || pub_rc=$?
+    pub_err="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B --raw -e 'SHOW GRANTS FOR PUBLIC' 2>&1 >> "${grants_file}")" || pub_rc=$?
     if [[ ${pub_rc} -ne 0 && "${pub_err}" != *"ERROR 1064"* ]]; then
-        pub_ver="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
-        pub_vc="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@version_comment' 2>/dev/null | head -n1 || true)"
+        pub_ver="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        pub_vc="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@version_comment' 2>/dev/null | head -n1 || true)"
         if _restore_server_has_public_role "${pub_ver}" "${pub_vc}"; then
             echo "SHOW GRANTS FOR PUBLIC failed (${pub_err:0:120}), so the privileges granted to every account cannot be checked"; return 1
         fi
     fi
     out="$(php "${_COMMON_LIB_DIR}/sql_dump_filter.php" --check-account --target-db="${db}" --deny-schemas-file="${schemas_file}" "${grants_file}" 2>&1)" || { echo "${out}"; return 1; }
-    role="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(CURRENT_ROLE(), '')" 2>/dev/null || true)"
+    role="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(CURRENT_ROLE(), '')" 2>/dev/null || true)"
     if [[ -n "${role}" && "${role}" != "NONE" ]]; then echo "the restore session has an active role (${role}), which carries privileges SHOW GRANTS does not list"; return 1; fi
-    roles="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES' 2>/dev/null || echo 0)"
+    roles="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT COUNT(*) FROM information_schema.APPLICABLE_ROLES' 2>/dev/null || echo 0)"
     if [[ "${roles:-0}" =~ ^[0-9]+$ && "${roles:-0}" -gt 0 ]]; then echo "the restore account can use ${roles} role(s), which carry privileges SHOW GRANTS does not list"; return 1; fi
     extra="$(grep -v -x -F -e information_schema -e performance_schema -e "${db}" -- "${schemas_file}" 2>/dev/null | head -3 | tr '\n' ' ' || true)"
     if [[ -n "${extra// /}" ]]; then echo "the restore account can see other schemas (${extra% }), so it is not limited to '${db}'"; return 1; fi
@@ -427,7 +429,7 @@ _restore_account_reason_in() {
 # own range; 16 MB (the default) when it cannot be read.
 _restore_target_packet() {
     local v
-    v="$(mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.max_allowed_packet' 2>/dev/null | head -n1 || true)"
+    v="$(mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.max_allowed_packet' 2>/dev/null | head -n1 || true)"
     [[ "${v}" =~ ^[0-9]+$ ]] || v=16777216
     [[ "${v}" -ge 1024 ]] || v=1024
     [[ "${v}" -le 1073741824 ]] || v=1073741824
@@ -475,7 +477,7 @@ rivetit_restore_import() {
     local lsep=' '
     # IT-RT11: judged on the first line with its leading blanks removed (" DELIMITER $$" is a client command too), not on the file's first 9 bytes
     [[ "$(head -c 4096 -- "$3" 2>/dev/null | sed -n -e '1{s/^[[:space:]]*//;p;q}' | head -c 9 | tr 'a-z' 'A-Z')" != "DELIMITER" ]] || lsep=$'\n'
-    { printf "DO GET_LOCK('%s', 0);%s" "${lock}" "${lsep}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
+    { printf "DO GET_LOCK('%s', 0);%s" "${lock}" "${lsep}"; cat -- "$3"; } | timeout --kill-after=30 "${limit}" mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" --max-allowed-packet="${pkt}" "$2" &
     _RESTORE_IMPORT_PID=$!
     wait "${_RESTORE_IMPORT_PID}" || rc=$?
     if [[ ${rc} -eq 124 || ${rc} -eq 137 ]]; then
@@ -496,7 +498,7 @@ _restore_kill_import_threads() {
     [[ -n "${1:-}" && "${lock}" =~ ^rivetit_restore_[0-9]+_[0-9]+$ ]] || return 0
     for i in 1 2 3; do
         qrc=0
-        id="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null)" || qrc=$?
+        id="$(timeout 20 mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null)" || qrc=$?
         if [[ ${qrc} -ne 0 ]]; then
             # IT-RT10: the question itself failed (the account is at MAX_USER_CONNECTIONS because the looping thread still holds its slot, the server is at
             # max_connections, the query timed out): that is NOT "nothing holds the lock" - the thread may well still be running. Try again, then say so.
@@ -506,14 +508,14 @@ _restore_kill_import_threads() {
         fi
         failed=0
         [[ "${id}" =~ ^[0-9]+$ ]] || return 0   # nothing holds the lock: the import session is gone
-        timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -e "KILL CONNECTION ${id}" >/dev/null 2>&1 || true
+        timeout 20 mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -e "KILL CONNECTION ${id}" >/dev/null 2>&1 || true
         sleep 1
     done
     if [[ ${failed} -eq 1 ]]; then
         warn "Could not ask the database server whether the import's server thread is still running (the query failed or timed out, e.g. the account is at its connection limit). A looping trigger may still be running: look for it with SHOW PROCESSLIST (the session holding the lock '${lock}') and KILL CONNECTION it before restoring again."
         return 0
     fi
-    left="$(timeout 20 mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null || true)"
+    left="$(timeout 20 mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT IFNULL(IS_USED_LOCK('${lock}'), '')" 2>/dev/null || true)"
     [[ ! "${left}" =~ ^[0-9]+$ ]] || warn "The import's server thread (connection ${left}) could not be killed; kill it by hand (KILL CONNECTION ${left}) before restoring again."
     return 0
 }
@@ -611,12 +613,12 @@ rivetit_backup_dump_check() {
         # die() exits the shell it runs in: probe in a nested subshell first, so an unsuitable client is exit 71 and not a stray exit 1
         ( mysql_require_sandbox ) >/dev/null 2>&1 || exit 71
         mysql_require_sandbox >/dev/null 2>&1
-        mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null || exit 72
-        server_version="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
+        mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null || exit 72
+        server_version="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null | head -n1 || true)"
         local acct_why=""
         if acct_why="$(_restore_account_reason "${defaults_file}" "${db}" "${deny_file}" "${privs_file}" 2>/dev/null)"; then
-            cur_user="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null | head -n1 || true)"
-            binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
+            cur_user="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null | head -n1 || true)"
+            binlog_v="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
             [[ "${binlog_v}" != $'1\t0' ]] || args+=(--binlog-no-trust)
             args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
             [[ -z "${cur_user}" ]] || args+=(--current-user="${cur_user}")
@@ -629,7 +631,7 @@ rivetit_backup_dump_check() {
         # IT-RT14: the target's own schema stays on the deny list; the checker is told its name and lets a CREATE VIEW (only) qualify with it, exact spelling
         # (no second, predictable temp file: the filtered list used to be "${deny_file}.f" in /tmp, which a local account could plant)
         args+=(--own-schema="${db}")
-        [[ "$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && args+=(--own-schema-ci)
+        [[ "$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && args+=(--own-schema-ci)
         # IT-RT14: bounded (the checker reads about 9 MB/s): a stuck or very slow run ends as exit 124, which deploy/backup.sh reports as "the restore check did not complete"
         timeout "${RIVETIT_BACKUP_DUMP_CHECK_TIMEOUT:-1800}" "${php_bin}" -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" "${args[@]}" "${dump}" 2>&1 || rc=$?
         exit "${rc}"
@@ -657,13 +659,13 @@ sql_dump_preflight() {
     # The schemas that exist on the target's server: a view/trigger/routine body in the dump may not name any of them (IT-RT3 M4). The dump's own
     # target schema is on the list too (mysqldump never qualifies a name with it).
     deny_file="$(mktemp)"; register_tmpfile "${deny_file}"
-    mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null \
+    mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SHOW DATABASES' > "${deny_file}" 2>/dev/null \
         || die "Cannot list the schemas on the target server to check the dump against (SHOW DATABASES failed). Nothing in '${db}' was changed."
     # IT-RT5: the filter reads a backslash as an escape and a double quote as a string quote. A target whose global sql_mode has NO_BACKSLASH_ESCAPES or
     # ANSI_QUOTES used to be refused; now every connection of the restore starts from a PINNED session (mysql_require_sandbox: utf8mb4, a plain sql_mode),
     # so the target's own setting cannot change how a dump is read, and the dump itself may only restore the pinned values or set a mode from a short list.
     local target_modes
-    target_modes="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(@@GLOBAL.sql_mode, '|', @@SESSION.sql_mode)" 2>/dev/null)" \
+    target_modes="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(@@GLOBAL.sql_mode, '|', @@SESSION.sql_mode)" 2>/dev/null)" \
         || die "Cannot read the target server's sql_mode. Nothing in '${db}' was changed."
     if [[ "${target_modes%%|*}" == *NO_BACKSLASH_ESCAPES* || "${target_modes%%|*}" == *ANSI_QUOTES* ]]; then
         info "The target's global sql_mode (${target_modes%%|*}) includes NO_BACKSLASH_ESCAPES / ANSI_QUOTES; the restore session overrides it with a pinned sql_mode, so the dump is read the way it was checked."
@@ -683,23 +685,26 @@ sql_dump_preflight() {
         # another DEFINER or one the account has no TRIGGER / CREATE VIEW / CREATE ROUTINE privilege for (the test import runs as the temp server's root and
         # would pass it, then the real import died midway).
         local cur_user
-        cur_user="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null || true)"
+        cur_user="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT CURRENT_USER()' 2>/dev/null || true)"
         confined=1
         # IT-RT8: binary log on + log_bin_trust_function_creators=0 + an account without SUPER (a confined account never has it): a trigger or function in
         # the dump cannot be created by the real import (ERROR 1419 / 1418), which the SUPER-less private test server (no binlog) does not show
         local binlog_v
-        binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
+        binlog_v="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
         [[ "${binlog_v}" != $'1\t0' ]] || filter_args+=(--binlog-no-trust)
+        if [[ -n "${RIVETIT_PREFLIGHT_REQUIRED_PRIVS:-}" ]]; then   # restore scripts: rivetit_require_app_grants asks for these afterwards
+            printf '%s,%s\n' "$(head -n1 "${privs_file}" 2>/dev/null || true)" "${RIVETIT_PREFLIGHT_REQUIRED_PRIVS}" > "${privs_file}.new" && cat "${privs_file}.new" > "${privs_file}"; rm -f "${privs_file}.new"
+        fi
         filter_args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
         [[ -z "${cur_user}" ]] || filter_args+=(--current-user="${cur_user}")
     fi
     # IT-RT6: "/*M!100616" comments are executed only by MariaDB >= 10.6.16; the checker needs to know which server will read the dump.
     local server_version
-    server_version="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null || true)"
+    server_version="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT VERSION()' 2>/dev/null || true)"
     # IT-RT14: the target's own schema stays on the deny list; the checker is told its name and lets a CREATE VIEW (only) qualify with it, with the exact spelling
     # (no predictable "${deny_file}.f" in /tmp any more); a case-insensitive match only where the server folds schema names (lower_case_table_names 1/2)
     filter_args+=(--own-schema="${db}")
-    [[ "$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && filter_args+=(--own-schema-ci)
+    [[ "$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@lower_case_table_names' 2>/dev/null | head -n1 || true)" =~ ^[12]$ ]] && filter_args+=(--own-schema-ci)
     out="$(php -d memory_limit=512M "${_COMMON_LIB_DIR}/sql_dump_filter.php" --deny-schemas-file="${deny_file}" --server-version="${server_version}" --definers-file="${definers_file}" "${filter_args[@]}" "${dump}" 2>&1)" || rc=$?
     if [[ ${rc} -ne 0 ]]; then
         die "Refusing to import ${dump}: ${out:-the dump checker failed (exit ${rc})}. Nothing in '${db}' was changed."
@@ -710,7 +715,7 @@ sql_dump_preflight() {
     # does not exist is created with a warning and then fails every time it is used ("The user specified as a definer does not exist"), so say so now.
     if [[ ${confined} -eq 0 && -s "${definers_file}" ]]; then
         local have_accts missing_d="" dn
-        if have_accts="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(User, '@', LOWER(Host)) FROM mysql.user" 2>/dev/null)"; then
+        if have_accts="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(User, '@', LOWER(Host)) FROM mysql.user" 2>/dev/null)"; then
             while IFS= read -r dn || [[ -n "${dn}" ]]; do
                 [[ -n "${dn}" ]] || continue
                 grep -qxF -- "${dn}" <<<"${have_accts}" || missing_d+="${dn} "
@@ -755,9 +760,9 @@ sql_dump_preflight() {
     fi
     local ident_q="SELECT CONCAT_WS('|', @@hostname, @@port, @@socket, @@datadir)" id_target id_scratch wsrep_t wsrep_s
     local wsrep_q="SHOW GLOBAL STATUS LIKE 'wsrep_cluster_state_uuid'"
-    wsrep_t="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${wsrep_q}" 2>/dev/null | awk '{print $2}' || true)"
+    wsrep_t="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${wsrep_q}" 2>/dev/null | awk '{print $2}' || true)"
     wsrep_s="$(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${wsrep_q}" 2>/dev/null | awk '{print $2}' || true)"
-    id_target="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)|${wsrep_t}"
+    id_target="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)|${wsrep_t}"
     id_scratch="$(mysql "${scratch_opt}=${scratch_defaults}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "${ident_q}" 2>/dev/null || true)"
     [[ -n "${id_scratch}" ]] || die "Cannot connect to the scratch instance. Nothing in '${db}' was changed."
     id_scratch="${id_scratch}|${wsrep_s}"
@@ -783,7 +788,7 @@ sql_dump_preflight() {
     # an rcheck_ name, which the "holds schemas of its own" check above tolerates, so a run that was killed hard (no exit hook) does not block every later restore
     if [[ "${db}" =~ ^[A-Za-z0-9_]{1,64}$ ]]; then
         [[ -z "${_PREFLIGHT_TEMP_PID}" ]] || scratch_name="${db}"
-        tcs="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${db}'" 2>/dev/null | head -n1 || true)"
+        tcs="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e "SELECT CONCAT(DEFAULT_CHARACTER_SET_NAME, ' ', DEFAULT_COLLATION_NAME) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${db}'" 2>/dev/null | head -n1 || true)"
         if [[ "${tcs}" =~ ^([a-z0-9_]+)\ ([A-Za-z0-9_]+)$ ]]; then
             tcol="${BASH_REMATCH[2]}"; cs_clause=" CHARACTER SET ${BASH_REMATCH[1]} COLLATE ${tcol}"
         fi
@@ -1883,6 +1888,138 @@ rivetit_sync_uploads() {
     success "uploads/ restored."
 }
 
+# ---------------------------------------------------------------------------
+# Restore helpers shared by restore.sh and restore_admin_zip.sh (lib/sql_restore.php, lib/upload_guard.php)
+# ---------------------------------------------------------------------------
+
+# rivetit_work_dir: a root-only folder (RIVETIT_WORK_DIR) for everything a restore generates. Nothing from an archive is unpacked into it.
+RIVETIT_WORK_DIR=""
+rivetit_work_dir() {
+    [[ -z "${RIVETIT_WORK_DIR}" ]] || return 0
+    RIVETIT_WORK_DIR="$(mktemp -d)"
+    chmod 700 "${RIVETIT_WORK_DIR}"
+    register_tmpfile "${RIVETIT_WORK_DIR}"
+}
+
+# rivetit_check_archive TARGZ: a deploy/backup.sh archive holds only plain files and folders, under the names backup.sh gives them. Call
+# BEFORE unpacking; stops otherwise.
+rivetit_check_archive() {
+    local names types why
+    names="$(tar --quoting-style=escape -tzf "$1")" && types="$(tar --quoting-style=escape -tvzf "$1" | cut -c1)" \
+        || die "Cannot read the list of files in the backup archive. Nothing was changed."
+    why="$(paste -d ' ' <(printf '%s\n' "${types}") <(printf '%s\n' "${names}") | awk '
+        { type = substr($0, 1, 1); name = substr($0, 3); sub(/^\.\//, "", name); inner = "/" name "/" }
+        # "h" is a hard link: inside uploads/ it restores as a copy (tar cannot point it outside the unpacked files)
+        type != "-" && type != "d" && !(type == "h" && name ~ /^uploads\/./) { print "\"" name "\" is not a plain file or folder"; exit }
+        substr(name, 1, 1) == "/" || index(inner, "/../") { print "\"" name "\" is not a path inside the archive"; exit }
+        name ~ /^uploads\/./ || (type == "d" && (name == "" || name == "uploads" || name == "uploads/")) { next }
+        type == "-" && (name ~ /^[^\/]+\.sql$/ || name == "backup-manifest.json" || name == "table-snapshot.json" || name ~ /^rmm-postgres[A-Za-z0-9._-]*\.dump$/) { next }
+        { print "\"" name "\" is not something a backup holds"; exit }')"
+    [[ -z "${why}" ]] || die "This archive did not pass the restore input checks: ${why}. Nothing was changed. (A link inside uploads/ also stops a restore: unpack the archive by hand, remove it, and pack it again.)"
+}
+
+# rivetit_refuse_system_database DB: the server's own databases are never a restore target.
+rivetit_refuse_system_database() {
+    case "${1,,}" in
+        mysql|sys|information_schema|performance_schema) die "'$1' is a database of the server itself, never a restore target. Check \$database in config.php. Nothing was changed." ;;
+    esac
+}
+
+# rivetit_prepare_dump DUMP WORKDIR: MariaDB and MySQL write DEFINER=`user`@`host` into views, triggers, routines and events; on a new server that
+# account does not exist, and keeping another account's definer needs SET USER. Writes WORKDIR/restore.prepared (those headers, never data, now
+# name CURRENT_USER) and WORKDIR/restore.inventory.json (what the dump creates). The prepared file is what gets checked and imported.
+rivetit_prepare_dump() {
+    info "Reading $(basename "$1")..."
+    php -d memory_limit=1G "${_COMMON_LIB_DIR}/sql_restore.php" prepare "$1" "$2/restore.prepared" "$2/restore.inventory.json" \
+        || die "Could not read the database dump (see above). Nothing was changed: the database and uploads/ are as they were."
+}
+
+# rivetit_check_objects DEFAULTS_FILE DB WORKDIR SNAPSHOT: what the backup lists (the dump's CREATE statements and, when it has one, its table
+# snapshot) and DB does not have. Prints it; non-zero when anything is missing or the check cannot run.
+rivetit_check_objects() {
+    local actual
+    actual="$(php "${_COMMON_LIB_DIR}/sql_restore.php" query objects | mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" \
+        || return 1
+    php "${_COMMON_LIB_DIR}/sql_restore.php" check "$3/restore.inventory.json" "--snapshot=$4" <<< "${actual}"
+}
+
+# rivetit_require_app_grants DEFAULTS_FILE DB: the instance's database account must hold on its own database what deploy/install.sh grants.
+# Nothing is granted here: the command to run is printed and the restore stops. Call after every other check, before anything changes.
+rivetit_require_app_grants() {
+    local defaults_file="$1" db="$2" grants account sql
+    grants="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SHOW GRANTS")" \
+        && account="$(mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SELECT CURRENT_USER()")" \
+        && sql="$(php "${_COMMON_LIB_DIR}/sql_restore.php" grant-sql "${db}" "${account}" <<< "${grants}")" \
+        || die "Could not check the database account's privileges on '${db}'. Nothing was changed."
+    [[ -n "${sql}" ]] || return 0
+    [[ "${account}${db}" != *[\'\\]* ]] || die "Database account '${account}' lacks privileges on '${db}'. Grant what deploy/install.sh grants, then run the restore again. Nothing was changed."
+    die "Database account '${account}' lacks privileges on '${db}' that this release needs. Nothing was changed. On the database server, run:
+  sudo mysql -e '${sql}'
+then run the restore again."
+}
+
+# rivetit_prepare_uploads DIR WORKDIR: decides, on the unpacked private copy and before anything is changed, which uploads are restored (by name
+# only). Files that could run are set aside; rivetit_publish_quarantine keeps them next to the restore log (${LOG_FILE}) once the restore goes
+# ahead. Guard files from the archive are not used. Sets RIVETIT_SKIPPED_UPLOADS; the known guards go to WORKDIR/upload-guards.json.
+RIVETIT_SKIPPED_UPLOADS=""
+RIVETIT_QUARANTINE_DIR=""
+rivetit_prepare_uploads() {
+    [[ -d "$1" && ! -L "$1" ]] || die "uploads in the backup is not a directory. Nothing was changed."
+    RIVETIT_QUARANTINE_DIR="${LOG_FILE%.log}-quarantine/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json" "$2/quarantine")" \
+        || die "Could not check the uploads in the backup (see above). Nothing was changed: the database and uploads/ are as they were."
+}
+
+rivetit_publish_quarantine() {
+    [[ -d "$1/quarantine" ]] || return 0
+    ( umask 077; mkdir -p -- "$(dirname "${RIVETIT_QUARANTINE_DIR}")" && cp -a -- "$1/quarantine" "${RIVETIT_QUARANTINE_DIR}" ) \
+        || die "Could not write the quarantine folder ${RIVETIT_QUARANTINE_DIR}. The database and uploads/ are as they were."
+    rivetit_report_skipped_uploads
+}
+
+# rivetit_prepare_upload_tool APP_DIR: the guard files are written by a copy of the tooling the web user can read (the script may run from a
+# folder it cannot, such as a clone under /root). Checked, with the destination, BEFORE anything is replaced.
+RIVETIT_UPLOAD_TOOL_DIR=""
+rivetit_prepare_upload_tool() {
+    local dest="$1/uploads" probe
+    [[ ! -L "${dest}" ]] || die "${dest} is a symlink; refusing to restore uploads through it. Nothing was changed."
+    RIVETIT_UPLOAD_TOOL_DIR="$(mktemp -d)"; register_tmpfile "${RIVETIT_UPLOAD_TOOL_DIR}"; chmod 755 "${RIVETIT_UPLOAD_TOOL_DIR}"
+    install -m 0644 "${_COMMON_LIB_DIR}/upload_guard.php" "${_COMMON_LIB_DIR}/uploads.htaccess" "${RIVETIT_UPLOAD_TOOL_DIR}/"
+    probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"
+    ( as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" columns-query > /dev/null && as_app_user "$1" test -w "${probe}" ) \
+        || die "The web user cannot write the upload guard files into ${dest} (it must be able to write there and to read a temporary folder under ${TMPDIR:-/tmp}). Nothing was changed."
+}
+
+rivetit_report_skipped_uploads() {
+    [[ -n "${RIVETIT_SKIPPED_UPLOADS}" ]] || return 0
+    local name reason
+    warn "Not put back into uploads/, kept in ${RIVETIT_QUARANTINE_DIR} (same relative paths):"
+    while IFS=$'\t' read -r name reason; do
+        warn "  ${name} (${reason})"
+    done <<< "${RIVETIT_SKIPPED_UPLOADS}"
+}
+
+# rivetit_report_quarantine_records DEFAULTS_FILE DB: which records point at the quarantined files (best effort, after the import).
+rivetit_report_quarantine_records() {
+    [[ -n "${RIVETIT_SKIPPED_UPLOADS}" && -d "${RIVETIT_QUARANTINE_DIR}" ]] || return 0
+    local columns sql name record
+    columns="$(php "${_COMMON_LIB_DIR}/upload_guard.php" columns-query | mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" || return 0
+    sql="$(php "${_COMMON_LIB_DIR}/upload_guard.php" records-query "${RIVETIT_QUARANTINE_DIR}" <<< "${columns}")" || return 0
+    mysql --defaults-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2" <<< "${sql}" | while IFS=$'\t' read -r name record; do
+        warn "  quarantined ${name//[^[:print:]]/?} belongs to ${record}"
+    done || true
+}
+
+# rivetit_write_upload_guards APP_DIR WORKDIR: the guard files (index.php, .htaccess), written by the tooling as the web user after the copy.
+rivetit_write_upload_guards() {
+    local stage
+    [[ -n "${RIVETIT_UPLOAD_TOOL_DIR}" ]] || rivetit_prepare_upload_tool "$1"
+    stage="$(mktemp -d)"; register_tmpfile "${stage}"; chmod 755 "${stage}"
+    if [[ -f "$2/upload-guards.json" ]]; then install -m 644 "$2/upload-guards.json" "${stage}/guards.json"; fi
+    as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" guards "$1/uploads" "${stage}/guards.json" \
+        || die "uploads/ was copied but its guard files could not be written. Fix the cause and run the restore again before using the site."
+}
+
 # apply_settings_enc_key(config_file, key): rewrites config.php's
 # $config_settings_enc_key line in place to `key` (typically
 # MANIFEST_SETTINGS_ENC_KEY from read_manifest_dir above), so every secret
@@ -2103,4 +2240,66 @@ rivetit_ae_decrypt() {
         rm -f "${outdir}/combined.tar.gz"
     done
     echo "Decryption failed (wrong passphrase or damaged archive)." >&2; return 1
+}
+
+# verify_signin_page DOMAIN PORT [OTHER_PORT...]: open https://DOMAIN/login.php once, from this server, on the local PORT nginx should serve
+# it on (443; 8443 behind a reverse proxy). An install that nobody can sign in to must not report success: nginx keeps serving what it had
+# when it cannot bind a port (another program on any address of that port is enough). A certificate browsers do not trust is only noted.
+verify_signin_page() {
+    local domain="$1" port="$2"
+    shift 2
+    if ! command -v curl >/dev/null 2>&1; then
+        warn "curl is not installed, so the sign-in page was not checked: open https://${domain}/login.php yourself."
+        return 0
+    fi
+    local url="https://${domain}/login.php" body code="" try p holder
+    local -a to=(--noproxy '*' --connect-to "${domain}:443:127.0.0.1:${port}" --max-time 20)
+    body="$(mktemp)"
+    for try in 1 2 3; do
+        code="$(curl -ksS "${to[@]}" -o "${body}" -w '%{http_code}' "${url}" 2>/dev/null)" || true
+        if [[ "${code}" == 200 ]] && grep -qiE 'name="(password|login)"|sign in' "${body}"; then
+            rm -f "${body}"
+            success "The sign-in page answers at ${url} (checked from this server, port ${port})."
+            if ! curl -sS "${to[@]}" -o /dev/null "${url}" >/dev/null 2>&1; then
+                warn "The certificate on port ${port} is not trusted (self-signed or from an unknown authority): browsers will warn until a trusted one is in place. Behind a reverse proxy this is expected."
+            fi
+            return 0
+        fi
+        [[ "${try}" -eq 3 ]] || sleep 2
+    done
+    rm -f "${body}"
+    for p in "${port}" "$@"; do
+        holder="$(ss -Hltnp "sport = :${p}" 2>/dev/null | grep -oE '\("[^"]+",pid=[0-9]+' | grep -v '^("nginx"' | cut -d'"' -f2 | sort -u | paste -sd, -)" || true
+        if [[ -n "${holder}" ]]; then
+            die "The sign-in page does not answer at ${url}: port ${p} is already used by ${holder}, so nginx cannot open it. See 'sudo ss -ltnp \"sport = :${p}\"', stop or move that program, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
+        fi
+    done
+    if [[ -z "$(ss -Hltn "sport = :${port}" 2>/dev/null)" ]]; then
+        die "The sign-in page does not answer at ${url}: nothing is listening on port ${port}. See 'journalctl -u nginx' and /var/log/nginx/error.log (look for 'bind()'), fix it, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
+    fi
+    die "The sign-in page does not answer at ${url} (port ${port} returned HTTP ${code:-nothing}). See /var/log/nginx/error.log and the PHP-FPM log, fix the error, then open ${url}. This install is NOT complete."
+}
+
+# db_account_reusable APP_DIR NAME [CONFIG_GLOB]: before install.sh gives an EXISTING database or user NAME a new password (a re-run after
+# a failure), make sure nothing else uses them: no other instance's config.php names them, the account has no rights anywhere else and no
+# open connection, and the database is empty. Stops with the reason; changes nothing. NAME is [a-z0-9_] only.
+db_account_reusable() {
+    local app="$1" name="$2" glob="${3:-/var/www/*/config.php}" f grants line scope
+    # shellcheck disable=SC2086
+    for f in ${glob}; do
+        [[ -f "${f}" && "${f%/config.php}" != "${app%/}" ]] || continue
+        if grep -qE "^[[:space:]]*\\\$(dbusername|database)[[:space:]]*=[[:space:]]*['\"]${name}['\"]" "${f}"; then
+            die "The database or user '${name}' is used by ${f}. Pick another with --db-name; nothing was changed."
+        fi
+    done
+    grants="$(mysql -u root -N -r -e "SHOW GRANTS FOR '${name}'@'localhost'" 2>/dev/null || true)"
+    while IFS= read -r line; do
+        [[ "${line}" == "GRANT "* && "${line}" != "GRANT USAGE ON *.*"* ]] || continue
+        scope="${line#* ON }"; scope="${scope%% TO *}"; scope="${scope//\\/}"
+        [[ "${scope}" == "\`${name}\`."* ]] || die "The database user '${name}' already exists with rights beyond '${name}' (${line%% IDENTIFIED*}), so another application may use it. Pick another --db-name, or remove that user yourself; nothing was changed."
+    done <<<"${grants}"
+    [[ "$(mysql -u root -N -e "SELECT COUNT(*) FROM information_schema.processlist WHERE user = '${name}'")" == 0 ]] \
+        || die "The database user '${name}' has open connections, so something is using it. Stop that first, or pick another --db-name; nothing was changed."
+    [[ "$(mysql -u root -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${name}'")" == 0 ]] \
+        || die "The database '${name}' already has tables but ${app} has no config.php, so it may hold data. Pick another --db-name, or drop it yourself if it is a failed install's leftover; nothing was changed."
 }

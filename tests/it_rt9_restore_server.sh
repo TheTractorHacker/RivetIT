@@ -39,7 +39,7 @@ register_exit_hook cleanup
 export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$W" TMPDIR="$W/tmp" RIVETIT_RESTORE_TMPDIR="$W"
 mysql_require_sandbox
 nthreads(){ $R -N -B -e "SELECT COUNT(*) FROM information_schema.PROCESSLIST WHERE USER='rt9app' AND COMMAND='Query'"; }
-nclient(){ pgrep -u "$(id -u)" -f -- "(mariadb|mysql) .*--defaults-extra-file=$W/app.cnf" | wc -l; }
+nclient(){ pgrep -u "$(id -u)" -f -- "(mariadb|mysql) .*--defaults(-extra)?-file=$W/app.cnf" | wc -l; }
 
 # ---- the import's server thread is killed by its lock, whatever its TIME ------------------------------------------------------------------------------------
 cat > "$W/loop.sql" <<'SQL'

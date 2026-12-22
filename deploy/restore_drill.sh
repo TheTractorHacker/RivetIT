@@ -103,6 +103,7 @@ if ! aeerr="$(rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${WORK}"
     drill_fail "${NAME} could not be authenticated, decrypted and unpacked: ${aeerr:-damaged archive}"
 fi
 [[ -z "${aeerr}" ]] || warn "${aeerr}"
+( rivetit_check_archive "${COMBINED}" ) || drill_fail "${NAME} did not pass the restore input checks (see above)"
 UNPACKED="${WORK}/unpacked"; mkdir -p "${UNPACKED}"
 tar -xzf "${COMBINED}" -C "${UNPACKED}" --no-same-owner --no-same-permissions
 shred -u "${COMBINED}" 2>/dev/null || rm -f "${COMBINED}"

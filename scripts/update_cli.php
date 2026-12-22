@@ -37,7 +37,8 @@ putenv('GIT_CONFIG_KEY_4=credential.helper');      putenv('GIT_CONFIG_VALUE_4=')
 // when .git or its config is not owned by this user or is group/other-writable, or the config names a command (releaseGitRepoGuard()).
 
 require_once "../config.php";
-require_once "../functions.php";
+// This script repairs an unfinished package step, so it has to start without a loadable vendor/.
+define('RIVETIT_VENDOR_OPTIONAL', true);
 
 // A function to print the help message so that we don't duplicate it
 function printHelp() {
@@ -47,6 +48,7 @@ function printHelp() {
     echo "  --update        Perform a git pull to update the application.\n";
     echo "  --force_update  Perform a git fetch and hard reset to the release channel's branch.\n";
     echo "  --update_db     Update the database structure to the latest version.\n";
+    echo "  --preflight     Check that the database account can take updates, changing nothing.\n";
     echo "\nIf no options are provided, a standard update (git pull) is performed.\n";
 }
 
@@ -55,11 +57,12 @@ $allowed_options = [
     'help',
     'update',
     'force_update',
-    'update_db'
+    'update_db',
+    'preflight'
 ];
 
 // Parse command-line options
-$options = getopt('', ['update', 'force_update', 'update_db', 'help']);
+$options = getopt('', ['update', 'force_update', 'update_db', 'preflight', 'help']);
 
 // Check for invalid options by comparing argv against allowed options
 $argv_copy = $argv;
@@ -94,6 +97,20 @@ if (isset($options['help'])) {
 if (count($options) === 0) {
     $options['update'] = true;
 }
+
+// Checked before anything changes, and ahead of functions.php (which may load code an old PHP cannot). Before a pull the problem is just
+// reported. Before database steps (the first update to this release runs this file only from here on: the old updater has already
+// pulled) it also checks PHP and says how to go back.
+require_once __DIR__ . '/../includes/db_privileges.php';
+if (isset($options['preflight']) || isset($options['update']) || isset($options['force_update']) || isset($options['update_db'])) {
+    $problem = isset($options['update_db']) ? updatePreflight($mysqli, dirname(__DIR__), true) : dbPrivilegeProblem($mysqli);
+    if ($problem !== '') {
+        fwrite(STDERR, $problem . "\n");
+        exit(3);
+    }
+}
+
+require_once "../functions.php";
 
 // If "update" or "force_update" is requested
 if (isset($options['update']) || isset($options['force_update'])) {
@@ -130,7 +147,10 @@ if (isset($options['update']) || isset($options['force_update'])) {
 if (isset($options['update_db'])) {
     // Before any database step: the RivetCore on disk must be the one this code was built for.
     require_once __DIR__ . '/../includes/composer_install.php';
-    if (($core_problem = rivetit_core_version_problem(dirname(__DIR__))) !== '') {
+    $core_problem = !defined('RIVETIT_VENDOR_LOADED')
+        ? 'The PHP packages could not be loaded. Run "php scripts/update_cli.php --update", then run this again.'
+        : rivetit_core_version_problem(dirname(__DIR__));
+    if ($core_problem !== '') {
         fwrite(STDERR, "The database was not updated. " . $core_problem . "\n");
         exit(1);
     }
@@ -169,6 +189,13 @@ if (isset($options['update_db'])) {
     $result = mysqli_query($mysqli, "SELECT config_current_database_version FROM settings LIMIT 1");
     $row = mysqli_fetch_assoc($result);
     $new_db_version = $row['config_current_database_version'];
+
+    // An installation set up before databases were marked as its own gets the mark now, so a restore over it asks nothing. Only after an
+    // update that really finished.
+    if ($core_migrations['ok'] && $new_db_version === $latest_db_version) {
+        require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+        rivetDatabaseAdopt($mysqli, (string) ($installation_id ?? ''));
+    }
 
     if ($old_db_version !== $latest_db_version) {
         echo "Database updated from version $old_db_version to $new_db_version.\n";

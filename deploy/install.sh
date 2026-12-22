@@ -54,7 +54,7 @@ PHP_SOCK="/run/php/php${PHP_VERSION}-fpm.sock"
 # but installing it here means a fresh install gets full functionality by
 # default instead of a silent degrade nobody notices. All are near-universally preinstalled/packaged on Ubuntu, but are
 # listed explicitly so a minimal/container base image still works.
-REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw fail2ban git composer openssl unattended-upgrades gettext-base rsync redis-server poppler-utils util-linux cron)
+REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw fail2ban git composer openssl unattended-upgrades gettext-base rsync redis-server poppler-utils util-linux cron curl iproute2)
 
 # poppler-utils (pdfinfo/pdftoppm/pdftotext/pdftohtml) and util-linux (prlimit) are run by the Training PDF
 # lessons and the KB PDF import; without them every PDF upload fails with "not a readable PDF".
@@ -683,15 +683,9 @@ record_web_user() {
 setup_upload_dirs() {
     info "Ensuring uploads/ and backups/ directories exist..."
     local d
+    # Only the folders: set_file_permissions() adds the index.php placeholders once the tree belongs to the web user.
     for d in "${UPLOAD_SUBDIRS[@]}"; do
         mkdir -p "${APP_DIR}/uploads/${d}"
-        # Placeholder that denies directory listing — already tracked in
-        # git for every directory except uploads/contracts (see
-        # .gitignore), so only create it when actually missing.
-        # IT-RT19: created by the web user (runuser), never by root by name inside a tree the web user owns (a planted symlink would be followed).
-        if [[ ! -e "${APP_DIR}/uploads/${d}/index.php" && ! -L "${APP_DIR}/uploads/${d}/index.php" ]]; then
-            ( cd / && runuser -u www-data -- touch "${APP_DIR}/uploads/${d}/index.php" ) || warn "Could not create ${APP_DIR}/uploads/${d}/index.php."
-        fi
     done
     mkdir -p "${APP_DIR}/backups"
 }
@@ -708,7 +702,8 @@ install_fix_config_perms() {
 set_file_permissions() {
     info "Setting ownership (www-data:www-data) and permissions under ${APP_DIR}..."
     chown -R www-data:www-data "${APP_DIR}"
-    # IT-RT20: on a fresh install setup_upload_dirs runs BEFORE this chown (the dirs were still root-owned, so the placeholder could not be created): create it now, as the web user.
+    # IT-RT19/RT20: the listing-denying index.php placeholders (most are tracked in git; the installer does not copy uploads/) are created by the web
+    # user, never by root by name inside a tree the web user owns (a planted symlink would be followed).
     local _pd
     for _pd in "${UPLOAD_SUBDIRS[@]}"; do
         if [[ -d "${APP_DIR}/uploads/${_pd}" && ! -L "${APP_DIR}/uploads/${_pd}" && ! -e "${APP_DIR}/uploads/${_pd}/index.php" && ! -L "${APP_DIR}/uploads/${_pd}/index.php" ]]; then
@@ -727,6 +722,9 @@ set_file_permissions() {
         # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
         [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
+    # Where a restore from the setup wizard (the web user) puts files that do not belong in uploads/: outside the web root, private to it.
+    [[ -d /var/lib/rivetit ]] || install -d -m 0755 /var/lib/rivetit
+    install -d -m 0700 -o www-data -g www-data /var/lib/rivetit/restore-quarantine
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
     # top of the 640 these files already have from the chmod above — a
@@ -762,6 +760,14 @@ provision_database() {
         return 0
     fi
 
+    # No config.php: a new install, or a re-run after one that failed before writing it. A user or database left by that run gets the new
+    # password and grants, but only when nothing else is using them.
+    local existing
+    existing="$(mysql -u root -N -e "SELECT (SELECT COUNT(*) FROM mysql.user WHERE user = '${DB_NAME}') + (SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '${DB_NAME}')")"
+    [[ "${existing}" == 0 ]] || db_account_reusable "${APP_DIR}" "${DB_NAME}"
+    # "_" is a wildcard in a grant's database name (ex_com would also cover exacom): escape it.
+    local db_grant="${DB_NAME//_/\\_}"
+
     info "Provisioning MariaDB database and user '${DB_NAME}'..."
 
     local defaults_file
@@ -785,6 +791,8 @@ EOF
     # — and because db.sql's own CREATE TABLE statements need them for this
     # initial import. Deliberately NOT granted: anything on *.*, and no
     # SUPER/FILE/PROCESS/GRANT OPTION. The user is bound to 'localhost' only.
+    # CREATE VIEW: RivetCore migration 0047 and the rpt_* views of DB 2.6.210/2.6.238; SHOW VIEW: backups dump the views and
+    # Administration > Reporting reads their definitions. No migration creates triggers, routines or events.
     mysql --defaults-extra-file="${defaults_file}" <<SQL || die "Database/user provisioning failed for '${DB_NAME}'."
 CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
 CREATE USER IF NOT EXISTS '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
@@ -797,9 +805,13 @@ CREATE USER IF NOT EXISTS '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}
 -- diverge. ALTER USER unconditionally syncs it to what config.php is
 -- about to be written with, making this self-healing on retry.
 ALTER USER '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES ON \`${DB_NAME}\`.* TO '${DB_NAME}'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES, CREATE VIEW, SHOW VIEW ON \`${db_grant}\`.* TO '${DB_NAME}'@'localhost';
 FLUSH PRIVILEGES;
 SQL
+    # a wildcard grant an earlier installer made for this same user is replaced by the escaped one above
+    if [[ "${db_grant}" != "${DB_NAME}" ]] && mysql -u root -N -r -e "SHOW GRANTS FOR '${DB_NAME}'@'localhost'" | grep -qF "ON \`${DB_NAME}\`.*"; then
+        mysql -u root -e "REVOKE ALL PRIVILEGES ON \`${DB_NAME}\`.* FROM '${DB_NAME}'@'localhost'"
+    fi
 
     success "Database '${DB_NAME}' and user '${DB_NAME}'@'localhost' are ready."
 }
@@ -1497,7 +1509,7 @@ run_db_migrations() {
     local i out
     for (( i = 1; i <= 200; i++ )); do
         if ! out="$( cd "${APP_DIR}/scripts" && sudo -u www-data php update_cli.php --update_db 2>&1 )"; then
-            warn "update_cli.php --update_db failed: ${out}"
+            error "update_cli.php --update_db failed: ${out}"
             return 1
         fi
         if grep -q "already at the latest version" <<<"${out}"; then
@@ -1505,7 +1517,7 @@ run_db_migrations() {
             return 0
         fi
     done
-    warn "Database schema still not current after 200 update steps; run scripts/update_cli.php --update_db manually and check for errors."
+    error "Database schema still not current after 200 update steps."
     return 1
 }
 
@@ -1708,7 +1720,7 @@ main() {
     else
         run_app_setup
     fi
-    run_db_migrations || true
+    run_db_migrations || die "The database update did not finish (see the error above), so this install is NOT complete. Fix the cause, then run: cd ${APP_DIR}/scripts && sudo -u www-data php update_cli.php --update_db   (repeat until it reports the latest version)."
     if [[ "${fresh_app}" -eq 1 || "${NETWORK_EXPLICIT}" -eq 1 ]]; then
         apply_network_settings
     else
@@ -1716,6 +1728,9 @@ main() {
     fi
 
     maybe_install_build_host
+
+    # What people will actually open. Direct TLS and --skip-tls serve https on 443 (80 only redirects); --proxy-mode adds 8443 for the proxy.
+    verify_signin_page "${DOMAIN}" "$([[ "${PROXY_MODE}" -eq 1 ]] && echo 8443 || echo 443)" 80 443
 
     set +x
     print_summary

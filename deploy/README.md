@@ -358,6 +358,16 @@ required safety backup, `--admin-user`/`--passphrase-file` master-key recovery, 
 support the browser wizard doesn't have. Neither accepts a `deploy/backup.sh` archive — that's handled by
 `restore.sh` below instead.
 
+**Which database a restore may overwrite.** `restore.sh`, `restore_admin_zip.sh` and the setup wizard's restore check the database
+`config.php` names before they change anything: it must be empty or marked as this installation's own (setup, updates and restores record
+that mark as a database comment). Otherwise they ask you to type its name, or take `--confirm-database=<name>`. The server's own
+databases are never accepted. Setup writes only into an empty database. A server without database comments (MySQL) asks each time, and
+so does a database that also holds tables of something else (they are named; it is never marked).
+
+The mark cannot tell a copy from the original: a copied server (same `config.php`, so the same installation id and database name) that
+still points at the original's database passes without a question. The restore prints the database name and host before it starts:
+check them. The RMM PostgreSQL database is not checked in this way.
+
 ## restore.sh
 
 The counterpart `backup.sh` didn't have until now: decrypts a `backup-*.tar.gz.enc` archive and restores
@@ -446,6 +456,18 @@ creates an instance from nothing, only restores data into one that already exist
 ---
 
 ## restore_admin_zip.sh
+
+Both restore scripts check the whole backup before anything changes: it may only hold the files a backup holds (no links or special
+files), the database may not be one of the server's own, and the upload guard files must be writable.
+
+Both restore scripts (and the setup wizard) prepare a backup before anything is changed: `DEFINER=` account names in view/trigger/routine/event
+headers are replaced by the restoring account (`lib/sql_restore.php`; row data is not changed), an app database account that lacks part of what
+`install.sh` grants on its own database (such as `CREATE VIEW`/`SHOW VIEW`) stops the restore with the `GRANT` command to run (nothing is
+granted by the restore itself), and after the import every object the backup lists is
+checked. From `uploads/` only documents are restored: files whose name could run and server-configuration files go to a quarantine folder next to the restore log (the wizard uses
+`/var/lib/rivetit/restore-quarantine`) and are listed; content is never judged, and the
+guard files are written by the tooling (`lib/upload_guard.php`). If the backup's manifest is encrypted and its passphrase is lost,
+`restore_admin_zip.sh` needs `--restore-without-settings-key` (with `--admin-user`): saved passwords and keys will not be readable.
 
 The counterpart to `restore.sh` above, for the *other* backup format this app produces: the
 `itflow_<timestamp>_<manual|auto>.zip` an admin gets from Settings → Backup's "Save to Server" /

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /*
  * IT-RT13: the in-app dump leaves out REAL generated columns only. BEFORE: RIVETIT_RT13_OLD_BACKUP=<23cd440bc admin/post/backup.php>.
  *  part 1 (pure): the EXTRA classification with MySQL 8 and MariaDB values ('DEFAULT_GENERATED' is NOT generated)

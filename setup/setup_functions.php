@@ -1019,6 +1019,9 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
         // never finish. There the extension block list (server-executable types), the path / size / symlink checks and the uploads/
         // placeholder rules are the control; the CLI path (deploy/lib/safe_zip_extract.php) works the same way.
         $contentScan = $options['content_scan'] ?? true;
+        // 'skip_runnable' => true (the restore): files that could run and unknown guard files do not fail the archive, they are left out of the
+        // staging directory and reported (deploy/lib/upload_guard.php).
+        $skipRunnable = !empty($options['skip_runnable']);
 
         // IT-RT11: the staging is a second unbounded write: an entry cap, the shared counted budget (SetupDiskBudget: real bytes, free-space floor, reserved
         // across concurrent requests) and the scratch files under the caller's own temp dir (so its shutdown cleanup covers them after a fatal or a kill)
@@ -1143,7 +1146,7 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
 
             // Extension/double-extension checks
-            if (hasDangerousExtension($name, $blockedExts)) {
+            if (!$skipRunnable && hasDangerousExtension($name, $blockedExts)) {
                 fclose($stream);
                 $issues[] = ['path' => $name, 'reason' => 'Dangerous or disallowed file extension'];
                 continue;
@@ -1241,7 +1244,140 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             }
         }
 
-        return ['ok' => true];
+        if (!$skipRunnable) {
+            return ['ok' => true];
+        }
+        try {
+            $quarantine = (string) ($options['quarantine'] ?? setupQuarantineDir());
+
+            return ['ok' => true, 'quarantine' => $quarantine] + rivetUploadSanitize($rootReal, $quarantine);
+        } catch (\Throwable $e) {
+            return ['ok' => false, 'issues' => [['path' => '(staging)', 'reason' => $e->getMessage()]]];
+        }
+    }
+}
+
+// ------------------------------
+// Restore helpers: definers, object check, uploads, backup passphrase
+// ------------------------------
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';
+require_once __DIR__ . '/../deploy/lib/upload_guard.php';
+
+if (!function_exists('setupPrepareDump')) {
+    /**
+     * Rewrites DEFINER account names in $sqlPath to CURRENT_USER (deploy/lib/sql_restore.php), so a backup from another server imports.
+     * Returns what the dump creates, for setupRestoreProblems(). Runs BEFORE the dump checker, which judges the bytes that will be imported.
+     */
+    function setupPrepareDump(string $sqlPath): array {
+        $in = fopen($sqlPath, 'rb');
+        $out = fopen($sqlPath . '.prepared', 'wb');
+        if (!$in || !$out) {
+            throw new RuntimeException('cannot open the database dump');
+        }
+        $inventory = rivetSqlPrepare($in, $out);
+        fclose($in);
+        if (!fclose($out) || !rename($sqlPath . '.prepared', $sqlPath)) {
+            throw new RuntimeException('could not write the database dump (disk full?)');
+        }
+
+        return $inventory;
+    }
+}
+
+if (!function_exists('setupRestoreProblems')) {
+    /** What the backup lists (the dump's CREATE statements and its table snapshot) and the restored database does not have. */
+    function setupRestoreProblems(object $mysqli, array $inventory, string $snapshotFile): array {
+        $actual = $mysqli->query(rivetSqlObjectsQuery())->fetch_all(MYSQLI_NUM);
+
+        return rivetSqlCheck($inventory, $actual, rivetSqlSnapshotObjects($snapshotFile));
+    }
+}
+
+if (!function_exists('setupQuarantineDir')) {
+    /**
+     * Where the wizard (running as the web user) puts files that do not go into uploads/: /var/lib/rivetit/restore-quarantine (made by
+     * deploy/install.sh, mode 0700, outside the web root), else the system temporary folder. Both are outside the web root, so no request
+     * reaches them; the temporary folder may be emptied at a restart, which the restore's message says.
+     */
+    function setupQuarantineDir(string $preferred = '/var/lib/rivetit/restore-quarantine'): string {
+        $name = gmdate('Ymd\THis\Z') . '-' . bin2hex(random_bytes(16));
+
+        // never a name someone else on the machine could have made first
+        return is_dir($preferred) && is_writable($preferred) ? "$preferred/$name" : sys_get_temp_dir() . "/rivetit-restore-quarantine-$name";
+    }
+}
+
+if (!function_exists('setupPublishQuarantine')) {
+    /** Moves the files set aside from the private staging folder to where they are kept. Only called once the restore has gone through. */
+    function setupPublishQuarantine(string $staged, string $final): void {
+        if (!is_dir($staged)) {
+            return;
+        }
+        $mask = umask(0077);
+        try {
+            $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($staged, FilesystemIterator::SKIP_DOTS));
+            foreach ($walk as $file) {
+                $to = $final . substr($file->getPathname(), strlen($staged));
+                if (!(is_dir(dirname($to)) || mkdir(dirname($to), 0700, true)) || !copy($file->getPathname(), $to)) {
+                    throw new RuntimeException("cannot keep the set-aside files in $final");
+                }
+                chmod($to, 0600);
+            }
+        } finally {
+            umask($mask);
+        }
+    }
+}
+
+if (!function_exists('setupQuarantineReport')) {
+    /** The sentence about files left out of uploads/: where they are and, where the database says so, which record each belongs to. */
+    function setupQuarantineReport(object $mysqli, array $skipped, string $quarantine): string {
+        if (!$skipped) {
+            return '';
+        }
+        $records = [];
+        try {
+            $columns = $mysqli->query(rivetUploadColumnsQuery())->fetch_all(MYSQLI_NUM);
+            if (($sql = rivetUploadRecordsQuery($quarantine, $columns)) !== '') {
+                foreach ($mysqli->query($sql)->fetch_all(MYSQLI_NUM) as [$name, $record]) {
+                    $records[rivetUploadPrintable($name)][] = $record;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Restore: could not look up the records of quarantined files: ' . $e->getMessage());
+        }
+        $lines = [];
+        foreach ($skipped as $name => $reason) {
+            $line = "$name ($reason" . (isset($records[basename($name)]) ? ', record ' . implode(', ', $records[basename($name)]) : '') . ')';
+            error_log("Restore: not put into uploads/: $line; quarantine folder $quarantine");
+            $lines[] = $line;
+        }
+        $temporary = str_starts_with($quarantine, sys_get_temp_dir() . '/') ? ' This is a temporary folder: copy what you need before the server restarts.' : '';
+
+        return ' Not put back into uploads (' . count($lines) . '), kept in ' . $quarantine . ': ' . implode(', ', array_slice($lines, 0, 20))
+            . (count($lines) > 20 ? ', ... (the full list is in the error log)' : '') . '.' . $temporary;
+    }
+}
+
+if (!function_exists('setupManifestOpens')) {
+    /** Does the backup passphrase open backup-manifest.json.enc? Asked before anything is changed. */
+    function setupManifestOpens(string $enc, string $passphrase): bool {
+        if ($passphrase === '') {
+            return false;
+        }
+        $passFile = tempnam(sys_get_temp_dir(), 'restman_pass_');
+        $plain = tempnam(sys_get_temp_dir(), 'restman_dec_');
+        @chmod($passFile, 0600);
+        @chmod($plain, 0600);
+        file_put_contents($passFile, $passphrase);
+        exec(sprintf('openssl enc -d -aes-256-cbc -pbkdf2 -salt -in %s -out %s -pass file:%s 2>&1',
+            escapeshellarg($enc), escapeshellarg($plain), escapeshellarg($passFile)), $out, $exitCode);
+        clearstatcache();
+        $opens = $exitCode === 0 && is_array(json_decode((string) file_get_contents($plain), true));
+        @unlink($passFile);
+        @unlink($plain);
+
+        return $opens;
     }
 }
 

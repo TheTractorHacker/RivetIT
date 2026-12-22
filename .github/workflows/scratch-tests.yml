@@ -91,3 +91,35 @@ jobs:
             /tmp/rt-ci/results.tsv
             /tmp/rt-ci/logs
             /tmp/rt-ci/setup.log
+
+  # A real install with a database account holding only install.sh's grants: the schema must match the committed list; and an update of
+  # the current release with its own updater must stop with instructions, then finish.
+  install-schema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      FROM_REF: v26.10.91
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: mysqli, openssl, mbstring, gd, curl, zip, intl, redis
+      - name: Start a throwaway MariaDB with a shared socket
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-client
+          mkdir -p "$RUNNER_TEMP/sock" && chmod 777 "$RUNNER_TEMP/sock"
+          docker run -d --name scratchdb --tmpfs /var/lib/mysql -v "$RUNNER_TEMP/sock:/run/mysqld" -e MARIADB_ALLOW_EMPTY_ROOT_PASSWORD=1 mariadb:11
+          for _ in $(seq 1 90); do docker exec scratchdb healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1 && break; sleep 2; done
+          echo "SCHEMA_SOCKET=$RUNNER_TEMP/sock/mysqld.sock" >> "$GITHUB_ENV"
+      - name: Fresh install matches the expected schema
+        run: bash tests/support/schema_install.sh fresh
+      - name: Update from the current release with its own updater
+        run: bash tests/support/schema_install.sh upgrade
+      - name: The same from a release that was fully up to date (the way back must work)
+        run: bash tests/support/schema_install.sh upgrade-current
+      - name: View privileges and installer re-runs against this MariaDB, for several kinds of accounts
+        run: php tests/support/db_grants_real.php

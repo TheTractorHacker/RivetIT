@@ -5,6 +5,8 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Restore:** before it replaces anything, a restore checks that the database in `config.php` is empty or belongs to this installation; otherwise it asks for the database name (`--confirm-database=<name>`, or the "Database name" field in setup). Setup only writes into an empty database. Updating marks your existing database.
+- **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
 ### Before you update
 - **Update the server first, then the agents.** Run **Update Database**; the Security tables change. On a server set up by the installer, check first that the database user may create views (CREATE VIEW).
@@ -14,7 +16,9 @@ continues unchanged.
 - **Security configuration profiles are per department for now:** one profile does not cover the whole company.
 
 ### Fixed
+- Administration > Debug loads quickly on large installs: table row counts are now the database's estimates, the columns are read in one query, the certificate check gives up after 3 seconds, and the page no longer blocks your other tabs while it loads.
 - Updating could leave an older RivetCore in place while the rest of RivetIT was new. The update now installs it again, including on a server already left that way, and Update Database stops with a message if RivetCore does not match the release. Updating needs a connection to github.com; if the packages cannot be installed, the site says so and Administration > Update has a "Finish the update" button. Docker installs now install changed packages when the container starts.
+- An update that is stopped half way no longer leaves the site, or the command-line updater, answering with server errors. Later updates prepare the new PHP packages beside the running ones and switch only when they are complete (this needs room for a second copy of `vendor/`). If packages are incomplete, pages say the update is not finished and `php scripts/update_cli.php --update` finishes it.
 - Updated the HTTP client library (guzzle 8.8.1). The advisory it fixes affects only command-line application servers, not PHP-FPM or a normal web server.
 - A ticket that does not exist or that you may not see shows a "not found" page instead of a server error; exporting one department's software works again.
 - CSV templates and exports follow department access, and a location lists only your own departments.
