@@ -169,8 +169,8 @@ if ($action === 'wazuh_sync_now') {
     if (empty($session_is_admin) || !rivetSecIsSuperAdmin($mysqli, $ctx['uid'])) {
         rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Only a super administrator can run the Wazuh sync.'], '', $ret);
     }
-    $s = rivetSecWazuhSyncNow($mysqli);
-    rivetRmmAutoDone(['ok' => $s['ok'], 'status' => 502, 'data' => [], 'error' => $s['error']], 'Synced. ' . $s['matched'] . ' of ' . $s['agents'] . ' Wazuh agents are matched to a computer; ' . $s['findings'] . ' finding' . ($s['findings'] === 1 ? '' : 's') . ' read.', $ret);
+    $s = rivetSecWazuhSyncNow($mysqli, (int) $ctx['uid']);
+    rivetRmmAutoDone(['ok' => $s['ok'], 'status' => $s['status'], 'data' => [], 'error' => $s['error']], 'Synced. ' . $s['matched'] . ' of ' . $s['agents'] . ' Wazuh agents are matched to a computer; ' . $s['findings'] . ' finding' . ($s['findings'] === 1 ? '' : 's') . ' read.', $ret);
 }
 if (!$globalScope || $provider !== 'wazuh') {
     rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => 'The security connection is one for the whole company.'], '', $ret);
