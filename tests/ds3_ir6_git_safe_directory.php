@@ -18,6 +18,7 @@ mkdir($t);
 shell_exec("cd $t && git init -q -b production repo && cd repo && git config user.email a@b.c && git config user.name t && echo a > f && git add f && git commit -qm one 2>&1");
 $repo = "$t/repo";
 putenv('GIT_TEST_ASSUME_DIFFERENT_OWNER=1');
+putenv('GIT_CONFIG_GLOBAL=/dev/null'); putenv('GIT_CONFIG_NOSYSTEM=1');   // a CI runner's global safe.directory=* would break the control
 $real = realpath($repo);
 
 $o = (string) shell_exec("git -C $repo rev-parse HEAD 2>&1");

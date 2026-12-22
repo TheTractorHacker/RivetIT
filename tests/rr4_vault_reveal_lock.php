@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach the live Redis from this process or its children
+// CI-EMPTY-DB: needs a database with no tables (it creates its own)
 /* RR4-7: EVERY reveal path takes the per-user GET_LOCK (RR3-6), not only the guard and the bulk export. A per-row list reveal (vaultReveal) racing a
  * bulk export (limit 30, N = 10, user already at 20) and other reveals never takes the total past 30; a control run with the lock stubbed out shows
  * the overshoot. Source checks cover the API reveal (api/v1/credentials.php) and the share-link reveal (agent/ajax.php).

@@ -7,8 +7,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 $root = dirname(__DIR__);
 $fail = 0; $ok = function (bool $c, string $m) use (&$fail): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $fail++; } };
 $cl = (string) file_get_contents($root . '/CHANGELOG.md');
-$u = (int) strpos($cl, '## [Unreleased]'); $nx = strpos($cl, "\n## [", $u + 10);
-$head = substr($cl, $u, $nx === false ? 80000 : $nx - $u);   // the Unreleased section only
+$head = $cl;   // the notes move out of "Unreleased" at each release, so the whole file is read
 $redis = (string) file_get_contents($root . '/docs/REDIS.md');
 $guards = (string) file_get_contents($root . '/includes/redis_guards.php');
 $ticket = (string) file_get_contents($root . '/agent/post/ticket.php');

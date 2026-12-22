@@ -29,6 +29,6 @@ $ok(str_contains((string) ($first['command'] ?? ''), 'install-trusted-tooling.sh
 $ok(str_contains((string) ($first['why'] ?? ''), '--refresh-tooling --trust-commit'), 'the host step explains how to refresh the copy from a verified commit');
 $ok(($tasks[0]['caution'] ?? '') !== '', 'the host step warns to review the tree first');
 foreach ([$root . '/admin/update.php'] as $f) {
-    $ok(str_contains((string) file_get_contents($f), '--web-user=www-data --repoint-units'), 'Update page host step includes --web-user');
+    $ok(preg_match("/install-trusted-tooling\.sh --web-user=<\?= htmlspecialchars\([^\n]*posix_getpwuid\(posix_geteuid\(\)\)[^\n]*\?> --repoint-units/", (string) file_get_contents($f)) === 1, 'Update page host step includes --web-user (the account the app runs as)');
 }
 exit($fails > 0 ? 1 : 0);

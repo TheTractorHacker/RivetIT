@@ -19,7 +19,7 @@ foreach (explode("\n", $src) as $i => $line) {
         $ok(str_contains($before, 'contactPlainPortalLogin('), 'line ' . ($i + 1) . ' is guarded by contactPlainPortalLogin');
     }
 }
-$ok(substr_count($src, 'userRevokeBearerCredentials(') === 6, 'bulk archive, bulk delete, anonymise, archive, delete and the agent-set password: 6 revoke calls');
+$ok(substr_count($src, 'userRevokeBearerCredentials(') === 7, 'bulk archive, bulk delete, anonymise, archive, delete, "No Access" and the agent-set password: 7 revoke calls');
 $ok(str_contains($src, "user_auth_method FROM users WHERE user_id = \$contact_user_id") && str_contains($src, 'a changed sign-in method ends employee API tokens'), 'auth-method change revokes tokens');
 $ok(str_contains($src, 'userRevokeBearerCredentials($mysqli, (int) $contact_user_id);   // IT-DS-109'), 'password change revokes tokens');
 
