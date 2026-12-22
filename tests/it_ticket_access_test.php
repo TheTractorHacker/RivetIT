@@ -16,6 +16,18 @@ $GLOBALS['client_access_string'] = '17,18';
 $check(ticketAccessSql() === ' AND ticket_client_id IN (0,17,18)' && ticketAccessSql('t.ticket_client_id') === ' AND t.ticket_client_id IN (0,17,18)', 'departments plus none');
 $GLOBALS['client_access_string'] = '';
 $check(ticketAccessSql() === '', 'no department limit: everything');
+foreach (['-1', '0'] as $none) {
+    $GLOBALS['client_access_string'] = $none;
+    $check(ticketAccessSql() === ' AND ticket_client_id IN (0)', "limited to no real department (\"$none\"): only tickets without one");
+    $check(\ITFlow\Reports\ReportScope::ids($none, false) === [] && \ITFlow\Reports\ReportScope::clauseFor([], 'asset_client_id') === ' AND 1 = 0', "\"$none\" is restricted to nothing, not unrestricted");
+}
+$GLOBALS['client_access_string'] = '17';
+$check(ticketAccessSql() === ' AND ticket_client_id IN (0,17)', 'one department plus none');
+$GLOBALS['session_is_admin'] = true;
+$check(ticketAccessSql() === '', 'an administrator with permission rows is not limited');
+$GLOBALS['client_access_string'] = '';
+$check(ticketAccessSql() === '', 'an administrator without rows is not limited');
+$GLOBALS['session_is_admin'] = false;
 foreach (['agent/tickets.php', 'agent/includes/dashboard_needs.php', 'agent/global_search.php', 'agent/ajax.php', 'agent/includes/get_side_nav_counts.php', 'agent/calendar.php', 'agent/csat.php'] as $file) {
     $check(str_contains(file_get_contents($file), 'ticketAccessSql('), "$file uses it");
 }
