@@ -21,6 +21,6 @@ if ($ctx === null) {
     return;
 }
 $clients = rivetRmmLogClients($mysqli, $ctx['uid']);
-echo rivetSecOverviewPage(rivetSecOverviewView($ctx, $_GET, $clients), $ctx, $clients);
+echo '<div class="rv-stack">' . rivetSecOverviewPage(rivetSecOverviewView($ctx, $_GET, $clients), $ctx, $clients) . '</div>';
 
 require_once "../includes/footer.php";

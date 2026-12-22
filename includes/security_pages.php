@@ -138,7 +138,8 @@ function rivetSecCfgCounts(array $ctx, int $clientId): array
 /** A Configuration page header: the tab bar with counts and the title. */
 function rivetSecCfgHead(array $ctx, int $clientId, string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
 {
-    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml);
+    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml)
+        . '<p class="small text-muted mb-3">Profiles are per department for now.</p>';
 }
 
 /** The page title with its first sentence; anything longer opens on request, so the content starts near the top. */
