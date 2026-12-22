@@ -14,6 +14,7 @@ continues unchanged.
 - **Security configuration profiles are per department for now:** one profile does not cover the whole company.
 
 ### Fixed
+- Updating could leave an older RivetCore in place while the rest of RivetIT was new. The update now installs it again, including on a server already left that way, and Update Database stops with a message if RivetCore does not match the release. Updating needs a connection to github.com.
 - Updated the HTTP client library (guzzle 8.8.1). The advisory it fixes affects only command-line application servers, not PHP-FPM or a normal web server.
 - A ticket that does not exist or that you may not see shows a "not found" page instead of a server error; exporting one department's software works again.
 - CSV templates and exports follow department access, and a location lists only your own departments.
