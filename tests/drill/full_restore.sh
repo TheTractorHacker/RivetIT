@@ -15,7 +15,7 @@ M() { mariadb -uroot "$@"; }
 
 install_app() {  # install_app <host:port> : a fresh instance at $app with its own new database, database password and key ring
   url="$1"; dbpass="drill-$(openssl rand -hex 12)"
-  rm -rf "$app"; mkdir -p "$app"; cp -a "$src/." "$app/"; rm -rf "$app/.git" "$app/config.php"
+  rm -rf "$app"; mkdir -p "$app"; cp -a "$src/." "$app/"; rm -rf "$app/.git" "$app/config.php"; chown -R root:root "$app"   # setup refuses files owned by someone else
   M -e "DROP DATABASE IF EXISTS drill; CREATE DATABASE drill CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci; CREATE OR REPLACE USER 'drill'@'localhost' IDENTIFIED BY '$dbpass'; GRANT ALL ON drill.* TO 'drill'@'localhost'"
   ( cd "$app/scripts" && php setup_cli.php --host=localhost --username=drill --password="$dbpass" --database=drill --base-url="$url" --locale=en_US --timezone=UTC \
       --currency=USD --company-name=Drill --country="United States" --user-name="Drill Admin" --user-email=admin@example.test --user-password="$pw" --non-interactive </dev/null ) >/tmp/setup.log 2>&1 || { tail -30 /tmp/setup.log; exit 1; }

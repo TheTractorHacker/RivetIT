@@ -62,13 +62,14 @@ jobs:
           sudo systemctl stop mariadb 2>/dev/null || true
           sudo aa-disable /usr/sbin/mariadbd 2>/dev/null || sudo apparmor_parser -R /etc/apparmor.d/mariadbd 2>/dev/null || true
           docker pull -q mariadb:11
-      - name: Run as root
+      # The tests run as an ordinary user (their private MariaDB uses socket authentication for it); their root-only checks run inside docker.
+      - name: Run the test
         run: |
           if [ "${{ matrix.test }}" = it_rt_delta10_dump_preflight ]; then
-            d=$(mktemp -d /tmp/d10.XXXXXX); sudo mariadb-install-db --no-defaults --user=root --datadir=$d/data --auth-root-authentication-method=normal >/dev/null
-            sudo sh -c "mariadbd --no-defaults --user=root --datadir=$d/data --socket=$d/s.sock --skip-networking >$d/log 2>&1 &"
+            d=$(mktemp -d /tmp/d10.XXXXXX); mariadb-install-db --no-defaults --datadir=$d/data --auth-root-authentication-method=normal >/dev/null
+            mariadbd --no-defaults --datadir=$d/data --socket=$d/s.sock --skip-networking >$d/log 2>&1 &
             for _ in $(seq 1 60); do mariadb --no-defaults -S $d/s.sock -uroot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
             mariadb --no-defaults -S $d/s.sock -uroot -e "CREATE DATABASE d10_scratch; CREATE USER 'd10'@'localhost' IDENTIFIED BY 'd10-scratch'; GRANT ALL ON d10_scratch.* TO 'd10'@'localhost'"
             export DSC_SOCK=$d/s.sock DSC_DB=d10_scratch DSC_USER=d10 DSC_PASS=d10-scratch RIVETIT_KEYFILE=$d/keys.json
           fi
-          sudo -E env "PATH=$PATH" bash tests/support/run_tests.sh --fail-on-skip tests/${{ matrix.test }}.sh
+          bash tests/support/run_tests.sh --fail-on-skip tests/${{ matrix.test }}.sh
