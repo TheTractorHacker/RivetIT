@@ -290,6 +290,17 @@ $post_button = static function (string $action, string $widget, string $label, s
 
     Array.prototype.forEach.call(document.querySelectorAll('#dash-widgets [data-widget] .card-body'), function (body, index) {
         if (body.children.length === 1 && body.firstElementChild.matches('div.text-muted')) { body.parentElement.classList.add('dash-empty'); return; }
+        // A figure that is "-" (its caption says why) and a chart with only zeros have nothing to show either.
+        var figure = body.querySelector(':scope > .display-6');
+        var legend = body.querySelector(':scope > svg') ? body.textContent.match(/\((\d+)\)/g) : null;
+        if ((figure && figure.textContent.trim() === '-') || (legend && legend.every(function (n) { return n === '(0)'; }))) {
+            body.parentElement.classList.add('dash-empty', 'dash-quiet');
+            var note = document.createElement('div');
+            note.className = 'text-muted dash-note';
+            note.textContent = figure && figure.nextElementSibling ? figure.nextElementSibling.textContent : 'Nothing to show for this period.';
+            body.appendChild(note);
+            return;
+        }
         var items = body.querySelectorAll('.rwg-table tbody tr');
         if (!items.length) { items = body.querySelectorAll(':scope > .d-flex.align-items-center'); }
         if (items.length <= 5) { return; }

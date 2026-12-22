@@ -1552,6 +1552,36 @@ document.addEventListener('change', function (e) {
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
 }());
 
+// An e-mail address that has to wrap does so after "@" or ".", never in the middle of a word (css/itflow_design.edition.css, .email-wrap).
+(function () {
+    function run() {
+        Array.prototype.forEach.call(document.querySelectorAll('main a[href^="mailto:"]:not(.email-wrap)'), function (a) {
+            if (a.children.length || a.textContent.indexOf('@') < 0) { return; }
+            var parts = a.textContent.match(/[^@.]*[@.]|[^@.]+$/g) || [];
+            if (parts.length < 2) { return; }
+            a.textContent = '';
+            parts.forEach(function (part, i) {
+                if (i) { a.appendChild(document.createElement('wbr')); }
+                a.appendChild(document.createTextNode(part));
+            });
+            a.classList.add('email-wrap');
+        });
+    }
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
+}());
+
+// A section's tabs scroll sideways on phones: start with the open one in view.
+(function () {
+    function run() {
+        Array.prototype.forEach.call(document.querySelectorAll('ul.nav-manifest-tabs .nav-link.active'), function (tab) {
+            var strip = tab.closest('ul');
+            var over = tab.getBoundingClientRect().right - strip.getBoundingClientRect().right;
+            if (over > 0) { strip.scrollLeft += over + 16; }
+        });
+    }
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
+}());
+
 // Whole words in table cells where there is room (css/itflow_design.edition.css, .words-whole): a table takes the class only if it still fits
 // its box with it, with normal or else tighter cell padding, so no table gets a horizontal scroll bar it did not have before. All tables are
 // changed first and measured together, so the page is laid out a fixed number of times however many tables it has.
@@ -1579,3 +1609,15 @@ document.addEventListener('change', function (e) {
     });
     document.addEventListener('shown.bs.tab', run);
 }());
+
+// Signing out removes this person's reply drafts from the browser, unless a sent reply is still waiting to be confirmed (js/ticket_draft.js).
+document.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('a[data-draft-user]');
+    if (!link) return;
+    try {
+        var user = link.getAttribute('data-draft-user');
+        var keys = Object.keys(window.localStorage);
+        if (keys.some(function (k) { return k.indexOf('ticket_sent_u' + user + '_') === 0; })) return;
+        keys.filter(function (k) { return k.indexOf('ticket_draft_u' + user + '_') === 0; }).forEach(function (k) { window.localStorage.removeItem(k); });
+    } catch (err) { /* blocked storage */ }
+});

@@ -449,3 +449,12 @@ main .table.words-whole :is(th, td), main .table.words-whole :is(th, td) :where(
 main .table.words-whole :is(th, td) :is(code, pre, .font-monospace, .text-break), main .table.words-whole :is(td.font-monospace, td.text-break),
 main .table.words-whole :is(th, td) :is(code, pre, .font-monospace, .text-break) :where(div, span, a) { overflow-wrap: anywhere !important; }
 main .table.words-whole.words-tight > * > tr > :is(th, td) { padding-left: .3rem !important; padding-right: .3rem !important; }
+
+/* E-mail addresses wrap at the break points js/app.js puts in (after "@" and "."); only a part longer than its box breaks elsewhere. */
+main a.email-wrap.email-wrap[href^="mailto:"] { overflow-wrap: break-word !important; word-break: normal !important; }
+
+/* Phones: a section's tabs are one line that scrolls sideways (as on the Security pages); js/app.js brings the open one into view. */
+@media (max-width: 767.98px) {
+    main ul.nav-manifest-tabs { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+    main ul.nav-manifest-tabs > li { flex: 0 0 auto; }
+}
