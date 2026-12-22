@@ -68,6 +68,8 @@ api/v1/custom/*
 # Composer installs new packages from composer.lock during deployment.
 # Existing tracked vendor files remain tracked.
 /vendor/*
+/vendor-next/
+/vendor-old/
 __pycache__/
 *.pyc
 tests/core/.phpunit.result.cache
