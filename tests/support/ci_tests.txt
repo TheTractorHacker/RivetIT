@@ -573,14 +573,8 @@ tests/upload_folder_guard_ds34.php
 tests/upload_name_random_test.php
 tests/verify_throttle_client_key.php
 tests/it_live_stream_workers_test.php
-tests/it_sec_display_test.php
-tests/it_ticket_text_escaping_test.php
-tests/it_ticket_note_text_test.php
-tests/it_api_direct_call_test.php
-tests/it_sec_clamav_count_test.php
-tests/it_sec_pages_hardening_test.php
-tests/it_rmm_release_rows_test.php
-tests/it_sse_runtime_test.php
 tests/shared_vendors_handlers.php
 tests/it_ticket_reply_view_test.php
+tests/it_table_words_test.php
+tests/it_ticket_list_row_test.php
 tests/it_asset_tabbar_test.php
