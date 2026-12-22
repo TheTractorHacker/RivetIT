@@ -11,6 +11,7 @@ install_server proof.example.test
 bash "$app/deploy/install-trusted-tooling.sh" --web-user=www-data --app-dir="$app" >/dev/null
 W() { sudo -u www-data env GIT_CONFIG_GLOBAL=/dev/null git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$app" "$@"; }
 W checkout -q -B beta
+M "$(dbname)" -e "UPDATE settings SET config_release_channel = 'beta'"   # this server follows beta, as its checkout does
 
 step "a stand-in for GitHub over https"
 git -c safe.directory="$src" clone -q --bare "$src" "$T/www/TheTractorHacker/RivetIT"
