@@ -142,15 +142,12 @@ function rivetSecCfgHead(array $ctx, int $clientId, string $icon, string $title,
         . '<p class="small text-muted mb-3">Profiles are per department for now.</p>';
 }
 
-/** The page title with its first sentence; anything longer opens on request, so the content starts near the top. */
+/** The page title and its actions; the explanation opens from the "?" button, so the content starts near the top. */
 function rivetSecPageHead(string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
 {
-    $cut = strpos($intro, '. ');
-    $short = $cut === false ? $intro : substr($intro, 0, $cut + 1);
-    $more = $cut === false ? '' : trim(substr($intro, $cut + 2));
+    $about = $intro === '' ? '' : '<details class="secx-about"><summary class="btn btn-sm btn-outline-secondary" title="About this page"><i class="fas fa-question" aria-hidden="true"></i><span class="visually-hidden">About this page</span></summary><div class="secx-about-pop">' . rmmH($intro) . '</div></details>';
 
-    return rmmxHead($icon, $title, $short, $actionsHtml)
-        . ($more !== '' ? '<details class="secx-about mb-3"><summary class="small text-muted">About this page</summary><p class="small text-muted mt-1 mb-0">' . rmmH($more) . '</p></details>' : '');
+    return rmmxHead($icon, $title, '', $actionsHtml . $about);
 }
 
 /** One line, only when the Wazuh connection needs attention. */
@@ -312,7 +309,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
     $context = rivetSecFindingContext($ctx['mysqli'], $rows, $devices, array_keys($clients), lookupUserPermission('module_support') >= 1, lookupUserPermission('module_client') >= 1);
     $cols = [
         'severity' => ['label' => 'Severity', 'sort' => static fn (array $x): int => $rank[(string) $x['severity']] ?? 9, 'cell' => static fn (array $x): string => rivetSecSevPill((string) $x['severity'])],
-        'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH((string) $x['title']) . rivetSecMarkPill(rivetSecClamavFacts($x)['mark']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
+        'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rivetSecTitleHtml((string) $x['title']) . rivetSecMarkPill(rivetSecClamavFacts($x)['mark']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
         'device' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $x): string => rivetSecDeviceLink($devices, (int) ($x['device_id'] ?? 0))],
     ] + rivetSecDeptCol($clients) + [
         'provider' => ['label' => 'Tool', 'sort' => 'provider', 'cell' => static fn (array $x): string => rmmH(rivetSecProvLabel((string) $x['provider']))],
@@ -373,7 +370,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             $ref = rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? ''));
 
             return rivetSecDetailGrid([
-                'What was found' => rmmH((string) $x['title']),
+                'What was found' => rivetSecTitleHtml((string) $x['title']),
                 'Severity' => rmmH(rivetSecSeverityWords((string) $x['severity'])),
                 'Computer' => $dev > 0 ? rivetSecDeviceLink($devices, $dev) : '',
                 'Used by' => rmmH($owner),
@@ -392,6 +389,28 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
     ]);
 
     return $o . $html . ($confirmUsed ? rivetRmmAutoConfirmModal() : '') . ($vm['capped'] ? '<div class="alert alert-warning mt-2" role="status">This list is cut short: ' . ($threats ? 'not every detection could be shown.' : 'only the newest findings of each department are shown, so older ones are missing. The Threat detections tab lists every open detection.') . '</div>' : '');
+}
+
+/** A finding's title for people: the tool's agent number is dropped (the computer has its own column). */
+function rivetSecPlainTitle(string $title): string
+{
+    return (string) preg_replace('/\s*\(Wazuh agent [^)]*\)$/', '', $title);
+}
+
+/** The title cell: "4916 vulnerabilities (78 critical, 1364 high, ...)" reads as the total with one chip per severity. */
+function rivetSecTitleHtml(string $title): string
+{
+    $t = rivetSecPlainTitle($title);
+    if (preg_match('/^(\d+ vulnerabilit(?:y|ies)) \(((?:\d+ (?:critical|high|medium|low)(?:, )?)+)\)$/', $t, $m) !== 1) {
+        return rmmH($t);
+    }
+    $chips = '';
+    foreach (explode(', ', $m[2]) as $part) {
+        [$n, $sev] = explode(' ', $part);
+        $chips .= '<span class="secx-count-chip"><span class="secx-dot secx-s-' . rmmH($sev) . '" aria-hidden="true"></span>' . (int) $n . ' ' . rmmH($sev) . '</span>';
+    }
+
+    return rmmH($m[1]) . '<span class="secx-count-chips">' . $chips . '</span>';
 }
 
 // ---------------------------------------------------------------- ClamAV
@@ -589,6 +608,9 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
         return $o . rivetSecEmpty('plug', $wz['key'] === 'off' ? 'Wazuh is switched off' : 'Wazuh is not connected', !empty($GLOBALS['session_is_admin']) ? 'Set up the company\'s Wazuh connection first.' : 'An administrator sets up the company\'s Wazuh connection first.',
             (!empty($GLOBALS['session_is_admin']) ? '<a class="btn btn-primary" href="/admin/settings_security_connections.php">Set up the connection</a>' : ''));
     }
+    if (!empty($vm['deferred'])) {
+        return $o . rivetSecAgentsDeferred($ctx, $clients);
+    }
     if ($vm['error'] !== '') {
         return $o . rivetSecAlert($vm['error']);
     }
@@ -603,12 +625,12 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
         return $a;
     }, $vm['agents']);
     $cols = [
-        'name' => ['label' => 'Agent', 'sort' => 'name', 'cell' => static fn (array $a): string => rmmH((string) ($a['name'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($a['id'] ?? '')) . (($a['os'] ?? '') !== '' ? ' &middot; ' . rmmH((string) $a['os']) : '') . '</div>'],
-        'ip' => ['label' => 'Address', 'sort' => 'ip', 'cell' => static fn (array $a): string => rmmH((string) ($a['ip'] ?? ''))],
+        'name' => ['label' => 'Agent', 'sort' => 'name', 'cell' => static fn (array $a): string => rmmH((string) ($a['name'] ?? '')) . '<div class="small text-muted">' . rmmH(implode(' · ', array_filter([(string) ($a['ip'] ?? ''), (string) ($a['os'] ?? ''), (string) ($a['version'] ?? '')], static fn (string $v): bool => $v !== ''))) . '</div>'],
         'status' => ['label' => 'Status', 'sort' => 'status', 'cell' => static fn (array $a): string => rivetSecAgentStatusPill((string) ($a['status'] ?? '')) . '<div class="small text-muted">' . rmmxWhen($a['last_keep_alive'] ?? null) . '</div>'],
-        'version' => ['label' => 'Version', 'sort' => 'version', 'cell' => static fn (array $a): string => '<span class="small">' . rmmH((string) ($a['version'] ?? '')) . '</span>'],
         'computer' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $a): string => (int) ($a['device_id'] ?? 0) > 0 ? rivetSecDeviceLink($devices, (int) $a['device_id']) : rivetRmmUiPill('off', 'Not linked')],
-    ] + rivetSecDeptCol($clients);
+    ] + rivetSecDeptCol($clients) + [
+        'groups' => ['label' => 'Groups', 'sort' => '_groups', 'cell' => static fn (array $a): string => $a['_groups'] === '' ? '<span class="text-muted">-</span>' : rmmH($a['_groups'])],
+    ];
     if (!empty($GLOBALS['session_is_admin'])) {
         $cols['unlink'] = ['label' => '', 'class' => 'text-end', 'cell' => static fn (array $a): string => (int) ($a['device_id'] ?? 0) < 1 ? '' : rivetRmmAutoActionForm('security', 'wazuh_unlink',
             ['device_id' => (int) $a['device_id'], 'client_id' => (int) ($a['client_id'] ?? 0)], $ctx['csrf'], $return, 'Unlink', 'btn btn-sm btn-outline-secondary', 'Unlink this agent from the computer? You can link the pair again under Administration.')];
@@ -620,16 +642,16 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
                 return '';
             }
             $c = '<form method="post" action="/agent/post/security.php" class="d-flex" style="gap:4px">' . rivetRmmAutoHidden($ctx['csrf'], $return) . '<input type="hidden" name="action" value="wazuh_group_assign"><input type="hidden" name="client_id" value="' . (int) ($a['client_id'] ?? 0) . '"><input type="hidden" name="device_id" value="' . $did . '">'
-                . '<label class="visually-hidden" for="ag' . $did . '">Group</label><select class="form-select form-select-sm w-auto" id="ag' . $did . '" name="group">';
+                . '<label class="visually-hidden" for="ag' . $did . '">Group</label><select class="form-select form-select-sm w-auto" id="ag' . $did . '" name="group" required><option value="" selected disabled>Choose group…</option>';
             foreach ($groupNames as $n) {
                 $c .= '<option value="' . rmmH($n) . '">' . rmmH($n) . '</option>';
             }
 
-            return $c . '</select><button class="btn btn-sm btn-outline-secondary" title="Add this computer\'s agent to the group in Wazuh">Add to group</button></form>';
+            return $c . '</select><button class="btn btn-sm btn-outline-secondary" title="Add this computer\'s agent to the group in Wazuh">Add</button></form>';
         }];
     }
     $o .= rivetSecList([
-        'base' => $page, 'keep' => ['client_id' => $vm['client_id']], 'rows' => $rows, 'cols' => $cols, 'sort' => ['name', 'ASC'], 'per' => 15, 'search_hint' => 'Search agents, addresses, computers',
+        'base' => $page, 'keep' => ['client_id' => $vm['client_id']] + (isset($_GET['agents']) ? ['agents' => 'all'] : []), 'rows' => $rows, 'cols' => $cols, 'sort' => ['name', 'ASC'], 'per' => 15, 'search_hint' => 'Search agents, addresses, computers',
         'search' => static fn (array $a): string => rivetSecSearchText($a, $clients, ['name', 'ip', 'id', '_host', '_groups', 'os']),
         'filters' => [
             'status' => ['label' => 'Status', 'get' => 'status', 'label_of' => static fn (string $v): string => ucfirst(str_replace('_', ' ', $v))],
@@ -667,6 +689,20 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
     }
 
     return $o . '</div></div>' . (!empty($GLOBALS['session_is_admin']) ? rivetRmmAutoConfirmModal() : '');
+}
+
+/** The company-wide view before anything is asked of the manager: what the last sync stored, and the two ways to see the agents. */
+function rivetSecAgentsDeferred(array $ctx, array $clients): string
+{
+    $page = '/agent/security_agents.php';
+    $cov = rivetSecOverviewData($ctx, 0)['coverage'] ?? [];
+    $linked = is_array($cov['by_provider'] ?? null) ? (int) ($cov['by_provider']['wazuh'] ?? 0) : 0;
+    $o = '<div class="card mb-3"><div class="card-body"><dl class="secx-live mb-3"><div><dt>Computers with Wazuh results</dt><dd>' . $linked . '</dd></div>' . rivetSecWazuhSyncRows($ctx) . '</dl>'
+        . '<div class="d-flex flex-wrap align-items-center" style="gap:.75rem"><a class="btn btn-primary" href="' . $page . '?agents=all" data-sec-load="Asking the Wazuh manager…"><i class="fas fa-list me-1" aria-hidden="true"></i>Show all agents</a>'
+        . '<span class="text-muted">or one department:</span>' . rivetSecClientPicker($page, $clients, 0, true, 'Choose a department') . '</div>'
+        . '<p class="small text-muted mb-0 mt-2">The list is read from the Wazuh manager when you ask, so showing every department takes longer.</p></div></div>';
+
+    return $o . '<script nonce="' . rmmH((string) ($GLOBALS['csp_nonce'] ?? '')) . '">document.querySelectorAll("[data-sec-load]").forEach(function(a){a.addEventListener("click",function(){a.classList.add("disabled");a.innerHTML=\'<span class="spinner-border spinner-border-sm me-1" aria-hidden="true"></span>\';a.appendChild(document.createTextNode(a.dataset.secLoad));});});</script>';
 }
 
 // ---------------------------------------------------------------- Scan history

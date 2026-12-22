@@ -246,6 +246,10 @@ function rivetSecTabs(string $entry, array $counts = []): string
     if (count($tabs) < 2) {
         return '';
     }
+    if ($entry === 'security') {   // results first, setup last
+        $order = array_flip(['overview', 'findings', 'threats', 'clamav', 'quarantine', 'scans', 'agents', 'wazuh']);
+        usort($tabs, static fn (array $a, array $b): int => ($order[$a['id']] ?? 99) <=> ($order[$b['id']] ?? 99));
+    }
     $carry = isset($_GET['client_id']) && is_string($_GET['client_id']) && ctype_digit($_GET['client_id']) && (int) $_GET['client_id'] > 0 ? '?client_id=' . (int) $_GET['client_id'] : '';
     $o = '<nav class="secx-tabs" aria-label="' . rmmH(ucfirst($entry)) . ' sections"><ul>';
     foreach ($tabs as $t) {

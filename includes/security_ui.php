@@ -242,6 +242,10 @@ function rivetSecWazuhPage(array $vm, array $ctx, bool $editable = false): strin
             . (!$editable && !empty($GLOBALS['session_is_admin']) ? '<p class="mt-3 mb-0"><a class="btn btn-sm btn-outline-primary" href="/admin/settings_security_connections.php"><i class="fas fa-cog me-1" aria-hidden="true"></i>Change the connection</a></p>' : '');
     }
     $o .= '</div></div>';
+    if (!$editable && $cur !== null && $enabled && $vm['super'] && rivetSecWazuhSyncState($ctx) === null) {
+        $o .= '<div class="alert alert-info d-flex flex-wrap align-items-center" role="status" style="gap:.75rem"><span class="me-auto">No sync has run yet, so no agent is matched to a computer.</span>'
+            . rivetRmmAutoActionForm('security', 'wazuh_sync_now', ['provider' => 'wazuh', 'scope' => 'global'], $ctx['csrf'], '/agent/security_wazuh.php', '<i class="fas fa-sync me-1" aria-hidden="true"></i>Sync now', 'btn btn-sm btn-primary') . '</div>';
+    }
     if (!$editable) {
         return $o;
     }
@@ -748,6 +752,12 @@ function rivetSecAgentsView(array $ctx, int $clientId): array
     // The same states as the strip and the connection card: without a connection that is switched on there are no agents to ask for.
     if (in_array(rivetSecWazuhState($ctx['mysqli'], null, false)['key'], ['none', 'off'], true)) {
         $vm['none'] = true;
+
+        return $vm;
+    }
+    // Each department is a live read of the manager: with several, the company-wide view asks only when told to.
+    if ($clientId === 0 && count($ids) > 1 && !isset($_GET['agents'])) {
+        $vm['deferred'] = true;
 
         return $vm;
     }
