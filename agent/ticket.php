@@ -6,6 +6,8 @@ if (!isset($_GET['ticket_id'])) {
     exit;
 }
 
+ob_start();   // buffer the page: "not found" can then still answer 404 after the app shell has started
+
 // If client_id is in URI then show client Side Bar and client header
 $page_extra_css = ['/css/itflow_ticket.css'];   // this page's own rules (includes/header.php)
 
@@ -65,9 +67,11 @@ if (isset($_GET['ticket_id'])) {
     );
 
     if (mysqli_num_rows($sql) == 0) {
-        echo "<center><h1 class='text-secondary mt-5'>Nothing to see here</h1><a class='btn btn-lg btn-secondary mt-3' href='tickets.php'><i class='fa fa-fw fa-arrow-left'></i> Go Back</a></center>";
-
+        // One answer for a ticket that does not exist and one this person may not see, so ticket numbers cannot be told apart.
+        http_response_code(404);
+        echo "<center><h1 class='h3 text-secondary mt-5'>This ticket doesn't exist or you don't have access</h1><a class='btn btn-secondary mt-3' href='tickets.php'><i class='fa fa-fw fa-arrow-left me-1'></i>Back to tickets</a></center>";
         require_once "../includes/footer.php";
+        exit;   // nothing below applies without a ticket
     } else {
 
         $row = mysqli_fetch_assoc($sql);
