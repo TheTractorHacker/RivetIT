@@ -35,11 +35,17 @@ snapshot() {  # snapshot <prefix>: per-table checksums, objects, upload file has
 
 compare() {  # compare <before prefix> <after prefix> <label>
   local part
+  # The restore adds empty index.php guards to upload folders (scripts/guard_upload_folders.php). Those alone are not a difference; a missing or
+  # changed original still is, and so is any other new file.
+  grep -E '^e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  .*/index\.php$' "$2.files" > /tmp/guards || true
+  grep -vxF -f /tmp/guards "$2.files" > /tmp/after.files || true
+  grep -vxF -f /tmp/guards "$1.files" > /tmp/before.files || true
   for part in objects files secret; do
-    if diff "$1.$part" "$2.$part" >/dev/null; then ok "$3: $part identical ($(wc -l < "$1.$part") lines)"; else fail "$3: $part differ"; diff "$1.$part" "$2.$part" | head -20; fi
+    local x="$1.$part" y="$2.$part"; [ "$part" = files ] && { x=/tmp/before.files; y=/tmp/after.files; }
+    if diff "$x" "$y" >/dev/null; then ok "$3: $part identical ($(wc -l < "$x") lines)"; else fail "$3: $part differ"; diff "$x" "$y" | head -20 || true; fi
   done
   if diff <(grep -vE "$runlog" "$1.tables") <(grep -vE "$runlog" "$2.tables") >/tmp/tables.diff; then ok "$3: all $(wc -l < "$1.tables") tables match (run logs excepted)"
-  else fail "$3: tables differ"; head -30 /tmp/tables.diff; fi
+  else fail "$3: tables differ"; head -30 /tmp/tables.diff || true; fi
 }
 
 signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser would
