@@ -110,6 +110,7 @@ case "${mode}" in
             ! git -C "${repo}" show "${old}:deploy/update.sh" | grep -q RIVETIT_TRUSTED_DIR || tooling=/usr/local/lib/rivetit
             sudo rm -rf "${tooling}/deploy"; sudo mkdir -p "${tooling}"
             git -C "${repo}" archive "${old}" deploy | sudo tar -x -C "${tooling}" --no-same-owner
+            sudo chmod -R go-w "${tooling}"   # git archive writes group-writable modes; the updater refuses those
             sudo bash "${tooling}/deploy/update.sh" --app-dir="${app}" --no-backup-confirmed 2>&1 | tee "${work}/update.log" >/dev/null || rc=$?
         else
             # not on a runner (no root): the two commands that updater runs

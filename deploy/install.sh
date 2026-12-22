@@ -1714,6 +1714,9 @@ main() {
 
     maybe_install_build_host
 
+    # What people will actually open. Direct TLS and --skip-tls serve https on 443 (80 only redirects); --proxy-mode adds 8443 for the proxy.
+    verify_signin_page "${DOMAIN}" "$([[ "${PROXY_MODE}" -eq 1 ]] && echo 8443 || echo 443)" 80 443
+
     set +x
     print_summary
 }
