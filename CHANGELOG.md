@@ -11,6 +11,11 @@ continues unchanged.
 - Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
 - New page: what to do when the server is gone (docs/RECOVER_A_LOST_SERVER.md), linked from Admin > Backup.
 - Alerts on phones and tablets: one card per alert with its actions, filters behind one button, small count tiles. The table no longer clips its actions on a 1280px screen.
+- A ticket on a phone: contact (call, e-mail) and asset are named above the conversation, and the reply editor opens from one button.
+
+### Fixed
+- A sent reply is no longer offered back as an unsaved draft.
+- A half-written reply survives adding a task or logging time, and a reply that did not reach the server (session expired, no connection) is offered back with its reply type.
 
 ### Fixed
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).

@@ -577,3 +577,4 @@ tests/it_asset_tabbar_test.php
 tests/it_patching_layout_test.php
 tests/it_portal_home_test.php
 tests/it_alerts_phone_test.php
+tests/it_ticket_phone_test.php
