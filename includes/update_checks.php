@@ -252,19 +252,19 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
     if (!file_exists($copy) && !file_exists(dirname($copy))) {
         return '';
     }
-    $text = 'The restore tool on this server could not be compared with the app: check it. If it is older, run:';
+    $text = 'The restore tool on this server could not be compared with the app: check it. If it is older, take the commit id of this release from the release page on GitHub (not from this server) and run:';
     if (is_readable("$copy/lib/common.sh")) {
         $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
             static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
         if (!$old) {
             return '';
         }
-        $text = 'The restore tool on this server is older than the app. Run:';
+        $text = 'The restore tool on this server is older than the app. Take the commit id of this release from the release page on GitHub (not from this server) and run:';
     } elseif (is_readable(dirname($copy)) && !file_exists($copy)) {
         return '';
     }
-    $user = function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data';
-    $command = 'sudo bash ' . escapeshellarg("$dir/deploy/install-trusted-tooling.sh") . ' --web-user=' . escapeshellarg($user);
+    // Only the root-owned copy is run, and the operator brings the commit id: nothing this page could be changed to say is executed.
+    $command = 'sudo ' . $copy . '/update.sh --app-dir=' . escapeshellarg($dir) . ' --refresh-tooling --trust-commit=<commit id from the release page>';
 
     return '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
 }
