@@ -10,6 +10,7 @@
  */
 
 require_once __DIR__ . '/release_channel.php';
+require_once __DIR__ . '/db_privileges.php';
 
 /**
  * Run git in $dir with a time limit. Arguments are passed one per element and escaped here, never as a raw string.
@@ -198,6 +199,12 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         }
     }
 
+    // The database account can create the views the schema needs
+    if ($db !== null) {
+        $problem = dbPrivilegeProblem($db);
+        $add('dbgrants', 'The database account can take updates', $problem === '' ? 'ok' : 'fail', $problem === '' ? 'It can create and read views.' : 'It lacks a privilege that updates need.', $problem);
+    }
+
     // 9. Composer: informational. The release ships its vendor/ folder, so the server does not need it to update.
     $composer = trim((string) @shell_exec('command -v composer 2>/dev/null'));
     $entra_checks = [];
@@ -234,4 +241,30 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     }
 
     return $checks;
+}
+
+/**
+ * HTML warning while the root-owned copy of deploy/ (deploy/install-trusted-tooling.sh) differs from the app's own: updating the app does not
+ * refresh it, so the restore tool in it stays old. '' when there is no copy or it matches; a copy this user cannot read is one to check.
+ */
+function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+{
+    if (!file_exists($copy) && !file_exists(dirname($copy))) {
+        return '';
+    }
+    $text = 'The restore tool on this server could not be compared with the app: check it. If it is older, take the commit id of this release from the release page on GitHub (not from this server) and run:';
+    if (is_readable("$copy/lib/common.sh")) {
+        $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
+            static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
+        if (!$old) {
+            return '';
+        }
+        $text = 'The restore tool on this server is older than the app. Take the commit id of this release from the release page on GitHub (not from this server) and run:';
+    } elseif (is_readable(dirname($copy)) && !file_exists($copy)) {
+        return '';
+    }
+    // Only the root-owned copy is run, and the operator brings the commit id: nothing this page could be changed to say is executed.
+    $command = 'sudo ' . $copy . '/update.sh --app-dir=' . escapeshellarg($dir) . ' --refresh-tooling --trust-commit=<commit id from the release page>';
+
+    return '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
 }

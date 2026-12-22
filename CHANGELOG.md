@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
 ### Fixed
 - Updating could leave an older RivetCore in place while the rest of RivetIT was new. The update now installs it again, including on a server already left that way, and Update Database stops with a message if RivetCore does not match the release. Updating needs a connection to github.com; if the packages cannot be installed, the site says so and Administration > Update has a "Finish the update" button. Docker installs now install changed packages when the container starts.

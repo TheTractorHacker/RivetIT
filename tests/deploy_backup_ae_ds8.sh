@@ -33,7 +33,7 @@ o="$(dec "$T/old.enc" "$T/o5" 1)"; cmp -s "$T/plain.tar.gz" "$T/o5/combined.tar.
 # 6. end to end through the real restore.sh decrypt_and_extract and the real backup.sh do_backup
 mkdir -p "$T/bin" "$T/app/uploads" "$T/app/backups" "$T/stub/lib" "$T/stage"; chmod 711 "$T/stage"; echo hi > "$T/app/uploads/a.txt"; echo "<?php" > "$T/app/config.php"
 printf '#!/bin/bash\necho "-- stub dump"\necho "INSERT INTO t VALUES (1);"\n' > "$T/bin/mysqldump"; chmod +x "$T/bin/mysqldump"; printf '#!/bin/bash\nexit 0\n' > "$T/bin/chown"; chmod +x "$T/bin/chown"
-echo "<?php" > "$T/stub/lib/pg_dump_env.php"; echo '<?php file_put_contents($argv[2], "{\"tables\":{}}");' > "$T/stub/lib/table_snapshot.php"; cp "$AE" "$T/stub/lib/"
+echo "<?php" > "$T/stub/lib/pg_dump_env.php"; echo '<?php file_put_contents($argv[2], "{\"tables\":{}}");' > "$T/stub/lib/table_snapshot.php"; cp "$AE" "$D/lib/sql_restore.php" "$T/stub/lib/"
 out="$(PATH="$T/bin:$PATH" RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_STAGE_ROOT="$T/stage" bash -c '
   source "'"$D"'/backup.sh"; SCRIPT_DIR="'"$T"'/stub"; APP_DIR="'"$T"'/app"; DEST="'"$T"'/app/backups"; PASSPHRASE_FILE="'"$T"'/pp"; RETENTION_DAYS=14
   DB_NAME=db; DB_HOST=h; DB_USER=u; DB_PASS=p; INSTALLATION_ID=i; SETTINGS_ENC_KEY=abcd; LOG_FILE=/dev/null; OFFSITE_ENABLED=0; BACKUP_PBKDF2_ITER=100000

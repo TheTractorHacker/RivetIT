@@ -9,6 +9,7 @@
 defined('FROM_POST_HANDLER') || die("Direct file access is not allowed");
 
 require_once "../includes/app_version.php";
+require_once __DIR__ . '/../../deploy/lib/sql_restore.php';
 
 @set_time_limit(0);
 @ini_set('memory_limit', '1024M');
@@ -335,7 +336,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
             $cr2 = $mysqli->query("SHOW CREATE TRIGGER {$qtr}");
             if ($cr2) {
                 $row = $cr2->fetch_assoc();
-                $sql = $row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? '');
+                $sql = rivetSqlRewriteString($row['SQL Original Statement'] ?? ($row['Create Trigger'] ?? ''));
                 $cr2->close();
                 // IT-RT4: a BEGIN ... END body has bare ";" inside, so it needs its own delimiter (like the routines below)
                 fwrite_ln($fh, "DROP TRIGGER IF EXISTS {$qtr};");
@@ -353,9 +354,8 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
     // --routines. This install currently defines none (verified via information_schema.ROUTINES),
     // but the two backup tools must stay equivalent regardless of what any given install has, or a
     // routine added later would silently vanish from every admin-panel backup while still showing
-    // up fine in a deploy/backup.sh one. DEFINER is intentionally kept as-is (SHOW CREATE
-    // PROCEDURE/FUNCTION always includes it) - same as mysqldump's own default behavior, and this
-    // app's DB user already has CREATE ROUTINE-equivalent rights from its own schema.
+    // up fine in a deploy/backup.sh one. DEFINER account names are written as CURRENT_USER
+    // (deploy/lib/sql_restore.php), so the dump imports on a server with another account.
     $dbNameRow = $mysqli->query('SELECT DATABASE() AS db')?->fetch_assoc();
     $dbName = $dbNameRow['db'] ?? '';
     if ($dbName !== '') {
@@ -378,6 +378,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
                 $sql = $row['Create ' . ucfirst(strtolower($routineType))] ?? '';
                 $cr3->close();
                 if ($sql === '') continue;
+                $sql = rivetSqlRewriteString($sql);
                 fwrite_ln($fh, "DROP {$routineType} IF EXISTS {$qrn};");
                 fwrite_ln($fh, "DELIMITER $$");
                 fwrite_ln($fh, $sql);
@@ -397,7 +398,7 @@ function dump_database_streaming(mysqli $mysqli, string $sqlFile, ?array &$ledge
         $vr = $mysqli->query("SHOW CREATE VIEW `" . str_replace('`', '``', (string) $view) . "`");
         if ($vr) {
             $row = $vr->fetch_assoc();
-            $viewSql[$view] = (string) ($row['Create View'] ?? '');
+            $viewSql[$view] = rivetSqlRewriteString((string) ($row['Create View'] ?? ''));
             $vr->close();
         }
     }

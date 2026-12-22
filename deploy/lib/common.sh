@@ -690,6 +690,9 @@ sql_dump_preflight() {
         local binlog_v
         binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
         [[ "${binlog_v}" != $'1\t0' ]] || filter_args+=(--binlog-no-trust)
+        if [[ -n "${RIVETIT_PREFLIGHT_REQUIRED_PRIVS:-}" ]]; then   # restore scripts: rivetit_require_app_grants asks for these afterwards
+            printf '%s,%s\n' "$(head -n1 "${privs_file}" 2>/dev/null || true)" "${RIVETIT_PREFLIGHT_REQUIRED_PRIVS}" > "${privs_file}.new" && cat "${privs_file}.new" > "${privs_file}"; rm -f "${privs_file}.new"
+        fi
         filter_args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
         [[ -z "${cur_user}" ]] || filter_args+=(--current-user="${cur_user}")
     fi
@@ -1883,6 +1886,138 @@ rivetit_sync_uploads() {
     success "uploads/ restored."
 }
 
+# ---------------------------------------------------------------------------
+# Restore helpers shared by restore.sh and restore_admin_zip.sh (lib/sql_restore.php, lib/upload_guard.php)
+# ---------------------------------------------------------------------------
+
+# rivetit_work_dir: a root-only folder (RIVETIT_WORK_DIR) for everything a restore generates. Nothing from an archive is unpacked into it.
+RIVETIT_WORK_DIR=""
+rivetit_work_dir() {
+    [[ -z "${RIVETIT_WORK_DIR}" ]] || return 0
+    RIVETIT_WORK_DIR="$(mktemp -d)"
+    chmod 700 "${RIVETIT_WORK_DIR}"
+    register_tmpfile "${RIVETIT_WORK_DIR}"
+}
+
+# rivetit_check_archive TARGZ: a deploy/backup.sh archive holds only plain files and folders, under the names backup.sh gives them. Call
+# BEFORE unpacking; stops otherwise.
+rivetit_check_archive() {
+    local names types why
+    names="$(tar --quoting-style=escape -tzf "$1")" && types="$(tar --quoting-style=escape -tvzf "$1" | cut -c1)" \
+        || die "Cannot read the list of files in the backup archive. Nothing was changed."
+    why="$(paste -d ' ' <(printf '%s\n' "${types}") <(printf '%s\n' "${names}") | awk '
+        { type = substr($0, 1, 1); name = substr($0, 3); sub(/^\.\//, "", name); inner = "/" name "/" }
+        # "h" is a hard link: inside uploads/ it restores as a copy (tar cannot point it outside the unpacked files)
+        type != "-" && type != "d" && !(type == "h" && name ~ /^uploads\/./) { print "\"" name "\" is not a plain file or folder"; exit }
+        substr(name, 1, 1) == "/" || index(inner, "/../") { print "\"" name "\" is not a path inside the archive"; exit }
+        name ~ /^uploads\/./ || (type == "d" && (name == "" || name == "uploads" || name == "uploads/")) { next }
+        type == "-" && (name ~ /^[^\/]+\.sql$/ || name == "backup-manifest.json" || name == "table-snapshot.json" || name ~ /^rmm-postgres[A-Za-z0-9._-]*\.dump$/) { next }
+        { print "\"" name "\" is not something a backup holds"; exit }')"
+    [[ -z "${why}" ]] || die "This archive did not pass the restore input checks: ${why}. Nothing was changed. (A link inside uploads/ also stops a restore: unpack the archive by hand, remove it, and pack it again.)"
+}
+
+# rivetit_refuse_system_database DB: the server's own databases are never a restore target.
+rivetit_refuse_system_database() {
+    case "${1,,}" in
+        mysql|sys|information_schema|performance_schema) die "'$1' is a database of the server itself, never a restore target. Check \$database in config.php. Nothing was changed." ;;
+    esac
+}
+
+# rivetit_prepare_dump DUMP WORKDIR: MariaDB and MySQL write DEFINER=`user`@`host` into views, triggers, routines and events; on a new server that
+# account does not exist, and keeping another account's definer needs SET USER. Writes WORKDIR/restore.prepared (those headers, never data, now
+# name CURRENT_USER) and WORKDIR/restore.inventory.json (what the dump creates). The prepared file is what gets checked and imported.
+rivetit_prepare_dump() {
+    info "Reading $(basename "$1")..."
+    php -d memory_limit=1G "${_COMMON_LIB_DIR}/sql_restore.php" prepare "$1" "$2/restore.prepared" "$2/restore.inventory.json" \
+        || die "Could not read the database dump (see above). Nothing was changed: the database and uploads/ are as they were."
+}
+
+# rivetit_check_objects DEFAULTS_FILE DB WORKDIR SNAPSHOT: what the backup lists (the dump's CREATE statements and, when it has one, its table
+# snapshot) and DB does not have. Prints it; non-zero when anything is missing or the check cannot run.
+rivetit_check_objects() {
+    local actual
+    actual="$(php "${_COMMON_LIB_DIR}/sql_restore.php" query objects | mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" \
+        || return 1
+    php "${_COMMON_LIB_DIR}/sql_restore.php" check "$3/restore.inventory.json" "--snapshot=$4" <<< "${actual}"
+}
+
+# rivetit_require_app_grants DEFAULTS_FILE DB: the instance's database account must hold on its own database what deploy/install.sh grants.
+# Nothing is granted here: the command to run is printed and the restore stops. Call after every other check, before anything changes.
+rivetit_require_app_grants() {
+    local defaults_file="$1" db="$2" grants account sql
+    grants="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SHOW GRANTS")" \
+        && account="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SELECT CURRENT_USER()")" \
+        && sql="$(php "${_COMMON_LIB_DIR}/sql_restore.php" grant-sql "${db}" "${account}" <<< "${grants}")" \
+        || die "Could not check the database account's privileges on '${db}'. Nothing was changed."
+    [[ -n "${sql}" ]] || return 0
+    [[ "${account}${db}" != *[\'\\]* ]] || die "Database account '${account}' lacks privileges on '${db}'. Grant what deploy/install.sh grants, then run the restore again. Nothing was changed."
+    die "Database account '${account}' lacks privileges on '${db}' that this release needs. Nothing was changed. On the database server, run:
+  sudo mysql -e '${sql}'
+then run the restore again."
+}
+
+# rivetit_prepare_uploads DIR WORKDIR: decides, on the unpacked private copy and before anything is changed, which uploads are restored (by name
+# only). Files that could run are set aside; rivetit_publish_quarantine keeps them next to the restore log (${LOG_FILE}) once the restore goes
+# ahead. Guard files from the archive are not used. Sets RIVETIT_SKIPPED_UPLOADS; the known guards go to WORKDIR/upload-guards.json.
+RIVETIT_SKIPPED_UPLOADS=""
+RIVETIT_QUARANTINE_DIR=""
+rivetit_prepare_uploads() {
+    [[ -d "$1" && ! -L "$1" ]] || die "uploads in the backup is not a directory. Nothing was changed."
+    RIVETIT_QUARANTINE_DIR="${LOG_FILE%.log}-quarantine/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json" "$2/quarantine")" \
+        || die "Could not check the uploads in the backup (see above). Nothing was changed: the database and uploads/ are as they were."
+}
+
+rivetit_publish_quarantine() {
+    [[ -d "$1/quarantine" ]] || return 0
+    ( umask 077; mkdir -p -- "$(dirname "${RIVETIT_QUARANTINE_DIR}")" && cp -a -- "$1/quarantine" "${RIVETIT_QUARANTINE_DIR}" ) \
+        || die "Could not write the quarantine folder ${RIVETIT_QUARANTINE_DIR}. The database and uploads/ are as they were."
+    rivetit_report_skipped_uploads
+}
+
+# rivetit_prepare_upload_tool APP_DIR: the guard files are written by a copy of the tooling the web user can read (the script may run from a
+# folder it cannot, such as a clone under /root). Checked, with the destination, BEFORE anything is replaced.
+RIVETIT_UPLOAD_TOOL_DIR=""
+rivetit_prepare_upload_tool() {
+    local dest="$1/uploads" probe
+    [[ ! -L "${dest}" ]] || die "${dest} is a symlink; refusing to restore uploads through it. Nothing was changed."
+    RIVETIT_UPLOAD_TOOL_DIR="$(mktemp -d)"; register_tmpfile "${RIVETIT_UPLOAD_TOOL_DIR}"; chmod 755 "${RIVETIT_UPLOAD_TOOL_DIR}"
+    install -m 0644 "${_COMMON_LIB_DIR}/upload_guard.php" "${_COMMON_LIB_DIR}/uploads.htaccess" "${RIVETIT_UPLOAD_TOOL_DIR}/"
+    probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"
+    ( as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" columns-query > /dev/null && as_app_user "$1" test -w "${probe}" ) \
+        || die "The web user cannot write the upload guard files into ${dest} (it must be able to write there and to read a temporary folder under ${TMPDIR:-/tmp}). Nothing was changed."
+}
+
+rivetit_report_skipped_uploads() {
+    [[ -n "${RIVETIT_SKIPPED_UPLOADS}" ]] || return 0
+    local name reason
+    warn "Not put back into uploads/, kept in ${RIVETIT_QUARANTINE_DIR} (same relative paths):"
+    while IFS=$'\t' read -r name reason; do
+        warn "  ${name} (${reason})"
+    done <<< "${RIVETIT_SKIPPED_UPLOADS}"
+}
+
+# rivetit_report_quarantine_records DEFAULTS_FILE DB: which records point at the quarantined files (best effort, after the import).
+rivetit_report_quarantine_records() {
+    [[ -n "${RIVETIT_SKIPPED_UPLOADS}" && -d "${RIVETIT_QUARANTINE_DIR}" ]] || return 0
+    local columns sql name record
+    columns="$(php "${_COMMON_LIB_DIR}/upload_guard.php" columns-query | mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" || return 0
+    sql="$(php "${_COMMON_LIB_DIR}/upload_guard.php" records-query "${RIVETIT_QUARANTINE_DIR}" <<< "${columns}")" || return 0
+    mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2" <<< "${sql}" | while IFS=$'\t' read -r name record; do
+        warn "  quarantined ${name//[^[:print:]]/?} belongs to ${record}"
+    done || true
+}
+
+# rivetit_write_upload_guards APP_DIR WORKDIR: the guard files (index.php, .htaccess), written by the tooling as the web user after the copy.
+rivetit_write_upload_guards() {
+    local stage
+    [[ -n "${RIVETIT_UPLOAD_TOOL_DIR}" ]] || rivetit_prepare_upload_tool "$1"
+    stage="$(mktemp -d)"; register_tmpfile "${stage}"; chmod 755 "${stage}"
+    if [[ -f "$2/upload-guards.json" ]]; then install -m 644 "$2/upload-guards.json" "${stage}/guards.json"; fi
+    as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" guards "$1/uploads" "${stage}/guards.json" \
+        || die "uploads/ was copied but its guard files could not be written. Fix the cause and run the restore again before using the site."
+}
+
 # apply_settings_enc_key(config_file, key): rewrites config.php's
 # $config_settings_enc_key line in place to `key` (typically
 # MANIFEST_SETTINGS_ENC_KEY from read_manifest_dir above), so every secret
@@ -2103,4 +2238,66 @@ rivetit_ae_decrypt() {
         rm -f "${outdir}/combined.tar.gz"
     done
     echo "Decryption failed (wrong passphrase or damaged archive)." >&2; return 1
+}
+
+# verify_signin_page DOMAIN PORT [OTHER_PORT...]: open https://DOMAIN/login.php once, from this server, on the local PORT nginx should serve
+# it on (443; 8443 behind a reverse proxy). An install that nobody can sign in to must not report success: nginx keeps serving what it had
+# when it cannot bind a port (another program on any address of that port is enough). A certificate browsers do not trust is only noted.
+verify_signin_page() {
+    local domain="$1" port="$2"
+    shift 2
+    if ! command -v curl >/dev/null 2>&1; then
+        warn "curl is not installed, so the sign-in page was not checked: open https://${domain}/login.php yourself."
+        return 0
+    fi
+    local url="https://${domain}/login.php" body code="" try p holder
+    local -a to=(--noproxy '*' --connect-to "${domain}:443:127.0.0.1:${port}" --max-time 20)
+    body="$(mktemp)"
+    for try in 1 2 3; do
+        code="$(curl -ksS "${to[@]}" -o "${body}" -w '%{http_code}' "${url}" 2>/dev/null)" || true
+        if [[ "${code}" == 200 ]] && grep -qiE 'name="(password|login)"|sign in' "${body}"; then
+            rm -f "${body}"
+            success "The sign-in page answers at ${url} (checked from this server, port ${port})."
+            if ! curl -sS "${to[@]}" -o /dev/null "${url}" >/dev/null 2>&1; then
+                warn "The certificate on port ${port} is not trusted (self-signed or from an unknown authority): browsers will warn until a trusted one is in place. Behind a reverse proxy this is expected."
+            fi
+            return 0
+        fi
+        [[ "${try}" -eq 3 ]] || sleep 2
+    done
+    rm -f "${body}"
+    for p in "${port}" "$@"; do
+        holder="$(ss -Hltnp "sport = :${p}" 2>/dev/null | grep -oE '\("[^"]+",pid=[0-9]+' | grep -v '^("nginx"' | cut -d'"' -f2 | sort -u | paste -sd, -)" || true
+        if [[ -n "${holder}" ]]; then
+            die "The sign-in page does not answer at ${url}: port ${p} is already used by ${holder}, so nginx cannot open it. See 'sudo ss -ltnp \"sport = :${p}\"', stop or move that program, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
+        fi
+    done
+    if [[ -z "$(ss -Hltn "sport = :${port}" 2>/dev/null)" ]]; then
+        die "The sign-in page does not answer at ${url}: nothing is listening on port ${port}. See 'journalctl -u nginx' and /var/log/nginx/error.log (look for 'bind()'), fix it, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
+    fi
+    die "The sign-in page does not answer at ${url} (port ${port} returned HTTP ${code:-nothing}). See /var/log/nginx/error.log and the PHP-FPM log, fix the error, then open ${url}. This install is NOT complete."
+}
+
+# db_account_reusable APP_DIR NAME [CONFIG_GLOB]: before install.sh gives an EXISTING database or user NAME a new password (a re-run after
+# a failure), make sure nothing else uses them: no other instance's config.php names them, the account has no rights anywhere else and no
+# open connection, and the database is empty. Stops with the reason; changes nothing. NAME is [a-z0-9_] only.
+db_account_reusable() {
+    local app="$1" name="$2" glob="${3:-/var/www/*/config.php}" f grants line scope
+    # shellcheck disable=SC2086
+    for f in ${glob}; do
+        [[ -f "${f}" && "${f%/config.php}" != "${app%/}" ]] || continue
+        if grep -qE "^[[:space:]]*\\\$(dbusername|database)[[:space:]]*=[[:space:]]*['\"]${name}['\"]" "${f}"; then
+            die "The database or user '${name}' is used by ${f}. Pick another with --db-name; nothing was changed."
+        fi
+    done
+    grants="$(mysql -u root -N -r -e "SHOW GRANTS FOR '${name}'@'localhost'" 2>/dev/null || true)"
+    while IFS= read -r line; do
+        [[ "${line}" == "GRANT "* && "${line}" != "GRANT USAGE ON *.*"* ]] || continue
+        scope="${line#* ON }"; scope="${scope%% TO *}"; scope="${scope//\\/}"
+        [[ "${scope}" == "\`${name}\`."* ]] || die "The database user '${name}' already exists with rights beyond '${name}' (${line%% IDENTIFIED*}), so another application may use it. Pick another --db-name, or remove that user yourself; nothing was changed."
+    done <<<"${grants}"
+    [[ "$(mysql -u root -N -e "SELECT COUNT(*) FROM information_schema.processlist WHERE user = '${name}'")" == 0 ]] \
+        || die "The database user '${name}' has open connections, so something is using it. Stop that first, or pick another --db-name; nothing was changed."
+    [[ "$(mysql -u root -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${name}'")" == 0 ]] \
+        || die "The database '${name}' already has tables but ${app} has no config.php, so it may hold data. Pick another --db-name, or drop it yourself if it is a failed install's leftover; nothing was changed."
 }

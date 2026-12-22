@@ -258,13 +258,14 @@ decrypt_and_extract() {
     EXTRACT_DIR="$(mktemp -d)"
     register_tmpfile "${EXTRACT_DIR}"
 
+    rivetit_check_archive "${combined}"
     info "Extracting archive..."
     if ! tar -xzf "${combined}" -C "${EXTRACT_DIR}" --no-same-owner; then
         die "tar extraction failed. ${BACKUP_FILE} may be corrupt, or --passphrase-file decrypted it into garbage (wrong passphrase can produce a file that 'looks' decrypted but isn't valid gzip)."
     fi
 
     local -a sql_matches
-    mapfile -t sql_matches < <(find "${EXTRACT_DIR}" -maxdepth 1 -name '*.sql')
+    mapfile -t sql_matches < <(find "${EXTRACT_DIR}" -maxdepth 1 -type f -name '*.sql')
     if [[ "${#sql_matches[@]}" -eq 0 ]]; then
         die "No .sql file found inside ${BACKUP_FILE} after extraction — this doesn't look like a deploy/backup.sh archive."
     fi
@@ -290,6 +291,7 @@ read_manifest() {
 
 # restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
 RESTORE_DEFAULTS_FILE=""
+OBJECT_PROBLEMS=""
 restore_defaults_file() {
     [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
     RESTORE_DEFAULTS_FILE="$(mktemp)"
@@ -307,6 +309,7 @@ EOF
 # is taken, so a refused dump no longer costs a full backup on a nearly full disk. Nothing in the target is touched.
 preflight_database() {
     restore_defaults_file
+    local RIVETIT_PREFLIGHT_REQUIRED_PRIVS="CREATE VIEW,SHOW VIEW"
     sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
 }
 
@@ -322,7 +325,14 @@ import_database() {
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored — restore the safety backup taken at the start of this run (via this same script, or by hand) before running the app."
         fi
     fi
-    success "Database import complete."
+    # Reported now, fatal at the end of the run: uploads/ and the settings key are still worth restoring.
+    OBJECT_PROBLEMS="$(rivetit_check_objects "${defaults_file}" "${DB_NAME}" "${RIVETIT_WORK_DIR}" "${EXTRACT_DIR}/table-snapshot.json")" || OBJECT_PROBLEMS="${OBJECT_PROBLEMS:-the schema check could not run}"
+    if [[ -n "${OBJECT_PROBLEMS}" ]]; then
+        error "After the import '${DB_NAME}' does not match the backup: ${OBJECT_PROBLEMS}"
+    else
+        success "Database import complete."
+    fi
+    rivetit_report_quarantine_records "${defaults_file}" "${DB_NAME}"
 }
 
 restore_uploads() {
@@ -334,6 +344,7 @@ restore_uploads() {
 
     announce "Replacing ${APP_DIR}/uploads with the backup's uploads/ (rsync --delete — anything added since the backup that isn't in it will be removed)."
     rivetit_sync_uploads "${src_uploads}" "${APP_DIR}"
+    rivetit_write_upload_guards "${APP_DIR}" "${RIVETIT_WORK_DIR}"
 }
 
 # restore_postgres(): RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8.3. Only when THIS archive's manifest
@@ -384,6 +395,7 @@ main() {
     info "=== RivetIT restore starting: ${BACKUP_FILE} -> ${APP_DIR} ==="
 
     read_app_config "${APP_DIR}"
+    rivetit_refuse_system_database "${DB_NAME}"
     # The key file backup.sh writes next to the archive is used automatically unless one was named.
     if [[ -z "${SETTINGS_KEY_FILE}" && -L "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
         warn "Ignoring ${BACKUP_FILE%.tar.gz.enc}.settings-key: it is a symlink (the backup directory is writable by the web user). Pass the real file with --settings-key-file."
@@ -393,8 +405,18 @@ main() {
     fi
     decrypt_and_extract
     read_manifest
+    # Every check comes before the first change.
+    rivetit_work_dir
+    rivetit_prepare_dump "${SQL_FILE}" "${RIVETIT_WORK_DIR}"
+    SQL_FILE="${RIVETIT_WORK_DIR}/restore.prepared"
+    if [[ -e "${EXTRACT_DIR}/uploads" || -L "${EXTRACT_DIR}/uploads" ]]; then
+        rivetit_prepare_uploads "${EXTRACT_DIR}/uploads" "${RIVETIT_WORK_DIR}"
+        rivetit_prepare_upload_tool "${APP_DIR}"
+    fi
     preflight_database
+    rivetit_require_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}"
     run_pre_restore_backup
+    rivetit_publish_quarantine "${RIVETIT_WORK_DIR}"
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
@@ -404,6 +426,10 @@ main() {
         warn "No --key-file given: if this install used the Core key file (/etc/rivetit/keys.json), put the offline copy back, or v3 secrets stay unreadable."
     fi
     restore_postgres
+
+    rivetit_report_skipped_uploads
+    [[ -z "${OBJECT_PROBLEMS}" ]] \
+        || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 
     success "=== Restore complete: ${APP_DIR} now reflects ${BACKUP_FILE} ==="
     log "RESTORE OK app_dir=${APP_DIR} backup=${BACKUP_FILE} database=${DB_NAME}"
