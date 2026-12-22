@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- Alerts on phones and tablets: one card per alert with its actions, filters behind one button, small count tiles. The table no longer clips its actions on a 1280px screen.
+
 ### Fixed
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
