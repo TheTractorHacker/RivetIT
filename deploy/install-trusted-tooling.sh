@@ -48,6 +48,11 @@ for a in "$@"; do case "$a" in --dest=*) DEST="${a#*=}" ;; --repoint-units) REPO
 [[ "${EUID}" -eq 0 || "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" ]] || { echo "Run as root." >&2; exit 1; }
 # Test hook only (non-root run with RIVETIT_TRUST_TEST_NONROOT=1): the default destination can be redirected.
 [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" && "${DEST}" == "/usr/local/lib/rivetit" ]] && DEST="${RIVETIT_TRUSTED_DIR}"
+# --fix-git-perms was removed: a .git that another account could write is not repaired in place. Nothing is sourced or changed.
+if [[ "${FIX_GIT}" -eq 1 ]]; then
+    echo "--fix-git-perms no longer changes anything. See docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"." >&2
+    exit 1
+fi
 SRC="$(cd "${SRC_ARG:-$(dirname "${BASH_SOURCE[0]}")}" && pwd)"
 [[ ! -L "${SRC}" ]] || { echo "refusing: source is a symlink" >&2; exit 1; }
 # The helper library is this installer's OWN (the directory it was started from), never ${SRC}/lib: root must not source a library out
@@ -165,31 +170,15 @@ else
     rivetit_record_web_user "${WEB_USER}" "${DEST}" || exit 1
 fi
 # The update git guard (IT-DS-twin-RR2) refuses to run git when .git or its config is not owned by the update user or is group/other-writable.
-# This only reports; --fix-git-perms (root, from the root-owned copy) corrects modes, and only when nothing else is wrong.
+# This only reports. What another account could write may hold planted settings, so there is no repair in place.
 APP="${APP_ARG:-$(dirname "${SRC}")}"
 if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     GOWNER="$(stat -c '%U' -- "${APP}/scripts/update_cli.php")"
     mapfile -t BADGIT < <(find -P "${APP}/.git" \( ! -user "${GOWNER}" -o -perm /022 \) ! -type l -print 2>/dev/null | head -n 2000)
-    if [[ "${#BADGIT[@]}" -gt 0 ]]; then
-        echo "Git guard: ${#BADGIT[@]}+ entries under ${APP}/.git are not owned by '${GOWNER}' or are group/other-writable (Update App and update.sh will refuse)."
-        # Its owner is never changed, and no content is adopted. The one safe case: every entry is a plain file or folder that already belongs
-        # to root or the app's owner and only its mode is wrong. Anything else may have been written by another account.
-        mapfile -t ODDGIT < <(find -P "${APP}/.git" '(' -type l -o '(' '!' -user root '!' -user "${GOWNER}" ')' ')' -print 2>/dev/null | head -n 20)
-        trusted_self="${DEST}/deploy"
-        if [[ "${#ODDGIT[@]}" -gt 0 ]]; then
-            echo "  Another account could have changed this code (for example $(printf '%q' "${ODDGIT[0]}")). Nothing was changed. Make a backup, set up a"
-            echo "  fresh installation from the official address and restore the backup there: docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"."
-        elif [[ "${FIX_GIT}" -ne 1 ]]; then
-            echo "  Only permissions are wrong. To put them right: sudo ${DEST}/deploy/install-trusted-tooling.sh --fix-git-perms --app-dir=$(printf '%q' "${APP}")"
-        elif [[ "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" != "${trusted_self}" || ( "${EUID}" -ne 0 && "${RIVETIT_TRUST_TEST_NONROOT:-}" != "1" ) ]]; then
-            echo "  --fix-git-perms runs only as root from the root-owned copy (${trusted_self}). Nothing was changed."
-        else
-            find -P "${APP}/.git" -xdev '!' -type l -perm /022 -exec chmod go-w '{}' +
-            echo "  Permissions put right. A file may have been edited by the other account: as the app's owner (never as root), check git status and git diff."
-            if [[ -n "$(find -P "${APP}/.git" '!' -user "${GOWNER}" -print -quit 2>/dev/null)" ]]; then
-                echo "  Some entries belong to root, so updates still refuse this folder. See docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"."
-            fi
-        fi
+    if [[ -L "${APP}/.git" || -L "${APP}/.git/config" || "${#BADGIT[@]}" -gt 0 ]]; then
+        echo "Git guard: ${APP}/.git is a link, holds entries not owned by '${GOWNER}', or is group/other-writable (Update App and update.sh will refuse)."
+        echo "  Another account could have changed this code. Do not run git there. Make a backup, set up a fresh installation from the official"
+        echo "  address and restore the backup there: docs/DEPLOYMENT.md, \"When an update refuses the .git folder\"."
     else
         echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
     fi

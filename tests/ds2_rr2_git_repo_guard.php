@@ -83,15 +83,15 @@ $ok(!str_contains((string) file_get_contents("$root/includes/release_channel.php
 $r = $mk('lnk'); rename("$r/.git/config", "$r/.git/config.real"); symlink("$r/.git/config.real", "$r/.git/config");
 $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'symlink'), 'symlinked .git/config refused');
 
-// install-trusted-tooling.sh --fix-git-perms: prints always, changes only with the flag (real script, temp app tree)
+// install-trusted-tooling.sh only reports the git guard; --fix-git-perms was removed (real script, temp app tree)
 $app = "$t/appfix"; mkdir("$app"); mkdir("$app/scripts"); file_put_contents("$app/scripts/update_cli.php", '<?php');
 mkdir("$app/deploy"); $sh("cp -r $root/deploy/. $app/deploy/");
 $sh("git init -q $app && chmod -R g+w $app/.git");
 $run = fn (string $fl) => $sh("cd $app/deploy && RIVETIT_TRUST_TEST_NONROOT=1 bash ./install-trusted-tooling.sh --dest=$t/dest $fl");
 $o = $run('');
-$ok(str_contains($o, '--fix-git-perms') && !preg_match('/chown|chmod/', $o) && (fileperms("$app/.git/config") & 0020) !== 0, 'without the flag it names the safe command and changes nothing');
+$ok(str_contains($o, 'docs/DEPLOYMENT.md') && !preg_match('/chown|chmod|git status|--fix-git-perms/', $o) && (fileperms("$app/.git/config") & 0020) !== 0, 'a writable .git: points to the documentation and changes nothing');
 $o = $run('--fix-git-perms');
-$ok((fileperms("$app/.git/config") & 0020) !== 0, 'with the flag, run from the app folder: nothing is changed');
+$ok(str_contains($o, 'no longer changes anything') && (fileperms("$app/.git/config") & 0020) !== 0, 'the removed flag changes nothing and says where to look');
 $sh("chmod -R go-w $app/.git"); $o = $run('');
 $ok(str_contains($o, 'not group/other-writable'), 'a protected .git is reported as fine');
 // 6. the update path refuses before any git fetch/pull and before composer

@@ -267,17 +267,14 @@ the web user). Docker installs have no systemd units and are not affected. See `
 
 ## When an update refuses the .git folder
 
-Update App and `update.sh` stop when `.git` could be written by another account. Do not change its owner: that would make anything another
-account put there look trusted.
+Update App and `update.sh` stop when another account could write `.git`. It may then hold planted settings that run when git is used, so
+there is one answer, also for code files that another account changed or could have replaced with a link:
 
-- **Only permissions are wrong** (every entry already belongs to root or the app's owner and there are no links, typically after a manual
-  `git pull` with umask 002): `sudo /usr/local/lib/rivetit/deploy/install-trusted-tooling.sh --fix-git-perms --app-dir=<app folder>`.
-  Then, as the app's owner and never as root, check `git status` and `git diff`.
-  Entries that belong to root are not changed, and updates keep refusing them: follow the next point.
-- **Anything else** (a file of another account, a link): another account could have changed this code. Make a backup (Administration >
-  Backup), set up a fresh installation from the official address, and restore the backup there ([RECOVER_A_LOST_SERVER.md](RECOVER_A_LOST_SERVER.md)).
+1. Do not run git there, and do not change owners or permissions.
+2. Make a backup (Administration > Backup).
+3. Set up a fresh installation from the official address and restore the backup there ([RECOVER_A_LOST_SERVER.md](RECOVER_A_LOST_SERVER.md)).
 
-- **Update App cannot write to `.git` or the app files:** do not open them up to more accounts. Update from the command line instead:
-  `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app folder>`.
+If `.git` is protected but **Update App cannot write to it or to the app files**, do not open them up to more accounts. Update from the
+command line instead: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app folder>`.
 
 Run root commands only from `/usr/local/lib/rivetit` or from a fresh download in a folder only root can write to, never from the web folder.

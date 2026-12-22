@@ -17,6 +17,8 @@ continues unchanged.
 
 ### Fixed
 - When an update refuses the app's `.git` folder, RivetIT no longer suggests owner or permission changes; docs/DEPLOYMENT.md says what to do.
+- Tactical RMM devices: the pages now say that only uptime and pending restart are recorded (CPU, memory and disk history comes from the built-in agent), and the log no longer repeats a warning about it on every run.
+- Metric imports: history for a newly linked device is kept, nothing is lost when a cleanup is running at the same moment, the collector only waits for a cleanup when it brings old history, and a first import works device by device.
 - Command-line update: on a server where the code belongs to an administrator account, the update stops if another account can change files it would load.
 - Android app links: this server now lists the released RivetIT app, and only it.
 - Docker: installing the PHP packages at container start runs as the web user.
