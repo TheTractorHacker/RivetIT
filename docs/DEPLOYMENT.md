@@ -208,7 +208,20 @@ throwaway `install.sh` run with `--skip-tls --skip-firewall --skip-fail2ban`, or
 
 ## 5. Updating
 
-- **Docker Compose:** `git pull` then `docker compose up -d --build`.
+Use **Administration > Update**, `php scripts/update_cli.php --update` or `deploy/update.sh`. Each update needs a connection to
+github.com. If the package step cannot finish, the site says so and the Update page has a **Finish the update** button (on the
+command line, run `update_cli.php --update` again).
+
+**A plain `git pull` can refuse** with "Your local changes to vendor/composer/... would be overwritten": composer rewrites those
+files on every server. Restore them first, then install the packages again:
+
+```bash
+git checkout -- vendor/composer vendor/autoload.php
+git pull --ff-only
+composer install --no-dev
+```
+
+- **Docker Compose:** the two `git` lines above, then `docker compose up -d --build` (the container installs the packages when it starts).
 - **Bare-metal:** `sudo /usr/local/lib/rivetit/deploy/update.sh` — pulls code and runs any pending database migrations. Always
   take a fresh backup (or confirm the scheduled timer ran recently) before updating a production
   instance.
