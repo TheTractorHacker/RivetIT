@@ -630,7 +630,7 @@ import_database() {
     # "restore" — not a true 1:1 result. Triggers are attached to their table and are
     # dropped automatically along with it, so they need no separate handling here.
     local drop_sql
-    drop_sql="$(mysql --defaults-extra-file="${defaults_file}" -N -B \
+    drop_sql="$(mysql --defaults-file="${defaults_file}" -N -B \
         -e "SELECT CONCAT('DROP ', IF(table_type='VIEW','VIEW','TABLE'), ' IF EXISTS \`', table_name, '\`;') FROM information_schema.tables WHERE table_schema = '${DB_NAME}'
             UNION ALL
             SELECT CONCAT('DROP ', routine_type, ' IF EXISTS \`', routine_name, '\`;') FROM information_schema.routines WHERE routine_schema = '${DB_NAME}';" \
@@ -640,7 +640,7 @@ import_database() {
         drop_count="$(printf '%s\n' "${drop_sql}" | grep -c '^DROP' || true)"
         info "Dropping ${drop_count} existing table(s)/view(s)/routine(s) in '${DB_NAME}' before import..."
         if ! { printf 'SET FOREIGN_KEY_CHECKS = 0;\n%s\nSET FOREIGN_KEY_CHECKS = 1;\n' "${drop_sql}" \
-            | mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}"; }; then
+            | mysql --defaults-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" "${DB_NAME}"; }; then
             die "Failed while dropping ${DB_NAME}'s existing tables/views/routines ahead of import. The database may now be partially dropped — investigate manually, or restore the pre-restore safety backup taken at the start of this run."
         fi
     else

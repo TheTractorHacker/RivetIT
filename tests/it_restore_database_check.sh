@@ -21,8 +21,9 @@ R="mariadb --no-defaults -S $SOCK -uroot -N -r"
 for _ in $(seq 1 120); do $R -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.25; done
 $R -e 'SELECT 1' >/dev/null || { echo "private server did not start"; exit 2; }
 cat > "$W/bin/mysql" <<SH
-#!/bin/sh
+#!/bin/bash
 case "\$1" in
+  --defaults-file=*) if grep -q '^socket' "\${1#*=}"; then exec mariadb "\$@"; fi ;&
   --defaults-extra-file=*) f="\$1"; shift; exec mariadb "\$f" --socket="$SOCK" "\$@" ;;
   --help) exec mariadb --help ;;
   *) exec mariadb --no-defaults --socket="$SOCK" -uroot "\$@" ;;

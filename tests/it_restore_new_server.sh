@@ -22,10 +22,10 @@ for _ in $(seq 1 120); do $R -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.25;
 $R -e 'SELECT 1' >/dev/null || { echo "private server did not start"; exit 2; }
 # the scripts' own `mysql` calls: the target's (--defaults-extra-file) and root's reach the private server; the preflight's own temporary server keeps its file
 cat > "$W/bin/mysql" <<SH
-#!/bin/sh
+#!/bin/bash
 case "\$1" in
+  --defaults-file=*) if grep -q '^socket' "\${1#*=}"; then exec mariadb "\$@"; fi ;&
   --defaults-extra-file=*) f="\$1"; shift; exec mariadb "\$f" --socket="$SOCK" "\$@" ;;
-  --defaults-file=*) exec mariadb "\$@" ;;
   --help) exec mariadb --help ;;
   *) exec mariadb --no-defaults --socket="$SOCK" -uroot "\$@" ;;
 esac
@@ -65,6 +65,9 @@ cmd="$(grep -o "sudo mysql -e '.*'" <<< "$out" | head -1)"; sql="${cmd#*\'}"; sq
 $R -e "$sql"
 out="$(run 'restore_all; [[ -z "$OBJECT_PROBLEMS" ]]')"; rc=$?
 [[ $rc -eq 0 ]] && ok "restore under another account succeeds" || bad "restore: $(echo "$out" | tail -5)"
+mkdir -p "$W/home"; printf '[client]\nuser=nobody_such\npassword=wrong\n' > "$W/home/.my.cnf"
+out="$(HOME="$W/home" run 'restore_all; [[ -z "$OBJECT_PROBLEMS" ]]')"; rc=$?
+[[ $rc -eq 0 ]] && ok "a ~/.my.cnf of the invoking user does not replace the target account" || bad "my.cnf: $(echo "$out" | tail -5)"
 [[ "$($R -e "SELECT definer FROM information_schema.views WHERE table_schema='itn_scratch_dst'")" == itn_new@localhost ]] && ok "the view belongs to the new account" || bad "definer"
 [[ "$($R itn_scratch_dst -e 'SELECT id, HEX(body) FROM tickets ORDER BY id')" == "$rows" ]] && ok "row data byte for byte" || bad "data"
 out="$(run 'echo "{\"objects\":{\"view\":[\"v_lost\"]}}" > "$EXTRACT_DIR/table-snapshot.json"; restore_all; echo "PROBLEMS=$OBJECT_PROBLEMS"')"
