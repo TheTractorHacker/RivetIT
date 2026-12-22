@@ -381,7 +381,7 @@ restore_postgres() {
     local pgscript
     pgscript="$(rivetit_rmm_script rmm-postgres-restore.sh)" || die "No trusted rmm-postgres-restore.sh; the control database was restored, PostgreSQL was not."
     info "Restoring into the RMM PostgreSQL store (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
-    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" "${pgscript}" < "${dump_file}" )
+    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" bash "${pgscript}" < "${dump_file}" )
     local rc=$?
     [[ ${rc} -eq 0 ]] || die "rmm-postgres-restore.sh failed (exit ${rc}, see above). The control database has already been imported; PostgreSQL may now be partially restored. Fix the cause and re-run restore.sh, or restore PostgreSQL by hand from ${dump_file}."
     success "RMM PostgreSQL store restored."

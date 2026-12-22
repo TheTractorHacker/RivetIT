@@ -15,10 +15,14 @@ if (!is_string($appDir) || !is_dir($appDir)) {
     exit(2);
 }
 
+// Standard output carries only the export lines below.
+ob_start();
 require $appDir . '/config.php';
 require $appDir . '/vendor/autoload.php';
-require $appDir . '/includes/event_bus.php';   // rivetCoreDb()
-require $appDir . '/includes/rmm_bootstrap.php';
+require $appDir . '/functions.php';   // decryptSetting(): the saved connection's password is sealed with it
+require_once $appDir . '/includes/event_bus.php';   // rivetCoreDb()
+require_once $appDir . '/includes/rmm_bootstrap.php';
+ob_end_clean();
 
 /** @var \mysqli $mysqli set by config.php */
 $rmm = rivetRmmModule($mysqli);
@@ -32,8 +36,16 @@ try {
     fwrite(STDERR, 'pg_dump_env: the stored PostgreSQL connection could not be read: ' . $e->getMessage() . "\n");
     exit(1);
 }
+$saved = $rmm->dataStoreSwitch()->connectionSettings();
 if ($cfg === null) {
-    fwrite(STDERR, "pg_dump_env: the data store is 'postgres' but no connection is saved. Nothing to dump.\n");
+    fwrite(STDERR, $saved === null
+        ? "pg_dump_env: the data store is 'postgres' but no connection is saved.\n"
+        : "pg_dump_env: the saved PostgreSQL connection's password cannot be opened (damaged value or another settings key). Enter it again in Administration > RMM > Data store.\n");
+    exit(1);
+}
+// A saved password that comes back empty must never pass for a connection without one.
+if (($saved['password_set'] ?? false) && $cfg->password() === '') {
+    fwrite(STDERR, "pg_dump_env: a PostgreSQL password is saved but could not be read.\n");
     exit(1);
 }
 
