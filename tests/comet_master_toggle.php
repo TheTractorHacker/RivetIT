@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 // Plain-PHP check (no DB): the Comet master toggle handler only changes config_comet_enabled,
 // the credentials handler no longer writes it, and every Comet consumer carries the flag guard.
 // Run: php tests/comet_master_toggle.php

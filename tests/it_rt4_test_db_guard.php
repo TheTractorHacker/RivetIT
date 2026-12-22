@@ -7,10 +7,11 @@ $root = dirname(__DIR__);
 $f = 0;
 $ok = static function (bool $c, string $m) use (&$f): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $f++; } };
 $boot = $root . '/tests/support/test_bootstrap.php';
-$probe = static function (array $env, string $extra = '') use ($boot): array {
+$hostIni = file_exists('/run/mysqld/mysqld.sock') ? '/run/mysqld/mysqld.sock' : '/tmp/mysql.sock';   // what php.ini's default socket would be on the host
+$probe = static function (array $env, string $extra = '') use ($boot, $hostIni): array {
     $e = array_merge(['PATH' => (string) getenv('PATH'), 'RIVETIT_REDIS_PORT' => '1', 'RIVETIT_KEYFILE' => sys_get_temp_dir() . '/rt4guard-scratch-keys.json'], $env);   // IT-RT17: a database test run needs a scratch key path (never opened here)
     $code = 'require ' . var_export($boot, true) . '; echo "default_socket=", ini_get("mysqli.default_socket"), "\n";' . $extra;
-    $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=/run/mysqld/mysqld.sock', '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $e);
+    $p = proc_open([PHP_BINARY, '-d', 'mysqli.default_socket=' . $hostIni, '-r', $code], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $e);
     $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
     fclose($pipes[1]); fclose($pipes[2]);
 
@@ -21,14 +22,16 @@ $priv = sys_get_temp_dir() . '/rt4guard_' . bin2hex(random_bytes(3)) . '.sock';
 $db = ['RIVETIT_TEST_DB' => '1', 'RIVETIT_TEST_DB_NAME' => 'x_scratch'];
 // IT-RT5: the guard only recognises a host socket that EXISTS (a missing one just fails to connect). A box without /run/mysqld/mysqld.sock (CI, a container)
 // has no host server to protect, so the two "is the host" probes are skipped there, with a message, instead of failing falsely.
-$hasHostSock = file_exists('/run/mysqld/mysqld.sock');
+// A box without a host server can stand one in at /tmp/mysql.sock (also on the guard's list): the guard only looks, it never connects.
+$hostSock = file_exists('/run/mysqld/mysqld.sock') ? '/run/mysqld/mysqld.sock' : '/tmp/mysql.sock';
+$hasHostSock = file_exists($hostSock);
 if ($hasHostSock) {
-    [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => '/run/mysqld/mysqld.sock']);
+    [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => $hostSock]);
     $ok($rc === 2 && str_contains($o, "host's database server"), 'RIVETIT_TEST_DB=1 with the host socket: every test exits 2 at the bootstrap');
     [$rc, $o] = $probe($db);
     $ok($rc === 2, 'RIVETIT_TEST_DB=1 and nothing private chosen (php.ini default = host socket): exit 2');
 } else {
-    echo "SKIP  host-socket probes: /run/mysqld/mysqld.sock does not exist on this box\n";
+    echo "SKIP  host-socket probes: no /run/mysqld/mysqld.sock (or /tmp/mysql.sock) on this box\n";
 }
 [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => $priv]);
 $ok($rc === 0 && str_contains($o, "default_socket=$priv"), 'a private socket: allowed, and direct new mysqli("localhost") connects are pointed at it (was: the host socket)');
@@ -36,10 +39,10 @@ $ok($rc === 0 && str_contains($o, "default_socket=$priv"), 'a private socket: al
 $ok($rc === 2 && str_contains($o, 'over TCP'), 'loopback:3306 over TCP is the host server: exit 2');
 [$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_HOST' => '127.0.0.1', 'RIVETIT_TEST_DB_PORT' => '3999']);
 $ok($rc === 0 && str_contains($o, 'default_socket=/nonexistent/'), 'a private TCP port: allowed, and a stray "localhost" connect goes nowhere instead of the host socket');
-[$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => '/run/mysqld/mysqld.sock', 'RIVETIT_TEST_ALLOW_HOST_DB' => '1']);
+[$rc, $o] = $probe($db + ['RIVETIT_TEST_DB_SOCK' => $hostSock, 'RIVETIT_TEST_ALLOW_HOST_DB' => '1']);
 $ok($rc === 0, 'RIVETIT_TEST_ALLOW_HOST_DB=1 is the explicit override');
 [$rc, $o] = $probe([]);
-$ok($rc === 0 && (str_contains($o, 'default_socket=/run/mysqld/mysqld.sock') || str_contains($o, 'default_socket=/nonexistent/rivetit-test-no-host-socket')), 'a test that does not use a database (RIVETIT_TEST_DB unset) is unaffected');
+$ok($rc === 0 && (str_contains($o, "default_socket=$hostIni") || str_contains($o, 'default_socket=/nonexistent/rivetit-test-no-host-socket')), 'a test that does not use a database (RIVETIT_TEST_DB unset) is unaffected');
 @unlink($priv);
 
 // every tests/*.php that connects directly requires the bootstrap first (tests/redis_isolation_scan.php enforces the "first statement" form for all)

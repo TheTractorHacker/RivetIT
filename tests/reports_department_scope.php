@@ -14,7 +14,7 @@ foreach (['report_business_days', 'getServiceDeskReport', 'getTicketDayBreakdown
           'getRmmHealthReport', 'ticketResolutionColumnExists', 'ticketResolutionStartSql', 'ticketResolutionEndSql', 'ticketResolvedOnlySql',
           'getGroupedTicketSeries', 'reportClientIn', 'reportClientClause'] as $fn) {
     $src = file_get_contents(__DIR__ . '/../functions.php');
-    if (preg_match('/^function ' . preg_quote($fn, '/') . '\(.*?^}\n/ms', $src, $m) && !function_exists($fn)) { eval($m[0]); }
+    if (preg_match('/^function ' . preg_quote($fn, '/') . '\(.*?^}\n/ms', $src, $m) && !function_exists($fn)) { eval(str_replace('__DIR__', var_export(dirname(__DIR__), true), $m[0])); }   // the body requires files beside functions.php
 }
 // functions a helper might call that we did not list: fall back to extracting every function the helpers reference
 foreach (['getServiceDeskReport', 'getTicketDayBreakdownReport', 'getTechnicianPerformanceReport', 'getCsatReport', 'getRmmHealthReport'] as $h) {

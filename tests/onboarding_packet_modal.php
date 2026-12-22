@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 // Source-wiring checks for the onboarding packet modal (CLI only; no DB).
 if (PHP_SAPI !== 'cli') { exit(1); }
 $root = dirname(__DIR__);
@@ -44,7 +45,7 @@ $posted = array_keys($names);
 foreach (['start_date', 'manager_name', 'email_same'] as $k) { chk("posts $k and PacketRequest reads it", isset($names[$k]) && str_contains($pr, "'$k'")); }
 foreach (['computer', 'email'] as $grp) {
     foreach (['name', 'username', 'password', 'uri', 'note', 'change', 'save'] as $f) {
-        if (in_array($grp . '.' . $f, ['computer.uri'], true)) { continue; } // computer has no link field
+        if (in_array($grp . '.' . $f, ['computer.uri', 'email.username'], true)) { continue; } // computer has no link field; the e-mail address is the username
         chk("posts {$grp}[$f]", isset($names["{$grp}[$f]"]));
     }
 }
@@ -52,7 +53,7 @@ foreach (['name', 'username', 'password', 'uri', 'note', 'change', 'save'] as $f
 foreach (['name', 'username', 'password', 'uri', 'note', 'change', 'save'] as $f) { chk("PacketRequest reads \$in['$f']", str_contains($pr, "\$in['$f']")); }
 foreach (["\$post['computer']", "\$post['email']", "\$post['software']"] as $k) { chk("PacketRequest reads $k", str_contains($pr, $k)); }
 // Every posted key is one the validator knows.
-$known = ['csrf_token', 'contact_id', 'ticket_id', 'person_name', 'attach_ticket', 'attach_passwords', 'start_date', 'manager_name', 'email_same'];
+$known = ['csrf_token', 'contact_id', 'ticket_id', 'person_name', 'attach_ticket', 'department_id', 'start_date', 'manager_name', 'email_same'];
 $bad = [];
 foreach ($posted as $n) {
     if (in_array($n, $known, true)) { continue; }
@@ -95,13 +96,11 @@ chk('modal: ticket-mode note about where Logins go', str_contains($m, 'Logins sa
 
 // ---- Attach section.
 chk('attach: shown only for an open ticket with Support edit access', str_contains($m, "\$attach_ok = \$ticket_mode && !\$ctx->ticket['closed'] && lookupUserPermission('module_support') >= 2;"));
-chk('attach: section absent without a ticket (inside if ($attach_ok))', $seg($m, '<?php if ($attach_ok) { ?>', 'name="attach_ticket"') && $seg($m, '<?php if ($attach_ok) { ?>', 'name="attach_passwords"') && $seg($m, '<?php if ($attach_ok) { ?>', 'can be opened by anyone with its link') && substr_count($m, 'name="attach_ticket"') === 1 && substr_count($m, 'name="attach_passwords"') === 1);
+chk('attach: section absent without a ticket (inside if ($attach_ok))', $seg($m, '<?php if ($attach_ok) { ?>', 'name="attach_ticket"') && substr_count($m, 'name="attach_ticket"') === 1);
 chk('attach: "Attach a copy to this ticket" ticked by default', preg_match('/name="attach_ticket" id="obpk-attach-ticket" value="1" checked>/', $m) === 1 && str_contains($m, 'Attach a copy to this ticket'));
-chk('attach: "Include passwords in the attached copy" unticked by default', preg_match('/name="attach_passwords" id="obpk-attach-passwords" value="1">/', $m) === 1 && str_contains($m, 'Include passwords in the attached copy'));
-chk('attach: warning text', str_contains($m, 'The attached file is stored on the server and can be opened by anyone with its link (no sign-in needed), by technicians who can view tickets but not Credentials, and by every primary or technical portal contact of this client. Passwords in it cannot be taken back later by changing the Login.') && !str_contains($m, 'Anyone who can open the ticket can read attached passwords.'));
-chk('attach: warning is alert-warning, hidden until passwords ticked', str_contains($m, 'class="alert alert-warning mt-2 mb-2 d-none" id="obpk-attach-pw-warning"') && str_contains($m, "warn.classList.toggle('d-none', !(attach.checked && attachPw.checked))") && str_contains($m, "attachPw.addEventListener('change', syncAttach)"));
-chk('attach: neutral one-line note', str_contains($m, 'The copy hides passwords by default; usernames, links and notes are not hidden.'));
-chk('attach: passwords box enabled only while attach is ticked', str_contains($m, 'attachPw.disabled = !attach.checked;') && str_contains($m, 'if (!attach.checked) { attachPw.checked = false; }') && str_contains($m, "attach.addEventListener('change', syncAttach)") && preg_match('/syncAttach\(\);\s*refresh\(\);/', $m) === 1);
+chk('attach: there is no option to put passwords in the attached copy', !str_contains($m, 'name="attach_passwords"') && !str_contains($m, 'id="obpk-attach-passwords" value'));
+chk('attach: the note says passwords are never included', str_contains($m, 'Passwords are never included in the attached copy') && str_contains($m, 'Usernames, links and notes are not hidden.'));
+chk('department: a picker of active non-lead departments the user may see, read by the endpoint', str_contains($m, '<select class="form-control select2" name="department_id"') && str_contains($m, 'WHERE client_lead = 0 AND client_archived_at IS NULL $access_permission_query') && str_contains((string) @file_get_contents("$root/agent/onboarding_packet_pdf.php"), "obpk_id('department_id')"));
 chk('attach: JS tolerates the section being absent', str_contains($m, 'if (!attach || !attachPw) { return; }') && str_contains($m, 'if (attach) {'));
 chk('modal: no client_id from the request', preg_match('/\$_(GET|POST|REQUEST)\s*\[\s*[\'"]client_id/', $m) === 0);
 exec('php -l ' . escapeshellarg("$root/src/Onboarding/PacketContext.php") . ' 2>&1', $oc, $rcc);

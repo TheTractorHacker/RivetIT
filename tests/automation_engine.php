@@ -28,6 +28,7 @@ use ITFlow\Workflow\ActionGateway;
 $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails) { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) $fails++; };
 $q = fn(string $sql) => mysqli_query($mysqli, $sql);
+$q("UPDATE settings SET config_workflows_hire_leave = 1 WHERE company_id = 1");   // onboarding / offboarding workflows are off by default
 $one = fn(string $sql) => mysqli_fetch_row($q($sql))[0] ?? null;
 $throws = function (callable $f): ?string { try { $f(); } catch (\Throwable $e) { return $e::class . ':' . $e->getMessage(); } return null; };
 

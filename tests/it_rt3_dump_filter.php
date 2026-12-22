@@ -94,9 +94,10 @@ itrt3_accept('CRLF line ends', "INSERT INTO t VALUES (1);\r\n-- c\r\nINSERT INTO
 // an error message on a later chunk carries the right line number (the per-statement line counter is gone)
 $bigok = str_repeat("INSERT INTO t VALUES ('x');\n", 100000) . "USE victimdb;\n";
 $r = itrt3_run($bigok); if ($r !== null && str_contains($r, 'line 100001')) { echo "ok    line numbers stay right across chunks ($r)\n"; } else { echo "FAIL  line number: " . var_export($r, true) . "\n"; $fail++; }
-// linear cost: 250k statements in under 10 s
+// linear cost: 250k statements cost about ten times 25k (quadratic would be a hundred times), so a slow CI runner does not fail it
+$t0 = microtime(true); itrt3_run(str_repeat("INSERT INTO `t` (`a`,`b`) VALUES (1,'two');\n", 25000)); $limit = max(10.0, 25 * (microtime(true) - $t0));
 $t0 = microtime(true); itrt3_run(str_repeat("INSERT INTO `t` (`a`,`b`) VALUES (1,'two');\n", 250000)); $dt = microtime(true) - $t0;
-if ($dt < 10) { printf("ok    250k statements in %.2fs\n", $dt); } else { printf("FAIL  250k statements took %.1fs\n", $dt); $fail++; }
+if ($dt < $limit) { printf("ok    250k statements in %.2fs\n", $dt); } else { printf("FAIL  250k statements took %.1fs\n", $dt); $fail++; }
 $t0 = microtime(true); $r = itrt3_run('INSERT INTO t VALUES (' . str_repeat('a', 5000000) . ");\n");
-if ($r !== null && $dt < 10 && microtime(true) - $t0 < 3) { echo "ok    a 5 MB single word is refused quickly\n"; } else { echo "FAIL  giant word\n"; $fail++; }
+if ($r !== null && microtime(true) - $t0 < max(3.0, $limit / 4)) { echo "ok    a 5 MB single word is refused quickly\n"; } else { echo "FAIL  giant word\n"; $fail++; }
 exit($fail ? 1 : 0);

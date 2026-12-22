@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * RMM execution security hardening (RivetCore 1.0.0-rc.80) in the edition: the pin and migrations, the six abilities, the audit service and floor, the legacy
  * script paths (Tactical, automation, saved scripts) behind Core's gate, suspension, the context selector and the labels, the new pages.
@@ -22,11 +23,11 @@ $ok(preg_match('/rc\.(\d+)/', (string) ($composer['require']['rivet/rivet-core']
 $ok(class_exists(\RivetCore\Rmm\Exec\ExecutionContext::class) && class_exists(\RivetCore\Rmm\Suspension\ExecutionGate::class), 'the installed RivetCore has the execution contexts and the suspension');
 require_once "$root/includes/database_version.php";
 $ver = (string) \constant('LATEST_DATABASE_VERSION');
-$ok(version_compare($ver, '2.6.245', '>='), "the database version is 2.6.245 or newer ($ver)");
+$ok(version_compare($ver, '2.6.249', '>='), "the database version is 2.6.249 or newer ($ver)");
 $upd = $src('admin/database_updates.php');
-$p = strpos($upd, "if (\$rivetit_db_version() == '2.6.244')");
+$p = strpos($upd, "if (\$rivetit_db_version() == '2.6.248')");
 $block = $p === false ? '' : substr($upd, $p, 2500);
-$ok($p !== false && str_contains($block, 'CoreMigrations::all()') && str_contains($block, "'2.6.245'"), 'DB step 2.6.245 runs CoreMigrations::all() and records the version');
+$ok($p !== false && str_contains($block, 'CoreMigrations::all()') && str_contains($block, "'2.6.249'"), 'DB step 2.6.249 runs CoreMigrations::all() and records the version');
 $ok(str_contains($block, 'module_rmm_exec_final') && str_contains($block, 'WHERE NOT EXISTS'), 'the step seeds its two role modules idempotently');
 $applied = (int) $one('SELECT COUNT(*) FROM rivet_core_migrations');
 $ok((bool) $one("SELECT 1 FROM rivet_core_migrations WHERE migration_id LIKE '0056%'") && (bool) $one("SELECT 1 FROM rivet_core_migrations WHERE migration_id LIKE '0057%'"), 'Core migrations 0056 and 0057 are applied');
@@ -35,9 +36,9 @@ $ok((int) $one('SELECT exec_approval_enforcement FROM rmm_exec_policy WHERE clie
 (new \RivetCore\Migration\MigrationRunner(new \ITFlow\Core\Adapter\Database\MysqliDatabaseAdapter($db), \RivetCore\Migration\CoreMigrations::all(), new \RivetCore\Support\SystemClock()))->run();
 $ok((int) $one('SELECT COUNT(*) FROM rivet_core_migrations') === $applied, 'running the Core migrations again applies nothing');
 // the edition step itself, run again through the real updater: version back one step, run, nothing duplicates
-$q("UPDATE settings SET config_current_database_version = '2.6.244'");
+$q("UPDATE settings SET config_current_database_version = '2.6.248'");
 [$code, $outp] = sec_sh(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$root/scripts/update_cli.php") . ' --update_db');
-$ok($code === 0 && (string) $one('SELECT config_current_database_version FROM settings') === $ver, 'the updater re-applies 2.6.245 without error');
+$ok($code === 0 && (string) $one('SELECT config_current_database_version FROM settings') === $ver, 'the updater re-applies 2.6.249 without error');
 $ok((int) $one("SELECT COUNT(*) FROM modules WHERE module_name IN ('module_rmm_exec_final', 'module_rmm_exec_control')") === 2 && (int) $one('SELECT COUNT(*) FROM rivet_core_migrations') === $applied, 'and nothing is duplicated');
 
 // ---------------------------------------------------------------- 2. the six abilities in the access policy

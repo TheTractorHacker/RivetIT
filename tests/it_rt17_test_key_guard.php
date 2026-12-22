@@ -34,7 +34,12 @@ foreach (['/etc/rivetit/keys.json', '/etc/rivetit/../rivetit/keys.json', '/etc//
 }
 // a symlink to the live file and a relative spelling are the same file
 $ln = sys_get_temp_dir() . '/rt17-keylink-' . bin2hex(random_bytes(4));
-if (@symlink('/etc/rivetit/keys.json', $ln)) {
+if (!file_exists('/etc/rivetit/keys.json')) {   // no live key file on this box (a link to it would dangle and cannot be resolved): the same rule, with a stand-in as "the live file"
+    require_once __DIR__ . '/support/test_db_guard.php';
+    $live = sys_get_temp_dir() . '/rt17-live-' . bin2hex(random_bytes(4)); mkdir($live); file_put_contents("$live/keys.json", '{}');
+    $ok(@symlink("$live/keys.json", $ln) && rivetitTestKeyfileReason($ln, "$live/keys.json") !== null, 'K4 a symlink to the live key file: refused');
+    @unlink($ln); @unlink("$live/keys.json"); @rmdir($live);
+} elseif (@symlink('/etc/rivetit/keys.json', $ln)) {
     [$rc, $o] = $phpRun($base + ['RIVETIT_KEYFILE' => $ln]);
     $ok($rc === 2 && !str_contains($o, 'BOOT-OK'), 'K4 a symlink to the live key file: refused');
     @unlink($ln);

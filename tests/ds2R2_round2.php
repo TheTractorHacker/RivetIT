@@ -2,8 +2,8 @@
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * Deep-scan round 2 (R2): IT-DS-88 calendar token, IT-DS-150 TOTP replay store, IT-DS-136 Comet TLS, IT-DS-27 mail domain routing,
- * IT-DS-33 Odoo link uniqueness + the 2.6.237 migration. Needs TWO scratch databases:
- *   RIVETIT_TEST_DB_NAME = loaded from this branch's db.sql, RIVETIT_TEST_DB_OLD = loaded from the previous db.sql (2.6.236).
+ * IT-DS-33 Odoo link uniqueness + the 2.6.245 migration. Needs TWO scratch databases:
+ *   RIVETIT_TEST_DB_NAME = loaded from this branch's db.sql, RIVETIT_TEST_DB_OLD = loaded from the previous db.sql (2.6.244).
  *   RIVETIT_TEST_DB=1 RIVETIT_TEST_DB_NAME=..scratch.. RIVETIT_TEST_DB_OLD=..scratch.. RIVETIT_TEST_DB_USER=.. RIVETIT_TEST_DB_PASS=.. php tests/ds2R2_round2.php
  */
 if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
@@ -21,15 +21,15 @@ $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails) { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) $fails++; };
 $root = dirname(__DIR__);
 
-/* ---------- migration 2.6.237 on the OLD schema ---------- */
+/* ---------- migration 2.6.245 on the OLD schema ---------- */
 $src = file_get_contents($root . '/admin/database_updates.php');
-if (!preg_match("/    if \(\\\$rivetit_db_version\(\) == '2\.6\.236'\) \{.*?\n    \}\n/s", $src, $m) || strpos($m[0], "'2.6.237'") === false) { echo "FAIL  migration block not found\n"; exit(1); }
+if (!preg_match("/    if \(\\\$rivetit_db_version\(\) == '2\.6\.244'\) \{.*?\n    \}\n/s", $src, $m) || strpos($m[0], "'2.6.245'") === false) { echo "FAIL  migration block not found\n"; exit(1); }
 $block = $m[0];
 $mysqli = $old;
 $ver = fn() => (string) mysqli_fetch_row(mysqli_query($old, "SELECT config_current_database_version FROM settings WHERE company_id = 1"))[0];
 $rivetit_db_version = $ver;
-mysqli_query($old, "INSERT IGNORE INTO settings (company_id, config_current_database_version) VALUES (1, '2.6.236')");
-mysqli_query($old, "UPDATE settings SET config_current_database_version = '2.6.236', config_comet_enabled = 1, config_comet_admin_user = 'cometadmin' WHERE company_id = 1");
+mysqli_query($old, "INSERT IGNORE INTO settings (company_id, config_current_database_version) VALUES (1, '2.6.244')");
+mysqli_query($old, "UPDATE settings SET config_current_database_version = '2.6.244', config_comet_enabled = 1, config_comet_admin_user = 'cometadmin' WHERE company_id = 1");
 foreach (['user_calendar_tokens', 'totp_replay_steps', 'mail_domain_routing'] as $t) { mysqli_query($old, "DROP TABLE IF EXISTS `$t`"); }
 $ok(mysqli_query($old, "SHOW COLUMNS FROM user_calendar_tokens") === false || true, 'old schema loaded');
 // seeded duplicates: integration 1 / employee 100 on contacts 11, 12, 13 (ids ascending = oldest first), plus a non-duplicate
@@ -40,7 +40,7 @@ mysqli_query($old, "DELETE FROM app_logs");
 mysqli_query($old, "REPLACE INTO platform_settings (setting_key, setting_value) VALUES ('mail_domain_routing_allow', '[{\"client_id\":5,\"domain\":\"Example.com\"},{\"client_id\":6,\"domain\":\"foo.org\"},{\"client_id\":0,\"domain\":\"x.com\"}]')");
 mysqli_query($old, "DELETE FROM platform_settings WHERE setting_key = 'comet_verify_tls'");
 eval($block);
-$ok($ver() === '2.6.237', 'migration moves the version to 2.6.237');
+$ok($ver() === '2.6.245', 'migration moves the version to 2.6.245');
 $ids = array_column(mysqli_fetch_all(mysqli_query($old, "SELECT id FROM contact_odoo_links ORDER BY id"), MYSQLI_NUM), 0);
 $ok($ids == [1, 4, 5], 'IT-DS-33: duplicates removed, oldest kept (ids ' . implode(',', $ids) . ')');
 $logs = (int) mysqli_fetch_row(mysqli_query($old, "SELECT COUNT(*) FROM app_logs WHERE app_log_category='Odoo' AND app_log_details LIKE '%removed duplicate Odoo link id%'"))[0];
@@ -55,10 +55,10 @@ $ok($rt == [['5', 'example.com'], ['6', 'foo.org']], 'IT-DS-27: JSON allow list 
 $ok(mysqli_fetch_row(mysqli_query($old, "SELECT setting_value FROM platform_settings WHERE setting_key='comet_verify_tls'"))[0] === '0', 'IT-DS-136: existing Comet install keeps verification off');
 // second run: version reset, same block again
 $before = mysqli_fetch_row(mysqli_query($old, "SELECT COUNT(*) FROM app_logs"))[0];
-mysqli_query($old, "UPDATE settings SET config_current_database_version = '2.6.236' WHERE company_id = 1");
+mysqli_query($old, "UPDATE settings SET config_current_database_version = '2.6.244' WHERE company_id = 1");
 mysqli_query($old, "UPDATE platform_settings SET setting_value = '1' WHERE setting_key = 'comet_verify_tls'");   // an admin turned it on
 eval($block);
-$ok($ver() === '2.6.237', 'second run: version 2.6.237 again, no error');
+$ok($ver() === '2.6.245', 'second run: version 2.6.245 again, no error');
 $ok(mysqli_fetch_row(mysqli_query($old, "SELECT setting_value FROM platform_settings WHERE setting_key='comet_verify_tls'"))[0] === '1', 'second run does not override an administrator choice');
 $ok(mysqli_fetch_row(mysqli_query($old, "SELECT COUNT(*) FROM app_logs"))[0] === $before && mysqli_fetch_row(mysqli_query($old, "SELECT COUNT(*) FROM mail_domain_routing"))[0] === '2', 'second run changes nothing else');
 $create = function (\mysqli $db, string $t) { $r = mysqli_fetch_row(mysqli_query($db, "SHOW CREATE TABLE `$t`")); return preg_replace('/ AUTO_INCREMENT=\d+/', '', $r[1]); };
@@ -67,7 +67,7 @@ foreach (['user_calendar_tokens', 'totp_replay_steps', 'mail_domain_routing', 'c
 }
 // no Comet configured -> no row (verify stays on)
 mysqli_query($old, "DELETE FROM platform_settings WHERE setting_key = 'comet_verify_tls'");
-mysqli_query($old, "UPDATE settings SET config_current_database_version = '2.6.236', config_comet_enabled = 0, config_comet_admin_user = '' WHERE company_id = 1");
+mysqli_query($old, "UPDATE settings SET config_current_database_version = '2.6.244', config_comet_enabled = 0, config_comet_admin_user = '' WHERE company_id = 1");
 eval($block);
 $ok(mysqli_fetch_row(mysqli_query($old, "SELECT COUNT(*) FROM platform_settings WHERE setting_key='comet_verify_tls'"))[0] === '0', 'IT-DS-136: install without Comet gets no row (verify on by default)');
 
