@@ -16,7 +16,7 @@ sock="${SCHEMA_SOCKET:?set SCHEMA_SOCKET to a private MariaDB socket}"
 [[ "$(readlink -f "${sock}")" != /run/mysqld/mysqld.sock ]] || { echo "refusing the host database"; exit 2; }
 FROM_REF="${FROM_REF:-}"
 # RivetIT does not track vendor/; RivetMSP does.
-composer_needed=0; git -C "${repo}" ls-files --error-unmatch vendor/autoload.php >/dev/null 2>&1 || composer_needed=1
+composer_needed=0; [[ -n "$(git -C "${repo}" ls-files vendor/rivet/rivet-core/composer.json)" ]] || composer_needed=1
 
 work="$(mktemp -d /tmp/schema.XXXXXX)"; chmod 755 "${work}"
 trap 'rm -rf "${work}" 2>/dev/null || sudo rm -rf "${work}"' EXIT
