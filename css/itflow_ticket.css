@@ -1,0 +1,15 @@
+/* A ticket (agent/ticket.php). Loaded only there. On a phone: the conversation comes first, the composer opens from one button. */
+.tk-quickline { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; }
+.tk-quick { display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; }
+.tk-quick-btn { padding: 0 .65rem; border: 1px solid var(--tblr-border-color, #dadfe5); border-radius: 999px; }
+#ticket-side, #ticket-asset { scroll-margin-top: 1rem; }
+
+@media (max-width: 767.98px) {
+  #ticketReplyForm.tk-collapsed { display: none; }
+  /* The two SLA meters side by side, without the policy's name, so the conversation starts higher. */
+  .tk-sla { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: .75rem; }
+  .tk-sla > :first-child { grid-column: 1 / -1; }
+  .tk-sla > :first-child small.text-muted { display: none; }
+  .comment-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .comment-tabs .nav-link { white-space: nowrap; }
+}

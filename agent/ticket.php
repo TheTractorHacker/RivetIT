@@ -7,6 +7,8 @@ if (!isset($_GET['ticket_id'])) {
 }
 
 // If client_id is in URI then show client Side Bar and client header
+$page_extra_css = ['/css/itflow_ticket.css'];   // this page's own rules (includes/header.php)
+
 if (isset($_GET['client_id'])) {
     require_once "includes/inc_all_client.php";
     $client_url = "client_id=$client_id&";
@@ -788,7 +790,7 @@ if (isset($_GET['ticket_id'])) {
                             return "in {$m}m {$s}s";
                         };
                     ?>
-                    <div class="mb-2 border-top pt-2">
+                    <div class="mb-2 border-top pt-2 tk-sla">
                         <div class="mb-1"><i class="fas fa-fw fa-stopwatch text-secondary me-1"></i><small class="text-uppercase fw-bold" style="letter-spacing:.4px;">SLA</small>
                             <?php if ($sla_source_label) { ?><small class="text-muted ms-1">(<?= $sla_source_label ?>)</small><?php } ?>
                         </div>
@@ -889,6 +891,19 @@ if (isset($_GET['ticket_id'])) {
         </div>
 
 
+        <?php /* Narrow screens: the contact, the asset and the rest of the sidebar are far below the conversation, so they are named here. */ ?>
+        <?php if ($contact_id || $asset_id) { ?>
+        <div class="tk-quickline d-md-none mb-2">
+            <?php if ($contact_id) { ?>
+                <span class="tk-quick"><i class="fas fa-fw fa-user text-secondary me-1" aria-hidden="true"></i><?= $contact_name ?></span>
+                <?php if (!empty($contact_phone)) { ?><a class="tk-quick tk-quick-btn" href="tel:<?= $contact_phone ?>"><i class="fas fa-phone me-1" aria-hidden="true"></i>Call</a><?php } elseif (!empty($contact_mobile)) { ?><a class="tk-quick tk-quick-btn" href="tel:<?= $contact_mobile ?>"><i class="fas fa-phone me-1" aria-hidden="true"></i>Call</a><?php } ?>
+                <?php if (!empty($contact_email)) { ?><a class="tk-quick tk-quick-btn" href="mailto:<?= $contact_email ?>"><i class="fas fa-envelope me-1" aria-hidden="true"></i>Email</a><?php } ?>
+            <?php } ?>
+            <?php if ($asset_id) { ?><a class="tk-quick" href="#ticket-asset"><i class="fas fa-fw fa-desktop me-1" aria-hidden="true"></i><?= $asset_name ?></a><?php } ?>
+            <a class="tk-quick" href="#ticket-side">Time, tasks and details</a>
+        </div>
+        <?php } ?>
+
         <div class="row">
 
             <div class="col-md-9">
@@ -899,6 +914,7 @@ if (isset($_GET['ticket_id'])) {
                 <!-- Only show ticket reply modal if status is not closed -->
                 <?php if (lookupUserPermission("module_support") >= 2 && empty($ticket_resolved_at) && empty($ticket_closed_at)) { ?>
 
+                        <button type="button" class="btn btn-primary w-100 mb-3 d-md-none d-print-none" id="ticketReplyToggle" aria-expanded="false" aria-controls="ticketReplyForm"><i class="fas fa-reply me-1" aria-hidden="true"></i><span>Reply or add a note</span></button>
                         <form action="post.php" method="post" autocomplete="off" id="ticketReplyForm">
                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                             <input type="hidden" name="ticket_id" id="ticket_id" value="<?php echo $ticket_id; ?>">
@@ -925,11 +941,18 @@ if (isset($_GET['ticket_id'])) {
                             </div>
 
                             <div class="form-group">
-                                <div id="ticket-reply-draft-banner" class="alert alert-warning mb-2" style="display:none;border-radius:6px;padding:8px 14px;align-items:center;justify-content:space-between;">
-                                    <span><i class="fas fa-history me-2"></i>You have an unsaved draft for this ticket.</span>
+                                <div id="ticket-reply-unsent-banner" class="alert alert-warning mb-2" role="status" style="display:none;border-radius:6px;padding:8px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;">
+                                    <span><i class="fas fa-history me-2" aria-hidden="true"></i>This reply may not have been sent.</span>
                                     <div>
-                                        <button type="button" id="draft-restore-btn" class="btn btn-sm btn-warning me-2">Restore Draft</button>
-                                        <button type="button" id="draft-discard-btn" class="btn btn-sm btn-outline-secondary">Discard</button>
+                                        <button type="button" class="btn btn-sm btn-warning me-2" data-draft-restore>Restore</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" data-draft-discard>Discard</button>
+                                    </div>
+                                </div>
+                                <div id="ticket-reply-draft-banner" class="alert alert-warning mb-2" role="status" style="display:none;border-radius:6px;padding:8px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;">
+                                    <span><i class="fas fa-history me-2" aria-hidden="true"></i>You have an unsaved draft for this ticket.</span>
+                                    <div>
+                                        <button type="button" class="btn btn-sm btn-warning me-2" data-draft-restore>Restore</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" data-draft-discard>Discard</button>
                                     </div>
                                 </div>
                                 <?php
@@ -1013,6 +1036,27 @@ if (isset($_GET['ticket_id'])) {
 
                         </form>
 
+                    <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
+                    // Phone: the composer is folded so the conversation starts on the first screen. It opens by itself when a draft is waiting.
+                    (function () {
+                        var form = document.getElementById('ticketReplyForm'), btn = document.getElementById('ticketReplyToggle');
+                        if (!form || !btn) { return; }
+                        function set(open) {
+                            form.classList.toggle('tk-collapsed', !open);
+                            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                            btn.querySelector('span').textContent = open ? 'Hide reply' : 'Reply or add a note';
+                        }
+                        set(window.location.hash === '#reply');
+                        // js/ticket_draft.js says when something is waiting, after it has dropped what the server confirmed.
+                        form.addEventListener('draft-waiting', function () { set(true); });
+                        btn.addEventListener('click', function () {
+                            var open = form.classList.contains('tk-collapsed');
+                            set(open);
+                            var editor = open && window.tinymce && window.tinymce.get('ticket-reply-editor');
+                            if (editor) { editor.focus(); }
+                        });
+                    })();
+                    </script>
                     <!-- End IF for reply modal -->
                 <?php } ?>
 
@@ -1219,6 +1263,7 @@ if (isset($_GET['ticket_id'])) {
                 <!-- Asset card: moved below the thread - reference info a technician
                      checks occasionally, not the primary reason they opened this ticket. -->
                 <?php if ($asset_id) { ?>
+                <span id="ticket-asset"></span>
                     <div class="card mt-3">
                         <div class="card-header px-3 py-2">
                             <h5 class="card-title mt-1"><i class="fas fa-fw fa-desktop me-2"></i>Assets</h5>
@@ -1316,7 +1361,7 @@ if (isset($_GET['ticket_id'])) {
 
             </div>
 
-            <div class="col-md-3 ticket-sidebar">
+            <div class="col-md-3 ticket-sidebar" id="ticket-side">
 
                 <!-- Sidebar is a flex column - each card below carries an explicit
                      `order` so it's tiered by how often it's actually used, independent
@@ -2602,47 +2647,9 @@ if (_tasksList) new Sortable(_tasksList, {
 })();
 </script>
 
+<?php /* The reply draft: kept until the server says it was stored (js/ticket_draft.js, agent/post/ticket.php). */ ?>
+<script src="/js/ticket_draft.js?v=<?= filemtime($_SERVER['DOCUMENT_ROOT'] . '/js/ticket_draft.js') ?>" data-ticket="<?= $ticket_id ?>" data-saved="<?= htmlspecialchars(jsonForScript(array_values($_SESSION['ticket_reply_saved'] ?? [])), ENT_QUOTES) ?>"></script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-// Ticket reply draft autosave
-(function() {
-    var draftKey = 'ticket_draft_<?= $ticket_id ?>';
-    var $banner  = $('#ticket-reply-draft-banner');
-    var saved    = localStorage.getItem(draftKey);
-
-    // Show restore banner if draft exists
-    if (saved && saved.trim() !== '' && saved.trim() !== '<p></p>') {
-        $banner.css('display', 'flex');
-        $('#draft-restore-btn').on('click', function() {
-            tinymce.get('ticket-reply-editor').setContent(saved);
-            $banner.hide();
-        });
-        $('#draft-discard-btn').on('click', function() {
-            localStorage.removeItem(draftKey);
-            $banner.hide();
-        });
-    }
-
-    // Save every 3 seconds if content changed
-    var lastSaved = '';
-    setInterval(function() {
-        var ed = tinymce.get('ticket-reply-editor');
-        if (!ed) return;
-        var content = ed.getContent();
-        if (content === lastSaved) return;
-        lastSaved = content;
-        if (content.trim() !== '' && content.trim() !== '<p></p>') {
-            localStorage.setItem(draftKey, content);
-        } else {
-            localStorage.removeItem(draftKey);
-        }
-    }, 3000);
-
-    // Clear on submit
-    $('form').on('submit', function() {
-        localStorage.removeItem(draftKey);
-    });
-})();
-
 // Insert canned response into the reply editor
 $(document).on('click', '.insert-canned-response', function(e) {
     e.preventDefault();

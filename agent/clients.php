@@ -4,6 +4,7 @@
 $sort = "client_accessed_at";
 $order = "DESC";
 
+$page_extra_css = ['/css/itflow_departments.css'];   // this page's own rules (includes/header.php)
 require_once "includes/inc_all.php";
 
 // Perms
@@ -276,12 +277,12 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
     <form id="bulkActions" action="post.php" method="post">
         <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?>">
         <div class="table-responsive">
-            <table class="table table-hover mb-0">
+            <table class="table table-hover mb-0 dept-table">
                 <thead class="<?php if ($num_rows[0] == 0) { echo "d-none"; } ?> bg-light">
                 <tr>
                     <td class="checkbox-column">
                         <div class="form-check">
-                            <input class="form-check-input" id="selectAllCheckbox" type="checkbox">
+                            <input class="form-check-input" id="selectAllCheckbox" type="checkbox" aria-label="Select all departments">
                         </div>
                     </td>
                     <th>
@@ -449,10 +450,10 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                     <tr>
                         <td class="checkbox-column bg-light">
                             <div class="form-check">
-                                <input class="form-check-input bulk-select" type="checkbox" name="client_ids[]" value="<?php echo $client_id ?>">
+                                <input class="form-check-input bulk-select" type="checkbox" name="client_ids[]" value="<?php echo $client_id ?>" aria-label="Select <?= $client_name ?>">
                             </div>
                         </td>
-                        <td>
+                        <td class="d-name">
                             <a href="client_overview.php?client_id=<?= $client_id ?>"
                                 class="text-dark text-decoration-none"
                                 data-bs-toggle="popover"
@@ -483,7 +484,7 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                             <div class="ms-2 mt-1"><?php echo $client_tags_display; ?></div>
                             <?php } ?>
                         </td>
-                        <td>
+                        <td class="d-contact<?= empty($contact_name) && empty($contact_phone) && empty($contact_mobile) && empty($contact_email) ? ' d-none-phone' : '' ?>">
                             <?php
                             // Single empty state: this guard used to be followed by a second
                             // "-" in the name else-branch below, so contact-less rows printed
@@ -520,8 +521,8 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                                 </div>
                             <?php } ?>
                         </td>
-                        <td><?php echo $location_address_display; ?></td>
-                        <td>
+                        <td class="d-loc<?= in_array(trim(html_entity_decode(strip_tags((string) $location_address_display))), ['', '-', "\u{2014}"], true) ? ' d-none-phone' : '' ?>"><?php echo $location_address_display; ?></td>
+                        <td class="d-health">
                             <div class="d-flex flex-wrap gap-1" style="min-width:9rem">
                                 <?php if ($health_open) { ?><a class="badge bg-blue-lt text-nowrap" href="tickets.php?client_id=<?= $client_id ?>" title="Open tickets"><i class="fas fa-ticket-alt me-1"></i><?= $health_open ?> open</a><?php } ?>
                                 <?php if ($health_stale) { ?><a class="badge bg-orange-lt text-nowrap" href="client_overview.php?client_id=<?= $client_id ?>#dept-attention" title="Open tickets with no activity for 7+ days"><i class="fas fa-clock me-1"></i><?= $health_stale ?> stale</a><?php } ?>
@@ -530,7 +531,7 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                                 <?php if (!$health_open && !$health_expired && !$health_expiring) { ?><span class="badge bg-green-lt text-nowrap"><i class="fas fa-check me-1"></i>All clear</span><?php } ?>
                             </div>
                         </td>
-                        <td class="text-center">
+                        <td class="text-center d-rec">
                             <a href="#"
                                 class="text-secondary"
                                 aria-label="Related records"
@@ -553,10 +554,10 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                         </td>
                         <!-- Actions -->
                         <?php if (lookupUserPermission("module_client") >= 2) { ?>
-                            <td>
+                            <td class="d-act">
                                 <div class="dropdown dropstart text-center">
                                     <button class="btn btn-secondary btn-sm" type="button" data-bs-toggle="dropdown">
-                                        <i class="fas fa-ellipsis-h"></i>
+                                        <i class="fas fa-ellipsis-h" aria-hidden="true"></i><span class="visually-hidden">Actions for <?= $client_name ?></span>
                                     </button>
                                     <div class="dropdown-menu">
                                         <a class="dropdown-item ajax-modal" href="#" data-modal-url="modals/client/client_edit.php?id=<?= $client_id ?>">

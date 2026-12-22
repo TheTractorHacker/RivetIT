@@ -6,31 +6,17 @@ continues unchanged.
 
 ## [Unreleased]
 
-### Fixed
-- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
-- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
-
 ### Changed
+- Employee portal: the top bar fits any width (what does not fit is under More, the account menu always shows). Home starts with How can we help, then what waits for you, your tickets and devices; empty sections are one line. Tables in articles keep addresses and codes whole and scroll in their own box.
+- Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
+- New page: what to do when the server is gone (docs/RECOVER_A_LOST_SERVER.md), linked from Admin > Backup.
+- Alerts on phones and tablets: one card per alert with its actions, filters behind one button, small count tiles. The table no longer clips its actions on a 1280px screen.
+- A ticket on a phone: contact (call, e-mail) and asset are named above the conversation, and the reply editor opens from one button.
 - Contacts on phones: one card per person, with Select all. The table fits a 1280px screen.
-
-### Fixed
-- Table cells no longer break words in the middle ("Producti / on") where the table has room for whole words.
-
-### Changed
 - Tickets list on phones: one card per ticket and all filters behind one Filters button that shows how many are on. Search and New ticket stay visible.
-
-### Fixed
-- The Tickets list shows the SLA badge and the Merged label again.
-
-### Changed
 - A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
-
-### Fixed
-- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
-
-### Changed
+- Software catalog and Patch compliance on phones: table rows are cards, so starter template notes are readable. The compliance table fits a 1280px screen.
 - Asset page: one header with the state, who has the device, who signed in, department, location and the actions; Intune and the vendor RMM are status lines in it instead of separate cards; each fact appears once; one Details card with technical details closed; less used tabs sit under More, and an address with a tab name opens that tab.
-
 - A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 - Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
@@ -70,6 +56,16 @@ continues unchanged.
 - **Add device / Build installer: a clear empty state for "Install with the agent".** When the catalog has no app for the department and OS, the block now shows a muted card with an icon, "No catalog apps for this department and OS yet" and a link to the software catalog, instead of one bare line (same for "software deployment is switched off"). App tick-boxes use the same size and spacing as the Mesh and Managed-by-another-RMM boxes above them. Both the full page and the installer pop-up.
 
 ### Fixed
+- A sent reply is no longer offered back as an unsaved draft.
+- A half-written reply survives adding a task or logging time, and a reply that did not reach the server (session expired, no connection) is offered back with its reply type.
+- Departments on phones and tablets: one card per department. The list fits a 1280px screen.
+- My dashboard on a phone starts with what needs you now (my overdue and due today, unassigned, new alerts, SLAs about to break); long lists show five with Show all, and empty panels take one line.
+- For a technician limited to some departments, a license of another department on an asset is no longer a link that ends in "not found", and tickets without a department have no empty department link.
+- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
+- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
+- Table cells no longer break words in the middle ("Producti / on") where the table has room for whole words.
+- The Tickets list shows the SLA badge and the Merged label again.
+- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 - Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 - The configuration change view is readable in light mode; words no longer break mid-way in Security and Assets tables; Link agents waits for a tested connection; filters and the connections table fit a phone.
 - Ticket page: one attachment query instead of one per reply, and much less HTML on a long ticket.
@@ -97,7 +93,6 @@ continues unchanged.
 ### Added
 - Security connections: a **Sync now** button next to Test connection. It checks the Wazuh manager, matches its agents to computers and reads findings right away (the same work the scheduler does every 15 minutes), then the status card shows the result. Test connection now also stores its health answer, so "Last check" no longer says "never" after a test.
 - The status card reads "Computers matched" as matched of Wazuh agents (as of the last Sync now), and says "Not synced yet" instead of "0 of 0".
-
 - **Security and Configuration pages: redesign on the shared list pattern.** Every list (Findings, Threat detections, ClamAV, Quarantine, Managed agents, Scan history, Profiles, Revisions, Pending approvals, Deployments, Drift) now has the same parts as the Assets list: a search box, filters (status, severity, tool, computer and more) with removable filter chips, sortable headers on a sticky header row, numbered pages, an empty state, and a row you can open to see the real detail (the full finding, the profile's settings, the revision's settings and what changed since the previous revision, each computer's deployment result, the two drift fingerprints). The tab bars show counts and mark the current tab. Configuration pages and the Security pages are company-wide by default; the department is a column, and `?client_id=` narrows a page to one department (shown as a removable chip). There is no department dropdown. Row actions sit in one Actions menu. New profiles and deployments choose their department inside the form, because a profile applies to one department's computers. Fixes a Managed agents "Add to group" form that posted no department. Built on `rivet_sortable_th`, `rivet_filter_chip` and `rivet_url_without` from `includes/list_ui.php`; no Core change, no database change.
 - **RivetCore rc.90: automatic ClamAV status checks.** Core now queues a `clamav_status` job every 15 minutes (from the housekeeping the cron already runs) for each computer that announced ClamAV support and has no ClamAV state or one older than 24 hours, so computers no longer wait for a manual Check now. The Security overview and the status strip show when that pass last ran; Check all computers stays for an immediate check. No migration.
 - **Security and Configuration pages: design pass.** Every Security page now opens with a status strip (Wazuh connection and health, ClamAV coverage, open findings with the critical count); the Configuration pages show profiles, revisions waiting for approval, deployments in progress and computers drifted. Administration > Security connections is rebuilt as a connection status card (status, manager, last check, computers matched, Test connection) above four numbered steps (Manager API, Indexer, Network and certificate, Dashboard links) with help text under every field, a sticky Save bar and a Match computers step. Empty states now offer the next action. The company-wide agent list stops after the first failed answer instead of waiting for the manager once per department, and a screen-reader label no longer widens the Managed agents table on a phone.
@@ -113,7 +108,6 @@ continues unchanged.
 - **Navigation step 3: one Assets entry.** The sidebar has a single "Assets" item (Infrastructure); the second Assets and Asset Trash items under Managed devices and the separate Asset Trash item are gone. Assets has two tabs, Active and Trash (Trash for people with Assets level 3), and a Source row (All, Agent-managed, Vendor RMM, Mobile (MDM), Intune, Hypervisor hosts, Unmanaged) that shows only the sources you may use. Each source still opens its own list, because those lists carry columns the plain assets list does not. All old addresses keep working. No database change.
 - **Navigation step 2: Patching and software, and Logs.** Patch compliance, Patch approvals, Patch policies, Software catalog, Assignments and Software report are one sidebar item, "Patching and software", with one tab strip on all six pages; Logs is one sidebar item. A tab shows only when its module switch is on and you hold the patch or software view ability (Logs needs the saved-job ability), as before. No database change.
 - **Navigation moves onto the shared RivetCore manifest (step 1: Alerts and Automation).** RivetCore 1.0.0-rc.85 is pinned. RivetIT's side of the new navigation manifest is includes/nav_manifest.php: it maps the manifest's entries and tabs to RivetIT pages and answers its switch, ability and gate questions. Alerts now has one tab strip on every alerts page (Open alerts, Agent alerts, Maintenance windows, Escalation policies, Log rules). Automation is one sidebar item under Managed devices with one tab strip (Scripts, Schedules, Script approvals, Execution control, Execution audit, Policies, Check policies, Custom fields, Starter pack); the nine separate sidebar items are gone, and every old URL still works. Tabs appear only when their module switch, ability or gate allows. The Training section's "Overview" is now "Training overview" so no two menu labels match. No database change.
-
 - **Task pop-up opens read-only first.** Opening an existing project task shows its fields as plain values (name, description, priority, status, labels, milestone, assignees, dates, estimate, progress, reminder, repeat, colour) with an Edit button; Save and Cancel go back to the view. The checklist, subtasks, comments and files stay usable without editing, and people who cannot edit tasks get no Edit button. The Reminder and Repeat fields now sit on their own rows, so the repeat number shows three digits and the unit is not clipped (phone width included). No database change.
 - **My to-do list (Work > My to-do).** A small private list for each technician, on RivetCore's new to-do module: add an item with an optional date (Today, Tomorrow or a date), a star (starred items sort first) and notes; tick it to move it to a collapsed Done section; edit, delete, and Clear done. Overdue items show in red and as a badge on the menu entry. Only you can see your list: an administrator cannot either, and another person's item answers as missing. It is for technician and administrator accounts, never a module-only login. Needs Core rc.83 and the 2.6.255 database update; there is no switch (it is on for technicians).
 - **Asset page, RMM panel: "Agent update" line and a Push button.** Under the device's facts it says whether the device is offered the newest agent and, when not, why (wrong ring, outside the rollout percent, marked failed, agent too old, no build for this OS or architecture, no https service URL, updates switched off). When the cause is the ring, the rollout percent, a failed mark or a minimum version, **Push X now** offers that version on the device's next check-in and clears the failed mark; it is audited ("Agent Update Pushed"). Needs RivetCore rc.83 (`explainAgentUpdate` / `pushAgentUpdate`); on an older Core the line stays hidden and nothing else changes.
