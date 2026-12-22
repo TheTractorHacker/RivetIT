@@ -80,6 +80,14 @@ $mysqli->query('DELETE FROM backup_runs');
 $add(1, 'failed: could not copy x with rclone', OffsiteStatus::RECENT_DAYS + 1);
 $ok(OffsiteStatus::lastFailure($mysqli) === null, 'an old failure is not repeated for ever');
 
+echo "-- the lost-server page\n";
+ob_start();
+require __DIR__ . '/../admin/recover_server_body.php';
+$page = (string) ob_get_clean();
+$ok(str_contains($page, 'Do this today, while the server still works') && str_contains($page, 'systemctl disable --now cron'), 'the page is served from the installed document');
+$ok(str_contains($page, '&lt;domain&gt;') && !str_contains($page, '<domain>'), 'its text is escaped');
+$ok(str_contains((string) file_get_contents(__DIR__ . '/../admin/backup.php'), 'href="recover_server.php"') && is_file(__DIR__ . '/../admin/recover_server.php'), 'Admin > Backup links to it');
+
 $mysqli->query('DROP TABLE backup_runs');
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);
