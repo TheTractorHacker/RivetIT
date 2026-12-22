@@ -307,6 +307,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
     $manage = rivetSecCan($ctx, 'security.manage', $vm['client_id']);
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
     $confirmUsed = false;
+    $caps = rivetSecClamavCapabilities($ctx['mysqli'], array_map(static fn (array $x): int => (int) ($x['device_id'] ?? 0), $rows));
+    $context = rivetSecFindingContext($ctx['mysqli'], $rows, $devices, array_keys($clients), lookupUserPermission('module_support') >= 1, lookupUserPermission('module_client') >= 1);
     $cols = [
         'severity' => ['label' => 'Severity', 'sort' => static fn (array $x): int => $rank[(string) $x['severity']] ?? 9, 'cell' => static fn (array $x): string => rivetSecSevPill((string) $x['severity'])],
         'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH((string) $x['title']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
@@ -317,7 +319,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
         'last_seen' => ['label' => 'Last seen', 'sort' => 'last_seen', 'cell' => static fn (array $x): string => rmmxWhen($x['last_seen'] ?? null)],
     ];
     if ($manage) {
-        $cols['actions'] = ['label' => '', 'class' => 'text-end', 'cell' => static function (array $x) use ($ctx, $return, &$confirmUsed): string {
+        $cols['actions'] = ['label' => '', 'class' => 'text-end', 'cell' => static function (array $x) use ($ctx, $return, $caps, $context, &$confirmUsed): string {
             $status = (string) $x['status'];
             $btn = static fn (string $to, string $label, string $cls): string => rivetRmmAutoActionForm('security', 'set_finding_status', ['client_id' => (int) $x['client_id'], 'finding_id' => (int) $x['id'], 'status' => $to], $ctx['csrf'], $return, $label, 'btn btn-sm ' . $cls);
             $acts = [];
@@ -330,7 +332,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             } else {
                 $acts[] = $btn('open', 'Reopen', 'btn-outline-secondary');
             }
-            if ($x['provider'] === 'clamav' && (int) ($x['device_id'] ?? 0) > 0 && ($status === 'open' || $status === 'acknowledged')) {
+            $dev = (int) ($x['device_id'] ?? 0);
+            if (rivetSecCanQuarantine($x, $caps[$dev] ?? [], rivetSecPathProven($dev, (string) $x['title'], $context['external'][(int) $x['id']] ?? ''))) {
                 $acts[] = rivetRmmAutoActionForm('security', 'finding_quarantine', ['client_id' => (int) $x['client_id'], 'finding_id' => (int) $x['id']], $ctx['csrf'], $return, 'Quarantine', 'btn btn-sm btn-outline-danger', 'Move the file this finding names into quarantine on the computer? You can restore it later.');
                 $confirmUsed = true;
             }
@@ -348,14 +351,36 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             'computer' => ['label' => 'Computer', 'get' => '_host', 'label_of' => static fn (string $v): string => $v],
         ],
         'extra_chips' => rivetSecDeptChips($clients, $vm['client_id']),
-        'detail' => static function (array $x) use ($devices, $clients): string {
+        'detail' => static function (array $x) use ($devices, $context, $caps): string {
             $dev = (int) ($x['device_id'] ?? 0);
+            $asset = $dev > 0 ? (int) ($devices[$dev]['asset_id'] ?? 0) : 0;
+            $owner = $context['owners'][$asset] ?? '';
+            $tickets = '';
+            foreach ($context['tickets'][$asset . ':' . (int) $x['client_id']] ?? [] as $t) {
+                $tickets .= '<div><a href="/agent/ticket.php?ticket_id=' . (int) $t['ticket_id'] . '">' . rmmH($t['ticket_prefix'] . $t['ticket_number']) . '</a> ' . rmmH((string) $t['ticket_subject']) . '</div>';
+            }
+            $verified = ($x['provider'] ?? '') !== 'clamav' || rivetSecPathProven($dev, (string) $x['title'], $context['external'][(int) $x['id']] ?? '');
+            $next = rivetSecNextStep((string) $x['provider'], (string) ($x['kind'] ?? ''), rivetSecCanQuarantine($x, $caps[$dev] ?? [], $verified), $verified);
+            $make = '';
+            if (lookupUserPermission('module_support') >= 2) {
+                $q = ['client_id' => (int) $x['client_id'], 'subject' => mb_substr((string) $x['title'], 0, 150),
+                    'details' => rivetSecSeverityWords((string) $x['severity']) . '. ' . (string) $x['title'] . ($dev > 0 ? ' on ' . (string) ($devices[$dev]['hostname'] ?? '') : '') . '. ' . $next]
+                    + ($asset > 0 ? ['asset_id' => $asset] : []);
+                $make = '<a href="#" class="btn btn-sm btn-outline-primary ajax-modal" data-modal-url="/agent/modals/ticket/ticket_add.php?' . rmmH(http_build_query($q)) . '" data-modal-size="lg"><i class="fas fa-ticket-alt me-1" aria-hidden="true"></i>Create ticket</a>';
+            }
+            $ref = rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? ''));
 
             return rivetSecDetailGrid([
-                'Status changed' => !empty($x['status_at']) ? rmmxWhen((string) $x['status_at']) : '',
-                'In the tool' => rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')),
-                'First seen' => rmmxWhen($x['first_seen'] ?? null),
-                'Tool reference' => ($x['external_id'] ?? '') !== '' ? '<span class="font-monospace small text-break">' . rmmH((string) $x['external_id']) . '</span>' : '',
+                'What was found' => rmmH((string) $x['title']),
+                'Severity' => rmmH(rivetSecSeverityWords((string) $x['severity'])),
+                'Computer' => $dev > 0 ? rivetSecDeviceLink($devices, $dev) : '',
+                'Used by' => rmmH($owner),
+                'First seen' => !empty($x['first_seen']) ? rmmxWhen($x['first_seen']) : '',
+                'Last seen' => !empty($x['last_seen']) ? rmmxWhen($x['last_seen']) : '',
+                'What to do next' => rmmH($next),
+                'Open tickets for this computer' => $tickets,
+                'In the tool' => $ref !== '' ? $ref . ' Open' : '',
+                'Ticket' => $make,
             ]);
         },
         'empty' => [$threats ? 'check-circle' : 'clipboard-check', $threats ? 'No detections' : 'No findings', 'Nothing has been reported. If a tool is connected, results arrive after its next sync (every 15 minutes for Wazuh; ClamAV after a check or scan).',
@@ -537,7 +562,19 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
 {
     $page = '/agent/security_agents.php';
     $return = (string) ($_SERVER['REQUEST_URI'] ?? $page);
-    $head = $manage && !$vm['none'] ? rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers', 'btn btn-sm btn-outline-secondary', '', 'Match agents to computers by host name' . ($vm['client_id'] > 0 ? ' in this department' : ' across the company') . '. Nothing is created.') : '';
+    $link = rivetSecWazuhState($ctx['mysqli'], null, false);
+    $wzNow = rivetSecOverviewData($ctx, 0);
+    foreach (is_array($wzNow['providers'] ?? null) ? $wzNow['providers'] : [] as $p) {
+        if (($p['provider'] ?? '') === 'wazuh') {
+            $link = rivetSecWazuhState($ctx['mysqli'], $p, rivetSecWazuhSynced($ctx['mysqli']));
+            break;
+        }
+    }
+    $ready = in_array($link['key'], ['ok', 'degraded', 'unsynced'], true);
+    if ($manage && !$vm['none'] && !$ready) {
+        $why = $link['key'] === 'down' ? 'The manager is not answering.' : 'The connection has not been tested yet.';
+    }
+    $head = $manage && !$vm['none'] && $ready ? rivetRmmAutoActionForm('security', 'wazuh_sync', ['client_id' => $vm['client_id']], $ctx['csrf'], $return, '<i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers', 'btn btn-sm btn-outline-secondary', '', 'Match agents to computers by host name' . ($vm['client_id'] > 0 ? ' in this department' : ' across the company') . '. Nothing is created.') : ($manage && !$vm['none'] ? '<button type="button" class="btn btn-sm btn-outline-secondary" disabled><i class="fas fa-link me-1" aria-hidden="true"></i>Link agents to computers</button><div class="small text-muted mt-1">' . rmmH($why ?? '') . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_security_connections.php">Test the connection</a>' : ' An administrator tests the connection.') . '</div>' : '');
     $o = rivetSecHead($ctx, 'network-wired', 'Managed agents', 'The Wazuh agents of the company and the computers they belong to. Rivet links an agent to a computer only when exactly one computer has the same host name; it never creates a computer and never guesses.', $head);
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
