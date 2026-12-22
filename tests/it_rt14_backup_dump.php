@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /*
  * IT-RT14 (admin/post/backup.php), BEFORE: RIVETIT_RT14_OLD_BACKUP=<02be8df52 backup.php>.
  *  part 1 (pure, no database): prune_backups() counts only restorable zips toward retention (a "<zip>.unrestorable" marker), recent refused zips are kept for inspection

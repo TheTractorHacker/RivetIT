@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /* IT-RT12: the in-app dump leaves generated columns out, so the dump restores. Needs DSC_SOCK (/tmp) / DSC_DB (scratch) / DSC_USER / DSC_PASS; skips (77) without. BEFORE: RIVETIT_RT12_OLD_BACKUP=<base backup.php>. */
 $sock = (string) getenv('DSC_SOCK'); $db = (string) getenv('DSC_DB'); $u = (string) getenv('DSC_USER'); $pw = (string) getenv('DSC_PASS');
 if ($sock === '' || !str_starts_with($sock, '/tmp/') || !str_contains($db, 'scratch')) { echo "SKIP: needs a private scratch server\n"; exit(77); }
