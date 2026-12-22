@@ -54,7 +54,8 @@ compare() {  # compare <before prefix> <after prefix> <label>
 signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser would
   local j tok where; j=$(mktemp)
   local c=(curl -sk --resolve "$1:443:127.0.0.1" -c "$j" -b "$j")
-  tok="$("${c[@]}" "https://$1/login.php" | grep -o 'name="csrf_token" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//')"
+  local code; code="$("${c[@]}" -o /tmp/login.html -w '%{http_code}' "https://$1/login.php" || true)"
+  tok="$(grep -o 'name="csrf_token" value="[^"]*"' /tmp/login.html | head -1 | sed 's/.*value="//; s/"$//' || true)"   # absent on some login pages
   where="$("${c[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode email=admin@example.test --data-urlencode "password=$pw" --data-urlencode "csrf_token=$tok" --data login= "https://$1/login.php")"
-  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: $where";; esac
+  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: POST $where (login page HTTP $code)"; sed 's/<[^>]*>/ /g' /tmp/login.html | tr -s ' \n' ' ' | cut -c1-400; tail -5 "/var/log/nginx/$1.error.log" 2>/dev/null || tail -5 /var/log/nginx/error.log || true;; esac
 }
