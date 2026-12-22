@@ -10,6 +10,8 @@ continues unchanged.
 - A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
 - Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
 - New page: what to do when the server is gone (docs/RECOVER_A_LOST_SERVER.md), linked from Admin > Backup.
+- Asset page: one header with the state, who has the device, who signed in, department, location and the actions; Intune and the vendor RMM are status lines in it instead of separate cards; each fact appears once; one Details card with technical details closed; less used tabs sit under More, and an address with a tab name opens that tab.
+
 - A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 - Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
