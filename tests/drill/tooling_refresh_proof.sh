@@ -39,15 +39,16 @@ git -c safe.directory='*' clone -q "$T/www/TheTractorHacker/RivetIT" "$T/dev"
 G update-server-info; new="$(G rev-parse production)"
 chmod -R a+rX /root "$T" 2>/dev/null || true; cp -a "$T/www/TheTractorHacker/RivetIT" /tmp/upd.git; chown -R www-data:www-data /tmp/upd.git
 sudo -u www-data git -C "$app" fetch -q /tmp/upd.git production && sudo -u www-data git -C "$app" merge -q --ff-only FETCH_HEAD
-systemctl start rivetit-tooling-refresh.service && ok "the service ran" || { journalctl -u rivetit-tooling-refresh.service --no-pager | tail -20; fail "service"; }
+# the stand-in has no rivet-core repository, so the PostgreSQL step must fail here, be reported, and not stop the tools themselves
+if systemctl start rivetit-tooling-refresh.service; then echo "NOTE  service exit 0"; else grep -q 'PostgreSQL scripts could not be fetched' "$lib/refresh.status" && ok "the only failure is the PostgreSQL download, and it is reported" || { journalctl -u rivetit-tooling-refresh.service --no-pager | tail -20; fail "service"; }; fi
 [ "$(cat "$lib/refresh.state")" = "$new" ] && grep -q PROOF-NEW "$lib/deploy/lib/common.sh" && ok "the tools followed the update" || fail "not followed: $(cat "$lib/refresh.status")"
 cat "$lib/refresh.status"
 
 step "as_app_user as root while the lock is held: exit code, piped input, no inherited handle"
 out="$(bash -c 'set -uo pipefail; source "$1/deploy/lib/common.sh"; rivetit_tools_lock; echo "fd=${RIVETIT_TOOLS_LOCK_FD:-none}"
-  as_app_user "$2" sh -c "exit 7"; echo "rc=$?"
+  as_app_user "$2" sh -c "exit 7" && echo rc=0 || echo "rc=$?"
   echo piped-in | as_app_user "$2" cat
-  as_app_user "$2" php8.5 -r "exit(3);"; echo "phprc=$?"
+  as_app_user "$2" php8.5 -r "exit(3);" && echo phprc=0 || echo "phprc=$?"
   as_app_user "$2" sh -c "ls -l /proc/self/fd | grep -c tools.lock"; true' _ "$lib" "$app" 2>&1)"; echo "$out"
 grep -q '^rc=7$' <<<"$out" && grep -q '^phprc=3$' <<<"$out" && grep -q '^piped-in$' <<<"$out" && grep -q '^0$' <<<"$out" && grep -qv '^fd=none$' <<<"$out" && ok "as_app_user" || fail "as_app_user"
 
@@ -64,7 +65,8 @@ kill $holder 2>/dev/null || true; wait $holder 2>/dev/null || true
 archive="$(ls -t "$app"/backups/backup-*.tar.gz.enc | head -n1)"
 "$lib/deploy/restore.sh" --app-dir="$app" --backup="$archive" --passphrase-file="$T/pass" --confirm-restore --no-pre-restore-backup-confirmed --unattended >"$T/restore.log" 2>&1 && ok "restore.sh succeeds" || { tail -30 "$T/restore.log" /var/log/*restore*.log; fail "restore.sh"; }
 assert_migrated "after the restore"
-systemctl start rivetit-tooling-refresh.service && grep -q PROOF-DURING "$lib/deploy/lib/common.sh" && ok "and the refresh follows afterwards" || fail "no refresh afterwards: $(cat "$lib/refresh.status")"
+systemctl start rivetit-tooling-refresh.service || true
+grep -q PROOF-DURING "$lib/deploy/lib/common.sh" && ok "and the refresh follows afterwards" || fail "no refresh afterwards: $(cat "$lib/refresh.status")"
 
 step "the PostgreSQL scripts from the real GitHub"
 cp "$T/hosts.real" /etc/hosts
