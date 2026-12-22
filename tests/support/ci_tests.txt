@@ -573,3 +573,4 @@ tests/it_ticket_reply_view_test.php
 tests/it_table_words_test.php
 tests/it_ticket_list_row_test.php
 tests/it_asset_tabbar_test.php
+tests/it_api_report_scope_test.php

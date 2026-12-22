@@ -141,6 +141,60 @@ function api_key_client_filter(string $column): string {
     return $ids === null ? '' : ' AND ' . api_key_client_in_sql($column, $ids);
 }
 
+/**
+ * The departments a report may cover for this caller, by the rule the report pages use. null means every department and is answered
+ * only when that is positively known: an administrator, a signed-in person with no department limit, or an integration client with
+ * none. Anything else that cannot be established (an unknown kind of caller, a failed lookup) is [] and so covers nothing.
+ *
+ * @return list<int>|null
+ */
+function api_report_departments(): ?array {
+    global $mysqli, $api_user_id, $integration_client, $api_token_row;
+    if (!empty($integration_client)) {
+        return api_key_allowed_client_ids();
+    }
+    $uid = intval($api_user_id ?? 0);
+    if (empty($api_token_row) || $uid < 1) {
+        return [];
+    }
+    try {
+        $who = mysqli_query($mysqli, "SELECT COALESCE(r.role_is_admin, 0) AS is_admin FROM users u LEFT JOIN user_roles r ON r.role_id = u.user_role_id WHERE u.user_id = $uid LIMIT 1");
+        $row = $who ? mysqli_fetch_assoc($who) : null;
+        if (!$row) {
+            return [];
+        }
+        if ((int) $row['is_admin'] === 1) {
+            return null;
+        }
+        $limits = mysqli_query($mysqli, "SELECT client_id FROM user_client_permissions WHERE user_id = $uid");
+        if (!$limits) {
+            return [];
+        }
+        $ids = [];
+        while ($one = mysqli_fetch_assoc($limits)) {
+            $ids[] = (int) $one['client_id'];
+        }
+        return $ids === [] ? null : array_values(array_unique($ids));
+    } catch (\Throwable $e) {
+        return [];
+    }
+}
+
+/** api_report_departments() in the form the shared report functions take: null = company-wide, int = one department, array = several or none. */
+function api_report_client() {
+    $ids = api_report_departments();
+    if ($ids === null) {
+        return null;
+    }
+    return count($ids) === 1 ? $ids[0] : $ids;
+}
+
+/** api_report_departments() as an " AND ..." clause for a report's own query. $column is a trusted column reference. */
+function api_report_filter(string $column): string {
+    $ids = api_report_departments();
+    return $ids === null ? '' : ' AND ' . api_key_client_in_sql($column, $ids);
+}
+
 /** Value for the shared report functions' $client_id parameter: null = company-wide, int = one department, array = several (or none). */
 function api_key_report_client() {
     $ids = api_key_allowed_client_ids();
