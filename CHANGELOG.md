@@ -7,11 +7,14 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Security connections: "Save changes" saves the Wazuh connection instead of removing it.
 - API reports follow the same department access as the pages.
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
+
 - Wazuh: the status shows what the last sync could not read and what is hidden; a server that looks rebuilt is held with a warning until an administrator accepts it; hidden and waiting links can be decided under Security connections. Wazuh 5.0.0 or newer is required.
 - Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
 - A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
@@ -70,6 +73,7 @@ continues unchanged.
 - **Add device / Build installer: a clear empty state for "Install with the agent".** When the catalog has no app for the department and OS, the block now shows a muted card with an icon, "No catalog apps for this department and OS yet" and a link to the software catalog, instead of one bare line (same for "software deployment is switched off"). App tick-boxes use the same size and spacing as the Mesh and Managed-by-another-RMM boxes above them. Both the full page and the installer pop-up.
 
 ### Fixed
+- **Reports count tickets that have no department for people limited to some departments**, as the Tickets list already does, so some figures (including scheduled reports) can go up. Tickets by department, the time detail and the CSAT breakdown show them in a "No department" row.
 - A sent reply is no longer offered back as an unsaved draft.
 - A half-written reply survives adding a task or logging time, and a reply that did not reach the server (session expired, no connection) is offered back with its reply type.
 - Departments on phones and tablets: one card per department. The list fits a 1280px screen.

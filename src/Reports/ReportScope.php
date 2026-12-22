@@ -46,7 +46,7 @@ final class ReportScope
     /** " AND col IN (1,2)" for the session, or ''. */
     public static function clause(string $column): string
     {
-        $sql = self::clauseFor(self::sessionIds(), $column);
+        $sql = substr($column, -16) === 'ticket_client_id' ? self::ticketClauseFor(self::sessionIds(), $column) : self::clauseFor(self::sessionIds(), $column);
         // The universal report filters (ReportFilters) ride on the same call: any ticket query that already applies the department
         // scope also applies the filters the current report declared, and nothing else ever has an active filter.
         if (substr($column, -16) === 'ticket_client_id') {
