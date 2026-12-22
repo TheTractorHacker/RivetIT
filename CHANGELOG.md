@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- A ticket that does not exist or that you may not see shows a "not found" page instead of a server error; exporting one department's software works again.
 - CSV templates and exports follow department access, and a location lists only your own departments.
 - Locations: bulk actions no longer carry the fields of the "Use" button for a seen public IP.
 - Security connections: "Save changes" saves the Wazuh connection instead of removing it.
