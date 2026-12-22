@@ -14,6 +14,7 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Wazuh: hidden and waiting links show the agent the manager lists now next to the stored name, and can be linked by hand. After a rebuild, computers with the same name in two departments need that.
 - Security configuration profiles are per department for now: one profile does not cover the whole company. Wazuh needs version 5.0.0 or newer. Hidden findings are not listed under Threat detections.
 - Security: findings show whether a ClamAV detection is confirmed and why quarantine is not offered; publishing a configuration is bound to the draft you reviewed, and the button says when it also approves.
 - API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.

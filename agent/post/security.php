@@ -104,7 +104,7 @@ if (in_array($action, ['clamav_status', 'clamav_scan', 'quarantine_restore', 'qu
     $r = rivetSecApi($ctx, 'POST', ['clamav', 'quarantine', $item, $op], [], ['client_id' => $client]);
     rivetRmmAutoDone($r, $queued($r), $ret);
 }
-$decisions = ['wazuh_accept_rebuild', 'wazuh_hidden_restore', 'wazuh_hidden_discard', 'wazuh_suggestion_confirm', 'wazuh_suggestion_reject', 'wazuh_unlink'];
+$decisions = ['wazuh_accept_rebuild', 'wazuh_hidden_restore', 'wazuh_hidden_discard', 'wazuh_suggestion_confirm', 'wazuh_suggestion_reject', 'wazuh_unlink', 'wazuh_link_manual'];
 if (in_array($action, $decisions, true)) {
     // Company-wide decisions about which agent is which computer (RivetCore): administrators here; Core checks the switch, the abilities and the audit again.
     if (empty($session_is_admin)) {
@@ -119,12 +119,13 @@ if (in_array($action, $decisions, true)) {
         'wazuh_suggestion_confirm' => rivetSecApi($ctx, 'POST', ['wazuh', 'suggestions', $pair, 'confirm']),
         'wazuh_suggestion_reject' => rivetSecApi($ctx, 'POST', ['wazuh', 'suggestions', $pair, 'reject']),
         'wazuh_unlink' => rivetSecApi($ctx, 'POST', ['wazuh', 'devices', $device, 'unlink'], [], ['client_id' => $client]),
+        'wazuh_link_manual' => rivetSecApi($ctx, 'POST', ['wazuh', 'devices', $device, 'link'], [], ['client_id' => $client, 'agent_id' => rivetRmmAutoStr('agent_id', 64)]),
     };
     rivetRmmAutoDone($r, match ($action) {
         'wazuh_accept_rebuild' => 'Accepted. ' . (int) ($r['data']['adopted'] ?? 0) . ' links were taken over, ' . (int) ($r['data']['waiting'] ?? 0) . ' are waiting for your confirmation under Administration > Settings > Security connections.',
         'wazuh_hidden_restore' => 'Link restored; its findings are shown again.',
         'wazuh_hidden_discard' => 'Link discarded.',
-        'wazuh_suggestion_confirm' => 'Linked.',
+        'wazuh_suggestion_confirm', 'wazuh_link_manual' => 'Linked.',
         'wazuh_suggestion_reject' => 'Not linked. You can still link it later.',
         'wazuh_unlink' => 'Unlinked. To undo, choose Link for this pair under Administration > Settings > Security connections.',
     }, $ret);

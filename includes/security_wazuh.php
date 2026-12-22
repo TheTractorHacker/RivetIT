@@ -155,6 +155,21 @@ function rivetSecWazuhSyncRows(array $ctx): string
     return $o;
 }
 
+/** The agent the manager lists under a row's id now, next to the stored name (Core adds it for administrators). */
+function rivetSecWazuhNowAgent(array $r): string
+{
+    $state = (string) ($r['current_agent_state'] ?? 'unknown');
+    $name = (string) ($r['current_agent_name'] ?? '');
+    $o = $name === '' ? '' : rmmH($name) . ((string) ($r['current_agent_ip'] ?? '') !== '' ? ' <span class="small text-muted">' . rmmH((string) $r['current_agent_ip']) . '</span>' : '') . '<div>';
+
+    return $o . match ($state) {
+        'same' => rivetRmmUiPill('ok', 'Same computer'),
+        'different' => rivetRmmUiPill('crit', 'This agent is a different computer now'),
+        'gone' => rivetRmmUiPill('off', 'Not on the manager any more'),
+        default => rivetRmmUiPill('off', 'Could not be compared'),
+    } . ($name === '' ? '' : '</div>');
+}
+
 /** Administration: hidden links (restore or discard) and pairs that wait for a person or were turned down. '' when there is nothing. */
 function rivetSecWazuhDecisions(array $ctx, string $return): string
 {
@@ -182,26 +197,59 @@ function rivetSecWazuhDecisions(array $ctx, string $return): string
     $button = static fn (string $action, array $fields, string $label, string $cls, string $confirm = ''): string => rivetRmmAutoActionForm('security', $action, $fields, $ctx['csrf'], $return, $label, 'btn btn-sm ' . $cls, $confirm);
     $table = static function (string $title, string $help, array $heads, string $body): string {
         return '<div class="card mt-3 rv-stack"><div class="card-header"><h4 class="card-title mb-0">' . $title . '</h4></div><div class="card-body pb-0"><p class="text-muted small mb-2">' . $help . '</p></div>'
-            . '<div class="table-responsive"><table class="table table-vcenter card-table"><thead><tr><th>' . implode('</th><th>', $heads) . '</th><th></th></tr></thead><tbody>' . $body . '</tbody></table></div></div>';
+            . '<div class="table-responsive"><table class="table table-vcenter card-table"><thead><tr><th>' . implode('</th><th>', $heads) . '</th><th>Actions</th></tr></thead><tbody>' . $body . '</tbody></table></div></div>';
     };
+    $names = static fn (array $r): array => [(string) ($r['device_hostname'] ?? 'Computer ' . $r['device_id']), (string) ($clients[(int) $r['client_id']] ?? 'Department ' . $r['client_id'])];
+    // A person picks the agent: offered only while the manager lists something under this id, and confirmed with everything it will join.
+    $byHand = static function (array $r) use ($button, $names): string {
+        if ((string) ($r['current_agent_name'] ?? '') === '') {
+            return '';
+        }
+        [$computer, $department] = $names($r);
+        $address = (string) ($r['current_agent_ip'] ?? '');
+
+        return ' ' . $button('wazuh_link_manual', ['device_id' => (int) $r['device_id'], 'client_id' => (int) $r['client_id'], 'agent_id' => (string) $r['agent_id']], 'Link by hand', 'btn-outline-secondary',
+            'Link by hand? Department: ' . $department . '. Computer: ' . $computer . '. Agent on the manager: ' . $r['current_agent_name'] . ($address !== '' ? ' (' . $address . ')' : ', no address') . '. Only do this if that agent really is this computer.');
+    };
+    // Host names that computers of more than one department carry: why such a link is never matched by itself.
+    $shared = [];
+    $q = mysqli_query($ctx['mysqli'], "SELECT LOWER(hostname) AS h FROM endpoint_agent_devices WHERE hostname <> '' GROUP BY LOWER(hostname) HAVING COUNT(DISTINCT client_id) > 1");
+    while ($q && ($r = mysqli_fetch_assoc($q))) {
+        $shared[(string) $r['h']] = true;
+    }
+    $why = static function (array $r) use ($shared, $names): string {
+        $lines = [];
+        if ((string) $r['agent_name'] === '') {
+            $lines[] = 'This link was made before names were stored, so it cannot be restored: link it by hand.';
+        }
+        [$computer] = $names($r);
+        if (isset($shared[mb_strtolower($computer)])) {
+            $lines[] = 'Another department also has a computer called ' . $computer . ', so it is not matched by name.';
+        }
+
+        return $lines === [] ? '' : '<div class="small text-muted">' . rmmH(implode(' ', $lines)) . '</div>';
+    };
+    $help = ' Two departments with a computer of the same name are never matched automatically after a rebuild: link those by hand. A link from before this update that has no stored name can only be linked by hand.';
     if ($hidden !== []) {
         $body = '';
         foreach ($hidden as $h) {
             $ids = ['device_id' => (int) $h['device_id'], 'client_id' => (int) $h['client_id']];
-            $body .= '<tr><td>' . rmmH((string) $h['agent_name']) . '</td><td>' . rmmH((string) ($h['device_hostname'] ?? 'Computer ' . $h['device_id'])) . '</td><td>' . rmmH((string) ($clients[(int) $h['client_id']] ?? '')) . '</td><td>' . (int) $h['findings_hidden'] . '</td>'
-                . '<td class="text-end text-nowrap">' . $button('wazuh_hidden_restore', $ids, 'Restore', 'btn-primary') . ' ' . $button('wazuh_hidden_discard', $ids, 'Discard', 'btn-outline-danger', 'Discard this link? Its hidden findings are not shown again.') . '</td></tr>';
+            [$computer, $department] = $names($h);
+            $body .= '<tr><td>' . rmmH((string) $h['agent_name'] !== '' ? (string) $h['agent_name'] : 'No name stored') . $why($h) . '</td><td>' . rivetSecWazuhNowAgent($h) . '</td><td>' . rmmH($computer) . '</td><td>' . rmmH($department) . '</td><td>' . (int) $h['findings_hidden'] . '</td>'
+                . '<td class="text-end">' . ((string) $h['agent_name'] === '' ? '' : $button('wazuh_hidden_restore', $ids, 'Restore', 'btn-primary')) . $byHand($h) . ' ' . $button('wazuh_hidden_discard', $ids, 'Discard', 'btn-outline-danger', 'Discard this link? Its hidden findings are not shown again.') . '</td></tr>';
         }
-        $o .= $table('Hidden links', 'These links and their findings are not shown until a person decides. Restore only if the agent still is that computer.', ['Agent', 'Computer', 'Department', 'Hidden findings'], $body);
+        $o .= $table('Hidden links', 'These links and their findings are not shown until a person decides. Restore or link one only if the agent still is that computer.' . $help, ['Stored agent name', 'Agent on the manager now', 'Computer', 'Department', 'Hidden findings'], $body);
     }
     if ($pairs !== []) {
         $body = '';
         foreach ($pairs as $p) {
             $rejected = ($p['state'] ?? '') === 'rejected';
-            $body .= '<tr><td>' . rmmH((string) $p['agent_name']) . '</td><td>' . rmmH((string) ($p['device_hostname'] ?? 'Computer ' . $p['device_id'])) . '</td><td>' . rmmH((string) ($clients[(int) $p['client_id']] ?? '')) . '</td><td>' . ($rejected ? 'Turned down' : 'Waiting') . '</td>'
-                . '<td class="text-end text-nowrap">' . $button('wazuh_suggestion_confirm', ['suggestion_id' => (int) $p['id']], 'Link', 'btn-primary')
+            [$computer, $department] = $names($p);
+            $body .= '<tr><td>' . rmmH((string) $p['agent_name']) . '</td><td>' . rivetSecWazuhNowAgent($p) . '</td><td>' . rmmH($computer) . '</td><td>' . rmmH($department) . '</td><td>' . ($rejected ? 'Turned down' : 'Waiting') . '</td>'
+                . '<td class="text-end">' . $button('wazuh_suggestion_confirm', ['suggestion_id' => (int) $p['id']], 'Link', 'btn-primary') . $byHand($p)
                 . ($rejected ? '' : ' ' . $button('wazuh_suggestion_reject', ['suggestion_id' => (int) $p['id']], 'Do not link', 'btn-outline-secondary')) . '</td></tr>';
         }
-        $o .= $table('Agents and computers to confirm', 'Nothing is linked until you choose Link. A pair you turned down stays here, so it can still be linked.', ['Agent', 'Computer', 'Department', 'State'], $body);
+        $o .= $table('Agents and computers to confirm', 'Nothing is linked until you choose Link. A pair you turned down stays here, so it can still be linked.' . ($hidden === [] ? $help : ''), ['Stored agent name', 'Agent on the manager now', 'Computer', 'Department', 'State'], $body);
     }
 
     return $o . rivetRmmAutoConfirmModal();
