@@ -212,6 +212,10 @@ Use **Administration > Update**, `php scripts/update_cli.php --update` or `deplo
 github.com. If the package step cannot finish, the site says so and the Update page has a **Finish the update** button (on the
 command line, run `update_cli.php --update` again).
 
+The packages are prepared in `vendor-next/` and replace `vendor/` only when complete, so keep free disk space for a second copy of
+`vendor/`. A server that shows only "RivetIT is being updated" has incomplete packages: run `php scripts/update_cli.php --update`
+in the install folder, as the user that owns the files.
+
 **A plain `git pull` can refuse** with "Your local changes to vendor/composer/... would be overwritten": composer rewrites those
 files on every server. Restore them first, then install the packages again:
 

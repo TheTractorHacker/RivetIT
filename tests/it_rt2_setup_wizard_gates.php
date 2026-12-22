@@ -13,7 +13,8 @@ $work = sys_get_temp_dir() . '/rt2_setup_' . bin2hex(random_bytes(3));
 mkdir($work);
 exec('rsync -a --exclude=.git --exclude=vendor --exclude=node_modules --exclude=pentest_reports --exclude=docs ' . escapeshellarg($root . '/') . ' ' . escapeshellarg($work . '/') . ' 2>&1', $o, $rc);
 if ($rc !== 0) { echo "SKIP  rsync failed\n"; exit(77); }
-mkdir("$work/vendor"); file_put_contents("$work/vendor/autoload.php", "<?php\n");
+mkdir("$work/vendor/composer", 0777, true);   // the two files includes/vendor_autoload.php looks for
+file_put_contents("$work/vendor/autoload.php", "<?php\n"); file_put_contents("$work/vendor/composer/autoload_real.php", "<?php\n");
 $cfg = "<?php\n\$dbhost='localhost'; \$dbusername=" . var_export((string) getenv('RIVETIT_TEST_DB_USER'), true) . "; \$dbpassword=" . var_export((string) getenv('RIVETIT_TEST_DB_PASS'), true)
     . "; \$database=" . var_export((string) getenv('RIVETIT_TEST_DB_NAME'), true) . ";\n\$mysqli = mysqli_connect(\$dbhost,\$dbusername,\$dbpassword,\$database,0," . var_export($sock, true) . ") or die('db');\n"
     . "\$config_app_name=''; \$config_base_url='localhost'; \$config_https_only=FALSE; \$repo_branch='production'; \$installation_id='x';\n\$config_settings_enc_key='" . str_repeat('ab', 32) . "';\n\$config_keyfile='" . $work . "/keys.json';\n";
