@@ -10,7 +10,7 @@ P() { PGPASSWORD="$pgpass" psql -h 127.0.0.1 -U rmm -d rmmdrill -At -v ON_ERROR_
 
 pg_server() {   # what an administrator prepares: a server, a role, an empty database, the PHP driver
   apt-get update -qq >/dev/null; apt-get install -y -qq postgresql postgresql-client php8.5-pgsql >/dev/null
-  systemctl start postgresql; systemctl restart "$(phpfpm)"
+  systemctl start postgresql; systemctl restart php8.5-fpm
   sudo -u postgres psql -qc "CREATE ROLE rmm LOGIN PASSWORD '$pgpass'"; sudo -u postgres createdb -O rmm rmmdrill
 }
 history_picture() {   # <file>: rows per table, and one device's history

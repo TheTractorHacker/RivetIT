@@ -273,7 +273,7 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
             $shipped = "$dir/vendor/rivet/rivet-core/scripts/$name";
             if (!is_file($installed) || (is_file($shipped) && hash_file('sha256', $shipped) !== @hash_file('sha256', $installed))) {
                 $command = 'sudo ' . $copy . '/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>';
-                $rmm = '<div class="alert alert-danger">The PostgreSQL backup and restore scripts in the root-owned tools are missing or older than the app: backups fail until they are installed. '
+                $rmm = '<div class="alert alert-danger">The PostgreSQL scripts in the root-owned tools are missing or older than the app. Until they are installed, the backup taken by update.sh before an update, a restore run as root, and backups run by root timers fail. Backups made by the app (Admin &gt; Backup and its schedule) are not affected. '
                     . 'Take the commit id from the RivetCore release page and run: <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
                 break;
             }
