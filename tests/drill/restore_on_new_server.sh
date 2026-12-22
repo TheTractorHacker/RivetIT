@@ -9,6 +9,7 @@ set -euo pipefail
 pkill -x outbound-proxy 2>/dev/null || true   # a GitHub-runner process that can hold port 443 and stop nginx from binding it
 off="${1:?kept-off-server folder}"; how="${2:?script-archive|script-zip|one-command|wizard-zip}"
 chmod 600 "$off"/*passphrase
+check_backups "$off"
 archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
 
 kf=(); if [ -f "$off/keys.json" ]; then kf=(--key-file="$off/keys.json"); fi

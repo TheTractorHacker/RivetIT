@@ -29,6 +29,34 @@ install_server() {  # install_server <domain> [extra install.sh flags]: the real
     local i; for i in $(seq 1 100); do ( cd "$app/scripts" && sudo -u www-data "$(command -v php8.5)" update_cli.php --update_db </dev/null 2>&1 ) | grep -q 'already at the latest' && break; done
   fi
   assert_migrated "after install.sh"
+  identity "this server"
+}
+
+# What is REALLY installed, read from the installed app and the root-owned tools, against what the job is named after. DRILL_CODE
+# (this | released | beta) and DRILL_SHA (that code's commit, from the job's own checkout) must be set; anything else fails the job.
+identity() {  # identity <label>
+  local version sha srcsha tag f bad=0
+  version="$(sed -n "s/.*define('APP_VERSION', *'\([^']*\)').*/\1/p" "$app/includes/app_version.php")"
+  sha="$(sudo -u www-data git -c safe.directory="$app" -C "$app" rev-parse HEAD 2>/dev/null || true)"
+  srcsha="$(git -c safe.directory="$src" -C "$src" rev-parse HEAD 2>/dev/null || true)"
+  echo "IDENT $1: job expects '${DRILL_CODE:?DRILL_CODE is not set}' at ${DRILL_SHA:?DRILL_SHA is not set}; installed app is version ${version:-?} commit ${sha:-?}"
+  for f in backup.sh restore.sh restore_admin_zip.sh restore_drill.sh lib/common.sh; do
+    echo "IDENT   $f $(sha256sum "$tools/$f" | cut -c1-16) in the root-owned tools"
+    cmp -s "$tools/$f" "$src/deploy/$f" || { fail "$1: the root-owned $f is not the $DRILL_CODE one"; bad=1; }
+  done
+  [ "$sha" = "$DRILL_SHA" ] && [ "$srcsha" = "$DRILL_SHA" ] || { fail "$1: the installed commit is not the $DRILL_CODE one"; bad=1; }
+  if [ "$DRILL_CODE" = released ]; then
+    tag="$(git -c safe.directory="$src" -C "$src" describe --exact-match --tags HEAD 2>/dev/null || true)"
+    echo "IDENT   release tag: ${tag:-none}"
+    [ "$tag" = "v$version" ] || { fail "$1: the installed code is not a tagged release (tag '${tag:-none}', version $version)"; bad=1; }
+  fi
+  [ $bad -eq 0 ] && ok "$1: really runs '$DRILL_CODE' ($version, ${sha:0:9})"
+}
+stamp_backups() { echo "${DRILL_CODE:?} ${DRILL_SHA:?}" > "$1/made-by"; }   # which code made the backups carried to the next job
+check_backups() {  # check_backups <folder>: DRILL_BACKUP_CODE / DRILL_BACKUP_SHA are what the restoring job is named after
+  local got; got="$(cat "$1/made-by" 2>/dev/null || true)"
+  echo "IDENT backups carried here were made by: ${got:-unknown}"
+  [ "$got" = "${DRILL_BACKUP_CODE:?DRILL_BACKUP_CODE is not set} ${DRILL_BACKUP_SHA:?DRILL_BACKUP_SHA is not set}" ] && ok "the backups are the '$DRILL_BACKUP_CODE' ones" || fail "the backups are not the ones this job is named after"
 }
 
 # The installer can report success with the database update half done: ask the updater itself whether anything is left.

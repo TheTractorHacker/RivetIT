@@ -39,5 +39,6 @@ step "In-app zip (the code behind Admin > Backup)"
 cp -a "$app"/backups/itflow_*.zip "$off/"
 # install.sh does not create a key file; an administrator may have (docs/KEY_MANAGEMENT.md). Keep a copy when there is one.
 if [ -f /etc/rivetit/keys.json ]; then cp -a /etc/rivetit/keys.json "$off/keys.json"; echo "NOTE  a key file exists and was kept off the server"; else echo "NOTE  install.sh left no /etc/rivetit/keys.json: there is no key file to keep"; fi
+stamp_backups "$off"
 ls -l "$off"
 [ $rc -eq 0 ]
