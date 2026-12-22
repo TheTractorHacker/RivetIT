@@ -74,14 +74,50 @@ printf '#!/bin/sh\ntouch %s\n' "$T/ran" >"$T/hook.sh"; chmod +x "$T/hook.sh"; ap
 refresh; [[ $rc -eq 0 && "$(installed)" == "$good" && "$(marker good)" == 1 ]] && ok "and it follows afterwards" || bad "after lock: $out"
 [[ ! -e "$T/ran" ]] && ok "a command planted in the app's git configuration did not run" || bad "planted command ran"
 had="$good"
+[[ "$(stat -c %a "$T/dest/tools.lock")" == 600 && "$(stat -c %a "$T/dest/refresh.lock")" == 600 ]] && ok "the lock files are root-only" || bad "lock modes"
+chmod 000 "$T/dest/tools.lock"
+out="$(bash -c 'set -euo pipefail; source "$1/deploy/lib/common.sh"; rivetit_tools_lock; echo went-on' _ "$ROOT" 2>&1)"; [[ "$out" == went-on ]] && ok "a caller that cannot open the lock goes on quietly" || bad "unreadable lock: $out"
+chmod 600 "$T/dest/tools.lock"
+
+# the steps after the swap are retried until they work
+echo '# MARK-post' >>"$T/github/deploy/lib/common.sh" && publish post && update_app production; post="$(g rev-parse HEAD)"
+RIVETIT_REFRESH_TEST_POST=false refresh; [[ $rc -ne 0 && "$(installed)" == "$post" && "$(state)" == failed ]] && ok "a failed PostgreSQL step is reported" || bad "post: $(state) $out"
+RIVETIT_REFRESH_TEST_POST=false refresh; [[ $rc -ne 0 && "$(state)" == failed ]] && ok "and stays reported on the next run" || bad "post again: $(state) $out"
+refresh; [[ $rc -eq 0 && "$(state)" == ok ]] && ok "and is retried until it works" || bad "post retry: $(state) $out"
+had="$post"
+
+# a failed --enable changes nothing
+before="$(cat "$T/dest/refresh.conf" "$T/dest/refresh.state" "$T/dest/refresh.status")"
+RIVETIT_REFRESH_TEST_REPO="$T/nowhere" refresh --enable --app-dir="$T/app" --channel=beta
+[[ $rc -ne 0 && "$(cat "$T/dest/refresh.conf" "$T/dest/refresh.state" "$T/dest/refresh.status")" == "$before" ]] && ok "a failed --enable leaves the working setup as it was" || bad "failed enable: $out"
+
+# an installer that fails half way: the previous tools come back
+cp "$T/github/deploy/install-trusted-tooling.sh" "$T/installer.keep"
+printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --dest=*) d="${a#*=}";; esac; done\n: > "$d/deploy/backup.sh"\nexit 1\n' >"$T/github/deploy/install-trusted-tooling.sh"; publish badinstaller; update_app production
+refresh; [[ $rc -ne 0 && "$(installed)" == "$had" && -s "$T/dest/deploy/backup.sh" && "$out" == *"previous tools are back"* ]] && ok "a failing installer: the previous tools are put back" || bad "installer: $out"
+cp "$T/installer.keep" "$T/github/deploy/install-trusted-tooling.sh"; publish goodinstaller; update_app production
+refresh; [[ $rc -eq 0 ]] || bad "recover: $out"; had="$(installed)"
 
 g reset -q --hard "$one" && echo '# MARK-rewritten' >>"$T/github/deploy/lib/common.sh" && publish rewritten && update_app production
 refused "rewritten history" "rewritten"
 : >"$T/dest/refresh.state"; had=""
 refused "a missing record of what is installed" "record of the installed version is missing"
 
+# a beta head that later is no longer on beta's first line (GitHub's beta merged into a local one and pushed)
+g checkout -q beta && g reset -q --hard production && echo '# MARK-head' >>"$T/github/deploy/lib/common.sh" && publish oldhead && oldhead="$(g rev-parse HEAD)"
+app fetch -q -f origin && app checkout -q -B work "$oldhead"
+refresh --enable --app-dir="$T/app" --channel=beta; [[ $rc -eq 0 && "$(installed)" == "$oldhead" && "$out" == *"behind the newest on beta"* ]] && ok "--enable shows what the app is on and how far behind" || bad "enable beta: $out"
+g checkout -q -b mine "$oldhead~1" && echo x >"$T/github/mine.txt" && publish mine && g merge -q --no-ff -m "merge beta" "$oldhead" && g branch -q -f beta mine && g checkout -q beta
+newhead="$(g rev-parse HEAD)"
+! g rev-list --first-parent beta | grep -qx "$oldhead" || bad "test setup: the old head is still on the first-parent line"
+app fetch -q -f origin && app checkout -q -B work "$newhead"
+refresh; [[ $rc -eq 0 && "$(installed)" == "$newhead" ]] && ok "an installed head that left the first-parent line does not stop the refresh" || bad "old head: $out"
+app checkout -q -B work "$oldhead"
+had="$newhead"; refresh; [[ $rc -ne 0 && "$out" == *"not on the official beta"* ]] && ok "the app's own commit must still be on the first-parent line" || bad "hint off line: $out"
+g checkout -q production
+
 refresh --disable; [[ $rc -eq 0 && "$(state)" == off ]] && ok "switched off" || bad "disable: $out"
-refresh; [[ $rc -eq 0 && "$out" == *"is off"* && "$(marker rewritten)" == 0 ]] && ok "off means off" || bad "off: $out"
+refresh; [[ $rc -eq 0 && "$out" == *"is off"* ]] && ok "off means off" || bad "off: $out"
 
 # what the pages say
 notice() { php -r 'function h($s){return $s;} require $argv[1]."/includes/update_checks.php"; echo strip_tags(trustedToolingNotice($argv[2], $argv[3]));' -- "$ROOT" "$T/app" "$T/dest/deploy"; }
