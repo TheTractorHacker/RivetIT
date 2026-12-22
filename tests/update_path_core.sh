@@ -143,6 +143,17 @@ broken() {   # $1 name, $2 how: pages say "being updated" (no 500) and the comma
   kill "$web"; cd "$work" || return 1
 }
 
+fresh() {   # a plain clone on which composer has not run: the wizard says so itself; after composer install it opens
+  name=fresh; echo "== fresh clone, no composer yet"
+  git clone -q "$work/origin.git" "$work/fresh" && cd "$work/fresh" && git checkout -q -B beta "$head_sha" || return 1
+  web_start 8496
+  local out; out="$(get "$base/setup/index.php")"
+  [[ "$out" == 503* ]] && grep -q 'composer install --no-dev' "$work/fresh.page" && ! grep -qiE 'being updated|update_cli|fatal' "$work/fresh.page"; ok $? "without the packages the wizard asks for composer install ($out)"
+  composer_install; ok $? "composer install on a new clone"
+  out="$(get "$base/setup/index.php")"; [[ "$out" == 200* ]] && ! grep -qiE 'fatal error|uncaught|being updated' "$work/fresh.page"; ok $? "the wizard opens ($out)"
+  kill "$web"; cd "$work" || return 1
+}
+
 staged() {   # the NEW updater, with a stand-in composer that stops at a fixed point: vendor/ must not change at all
   install_server staged "$head_sha" || return 1
   local point out before
@@ -178,6 +189,7 @@ port=8492
 for how in removed half noload; do
   echo "== composer stopped: $how"; broken "stop_$how" "$how" "$port" || { echo "  FAIL $how did not run"; fails=$((fails+1)); }; port=$((port+1))
 done
+fresh || { echo "  FAIL fresh did not run"; fails=$((fails+1)); }
 echo "== the new updater installs beside vendor/"; staged || { echo "  FAIL staged did not run"; fails=$((fails+1)); }
 echo "failed: $fails"
 [ "$fails" -eq 0 ]

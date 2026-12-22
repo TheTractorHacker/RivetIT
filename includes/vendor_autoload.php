@@ -20,9 +20,22 @@ if (rivetit_autoload_problem(dirname(__DIR__)) === '') {
 if (defined('RIVETIT_VENDOR_OPTIONAL')) {
     return;
 }
-$finish = 'php scripts/update_cli.php --update';
+// No config.php: nothing is installed yet, so this is a new copy of the code on which composer has not run, not an update.
+if (is_file(dirname(__DIR__) . '/config.php')) {
+    $title = 'RivetIT is being updated';
+    $lead = 'Try again in a few minutes.';
+    $help = 'If this stays, an administrator can finish the update on the server, in the install folder, as the user that owns the files:';
+    $command = 'php scripts/update_cli.php --update';
+    $cli = "The update has not finished (PHP packages are incomplete). In the install folder, as the user that owns the files, run: $command";
+} else {
+    $title = 'RivetIT is not ready to be set up';
+    $lead = 'The PHP packages are not installed yet.';
+    $help = 'In the install folder run this, then reload this page:';
+    $command = 'composer install --no-dev';
+    $cli = "The PHP packages are not installed yet. In the install folder run: $command";
+}
 if (PHP_SAPI === 'cli') {
-    fwrite(STDERR, "The update has not finished (PHP packages are incomplete). In the install folder, as the user that owns the files, run: $finish\n");
+    fwrite(STDERR, $cli . "\n");
     exit(1);
 }
 if (!headers_sent()) {
@@ -32,7 +45,5 @@ if (!headers_sent()) {
     header('Content-Type: text/html; charset=UTF-8');
 }
 echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
-    . '<title>RivetIT is being updated</title></head><body><main><h1>RivetIT is being updated</h1><p>Try again in a few minutes.</p>'
-    . '<p>If this stays, an administrator can finish the update on the server, in the install folder, as the user that owns the files:</p>'
-    . '<pre>' . $finish . '</pre></main></body></html>';
+    . '<title>' . $title . '</title></head><body><main><h1>' . $title . '</h1><p>' . $lead . '</p><p>' . $help . '</p><pre>' . $command . '</pre></main></body></html>';
 exit;
