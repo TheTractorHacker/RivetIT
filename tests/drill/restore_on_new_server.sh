@@ -90,7 +90,6 @@ elif [ "$how" = wizard-zip ]; then
   mark="$(M -N -e "SELECT schema_comment FROM information_schema.schemata WHERE schema_name='$db'")"
   case "$mark" in rivetit:*) ok "the database step marked the database";; *) fail "the database step left no mark ('$mark'): $(sed 's/<[^>]*>/ /g' /tmp/wizard.html | tr -s ' \n' ' ' | cut -c1-300)"; tail -5 /var/log/nginx/*error.log /var/log/php8.5-fpm.log 2>/dev/null | cut -c1-300;; esac
   step "Restore through the wizard"
-  sleep 3   # the server's PHP may serve the files it had before config.php was written for up to 2 s (opcache.revalidate_freq)
   t="$(token restore)"
   where="$("${web[@]}" -o /tmp/wizard.html -w '%{http_code} %{redirect_url}' -F "setup_csrf=$t" -F restore=1 -F "backup_zip=@$zip;type=application/zip" --form-string "backup_passphrase=$(cat "$off/zip-passphrase")" https://new.example.test/setup/index.php || true)"
   case "$where" in 302*login*) after_restore new.example.test; snapshot /tmp/after; compare "$off/before" /tmp/after "wizard"; signin new.example.test "wizard";;

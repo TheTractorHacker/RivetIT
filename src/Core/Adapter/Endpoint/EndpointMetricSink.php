@@ -42,7 +42,9 @@ final class EndpointMetricSink implements RmmMetricSinkInterface, RmmMetricReade
             }
         }
         if ($out !== []) {
-            (new MetricIngestService($this->mysqli))->ingest($out, $integrationId);
+            $service = new MetricIngestService($this->mysqli);
+            $service->addToCleanedHours = true;   // Core skips a repeated check-in sequence number, so these samples arrive once
+            $service->ingest($out, $integrationId);
         }
     }
 
