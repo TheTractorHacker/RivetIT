@@ -12,7 +12,7 @@ mk "  --sandbox x"; out="$(run)"; [[ "$out" == *"no --binary-mode"* && "$out" !=
 mk "  --nothing"; out="$(run)"; [[ "$out" == *"cannot safely import"* && "$out" != *ARGS=* ]] && ok "old client fails closed" || bad "old client fails closed"
 for f in restore.sh restore_admin_zip.sh; do
   # IT-RT6: the file imports go through rivetit_restore_import (common.sh: the same sandboxed arguments under an overall time limit); no raw import is left
-  n=$(grep -c 'mysql --defaults-extra-file=.*< "' "$ROOT/deploy/$f"); w=$(grep -c 'rivetit_restore_import ' "$ROOT/deploy/$f")
+  n=$(grep -cE 'mysql --defaults(-extra)?-file=.*< "' "$ROOT/deploy/$f"); w=$(grep -c 'rivetit_restore_import ' "$ROOT/deploy/$f")
   [[ "$n" == 0 && "$w" -ge 1 ]] && ok "$f: every file import is the sandboxed wrapper ($w)" || bad "$f imports not all sandboxed (raw $n, wrapper $w)"
 done
 grep -A20 '^rivetit_restore_import()' "$ROOT/deploy/lib/common.sh" | grep -q 'MYSQL_SANDBOX_ARGS\[@\]}" .*"\$2" &' && ok "rivetit_restore_import runs the sandboxed client on the dump" || bad "wrapper not sandboxed"
