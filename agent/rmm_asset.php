@@ -437,7 +437,7 @@ Department: <?= nullable_htmlentities($link['client_name']) ?>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 const LINK_ID    = <?= $link_id ?>;
 const CSRF_TOKEN = '<?= $_SESSION['csrf_token'] ?>';
-const AGENT_ID   = '<?= addslashes($link['tactical_agent_id']) ?>';
+const AGENT_ID   = <?= json_encode((string) $link['tactical_agent_id'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?>;
 
 function remoteConnect(linkId, type) {
     // js/rmm_launch.js opens the Rivet Console when it is switched on, otherwise the stock tab (opened inside the click so a browser does not block it).
@@ -458,7 +458,7 @@ function loadTab(type) {
     fetch(`/agent/post/rmm_live_data.php?link_id=${LINK_ID}&type=${type}&csrf_token=${CSRF_TOKEN}`)
         .then(r => r.json())
         .then(d => {
-            if (!d.success) { container.innerHTML = `<p class="text-muted text-center py-3">${d.error || 'Failed to load'}</p>`; return; }
+            if (!d.success) { container.innerHTML = `<p class="text-muted text-center py-3">${esc(d.error || 'Failed to load')}</p>`; return; }
             if (type === 'software') {
                 let html = '<table class="table table-sm table-hover mb-0"><thead class="text-muted small border-bottom"><tr><th class="ps-3">Name</th><th>Version</th><th>Publisher</th></tr></thead><tbody>';
                 (d.data || []).forEach(s => {
@@ -485,7 +485,7 @@ function loadLiveHardware() {
     fetch(`/agent/post/rmm_live_data.php?link_id=${LINK_ID}&type=wmi&csrf_token=${CSRF_TOKEN}`)
         .then(r => r.json())
         .then(d => {
-            if (!d.success) { div.innerHTML = `<p class="text-danger small">${d.error}</p>`; return; }
+            if (!d.success) { div.innerHTML = `<p class="text-danger small">${esc(d.error || 'Failed to load')}</p>`; return; }
             div.innerHTML = `<pre class="bg-dark text-light p-2 rounded small" style="max-height:300px;overflow:auto">${esc(JSON.stringify(d.data, null, 2))}</pre>`;
         });
 }
@@ -494,7 +494,7 @@ async function runScript() {
     const sel = document.getElementById('script_select');
     const sid = sel.value;
     if (!sid) { RivetDialog.alert('Please select a script.'); return; }
-    if (!(await RivetDialog.confirm('Run this script on ' + '<?= addslashes($link['hostname']) ?>' + '?'))) return;
+    if (!(await RivetDialog.confirm('Run this script on ' + <?= json_encode((string) $link['hostname'], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE) ?> + '?'))) return;
 
     fetch('/agent/post/rmm_script_run.php', {
         method: 'POST',

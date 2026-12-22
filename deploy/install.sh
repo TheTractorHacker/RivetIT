@@ -740,6 +740,9 @@ set_file_permissions() {
     if [[ -d "${APP_DIR}/deploy" ]]; then
         ( cd / && runuser -u www-data -- find -P "${APP_DIR}/deploy" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
     fi
+    if [[ -d "${APP_DIR}/vendor/rivet/rivet-core/scripts" ]]; then
+        ( cd / && runuser -u www-data -- find -P "${APP_DIR}/vendor/rivet/rivet-core/scripts" -maxdepth 1 -name '*.sh' ! -type l -exec chmod u+x,g+x {} + )
+    fi
     if [[ -d "${APP_DIR}/cron" ]]; then
         ( cd / && runuser -u www-data -- find -P "${APP_DIR}/cron" -maxdepth 1 -name '*.php' ! -type l -exec chmod u+x,g+x {} + )
     fi

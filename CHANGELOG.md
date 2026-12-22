@@ -5,12 +5,18 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **PostgreSQL device history:** `deploy/backup.sh` and `deploy/restore.sh` can use a connection that has a password again (they could not open it, so no backup was made).
+- **PostgreSQL device history, Admin > Backup:** the in-app backup now runs on a server set up by the installer (it stopped with "pg_dump could not be started"), and a failed one says why.
 - **PostgreSQL device history:** restoring the zip from the command line brings it back; the setup page asks before leaving it out; refreshing the root-owned tools brings its scripts, and the update and backup pages say when they are missing.
 - **Restore tools:** updating from the browser now records the database as this installation's own; refreshing the root-owned tools works on a standard install; commands shown to administrators no longer run scripts from the web folder.
 - **Restore:** before it replaces anything, a restore checks that the database in `config.php` is empty or belongs to this installation; otherwise it asks for the database name (`--confirm-database=<name>`, or the "Database name" field in setup). Setup only writes into an empty database. Updating marks your existing database.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
 ### Fixed
+- Backup alert tickets and the RMM asset page show device names and error messages exactly as written.
+- Missing off-site backups are easier to see: the notice on Admin > Backup is now a warning, and Server tasks shows an "Off-site copy" line. Both stay quiet when backups are marked as made outside RivetIT.
+- Docker quick start: the image builds again (it tried to install OPcache, which PHP 8.5 already includes), and the README says that a new install needs HTTPS to sign in.
+- Administration > Debug loads quickly on large installs: table row counts are now the database's estimates, the columns are read in one query, the certificate check gives up after 3 seconds, and the page no longer blocks your other tabs while it loads.
 - Updating could leave an older RivetCore in place while the rest of RivetIT was new. The update now installs it again, including on a server already left that way, and Update Database stops with a message if RivetCore does not match the release. Updating needs a connection to github.com; if the packages cannot be installed, the site says so and Administration > Update has a "Finish the update" button. Docker installs now install changed packages when the container starts.
 - An update that is stopped half way no longer leaves the site, or the command-line updater, answering with server errors. Later updates prepare the new PHP packages beside the running ones and switch only when they are complete (this needs room for a second copy of `vendor/`). If packages are incomplete, pages say the update is not finished and `php scripts/update_cli.php --update` finishes it.
 - Updated the HTTP client library (guzzle 8.8.1). The advisory it fixes affects only command-line application servers, not PHP-FPM or a normal web server.
