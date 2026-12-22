@@ -220,6 +220,7 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
             rm -rf "${DEST:?}/deploy"
             cp -a "${DEST}/deploy.previous" "${DEST}/deploy"
         fi
+        [[ -z "${INSTALLED}" ]] || record "${STATE}" "${INSTALLED}"
         refuse "installing failed, the previous tools are back: $(tail -n 1 "${WORK}/install.log" | cut -c1-200)"
     fi
     # Which RivetCore the PostgreSQL scripts come from: composer.lock of the SAME verified commit.

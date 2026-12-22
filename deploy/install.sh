@@ -29,6 +29,7 @@ source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 # APP_REPO_URL in includes/branding.php); change both when the project moves.
 REPO_URL="https://github.com/TheTractorHacker/RivetIT.git"
 REPO_BRANCH="production"
+HAD_TOOLING=0; [[ ! -d /usr/local/lib/rivetit/deploy ]] || HAD_TOOLING=1   # before anything here installs the tools
 AUTO_TOOLING=1
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TEMPLATES_DIR="${SCRIPT_DIR}/templates"
@@ -1301,8 +1302,10 @@ install_backup_timers() {
 enable_tooling_refresh() {
     [[ "${AUTO_TOOLING}" -eq 1 ]] || { info "Automatic refresh of the root-owned tools: skipped (--no-auto-tooling)."; return 0; }
     [[ "${REPO_BRANCH}" == "production" || "${REPO_BRANCH}" == "beta" ]] && [[ -d "${APP_DIR}/.git" ]] || return 0
+    # Only a first installation may take an older version without asking; a server that already had the tools is asked like --enable.
+    local -a accept=(); [[ "${HAD_TOOLING}" -eq 1 ]] || accept=(--accept-app-version)
     bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user="$(detect_web_user)" --app-dir="${APP_DIR}" >/dev/null \
-        && bash /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --accept-app-version --app-dir="${APP_DIR}" --channel="${REPO_BRANCH}" \
+        && bash /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable "${accept[@]}" --app-dir="${APP_DIR}" --channel="${REPO_BRANCH}" \
         || warn "The automatic refresh of the root-owned tools is not on. Later: sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=${APP_DIR} --channel=${REPO_BRANCH}"
 }
 

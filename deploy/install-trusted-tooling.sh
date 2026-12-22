@@ -153,6 +153,12 @@ install -d -m 0755 "${DEST}/deploy.new"
     install -m "$m" -- "$f" "${DEST}/deploy.new/$f"
   done )
 if [[ "${EUID}" -eq 0 ]]; then chown -R root:root "${DEST}/deploy.new" "${DEST}"; fi
+# The automatic refresh records which version this copy is. A copy that changes here is no longer that version: the record goes, so it
+# cannot be trusted by mistake (the refresher and update.sh --refresh-tooling write the new one; after a run by hand, --enable asks again).
+if [[ -f "${DEST}/refresh.state" ]] && ! diff -rq -- "${DEST}/deploy" "${DEST}/deploy.new" >/dev/null 2>&1; then
+    rm -f -- "${DEST}/refresh.state" "${DEST}/refresh.done"
+    echo "The record of the installed version was cleared. If the automatic refresh is on, run ${DEST}/deploy/auto-refresh-tooling.sh --enable again."
+fi
 rm -rf "${DEST}/deploy.old"; [[ -d "${DEST}/deploy" ]] && mv "${DEST}/deploy" "${DEST}/deploy.old"
 mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
 fi
