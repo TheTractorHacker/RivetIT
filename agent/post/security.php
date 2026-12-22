@@ -112,6 +112,15 @@ if (in_array($action, $decisions, true)) {
     }
     $device = rivetRmmAutoInt('device_id') ?? 0;
     $pair = rivetRmmAutoInt('suggestion_id') ?? 0;
+    $agentId = rivetRmmAutoStr('agent_id', 64);
+    if ($action === 'wazuh_link_manual') {
+        if (ctype_digit($agentId)) {
+            $agentId = str_pad($agentId, 3, '0', STR_PAD_LEFT);   // Wazuh writes ids as 001, 002, ...
+        }
+        if (mysqli_num_rows(mysqli_query($mysqli, 'SELECT 1 FROM security_wazuh_link WHERE client_id = ' . (int) $client . ' AND device_id = ' . (int) $device . ' AND suspended_at IS NULL')) > 0) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 409, 'error' => 'This computer is already linked. Unlink it first (Security > Managed agents).'], '', $ret);
+        }
+    }
     $r = match ($action) {
         'wazuh_accept_rebuild' => rivetSecApi($ctx, 'POST', ['wazuh', 'accept_rebuild'], [], ['client_id' => 0]),
         'wazuh_hidden_restore' => rivetSecApi($ctx, 'POST', ['wazuh', 'hidden_links', $device, 'restore'], [], ['client_id' => $client]),
@@ -119,13 +128,25 @@ if (in_array($action, $decisions, true)) {
         'wazuh_suggestion_confirm' => rivetSecApi($ctx, 'POST', ['wazuh', 'suggestions', $pair, 'confirm']),
         'wazuh_suggestion_reject' => rivetSecApi($ctx, 'POST', ['wazuh', 'suggestions', $pair, 'reject']),
         'wazuh_unlink' => rivetSecApi($ctx, 'POST', ['wazuh', 'devices', $device, 'unlink'], [], ['client_id' => $client]),
-        'wazuh_link_manual' => rivetSecApi($ctx, 'POST', ['wazuh', 'devices', $device, 'link'], [], ['client_id' => $client, 'agent_id' => rivetRmmAutoStr('agent_id', 64)]),
+        'wazuh_link_manual' => rivetSecApi($ctx, 'POST', ['wazuh', 'devices', $device, 'link'], [], ['client_id' => $client, 'agent_id' => $agentId]),
     };
+    // Say which agent the computer is now linked to, as Core reports it, so a wrong id is noticed at once.
+    $linked = '';
+    if ($action === 'wazuh_link_manual' && $r['ok']) {
+        $linked = 'Linked agent id ' . $agentId . '. Check its name under Security > Managed agents.';
+        $list = rivetSecApi($ctx, 'GET', ['wazuh', 'agents'], ['client_id' => (string) $client]);
+        foreach ($list['ok'] && is_array($list['data']['items'] ?? null) ? $list['data']['items'] : [] as $a) {
+            if ((int) ($a['device_id'] ?? 0) === $device) {
+                $linked = 'Linked to agent ' . $a['name'] . ' (' . ((string) ($a['ip'] ?? '') !== '' ? $a['ip'] : 'no address') . ', id ' . $a['id'] . '). Unlink it if that is not this computer.';
+            }
+        }
+    }
     rivetRmmAutoDone($r, match ($action) {
         'wazuh_accept_rebuild' => 'Accepted. ' . (int) ($r['data']['adopted'] ?? 0) . ' links were taken over, ' . (int) ($r['data']['waiting'] ?? 0) . ' are waiting for your confirmation under Administration > Settings > Security connections.',
         'wazuh_hidden_restore' => 'Link restored; its findings are shown again.',
         'wazuh_hidden_discard' => 'Link discarded.',
-        'wazuh_suggestion_confirm', 'wazuh_link_manual' => 'Linked.',
+        'wazuh_suggestion_confirm' => 'Linked.',
+        'wazuh_link_manual' => $linked,
         'wazuh_suggestion_reject' => 'Not linked. You can still link it later.',
         'wazuh_unlink' => 'Unlinked. To undo, choose Link for this pair under Administration > Settings > Security connections.',
     }, $ret);

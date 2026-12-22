@@ -160,14 +160,15 @@ function rivetSecWazuhNowAgent(array $r): string
 {
     $state = (string) ($r['current_agent_state'] ?? 'unknown');
     $name = (string) ($r['current_agent_name'] ?? '');
-    $o = $name === '' ? '' : rmmH($name) . ((string) ($r['current_agent_ip'] ?? '') !== '' ? ' <span class="small text-muted">' . rmmH((string) $r['current_agent_ip']) . '</span>' : '') . '<div>';
+    $address = (string) ($r['current_agent_ip'] ?? '');
+    $o = $name === '' ? '' : rmmH($name) . ' <span class="small text-muted">' . rmmH($address !== '' ? $address : 'no address') . '</span><div>';
 
-    return $o . match ($state) {
-        'same' => rivetRmmUiPill('ok', 'Same computer'),
+    return '<span class="secx-nowagent">' . $o . match ($state) {
+        'same' => rivetRmmUiPill('info', 'Same name'),   // only the name: another department's computer may carry it too
         'different' => rivetRmmUiPill('crit', 'This agent is a different computer now'),
         'gone' => rivetRmmUiPill('off', 'Not on the manager any more'),
         default => rivetRmmUiPill('off', 'Could not be compared'),
-    } . ($name === '' ? '' : '</div>');
+    } . ($name === '' ? '' : '</div>') . '</span>';
 }
 
 /** Administration: hidden links (restore or discard) and pairs that wait for a person or were turned down. '' when there is nothing. */
@@ -200,17 +201,31 @@ function rivetSecWazuhDecisions(array $ctx, string $return): string
             . '<div class="table-responsive"><table class="table table-vcenter card-table"><thead><tr><th>' . implode('</th><th>', $heads) . '</th><th>Actions</th></tr></thead><tbody>' . $body . '</tbody></table></div></div>';
     };
     $names = static fn (array $r): array => [(string) ($r['device_hostname'] ?? 'Computer ' . $r['device_id']), (string) ($clients[(int) $r['client_id']] ?? 'Department ' . $r['client_id'])];
-    // A person picks the agent: offered only while the manager lists something under this id, and confirmed with everything it will join.
-    $byHand = static function (array $r) use ($button, $names): string {
-        if ((string) ($r['current_agent_name'] ?? '') === '') {
-            return '';
+    // Computers that already have a link Core is using: a manual link would answer "done" and change nothing.
+    $active = [];
+    $q = mysqli_query($ctx['mysqli'], 'SELECT client_id, device_id FROM security_wazuh_link WHERE suspended_at IS NULL');
+    while ($q && ($r = mysqli_fetch_assoc($q))) {
+        $active[$r['client_id'] . ':' . $r['device_id']] = true;
+    }
+    // A person names the agent by its id in Wazuh (Core cannot list unlinked agents yet). The row's own id is filled in when the manager lists it.
+    $byHand = static function (array $r) use ($ctx, $return, $names, $active): string {
+        if (isset($active[(int) $r['client_id'] . ':' . (int) $r['device_id']])) {
+            return '<div class="small text-muted mt-1">To link another agent by hand, unlink this computer first (Security &gt; Managed agents).</div>';
         }
         [$computer, $department] = $names($r);
+        $name = (string) ($r['current_agent_name'] ?? '');
         $address = (string) ($r['current_agent_ip'] ?? '');
+        $listed = $name === '' ? 'The manager lists no agent under id ' . $r['agent_id'] . ' now.'
+            : 'Under id ' . $r['agent_id'] . ' the manager lists ' . $name . ' (' . ($address !== '' ? $address : 'no address') . ').';
+        $key = (int) $r['client_id'] . '-' . (int) $r['device_id'] . '-' . preg_replace('/\W/', '', (string) $r['agent_id']);
 
-        return ' ' . $button('wazuh_link_manual', ['device_id' => (int) $r['device_id'], 'client_id' => (int) $r['client_id'], 'agent_id' => (string) $r['agent_id']], 'Link by hand', 'btn-outline-secondary',
-            'Link by hand? Department: ' . $department . '. Computer: ' . $computer . '. Agent on the manager: ' . $r['current_agent_name'] . ($address !== '' ? ' (' . $address . ')' : ', no address') . '. Only do this if that agent really is this computer.');
+        return '<form method="post" action="/agent/post/security.php" class="d-flex align-items-center justify-content-end flex-wrap gap-1 mt-1">' . rivetRmmAutoHidden($ctx['csrf'], $return)
+            . '<input type="hidden" name="action" value="wazuh_link_manual"><input type="hidden" name="client_id" value="' . (int) $r['client_id'] . '"><input type="hidden" name="device_id" value="' . (int) $r['device_id'] . '">'
+            . '<label class="small text-muted" for="aid' . $key . '">Agent id in Wazuh</label><input class="form-control form-control-sm w-auto" id="aid' . $key . '" name="agent_id" inputmode="numeric" pattern="[0-9]{1,10}" size="6" required value="' . rmmH($name === '' ? '' : (string) $r['agent_id']) . '">'
+            . '<button type="submit" class="btn btn-sm btn-outline-secondary" data-rmm-confirm="' . rmmH('Link by hand? Department: ' . $department . '. Computer: ' . $computer . '. ' . $listed
+                . ' Only do this if the id you entered is really this computer: check it in Wazuh.') . '">Link by hand</button></form>';
     };
+
     // Host names that computers of more than one department carry: why such a link is never matched by itself.
     $shared = [];
     $q = mysqli_query($ctx['mysqli'], "SELECT LOWER(hostname) AS h FROM endpoint_agent_devices WHERE hostname <> '' GROUP BY LOWER(hostname) HAVING COUNT(DISTINCT client_id) > 1");
@@ -238,7 +253,7 @@ function rivetSecWazuhDecisions(array $ctx, string $return): string
             $body .= '<tr><td>' . rmmH((string) $h['agent_name'] !== '' ? (string) $h['agent_name'] : 'No name stored') . $why($h) . '</td><td>' . rivetSecWazuhNowAgent($h) . '</td><td>' . rmmH($computer) . '</td><td>' . rmmH($department) . '</td><td>' . (int) $h['findings_hidden'] . '</td>'
                 . '<td class="text-end">' . ((string) $h['agent_name'] === '' ? '' : $button('wazuh_hidden_restore', $ids, 'Restore', 'btn-primary')) . $byHand($h) . ' ' . $button('wazuh_hidden_discard', $ids, 'Discard', 'btn-outline-danger', 'Discard this link? Its hidden findings are not shown again.') . '</td></tr>';
         }
-        $o .= $table('Hidden links', 'These links and their findings are not shown until a person decides. Restore or link one only if the agent still is that computer.' . $help, ['Stored agent name', 'Agent on the manager now', 'Computer', 'Department', 'Hidden findings'], $body);
+        $o .= $table('Hidden links', 'These links and their findings are not shown until a person decides. Restore or link one only if the agent really is that computer. To link by hand, look up the agent id in Wazuh.' . $help, ['Stored agent name', 'Agent on the manager now', 'Computer', 'Department', 'Hidden findings'], $body);
     }
     if ($pairs !== []) {
         $body = '';
