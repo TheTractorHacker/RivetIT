@@ -110,7 +110,7 @@ $tickets_badge = static function (string $name): string {
                     $ticket_number = intval($row['ticket_number']);
                     $ticket_subject = nullable_htmlentities($row['ticket_subject']);
                     $ticket_status = nullable_htmlentities($row['ticket_status_name']);
-                    $ticket_last = $row['last_update'] ? nullable_htmlentities(timeAgo($row['last_update'])) : '-';
+                    $ticket_last = $row['last_update'] ? nullable_htmlentities(timeAgo($row['last_update'])) : 'No reply yet';
                 ?>
                     <tr>
                         <td class="text-nowrap"><a href="ticket.php?id=<?php echo $ticket_id; ?>">#<?php echo "$ticket_prefix$ticket_number"; ?></a></td>
