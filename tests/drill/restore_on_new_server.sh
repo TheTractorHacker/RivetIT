@@ -43,8 +43,13 @@ elif [ "$how" = zip-other-name ]; then
   # Does an in-app zip from the released code restore onto a server whose database has another name?
   step "install.sh on the new server, database named after its own domain"
   install_server new.example.test
-  if timed "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase"; then
+  snapshot /tmp/untouched.before
+  if timed "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase" 2>&1 | tee /tmp/zip.log; [ "${PIPESTATUS[0]}" = 0 ]; then
     snapshot /tmp/after; compare "$off/before" /tmp/after "zip, other name"; signin new.example.test "zip, other name"
+  elif [ "${DRILL_CODE:-}" = released ] && grep -q "REFUSED: .*DEFINER" /tmp/zip.log; then
+    # a known limit of the released tools: record it, and require that nothing was changed
+    echo "NOTE  FOUND: the released restore_admin_zip.sh does not restore onto a server whose database has another name. Use the same database name, or deploy/restore.sh of a later release."
+    snapshot /tmp/untouched.after; compare /tmp/untouched.before /tmp/untouched.after "the refusal left the server untouched"
   else fail "zip, other name: restore_admin_zip.sh refused or failed"; fi
 elif [ "$how" = different-db-user ]; then
   step "install.sh with the old database name, then the old database USER by hand"
