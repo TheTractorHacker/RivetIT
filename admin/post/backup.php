@@ -888,10 +888,13 @@ function backup_s3_client(array $cfg): \Aws\S3\S3Client {
  * already-saved, already-decrypted config_backup_s3_* globals (loaded by
  * includes/load_global_settings.php) - not meant for "Test Connection",
  * which builds its own $cfg from the submitted form instead. Returns true
- * on success; failures are logged, never thrown - a broken remote-storage
- * config must not stop the local backup that already succeeded.
+ * on success, null when the off-site copy is off or has no bucket (nothing was
+ * attempted), false when it was attempted and failed; $GLOBALS['backup_s3_last_reason']
+ * then holds a short reason that names no endpoint, bucket or key. Failures are
+ * logged, never thrown - a broken remote-storage config must not stop the local
+ * backup that already succeeded.
  */
-function backup_upload_to_s3(string $filePath, string $fileName, bool $manual = false): bool {
+function backup_upload_to_s3(string $filePath, string $fileName, bool $manual = false): ?bool {
     global $mysqli, $config_backup_s3_enabled, $config_backup_s3_endpoint, $config_backup_s3_region,
            $config_backup_s3_bucket, $config_backup_s3_access_key, $config_backup_s3_secret_key,
            $config_backup_s3_path_style, $config_backup_s3_prefix;
@@ -899,8 +902,10 @@ function backup_upload_to_s3(string $filePath, string $fileName, bool $manual = 
     // A manual upload is an explicit request, so it goes ahead even when the "upload every backup"
     // switch is off; it still needs a bucket saved.
     $GLOBALS['backup_s3_last_error'] = '';
+    $GLOBALS['backup_s3_last_reason'] = '';
     if ((!$manual && empty($config_backup_s3_enabled)) || empty($config_backup_s3_bucket)) {
-        return false;
+        \ITFlow\Recovery\RecoveryAlerts::clear($mysqli, \ITFlow\Recovery\BackupStatus::OFFSITE_KEY_APP);   // switched off: a later failure alerts at once
+        return null;
     }
 
     try {
@@ -921,14 +926,15 @@ function backup_upload_to_s3(string $filePath, string $fileName, bool $manual = 
         ]);
 
         logApp('Backup', 'info', "Uploaded backup $fileName to S3 bucket {$config_backup_s3_bucket} (key: $key)");
-        \ITFlow\Recovery\BackupStatus::noteOffsite($mysqli, $fileName, "ok: s3://{$config_backup_s3_bucket}/$key");
+        \ITFlow\Recovery\BackupStatus::noteOffsite($mysqli, $fileName, "ok: s3://{$config_backup_s3_bucket}/$key", \ITFlow\Recovery\BackupStatus::OFFSITE_KEY_APP);
         return true;
     } catch (\Throwable $e) {
         $GLOBALS['backup_s3_last_error'] = $e instanceof \Aws\Exception\AwsException && $e->getAwsErrorMessage()
             ? ($e->getAwsErrorCode() . ': ' . $e->getAwsErrorMessage())
             : strtok($e->getMessage(), "\n");
-        logApp('Backup', 'error', "S3 upload failed for $fileName: " . $e->getMessage());
-        \ITFlow\Recovery\BackupStatus::noteOffsite($mysqli, $fileName, 'failed: ' . $GLOBALS['backup_s3_last_error']);
+        $GLOBALS['backup_s3_last_reason'] = \ITFlow\Recovery\OffsiteStatus::failureReason($e);
+        logApp('Backup', 'error', "Off-site copy FAILED for $fileName: {$GLOBALS['backup_s3_last_reason']} (" . $e->getMessage() . ')');
+        \ITFlow\Recovery\BackupStatus::noteOffsite($mysqli, $fileName, 'failed: ' . $GLOBALS['backup_s3_last_error'], \ITFlow\Recovery\BackupStatus::OFFSITE_KEY_APP, $GLOBALS['backup_s3_last_reason']);
         return false;
     }
 }
@@ -993,7 +999,7 @@ if (isset($_GET['backup_save'])) {
     }
     logAction('System', 'Backup Save', "$session_name saved backup {$result['name']} to server");
     $s3_ok = backup_upload_to_s3($result['path'], $result['name']);
-    $s3_note = $config_backup_s3_enabled ? ($s3_ok ? ' and uploaded to remote storage' : ' (remote storage upload failed - check Admin > Backup)') : '';
+    $s3_note = $s3_ok === null ? '' : ($s3_ok ? ' and uploaded to remote storage' : ' (remote storage upload failed - check Admin > Backup)');
     if (!empty($result['restorable'])) {   // IT-RT17: a backup the restore tools would refuse is never announced as a plain success first
         flash_alert("Backup <strong>{$result['name']}</strong> saved to server$s3_note");
     }
@@ -1052,7 +1058,8 @@ if (isset($_GET['backup_s3_upload'])) {
         logAction('System', 'Backup S3', "$session_name uploaded stored backup $safe to remote storage");
         flash_alert("Backup <strong>$safe</strong> uploaded to remote storage");
     } else {
-        flash_alert('Remote storage upload failed: ' . htmlspecialchars($GLOBALS['backup_s3_last_error'] ?: 'no bucket saved', ENT_QUOTES), 'error');
+        flash_alert($GLOBALS['backup_s3_last_error'] === '' ? 'Remote storage is not configured - save a bucket under Remote Storage first.'
+            : 'Remote storage upload failed: ' . htmlspecialchars($GLOBALS['backup_s3_last_error'], ENT_QUOTES), 'error');
     }
     redirect();
 }

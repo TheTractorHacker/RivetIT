@@ -123,7 +123,7 @@ function rivetAssetLcItems(array $st, array $caps, ?RmmModule $rmm, int $userId)
  *
  * @param array{edit:bool,delete:bool} $caps
  */
-function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule $rmm, int $userId, bool $withDevicePills = false, string $buttonSize = 'btn-sm', string $wrapClass = ''): string
+function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule $rmm, int $userId, bool $withDevicePills = false, string $buttonSize = 'btn-sm', string $wrapClass = '', ?array &$parts = null): string
 {
     $st = rivetAssetLcLoad($db, $assetId);
     if ($st === null) {
@@ -159,6 +159,7 @@ function rivetAssetLcControl(\mysqli $db, int $assetId, array $caps, ?RmmModule 
                 . '<i class="fa fa-fw ' . $it['icon'] . ' me-2" aria-hidden="true"></i>' . rivetAssetLcH($it['label']) . ' <small>(' . rivetAssetLcH(strtolower($it['reason'])) . ')</small></span>';
         }
     }
+    $parts = ['pills' => $pills, 'menu' => $menu];   // for a page that puts these items in its own menu
     $drop = $menu === '' ? '' : '<div class="dropdown asset-lifecycle-menu"><button type="button" class="btn btn-outline-secondary ' . rivetAssetLcH($buttonSize) . '" data-bs-toggle="dropdown" data-boundary="window" data-bs-boundary="window"'
         . ' aria-label="Archive, trash and device actions" title="Archive, trash and device actions"><i class="fas fa-ellipsis-v me-1" aria-hidden="true"></i>Manage</button>'
         . '<div class="dropdown-menu dropdown-menu-end dropdown-menu-right" style="max-width:calc(100vw - 2rem);white-space:normal">' . $menu . '</div></div>';
