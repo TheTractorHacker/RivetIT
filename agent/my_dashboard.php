@@ -67,6 +67,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['layout_action'])) {
     exit;
 }
 
+// The phone's "Needs me now" block, fetched only on a narrow screen so the wide dashboard runs no extra query.
+if (isset($_GET['needs'])) {
+    require __DIR__ . '/includes/dashboard_needs.php';
+    exit;
+}
+
+$page_extra_css = ['/css/itflow_dashboard.css'];   // this page's own rules (includes/header.php)
 require_once "includes/inc_all.php";
 
 $customise = isset($_GET['customise']);
@@ -145,6 +152,10 @@ $post_button = static function (string $action, string $widget, string $label, s
         <?php } ?>
     </div>
 </div>
+
+<?php if (!$customise) { ?>
+<div id="dash-needs" class="d-md-none mb-3" aria-live="polite"></div>
+<?php } ?>
 
 <?php if ($customise) { ?>
 <div class="modal fade" id="dash-reset-modal" tabindex="-1" aria-labelledby="dash-reset-title" aria-hidden="true">
@@ -257,5 +268,47 @@ $post_button = static function (string $action, string $widget, string $label, s
 <?php if ($customise) { ?>
 <script src="/plugins/SortableJS/Sortable.min.js" defer></script>
 <script src="/agent/js/my_dashboard.js?v=<?php echo filemtime(__DIR__ . '/js/my_dashboard.js'); ?>" defer></script>
+<?php } ?>
+<?php if (!$customise) { ?>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
+// Phone: what needs me now first, long lists cut to five with "Show all", empty panels in one line. The order and what is hidden stay
+// as the person arranged them; the wide dashboard is not touched (css/itflow_dashboard.css).
+(function () {
+    var box = document.getElementById('dash-needs');
+    var phone = window.matchMedia('(max-width: 767.98px)');
+    var asked = false;
+    function needs() {
+        if (!box || asked || !phone.matches) { return; }
+        asked = true;
+        fetch('my_dashboard.php?needs=1', { credentials: 'same-origin' })
+            .then(function (r) { return r.ok && !r.redirected ? r.text() : ''; })
+            .then(function (html) { box.innerHTML = html; })
+            .catch(function () { asked = false; });
+    }
+    needs();
+    phone.addEventListener('change', needs);
+
+    Array.prototype.forEach.call(document.querySelectorAll('#dash-widgets [data-widget] .card-body'), function (body, index) {
+        if (body.children.length === 1 && body.firstElementChild.matches('div.text-muted')) { body.parentElement.classList.add('dash-empty'); return; }
+        var items = body.querySelectorAll('.rwg-table tbody tr');
+        if (!items.length) { items = body.querySelectorAll(':scope > .d-flex.align-items-center'); }
+        if (items.length <= 5) { return; }
+        Array.prototype.slice.call(items, 5).forEach(function (el) { el.classList.add('dash-extra'); });
+        body.id = body.id || 'dash-body-' + index;
+        var more = document.createElement('button');
+        more.type = 'button';
+        more.className = 'btn btn-sm btn-outline-secondary w-100 mt-2 d-md-none';
+        more.setAttribute('aria-controls', body.id);
+        function label() {
+            var open = body.classList.contains('dash-open');
+            more.textContent = open ? 'Show fewer' : 'Show all ' + items.length;
+            more.setAttribute('aria-expanded', open ? 'true' : 'false');
+        }
+        more.addEventListener('click', function () { body.classList.toggle('dash-open'); label(); });
+        label();
+        body.appendChild(more);
+    });
+})();
+</script>
 <?php } ?>
 <?php require_once "../includes/footer.php"; ?>

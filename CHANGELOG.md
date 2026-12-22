@@ -17,6 +17,7 @@ continues unchanged.
 - A sent reply is no longer offered back as an unsaved draft.
 - A half-written reply survives adding a task or logging time, and a reply that did not reach the server (session expired, no connection) is offered back with its reply type.
 - Departments on phones and tablets: one card per department. The list fits a 1280px screen.
+- My dashboard on a phone starts with what needs you now (my overdue and due today, unassigned, new alerts, SLAs about to break); long lists show five with Show all, and empty panels take one line.
 
 ### Fixed
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).

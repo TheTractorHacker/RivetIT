@@ -579,3 +579,4 @@ tests/it_portal_home_test.php
 tests/it_alerts_phone_test.php
 tests/it_ticket_phone_test.php
 tests/it_departments_phone_test.php
+tests/it_dashboard_phone_test.php
