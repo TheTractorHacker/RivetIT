@@ -1,0 +1,17 @@
+# Temporary: proof of deploy/repair-git.sh as real root. Not part of any pull request.
+name: Repair git proof
+on:
+  push:
+    branches: ['test/repair-git-proof']
+permissions:
+  contents: read
+jobs:
+  proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" bash tests/drill/repair_git_proof.sh
