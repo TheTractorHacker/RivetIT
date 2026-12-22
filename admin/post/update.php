@@ -168,6 +168,13 @@ if (isset($_GET['update_db'])) {
 
     //validateAdminRole(); // Old function
 
+    // Before the backup and any database step: the RivetCore on disk must be the one this code was built for.
+    require_once __DIR__ . '/../../includes/composer_install.php';
+    if (($core_problem = rivetit_core_version_problem(dirname(__DIR__, 2))) !== '') {
+        flash_alert('The database was not updated. ' . htmlspecialchars($core_problem, ENT_QUOTES), 'error');
+        redirect();
+    }
+
     if (($backup_error = update_pre_backup(true)) !== null) {
         flash_alert($backup_error, 'error');
         redirect();

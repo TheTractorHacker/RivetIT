@@ -128,6 +128,13 @@ if (isset($options['update']) || isset($options['force_update'])) {
 
 // If "update_db" is requested
 if (isset($options['update_db'])) {
+    // Before any database step: the RivetCore on disk must be the one this code was built for.
+    require_once __DIR__ . '/../includes/composer_install.php';
+    if (($core_problem = rivetit_core_version_problem(dirname(__DIR__))) !== '') {
+        fwrite(STDERR, "The database was not updated. " . $core_problem . "\n");
+        exit(1);
+    }
+
     require_once "../includes/database_version.php";
 
     $latest_db_version = LATEST_DATABASE_VERSION;
