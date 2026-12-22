@@ -79,8 +79,10 @@ elif [ "$how" = wizard-zip ]; then
   token() { "${web[@]}" "https://new.example.test/setup/index.php?$1" | grep -o 'name="setup_csrf" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//'; }
   step "The wizard's database step"
   t="$(token database)"
-  "${web[@]}" -o /tmp/wizard.html --data-urlencode "setup_csrf=$t" -d add_database=1 -d use_existing_keyfile=1 -d host=localhost -d "database=$db" -d "username=$dbuser" --data-urlencode "password=$dbpass" https://new.example.test/setup/index.php
+  "${web[@]}" -o /tmp/wizard.html -w 'NOTE  database step: HTTP %{http_code} %{redirect_url}\n' --data-urlencode "setup_csrf=$t" -d add_database=1 -d use_existing_keyfile=1 -d host=localhost -d "database=$db" -d "username=$dbuser" --data-urlencode "password=$dbpass" https://new.example.test/setup/index.php
   [ -f "$app/config.php" ] && ok "the wizard wrote config.php" || fail "the wizard's database step: $(sed 's/<[^>]*>/ /g' /tmp/wizard.html | tr -s ' \n' ' ' | cut -c1-300)"
+  mark="$(M -N -e "SELECT schema_comment FROM information_schema.schemata WHERE schema_name='$db'")"
+  case "$mark" in rivetit:*) ok "the database step marked the database";; *) fail "the database step left no mark ('$mark'): $(sed 's/<[^>]*>/ /g' /tmp/wizard.html | tr -s ' \n' ' ' | cut -c1-300)"; tail -5 /var/log/nginx/*error.log /var/log/php8.5-fpm.log 2>/dev/null | cut -c1-300;; esac
   step "Restore through the wizard"
   t="$(token restore)"
   where="$("${web[@]}" -o /tmp/wizard.html -w '%{http_code} %{redirect_url}' -F "setup_csrf=$t" -F restore=1 -F "backup_zip=@$zip;type=application/zip" --form-string "backup_passphrase=$(cat "$off/zip-passphrase")" https://new.example.test/setup/index.php || true)"
