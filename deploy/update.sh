@@ -299,7 +299,7 @@ GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|
 # Reads the config as a plain file: no git runs.
 git_repo_guard() {
     local app="$1" owner="$2" p t u m key line
-    local repair="Do not change its owner or permissions by hand. Replace it with a clean copy: sudo ${RIVETIT_TRUSTED_DIR:-/usr/local/lib/rivetit}/deploy/repair-git.sh --app-dir=$(printf '%q' "${app}")"
+    local repair="Do not change its owner or permissions by hand. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
     for p in "${app}/.git" "${app}/.git/config"; do
         [[ -e "${p}" || -L "${p}" ]] || die "Refusing to update: ${p} is missing."
         [[ ! -L "${p}" ]] || die "Refusing to update: ${p} is a symlink."

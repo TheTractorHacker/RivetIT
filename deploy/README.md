@@ -557,9 +557,7 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
 > (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Do not change its
-> owner or permissions by hand: another account may have written to it. `sudo deploy/repair-git.sh --app-dir=<app>` (or
-> `install-trusted-tooling.sh --fix-git-perms`) replaces it with a clean copy from the official repository, keeps the old one outside the web
-> folder and lists what was different. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> owner or permissions by hand: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
 > **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
 > **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
 > `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also

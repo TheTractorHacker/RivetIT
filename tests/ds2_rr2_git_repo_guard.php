@@ -77,7 +77,7 @@ $g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by g
 // no waiver exists any more: the old environment override is ignored, and the refusal names the exact fix
 putenv('RIVETIT_GIT_ALLOW_SHARED_REPO=1');
 $g = releaseGitRepoGuard($r);
-$ok($g !== null && str_contains($g, 'repair-git.sh') && !preg_match('/chown|chmod/', $g), 'RIVETIT_GIT_ALLOW_SHARED_REPO no longer waives anything; the message points to the repair, never to chown or chmod: ' . (string) $g);
+$ok($g !== null && str_contains($g, 'docs/DEPLOYMENT.md') && !preg_match('/chown|chmod/', $g), 'RIVETIT_GIT_ALLOW_SHARED_REPO no longer waives anything; the message points to the documentation, never to chown or chmod: ' . (string) $g);
 putenv('RIVETIT_GIT_ALLOW_SHARED_REPO');
 $ok(!str_contains((string) file_get_contents("$root/includes/release_channel.php") . (string) file_get_contents("$root/deploy/update.sh"), 'ALLOW_SHARED_REPO=1 waives') && strpos((string) file_get_contents("$root/deploy/update.sh"), 'RIVETIT_GIT_ALLOW_SHARED_REPO') === false, 'no waiver variable is left in update.sh');
 $r = $mk('lnk'); rename("$r/.git/config", "$r/.git/config.real"); symlink("$r/.git/config.real", "$r/.git/config");
@@ -89,9 +89,9 @@ mkdir("$app/deploy"); $sh("cp -r $root/deploy/. $app/deploy/");
 $sh("git init -q $app && chmod -R g+w $app/.git");
 $run = fn (string $fl) => $sh("cd $app/deploy && RIVETIT_TRUST_TEST_NONROOT=1 bash ./install-trusted-tooling.sh --dest=$t/dest $fl");
 $o = $run('');
-$ok(str_contains($o, 'repair-git.sh') && !preg_match('/chown|chmod/', $o) && (fileperms("$app/.git/config") & 0020) !== 0, 'without the flag it names the repair and changes nothing');
+$ok(str_contains($o, '--fix-git-perms') && !preg_match('/chown|chmod/', $o) && (fileperms("$app/.git/config") & 0020) !== 0, 'without the flag it names the safe command and changes nothing');
 $o = $run('--fix-git-perms');
-$ok((fileperms("$app/.git/config") & 0020) !== 0, 'non-root with the flag: nothing is changed');
+$ok((fileperms("$app/.git/config") & 0020) !== 0, 'with the flag, run from the app folder: nothing is changed');
 $sh("chmod -R go-w $app/.git"); $o = $run('');
 $ok(str_contains($o, 'not group/other-writable'), 'a protected .git is reported as fine');
 // 6. the update path refuses before any git fetch/pull and before composer

@@ -99,14 +99,14 @@ const RELEASE_GIT_FORBIDDEN_KEYS = '/^(include\.path|includeif\..+|core\.(sshcom
 function releaseGitRepairHint(string $dir): string
 {
     // Never "change the owner or permissions": another account may already have written to it.
-    return 'Do not change its owner or permissions by hand. Replace it with a clean copy on the server: sudo /usr/local/lib/rivetit/deploy/repair-git.sh --app-dir=' . escapeshellarg(rtrim($dir, '/'));
+    return 'Do not change its owner or permissions by hand. See "When an update refuses the .git folder" in docs/DEPLOYMENT.md.';
 }
 
 /**
  * Refuse-to-run check before git is started as the checkout's owner (IT-DS-twin-RR2): null when safe, otherwise the reason.
  * .git and .git/config must be a real directory/regular file owned by the effective user and not writable by group or others (a shared
  * writable .git lets another account plant config), and the local config must not carry any command-running key. The git calls themselves
- * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: a refused repository is replaced (deploy/repair-git.sh).
+ * additionally pin the usual suspects (releaseGitCmd()). There is no waiver: what to do with a refused repository is in docs/DEPLOYMENT.md.
  */
 function releaseGitRepoGuard(string $dir): ?string
 {

@@ -250,9 +250,7 @@ the web user). Docker installs have no systemd units and are not affected. See `
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
 > (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Do not change its
-> owner or permissions by hand: another account may have written to it. `sudo deploy/repair-git.sh --app-dir=<app>` (or
-> `install-trusted-tooling.sh --fix-git-perms`) replaces it with a clean copy from the official repository, keeps the old one outside the web
-> folder and lists what was different. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> owner or permissions by hand: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
 > **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
 > **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
 > `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
@@ -266,3 +264,17 @@ the web user). Docker installs have no systemd units and are not affected. See `
 > ```
 > 
 > `<site>` is the domain the instance was installed with and `<path>` its application directory; both are required.
+
+## When an update refuses the .git folder
+
+Update App and `update.sh` stop when `.git` could be written by another account. Do not change its owner: that would make anything another
+account put there look trusted.
+
+- **Only permissions are wrong** (every entry already belongs to root or the app's owner and there are no links, typically after a manual
+  `git pull` with umask 002): `sudo /usr/local/lib/rivetit/deploy/install-trusted-tooling.sh --fix-git-perms --app-dir=<app folder>`.
+  Then, as the app's owner and never as root, check `git status` and `git diff`.
+  Entries that belong to root are not changed, and updates keep refusing them: follow the next point.
+- **Anything else** (a file of another account, a link): another account could have changed this code. Make a backup (Administration >
+  Backup), set up a fresh installation from the official address, and restore the backup there ([RECOVER_A_LOST_SERVER.md](RECOVER_A_LOST_SERVER.md)).
+
+Run root commands only from `/usr/local/lib/rivetit` or from a fresh download in a folder only root can write to, never from the web folder.
