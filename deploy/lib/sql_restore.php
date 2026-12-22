@@ -17,6 +17,7 @@ declare(strict_types=1);
  *   php sql_restore.php prepare <dump> <out> <inventory.json>    the same into <out>, plus the inventory
  *   php sql_restore.php privileges <database>                    SHOW GRANTS on stdin -> the privilege list held on <database>
  *   php sql_restore.php missing <database>                       SHOW GRANTS on stdin -> what the app's account lacks of what it needs there
+ *   php sql_restore.php grant-sql <database> <user@host>         SHOW GRANTS on stdin -> the GRANT that adds it without narrowing anything
  *   php sql_restore.php query objects                            prints the SQL that lists the schema objects of the current database
  *   php sql_restore.php query rows <inventory.json>              prints the SQL that counts the rows of every dumped table
  *   php sql_restore.php check <inventory.json> [--snapshot=<table-snapshot.json>]   query output on stdin; exit 3 and a list if anything is wrong
@@ -347,29 +348,115 @@ function rivetSqlSnapshotObjects(string $file): array
     return is_array($data) && is_array($data['objects'] ?? null) ? $data['objects'] : [];
 }
 
-/** The database-level privileges SHOW GRANTS lines give on $database, as a list usable in a GRANT on another database ('' when none). */
+/*
+ * The grant rules below are those of includes/db_privileges.php (this file runs from the root-owned tooling copy and cannot load the app's
+ * code; a test keeps the two in step): MariaDB does not add up every database entry that matches, only the most specific one counts, and a
+ * grant on a more specific name than the account's own would REPLACE it for this database.
+ */
+
+/** SHOW GRANTS lines as [grantee => ['global' => privileges, 'db' => [[pattern, privileges]]]]; the grantee is the account, a role or PUBLIC. */
+function rivetSqlGrantees(array $grants): array
+{
+    $out = [];
+    foreach ($grants as $line) {
+        if (!preg_match('/^GRANT (.+?) ON (\*\.\*|`((?:[^`]|``)+)`\.\*) TO (PUBLIC|`(?:[^`]|``)*`(?:@`(?:[^`]|``)*`)?)/', (string) $line, $m)) {
+            continue;
+        }
+        $privileges = array_map(static fn ($p) => strtoupper(trim($p)), explode(',', $m[1]));
+        $out[$m[4]] ??= ['global' => [], 'db' => []];
+        if ($m[2] === '*.*') {
+            $out[$m[4]]['global'] = array_merge($out[$m[4]]['global'], $privileges);
+        } else {
+            $out[$m[4]]['db'][] = [str_replace('``', '`', $m[3]), $privileges];
+        }
+    }
+
+    return $out;
+}
+
+/** The database-level entries used for $database from one grantee's list: no wildcard first, then the longest literal start; ties all. */
+function rivetSqlEffectiveEntries(array $entries, string $database): array
+{
+    $best = [];
+    $bestRank = -1;
+    foreach ($entries as $entry) {
+        preg_match_all('/\\\\.|./su', $entry[0], $chars);   // \_ and \% are literal, _ and % are wildcards
+        $re = '';
+        $literal = 0;
+        $wild = false;
+        foreach ($chars[0] as $c) {
+            if ($c === '%' || $c === '_') {
+                $wild = true;
+                $re .= $c === '%' ? '.*' : '.';
+                continue;
+            }
+            $re .= preg_quote(strlen($c) > 1 && $c[0] === '\\' ? substr($c, 1) : $c, '/');
+            $literal += $wild ? 0 : 1;
+        }
+        if (!preg_match('/^' . $re . '$/ui', $database)) {
+            continue;
+        }
+        $rank = $wild ? $literal : PHP_INT_MAX;
+        if ($rank > $bestRank) {
+            [$best, $bestRank] = [[], $rank];
+        }
+        if ($rank === $bestRank) {
+            $best[] = $entry;
+        }
+    }
+
+    return $best;
+}
+
+/** Every privilege name the account has on $database. */
+function rivetSqlHeld(array $grants, string $database): array
+{
+    $held = [];
+    foreach (rivetSqlGrantees($grants) as $grantee) {
+        $held = array_merge($held, $grantee['global']);
+        $best = array_column(rivetSqlEffectiveEntries($grantee['db'], $database), 1);
+        if ($best) {
+            $held = array_merge($held, count($best) > 1 ? array_intersect(...$best) : $best[0]);
+        }
+    }
+
+    return $held;
+}
+
+/** The database-level privileges held on $database, as a list usable in a GRANT on another database ('' when none). */
 function rivetSqlHeldPrivileges(array $grants, string $database): string
 {
     $grantable = ['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'CREATE', 'DROP', 'REFERENCES', 'INDEX', 'ALTER', 'CREATE TEMPORARY TABLES', 'LOCK TABLES',
         'EXECUTE', 'CREATE VIEW', 'SHOW VIEW', 'CREATE ROUTINE', 'ALTER ROUTINE', 'EVENT', 'TRIGGER'];
-    $held = [];
-    foreach ($grants as $line) {
-        if (!preg_match('/^GRANT (.+?) ON (\*\.\*|`((?:[^`]|``)+)`\.\*) TO /', (string) $line, $m)) {
-            continue;
-        }
-        if ($m[2] !== '*.*') {   // a database-level grant is a LIKE pattern: \x is literal, _ and % are wildcards
-            preg_match_all('/\\\\.|./su', str_replace('``', '`', $m[3]), $chars);
-            $re = implode('', array_map(static fn (string $c): string => $c === '%' ? '.*' : ($c === '_' ? '.' : preg_quote(substr($c, -1), '/')), $chars[0]));
-            if (!preg_match('/^' . $re . '$/u', $database)) {
-                continue;
-            }
-        }
-        foreach (explode(',', $m[1]) as $privilege) {
-            $held[strtoupper(trim($privilege))] = true;
-        }
-    }
+    $held = rivetSqlHeld($grants, $database);
 
-    return isset($held['ALL PRIVILEGES']) ? 'ALL PRIVILEGES' : implode(', ', array_values(array_filter($grantable, static fn ($p) => isset($held[$p]))));
+    return in_array('ALL PRIVILEGES', $held, true) ? 'ALL PRIVILEGES' : implode(', ', array_values(array_intersect($grantable, $held)));
+}
+
+/** What the app's account lacks of RIVET_SQL_APP_PRIVILEGES on $database. */
+function rivetSqlMissingPrivileges(array $grants, string $database): array
+{
+    $held = rivetSqlHeld($grants, $database);
+
+    return in_array('ALL PRIVILEGES', $held, true) ? [] : array_values(array_diff(RIVET_SQL_APP_PRIVILEGES, $held));
+}
+
+/**
+ * The GRANT statements that add what is missing to $account ("user@host") without taking anything away: on the very entry (pattern included)
+ * MariaDB uses for it now, and only when it has none on a new entry for this database name alone ("_" and "%" escaped). '' when nothing is missing.
+ */
+function rivetSqlGrantSql(array $grants, string $database, string $account): string
+{
+    $missing = rivetSqlMissingPrivileges($grants, $database);
+    if (!$missing) {
+        return '';
+    }
+    $at = (int) strrpos($account, '@');
+    $quote = static fn (string $v): string => '`' . str_replace('`', '``', $v) . '`';
+    $who = $quote(substr($account, 0, $at)) . '@' . $quote(substr($account, $at + 1));
+    $patterns = array_column(rivetSqlEffectiveEntries(rivetSqlGrantees($grants)[$who]['db'] ?? [], $database), 0) ?: [addcslashes($database, '_%\\')];
+
+    return implode(' ', array_map(static fn ($pattern) => 'GRANT ' . implode(', ', $missing) . ' ON ' . $quote($pattern) . ".* TO $who;", $patterns));
 }
 
 if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
@@ -405,8 +492,11 @@ if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''))
 
                     return 0;
                 case 'missing':
-                    $held = rivetSqlHeldPrivileges(explode("\n", (string) stream_get_contents(STDIN)), $argv[2]);
-                    echo $held === 'ALL PRIVILEGES' ? '' : implode(', ', array_diff(RIVET_SQL_APP_PRIVILEGES, explode(', ', $held))), "\n";
+                    echo implode(', ', rivetSqlMissingPrivileges(explode("\n", (string) stream_get_contents(STDIN)), $argv[2])), "\n";
+
+                    return 0;
+                case 'grant-sql':
+                    echo rivetSqlGrantSql(explode("\n", (string) stream_get_contents(STDIN)), $argv[2], $argv[3]), "\n";
 
                     return 0;
                 case 'query':

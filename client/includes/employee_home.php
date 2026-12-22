@@ -5,6 +5,9 @@
  * Everything is read-only and scoped to the logged-in contact ($session_contact_id) and their own department
  * ($session_client_id) by src/Portal/EmployeeHome.php. $eh_skip lists sections the page already shows another way
  * (department administrators keep the original "Recent tickets" and "Assigned assets" cards).
+ *
+ * Nothing is printed here: each section is left in $eh_blocks and index.php decides the order. 'quiet' holds the one-line notes for
+ * things with nothing waiting (no empty cards).
  */
 
 require_once $_SERVER['DOCUMENT_ROOT'] . '/src/Portal/EmployeeHome.php';
@@ -17,15 +20,22 @@ $eh_on = \ITFlow\Portal\EmployeeHome::parseSections($config_portal_home_sections
 $eh_skip = $eh_skip ?? [];
 $eh_show = static fn(string $k): bool => in_array($k, $GLOBALS['eh_on'], true) && !in_array($k, $GLOBALS['eh_skip'], true);
 
+$eh_blocks = ['urgent' => '', 'notices' => '', 'help' => '', 'approvals' => '', 'checklist' => '', 'training' => '', 'quiet' => [], 'requests' => '', 'devices' => '', 'kb' => ''];
+
 // Announcements: notices from the administrators for everyone or for this department (plain text, escaped)
 if ($eh_show('announcements')) {
     require_once $_SERVER['DOCUMENT_ROOT'] . '/src/Portal/Announcements.php';
     $eh_announcements = (new \ITFlow\Portal\Announcements($mysqli))->visibleFor($eh_client, 4);
     $eh_sev_class = ['info' => 'info', 'important' => 'warning', 'urgent' => 'danger'];
     $eh_sev_icon = ['info' => 'fa-info-circle', 'important' => 'fa-exclamation-circle', 'urgent' => 'fa-exclamation-triangle'];
-    if ($eh_announcements) { ?>
-<div class="mb-4" id="announcements">
-    <?php foreach ($eh_announcements as $eh_a) {
+    // Urgent notices go above the help box, the rest below the personal sections.
+    foreach (['urgent' => true, 'notices' => false] as $eh_key => $eh_want_urgent) {
+        $eh_list = array_values(array_filter($eh_announcements, static fn(array $x): bool => ($x['announcement_severity'] === 'urgent') === $eh_want_urgent));
+        if (!$eh_list) { continue; }
+        ob_start(); ?>
+<!-- index.php#announcements (notifications link here): on whichever announcement block comes first -->
+<div class="mb-4"<?= $eh_blocks['urgent'] === '' ? ' id="announcements"' : '' ?>>
+    <?php foreach ($eh_list as $eh_a) {
         $eh_sev = isset($eh_sev_class[$eh_a['announcement_severity']]) ? $eh_a['announcement_severity'] : 'info'; ?>
         <div class="alert alert-<?= $eh_sev_class[$eh_sev] ?> mb-2" role="<?= $eh_sev === 'urgent' ? 'alert' : 'status' ?>">
             <div class="fw-bold"><i class="fas <?= $eh_sev_icon[$eh_sev] ?> me-2" aria-hidden="true"></i><?= nullable_htmlentities($eh_a['announcement_title']) ?><?php if ($eh_a['announcement_pinned']) { ?> <i class="fas fa-thumbtack small ms-1" title="Pinned" aria-hidden="true"></i><?php } ?></div>
@@ -34,7 +44,9 @@ if ($eh_show('announcements')) {
         </div>
     <?php } ?>
 </div>
-<?php } } ?>
+<?php   $eh_blocks[$eh_key] = ob_get_clean();
+    }
+} ?>
 
 <?php
 // Request something: search + Popular + Recent
@@ -42,7 +54,7 @@ if ($eh_show('catalog')) {
     $eh_catalog = new \ITFlow\ITSM\ServiceCatalogService($mysqli);
     $eh_popular = $eh_catalog->trending(5, 30);
     $eh_recent = $eh_catalog->recentForContact($eh_cid, $eh_client, 5);
-    ?>
+    ob_start(); ?>
 <div class="card portal-card portal-help mb-4">
     <div class="card-body">
         <h3 class="h5 mb-1"><span class="portal-card-chip"><i class="fas fa-life-ring" aria-hidden="true"></i></span>How can we help?</h3>
@@ -67,7 +79,7 @@ if ($eh_show('catalog')) {
         <div class="mt-3"><a href="service_catalog.php" class="btn btn-sm btn-outline-primary">Browse all requests</a> <a href="ticket_add.php" class="btn btn-sm btn-link text-secondary">Something else</a></div>
     </div>
 </div>
-<?php } ?>
+<?php $eh_blocks['help'] = ob_get_clean(); } ?>
 
 <?php
 $eh_approvals = $eh_show('approvals') ? $eh->waitingOnMe($eh_cid, $eh_client) : [];
@@ -76,8 +88,6 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
 ?>
 
     <?php
-    ob_start();
-    $eh_training_html = '';
     if ($eh_show('training') && intval($config_module_enable_training ?? 0) === 1 && !empty($config_training_schema_ready)) {
         $eh_due = [];
         try {
@@ -90,7 +100,10 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
         } catch (\Throwable $e) {
             $eh_due = [];
         }
-        ?>
+        if (!$eh_due) {
+            $eh_blocks['quiet'][] = 'Your training is up to date.';
+        } else {
+            ob_start(); ?>
         <div class="card portal-card">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h3 class="card-title"><span class="portal-card-chip"><i class="fas fa-graduation-cap" aria-hidden="true"></i></span>My training due</h3>
@@ -98,9 +111,7 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
             </div>
             <div class="card-body p-0">
                 <ul class="list-group list-group-flush">
-                    <?php if (!$eh_due) { ?>
-                        <li class="list-group-item"><div class="portal-empty"><i class="fas fa-check-circle" aria-hidden="true"></i>Your training is up to date.</div></li>
-                    <?php }
+                    <?php
                     foreach (array_slice($eh_due, 0, 5) as $p) { [$eh_cls, $eh_txt] = $tp_badge($p); ?>
                         <li class="list-group-item d-flex justify-content-between align-items-center">
                             <span><?= nullable_htmlentities($p['course']['name']) ?></span>
@@ -110,13 +121,12 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                 </ul>
             </div>
         </div>
-    <?php }
-    $eh_training_html = ob_get_clean(); ?>
+<?php       $eh_blocks['training'] = ob_get_clean();
+        }
+    } ?>
 
-<div class="row g-3 mb-4">
-
-    <?php if ($eh_show('requests')) { ?>
-    <div class="col-lg-7 col-md-12">
+<?php if ($eh_show('requests')) {
+    ob_start(); ?>
         <div class="card portal-card h-100">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-ticket-alt" aria-hidden="true"></i></span>My open requests</h2>
@@ -135,7 +145,7 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                                 <td class="text-nowrap"><a href="ticket.php?id=<?= intval($r['ticket_id']) ?>">#<?= nullable_htmlentities($r['ticket_prefix']) . intval($r['ticket_number']) ?></a></td>
                                 <td><a href="ticket.php?id=<?= intval($r['ticket_id']) ?>"><?= nullable_htmlentities($r['ticket_subject']) ?></a></td>
                                 <td><span class="badge text-bg-secondary"><?= nullable_htmlentities($r['ticket_status_name']) ?></span></td>
-                                <td class="text-secondary"><?= $r['last_update'] ? nullable_htmlentities(timeAgo($r['last_update'])) : '-' ?></td>
+                                <td class="text-secondary"><?= $r['last_update'] ? nullable_htmlentities(timeAgo($r['last_update'])) : 'No reply yet' ?></td>
                             </tr>
                         <?php } ?>
                         </tbody>
@@ -143,11 +153,10 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                 </div>
             </div>
         </div>
-    </div>
-    <?php } ?>
+<?php $eh_blocks['requests'] = ob_get_clean(); } ?>
 
-    <?php if ($eh_show('devices')) { ?>
-    <div class="col-lg-5 col-md-12"><div class="portal-stack">
+<?php if ($eh_show('devices')) {
+    ob_start(); ?>
         <div class="card portal-card">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-laptop" aria-hidden="true"></i></span>My devices</h2>
@@ -171,14 +180,10 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                 </ul>
             </div>
         </div>
-        <?= $eh_training_html ?>
-    </div></div>
-    <?php } elseif ($eh_training_html !== '') { ?>
-    <div class="col-lg col-md-12"><div class="portal-stack"><?= $eh_training_html ?></div></div>
-    <?php } ?>
+<?php $eh_blocks['devices'] = ob_get_clean(); } ?>
 
-    <?php if ($eh_show('approvals') && ($eh_approvals || $eh->isManager($eh_cid, $eh_client))) { ?>
-    <div class="col-lg col-md-12">
+<?php if ($eh_show('approvals') && $eh_approvals) {
+    ob_start(); ?>
         <div class="card portal-card h-100">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-user-check" aria-hidden="true"></i></span>Waiting on me</h2>
@@ -186,9 +191,7 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
             </div>
             <div class="card-body p-0">
                 <ul class="list-group list-group-flush">
-                    <?php if (!$eh_approvals) { ?>
-                        <li class="list-group-item"><div class="portal-empty"><i class="fas fa-check-circle" aria-hidden="true"></i>Nothing is waiting for your approval.</div></li>
-                    <?php }
+                    <?php
                     foreach (array_slice($eh_approvals, 0, 5) as $a) { ?>
                         <li class="list-group-item">
                             <a href="my_approvals.php"><?= nullable_htmlentities($a['item_name']) ?></a>
@@ -198,15 +201,17 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                 </ul>
             </div>
         </div>
-    </div>
-    <?php } ?>
+<?php $eh_blocks['approvals'] = ob_get_clean();
+} elseif ($eh_show('approvals') && $eh->isManager($eh_cid, $eh_client)) {
+    $eh_blocks['quiet'][] = 'Nothing is waiting for your approval.';
+} ?>
 
-    <?php
-    if ($eh_show('onboarding')) {
-        $eh_check = $eh->myChecklist($eh_cid, $eh_client);
-        if ($eh_check) { ?>
-    <div class="col-lg col-md-12" id="checklist">
-        <div class="card portal-card h-100">
+<?php
+if ($eh_show('onboarding')) {
+    $eh_check = $eh->myChecklist($eh_cid, $eh_client);
+    if ($eh_check) {
+        ob_start(); ?>
+        <div id="checklist" class="card portal-card h-100">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-tasks" aria-hidden="true"></i></span>My <?= $eh_check['run']['type'] === 'offboarding' ? 'offboarding' : 'onboarding' ?> checklist</h2>
                 <span class="portal-badge portal-badge--muted"><?= intval($eh_check['done']) ?> of <?= intval($eh_check['total']) ?> done</span>
@@ -228,14 +233,15 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                 </ul>
             </div>
         </div>
-    </div>
-    <?php } } ?>
+<?php   $eh_blocks['checklist'] = ob_get_clean();
+    }
+} ?>
 
-    <?php if ($eh_show('kb') && intval($config_module_enable_kb ?? 0) === 1) {
-        $eh_kb_popular = $eh->popularArticles($eh_client, 5, 30);
-        $eh_kb_recent = $eh->recentArticles($eh_client, 5);
-        if ($eh_kb_popular || $eh_kb_recent) { ?>
-    <div class="col-lg-12 col-md-12" id="help-articles">
+<?php if ($eh_show('kb') && intval($config_module_enable_kb ?? 0) === 1) {
+    $eh_kb_popular = $eh->popularArticles($eh_client, 5, 30);
+    $eh_kb_recent = $eh->recentArticles($eh_client, 5);
+    if ($eh_kb_popular || $eh_kb_recent) {
+        ob_start(); ?>
         <div class="card portal-card h-100">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-book" aria-hidden="true"></i></span>Help articles</h2>
@@ -257,7 +263,6 @@ $eh_devices = $eh_show('devices') ? $eh->myDeviceDetails($eh_cid, $eh_client) : 
                 </div>
             </div>
         </div>
-    </div>
-    <?php } } ?>
-
-</div>
+<?php   $eh_blocks['kb'] = ob_get_clean();
+    }
+} ?>

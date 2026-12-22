@@ -1906,19 +1906,20 @@ rivetit_check_objects() {
 }
 
 # rivetit_ensure_app_grants DEFAULTS_FILE DB_HOST DB: the instance's database account must hold on its own database what deploy/install.sh
-# grants today (an account made by an earlier install may not: CREATE VIEW and SHOW VIEW). Added as root where root administers the database.
+# grants today (an account made by an earlier install may not: CREATE VIEW and SHOW VIEW). Added as root where root administers the database,
+# on the grant entry the account already uses (lib/sql_restore.php rivetSqlGrantSql), so nothing it had is narrowed.
 rivetit_ensure_app_grants() {
-    local defaults_file="$1" host="$2" db="$3" grants missing account
-    [[ "${host}" == "localhost" || "${host}" == "127.0.0.1" ]] || return 0
+    local defaults_file="$1" host="$2" db="$3"
+    local grants account sql
     grants="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SHOW GRANTS")" || return 0
-    missing="$(php "${_COMMON_LIB_DIR}/sql_restore.php" missing "${db}" <<< "${grants}")" || return 0
-    [[ -n "${missing}" ]] || return 0
     account="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SELECT CURRENT_USER()")" || return 0
     [[ "${account}" != *[\'\\]* && "${account}" == *@* ]] || return 0
-    if mysql -e "GRANT ${missing} ON \`${db}\`.* TO '${account%@*}'@'${account##*@}';" 2>/dev/null; then
-        info "Granted the database account ${account} what it lacked on '${db}': ${missing}."
+    sql="$(php "${_COMMON_LIB_DIR}/sql_restore.php" grant-sql "${db}" "${account}" <<< "${grants}")" || return 0
+    [[ -n "${sql}" ]] || return 0
+    if [[ "${host}" == "localhost" || "${host}" == "127.0.0.1" ]] && mysql -e "${sql}" 2>/dev/null; then
+        info "Granted the database account ${account} what it lacked on '${db}': ${sql}"
     else
-        warn "The database account ${account} lacks ${missing} on '${db}' and 'mysql' as root could not grant it."
+        warn "The database account ${account} lacks privileges on '${db}' and 'mysql' as root could not add them. On the database server run: sudo mysql -e '${sql}'"
     fi
 }
 

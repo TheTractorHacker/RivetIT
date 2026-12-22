@@ -55,6 +55,24 @@ $ok('check: a complete database has no problems', rivetSqlCheck($inv, $actual) =
 $ok('check: a missing view and a short table are named', rivetSqlCheck($inv, array_merge(array_values(array_filter($actual, fn($r) => $r[1] !== 'v_app')), [['rows', 'tickets', '3']])) === ['missing view v_app', 'table tickets has 3 rows, the dump inserts 4']);
 $ok('check: the backup object list counts too (a view the dump left out)', rivetSqlCheck($inv, $actual, ['view' => ['rpt_x']]) === ['missing view rpt_x']);
 $ok('privileges held on the database, ignoring others', rivetSqlHeldPrivileges(['GRANT USAGE ON *.* TO `u`@`localhost`', 'GRANT SELECT, CREATE VIEW ON `my\\_db`.* TO `u`@`localhost`', 'GRANT DROP ON `other`.* TO `u`@`localhost`'], 'my_db') === 'SELECT, CREATE VIEW');
+// the root-side grant rules give what includes/db_privileges.php (the updater's) gives, for the shapes that differ
+require __DIR__ . '/../includes/db_privileges.php';
+$sets = [
+    'exact entry' => ['GRANT USAGE ON *.* TO `u`@`localhost`', 'GRANT SELECT, INSERT ON `my\_db`.* TO `u`@`localhost`'],
+    'pattern only' => ['GRANT SELECT, INSERT ON `my%`.* TO `u`@`localhost`'],
+    'exact beats pattern' => ['GRANT ALL PRIVILEGES ON `my%`.* TO `u`@`localhost`', 'GRANT SELECT ON `my\_db`.* TO `u`@`localhost`'],
+    'no database entry' => ['GRANT USAGE ON *.* TO `u`@`localhost`'],
+    'all' => ['GRANT ALL PRIVILEGES ON `my\_db`.* TO `u`@`localhost`'],
+];
+foreach ($sets as $label => $grants) {
+    $theirs = dbViewGrantSql($grants, 'my_db', 'u@localhost');
+    preg_match_all('/ON (`[^`]*`)\.\*/', $theirs, $want);
+    preg_match_all('/ON (`[^`]*`)\.\*/', rivetSqlGrantSql($grants, 'my_db', 'u@localhost'), $got);
+    $views = array_values(array_intersect(rivetSqlMissingPrivileges($grants, 'my_db'), ['CREATE VIEW', 'SHOW VIEW']));
+    $ok("grants, $label: same entry and same missing view privileges as the updater",
+        $views === dbMissingPrivileges($grants, 'my_db') && ($got[1] === [] ? $views === [] : $got[1] === $want[1]));
+}
+$ok('a new entry escapes "_"', str_contains(rivetSqlGrantSql($sets['no database entry'], 'my_db', 'u@localhost'), 'ON `my\_db`.* TO `u`@`localhost`;'));
 preg_match('/^GRANT ([A-Z, ]+) ON /m', file_get_contents(__DIR__ . '/../deploy/install.sh'), $mm);
 $ok('the app privileges are the ones install.sh grants', explode(', ', $mm[1]) === RIVET_SQL_APP_PRIVILEGES);
 exit($fail ? 1 : 0);
