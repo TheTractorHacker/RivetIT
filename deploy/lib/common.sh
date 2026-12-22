@@ -1062,6 +1062,8 @@ rivetit_tools_lock() {
     [[ -f "${d}/tools.lock" && ! -L "${d}/tools.lock" && -r "${d}/tools.lock" ]] || return 0
     exec {RIVETIT_TOOLS_LOCK_FD}<"${d}/tools.lock" || return 0
     flock -s -w 900 "${RIVETIT_TOOLS_LOCK_FD}" || die "The root-owned tools are being refreshed; try again in a minute."
+    # update_cli.php and composer run through sudo: they must not inherit the lock either
+    sudo() { ( exec {RIVETIT_TOOLS_LOCK_FD}<&-; exec sudo "$@" ); }
 }
 
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).

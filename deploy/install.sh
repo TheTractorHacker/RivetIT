@@ -1302,7 +1302,7 @@ enable_tooling_refresh() {
     [[ "${AUTO_TOOLING}" -eq 1 ]] || { info "Automatic refresh of the root-owned tools: skipped (--no-auto-tooling)."; return 0; }
     [[ "${REPO_BRANCH}" == "production" || "${REPO_BRANCH}" == "beta" ]] && [[ -d "${APP_DIR}/.git" ]] || return 0
     bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user="$(detect_web_user)" --app-dir="${APP_DIR}" >/dev/null \
-        && bash /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir="${APP_DIR}" --channel="${REPO_BRANCH}" \
+        && bash /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --accept-app-version --app-dir="${APP_DIR}" --channel="${REPO_BRANCH}" \
         || warn "The automatic refresh of the root-owned tools is not on. Later: sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=${APP_DIR} --channel=${REPO_BRANCH}"
 }
 

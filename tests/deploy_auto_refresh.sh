@@ -21,9 +21,9 @@ app() { git -C "$T/app" "$@"; }
 update_app() { app fetch -q origin && app checkout -q -B work "origin/$1"; }
 
 refresh() { out="$(bash "$ROOT/deploy/auto-refresh-tooling.sh" "$@" 2>&1)"; rc=$?; }
-installed() { cat "$T/dest/refresh.state" 2>/dev/null; }
-state() { sed -n 's/^state=//p' "$T/dest/refresh.status" 2>/dev/null; }
-marker() { grep -c "MARK-$1" "$T/dest/deploy/lib/common.sh" 2>/dev/null; }
+installed() { cat "$RIVETIT_TRUSTED_DIR/refresh.state" 2>/dev/null; }
+state() { sed -n 's/^state=//p' "$RIVETIT_TRUSTED_DIR/refresh.status" 2>/dev/null; }
+marker() { grep -c "MARK-$1" "$RIVETIT_TRUSTED_DIR/deploy/lib/common.sh" 2>/dev/null; }
 refused() {   # $1 what, $2 text the refusal must contain
     local before="$had"; refresh
     [[ $rc -ne 0 && "$(state)" == failed && "$(installed)" == "$before" && "$out" == *"$2"* ]] && ok "$1: refused, tools unchanged" || bad "$1 (rc=$rc state=$(state)): $out"
@@ -118,6 +118,56 @@ g checkout -q production
 
 refresh --disable; [[ $rc -eq 0 && "$(state)" == off ]] && ok "switched off" || bad "disable: $out"
 refresh; [[ $rc -eq 0 && "$out" == *"is off"* ]] && ok "off means off" || bad "off: $out"
+
+# --- the tools never go back, and --enable is all or nothing (each case on a fresh stand-in)
+fresh() {
+    export RIVETIT_TRUSTED_DIR="$T/$1/dest" RIVETIT_REFRESH_TEST_REPO="$T/$1/github"
+    mkdir -p "$T/$1/dest"; git init -q -b production "$T/$1/github"; mkdir -p "$T/$1/github/deploy"; cp -r "$ROOT/deploy/." "$T/$1/github/deploy/"; cp "$ROOT/composer.lock" "$T/$1/github/"
+    D="$T/$1"; gg() { git -C "$D/github" "$@"; }; pub() { gg add -A && gg commit -qm "$1" && gg rev-parse HEAD; }
+    mv "$D/github/deploy/auto-refresh-tooling.sh" "$D/refresher"; bare="$(pub without-the-refresher)"
+    mv "$D/refresher" "$D/github/deploy/auto-refresh-tooling.sh"; old="$(pub old)"
+    echo '# MARK-new' >>"$D/github/deploy/lib/common.sh"; new="$(pub new)"
+    git clone -q "$D/github" "$D/app"
+}
+at() { git -C "$D/app" checkout -q -B work "$1"; }
+snap() { (cd "$D/dest" && find . -type f ! -path './refresh-repo/*' ! -name 'refresh.lock' ! -name 'tools.lock' ! -path './deploy.previous/*' | sort | xargs -r sha256sum) | sha256sum; }
+enable() { refresh --enable --app-dir="$D/app" --channel=production "$@"; }
+
+fresh a
+at "$old"; enable </dev/null; [[ $rc -ne 0 && "$out" == *"not on the newest"* && ! -e "$D/dest/deploy" && ! -e "$D/dest/refresh.conf" ]] && ok "no record, app behind, no terminal: refused, nothing created" || bad "behind: $out"
+at "$bare"; enable --accept-app-version; [[ $rc -ne 0 && "$out" == *"before the automatic refresh"* && ! -e "$D/dest/deploy" ]] && ok "a version without the refresher is never installed, even when accepted" || bad "bare: $out"
+at "$new"; enable </dev/null; [[ $rc -eq 0 && "$(installed)" == "$new" ]] && ok "no record, app on the newest version: enabled without a question" || bad "enable new: $out"
+before="$(snap)"
+at "$old"; enable --accept-app-version; [[ $rc -ne 0 && "$out" == *"older version"* && "$(installed)" == "$new" && "$(snap)" == "$before" ]] && ok "with a record, --enable cannot go back to an older version" || bad "back with record: $out"
+at "$bare"; refresh; [[ "$(installed)" == "$new" && "$(marker new)" == 1 ]] && ok "nor can the timer" || bad "timer back: $out"
+
+fresh b
+at "$old"; enable --accept-app-version; [[ $rc -eq 0 && "$(installed)" == "$old" ]] && ok "install.sh's flag accepts the version it has just downloaded" || bad "accept: $out"
+
+# every step of --enable can fail without leaving a trace
+fresh c
+at "$old"; enable --accept-app-version; before="$(snap)"; at "$new"
+fails_clean() { [[ $rc -ne 0 && "$(snap)" == "$before" ]] && ok "failed --enable ($1): everything as before" || bad "$1 (rc=$rc): $out"; }
+RIVETIT_REFRESH_TEST_REPO="$D/nowhere" enable; fails_clean "GitHub unreachable"
+git -C "$D/app" checkout -q -B mine "$new"; git -C "$D/app" commit -q --allow-empty -m mine; enable; fails_clean "app not on the channel"; at "$new"
+RIVETIT_REFRESH_TEST_POST=false enable; fails_clean "the step after the swap"
+echo 'if [[' >"$D/github/deploy/broken.sh"; bad1="$(pub broken)"; git -C "$D/app" fetch -q origin; at "$bad1"; enable; fails_clean "a script that does not parse"
+gg rm -q deploy/broken.sh; printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in --dest=*) d="${a#*=}";; esac; done\n: > "$d/deploy/backup.sh"\nexit 1\n' >"$D/github/deploy/install-trusted-tooling.sh"; bad2="$(pub badinstaller)"
+git -C "$D/app" fetch -q origin; at "$bad2"; enable; fails_clean "the installer failing half way"
+
+fresh d
+at "$new"; enable; [[ $rc -eq 0 ]] || bad "setup d: $out"
+rm "$D/dest/units/rivetit-tooling-refresh.timer"; refresh; [[ "$(state)" == failed ]] && ok "no timer: the status does not say ok" || bad "no timer: $(state)"
+mkfifo "$D/pipe"; git -C "$D/app" config include.path "$D/pipe"
+started=$SECONDS; timeout 90 bash "$ROOT/deploy/auto-refresh-tooling.sh" >"$D/hang.log" 2>&1; rc=$?
+[[ $rc -ne 0 && $rc -ne 124 && $((SECONDS - started)) -lt 60 && "$(cat "$D/hang.log")" == *"could not read which version"* ]] && ok "a git configuration that hangs is cut off" || bad "hang rc=$rc after $((SECONDS - started)) s: $(cat "$D/hang.log")"
+
+# what runs through sudo does not inherit the lock
+mkdir -p "$D/bin"; printf '#!/bin/sh\nls -l /proc/self/fd | grep -c tools.lock\nexit 5\n' >"$D/bin/sudo"; chmod +x "$D/bin/sudo"
+out="$(PATH="$D/bin:$PATH" bash -c 'set -uo pipefail; source "$1/deploy/lib/common.sh"; set +e; rivetit_tools_lock; sudo -u x true; echo "rc=$?"' _ "$ROOT" 2>&1)"
+[[ "$out" == $'0\nrc=5' ]] && ok "sudo gets no lock handle, and its exit code comes through" || bad "sudo: $out"
+grep -q 'refresh.state' "$ROOT/deploy/update.sh" && ok "update.sh --refresh-tooling writes the same record" || bad "update.sh record"
+export RIVETIT_TRUSTED_DIR="$T/dest" RIVETIT_REFRESH_TEST_REPO="$T/github"
 
 # what the pages say
 notice() { php -r 'function h($s){return $s;} require $argv[1]."/includes/update_checks.php"; echo strip_tags(trustedToolingNotice($argv[2], $argv[3]));' -- "$ROOT" "$T/app" "$T/dest/deploy"; }

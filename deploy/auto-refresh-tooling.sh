@@ -27,10 +27,11 @@ SWAP_WAIT=60; [[ "${TEST}" -eq 0 ]] || SWAP_WAIT=1
 CORE="${DEST}/refresh.core"; DONE="${DEST}/refresh.done"; MIRROR="${DEST}/refresh-repo"
 UNIT="rivetit-tooling-refresh"
 
-MODE=run; APP_ARG=""; CHANNEL_ARG=""
+MODE=run; APP_ARG=""; CHANNEL_ARG=""; ACCEPT_APP=0
 for a in "$@"; do case "$a" in
     --enable) MODE=enable ;; --disable) MODE=disable ;; --status) MODE=status ;;
     --app-dir=*) APP_ARG="${a#*=}" ;; --channel=*) CHANNEL_ARG="${a#*=}" ;;
+    --accept-app-version) ACCEPT_APP=1 ;;   # for install.sh, on the copy root has just downloaded
     -h|--help) sed -n 2,12p "$0"; exit 0 ;; *) echo "unknown option: $a" >&2; exit 2 ;;
 esac; done
 
@@ -50,6 +51,22 @@ write_status() {
     chmod 0644 "${STATUS}.new"; mv -f "${STATUS}.new" "${STATUS}"
 }
 record() { printf '%s\n' "$2" > "$1.new"; chmod 0644 "$1.new"; mv -f "$1.new" "$1"; }
+# "ok" only when what keeps it that way is really there.
+ok_status() {
+    if [[ -f "${DEST}/deploy/auto-refresh-tooling.sh" && -f "${UNIT_DIR}/${UNIT}.timer" ]]; then write_status ok "up to date at ${INSTALLED}"
+    else write_status failed "the refresher or its timer is missing; run --enable again"; fi
+}
+# Runs a command as the web user with a time limit held by root (its git or PHP configuration can make it hang), without the lock handles.
+# Output goes to a file, so nothing left running can keep this script waiting.
+web_run() {
+    local out="$1" owner; shift
+    if _rivetit_is_root; then
+        owner="$(rivetit_web_user "${APP}")" || return 1
+        ( exec {OWN}<&-; exec timeout -k 5 30 runuser -u "${owner}" -- "$@" ) >"${out}" 2>/dev/null </dev/null
+    else
+        ( exec {OWN}<&-; exec timeout -k 5 30 "$@" ) >"${out}" 2>/dev/null </dev/null
+    fi
+}
 # A failed --enable leaves whatever was working before exactly as it was, status included.
 refuse() {
     [[ "${MODE}" == "enable" ]] || write_status failed "$1"
@@ -81,7 +98,10 @@ fi
 if [[ "${MODE}" == "enable" ]]; then
     [[ "${APP_ARG}" == /* && -d "${APP_ARG}/.git" && "${APP_ARG}" != *$'\n'* ]] || { echo "--enable needs --app-dir=<the app folder, a git checkout>" >&2; exit 2; }
     [[ "${CHANNEL_ARG}" == "production" || "${CHANNEL_ARG}" == "beta" ]] || { echo "--enable needs --channel=production or --channel=beta" >&2; exit 2; }
-    APP="${APP_ARG}"; CHANNEL="${CHANNEL_ARG}"; INSTALLED=""
+    APP="${APP_ARG}"; CHANNEL="${CHANNEL_ARG}"
+    # A record of what is installed stays and binds --enable like the timer: the tools never go back.
+    INSTALLED=""; [[ ! -f "${STATE}" ]] || INSTALLED="$(cat "${STATE}")"
+    [[ "${INSTALLED}" =~ ^[0-9a-f]{40}$ ]] || INSTALLED=""
 else
     [[ -f "${CONF}" && ! -f "${OFF}" ]] || { echo "Automatic refresh is off."; exit 0; }
     [[ "${TEST}" -eq 1 ]] || rivetit_path_trusted "${CONF}" >/dev/null || { echo "${CONF} is not protected by root; refusing." >&2; exit 1; }
@@ -92,13 +112,38 @@ else
     [[ "${INSTALLED}" =~ ^[0-9a-f]{40}$ ]] || refuse "the record of the installed version is missing; run --enable again"
 fi
 
-# The hint. Asked as the web user: its git configuration can run commands, which therefore run as that user and never as root. The lock
-# handle is closed for it, so nothing it starts can hold on to the lock.
-HINT="$(as_app_user "${APP}" env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.directory="${APP}" -C "${APP}" rev-parse HEAD 2>/dev/null {OWN}<&- | head -c 80 || true)"
+WORK="$(mktemp -d "${DEST}/refresh.XXXXXX")"; chmod 700 "${WORK}"
+DIRTY=0; COMMITTED=0; had_copy=0; had_timer=0
+# A failed --enable leaves tools, records, settings and units exactly as they were.
+saved=("${STATE}" "${CORE}" "${DONE}" "${CONF}" "${STATUS}" "${OFF}" "${UNIT_DIR}/${UNIT}.service" "${UNIT_DIR}/${UNIT}.timer")
+rollback() {
+    local i f
+    if [[ "${had_copy}" -eq 1 ]]; then rm -rf "${DEST:?}/deploy"; cp -a "${DEST}/deploy.previous" "${DEST}/deploy"; else rm -rf "${DEST:?}/deploy"; fi
+    rm -rf "${DEST:?}/rmm"
+    [[ ! -d "${WORK}/before/rmm" ]] || cp -a "${WORK}/before/rmm" "${DEST}/rmm"
+    for i in "${!saved[@]}"; do
+        f="${saved[$i]}"
+        if [[ -f "${WORK}/before/${i}" ]]; then cp -a "${WORK}/before/${i}" "${f}"; else rm -f -- "${f:?}"; fi
+    done
+    if [[ "${TEST}" -eq 0 ]]; then
+        [[ "${had_timer}" -eq 1 ]] || systemctl disable --now "${UNIT}.timer" >/dev/null 2>&1 || true
+        systemctl daemon-reload || true
+    fi
+    echo "Nothing was changed: the previous tools and settings are back." >&2
+}
+finish() {
+    local rc=$?
+    if [[ "${MODE}" == "enable" && "${DIRTY}" -eq 1 && "${COMMITTED}" -eq 0 ]]; then rollback || true; fi
+    rm -rf "${WORK:?}"
+    exit "${rc}"
+}
+trap finish EXIT
+
+# The hint. Asked as the web user: its git configuration can run commands, which therefore run as that user and never as root.
+web_run "${WORK}/hint" env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null git -c core.fsmonitor=false -c core.hooksPath=/dev/null -c safe.directory="${APP}" -C "${APP}" rev-parse HEAD || true
+HINT="$(head -c 80 "${WORK}/hint" 2>/dev/null | head -n 1)"
 [[ "${HINT}" =~ ^[0-9a-f]{40}$ ]] || refuse "could not read which version the app is on"
 
-WORK="$(mktemp -d "${DEST}/refresh.XXXXXX")"; chmod 700 "${WORK}"
-trap 'rm -rf "${WORK:?}"' EXIT
 G=(env -i "PATH=${PATH}" "HOME=${WORK}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C
    git -c core.hooksPath=/dev/null -c protocol.allow=never -c protocol.https.allow=always -c transfer.fsckObjects=true -c fetch.fsckObjects=true
    -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
@@ -118,8 +163,9 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
     grep -qx -- "${HINT}" "${WORK}/line" || refuse "the app is on a version (${HINT}) that is not on the official ${CHANNEL} channel"
     contains() { "${G[@]}" --git-dir="${MIRROR}" merge-base --is-ancestor "$1" "$2" 2>/dev/null; }
     if [[ -n "${INSTALLED}" ]]; then
-        contains "${INSTALLED}" "refs/heads/${CHANNEL}" || refuse "the official history was rewritten: the installed version ${INSTALLED} is not part of ${CHANNEL} any more"
+        contains "${INSTALLED}" "refs/heads/${CHANNEL}" || refuse "the official history was rewritten: the installed version ${INSTALLED} is not part of ${CHANNEL} any more (to start over, delete ${STATE} and run --enable)"
         if ! contains "${INSTALLED}" "${HINT}"; then
+            [[ "${MODE}" != "enable" ]] || refuse "the app is on an older version (${HINT}) than the tools installed (${INSTALLED}); update the app first"
             # the app was rolled back: newer tools stay, and that is no fault
             write_status ahead "the tools are newer than the app (installed ${INSTALLED})"; exit 0
         fi
@@ -130,6 +176,7 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
     if grep -Eq '(^/|(^|/)\.\.(/|$))' "${WORK}/names" || grep -Eq '^[lhcbps]' "${WORK}/listing"; then refuse "that version's deploy/ holds a link or an unsafe path"; fi
     mkdir "${WORK}/x" && tar -xf "${WORK}/tree.tar" --no-same-owner --no-same-permissions -C "${WORK}/x"
     [[ -f "${WORK}/x/deploy/install-trusted-tooling.sh" && -f "${WORK}/x/deploy/lib/common.sh" ]] || refuse "that version's deploy/ is incomplete"
+    [[ -f "${WORK}/x/deploy/auto-refresh-tooling.sh" ]] || refuse "that version is from before the automatic refresh; it is never installed by it"
     while IFS= read -r -d '' f; do
         bash -n "$f" 2>/dev/null || refuse "a script in that version does not parse: ${f#"${WORK}/x/"}"
     done < <(find "${WORK}/x/deploy" -type f -name '*.sh' -print0)
@@ -139,8 +186,15 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
         done < <(find "${WORK}/x/deploy" -type f -name '*.php' -print0)
     fi
     if [[ "${MODE}" == "enable" ]]; then
+        behind="$("${G[@]}" --git-dir="${MIRROR}" rev-list --first-parent --count "${HINT}..refs/heads/${CHANNEL}")"
         echo "The app is on: $("${G[@]}" --git-dir="${MIRROR}" log -1 --format='%H, %cd, %s' --date=short "${HINT}")"
-        echo "It is $("${G[@]}" --git-dir="${MIRROR}" rev-list --first-parent --count "${HINT}..refs/heads/${CHANNEL}") version(s) behind the newest on ${CHANNEL}."
+        echo "It is ${behind} version(s) behind the newest on ${CHANNEL}."
+        # With no record yet, the web user's word decides which version root gets first: an old one is for a person to accept.
+        if [[ -z "${INSTALLED}" && "${behind}" != "0" && "${ACCEPT_APP}" -eq 0 ]]; then
+            [[ -t 0 ]] || refuse "the app is not on the newest version of ${CHANNEL}; update the app first, or run this in a terminal to confirm"
+            read -r -p "Install the tools of this older version? [y/N] " answer
+            [[ "${answer}" == [yY]* ]] || refuse "not confirmed"
+        fi
     fi
 
     # The swap, and only the swap, keeps backups and restores out.
@@ -150,13 +204,17 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
     else
         flock -x -w 900 "${TOOLS}" || refuse "a backup or restore kept running; try again later"
     fi
+    mkdir "${WORK}/before"
+    for i in "${!saved[@]}"; do [[ ! -f "${saved[$i]}" ]] || cp -a "${saved[$i]}" "${WORK}/before/${i}"; done
+    [[ ! -d "${DEST}/rmm" ]] || cp -a "${DEST}/rmm" "${WORK}/before/rmm"
+    [[ "${TEST}" -eq 1 ]] || ! systemctl is-enabled "${UNIT}.timer" >/dev/null 2>&1 || had_timer=1
     # Keep the copy being replaced, then install with the new version's own installer (it swaps deploy/ with a rename).
-    had_copy=0
     if [[ -d "${DEST}/deploy" ]]; then
         had_copy=1
         rm -rf "${DEST:?}/deploy.previous"
         cp -a "${DEST}/deploy" "${DEST}/deploy.previous"
     fi
+    DIRTY=1
     if ! bash "${WORK}/x/deploy/install-trusted-tooling.sh" --src="${WORK}/x/deploy" --dest="${DEST}" --app-dir="${APP}" >"${WORK}/install.log" 2>&1; then
         if [[ "${had_copy}" -eq 1 ]]; then
             rm -rf "${DEST:?}/deploy"
@@ -190,7 +248,7 @@ for p in json.load(sys.stdin)["packages"]:
 fi
 
 # What follows the swap (backup unit settings, PostgreSQL scripts) is recorded on its own and tried again until it works.
-if [[ -f "${DONE}" && "$(cat "${DONE}")" == "${INSTALLED}" ]]; then write_status ok "up to date at ${INSTALLED}"; exit 0; fi
+if [[ -f "${DONE}" && "$(cat "${DONE}")" == "${INSTALLED}" ]]; then ok_status; COMMITTED=1; exit 0; fi
 exec {TOOLS2}<"${DEST}/tools.lock"
 flock -x -w "${SWAP_WAIT}" "${TOOLS2}" || { echo "A backup, restore or update is running; the remaining steps come next time."; exit 0; }
 problem=""
@@ -200,15 +258,20 @@ if [[ "${TEST}" -eq 1 ]]; then
 else
     bash "${DEST}/deploy/install-trusted-tooling.sh" --dest="${DEST}" --units-only >"${WORK}/units.log" 2>&1 \
         || problem="the backup timer settings could not be written: $(tail -n 1 "${WORK}/units.log" | cut -c1-160)"
-    if [[ "${core_ref}" =~ ^[0-9a-f]{40}$ ]]; then
+    # PostgreSQL scripts only where they are used (or were installed before): elsewhere a failed download would be a warning about nothing.
+    needs_rmm=1
+    if [[ ! -d "${DEST}/rmm" ]] && web_run "${WORK}/pg" php "${DEST}/deploy/lib/pg_dump_env.php" "${APP}" && [[ ! -s "${WORK}/pg" ]]; then needs_rmm=0; fi
+    : >"${WORK}/pg"   # it can hold the database password
+    if [[ "${needs_rmm}" -eq 1 && "${core_ref}" =~ ^[0-9a-f]{40}$ ]]; then
         GIT_HTTP_LOW_SPEED_LIMIT=1000 GIT_HTTP_LOW_SPEED_TIME=60 timeout 300 bash "${DEST}/deploy/install-trusted-tooling.sh" --dest="${DEST}" --app-dir="${APP}" --rmm-from-ref="${core_ref}" --yes >"${WORK}/rmm.log" 2>&1 \
             || problem="the PostgreSQL scripts could not be fetched: $(tail -n 1 "${WORK}/rmm.log" | cut -c1-160)"
     fi
 fi
 if [[ -n "${problem}" ]]; then
-    write_status failed "tools refreshed to ${INSTALLED}, but ${problem}"
+    [[ "${MODE}" == "enable" ]] || write_status failed "tools refreshed to ${INSTALLED}, but ${problem}"
     echo "Not finished: ${problem}" >&2
     exit 1
 fi
 record "${DONE}" "${INSTALLED}"
-write_status ok "up to date at ${INSTALLED}"
+ok_status
+COMMITTED=1
