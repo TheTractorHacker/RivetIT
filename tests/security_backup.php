@@ -79,7 +79,10 @@ $res = applyManifestSettingsEncKey($ext, $PASS, $cfg);
 $ok($res['status'] === 'applied' && str_contains((string) file_get_contents($cfg), $KEY), 'restore of a NEW zip with the passphrase applies the key');
 $cfg = $mkcfg();
 $ok(applyManifestSettingsEncKey($ext, null, $cfg)['status'] === 'passphrase_needed', 'restore of a new zip without the passphrase asks for it');
-$ok(applyManifestSettingsEncKey($ext, 'wrong wrong wrong wrong', $cfg)['status'] === 'decrypt_failed', 'restore with a wrong passphrase fails cleanly');
+// a fixed wrong passphrase that openssl itself accepts (CBC has no integrity check), so the answer does not depend on luck
+$fx = __DIR__ . '/fixtures/manifest_wrong_passphrase';
+$fxDir = $tmp . '/fx'; mkdir($fxDir); copy("$fx/manifest.enc", "$fxDir/backup-manifest.json.enc");
+$ok(applyManifestSettingsEncKey($fxDir, file_get_contents("$fx/wrong"), $cfg)['status'] === 'decrypt_failed', 'restore with a wrong passphrase fails cleanly');
 
 // OLD-format zip: plaintext manifest with the key in it (what every pre-change backup without a passphrase looks like)
 $old = $mkdir('backup-manifest.json', json_encode(['schema_version' => 1, 'db_name' => 'x', 'installation_id' => 'y', 'settings_enc_key' => $KEY, 'backup_timestamp' => '20260101000000']));
@@ -88,7 +91,7 @@ $res = applyManifestSettingsEncKey($old, null, $cfg);
 $ok($res['status'] !== 'applied' && !str_contains((string) file_get_contents($cfg), $KEY), 'restore of an OLD-format zip: a key inside a PLAINTEXT manifest is ignored (forged or legacy, IT-DS-64)');
 // OLD-format encrypted manifest (default openssl pbkdf2 iterations, key inside, no fingerprint)
 $oldEncDir = $tmp . '/oldenc'; mkdir($oldEncDir);
-file_put_contents("$oldEncDir/plain.json", json_encode(['schema_version' => 1, 'settings_enc_key' => $KEY]));
+file_put_contents("$oldEncDir/plain.json", json_encode(['schema_version' => 1, 'db_name' => 'x', 'installation_id' => 'y', 'backup_timestamp' => '20260101000000', 'settings_enc_key' => $KEY]));
 sec_sh("openssl enc -aes-256-cbc -pbkdf2 -salt -in " . escapeshellarg("$oldEncDir/plain.json") . " -out " . escapeshellarg("$oldEncDir/backup-manifest.json.enc") . " -pass file:" . escapeshellarg("$tmp/pass"));
 unlink("$oldEncDir/plain.json");
 $cfg = $mkcfg();

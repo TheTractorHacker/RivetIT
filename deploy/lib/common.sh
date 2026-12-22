@@ -1589,8 +1589,12 @@ read_manifest_dir() {
         tmp_decrypted="$(mktemp)"
         chmod 600 "${tmp_decrypted}"
         register_tmpfile "${tmp_decrypted}"
-        if ! openssl enc -d -aes-256-cbc -pbkdf2 -salt -in "${enc}" -out "${tmp_decrypted}" -pass file:"${passphrase_file}" 2>/dev/null; then
-            die "Failed to decrypt ${enc} with --passphrase-file. Wrong passphrase, or the file is corrupt."
+        # openssl's exit status is not enough (CBC has no integrity check: a wrong passphrase can "decrypt" to garbage), so the result must
+        # also be a JSON object with the fields every backup writes.
+        if ! openssl enc -d -aes-256-cbc -pbkdf2 -salt -in "${enc}" -out "${tmp_decrypted}" -pass file:"${passphrase_file}" 2>/dev/null \
+            || ! php -r '$d = json_decode((string) file_get_contents($argv[1]), true);
+                exit(is_array($d) && !array_diff_key(array_flip(["schema_version", "db_name", "installation_id", "backup_timestamp"]), $d) ? 0 : 1);' -- "${tmp_decrypted}"; then
+            die "Failed to decrypt ${enc} with --passphrase-file. Wrong passphrase, or the file is corrupt. Nothing was changed."
         fi
         manifest_file="${tmp_decrypted}"
     elif [[ -f "${plain}" ]]; then

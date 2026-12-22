@@ -1336,6 +1336,15 @@ if (!function_exists('setupQuarantineReport')) {
     }
 }
 
+if (!function_exists('setupIsManifest')) {
+    /** A JSON object with the fields every backup writes. A wrong passphrase can still "decrypt" (CBC has no integrity check), to garbage. */
+    function setupIsManifest(string $json): bool {
+        $data = json_decode($json, true);
+
+        return is_array($data) && !array_diff_key(array_flip(['schema_version', 'db_name', 'installation_id', 'backup_timestamp']), $data);
+    }
+}
+
 if (!function_exists('setupManifestOpens')) {
     /** Does the backup passphrase open backup-manifest.json.enc? Asked before anything is changed. */
     function setupManifestOpens(string $enc, string $passphrase): bool {
@@ -1350,7 +1359,7 @@ if (!function_exists('setupManifestOpens')) {
         exec(sprintf('openssl enc -d -aes-256-cbc -pbkdf2 -salt -in %s -out %s -pass file:%s 2>&1',
             escapeshellarg($enc), escapeshellarg($plain), escapeshellarg($passFile)), $out, $exitCode);
         clearstatcache();
-        $opens = $exitCode === 0 && is_array(json_decode((string) file_get_contents($plain), true));
+        $opens = $exitCode === 0 && setupIsManifest((string) file_get_contents($plain));
         @unlink($passFile);
         @unlink($plain);
 
@@ -1412,7 +1421,7 @@ if (!function_exists('applyManifestSettingsEncKey')) {
             );
             exec($cmd, $out, $exitCode);
             @unlink($passFile);
-            if ($exitCode !== 0 || !is_file($decryptedTmp) || filesize($decryptedTmp) === 0) {
+            if ($exitCode !== 0 || !setupIsManifest((string) @file_get_contents($decryptedTmp))) {
                 @unlink($decryptedTmp);
                 return ['status' => 'decrypt_failed', 'message' => "This backup's manifest (backup-manifest.json.enc) could not be decrypted with the passphrase entered - it's either wrong, or the file is corrupt. Settings-encryption-key recovery was skipped; SMTP/IMAP passwords, RMM/webhook secrets and the credential vault may not decrypt correctly."];
             }
