@@ -363,8 +363,10 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             $next = rivetSecNextStep((string) $x['provider'], (string) ($x['kind'] ?? ''), rivetSecCanQuarantine($x, $caps[$dev] ?? [], $verified), $verified);
             $make = '';
             if (lookupUserPermission('module_support') >= 2) {
-                $q = ['client_id' => (int) $x['client_id'], 'subject' => mb_substr((string) $x['title'], 0, 150),
-                    'details' => rivetSecSeverityWords((string) $x['severity']) . '. ' . (string) $x['title'] . ($dev > 0 ? ' on ' . (string) ($devices[$dev]['hostname'] ?? '') : '') . '. ' . $next]
+                // The title and computer name come from the computer: the form's details are HTML, so they go in as escaped text.
+                require_once __DIR__ . '/ticket_text.php';
+                $q = ['client_id' => (int) $x['client_id'], 'subject' => rivetTicketSubjectText(mb_substr((string) $x['title'], 0, 150)),
+                    'details' => rivetTicketTextHtml(rivetSecSeverityWords((string) $x['severity']) . '. ' . (string) $x['title'] . ($dev > 0 ? ' on ' . (string) ($devices[$dev]['hostname'] ?? '') : '') . '. ' . $next)]
                     + ($asset > 0 ? ['asset_id' => $asset] : []);
                 $make = '<a href="#" class="btn btn-sm btn-outline-primary ajax-modal" data-modal-url="/agent/modals/ticket/ticket_add.php?' . rmmH(http_build_query($q)) . '" data-modal-size="lg"><i class="fas fa-ticket-alt me-1" aria-hidden="true"></i>Create ticket</a>';
             }

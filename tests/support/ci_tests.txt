@@ -1,5 +1,6 @@
 # Scratch-database tests that pass in CI. Add new tests here. Left out ones: ci_excluded.md
 tests/admin_firebase_key_ds15_73.php
+tests/assetlinks_release_only.php
 tests/admin_localization_tz_ds36.php
 tests/admin_login_key_ds77_146_147.php
 tests/admin_mail_imap_tls_ds37.php
@@ -46,6 +47,7 @@ tests/db_hot_query_indexes_i96.php
 tests/deploy_admin_zip_signature_ds8.sh
 tests/deploy_update_owner.sh
 tests/deploy_update_owner_includes.php
+tests/docker_entrypoint_user.sh
 tests/deploy_backup_ae_ds8.sh
 tests/deploy_cron_nginx_ds49_50.sh
 tests/deploy_cronmgr_helper_hardening.sh
@@ -519,6 +521,8 @@ tests/rmm_device_groups.php
 tests/rmm_display_name.php
 tests/rmm_longpoll_cap_test.php
 tests/rmm_pg_credential_no_plaintext_test.php
+tests/rmm_sched_time_test.php
+tests/rmm_sched_ui_test.php
 tests/rmm_script_create_restricted_test.php
 tests/rr2_outtake_gate_names.php
 tests/rr3_outtake_close_by_name.php

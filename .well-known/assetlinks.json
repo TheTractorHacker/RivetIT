@@ -6,22 +6,9 @@
     ],
     "target": {
       "namespace": "android_app",
-      "package_name": "com.foleyit.itflow",
+      "package_name": "com.foleyit.itflow.internal",
       "sha256_cert_fingerprints": [
-        "4E:0B:8A:7B:D3:8B:6F:4C:9D:D7:3D:84:22:5C:59:5F:FC:01:28:3F:59:10:C1:FB:C0:53:E6:55:44:2B:C5:30"
-      ]
-    }
-  },
-  {
-    "relation": [
-      "delegate_permission/common.handle_all_urls",
-      "delegate_permission/common.get_login_creds"
-    ],
-    "target": {
-      "namespace": "android_app",
-      "package_name": "com.foleyit.itflow.beta",
-      "sha256_cert_fingerprints": [
-        "38:7E:CB:6E:EB:E3:0B:61:44:D3:87:72:41:4C:44:B8:4B:8D:9E:8A:23:DC:B1:84:1C:8B:79:E9:4D:17:30:F4"
+        "F9:09:69:22:D6:D2:04:C5:E7:BE:A5:D8:32:30:DB:2B:06:03:6E:44:5B:BE:E7:A9:CF:41:4B:9B:69:C5:E4:E6"
       ]
     }
   }
