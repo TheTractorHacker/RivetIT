@@ -301,8 +301,8 @@ if (isset($_POST['restore'])) {
     @unlink($tempZip);
 
     // ---------- 3b) Validate uploads.zip into a staging directory BEFORE touching the database or uploads/ (IT-DS-152) ----------
-    // Only types the web server could execute are refused (the Files module legitimately stores .ps1/.bat); a failure here
-    // leaves the existing install untouched.
+    // Files the web server could execute and unknown guard files are left out and reported (script attachments such as .ps1/.bat/.sh
+    // are kept); a failure here leaves the existing install untouched.
     $uploadsZipPath = "$tempDir/uploads.zip";
     if (!file_exists($uploadsZipPath)) {
         deleteDir($tempDir);
@@ -318,7 +318,8 @@ if (isset($_POST['restore'])) {
     $stageResult = extractUploadsZipWithValidationReport($stageZip, $stageDir, [
         'blocked_exts' => ['php','php3','php4','php5','php7','php8','phps','phtml','phar','cgi','pl','jsp','asp','aspx','htaccess','user.ini'],
         'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir
-        'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore; server-executable types are refused by extension
+        'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore
+        'skip_runnable' => true,
     ]);
     $stageZip->close();
     if (!$stageResult['ok']) {
@@ -329,6 +330,14 @@ if (isset($_POST['restore'])) {
         die("uploads.zip failed validation; nothing was changed:<br>" . implode("<br>", array_slice($reasons, 0, 25)));
     }
 
+    // The backup passphrase opens the manifest (the settings key). Checked before anything changes: without it the restore would succeed
+    // with every saved secret unreadable, so going on is an explicit choice.
+    if (is_file("$tempDir/backup-manifest.json.enc") && empty($_POST['restore_without_settings_key'])
+        && !setupManifestOpens("$tempDir/backup-manifest.json.enc", trim((string) ($_POST['backup_passphrase'] ?? '')))) {
+        deleteDir($tempDir);
+        die("Nothing was restored: the backup passphrase is missing or wrong (it does not open this backup's manifest). Enter the passphrase that was set when the backup was taken. Only if it is lost, tick \"Restore without the settings key\" on the restore page.");
+    }
+
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
     $sqlPath = "$tempDir/db.sql";
     if (file_exists($sqlPath)) {
@@ -336,6 +345,7 @@ if (isset($_POST['restore'])) {
         // (the same gates as deploy/restore_admin_zip.sh and the restore drill); a refusal leaves the install untouched
         $restoreCtx = null;
         try {
+            $inventory = setupPrepareDump($sqlPath);
             $restoreCtx = setupCheckRestoreSql($mysqli, $sqlPath);
         } catch (Throwable $e) {
             deleteDir($tempDir);
@@ -387,6 +397,12 @@ if (isset($_POST['restore'])) {
             error_log('RivetIT setup restore import failed: ' . $e->getMessage());
             die("SQL import failed; the reason is in the server's error log.");
         }
+        $problems = setupRestoreProblems($mysqli, $inventory, "$tempDir/table-snapshot.json");
+        if ($problems) {
+            deleteDir($tempDir);
+            error_log('RivetIT setup restore incomplete: ' . implode(', ', $problems));
+            die("Restore incomplete: the database is missing part of what the backup lists (see the server's error log). Drop and recreate the database, then run the restore again.");
+        }
     } else {
         deleteDir($tempDir);
         die("Missing db.sql in the backup archive.");
@@ -436,6 +452,7 @@ if (isset($_POST['restore'])) {
         }
     }
     uploadFolderGuard(rtrim($uploadDir, '/\\'));
+    rivetUploadWriteGuards($uploadDir, $stageResult['guards']);   // our own guard files, in every upload folder
 
     // Verify uploads isn’t empty
     $hasFiles = false;
@@ -487,6 +504,15 @@ if (isset($_POST['restore'])) {
     } else {
         setupConfigChanged($configPath);
         $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
+    }
+    if ($stageResult['skipped']) {
+        $left = [];
+        foreach ($stageResult['skipped'] as $name => $reason) {
+            error_log("RivetIT restore: not restored from uploads.zip: $name ($reason)");
+            logAction("Backup Restore", "Skipped File", substr("$name ($reason)", 0, 200));
+            $left[] = htmlspecialchars("$name ($reason)", ENT_QUOTES, 'UTF-8');
+        }
+        $_SESSION['alert_message'] .= ' Not restored from uploads (' . count($left) . '): ' . implode(', ', array_slice($left, 0, 20)) . (count($left) > 20 ? ', ... (see the log)' : '') . '.';
     }
     // Manifest outcome is appended as its own sentence regardless of which branch above ran,
     // so a browser restore that recovers (or fails to recover) settings_enc_key is exactly as
@@ -1431,7 +1457,12 @@ if (isset($_POST['add_telemetry'])) {
                                         <p class="text-muted mt-1 mb-0"><small>If a backup passphrase was set in Admin &rarr; Backup when this .zip was taken,
                                         its manifest (<code>backup-manifest.json.enc</code>) is encrypted with it — enter it here so this restore can
                                         recover <code>settings_enc_key</code> and keep SMTP/IMAP passwords, RMM/webhook secrets and the credential vault
-                                        decrypting correctly. Not needed when restoring straight back onto this backup's own original config.php.</small></p>
+                                        decrypting correctly. A wrong or missing passphrase restores nothing.</small></p>
+                                        <div class="form-check mt-2">
+                                            <input type="checkbox" class="form-check-input" name="restore_without_settings_key" id="restore_without_settings_key" value="1">
+                                            <label class="form-check-label" for="restore_without_settings_key">Restore without the settings key (the passphrase is lost). Saved SMTP/IMAP
+                                            passwords, RMM/webhook secrets and the credential vault will <strong>not</strong> be readable afterwards.</label>
+                                        </div>
                                     </div>
                                     <div class="form-group mt-3">
                                         <label>Original settings key <span class="text-muted">(only for a backup whose manifest has no key)</span></label>

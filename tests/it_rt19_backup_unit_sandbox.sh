@@ -38,7 +38,7 @@ echo hi > "$T/app/uploads/a.txt"; echo "<?php" > "$T/app/config.php"
 printf '#!/bin/bash\necho "-- stub dump"\necho "INSERT INTO t VALUES (1);"\n' > "$T/bin/mysqldump"; chmod +x "$T/bin/mysqldump"
 printf '#!/bin/bash\nexit 0\n' > "$T/bin/chown"; chmod +x "$T/bin/chown"
 echo pass > "$T/pp"; chmod 600 "$T/pp"
-echo "<?php" > "$T/stub/lib/pg_dump_env.php"; cp "$ROOT/deploy/lib/backup_ae.php" "$T/stub/lib/"
+echo "<?php" > "$T/stub/lib/pg_dump_env.php"; cp "$ROOT/deploy/lib/backup_ae.php" "$ROOT/deploy/lib/sql_restore.php" "$T/stub/lib/"
 cp -r "$ROOT/deploy" "$T/deploy"   # the sandbox has its own /dev: the worktree may live in /dev/shm
 printf '<?php file_put_contents($argv[2], "{\\"tables\\":{\\"a\\":1}}");\n' > "$T/stub/lib/table_snapshot.php"
 touch -d '40 days ago' "$T/app/backups/backup-db-20200101T000000Z.tar.gz.enc"   # retention must be able to delete this

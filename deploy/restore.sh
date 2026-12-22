@@ -290,6 +290,7 @@ read_manifest() {
 
 # restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
 RESTORE_DEFAULTS_FILE=""
+OBJECT_PROBLEMS=""
 restore_defaults_file() {
     [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
     RESTORE_DEFAULTS_FILE="$(mktemp)"
@@ -307,6 +308,7 @@ EOF
 # is taken, so a refused dump no longer costs a full backup on a nearly full disk. Nothing in the target is touched.
 preflight_database() {
     restore_defaults_file
+    rivetit_ensure_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_HOST}" "${DB_NAME}"
     sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${SQL_FILE}" "${DB_NAME}"   # IT-RT-IT-DELTA-10
 }
 
@@ -322,7 +324,13 @@ import_database() {
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored — restore the safety backup taken at the start of this run (via this same script, or by hand) before running the app."
         fi
     fi
-    success "Database import complete."
+    # Reported now, fatal at the end of the run: uploads/ and the settings key are still worth restoring.
+    OBJECT_PROBLEMS="$(rivetit_check_objects "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}")" || OBJECT_PROBLEMS="${OBJECT_PROBLEMS:-the schema check could not run}"
+    if [[ -n "${OBJECT_PROBLEMS}" ]]; then
+        error "After the import '${DB_NAME}' does not match the backup: ${OBJECT_PROBLEMS}"
+    else
+        success "Database import complete."
+    fi
 }
 
 restore_uploads() {
@@ -334,6 +342,7 @@ restore_uploads() {
 
     announce "Replacing ${APP_DIR}/uploads with the backup's uploads/ (rsync --delete — anything added since the backup that isn't in it will be removed)."
     rivetit_sync_uploads "${src_uploads}" "${APP_DIR}"
+    rivetit_write_upload_guards "${APP_DIR}" "${EXTRACT_DIR}"
 }
 
 # restore_postgres(): RivetCore 1.0.0-rc.41 (issue #89 phase 4), docs/rmm/POSTGRES.md section 8.3. Only when THIS archive's manifest
@@ -393,6 +402,9 @@ main() {
     fi
     decrypt_and_extract
     read_manifest
+    rivetit_prepare_dump "${SQL_FILE}" "${EXTRACT_DIR}"
+    SQL_FILE="${EXTRACT_DIR}/restore.prepared"
+    if [[ -e "${EXTRACT_DIR}/uploads" || -L "${EXTRACT_DIR}/uploads" ]]; then rivetit_prepare_uploads "${EXTRACT_DIR}/uploads" "${EXTRACT_DIR}"; fi
     preflight_database
     run_pre_restore_backup
     import_database
@@ -404,6 +416,10 @@ main() {
         warn "No --key-file given: if this install used the Core key file (/etc/rivetit/keys.json), put the offline copy back, or v3 secrets stay unreadable."
     fi
     restore_postgres
+
+    rivetit_report_skipped_uploads
+    [[ -z "${OBJECT_PROBLEMS}" ]] \
+        || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 
     success "=== Restore complete: ${APP_DIR} now reflects ${BACKUP_FILE} ==="
     log "RESTORE OK app_dir=${APP_DIR} backup=${BACKUP_FILE} database=${DB_NAME}"
