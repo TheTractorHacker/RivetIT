@@ -361,6 +361,7 @@ tests/it_rt2_portal_mfa_enrol_password.php
 tests/it_rt2_rmm4_legacy_scripts.php
 tests/it_rt2_rmm5_json_for_script.php
 tests/it_metric_checkin_repeat.php
+tests/it_metric_collector_batches.php
 tests/it_metric_retention.php
 tests/it_rt2_setup_cli_keyfile_guard.php
 tests/it_rt2_setup_cli_scratch_keyfile.php
