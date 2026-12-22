@@ -244,6 +244,22 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
 }
 
 /**
+ * What an administrator runs (in a root shell) to install or refresh the root-owned tools and point the backup units at them. Nothing in it is
+ * run from this web folder, and the commit id is the one the operator reads on the release page.
+ */
+function trustedToolingCommands(string $webUser, string $appDir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+{
+    $app = escapeshellarg($appDir);
+    if (is_file("$copy/update.sh")) {
+        return "$copy/update.sh --app-dir=$app --refresh-tooling --trust-commit=<commit id from the release page>\n"
+            . "$copy/install-trusted-tooling.sh --repoint-units\nsystemctl daemon-reload";
+    }
+
+    return "d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && git -C \"\$d\" checkout -q <commit id from the release page>\n"
+        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload";
+}
+
+/**
  * HTML warning while the root-owned copy of deploy/ (deploy/install-trusted-tooling.sh) differs from the app's own: updating the app does not
  * refresh it, so the restore tool in it stays old. '' when there is no copy or it matches; a copy this user cannot read is one to check.
  */

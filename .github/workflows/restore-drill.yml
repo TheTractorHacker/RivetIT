@@ -27,6 +27,14 @@ jobs:
           persist-credentials: false
       - name: install.sh, data, both kinds of backup
         run: sudo env GITHUB_ACTIONS=true tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+      - name: The nightly restore drill, on this server's own newest backup
+        run: sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir="$(. tests/drill/lib.sh >/dev/null; echo "$app")" --passphrase-file="$RUNNER_TEMP/offline/passphrase"
+      - name: The root-owned tools refresh themselves from a commit id, on a standard install and from another account's repository
+        run: |
+          app="$(. tests/drill/lib.sh >/dev/null; echo "$app")"
+          sha="$(sudo -u www-data git -C "$app" rev-parse HEAD)"
+          sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir="$app" --refresh-tooling --trust-commit="$sha"
+          sudo env RIVETIT_DISPOSABLE=1 bash tests/deploy_refresh_other_owner.sh
       - name: Carry what was kept off the server to the new one
         run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -42,7 +50,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        how: [script-archive, script-zip, one-command, newer-backup]
+        how: [script-archive, script-zip, one-command, wizard-zip]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -308,6 +308,7 @@ restore_defaults_file() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 }
 

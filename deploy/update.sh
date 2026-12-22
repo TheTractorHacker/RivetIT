@@ -84,6 +84,12 @@ ensure_trusted_tooling() {
         bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --src="${SCRIPT_DIR}" --dest="${RIVETIT_TRUSTED_DIR}" --repoint-units \
             || die "install-trusted-tooling.sh --repoint-units failed; run it by hand before the next backup."
     fi
+    # Anything else that still runs a tool from the web folder (a unit under another name, a crontab line) is named, not changed.
+    local left
+    left="$(grep -lsF -- "${APP_DIR%/}/deploy/" "${RIVETIT_UNIT_DIR}"/*.service /etc/cron.d/* /etc/crontab /var/spool/cron/crontabs/root 2>/dev/null || true)"
+    if [[ -n "${left}" ]]; then
+        warn "These still run a script from the web folder as root; point them at ${RIVETIT_TRUSTED_DIR}/deploy/ instead: ${left//$'\n'/ }"
+    fi
     # IT-RT20: idempotent unit repair on every update (sandbox state-directory drop-in from IT-RT18/19 units, off-site ReadWritePaths drop-in, daemon-reload).
     # --units-only copies nothing: it only edits unit drop-ins, so running it from this (root-owned) script directory is safe.
     bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \
@@ -457,10 +463,10 @@ apply_web_routes() {
         return 0
     fi
     if [[ -z "${domain}" || ! "${domain}" =~ ^[A-Za-z0-9.-]+$ ]]; then
-        warn "Web server routes: could not read this site's domain from ${APP_DIR}/config.php. When ready, review with: sudo ${APP_DIR}/deploy/apply-web-routes.sh --domain <your domain> --dry-run"
+        warn "Web server routes: could not read this site's domain from ${APP_DIR}/config.php. When ready, review with: sudo ${RIVETIT_TRUSTED_DIR}/deploy/apply-web-routes.sh --domain <your domain> --dry-run"
         return 0
     fi
-    cmd="sudo ${APP_DIR}/deploy/apply-web-routes.sh --domain ${domain} --dry-run"
+    cmd="sudo ${RIVETIT_TRUSTED_DIR}/deploy/apply-web-routes.sh --domain ${domain} --dry-run"
     # A root-owned copy (apply-web-routes.sh --install-root-copy) or a root-owned checkout may be run; a web-writable one may not.
     for cand in /usr/local/lib/rivetit "${APP_DIR}"; do
         untrusted=""
@@ -472,7 +478,7 @@ apply_web_routes() {
     if [[ "$(id -u)" -ne 0 || -z "${script}" ]]; then
         warn "Web server routes were NOT applied by this update (on purpose: ${untrusted:-not running as root}). A release may add routes; review and apply them with:"
         warn "    ${cmd}"
-        warn "  (then the --yes-diff-sha command it prints). To make this automatic-to-review, install a root-owned copy once: sudo ${APP_DIR}/deploy/apply-web-routes.sh --install-root-copy"
+        warn "  (then the --yes-diff-sha command it prints). To make this automatic-to-review, install a root-owned copy once, from a fresh download made by root: <clone>/deploy/apply-web-routes.sh --install-root-copy"
         return 0
     fi
     announce "Checking the web server routes with the root-owned tool (dry run, nothing is changed)."

@@ -364,6 +364,8 @@ that mark as a database comment). Otherwise they ask you to type its name, or ta
 databases are never accepted. Setup writes only into an empty database. A server without database comments (MySQL) asks each time, and
 so does a database that also holds tables of something else (they are named; it is never marked).
 
+The mark is a safeguard against mistakes, not a security boundary: whoever holds the app's database account (the web user) can set it.
+
 The mark cannot tell a copy from the original: a copied server (same `config.php`, so the same installation id and database name) that
 still points at the original's database passes without a question. The restore prints the database name and host before it starts:
 check them. The RMM PostgreSQL database is not checked in this way.

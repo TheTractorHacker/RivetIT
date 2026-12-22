@@ -2,11 +2,12 @@
 # RT-GATE-HELPER. A new, empty server and only what was kept off the old one ($1). $2 says how it is restored:
 #   script-archive | script-zip : install.sh, then deploy/restore.sh | restore_admin_zip.sh with the key file (docs/KEY_MANAGEMENT.md), after
 #                                 trying a wrong and a missing passphrase, which must change nothing;
-#   one-command                 : install.sh --restore-from=<zip> --restore-passphrase-file=..., which takes no key file.
+#   one-command                 : install.sh --restore-from=<zip> --restore-passphrase-file=..., which takes no key file;
+#   wizard-zip                  : install.sh, then the setup wizard: its database step on an empty database, then the upload of the zip.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 pkill -x outbound-proxy 2>/dev/null || true   # a GitHub-runner process that can hold port 443 and stop nginx from binding it
-off="${1:?kept-off-server folder}"; how="${2:?script-archive|script-zip|one-command}"
+off="${1:?kept-off-server folder}"; how="${2:?script-archive|script-zip|one-command|wizard-zip}"
 chmod 600 "$off"/*passphrase
 archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
 
@@ -67,6 +68,24 @@ elif [ "$how" = newer-backup ]; then
   }
   refuses_version "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase"
   refuses_version "restore.sh" "$tools/restore.sh" --app-dir="$app" --backup="$archive" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/passphrase"
+elif [ "$how" = wizard-zip ]; then
+  step "install.sh, then back to an empty database without config.php, as before the setup wizard"
+  install_server new.example.test
+  db="$(dbname)"
+  dbuser="$(cd "$app" && php8.5 -r 'require "config.php"; echo $dbusername;')"; dbpass="$(cd "$app" && php8.5 -r 'require "config.php"; echo $dbpassword;')"
+  M -e "DROP DATABASE \`$db\`; CREATE DATABASE \`$db\`"; rm -f "$app/config.php"; rm -rf "$app"/uploads/*
+  if [ -f "$off/keys.json" ]; then install -o root -g www-data -m 0640 "$off/keys.json" /etc/rivetit/keys.json; fi
+  jar="$(mktemp)"; web=(curl -sk --resolve new.example.test:443:127.0.0.1 -b "$jar" -c "$jar" -m 600)
+  token() { "${web[@]}" "https://new.example.test/setup/index.php?$1" | grep -o 'name="setup_csrf" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//'; }
+  step "The wizard's database step"
+  t="$(token database)"
+  "${web[@]}" -o /tmp/wizard.html --data-urlencode "setup_csrf=$t" -d add_database=1 -d use_existing_keyfile=1 -d host=localhost -d "database=$db" -d "username=$dbuser" --data-urlencode "password=$dbpass" https://new.example.test/setup/index.php
+  [ -f "$app/config.php" ] && ok "the wizard wrote config.php" || fail "the wizard's database step: $(sed 's/<[^>]*>/ /g' /tmp/wizard.html | tr -s ' \n' ' ' | cut -c1-300)"
+  step "Restore through the wizard"
+  t="$(token restore)"
+  where="$("${web[@]}" -o /tmp/wizard.html -w '%{http_code} %{redirect_url}' -F "setup_csrf=$t" -F restore=1 -F "backup_zip=@$zip;type=application/zip" --form-string "backup_passphrase=$(cat "$off/zip-passphrase")" https://new.example.test/setup/index.php || true)"
+  case "$where" in 302*login*) after_restore new.example.test; snapshot /tmp/after; compare "$off/before" /tmp/after "wizard"; signin new.example.test "wizard";;
+    *) fail "wizard: nothing restored ($where): $(sed 's/<[^>]*>/ /g' /tmp/wizard.html | tr -s ' \n' ' ' | cut -c1-300)";; esac
 elif [ "$how" = one-command ]; then
   step "install.sh --restore-from (in-app zip)"
   if install_server new.example.test --restore-from="$zip" --restore-passphrase-file="$off/zip-passphrase"; then
