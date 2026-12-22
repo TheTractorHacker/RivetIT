@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // the common test bootstrap (never reach the live Redis)
 
 /* The asset page's tab row (includes/rmm_ui_render.php rivetRmmUiTabBar): less used tabs sit under "More", every tab keeps its id and pane,
  * and each agent tab can still be opened by its name in the address. No database. */
