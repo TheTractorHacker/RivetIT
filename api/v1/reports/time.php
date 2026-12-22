@@ -13,7 +13,10 @@ $date_filter = match($period) {
     'month' => "AND DATE(r.ticket_reply_created_at) >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)",
     default => "",
 };
-$mine_filter = $mine ? "AND r.ticket_reply_by = $uid" : "";
+// Colleagues' hours need the same right as the web time detail page; without it a person gets their own. An integration client is held
+// to its scopes and departments instead.
+$own_only = empty($integration_client) && !api_has_module_permission($mysqli, $api_user_id, 'module_sales');
+$mine_filter = $mine || $own_only ? "AND r.ticket_reply_by = $uid" : "";
 
 // A legacy API key deliberately restricted to one client ($api_key_client_id) must never
 // see another client's (or the whole company's) time entries - an unrestricted key keeps

@@ -62,6 +62,9 @@ $clean();
 $dir = __DIR__ . '/../api/v1';
 $plain = array_filter(glob("$dir/reports/*.php"), static fn (string $f): bool => preg_match('/api_key_report_client|api_key_client_filter/', file_get_contents($f)) === 1);
 $ok($plain === [], 'no report uses the key-only limit: ' . implode(', ', array_map('basename', $plain)));
+$time = file_get_contents("$dir/reports/time.php");
+$ok(str_contains($time, "api_has_module_permission(\$mysqli, \$api_user_id, 'module_sales')") && str_contains($time, '$mine || $own_only'), "colleagues' hours need the right the web page asks for");
+$ok((bool) preg_match('/SELECT DISTINCT a\.asset_type .*?AND \$asset_client_scope_clause/s', file_get_contents(dirname($dir) . '/v1/assets.php')), 'the asset type list follows the department limit');
 $ok(str_contains(file_get_contents("$dir/reports.php"), "api_require_module_permission(\$mysqli, \$api_user_id, 'module_reporting');"), 'every report needs report rights first');
 
 echo $fails === 0 ? "ALL PASS\n" : "$fails FAILED\n";

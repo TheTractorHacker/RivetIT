@@ -5,7 +5,7 @@
 //
 // Layers: the token's scope, then the Quality module + "accept events" switch (503 module_disabled while off), then the signature and timestamp, then the
 // body checks and the (source, event id) replay table. See src/Quality/InboundEvents.php and docs/QUALITY_CONTRACT.md. The caller is the integration client in
-// $integration_client / $integration_scopes; there is no user and no session. Department scope does not apply: an event carries no department data.
+// $integration_client / $integration_scopes; there is no user and no session. A client limited to some departments can map only people and departments inside them.
 defined('FROM_API') || require __DIR__ . '/includes/direct_call.php';
 
 use ITFlow\Integration\ApiResponse;
@@ -36,7 +36,8 @@ if ($qe_ct !== 'application/json') {
 $qe_body = (string) file_get_contents('php://input', false, null, 0, InboundEvents::MAX_BODY + 1);
 $qe_sig = (string) ($_SERVER['HTTP_X_RIVET_SIGNATURE_V2'] ?? '');
 try {
-    $qe = InboundEvents::handle($mysqli, $qe_body, $qe_sig, 'client-' . (int) $integration_client['client_id']);
+    $qe = InboundEvents::handle($mysqli, $qe_body, $qe_sig, 'client-' . (int) $integration_client['client_id'],
+        \ITFlow\Integration\IntegrationScope::allowedDepartmentIds($mysqli, $integration_client));
 } catch (\Throwable $e) {
     error_log('Quality events: ' . get_class($e) . ': ' . $e->getMessage());
     ApiResponse::error(500, 'server_error', 'The request could not be completed.');

@@ -12,6 +12,7 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 - Employee portal: the top bar fits any width (what does not fit is under More, the account menu always shows). Home starts with How can we help, then what waits for you, your tickets and devices; empty sections are one line. Tables in articles keep addresses and codes whole and scroll in their own box.
 - Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
 - New page: what to do when the server is gone (docs/RECOVER_A_LOST_SERVER.md), linked from Admin > Backup.

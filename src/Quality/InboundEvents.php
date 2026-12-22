@@ -42,7 +42,7 @@ final class InboundEvents
     /**
      * @return array{http:int, body:array<string,mixed>}
      */
-    public static function handle(\mysqli $db, string $rawBody, string $signatureHeader, string $source = 'qms'): array
+    public static function handle(\mysqli $db, string $rawBody, string $signatureHeader, string $source = 'qms', ?array $departments = null): array
     {
         $deny = static fn(int $http, string $code, string $msg): array => ['http' => $http, 'body' => ['error' => ['code' => $code, 'message' => $msg]]];
         if (!QualityConfig::moduleOn($db)) {
@@ -108,7 +108,7 @@ final class InboundEvents
             }
         }
 
-        [$status, $err] = self::process($db, $type, $j['data']);
+        [$status, $err] = self::process($db, $type, $j['data'], $departments);
         $st = $db->prepare('UPDATE quality_inbound_events SET qi_status = ?, qi_error = ?, qi_processed_at = NOW() WHERE qi_source = ? AND qi_event_id = ?');
         $st->bind_param('ssss', $status, $err, $source, $id);
         $st->execute();
@@ -121,12 +121,12 @@ final class InboundEvents
     }
 
     /** @return array{0:string,1:?string} [status, error] */
-    private static function process(\mysqli $db, string $type, array $data): array
+    private static function process(\mysqli $db, string $type, array $data, ?array $departments): array
     {
         try {
             return match ($type) {
-                'qms.employee.mapped' => self::mapEmployee($db, $data),
-                'qms.department.mapped' => self::mapDepartment($db, $data),
+                'qms.employee.mapped' => self::mapEmployee($db, $data, $departments),
+                'qms.department.mapped' => self::mapDepartment($db, $data, $departments),
                 'qms.sync.requested' => self::syncRequested($db, $data),
                 'qms.requirement.changed' => ['processed', null],
                 default => ['ignored', null],
@@ -137,7 +137,7 @@ final class InboundEvents
     }
 
     /** @return array{0:string,1:?string} */
-    private static function mapEmployee(\mysqli $db, array $d): array
+    private static function mapEmployee(\mysqli $db, array $d, ?array $departments): array
     {
         $qmsId = self::qmsId($d['qms_id'] ?? null);
         if ($qmsId === null) {
@@ -146,7 +146,7 @@ final class InboundEvents
         $contactId = null;
         if (isset($d['rivetit_id']) && is_scalar($d['rivetit_id']) && preg_match('/^[1-9][0-9]{0,9}$/D', (string) $d['rivetit_id']) === 1) {
             $contactId = (int) $d['rivetit_id'];
-            $st = $db->prepare('SELECT contact_id FROM contacts WHERE contact_id = ?');
+            $st = $db->prepare('SELECT contact_id FROM contacts WHERE contact_id = ?' . self::within($departments, 'contact_client_id'));
             $st->bind_param('i', $contactId);
             $st->execute();
             $ok = $st->get_result()->num_rows === 1;
@@ -156,7 +156,7 @@ final class InboundEvents
             }
         } elseif (isset($d['odoo_employee_id']) && is_scalar($d['odoo_employee_id']) && preg_match('/^[1-9][0-9]{0,9}$/D', (string) $d['odoo_employee_id']) === 1) {
             $odoo = (int) $d['odoo_employee_id'];
-            $st = $db->prepare('SELECT DISTINCT contact_id FROM contact_odoo_links WHERE odoo_employee_id = ?');
+            $st = $db->prepare('SELECT DISTINCT l.contact_id FROM contact_odoo_links l JOIN contacts c ON c.contact_id = l.contact_id WHERE l.odoo_employee_id = ?' . self::within($departments, 'c.contact_client_id'));
             $st->bind_param('i', $odoo);
             $st->execute();
             $rows = $st->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -172,7 +172,7 @@ final class InboundEvents
     }
 
     /** @return array{0:string,1:?string} */
-    private static function mapDepartment(\mysqli $db, array $d): array
+    private static function mapDepartment(\mysqli $db, array $d, ?array $departments): array
     {
         $qmsId = self::qmsId($d['qms_id'] ?? null);
         if ($qmsId === null) {
@@ -182,12 +182,21 @@ final class InboundEvents
             return ['failed', 'rivetit_id required'];
         }
         $id = (int) $d['rivetit_id'];
-        $st = $db->prepare('SELECT client_id FROM clients WHERE client_id = ?');
+        $st = $db->prepare('SELECT client_id FROM clients WHERE client_id = ?' . self::within($departments, 'client_id'));
         $st->bind_param('i', $id);
         $st->execute();
         $ok = $st->get_result()->num_rows === 1;
         $st->close();
         return $ok ? self::storeMap($db, 'department', $id, $qmsId) : ['failed', 'unknown rivetit_id'];
+    }
+
+    /** " AND col IN (...)" for a sender limited to some departments; '' for one that is not. A record outside the limit is as unknown as a missing one. */
+    private static function within(?array $departments, string $column): string
+    {
+        if ($departments === null) {
+            return '';
+        }
+        return $departments === [] ? ' AND 1 = 0' : " AND $column IN (" . implode(',', array_map('intval', $departments)) . ')';
     }
 
     private static function qmsId(mixed $v): ?string
