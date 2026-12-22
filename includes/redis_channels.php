@@ -8,7 +8,8 @@ declare(strict_types=1);
  * IT-DS-139: Redis Pub/Sub is server-global (it ignores SELECT/database numbers), so two installs on one Redis server
  * shared the bare channel names "ticket.<id>" and "user.<id>.notifications". Every channel now carries a per-install
  * namespace that holds no secret (a hash of this install's directory and database name).
- * IT-DS-144: every SSE stream pins a PHP-FPM worker for up to a minute, so one principal may only hold a few at once.
+ * IT-DS-144: every SSE stream pins a PHP-FPM worker for up to a minute, so one principal may only hold a few at once: four (a phone app holds up to two,
+ * and the web holds one per ticket window in view; hidden tabs hold none).
  */
 
 /** Per-install channel namespace, stable across web, API and cron for the same install. */
@@ -35,7 +36,7 @@ function redisChannel(string $logical): string
  * worker that dies without releasing cannot lock the principal out for long. Redis trouble fails open (null is "refused",
  * '' is "no limit applied").
  */
-function sseAcquireSlot(\Predis\Client $redis, string $principal, int $limit = 6, int $ttl = 75): ?string
+function sseAcquireSlot(\Predis\Client $redis, string $principal, int $limit = 4, int $ttl = 75): ?string
 {
     $key = 'rivet:' . redisChannelNamespace() . ':sse-slots:' . $principal;
     try {
