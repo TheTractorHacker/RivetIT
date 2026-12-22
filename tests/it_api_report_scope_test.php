@@ -41,7 +41,7 @@ $ok(api_report_departments() === null && api_report_filter('ticket_client_id') =
 $as(990002);
 $ok(api_report_departments() === null, 'technician without department limits: every department');
 $as(990003);
-$ok(api_report_departments() === [17] && str_contains(api_report_filter('t.ticket_client_id'), 'IN (17)'), 'one-department technician: that department only');
+$ok(api_report_departments() === [17] && api_report_filter('t.ticket_client_id') === ' AND t.ticket_client_id = 17', 'one-department technician: that department only');
 $ok(api_report_client() === 17, 'and the shared report functions get the same limit');
 $as(990004);
 $ok(!api_has_module_permission($mysqli, 990004, 'module_reporting'), 'a technician without report rights is refused');
