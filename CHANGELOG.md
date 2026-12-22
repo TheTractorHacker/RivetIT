@@ -65,6 +65,7 @@ continues unchanged.
 - **Add device / Build installer: a clear empty state for "Install with the agent".** When the catalog has no app for the department and OS, the block now shows a muted card with an icon, "No catalog apps for this department and OS yet" and a link to the software catalog, instead of one bare line (same for "software deployment is switched off"). App tick-boxes use the same size and spacing as the Mesh and Managed-by-another-RMM boxes above them. Both the full page and the installer pop-up.
 
 ### Fixed
+- **Reports count tickets that have no department for people limited to some departments**, as the Tickets list already does, so some figures (including scheduled reports) can go up. Tickets by department, the time detail and the CSAT breakdown show them in a "No department" row.
 - A sent reply is no longer offered back as an unsaved draft.
 - A half-written reply survives adding a task or logging time, and a reply that did not reach the server (session expired, no connection) is offered back with its reply type.
 - Departments on phones and tablets: one card per department. The list fits a 1280px screen.

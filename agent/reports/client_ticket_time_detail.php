@@ -92,8 +92,8 @@ $client_scope_sql = \ITFlow\Reports\ReportScope::clause('t.ticket_client_id');
  */
 $stmt = $mysqli->prepare("
     SELECT
-        c.client_id,
-        c.client_name,
+        t.ticket_client_id AS client_id,
+        COALESCE(c.client_name, 'No department') AS client_name,
         t.ticket_id,
         t.ticket_prefix,
         t.ticket_number,
@@ -106,7 +106,7 @@ $stmt = $mysqli->prepare("
         tr.ticket_reply AS reply_content
 
     FROM tickets t
-    INNER JOIN clients c
+    LEFT JOIN clients c
         ON c.client_id = t.ticket_client_id
 
     INNER JOIN ticket_replies tr
@@ -115,7 +115,7 @@ $stmt = $mysqli->prepare("
         AND TIME_TO_SEC(tr.ticket_reply_time_worked) > 0
         AND tr.ticket_reply_created_at BETWEEN ? AND ?
 
-    WHERE c.client_archived_at IS NULL
+    WHERE (t.ticket_client_id = 0 OR (c.client_id IS NOT NULL AND c.client_archived_at IS NULL))
       $billable_sql
       $client_scope_sql
 
