@@ -19,6 +19,13 @@ install_server() {  # install_server <domain> [extra install.sh flags]: the real
   timed "install.sh" "$src/deploy/install.sh" --domain="$domain" --app-dir="$app" --skip-tls --skip-firewall --no-build-host --non-interactive \
     --admin-name="Drill Admin" --admin-email=admin@example.test --admin-password="$pw" --locale=en_US --timezone=UTC --currency=USD \
     --company-name=Drill --country="United States" "$@"
+  assert_migrated "after install.sh"
+}
+
+# The installer can report success with the database update half done: ask the updater itself whether anything is left.
+assert_migrated() {  # assert_migrated <label>
+  local out; out="$(cd "$app/scripts" && sudo -u www-data "$(command -v php8.5 || command -v php8.4)" update_cli.php --update_db </dev/null 2>&1 || true)"
+  if grep -q 'already at the latest version' <<<"$out"; then ok "$1: the database is fully migrated"; else fail "$1: the database was NOT fully migrated: $(echo "$out" | grep -iE 'denied|stopped|failed|updated' | head -n2 | tr '\n' ' ' | cut -c1-240)"; fi
 }
 
 dbname() { ( cd "$app/scripts" && php -r 'require "../config.php"; echo $database;' ); }
