@@ -60,6 +60,9 @@ if [ "$how" = old ]; then
   elif [ -n "${DRILL_SRC:-}" ]; then
     echo "NOTE  deploy/backup.sh of the $DRILL_CODE code made NO backup on this PostgreSQL server (see above); only the in-app zip is carried on"
   else fail "deploy/backup.sh failed"; fi
+  for s in "$app"/vendor/rivet/rivet-core/scripts/rmm-postgres-{backup,restore}.sh; do
+    [ -x "$s" ] || { echo "NOTE  FOUND: ${s##*/} is not executable on a fresh install (mode $(stat -c %a "$s" 2>/dev/null || echo missing)): the in-app backup of a PostgreSQL store cannot start. Set executable here to go on."; chmod 750 "$s"; }
+  done
   ( cd "$app/cron" && sudo -u www-data php8.5 -r 'require "../config.php"; require "../includes/inc_set_timezone.php"; require "../functions.php"; require "../includes/backup_cron_settings.php";
     rivetit_load_backup_cron_settings(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM companies, settings WHERE companies.company_id = settings.company_id AND companies.company_id = 1")));
     define("FROM_POST_HANDLER", true); require "../admin/post/backup.php"; build_backup($mysqli, "manual", dirname(__DIR__) . "/backups");' )
