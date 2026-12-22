@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Changed
+- Asset page: one header with the state, who has the device, who signed in, department, location and the actions; Intune and the vendor RMM are status lines in it instead of separate cards; each fact appears once; one Details card with technical details closed; less used tabs sit under More, and an address with a tab name opens that tab.
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 
 ### Fixed

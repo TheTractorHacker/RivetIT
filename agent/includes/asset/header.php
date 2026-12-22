@@ -1,0 +1,83 @@
+<?php
+/*
+ * The asset page's one header: what a technician needs first (name, custom name, state, who has it, who signed in, department, location,
+ * last seen) and the actions. A device with the RivetIT agent uses the agent strip as its header (includes/rmm_ui_render.php) so its live
+ * readings and buttons stay with the name; everything else gets the same card built here. Required by agent/asset_details.php, which has
+ * already checked access; nothing here queries the database.
+ */
+
+$hdr_signed_in = (string) ($rmm_agent_ui['logged_in_user'] ?? $rmm_link['logged_in_user'] ?? '');
+
+$hdr_fact = static function (string $label, string $icon, string $html): string {
+    return '<span class="asset-fact"><i class="fas fa-fw ' . $icon . '" aria-hidden="true"></i><span class="asset-fact-label">' . $label . '</span> ' . $html . '</span>';
+};
+$hdr_facts = '';
+$hdr_facts .= $hdr_fact('Assigned to', 'fa-user', $contact_name ? $contact_name_display : '<span class="text-muted">nobody</span>');
+if ($hdr_signed_in !== '') {
+    $hdr_facts .= $hdr_fact('Signed in', 'fa-right-to-bracket', nullable_htmlentities($hdr_signed_in));
+}
+if (lookupUserPermission('module_client') >= 1 && $client_id > 0) {
+    $hdr_facts .= $hdr_fact('Department', 'fa-sitemap', '<a href="client_overview.php?client_id=' . $client_id . '">' . $client_name . '</a>');
+}
+if ($location_name !== '-') {
+    $hdr_facts .= $hdr_fact('Location', 'fa-map-marker-alt', $location_name_display);
+}
+if ($rmm_agent_ui === null && $rmm_link) {   // the agent strip has its own OS and last seen line
+    if ($rmm_link['os_name']) {
+        $hdr_facts .= $hdr_fact('OS', 'fa-compact-disc', nullable_htmlentities(trim($rmm_link['os_name'] . ' ' . $rmm_link['os_version'])));
+    }
+    if ($rmm_link['last_seen']) {
+        $hdr_facts .= $hdr_fact('Last seen', 'fa-clock', nullable_htmlentities(substr((string) $rmm_link['last_seen'], 0, 16)));
+    }
+}
+$hdr_status = $asset_status ? '<span class="badge text-bg-light border ms-2" title="Asset status">' . $asset_status . '</span>' : '';
+$hdr_star = $asset_favorite ? '<i class="fas fa-fw text-warning fa-star" title="Favorite" aria-label="Favorite"></i>' : '';
+$hdr_icon = '<i class="fa fa-fw text-secondary fa-' . $device_icon . ' me-2" aria-hidden="true"></i>';
+$hdr_desc = $asset_description ? '<div class="text-secondary small asset-desc">' . $asset_description . '</div>' : '';
+
+$hdr_actions = '';
+if ($asset_anydesk_uri) {
+    $hdr_actions .= '<a href="' . $asset_anydesk_uri . '" class="btn btn-outline-primary btn-sm"><i class="fa fa-fw fa-desktop me-1" aria-hidden="true"></i>AnyDesk ' . $asset_anydesk_id . '</a>';
+}
+$hdr_actions .= $hdr_record_actions;
+$hdr_actions .= '<button type="button" class="btn btn-outline-secondary btn-sm ajax-modal" data-modal-url="modals/asset/asset_edit.php?id=' . $asset_id . '"><i class="fas fa-fw fa-edit me-1" aria-hidden="true"></i>Edit</button>';
+
+if ($rmm_agent_ui !== null) {
+    $hdr_plain_name = trim(html_entity_decode((string) $asset_name, ENT_QUOTES));
+    $hdr_other_name = strcasecmp($hdr_plain_name, (string) ($rmm_agent_ui['display_name'] ?? '')) !== 0 && strcasecmp($hdr_plain_name, (string) $rmm_agent_ui['hostname']) !== 0;
+    echo '<div class="asset-header asset-devstrip">' . rivetRmmUiStrip($rmm_agent_ui, [
+        'before_title' => $hdr_icon,
+        'after_title'  => ($hdr_other_name ? '<span class="text-muted small ms-1" title="Asset name">' . $asset_name . '</span> ' : '') . $hdr_star . $hdr_status,
+        'facts'        => $hdr_desc . '<div class="asset-factline">' . $hdr_facts . '</div>',
+        'actions'      => $hdr_actions,
+        'foot'         => $hdr_management,
+    ]) . '</div>';
+
+    return;
+}
+
+$hdr_custom = trim((string) ($rmm_link['display_name'] ?? ''));
+$hdr_edit_name = '';
+if ($rmm_link && lookupUserPermission('module_rmm') >= 2) {
+    require_once dirname(__DIR__, 3) . '/includes/rmm_display_name.php';
+    $rmm_name_scripts = true;   // includes/footer.php links js/rmm_display_name.js
+    $hdr_edit_name = ' <button type="button" class="btn btn-link btn-sm p-0 text-muted js-rmm-edit-name" data-link-id="' . intval($rmm_link['id']) . '" data-display-name="' . nullable_htmlentities($hdr_custom)
+        . '" data-hostname="' . nullable_htmlentities((string) $rmm_link['hostname']) . '" data-csrf="' . nullable_htmlentities((string) $_SESSION['csrf_token']) . '" title="Set a custom name" aria-label="Edit the custom name"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button>';
+}
+$hdr_edge = !$rmm_link ? 'off' : ($rmm_link['rmm_status'] === 'online' ? 'ok' : ($rmm_link['rmm_status'] === 'offline' ? 'crit' : 'off'));
+?>
+<section class="card card-dark mb-2 asset-header rmm-strip rmm-strip-<?= $hdr_edge ?>" aria-label="Asset summary">
+    <div class="card-body py-2 px-3">
+        <div class="d-flex align-items-start flex-wrap rmm-strip-row" style="gap:.5rem">
+            <div class="me-auto min-w-0">
+                <h1 class="h5 mb-0 d-inline"><?= $hdr_icon ?><?= $hdr_custom !== '' ? nullable_htmlentities($hdr_custom) : $asset_name ?></h1><?= $hdr_edit_name ?>
+                <?php if ($hdr_custom !== '') { ?><span class="text-muted small ms-1" title="Asset name"><?= $asset_name ?></span><?php } ?>
+                <?= $hdr_star ?><?= $hdr_status ?>
+                <?= $hdr_desc ?>
+                <div class="asset-factline"><?= $hdr_facts ?></div>
+            </div>
+            <div class="d-flex align-items-center flex-wrap rmm-actions" role="group" aria-label="Asset actions" style="gap:6px"><?= $hdr_actions ?></div>
+        </div>
+        <?php if ($hdr_management !== '') { ?><div class="asset-devstrip"><?= $hdr_management ?></div><?php } ?>
+    </div>
+</section>

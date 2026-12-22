@@ -268,8 +268,13 @@ function rivetRmmUiMeshMapModal(array $vm): string
 }
 
 /** @param array<string,mixed> $vm rivetRmmUiPanel() */
-function rivetRmmUiStrip(array $vm): string
+/**
+ * @param array<string,string> $hdr ready-made HTML the asset page adds so this strip can be its one header: before_title, after_title,
+ *                                  facts (who has it, department, location), actions (record actions) and foot (other management lines).
+ */
+function rivetRmmUiStrip(array $vm, array $hdr = []): string
 {
+    $hdr += ['before_title' => '', 'after_title' => '', 'facts' => '', 'actions' => '', 'foot' => ''];
     $perm = $vm['perm'];
     $never = $vm['state'] === 'never';
     $kind = $vm['strip']['kind'];
@@ -427,15 +432,16 @@ function rivetRmmUiStrip(array $vm): string
     }
 
     return '<section class="card card-dark mb-2 rmm-strip rmm-strip-' . $kind . '" aria-label="RMM device status" id="rmm-strip"><div class="card-body py-2 px-3">'
-        . '<div class="d-flex align-items-center flex-wrap rmm-strip-row"><div class="me-auto min-w-0"><strong class="h5 mb-0" id="rmm-device-name">' . rmmH(rivetRmmDeviceLabel(['display_name' => $vm['display_name'] ?? '', 'hostname' => $vm['hostname']])) . '</strong> '
+        . '<div class="d-flex align-items-center flex-wrap rmm-strip-row"><div class="me-auto min-w-0">' . $hdr['before_title'] . '<strong class="h5 mb-0" id="rmm-device-name">' . rmmH(rivetRmmDeviceLabel(['display_name' => $vm['display_name'] ?? '', 'hostname' => $vm['hostname']])) . '</strong> '
         . (!empty($vm['can_name']) ? '<button type="button" class="btn btn-link btn-sm p-0 text-muted js-rmm-edit-name" id="rmm-edit-name" data-csrf="' . rmmH((string) ($_SESSION['csrf_token'] ?? '')) . '" data-link-id="' . (int) $vm['name_link_id'] . '" data-display-name="' . rmmH($vm['display_name'] ?? '') . '" data-hostname="' . rmmH($vm['hostname']) . '" title="Set a custom name" aria-label="Edit the device name"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button> ' : '')
         . (rivetRmmDeviceSubLabel(['display_name' => $vm['display_name'] ?? '', 'hostname' => $vm['hostname']]) !== '' ? '<span class="text-muted small ms-1" title="Hostname">' . rmmH($vm['hostname']) . '</span> ' : '')
+        . $hdr['after_title']
         . '<span class="badge text-bg-' . $col . ' ms-2"><i class="fas ' . $icon . ' me-1" aria-hidden="true"></i>' . rmmH($vm['strip']['label']) . '</span> '
         . '<span class="badge text-bg-light border ms-1"><i class="' . $osIcon . ' me-1" aria-hidden="true"></i>' . $platformName . '</span>'
         . ($vm['pending_approval'] ? ' ' . rivetRmmUiPill('warn', 'Waiting for approval') : '') . ($vm['revoked'] ? ' ' . rivetRmmUiPill('crit', 'Revoked') : '')
         . ($vm['retired'] ? ' ' . rivetRmmUiPill('off', 'Retired') : '')
-        . '<div class="text-muted small mt-1">' . $facts . '</div>' . (!$never && $vm['usable'] ? '<div class="small mt-1" id="rmm-update-line" data-rmm-update hidden></div>' : '') . rivetRmmClockBanner($clockNotice, 'rivetRmmUiTime') . $live . $tagsRow . '</div>'
-        . '<div class="d-flex align-items-center flex-wrap rmm-actions" role="group" aria-label="Device actions" style="gap:6px">' . $actions . '</div></div>' . $banners . $reasons . '</div></section>';
+        . $hdr['facts'] . '<div class="text-muted small mt-1">' . $facts . '</div>' . (!$never && $vm['usable'] ? '<div class="small mt-1" id="rmm-update-line" data-rmm-update hidden></div>' : '') . rivetRmmClockBanner($clockNotice, 'rivetRmmUiTime') . $live . $tagsRow . '</div>'
+        . '<div class="d-flex align-items-center flex-wrap rmm-actions" role="group" aria-label="Device actions" style="gap:6px">' . $actions . $hdr['actions'] . '</div></div>' . $banners . $reasons . ($hdr['foot'] !== '' ? '<div class="asset-devstrip">' . $hdr['foot'] . '</div>' : '') . '</div></section>';
 }
 
 // ------------------------------------------------------------------ overview
@@ -995,16 +1001,43 @@ function rivetRmmUiRunDialog(array $vm, string $csrf): string
 // ------------------------------------------------------------------ panel wrapper
 
 /**
+ * A tab row with the less used tabs under "More". Every tab keeps its own id and pane, so a link with the tab's name still opens it
+ * (Bootstrap marks "More" active when the open tab is inside it).
+ *
+ * @param list<array{id:string,target:string,icon:string,label:string,row:bool,count:int,active:bool,attr?:string,tone?:string}> $tabs
+ */
+function rivetRmmUiTabBar(array $tabs, string $listId = ''): string
+{
+    $button = static function (array $t, string $class): string {
+        return '<button type="button" class="' . $class . ($t['active'] ? ' active' : '') . '" id="' . $t['id'] . '" data-bs-toggle="tab" data-bs-target="#' . $t['target'] . '" role="tab" aria-controls="' . $t['target']
+            . '" aria-selected="' . ($t['active'] ? 'true' : 'false') . '"' . ($t['attr'] ?? '') . '><i class="fas fa-' . $t['icon'] . ' fa-fw me-1" aria-hidden="true"></i>' . $t['label']
+            . ($t['count'] > 0 ? ' <span class="badge text-bg-' . ($t['tone'] ?? 'danger') . ' ms-1">' . (int) $t['count'] . '</span>' : '') . '</button>';
+    };
+    $row = $more = '';
+    $moreCount = 0;
+    foreach ($tabs as $t) {
+        if ($t['row']) {
+            $row .= '<li class="nav-item" role="presentation">' . $button($t, 'nav-link small') . '</li>';
+        } else {
+            $more .= '<li role="presentation">' . $button($t, 'dropdown-item small') . '</li>';
+            $moreCount += $t['count'];
+        }
+    }
+    if ($more !== '') {
+        $row .= '<li class="nav-item dropdown" role="presentation"><button type="button" class="nav-link small dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">More'
+            . ($moreCount > 0 ? ' <span class="badge text-bg-secondary ms-1">' . $moreCount . '</span>' : '') . '</button><ul class="dropdown-menu dropdown-menu-end">' . $more . '</ul></li>';
+    }
+
+    return '<ul class="nav nav-tabs px-3 pt-2 rmm-tabbar asset-tabbar" role="tablist"' . ($listId !== '' ? ' id="' . $listId . '"' : '') . ' aria-label="Device sections">' . $row . '</ul>';
+}
+
+/**
  * The tab card: Overview, Inventory, Jobs. The strip is rendered separately above the page's two columns.
  *
  * @param array<int,string> $userNames
  */
 function rivetRmmUiTabs(array $vm, string $performanceHtml, string $performanceNote, array $userNames, string $csrf, string $csp = ''): string
 {
-    $tab = static fn (string $id, string $icon, string $label, bool $active): string => '<li class="nav-item" role="presentation"><button type="button" class="nav-link small' . ($active ? ' active' : '')
-        . '" id="rmm-tab-' . $id . '" data-bs-toggle="tab" data-bs-target="#rmm-pane-' . $id . '" role="tab" aria-controls="rmm-pane-' . $id . '" aria-selected="' . ($active ? 'true' : 'false')
-        . '"><i class="fas fa-' . $icon . ' me-1" aria-hidden="true"></i>' . $label . '</button></li>';
-
     // RMM Phase 2 and 3 tabs. Each hook returns '' when its sub-switch is off or the viewer may see nothing, and then neither the tab nor the pane is drawn.
     $mysqli = $GLOBALS['mysqli'] ?? null;
     $polHtml = $scrHtml = $alrHtml = '';
@@ -1038,11 +1071,32 @@ function rivetRmmUiTabs(array $vm, string $performanceHtml, string $performanceN
         $secHtml = function_exists('rivetRmmSecurityPanelSection') ? rivetRmmSecurityPanelSection($vm, $mysqli, $csrf) : '';
     }
 
+    // The tabs a technician uses most stay in the row; the rest sit under "More". Alerting joins the row while something is open.
+    $openAlerts = count((array) ($vm['alerts']['open'] ?? []));
+    $tabs = [];
+    foreach ([   // [id, icon, label, shown, in the row, count]
+        ['overview', 'tachometer-alt', 'Overview', true, true, 0],
+        ['patches', 'shield-alt', 'Patches', $patHtml !== '', true, 0],
+        ['software', 'cube', 'Software', $vm['software'] !== null || $swHtml !== '', true, 0],
+        ['remote', 'terminal', 'Remote', $remHtml !== '', true, 0],
+        ['jobs', 'tasks', 'Jobs', true, true, 0],
+        ['security', 'user-shield', 'Security', $secHtml !== '', true, 0],
+        ['alerting', 'bell', 'Alerting', $alrHtml !== '', $openAlerts > 0, $openAlerts],
+        ['inventory', 'microchip', 'Inventory', true, false, 0],
+        ['policy', 'sliders-h', 'Policy and fields', $polHtml !== '', false, 0],
+        ['logs', 'scroll', 'Logs', $logHtml !== '', false, 0],
+        ['changes', 'history', 'Changes', $chgHtml !== '', false, 0],
+        ['autoinstall', 'download', 'Apps with agent', $autoHtml !== '', false, 0],
+        ['hypervisor', 'server', 'Hypervisor', $hvHtml !== '', false, 0],
+    ] as [$id, $icon, $label, $shown, $inRow, $count]) {
+        if ($shown) {
+            $tabs[] = ['id' => 'rmm-tab-' . $id, 'target' => 'rmm-pane-' . $id, 'icon' => $icon, 'label' => $label, 'row' => $inRow, 'count' => $count, 'active' => $id === 'overview'];
+        }
+    }
+
     return '<div class="card card-dark mb-3" id="rmm-panel" data-device-id="' . (int) $vm['device_id'] . '" data-csrf="' . rmmH($csrf) . '" data-post-url="/agent/post/rmm_agent.php" data-output-url="/agent/rmm_job_output.php" '
         . 'data-platform="' . rmmH($vm['platform']) . '" data-offline="' . ($vm['offline'] ? '1' : '0') . '">'
-        . '<div class="card-header p-0 border-bottom-0"><ul class="nav nav-tabs px-3 pt-2 rmm-tabbar" role="tablist" aria-label="RMM device sections">'
-        . $tab('overview', 'tachometer-alt', 'Overview', true) . $tab('inventory', 'microchip', 'Inventory', false) . ($vm['software'] !== null || $swHtml !== '' ? $tab('software', 'cube', 'Software', false) : '') . $tab('jobs', 'tasks', 'Jobs', false)
-        . ($polHtml !== '' ? $tab('policy', 'sliders-h', 'Policy and fields', false) : '') . ($alrHtml !== '' ? $tab('alerting', 'bell', 'Alerting', false) : '') . ($remHtml !== '' ? $tab('remote', 'terminal', 'Remote', false) : '') . ($logHtml !== '' ? $tab('logs', 'scroll', 'Logs', false) : '') . ($patHtml !== '' ? $tab('patches', 'shield-alt', 'Patches', false) : '') . ($chgHtml !== '' ? $tab('changes', 'history', 'Changes', false) : '') . ($autoHtml !== '' ? $tab('autoinstall', 'download', 'Apps with agent', false) : '') . ($hvHtml !== '' ? $tab('hypervisor', 'server', 'Hypervisor', false) : '') . ($secHtml !== '' ? $tab('security', 'user-shield', 'Security', false) : '') . '</ul></div>'
+        . '<div class="card-header p-0 border-bottom-0">' . rivetRmmUiTabBar($tabs) . '</div>'
         . '<div class="px-3 pt-3"><div id="rmm-msg" class="alert d-none mb-0" role="status" aria-live="polite"></div></div>'
         . '<div class="tab-content"><div class="tab-pane active p-3" id="rmm-pane-overview" role="tabpanel" aria-labelledby="rmm-tab-overview" tabindex="0">' . rivetRmmUiOverview($vm, $performanceHtml, $performanceNote) . '</div>'
         . '<div class="tab-pane p-3" id="rmm-pane-inventory" role="tabpanel" aria-labelledby="rmm-tab-inventory" tabindex="0">' . rivetRmmUiInventory($vm) . '</div>'
