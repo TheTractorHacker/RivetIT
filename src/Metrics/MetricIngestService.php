@@ -85,6 +85,44 @@ class MetricIngestService
      */
     public function ingest(array $samples, ?int $integrationId = null): array
     {
+        if ($this->addToCleanedHours || !$samples) {
+            return $this->write($samples, $integrationId);
+        }
+
+        // Data that can come more than once (collector history, pushed samples): for hours whose samples are already cleaned up, nothing would
+        // recognize the repeat and it would be added to the summaries again, so it is dropped. The lock keeps a cleanup out meanwhile.
+        $locked = MetricRollupService::lock($this->mysqli, 10);
+        try {
+            $floor = \ITFlow\Recovery\RecoverySettings::get($this->mysqli, 'metrics_pruned_through');
+            if (!$locked) {
+                // A cleanup is at work: also leave out what it may be removing right now.
+                $days = MetricRetentionService::fromSettings($this->mysqli)->rawRetentionDays();
+                $floor = max($floor, gmdate('Y-m-d H:i:s', time() - $days * 86400 + 3600));
+            }
+            $keep = array_values(array_filter($samples, static fn ($s): bool => !($s instanceof MetricSample) || $floor === '' || $s->sampledAtSql() >= $floor));
+            $result = $this->write($keep, $integrationId);
+        } finally {
+            if ($locked) {
+                MetricRollupService::unlock($this->mysqli);
+            }
+        }
+        $dropped = count($samples) - count($keep);
+        if ($dropped > 0) {
+            $result['rejected'] += $dropped;
+            $result['reject_reasons']['already_cleaned_up'] = $dropped;
+        }
+
+        return $result;
+    }
+
+    /**
+     * Only for a source that never delivers the same data twice: endpoint agent check-ins, where a repeated sequence number is skipped before
+     * it gets here. Their late samples are added to the summaries by the cleanup.
+     */
+    public bool $addToCleanedHours = false;
+
+    private function write(array $samples, ?int $integrationId): array
+    {
         $result = [
             'inserted'       => 0,
             'rejected'       => 0,
