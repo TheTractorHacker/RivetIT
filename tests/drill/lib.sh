@@ -11,7 +11,8 @@ ok() { echo "OK    $*"; }
 fail() { echo "FAIL  $*"; rc=1; }
 M() { mariadb -uroot "$@"; }
 # The app runs on the PHP install.sh put in place (8.5), not whatever "php" a GitHub runner ships with.
-php() { local bin; bin="$(command -v php8.5 || type -P php)"; "$bin" "$@"; }
+php() { local bin; bin="$(command -v php8.5 || type -P php)"; "$bin" -d display_errors=stderr -d error_reporting=E_ERROR "$@"; }
+set -E; trap 'echo "FAILED (exit $?) at ${BASH_SOURCE[0]##*/}:$LINENO: ${BASH_COMMAND%%$'"'"'\n'"'"'*}" >&2' ERR
 
 install_server() {  # install_server <domain> [extra install.sh flags]: the real installer, unattended
   local domain="$1"; shift
