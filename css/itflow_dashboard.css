@@ -18,7 +18,10 @@
   #dash-widgets .card-body:not(.dash-open) .dash-extra { display: none !important; }
 
   /* An empty panel is one line. */
+  #dash-widgets .card.dash-quiet > .card-body > :not(.dash-note) { display: none !important; }
   #dash-widgets .card.dash-empty { height: auto !important; }
   #dash-widgets .card.dash-empty > .card-header { border-bottom: 0; }
   #dash-widgets .card.dash-empty > .card-body { padding-top: 0; padding-bottom: .6rem; font-size: .875rem; }
 }
+
+@media (min-width: 768px) { .dash-note { display: none; } }

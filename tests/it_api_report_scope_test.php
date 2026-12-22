@@ -18,7 +18,7 @@ $clean();
 $q("INSERT INTO user_roles SET role_id=990001, role_name='t-admin', role_description='', role_is_admin=1");
 $q("INSERT INTO user_roles SET role_id=990002, role_name='t-tech', role_description='', role_is_admin=0");
 $q("INSERT INTO user_roles SET role_id=990003, role_name='t-noreports', role_description='', role_is_admin=0");
-foreach ([990001 => 990001, 990002 => 990002, 990003 => 990002, 990004 => 990003] as $uid => $role) {
+foreach ([990001 => 990001, 990002 => 990002, 990003 => 990002, 990004 => 990003, 990005 => 990002] as $uid => $role) {
     $q("INSERT INTO users SET user_id=$uid, user_name='t$uid', user_email='t$uid@example.test', user_password='', user_type=1, user_status=1, user_role_id=$role");
 }
 foreach (['module_reporting', 'module_support'] as $m) {
@@ -43,6 +43,9 @@ $ok(api_report_departments() === null, 'technician without department limits: ev
 $as(990003);
 $ok(api_report_departments() === [17] && api_report_filter('t.ticket_client_id') === ' AND t.ticket_client_id = 17', 'one-department technician: that department only');
 $ok(api_report_client() === 17, 'and the shared report functions get the same limit');
+$q('INSERT INTO user_client_permissions SET user_id=990005, client_id=0');   // rows that name no real department
+$as(990005);
+$ok(api_report_departments() === [0] && api_report_filter('t.ticket_client_id') === ' AND t.ticket_client_id = 0' && api_report_client() === 0, 'rows naming no real department: not every department');
 $as(990004);
 $ok(!api_has_module_permission($mysqli, 990004, 'module_reporting'), 'a technician without report rights is refused');
 $as(990002, null);

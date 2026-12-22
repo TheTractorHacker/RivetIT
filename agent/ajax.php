@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../includes/ticket_access.php';
 
 /*
  * ajax.php
@@ -148,7 +149,7 @@ if (isset($_GET['global_search_live'])) {
             OR ticket_details LIKE '%$query%'
             OR CONCAT(ticket_prefix,ticket_number) LIKE '%$query%'
             OR ticket_number = '$ticket_num_query')
-            $access_permission_query
+            " . ticketAccessSql('tickets.ticket_client_id') . "
         ORDER BY ticket_id DESC LIMIT 5"
     );
     $rows = [];

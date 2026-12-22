@@ -17,6 +17,7 @@ if (isset($_GET['client_id'])) {
 
 // Perms
 enforceUserPermission('module_support');
+require_once dirname(__DIR__) . '/includes/ticket_access.php';
 
 if (!$client_url) {
     // Client Filter
@@ -62,7 +63,7 @@ $sql = mysqli_query($mysqli, "SELECT SQL_CALC_FOUND_ROWS tickets.*, clients.clie
     $rating_query
     $tech_query
     $followup_query
-    $access_permission_query
+    " . ticketAccessSql('tickets.ticket_client_id') . "
     $client_query
     ORDER BY $sort $order LIMIT $record_from, $record_to");
 
@@ -81,7 +82,7 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
     <div class="card-body">
         <?php
         // At-a-glance health, ignoring the filters below: last 90 days, scoped to the department when viewing one.
-        $_cs_scope = $client_url ? "AND ticket_client_id = " . intval($client_id) : '';
+        $_cs_scope = ($client_url ? "AND ticket_client_id = " . intval($client_id) : '') . ticketAccessSql();
         $_cs = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT COUNT(*) AS n, AVG(ticket_csat_rating) AS avg_r, SUM(ticket_csat_rating >= 4) AS happy,
             SUM(ticket_csat_rating <= " . intval($config_ticket_csat_low_rating_threshold) . " AND ticket_status != " . ticketClosedStatusId($mysqli) . ") AS followups
             FROM tickets WHERE ticket_csat_rating IS NOT NULL AND ticket_csat_rated_at >= DATE_SUB(NOW(), INTERVAL 90 DAY) $_cs_scope"));

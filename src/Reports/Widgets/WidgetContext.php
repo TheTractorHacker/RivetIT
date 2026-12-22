@@ -39,6 +39,7 @@ final class WidgetContext
     /** " AND col IN (...)" for this context's departments, or ''. */
     public function scope(string $column): string
     {
-        return ReportScope::clauseFor($this->scope, $column);
+        // Ticket widgets follow the Tickets list, which includes tickets without a department.
+        return substr($column, -16) === 'ticket_client_id' ? ReportScope::ticketClauseFor($this->scope, $column) : ReportScope::clauseFor($this->scope, $column);
     }
 }

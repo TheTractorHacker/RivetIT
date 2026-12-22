@@ -21,6 +21,7 @@ $draft = file_get_contents('js/ticket_draft.js');
 $check(str_contains($draft, 'if (sending || !ed') && str_contains($draft, "if (e.target !== form) { save(); return; }"), 'sending stops the autosave; another form saves the reply first');
 $check(str_contains($draft, "return type === '1' || type === '2' ? type : '0';"), 'an unknown reply type is Internal');
 $check(str_contains(file_get_contents('agent/post/ticket.php'), '$_SESSION[\'ticket_reply_saved\']') && str_contains($src, 'data-saved=') && str_contains($src, 'ticket-reply-unsent-banner'), 'a submitted reply is kept until the server says it was stored');
+$check(str_contains($draft, "'ticket_draft_u' + user + '_' + id") && str_contains($src, 'data-user="<?= (int) $session_user_id ?>"'), 'draft keys carry the person');
 
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

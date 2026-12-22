@@ -188,7 +188,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 $ticket_assigned_to_display = $ticket_assigned_user_name;
                             }
 
-                            $contact_display = empty($contact_name) ? "-" : "<div><a href='contact_details.php?client_id=$client_id&contact_id=$contact_id'>$contact_name</a></div>";
+                            $contact_display = empty($contact_name) ? "<span class='tk-none'>-</span>" : "<div><a href='contact_details.php?client_id=$client_id&contact_id=$contact_id'>$contact_name</a></div>";
 
                             $ticket_category_id = intval($row['ticket_category'] ?? 0);
                             $ticket_category_name = nullable_htmlentities($row['category_name'] ?? '');
