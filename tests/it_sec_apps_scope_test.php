@@ -32,8 +32,8 @@ foreach (['rivetSecAppsKey', 'rivetSecAppsComputers', 'rivetSecAppsRows'] as $fn
 }
 
 mysqli_query($db, 'CREATE TEMPORARY TABLE endpoint_agent_devices (device_id INT, client_id INT, hostname VARCHAR(50), asset_id INT, revoked_at DATETIME NULL, retired_at DATETIME NULL, last_checkin_at DATETIME NULL)');
-mysqli_query($db, 'CREATE TEMPORARY TABLE rmm_patch_available (device_id INT, update_id VARCHAR(120), status VARCHAR(12), current_version VARCHAR(80))');
-mysqli_query($db, 'CREATE TEMPORARY TABLE rmm_vuln_finding (device_id INT, software_name VARCHAR(200), status VARCHAR(10), installed_version VARCHAR(100))');
+mysqli_query($db, 'CREATE TEMPORARY TABLE rmm_patch_available (device_id INT, update_id VARCHAR(120), status VARCHAR(12), current_version VARCHAR(80)) COLLATE utf8mb4_general_ci');
+mysqli_query($db, 'CREATE TEMPORARY TABLE rmm_vuln_finding (device_id INT, software_name VARCHAR(200), status VARCHAR(10), installed_version VARCHAR(100)) COLLATE utf8mb4_general_ci');
 mysqli_query($db, "INSERT INTO endpoint_agent_devices (device_id, client_id, hostname, asset_id, revoked_at, retired_at) VALUES (1, 10, 'MINE-1', 0, NULL, NULL), (2, 20, 'THEIRS-2', 0, NULL, NULL), (3, 10, 'MINE-RETIRED', 0, NULL, NOW()), (4, 0, 'NODEPT-4', 0, NULL, NULL), (5, 10, 'MINE-5', 0, NULL, NULL)");
 mysqli_query($db, "INSERT INTO rmm_patch_available VALUES (1, 'u1', 'available', '1'), (2, 'u1', 'available', '1'), (3, 'u1', 'available', '1'), (2, 'u2', 'available', '1'), (3, 'u3', 'available', '1'), (4, 'u1', 'available', '1')");
 mysqli_query($db, "INSERT INTO rmm_vuln_finding VALUES (1, 'App', 'open', '1'), (2, 'App', 'open', '1'), (5, 'app ', 'open', '1')");

@@ -59,7 +59,10 @@ function rivetSecAppsData(array $ctx, int $clientId): array
     return $out;
 }
 
-/** Names that differ only in case or outer spaces are one app (the database compares them that way too). */
+/**
+ * Names that differ only in case or outer spaces are one app. The database compares the columns directly (so an index can be used); its general_ci collation
+ * already ignores case and trailing spaces, and a spelling with a leading space is its own row from Core, so it is asked for as it is.
+ */
 function rivetSecAppsKey(string $name): string
 {
     return mb_strtolower(trim($name));
@@ -83,14 +86,14 @@ function rivetSecAppsComputers(\mysqli $mysqli, array $items, ?array $clientIds,
         $keys = [];
         foreach ($items as $i) {
             if ($i['source'] === $source) {
-                $keys[] = "'" . mysqli_real_escape_string($mysqli, rivetSecAppsKey($i['key'])) . "'";
+                $keys[] = "'" . mysqli_real_escape_string($mysqli, $i['key']) . "'";
             }
         }
         if ($keys === []) {
             continue;
         }
         $r = mysqli_query($mysqli, "SELECT p.$col AS k, $version AS v, d.device_id, d.client_id, d.hostname, d.asset_id, d.last_checkin_at FROM $table p JOIN endpoint_agent_devices d ON d.device_id = p.device_id
-            WHERE $where AND LOWER(TRIM(p.$col)) IN (" . implode(',', $keys) . ")$scope AND d.revoked_at IS NULL AND d.retired_at IS NULL ORDER BY d.hostname LIMIT " . ($max + 1));
+            WHERE $where AND p.$col IN (" . implode(',', $keys) . ")$scope AND d.revoked_at IS NULL AND d.retired_at IS NULL ORDER BY d.hostname LIMIT " . ($max + 1));
         $n = 0;
         while ($r && ($x = mysqli_fetch_assoc($r))) {
             if (++$n > $max) {
