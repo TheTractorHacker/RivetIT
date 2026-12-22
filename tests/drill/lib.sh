@@ -10,6 +10,8 @@ step() { printf '\n===== %s\n' "$*"; }
 ok() { echo "OK    $*"; }
 fail() { echo "FAIL  $*"; rc=1; }
 M() { mariadb -uroot "$@"; }
+# The app runs on the PHP install.sh put in place (8.5), not whatever "php" a GitHub runner ships with.
+php() { local bin; bin="$(command -v php8.5 || type -P php)"; "$bin" "$@"; }
 
 install_server() {  # install_server <domain> [extra install.sh flags]: the real installer, unattended
   local domain="$1"; shift
@@ -18,7 +20,7 @@ install_server() {  # install_server <domain> [extra install.sh flags]: the real
     --company-name=Drill --country="United States" "$@"
 }
 
-dbname() { php -r 'require $argv[1]; echo $database;' "$app/config.php" 2>/dev/null; }
+dbname() { ( cd "$app/scripts" && php -r 'require "../config.php"; echo $database;' ); }
 
 snapshot() {  # snapshot <prefix>: per-table checksums, objects, upload file hashes, and the secrets read the way the app reads them
   local db; db="$(dbname)"

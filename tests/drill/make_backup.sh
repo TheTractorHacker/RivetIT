@@ -9,7 +9,9 @@ secret="smtp-secret-$(openssl rand -hex 8)"
 step "install.sh: the original server"
 install_server old.example.test
 step "Add data, an upload, an encrypted setting, a vault credential and a backup passphrase"
-db="$(dbname)"
+db="$(dbname)" || true
+[ -n "$db" ] || { echo "could not read the database name from config.php"; command -v php php8.5; php -v; exit 1; }
+echo "database: $db"
 M "$db" --init-command="SET SESSION sql_mode=''" -e "INSERT INTO clients SET client_id = 4242, client_name = 'Drill Client é☃', client_created_at = NOW();
   INSERT INTO contacts SET contact_name = 'Drill Contact', contact_email = 'c@example.test', contact_client_id = 4242, contact_created_at = NOW();
   INSERT INTO tickets SET ticket_prefix = 'T', ticket_number = 7001, ticket_subject = 'Quote \\' \\\\ ; -- drill', ticket_details = 'line one\nline two;\n/*!drill*/', ticket_status = 1, ticket_client_id = 4242, ticket_created_by = 1, ticket_created_at = NOW()"
@@ -27,7 +29,7 @@ step "deploy/backup.sh (from the trusted copy install.sh made)"
 "$tools/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite
 cp -a "$app"/backups/backup-*.tar.gz.enc* "$off/"; cp -a "$app"/backups/*.settings-key "$off/" 2>/dev/null || true
 step "In-app zip (the code behind Admin > Backup)"
-( cd "$app/cron" && sudo -u www-data php -r 'require "../config.php"; require "../includes/inc_set_timezone.php"; require "../functions.php"; require "../includes/backup_cron_settings.php";
+( cd "$app/cron" && sudo -u www-data php8.5 -r 'require "../config.php"; require "../includes/inc_set_timezone.php"; require "../functions.php"; require "../includes/backup_cron_settings.php";
   rivetit_load_backup_cron_settings(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM companies, settings WHERE companies.company_id = settings.company_id AND companies.company_id = 1")));
   define("FROM_POST_HANDLER", true); require "../admin/post/backup.php"; build_backup($mysqli, "manual", dirname(__DIR__) . "/backups");' )
 cp -a "$app"/backups/itflow_*.zip "$off/"
