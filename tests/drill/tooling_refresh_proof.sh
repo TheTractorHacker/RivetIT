@@ -3,6 +3,7 @@
 # for GitHub (a local https server answering as github.com), a real backup and restore, and the PostgreSQL scripts from the real GitHub.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+pkill -x outbound-proxy 2>/dev/null || true   # a GitHub runner may hold port 443 with it (as make_backup.sh does)
 T=/root/proof; mkdir -p "$T"; lib=/usr/local/lib/rivetit
 step "install.sh end to end"
 install_server proof.example.test
