@@ -29,6 +29,7 @@ source "${SCRIPT_DIR}/lib/nginx_login_limit.sh"
 # APP_REPO_URL in includes/branding.php); change both when the project moves.
 REPO_URL="https://github.com/TheTractorHacker/RivetIT.git"
 REPO_BRANCH="production"
+AUTO_TOOLING=1
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 TEMPLATES_DIR="${SCRIPT_DIR}/templates"
 LOG_FILE="/var/log/itflow-install.log"
@@ -191,6 +192,8 @@ Deployment options:
                             serve a self-signed cert directly and leave real
                             TLS for you to configure later (e.g. no public
                             DNS yet). Implies --email is not required.
+  --no-auto-tooling          Do not keep the root-owned tools in step with the app automatically
+                             (they are then refreshed by hand, see deploy/README.md).
   --install-backup-timers    Also install systemd timers for the encrypted
                             backup (deploy/backup.sh, 02:30) and its restore
                             drill (deploy/restore_drill.sh, 03:30), creating
@@ -324,6 +327,7 @@ parse_args() {
             --skip-dependencies) SKIP_DEPENDENCIES=1 ;;
             --skip-tls)          SKIP_TLS=1 ;;
             --install-backup-timers) INSTALL_BACKUP_TIMERS=1 ;;
+            --no-auto-tooling) AUTO_TOOLING=0 ;;
             --with-build-host)   WITH_BUILD_HOST=1 ;;
             --no-build-host)     WITH_BUILD_HOST=0 ;;
             --non-interactive)   NON_INTERACTIVE=1 ;;
@@ -1292,6 +1296,16 @@ install_backup_timers() {
     info "Next: create /etc/itflow/offsite.conf for an off-site copy, and the drill_% database account for the restore drill (docs/RECOVERY_RUNBOOK.md)."
 }
 
+# The root-owned copy of the tools follows the app by itself (deploy/auto-refresh-tooling.sh): fetched from GitHub by root, never from the
+# web folder. Not fatal: without a network or on another branch the tools are refreshed by hand as before.
+enable_tooling_refresh() {
+    [[ "${AUTO_TOOLING}" -eq 1 ]] || { info "Automatic refresh of the root-owned tools: skipped (--no-auto-tooling)."; return 0; }
+    [[ "${REPO_BRANCH}" == "production" || "${REPO_BRANCH}" == "beta" ]] && [[ -d "${APP_DIR}/.git" ]] || return 0
+    bash "${SCRIPT_DIR}/install-trusted-tooling.sh" --web-user="$(detect_web_user)" --app-dir="${APP_DIR}" >/dev/null \
+        && bash /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir="${APP_DIR}" --channel="${REPO_BRANCH}" \
+        || warn "The automatic refresh of the root-owned tools is not on. Later: sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=${APP_DIR} --channel=${REPO_BRANCH}"
+}
+
 install_cron_manager_helper() {
     # Shared with deploy/install-cron-manager.sh (the narrow step for existing hosts): see deploy/lib/cron_manager.sh.
     rivetit_install_cron_manager "${DOMAIN}" "${APP_DIR}" "${SCRIPT_DIR}"
@@ -1715,6 +1729,7 @@ main() {
 
     install_cron_entry
     install_backup_timers
+    enable_tooling_refresh
     install_cron_manager_helper
     local fresh_app=0
     [[ -f "${APP_DIR}/config.php" ]] || fresh_app=1

@@ -13,6 +13,7 @@ continues unchanged.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
 ### Fixed
+- The root-owned restore tools can now follow the app by themselves (one command once per server, automatic for new installs), so updating in the browser no longer leaves a "restore tool is older than the app" warning. The tools come from GitHub, never from the web folder; see deploy/README.md for what that means for security.
 - Backup alert tickets and the RMM asset page show device names and error messages exactly as written.
 - Missing off-site backups are easier to see: the notice on Admin > Backup is now a warning, and Server tasks shows an "Off-site copy" line. Both stay quiet when backups are marked as made outside RivetIT.
 - Docker quick start: the image builds again (it tried to install OPcache, which PHP 8.5 already includes), and the README says that a new install needs HTTPS to sign in.

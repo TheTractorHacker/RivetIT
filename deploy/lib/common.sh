@@ -1053,6 +1053,16 @@ rivetit_extract_deploy_from_commit() {
     return 0
 }
 
+# rivetit_tools_lock: held (shared) by everything that uses the root-owned tools, so that auto-refresh-tooling.sh, which takes it exclusively,
+# never swaps them in the middle of a backup or restore. Nothing to lock on a server without the installed tools.
+rivetit_tools_lock() {
+    local d="/usr/local/lib/rivetit"
+    [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 && -n "${RIVETIT_TRUSTED_DIR:-}" ]] && d="${RIVETIT_TRUSTED_DIR}"
+    [[ -f "${d}/tools.lock" && ! -L "${d}/tools.lock" ]] || return 0
+    exec {RIVETIT_TOOLS_LOCK_FD}<"${d}/tools.lock" || return 0
+    flock -s -w 900 "${RIVETIT_TOOLS_LOCK_FD}" || die "The root-owned tools are being refreshed; try again in a minute."
+}
+
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
 # It goes to syslog/journal (auth.err), to the log the script normally writes, and, for backup.sh, into the app as a FAILED backup
 # run (so Admin > Backup shows it, the failure alert fires and the "backup is stale" age keeps growing). The app step runs as the

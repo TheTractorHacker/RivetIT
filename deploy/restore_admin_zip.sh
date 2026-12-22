@@ -137,6 +137,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 # shellcheck source=./lib/restore_guard.sh
 source "${SCRIPT_DIR}/lib/restore_guard.sh"
 

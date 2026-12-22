@@ -672,3 +672,14 @@ regardless of anything else in that document:
    be force-required per user from the user administration screens (`user_config_force_mfa`). None of
    this is turned on by default for the account `scripts/setup_cli.php` creates; do it as one of the
    first things after logging in for the first time.
+
+## Keeping the root-owned tools in step with the app
+
+`sudo /usr/local/lib/rivetit/deploy/auto-refresh-tooling.sh --enable --app-dir=<app folder> --channel=production|beta` (once per server;
+new installs do it themselves). A root timer then refreshes `/usr/local/lib/rivetit` within about 15 minutes of an app update. It fetches
+from `https://github.com/TheTractorHacker/RivetIT` only; from the app it takes just the commit id, asked as the web user, and installs it only
+if it is on the chosen channel there and newer than what is installed. `--status` shows the state, `--disable` switches it off; changing
+the channel is `--enable` again.
+
+**This makes the GitHub repository part of the server's security**: whoever can push to the channel branch can run code as root on the
+server. Keep two-factor sign-in on the GitHub account and protect the `production` and `beta` branches.
