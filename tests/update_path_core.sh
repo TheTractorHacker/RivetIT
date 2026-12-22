@@ -2,7 +2,8 @@
 # CI-EMPTY-DB. Real update of an installed server to the commit under test: the OLD release's own updater runs (scripts/update_cli.php --update,
 # then --update_db), with real composer downloads and a private MariaDB. Afterwards the RivetCore ON DISK must be the one composer.lock names and
 # the database must be at the newest version. Starting points: the released v26.10.91, beta before PR #197, and a server PR #197 left with the old
-# Core. Then the failures: no network during the package step, and composer killed half way; both are repaired from the web page or the command
+# Core. Then the failures: no network during the package step, and composer stopped (its three half states, and
+# a stand-in composer for the new staged install); all are repaired from the web page or the command
 # line. Needs the full git history and tags, composer, network. Run by the "update-path" CI job.
 set -u
 [ ! -e /etc/rivetit ] || { echo "Refusing: /etc/rivetit exists, this is a real RivetIT host."; exit 2; }
@@ -116,17 +117,55 @@ blocked() {   # $1 name, $2 "web" or "cli" = how it is repaired
   cd "$work" || return 1
 }
 
-killed() {   # composer killed while it is installing
-  install_server killed v26.10.91 || return 1
-  git checkout -q -- vendor/composer vendor/autoload.php && git pull -q --ff-only || return 1
-  export COMPOSER_HOME="$work/killed.composer-home"
-  setsid "$(command -v php)" "$composer_bin" install --no-dev --no-plugins --no-scripts --no-interaction >"$work/killed.kill.log" 2>&1 & local pid=$!
-  unset COMPOSER_HOME
-  while kill -0 $pid 2>/dev/null && ! grep -q -- '- Installing\|- Upgrading' "$work/killed.kill.log"; do sleep 0.02; done
-  kill -KILL -- -$pid 2>/dev/null; ok $? "composer was killed during the install"
-  wait $pid 2>/dev/null
-  [ -n "$(problem)" ]; ok $? "it is seen as unfinished: $(problem)"
-  web_start 8492; finish_in_the_browser; kill "$web"
+# The three states a stopped composer leaves, made by hand so that every run tests the same thing.
+damage() {
+  case "$1" in
+    removed) rm -rf vendor/symfony/polyfill-uuid ;;                                  # a package taken away, the new one not there yet
+    half)    : >vendor/symfony/polyfill-uuid/bootstrap.php; printf '<?php function (' >vendor/symfony/polyfill-uuid/bootstrap.php ;;   # half extracted
+    noload)  rm -f vendor/composer/autoload_real.php ;;                              # stopped before the loader files were written
+  esac
+}
+
+broken() {   # $1 name, $2 how: pages say "being updated" (no 500) and the command line repairs it
+  install_server "$1" v26.10.91 || return 1
+  git checkout -q -- vendor/composer vendor/autoload.php && git pull -q --ff-only && composer_install || return 1
+  local port="$3" out path
+  damage "$2"
+  web_start "$port"
+  for path in login.php agent/tickets.php admin/update.php; do
+    out="$(get "$base/$path")"; [[ "$out" == 503* ]] && grep -q 'update_cli.php --update' "$work/$name.page" && ! grep -qiE 'fatal|uncaught|/tmp/' "$work/$name.page"; ok $? "$path says an update is unfinished ($out)"
+  done
+  ( cd scripts && php update_cli.php --update_db </dev/null ) >"$work/$name.db.log" 2>&1; [ $? -ne 0 ]; ok $? "the database update is refused"
+  ( cd scripts && php update_cli.php --update </dev/null ) >"$work/$name.again.log" 2>&1; ok $? "update_cli.php --update repairs it"
+  [ -z "$(problem)" ] && php -r 'require "vendor/autoload.php";'; ok $? "the autoloader works again $(problem)"
+  out="$(get "$base/login.php")"; [[ "$out" == 200* ]]; ok $? "the sign-in page is back ($out)"
+  if [ "$fails" -ne 0 ]; then tail -15 "$work/$name.again.log"; fi
+  kill "$web"; cd "$work" || return 1
+}
+
+staged() {   # the NEW updater, with a stand-in composer that stops at a fixed point: vendor/ must not change at all
+  install_server staged "$head_sha" || return 1
+  local point out before
+  snapshot() { find vendor -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum; }
+  before="$(snapshot)"
+  cat >"$work/fake-composer.php" <<'PHP'
+<?php
+$v = getenv('COMPOSER_VENDOR_DIR');
+$point = getenv('FAKE_STOP');
+if ($point === 'removed') { exec('rm -rf ' . escapeshellarg("$v/symfony/polyfill-uuid")); }
+if ($point === 'half') { file_put_contents("$v/symfony/polyfill-uuid/bootstrap.php", '<?php function ('); }
+if ($point === 'noload') { unlink("$v/composer/autoload_real.php"); }
+if ($point === 'fails') { echo "network unreachable\n"; exit(1); }
+posix_kill(getmypid(), 9);
+PHP
+  for point in removed half noload fails; do
+    out="$(FAKE_STOP=$point php -r 'require "includes/composer_install.php"; var_export(rivetit_composer_install(getcwd(), $argv[1])["ok"]);' -- "$work/fake-composer.php")"
+    [ "$out" = false ] && [ "$(snapshot)" = "$before" ] && [ ! -e vendor-next ]; ok $? "stopped at '$point': reported, vendor/ unchanged"
+  done
+  printf 'x' >vendor/.marker
+  out="$(php -r 'require "includes/composer_install.php"; var_export(rivetit_composer_install(getcwd())["ok"]);')"
+  [ "$out" = true ] && [ -f vendor/.marker ] && [ ! -e vendor-next ] && [ ! -e vendor-old ] && php -r 'require "vendor/autoload.php";'; ok $? "a good run swaps the folder in and leaves nothing behind"
+  [ -z "$(git status --porcelain --untracked-files=all | grep -v -e '^ M vendor/' -e ' config.php$')" ]; ok $? "the checkout has no new files"
   cd "$work" || return 1
 }
 
@@ -135,6 +174,10 @@ scenario before197 "fbf1350df" || { echo "  FAIL before197 scenario did not run"
 scenario half197 "v26.10.91" half || { echo "  FAIL half197 scenario did not run"; fails=$((fails+1)); }
 echo "== no network, repaired in the browser";      blocked webfix web || { echo "  FAIL webfix did not run"; fails=$((fails+1)); }
 echo "== no network, repaired on the command line"; blocked clifix cli || { echo "  FAIL clifix did not run"; fails=$((fails+1)); }
-echo "== composer killed during the install";       killed || { echo "  FAIL killed did not run"; fails=$((fails+1)); }
+port=8492
+for how in removed half noload; do
+  echo "== composer stopped: $how"; broken "stop_$how" "$how" "$port" || { echo "  FAIL $how did not run"; fails=$((fails+1)); }; port=$((port+1))
+done
+echo "== the new updater installs beside vendor/"; staged || { echo "  FAIL staged did not run"; fails=$((fails+1)); }
 echo "failed: $fails"
 [ "$fails" -eq 0 ]
