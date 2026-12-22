@@ -167,7 +167,27 @@ final class ServerStatus
             $d = count($enc) . ' archive(s), ' . self::bytes($size) . '; newest ' . $this->ago($newest) . '. They are stored on this server, so copy the newest one off-site.';
             $out[] = ($this->now - $newest) > 14 * 86400 ? self::c('warn', 'Encrypted disaster-recovery backups', $d) : self::c('ok', 'Encrypted disaster-recovery backups', $d);
         }
+        $offsite = $this->offsiteCheck();
+        if ($offsite !== null) {
+            $out[] = $offsite;
+        }
         return $out;
+    }
+
+    /** The same answer as the notice on Admin > Backup. Null when it cannot be read. */
+    private function offsiteCheck(): ?array
+    {
+        try {
+            if (\ITFlow\Recovery\OffsiteStatus::externalDeclared($this->db)) {
+                return self::c('ok', 'Off-site copy', 'Marked as made outside RivetIT (Administration → Backups).');
+            }
+
+            return \ITFlow\Recovery\OffsiteStatus::hasRecentCopy($this->db)
+                ? self::c('ok', 'Off-site copy', 'A backup was copied off this server in the last ' . \ITFlow\Recovery\OffsiteStatus::RECENT_DAYS . ' days.')
+                : self::c('warn', 'Off-site copy', 'Backups are only on this server, so losing it loses them too. Set up off-site storage in Administration → Backups, or say there that you copy them yourself.');
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     private function scheduled(): array
