@@ -50,7 +50,7 @@ out="$(bash -c 'set -uo pipefail; source "$1/deploy/lib/common.sh"; rivetit_tool
   as_app_user "$2" sh -c "exit 7" && echo rc=0 || echo "rc=$?"
   echo piped-in | as_app_user "$2" cat
   as_app_user "$2" php8.5 -r "exit(3);" && echo phprc=0 || echo "phprc=$?"
-  as_app_user "$2" sh -c "ls -l /proc/self/fd | grep -c tools.lock"; true' _ "$lib" "$app" 2>&1)"; echo "$out"
+  as_app_user "$2" sh -c "ls -l /proc/self/fd | grep -c tools.lock || true"; true' _ "$lib" "$app" 2>&1)"; echo "$out"
 grep -q '^rc=7$' <<<"$out" && grep -q '^phprc=3$' <<<"$out" && grep -q '^piped-in$' <<<"$out" && grep -q '^0$' <<<"$out" && grep -qv '^fd=none$' <<<"$out" && ok "as_app_user" || fail "as_app_user"
 
 step "a backup while the refresher wants to run, then a restore"
