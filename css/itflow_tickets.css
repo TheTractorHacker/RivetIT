@@ -19,7 +19,10 @@
   .tk-table > tbody > tr.ticket-group-header, .tk-table > tbody > tr.ticket-group-header > td { display: block; }
   .tk-table td.checkbox-column { order: 0; flex: 0 0 auto; }
   .tk-table td.tk-c-num { order: 1; flex: 0 0 auto; }
-  .table-tight.tk-table td.tk-col-subject { order: 2; flex: 1 1 100%; min-width: 0; font-weight: 600; }
+  .table-tight.tk-table td.tk-col-subject { order: 2; flex: 1 1 auto; min-width: 0; font-weight: 600; }   /* beside the number when it fits */
+  .tk-table td.tk-c-who .tk-none { display: none; }
+  /* A full-width break, so status starts its own line even when the subject shares the first one. */
+  .card .table.tk-table > tbody > tr:not(.ticket-group-header)::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
   .tk-table td.tk-c-status { order: 3; }
   .tk-table td.tk-c-prio { order: 4; }
   .tk-table td.tk-c-prio br { display: none; }

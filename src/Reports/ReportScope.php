@@ -65,6 +65,15 @@ final class ReportScope
         return " AND $column IN (" . implode(',', array_map('intval', $ids)) . ')';
     }
 
+    /**
+     * Tickets a restricted person may see: their departments plus tickets without a department (0), the same rule as the Tickets list
+     * and the ticket page (IN (0, <their departments>)). Other records keep clauseFor().
+     */
+    public static function ticketClauseFor(?array $ids, string $column): string
+    {
+        return $ids === null ? '' : self::clauseFor(array_merge([0], $ids), $column);
+    }
+
     /** Is this client visible to the session? */
     public static function allowsClient(int $clientId): bool
     {

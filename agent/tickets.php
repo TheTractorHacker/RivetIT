@@ -155,10 +155,8 @@ if (isset($_GET['tags']) && is_array($_GET['tags']) && !empty($_GET['tags'])) {
 }
 
 // Ticket client access overide - This is the only way to show tickets without a client to agents with restricted client access
-$access_permission_query_overide = '';
-if ($client_access_string) {
-    $access_permission_query_overide = "AND ticket_client_id IN (0,$client_access_string)";
-}
+require_once dirname(__DIR__) . '/includes/ticket_access.php';
+$access_permission_query_overide = ticketAccessSql();
 
 // Main ticket query:
 $query =

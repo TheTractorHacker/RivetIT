@@ -1579,3 +1579,15 @@ document.addEventListener('change', function (e) {
     });
     document.addEventListener('shown.bs.tab', run);
 }());
+
+// Signing out removes this person's reply drafts from the browser, unless a sent reply is still waiting to be confirmed (js/ticket_draft.js).
+document.addEventListener('click', function (e) {
+    var link = e.target.closest && e.target.closest('a[data-draft-user]');
+    if (!link) return;
+    try {
+        var user = link.getAttribute('data-draft-user');
+        var keys = Object.keys(window.localStorage);
+        if (keys.some(function (k) { return k.indexOf('ticket_sent_u' + user + '_') === 0; })) return;
+        keys.filter(function (k) { return k.indexOf('ticket_draft_u' + user + '_') === 0; }).forEach(function (k) { window.localStorage.removeItem(k); });
+    } catch (err) { /* blocked storage */ }
+});

@@ -15,7 +15,10 @@
     var stored = [];
     try { stored = JSON.parse(script.getAttribute('data-saved') || '[]'); } catch (e) { stored = []; }
 
-    var DRAFT = 'ticket_draft_' + id, SENT = 'ticket_sent_' + id;
+    // The keys carry the person: on a shared computer nobody is offered somebody else's text.
+    var user = script.getAttribute('data-user');
+    var DRAFT = 'ticket_draft_u' + user + '_' + id, SENT = 'ticket_sent_u' + user + '_' + id;
+    if (!user) { return; }
     var form = document.getElementById('ticketReplyForm');
     var mine = null;        // the draft this tab last wrote
     var sending = false;    // the reply is on its way: the editor's text must not be saved as a draft again
@@ -97,6 +100,14 @@
             offerUnsent();
         });
     }
+
+    // Text stored before the keys carried a person cannot be told apart, so it is offered to nobody and removed a week after it is first seen.
+    try {
+        var now = Date.now(), stamp = 'ticket_draft_old_keys_seen', first = parseInt(get(stamp) || '0', 10);
+        var old = Object.keys(window.localStorage).filter(function (k) { return /^ticket_(draft|sent)_\d+$/.test(k); });
+        if (old.length && !first) { put(stamp, String(now)); }
+        else if (old.length && now - first > 7 * 86400000) { old.forEach(drop); drop(stamp); }
+    } catch (e) { /* blocked storage */ }
 
     // What the server says it stored is finished with.
     writeSent(sentList().filter(function (x) { return stored.indexOf(x.token) === -1; }));
