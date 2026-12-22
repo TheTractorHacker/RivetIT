@@ -216,6 +216,8 @@ switch (rivetRmmAutoStr('action', 40)) {
         $tgt = (array) $sch['target'];
         $r = (string) $tgt['type'] === 'device' ? $api('POST', [(int) $tgt['id'], 'jobs'], [], $built['body']) : $api('POST', ['runs'], [], $built['body'] + ['target' => ['type' => (string) $tgt['type'], 'id' => (int) $tgt['id']]]);
         $ranUrl = $back . '&ran=1';
+        $waits = rivetRmmScrJobExpiryS($mysqli);
+        $waitNote = $waits > 0 ? ' A computer that is off gets it when it starts, for up to ' . rivetSchedWaitWords($waits) . ' from now.' : '';
         if (!$r['ok']) {
             rivetRmmAutoDone($r, '', $ranUrl);
         }
@@ -224,7 +226,7 @@ switch (rivetRmmAutoStr('action', 40)) {
             rivetRmmAutoDone($r, 'This run needs a second person to approve it before anything runs (' . $n . ' device' . ($n === 1 ? '' : 's') . '). It is waiting under Approvals.', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         if ((string) $tgt['type'] === 'device') {
-            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.', $ranUrl);
+            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.' . $waitNote, $ranUrl);
         }
         $d = (array) $r['data'];
         $msg = (int) ($d['created'] ?? 0) . ' job' . ((int) ($d['created'] ?? 0) === 1 ? '' : 's') . ' queued for ' . (int) ($d['device_count'] ?? 0) . ' device' . ((int) ($d['device_count'] ?? 0) === 1 ? '' : 's') . '.';
@@ -232,7 +234,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if ($skipped > 0) {
             $msg .= ' ' . $skipped . ' skipped' . (!empty($d['errors'][0]) ? ': ' . implode('; ', array_map('strval', array_slice((array) $d['errors'], 0, 3))) : '.');
         }
-        rivetRmmAutoDone($r, $msg, $ranUrl);
+        rivetRmmAutoDone($r, $msg . $waitNote, $ranUrl);
 
     case 'schedule_newest_version':
         // The normal save of a schedule with only the version changed: Core decides about approval again, asks for the explicit confirmation of a destructive

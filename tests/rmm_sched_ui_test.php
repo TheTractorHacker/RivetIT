@@ -38,7 +38,14 @@ lacks('More options starts closed', $new, '<details id="sch-more" open');
 lacks('Advanced starts closed for a simple schedule', $new, '<details class="mt-3" id="sch-adv" open');
 has('offline wait prefilled with 23', $new, 'id="sch_exp" name="expires_h" value="23"');
 has('and says why not 24', $new, 'is then skipped');
-has('daylight saving told honestly', $new, 'one hour earlier or later by the clock until you open this schedule and save it again');
+has('daylight saving told honestly', $new, 'When daylight saving changes, this runs one hour earlier or later until you set the time again.');
+lacks('and not the untrue "save it again"', $new, 'save it again');
+lacks('no (pinned) in the label', $new, '(pinned)');
+lacks('no tick box for a script that is not destructive', $new, 'name="confirm"');
+$dch = $choices; $dch[0]['script']['destructive'] = 1;
+$dn = rivetRmmScrScheduleForm(null, $dch, $scope, 'tok', null, ['group_counts' => $counts, 'now' => $winter]);
+has('tick box for a destructive script', $dn, 'id="sch_conf_7" name="confirm"');
+has('short line about who reads the text', $new, 'Everyone who may run saved scripts can read the script text.');
 has('the sentence', $new, 'Runs every day at 05:00 on the group Shop kiosks (12 devices). Computers that are off get it when they start, up to 23 hours later.' === '' ? '' : 'Runs every day at 05:00 on the group Shop kiosks. Computers that are off get it when they start, up to 23 hours later.');
 has('next three runs in local time', $new, 'Mon 2027-01-11 05:00 CST; Tue 2027-01-12 05:00 CST; Wed 2027-01-13 05:00 CST');
 lacks('nothing shown for the later startup box', $new, 'Also when a computer starts');
@@ -83,6 +90,10 @@ has('draft time', $dr, 'name="at" value="06:30"');
 has('draft day', $dr, 'id="sch_day_2" value="2" checked');
 lacks('draft does not prefill 23 over the typed empty wait', $dr, 'name="expires_h" value="23"');
 
+// after the clocks change a saved UTC time shows an hour later (the shifted time): the page tells that, it does not pretend to remember 05:00
+$spring = new DateTimeImmutable('2027-03-20 12:00:00', new DateTimeZone('UTC'));
+has('a schedule saved in winter opens at the shifted local time', rivetRmmScrScheduleForm($sched, $choices, $scope, 'tok', null, ['group_counts' => $counts, 'now' => $spring]), 'name="at" value="06:00"');
+
 // ---- list and details: local time next to UTC
 t('cadence daily', rivetRmmScrCadence($sched, $winter), 'Every day at 05:00 CST (11:00 UTC)');
 t('cadence weekdays', rivetRmmScrCadence($wk, $winter), 'Every Monday, Wednesday and Friday at 21:00 CST (03:00 UTC)');
@@ -105,6 +116,7 @@ has('destructive needs the explicit tick', $destr, 'data-rmm-confirm-check="I co
 has('with the field the tick fills in', $destr, 'name="confirm" value=""');
 has('Run as System is in the dialog', $run, 'System');
 has('the timeout is in the dialog', $run, '15 minutes');
+has('the wait time of Core is in the dialog', rivetRmmScrRunNowForm($sched, ['destructive' => false], $scope, $counts, 'tok', 86400), 'for up to 24 hours from now');
 lacks('no inline handler', $run, ' onclick');
 lacks('the returned page asks for no script text', $run, 'body');
 

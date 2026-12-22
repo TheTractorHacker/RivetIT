@@ -845,9 +845,9 @@ function rivetRmmScrVersionsCard(array $vm, array $ctx): string
 /** The reminder about who can read a script's text (CORE-DS-37: whoever may run saved scripts reads it, here and through the API). */
 function rivetRmmScrTextNotice(): string
 {
-    return '<div class="alert alert-warning d-flex gap-2" role="note" id="scr-text-notice"><i class="fas fa-eye mt-1" aria-hidden="true"></i><div><strong>Everyone who may run saved scripts can read the script text.</strong> '
+    return '<div class="alert alert-warning" role="note" id="scr-text-notice"><i class="fas fa-eye me-1" aria-hidden="true"></i><strong>Everyone who may run saved scripts can read the script text.</strong> '
         . 'It is stored as written (not encrypted), and it is shown on this page and returned by the API to every technician whose role has the permission to run saved scripts, not only to the people who may edit scripts. '
-        . 'Do not put passwords, keys or tokens in the text unless everyone with that permission may see them. Use a secret parameter instead: its value is never stored in the script or in the job.</div></div>';
+        . 'Do not put passwords, keys or tokens in the text unless everyone with that permission may see them. Use a secret parameter instead: its value is never stored in the script or in the job.</div>';
 }
 
 function rivetRmmScrScriptPage(array $vm, array $ctx): string
@@ -1039,6 +1039,12 @@ function rivetRmmScrSchedulesView(array $ctx, array $get): array
     return $vm;
 }
 
+/** How long a job made by "Run now" waits for a computer that is off: Core's setting `job_expiry_s` (the run API takes no expiry of its own; a timetable run uses the schedule's own wait). */
+function rivetRmmScrJobExpiryS(\mysqli $mysqli): int
+{
+    return (int) (rivetRmmModule($mysqli)->settings()->get()['job_expiry_s'] ?? 0);
+}
+
 /** The device groups the user may see with the number of their devices (the groups the "Where" list offers first). @return array<int,array{name:string,count:int}> */
 function rivetRmmScrGroupCounts(array $ctx): array
 {
@@ -1056,7 +1062,7 @@ function rivetRmmScrScheduleDetail(array $ctx, array $get): array
 {
     $id = (int) ($get['schedule_id'] ?? 0);
     $vm = ['id' => $id, 'schedule' => null, 'runs' => [], 'history' => [], 'error' => '', 'status' => 200, 'scope' => [], 'device' => (int) ($get['device_id'] ?? 0), 'page' => max(1, (int) ($get['page'] ?? 1)),
-        'script' => null, 'versions' => [], 'edit' => !empty($get['edit']), 'new' => !empty($get['new']) && $id === 0, 'scripts' => [], 'ran' => !empty($get['ran']), 'group_counts' => [], 'prefill' => []];
+        'script' => null, 'versions' => [], 'edit' => !empty($get['edit']), 'new' => !empty($get['new']) && $id === 0, 'scripts' => [], 'ran' => !empty($get['ran']), 'group_counts' => [], 'prefill' => [], 'job_expiry_s' => 0];
     $vm['scope'] = rivetRmmAutoScopeData($ctx['mysqli'], $ctx['uid']);
     // the form values of a save that was refused (put in the session by the handler), shown once
     $vm['draft'] = null;
@@ -1088,6 +1094,7 @@ function rivetRmmScrScheduleDetail(array $ctx, array $get): array
         return $vm;
     }
     $vm['schedule'] = $r['data']['schedule'];
+    $vm['job_expiry_s'] = rivetRmmScrJobExpiryS($ctx['mysqli']);
     if ($vm['edit'] || (string) $vm['schedule']['target']['type'] === 'group') {
         $vm['group_counts'] = rivetRmmScrGroupCounts($ctx);   // one count per group: only where the page shows them
     }
@@ -1302,7 +1309,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         $sid = (int) $c['script']['script_id'];
         $sopts .= '<option value="' . $sid . '"' . ($sid === $selScript ? ' selected' : '') . '>' . rmmH($c['script']['name'] . ' (' . rivetRmmScrLanguage((string) $c['script']['language']) . ')') . '</option>';
     }
-    $o .= '<div class="col-12"><h2 class="h6 mb-0 mt-2">What</h2></div><div class="col-md-6"><label class="form-label" for="sch_script">Script</label><select class="form-select select2" id="sch_script" name="library_script_id">' . $sopts . '</select></div>';
+    $o .= '<div class="col-12"><h2 class="h6 mb-0 mt-2">What</h2></div><div class="col-md-6"><label class="form-label" for="sch_script">Script</label><select class="form-select select2" id="sch_script" name="library_script_id">' . $sopts . '</select><div class="form-text">Everyone who may run saved scripts can read the script text.</div></div>';
     $vers = '';
     $params = '';
     foreach ($choices as $c) {
@@ -1315,7 +1322,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
             $vo .= '<option value="' . (int) $v['version'] . '"' . ((int) $v['version'] === $pinned ? ' selected' : '') . '>Version ' . (int) $v['version'] . ((int) $v['version'] === $cur ? ' (current)' : '') . '</option>';
         }
         $warn = $isSel && $pinned < $cur ? '<div class="form-text text-warning-emphasis"><i class="fas fa-info-circle me-1" aria-hidden="true"></i>A newer version (' . $cur . ') exists. This schedule keeps running version ' . $pinned . ' until you choose the newer one.</div>' : '';
-        $vers .= '<div class="col-md-6" data-rmm-when="#sch_script=' . $sid . '"><label class="form-label" for="sch_ver_' . $sid . '">Version to run (pinned)</label><select class="form-select select2" id="sch_ver_' . $sid . '" name="script_version">' . $vo . '</select>'
+        $vers .= '<div class="col-md-6" data-rmm-when="#sch_script=' . $sid . '"><label class="form-label" for="sch_ver_' . $sid . '">Version to run</label><select class="form-select select2" id="sch_ver_' . $sid . '" name="script_version">' . $vo . '</select>'
             . '<div class="form-text">The current version is ' . $cur . '. A later edit of the script never changes what this schedule runs.</div>' . $warn . '</div>';
         $pv = [];
         foreach ($c['versions'] as $v) {
@@ -1325,6 +1332,14 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         }
         $params .= '<div data-rmm-when="#sch_script=' . $sid . '">' . ($pv === [] ? '' : '<h6 class="mt-2">Parameters</h6>') . rivetRmmScrParamInputs($pv, 'sch_p' . $sid, $isSel ? (array) $s['params'] : [], true, true)
             . ($pv === [] ? '' : '<div class="form-text">Parameters shown are those of version ' . $pinned . '.</div>') . '</div>';
+    }
+    $confirms = '';
+    foreach ($choices as $c) {
+        if (!empty($c['script']['destructive'])) {   // the tick box exists only for a destructive script
+            $sid = (int) $c['script']['script_id'];
+            $confirms .= '<div class="col-md-6" data-rmm-when="#sch_script=' . $sid . '"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_conf_' . $sid . '" name="confirm" value="1">'
+                . '<label class="form-check-label" for="sch_conf_' . $sid . '">This script is destructive. I confirm it may run unattended on this schedule</label></div></div>';
+        }
     }
     $o .= $vers . '<div class="col-12">' . $params . '</div>';
 
@@ -1372,8 +1387,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         . '<label class="visually-hidden" for="sch_ivu">Unit</label><select class="form-select" id="sch_ivu" name="interval_unit">' . $units . '</select></div><div class="form-text">At least 1 minute, at most 30 days.</div></div>'
         . '<div class="col-sm-6 col-md-3" data-sch-panel="interval"><label class="form-label" for="sch_start">' . ($new ? 'First run in, minutes' : 'Restart the clock: first run in, minutes') . '</label><input class="form-control" type="number" min="0" id="sch_start" name="start_in_min" value="' . rmmH($st['start_in_min']) . '" placeholder="' . ($new ? 'one interval' : 'leave empty to keep') . '">'
         . '<div class="form-text">' . ($new ? 'Empty means after one interval.' : 'Only fill this in to change when it runs next.') . '</div></div>'
-        . '<div class="col-12" data-sch-panel="daily,weekdays,monthly"><div class="form-text" id="sch_dst">Times are in the company time zone (' . rmmH($tz) . '). Core keeps the timetable in UTC, so the time is saved as a UTC time. '
-        . 'When daylight saving time starts or ends, the computers run one hour earlier or later by the clock until you open this schedule and save it again.</div></div>';
+        . '<div class="col-12" data-sch-panel="daily,weekdays,monthly"><div class="form-text" id="sch_dst">Times are in the company time zone (' . rmmH($tz) . '). When daylight saving changes, this runs one hour earlier or later until you set the time again.</div></div>';
     // the later "Also when a computer starts" tick box and a real time zone go here, when Core has them (rivetRmmScrScheduleCaps): nothing is shown until then
     if ($caps['run_on_start'] || $caps['time_zone']) {
         $o .= '<div class="col-12" id="sch-when-extra"></div>';
@@ -1415,7 +1429,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         . '<div class="form-text">A computer that was off gets the run when it starts, until this time has passed since the run was due. For a daily schedule 23 hours is right: 24 would run into the next day\'s run, which is then skipped.</div></div>'
         . '</div></details></div>'
         . '<div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_en" name="enabled" value="1"' . (($s['enabled'] ?? true) ? ' checked' : '') . '><label class="form-check-label" for="sch_en">Enabled (untick to save it paused)</label></div></div>'
-        . '<div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_conf" name="confirm" value="1"><label class="form-check-label" for="sch_conf">If the script is destructive: I confirm it may run unattended on this schedule</label></div></div>'
+        . $confirms
         . '<div class="col-12"><div class="alert alert-info small py-2 mb-0" role="note"><i class="fas fa-user-check me-1" aria-hidden="true"></i>A schedule whose script needs approval, or whose target is larger than the approval limit, is saved but does not run until a second person approves it.</div></div>'
         . '<div class="col-12"><button type="submit" class="btn btn-primary"><i class="fas fa-save me-1" aria-hidden="true"></i>' . ($new ? 'Create schedule' : 'Save schedule') . '</button> <a class="btn btn-outline-secondary" href="' . $self . '">Cancel</a></div>'
         . '</div></form>';
@@ -1458,7 +1472,7 @@ function rivetRmmScrRunNowBody(array $s, array $schema, bool $confirm): array
  * @param array<string,mixed> $s the schedule row
  * @param array<string,mixed>|null $script the script row (for the destructive flag)
  */
-function rivetRmmScrRunNowForm(array $s, ?array $script, array $scope, array $groupCounts, string $csrf): string
+function rivetRmmScrRunNowForm(array $s, ?array $script, array $scope, array $groupCounts, string $csrf, int $expiryS = 0): string
 {
     $id = (int) $s['schedule_id'];
     $type = (string) $s['target']['type'];
@@ -1474,7 +1488,7 @@ function rivetRmmScrRunNowForm(array $s, ?array $script, array $scope, array $gr
     if ((int) ($s['timeout_s'] ?? 0) > 0) {
         $facts[] = ['Timeout', rivetRmmScrSecondsWords((int) $s['timeout_s'])];
     }
-    $note = 'This runs the script now, once. The schedule itself does not change: it still runs at its normal times. A computer that is off gets the job when it starts, until the job expires.'
+    $note = 'This runs the script now, once. The schedule itself does not change: it still runs at its normal times. A computer that is off gets the job when it starts' . ($expiryS > 0 ? ', for up to ' . rivetSchedWaitWords($expiryS) . ' from now' : ', until the job expires') . '.'
         . (!$s['enabled'] ? ' This schedule is paused; running it now does not resume it.' : '')
         . ($destructive ? ' This script is marked destructive: it changes or removes things on the computers.' : '');
     $sentence = 'Run the script "' . $name . '", version ' . (int) $s['script_version'] . ', now on ' . $label . '.';
@@ -1530,7 +1544,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
         $acts .= ' <a class="btn btn-sm btn-outline-secondary" href="' . $self . '?schedule_id=' . $id . '&amp;edit=1">Edit</a>';
         if ($s['approved']) {
             if (empty($vm['script']['retired']) && $vm['script'] !== null) {
-                $acts .= ' ' . rivetRmmScrRunNowForm($s, $vm['script'], $vm['scope'], $vm['group_counts'], $csrf);
+                $acts .= ' ' . rivetRmmScrRunNowForm($s, $vm['script'], $vm['scope'], $vm['group_counts'], $csrf, (int) $vm['job_expiry_s']);
             }
             $acts .= ' ' . rivetRmmAutoActionForm(RIVET_RMM_SCR_HANDLER, 'toggle_schedule', ['schedule_id' => $id, 'enabled' => $s['enabled'] ? '0' : '1'], $csrf, $self . '?schedule_id=' . $id, $s['enabled'] ? 'Pause' : 'Resume', 'btn btn-sm btn-outline-secondary');
         }

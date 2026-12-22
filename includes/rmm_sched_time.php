@@ -9,7 +9,7 @@
  * database, so it is unit tested without one.
  *
  * Honest limit: the cron expression is fixed in UTC. The conversion uses the offset in force at the next run, so when daylight saving time starts or ends the
- * computers run one hour earlier or later by the wall clock until the schedule is saved again (opening it shows the shifted time). A rule of "which UTC day is it"
+ * computers run one hour earlier or later by the wall clock until the time is set again (opening it shows the shifted time). A rule of "which UTC day is it"
  * is handled: a local 01:00 in New York is 06:00 UTC the same day, a local 21:00 is 02:00 UTC the NEXT day, and a weekday list moves with it.
  */
 
