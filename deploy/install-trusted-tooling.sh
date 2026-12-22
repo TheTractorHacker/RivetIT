@@ -165,18 +165,18 @@ else
     rivetit_record_web_user "${WEB_USER}" "${DEST}" || exit 1
 fi
 # The update git guard (IT-DS-twin-RR2) refuses to run git when .git or its config is not owned by the update user or is group/other-writable.
-# This always PRINTS what would change; it changes it only with --fix-git-perms (and only when run as root).
+# This only reports; --fix-git-perms (root) replaces .git with a clean copy (repair-git.sh).
 APP="${APP_ARG:-$(dirname "${SRC}")}"
 if [[ -d "${APP}/.git" && -f "${APP}/scripts/update_cli.php" ]]; then
     GOWNER="$(stat -c '%U' -- "${APP}/scripts/update_cli.php")"
     mapfile -t BADGIT < <(find -P "${APP}/.git" \( ! -user "${GOWNER}" -o -perm /022 \) ! -type l -print 2>/dev/null | head -n 2000)
     if [[ "${#BADGIT[@]}" -gt 0 ]]; then
         echo "Git guard: ${#BADGIT[@]}+ entries under ${APP}/.git are not owned by '${GOWNER}' or are group/other-writable (Update App and update.sh will refuse)."
-        echo "  Would run: chown -R -h ${GOWNER} '${APP}/.git' && find -P '${APP}/.git' ! -type l -exec chmod go-w {} +"
+        # Never chown or chmod it: that would make whatever another account wrote into it look trusted. repair-git.sh replaces it instead.
         if [[ "${FIX_GIT}" -eq 1 && "${EUID}" -eq 0 ]]; then
-            chown -R -h "${GOWNER}" "${APP}/.git" && find -P "${APP}/.git" ! -type l -exec chmod go-w {} + && echo "  Done."
+            bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/repair-git.sh" --app-dir="${APP}" || echo "  Not repaired (see above)."
         else
-            echo "  Not changed. Re-run as root with --fix-git-perms to apply it."
+            echo "  To replace it with a clean copy from the official repository: sudo ${DEST}/deploy/repair-git.sh --app-dir=$(printf '%q' "${APP}")"
         fi
     else
         echo "Git guard: ${APP}/.git is owned by '${GOWNER}' and not group/other-writable."
