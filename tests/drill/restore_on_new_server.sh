@@ -9,6 +9,8 @@ off="${1:?kept-off-server folder}"; how="${2:?script-archive|script-zip|one-comm
 chmod 600 "$off"/*passphrase
 archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
 
+kf=(); if [ -f "$off/keys.json" ]; then kf=(--key-file="$off/keys.json"); fi
+
 refuses() {  # refuses <label> <command...>: fails, says why, and leaves the target exactly as it was
   local label="$1"; shift
   snapshot /tmp/untouched.before; local cfg; cfg="$(sha256sum "$app/config.php")"
@@ -27,9 +29,9 @@ else
   step "install.sh: a new, empty server"
   install_server new.example.test
   if [ "$how" = script-archive ]; then
-    r=("$tools/restore.sh" --app-dir="$app" --backup="$archive" --key-file="$off/keys.json" --confirm-restore --no-pre-restore-backup-confirmed); good="$off/passphrase"
+    r=("$tools/restore.sh" --app-dir="$app" --backup="$archive" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed); good="$off/passphrase"
   else
-    r=("$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" --key-file="$off/keys.json" --confirm-restore --no-pre-restore-backup-confirmed); good="$off/zip-passphrase"
+    r=("$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed); good="$off/zip-passphrase"
   fi
   step "A wrong and a missing passphrase"
   refuses "wrong passphrase" "${r[@]}" --passphrase-file="$off/wrong-passphrase"

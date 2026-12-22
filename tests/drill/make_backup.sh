@@ -33,6 +33,7 @@ step "In-app zip (the code behind Admin > Backup)"
   rivetit_load_backup_cron_settings(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM companies, settings WHERE companies.company_id = settings.company_id AND companies.company_id = 1")));
   define("FROM_POST_HANDLER", true); require "../admin/post/backup.php"; build_backup($mysqli, "manual", dirname(__DIR__) . "/backups");' )
 cp -a "$app"/backups/itflow_*.zip "$off/"
-cp -a /etc/rivetit/keys.json "$off/keys.json"
+# install.sh does not create a key file; an administrator may have (docs/KEY_MANAGEMENT.md). Keep a copy when there is one.
+if [ -f /etc/rivetit/keys.json ]; then cp -a /etc/rivetit/keys.json "$off/keys.json"; echo "NOTE  a key file exists and was kept off the server"; else echo "NOTE  install.sh left no /etc/rivetit/keys.json: there is no key file to keep"; fi
 ls -l "$off"
 [ $rc -eq 0 ]
