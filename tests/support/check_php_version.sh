@@ -3,27 +3,45 @@
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/../.." || exit 2
 
-# The highest minimum among composer.json's own require.php and every locked (non-dev) package's: what vendor's platform check enforces.
-need="$(php -r '
-    $min = static function (string $c): ?string {
-        if (!preg_match_all("/(?:>=|\^|~)\s*(\d+\.\d+)/", $c, $m)) { return null; }
-        usort($m[1], "version_compare");
-        return $m[1][0];
-    };
-    $packages = json_decode(file_get_contents("composer.lock"), true)["packages"];
-    $packages[] = json_decode(file_get_contents("composer.json"), true);
-    $need = [];
-    foreach ($packages as $p) { if (($v = $min((string) ($p["require"]["php"] ?? ""))) !== null) { $need[] = $v; } }
-    usort($need, "version_compare");
-    echo end($need);
-')"
 have="$(sed -n -E 's/^PHP_VERSION="([0-9]+\.[0-9]+)".*/\1/p' deploy/install.sh | head -n 1)"
-[[ -n "$need" ]] || { echo "composer.json / composer.lock: no PHP requirement found"; exit 1; }
 [[ -n "$have" ]] || { echo "deploy/install.sh: no PHP_VERSION=\"x.y\" line found"; exit 1; }
 
-rc=0
+# Every constraint (composer.json and each locked non-dev package: what vendor's platform check enforces) must allow PHP x.y.0, judged by
+# Composer's own version library. Prints what does not, and the highest lower bound (for the files that name a version).
+composer_phar=""
+for c in ${COMPOSER_PHAR:-} $(type -aP composer); do
+    if head -c 4096 "$c" | grep -q '__HALT_COMPILER\|Phar::mapPhar'; then composer_phar="$(readlink -f "$c")"; break; fi
+done
+[[ -n "$composer_phar" ]] || { echo "composer (phar) not found; set COMPOSER_PHAR"; exit 1; }
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+cp "$composer_phar" "$tmp/composer.phar"   # phar:// needs the extension
+need="$(php -r '
+    require "phar://" . $argv[1] . "/vendor/autoload.php";
+    $json = json_decode(file_get_contents("composer.json"), true);
+    $all = json_decode(file_get_contents("composer.lock"), true)["packages"];
+    $all[] = ["name" => "composer.json"] + $json;
+    $parser = new Composer\Semver\VersionParser();
+    $lowest = [];
+    $bad = 0;
+    foreach ($all as $p) {
+        $c = $p["require"]["php"] ?? null;
+        if ($c === null) { continue; }
+        if (!Composer\Semver\Semver::satisfies($argv[2] . ".0", $c)) {
+            fwrite(STDERR, "deploy/install.sh installs PHP {$argv[2]} but {$p["name"]} requires \"$c\"\n");
+            $bad = 1;
+        }
+        $v = $parser->parseConstraints($c)->getLowerBound()->getVersion();
+        $lowest[] = implode(".", array_slice(explode(".", $v), 0, 2));
+    }
+    usort($lowest, "version_compare");
+    echo end($lowest);
+    exit($bad);
+' "$tmp/composer.phar" "$have")"
+bad=$?
+[[ -n "$need" ]] || { echo "composer.json / composer.lock: no PHP requirement found"; exit 1; }
+
+rc=$bad
 older() { [[ "$1" != "$need" && "$(printf '%s\n%s\n' "$1" "$need" | sort -V | head -n 1)" == "$1" ]]; }
-older "$have" && { echo "deploy/install.sh installs PHP $have but composer requires $need"; rc=1; }
 
 # Versions written out elsewhere in what gets installed: socket paths, package and image names.
 shopt -s nullglob
