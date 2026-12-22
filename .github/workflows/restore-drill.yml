@@ -118,9 +118,8 @@ jobs:
           - { code: this, how: zip }
           - { code: this, how: wizard }
           - { code: released, how: zip }
-          - { code: released, how: archive }
           - { code: beta, how: zip }
-          - { code: beta, how: archive }
+          # released and beta deploy/backup.sh cannot back up a PostgreSQL store, so they have only the in-app zip to restore
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

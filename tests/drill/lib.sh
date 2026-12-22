@@ -36,7 +36,7 @@ install_server() {  # install_server <domain> [extra install.sh flags]: the real
 # (this | released | beta) and DRILL_SHA (that code's commit, from the job's own checkout) must be set; anything else fails the job.
 identity() {  # identity <label>
   local version sha srcsha tag f bad=0
-  version="$(sed -n "s/.*define('APP_VERSION', *'\([^']*\)').*/\1/p" "$app/includes/app_version.php")"
+  version="$(grep APP_VERSION "$app/includes/app_version.php" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1)"
   sha="$(sudo -u www-data git -c safe.directory="$app" -C "$app" rev-parse HEAD 2>/dev/null || true)"
   srcsha="$(git -c safe.directory="$src" -C "$src" rev-parse HEAD 2>/dev/null || true)"
   echo "IDENT $1: job expects '${DRILL_CODE:?DRILL_CODE is not set}' at ${DRILL_SHA:?DRILL_SHA is not set}; installed app is version ${version:-?} commit ${sha:-?}"
