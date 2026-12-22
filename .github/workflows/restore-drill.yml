@@ -54,6 +54,53 @@ jobs:
           sudo tar -C /root -xf offline.tar
           sudo env GITHUB_ACTIONS=true tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
 
+  # What works TODAY with the released code on both servers (backups cannot move to a server with another database user).
+  released-old-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: production
+          path: released
+      - name: Released install.sh, the grant, data, both kinds of backup
+        run: |
+          mv released "$RUNNER_TEMP/released"
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+          sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-released
+          path: offline.tar
+          retention-days: 1
+          overwrite: true
+
+  released-new-server:
+    needs: released-old-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: production
+          path: released
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drill-released
+      - name: Released scripts, same database name and user
+        run: |
+          mv released "$RUNNER_TEMP/released"
+          sudo tar -C /root -xf offline.tar
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 tests/drill/restore_on_new_server.sh /root/offline same-db-name
+
   restore-safety-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 45

@@ -5,6 +5,7 @@
 #   one-command                 : install.sh --restore-from=<zip> --restore-passphrase-file=..., which takes no key file.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+pkill -x outbound-proxy 2>/dev/null || true   # a GitHub-runner process that can hold port 443 and stop nginx from binding it
 off="${1:?kept-off-server folder}"; how="${2:?script-archive|script-zip|one-command}"
 chmod 600 "$off"/*passphrase
 archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
@@ -20,7 +21,23 @@ refuses() {  # refuses <label> <command...>: fails, says why, and leaves the tar
   [ "$(sha256sum "$app/config.php")" = "$cfg" ] && ok "$label: config.php unchanged" || fail "$label: config.php changed"
 }
 
-if [ "$how" = newer-backup ]; then
+if [ "$how" = same-db-name ]; then
+  # The workaround for today's released scripts: a new server whose database name and user equal the old server's.
+  step "Where the old names can be read when the old server is gone"
+  echo "NOTE  archive file name: $(basename "$archive")"
+  echo "NOTE  in-app zip, first definer: $(unzip -p "$zip" db.sql 2>/dev/null | grep -m1 -o 'DEFINER=[^ ]*' || echo '(db.sql not readable without the passphrase)')"
+  step "install.sh on the new server with the old database name"
+  old=old_example_test
+  install_server new.example.test --db-name="$old"
+  step "Restore with deploy/restore.sh"
+  if timed "restore.sh" "$tools/restore.sh" --app-dir="$app" --backup="$archive" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/passphrase"; then
+    snapshot /tmp/after; compare "$off/before" /tmp/after "same db name, restore.sh"; signin new.example.test "same db name, restore.sh"
+  else fail "same db name: restore.sh failed"; fi
+  step "Restore the in-app zip with deploy/restore_admin_zip.sh"
+  if timed "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase"; then
+    snapshot /tmp/after2; compare "$off/before" /tmp/after2 "same db name, zip"; signin new.example.test "same db name, zip"
+  else fail "same db name: restore_admin_zip.sh failed"; fi
+elif [ "$how" = newer-backup ]; then
   # A backup from a NEWER release restored onto older code (beta backup, production install) must be refused before anything changes.
   step "install.sh: a new server whose code is older than the backup"
   install_server new.example.test

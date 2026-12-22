@@ -3,11 +3,13 @@
 # keeps off the server (archives, passphrases, key file) plus a "before" picture in $1.
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+pkill -x outbound-proxy 2>/dev/null || true
 off="${1:?output folder}"; mkdir -p "$off"; chmod 700 "$off"
 secret="smtp-secret-$(openssl rand -hex 8)"
 
 step "install.sh: the original server"
 install_server old.example.test
+echo "NOTE  views on this server: $(M -N "$(dbname)" -e 'SELECT COUNT(*) FROM information_schema.views WHERE table_schema=DATABASE()')"
 step "Add data, an upload, an encrypted setting, a vault credential and a backup passphrase"
 db="$(dbname)" || true
 [ -n "$db" ] || { echo "could not read the database name from config.php"; command -v php php8.5; php -v; exit 1; }

@@ -19,6 +19,12 @@ install_server() {  # install_server <domain> [extra install.sh flags]: the real
   timed "install.sh" "$src/deploy/install.sh" --domain="$domain" --app-dir="$app" --skip-tls --skip-firewall --no-build-host --non-interactive \
     --admin-name="Drill Admin" --admin-email=admin@example.test --admin-password="$pw" --locale=en_US --timezone=UTC --currency=USD \
     --company-name=Drill --country="United States" "$@"
+  # DRILL_GRANT=1: the released installer does not grant the view privileges the schema needs; do what an administrator has to do today
+  if [ "${DRILL_GRANT:-0}" = 1 ]; then
+    local d; d="$(dbname)"
+    typed mariadb -e "GRANT CREATE VIEW, SHOW VIEW ON $d.* TO '$d'@'localhost'"; M -e "GRANT CREATE VIEW, SHOW VIEW ON \`$d\`.* TO '$d'@'localhost'"
+    local i; for i in $(seq 1 100); do ( cd "$app/scripts" && sudo -u www-data "$(command -v php8.5)" update_cli.php --update_db </dev/null 2>&1 ) | grep -q 'already at the latest' && break; done
+  fi
   assert_migrated "after install.sh"
 }
 
