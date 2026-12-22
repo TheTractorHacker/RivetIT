@@ -125,25 +125,20 @@ function metricsCronDevices(mysqli $mysqli, int $integration_id): array
 }
 
 /**
- * The high-water mark to pass to collect(), as UTC.
+ * What to ask the provider for, as [devices, since (UTC or null)] pairs.
  *
- * It is the OLDEST last_sample_at across the integration's devices, because collect() takes one cursor for the
- * whole batch and a cursor that is too new would permanently starve the device that is furthest behind. If any
- * device has never produced a sample, null is returned so the provider reaches back for whatever history it can
- * - that is the expensive first run, and it happens once per device.
+ * collect() takes one cursor for a batch. Devices with history share the OLDEST of theirs, so none of them is starved; devices that never produced
+ * a sample are asked for on their own, with null (all the history there is). One new device must not make everybody's history come again.
+ *
+ * @return list<array{0:list<array<string,mixed>>,1:?DateTimeImmutable}>
  */
-function metricsCronSince(mysqli $mysqli, int $integration_id, array $devices): ?DateTimeImmutable
+function metricsCronBatches(mysqli $mysqli, int $integration_id, array $devices): array
 {
     if (!$devices) {
-        return null;
+        return [];
     }
 
-    $asset_ids = [];
-    foreach ($devices as $device) {
-        $asset_ids[] = intval($device['asset_id']);
-    }
-    $in_list = implode(',', $asset_ids);
-
+    $in_list = implode(',', array_map(static fn (array $d): int => intval($d['asset_id']), $devices));
     $result = mysqli_query(
         $mysqli,
         "SELECT asset_id, last_sample_at
@@ -152,31 +147,32 @@ function metricsCronSince(mysqli $mysqli, int $integration_id, array $devices): 
             AND asset_id IN ($in_list)
             AND last_sample_at IS NOT NULL"
     );
-
     if ($result === false) {
-        return null;
+        return [[$devices, null]];
     }
 
-    $known  = 0;
-    $oldest = null;
+    $last = [];
     while ($row = mysqli_fetch_assoc($result)) {
-        $known++;
-        $value = (string) $row['last_sample_at'];
-        if ($oldest === null || $value < $oldest) {
-            $oldest = $value;
+        $last[intval($row['asset_id'])] = (string) $row['last_sample_at'];
+    }
+    $known = array_values(array_filter($devices, static fn (array $d): bool => isset($last[intval($d['asset_id'])])));
+    $new = array_values(array_filter($devices, static fn (array $d): bool => !isset($last[intval($d['asset_id'])])));
+
+    $batches = [];
+    if ($known) {
+        $oldest = min(array_map(static fn (array $d): string => $last[intval($d['asset_id'])], $known));
+        try {
+            // last_sample_at is UTC, like sampled_at. Pin the zone so the process timezone cannot shift it.
+            $batches[] = [$known, new DateTimeImmutable($oldest, new DateTimeZone('UTC'))];
+        } catch (Exception $e) {
+            $batches[] = [$known, null];
         }
     }
-
-    if ($oldest === null || $known < count($asset_ids)) {
-        return null; // at least one device has no history yet
+    if ($new) {
+        $batches[] = [$new, null];
     }
 
-    try {
-        // last_sample_at is UTC, like sampled_at. Pin the zone so the process timezone cannot shift it.
-        return new DateTimeImmutable($oldest, new DateTimeZone('UTC'));
-    } catch (Exception $e) {
-        return null;
-    }
+    return $batches;
 }
 
 /** =======================================================================
@@ -234,7 +230,9 @@ $config_metrics_interval      = intval($settings_row['config_metrics_collect_int
 $config_enable_cron           = intval($settings_row['config_enable_cron'] ?? 0);
 
 if ($config_enable_device_metrics !== 1) {
-    exit("Metrics: device metrics are not enabled in admin settings -- Quitting..\n");
+    // Off stops collecting from other RMMs. Endpoint agents keep writing samples, so summarizing and cleaning up still run.
+    metricsCronOut('Note: device metric collection is off in admin settings; only roll-ups and retention run.');
+    $do_collect = false;
 }
 
 // Deliberately NOT a hard gate: this script is scheduled independently of the cron.php monolith, so metrics
@@ -337,13 +335,19 @@ if ($do_collect) {
                 continue;
             }
 
-            $since    = metricsCronSince($mysqli, $intg_id, $devices);
             $started  = microtime(true);
             $samples  = [];
             $failed   = false;
+            $provider_errors = [];
+            $device_errors = [];
 
             try {
-                $samples = $provider->collect($devices, $since);
+                // errors() and deviceErrors() are those of the last collect(), so they are gathered after each.
+                foreach (metricsCronBatches($mysqli, $intg_id, $devices) as [$batch, $since]) {
+                    $samples = array_merge($samples, $provider->collect($batch, $since));
+                    $provider_errors = array_merge($provider_errors, $provider->errors());
+                    $device_errors += $provider->deviceErrors();
+                }
             } catch (Throwable $e) {
                 $failed = true;
                 $message = 'collect() threw: ' . $e->getMessage();
@@ -361,7 +365,7 @@ if ($do_collect) {
                 }
             }
 
-            $provider_errors = $provider->errors();
+            $provider_errors = array_merge($provider_errors, $failed ? $provider->errors() : []);
 
             // Per-device failures. A device the vendor could not reach produces no samples, so
             // ingest() never records a success for it, and collect() did not throw, so the
@@ -379,7 +383,7 @@ if ($do_collect) {
                         $assets_with_samples[$sample->assetId()] = true;
                     }
                 }
-                foreach ($provider->deviceErrors() as $failed_asset_id => $failed_message) {
+                foreach ($device_errors as $failed_asset_id => $failed_message) {
                     $failed_asset_id = (int) $failed_asset_id;
                     if ($failed_asset_id > 0 && !isset($assets_with_samples[$failed_asset_id])) {
                         $ingest->recordFailure($failed_asset_id, $intg_id, $failed_message);
