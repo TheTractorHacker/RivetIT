@@ -58,6 +58,7 @@ if [[ "${EUID}" -eq 0 || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETI
 fi
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+rivetit_tools_lock   # never swapped by auto-refresh-tooling.sh while this runs
 
 LOG_FILE="/var/log/itflow-update.log"
 
@@ -139,6 +140,11 @@ for p in json.load(open(sys.argv[1]))["packages"]:
     bash "${stage}/deploy/install-trusted-tooling.sh" "${inst_args[@]}" >/dev/null || rc=$?
     rm -rf "${stage}"
     [[ "${rc}" -ne 0 ]] || refresh_rmm_scripts "${core_ref}"
+    # The record the automatic refresh goes by: it then never steps back behind a copy refreshed by hand.
+    if [[ "${rc}" -eq 0 ]]; then
+        printf '%s\n' "${TRUST_COMMIT}" > "${RIVETIT_TRUSTED_DIR}/refresh.state" && chmod 0644 "${RIVETIT_TRUSTED_DIR}/refresh.state"
+        : > "${RIVETIT_TRUSTED_DIR}/refresh.done"
+    fi
     # IT-RT21: repair the units with the NEW installer in this same run (ensure_trusted_tooling above ran the old script of this process).
     if [[ "${rc}" -eq 0 ]]; then
         bash "${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh" --dest="${RIVETIT_TRUSTED_DIR}" --units-only \

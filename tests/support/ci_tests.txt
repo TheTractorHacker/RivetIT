@@ -45,6 +45,7 @@ tests/credential_revoke_matrix_ds17.php
 tests/csp_inline_handlers.php
 tests/db_hot_query_indexes_i96.php
 tests/deploy_admin_zip_signature_ds8.sh
+tests/deploy_auto_refresh.sh
 tests/deploy_update_owner.sh
 tests/deploy_update_owner_includes.php
 tests/docker_entrypoint_user.sh
