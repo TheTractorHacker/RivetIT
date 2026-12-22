@@ -459,6 +459,7 @@ main a.email-wrap.email-wrap[href^="mailto:"] { overflow-wrap: break-word !impor
     main ul.nav-manifest-tabs > li { flex: 0 0 auto; }
 }
 
-/* A multi-select before Tom Select has taken it over is a tall listbox: hold it at one control's height so the filter rows do not jump while the page loads. */
-select.select2[multiple]:not(.tomselected) { height: 2.5rem; min-height: 0; overflow: hidden; color: transparent; }
-select.select2[multiple]:not(.tomselected) option { color: transparent; }
+/* A multi-select before Tom Select has taken it over is a tall listbox: hold it at one control's height so the filter rows do not jump while the page loads.
+   If nothing has taken it over after 8 seconds (script error or blocked), the animation opens it again, so it is never left as an empty box. */
+select.select2[multiple]:not(.tomselected) { height: 2.5rem; min-height: 0; overflow: hidden; color: transparent; animation: ts-never-came 0s linear 8s forwards; }
+@keyframes ts-never-came { to { height: 8rem; overflow: auto; color: var(--bs-body-color, #1b2430); } }
