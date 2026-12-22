@@ -602,6 +602,10 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
         }
         $cmd = \RivetCore\Rmm\Store\BackupHook::command('postgres', $cfg, dirname(__DIR__, 2) . '/vendor/rivet/rivet-core');
         $env = $cmd['env'] + ['PATH' => '/usr/local/bin:/usr/bin:/bin'];
+        if (!is_file($cmd['argv'][0]) || !is_readable($cmd['argv'][0])) {
+            $error = 'the PostgreSQL dump script is missing or cannot be read (' . $cmd['argv'][0] . '). Run "composer install --no-dev" in the install folder';
+            return false;
+        }
         if ($cfg->password() !== '') {
             $passFile = tempnam(sys_get_temp_dir(), 'rivetit-pgpass-');
             @chmod($passFile, 0600);
@@ -615,10 +619,11 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
             return false;
         }
         @chmod($outFile, 0600);
-        $proc = proc_open($cmd['argv'], [0 => ['file', '/dev/null', 'r'], 1 => $out, 2 => ['pipe', 'w']], $pipes, null, $env);
+        // Through bash, so that the backup does not depend on the file mode composer or the installer left on the script.
+        $proc = proc_open(array_merge(['/bin/bash'], $cmd['argv']), [0 => ['file', '/dev/null', 'r'], 1 => $out, 2 => ['pipe', 'w']], $pipes, null, $env);
         if (!is_resource($proc)) {
             fclose($out);
-            $error = 'pg_dump could not be started';
+            $error = 'the PostgreSQL dump script could not be started with /bin/bash';
             return false;
         }
         $stderr = stream_get_contents($pipes[2], 4096) ?: '';
@@ -627,8 +632,7 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
         fclose($out);
         if ($rc !== 0 || !is_file($outFile) || filesize($outFile) === 0) {
             // The exit status and a short, single-line tail of pg_dump's own message (it never prints the password).
-            $tail = trim(preg_replace('/\s+/', ' ', $stderr) ?? '');
-            $error = 'pg_dump of the RMM store failed (exit ' . $rc . ')' . ($tail !== '' ? ': ' . substr($tail, 0, 200) : '');
+            $error = backup_rmm_postgres_reason($rc, $stderr);
             return false;
         }
         return true;
@@ -641,6 +645,20 @@ function backup_rmm_postgres_dump(mysqli $mysqli, string $outFile, ?string &$err
             @unlink($passFile);
         }
     }
+}
+
+/** Why the PostgreSQL dump failed, in words an administrator can act on, followed by the tool's own message. */
+function backup_rmm_postgres_reason(int $rc, string $stderr): string
+{
+    $tail = trim(preg_replace('/\s+/', ' ', $stderr) ?? '');
+    $why = 'pg_dump of the RMM store failed (exit ' . $rc . ')';
+    if (str_contains($tail, 'not found on PATH')) {
+        $why = 'pg_dump is not installed on this server (install the PostgreSQL client package)';
+    } elseif (str_contains($tail, 'server version mismatch')) {
+        $why = 'the installed pg_dump is older than the PostgreSQL server (install the client package of the server\'s major version)';
+    }
+
+    return $why . ($tail !== '' ? ': ' . substr($tail, 0, 200) : '');
 }
 
 /**

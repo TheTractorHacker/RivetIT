@@ -179,6 +179,7 @@ tests/it_restore_uploads_guard.php
 tests/it_restore_database_check.sh
 tests/it_sql_restore.php
 tests/pg_dump_env_password.php
+tests/backup_rmm_pg_script.sh
 tests/it_rmm_release_rows_test.php
 tests/it_rt10_backup_views.php
 tests/it_rt10_crash_dedupe.php

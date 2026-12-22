@@ -1311,7 +1311,7 @@ rivetit_rmm_script() {
             die "Refusing to run ${name} as root: ${why}. The copy in ${dir} was modified after install; reinstall with sudo deploy/install-trusted-tooling.sh --rmm-from-ref=<commit>."
         fi
     fi
-    if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -x "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
+    if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -f "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
         warn "No root-owned copy of ${name} (${why}); using the application's copy because RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set." >&2
         printf '%s' "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}"; return 0
     fi
