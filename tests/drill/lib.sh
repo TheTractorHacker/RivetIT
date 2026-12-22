@@ -16,7 +16,7 @@ set -E; trap 'echo "FAILED (exit $?) at ${BASH_SOURCE[0]##*/}:$LINENO: ${BASH_CO
 
 install_server() {  # install_server <domain> [extra install.sh flags]: the real installer, unattended
   local domain="$1"; shift
-  "$src/deploy/install.sh" --domain="$domain" --app-dir="$app" --skip-tls --skip-firewall --no-build-host --non-interactive \
+  timed "install.sh" "$src/deploy/install.sh" --domain="$domain" --app-dir="$app" --skip-tls --skip-firewall --no-build-host --non-interactive \
     --admin-name="Drill Admin" --admin-email=admin@example.test --admin-password="$pw" --locale=en_US --timezone=UTC --currency=USD \
     --company-name=Drill --country="United States" "$@"
 }
@@ -49,6 +49,24 @@ compare() {  # compare <before prefix> <after prefix> <label>
   done
   if diff <(grep -vE "$runlog" "$1.tables") <(grep -vE "$runlog" "$2.tables") >/tmp/tables.diff; then ok "$3: all $(wc -l < "$1.tables") tables match (run logs excepted)"
   else fail "$3: tables differ"; head -30 /tmp/tables.diff || true; fi
+}
+
+typed() { printf 'COMMAND:'; printf ' %q' "$@"; printf '\n'; }   # the exact command, for the "server is gone" instructions
+
+timed() {  # timed <label> <command...>: print the command and how long it took
+  local label="$1" t0 r=0; shift; typed "$@"; t0=$SECONDS; "$@" || r=$?
+  echo "TIME  $label: $((SECONDS - t0)) s (exit $r)"; return $r
+}
+
+after_restore() {  # after_restore <domain>: what is running the moment the restore says it is finished, and how long until a sign-in page answers
+  local s t0=$SECONDS code=000
+  for s in nginx php8.5-fpm mariadb redis-server rivetit-redis; do echo "STATE $s: $(systemctl is-active "$s" 2>/dev/null || true)"; done
+  while [ $((SECONDS - t0)) -lt 120 ]; do
+    code="$(curl -sk -m 5 --resolve "$1:443:127.0.0.1" -o /tmp/first.html -w '%{http_code}' "https://$1/login.php" || true)"
+    [ "$code" = 200 ] && grep -qi 'password' /tmp/first.html && break
+    sleep 1
+  done
+  echo "TIME  first sign-in page after the restore: $((SECONDS - t0)) s (HTTP $code)"
 }
 
 signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser would

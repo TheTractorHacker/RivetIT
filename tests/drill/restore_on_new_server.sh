@@ -23,7 +23,7 @@ refuses() {  # refuses <label> <command...>: fails, says why, and leaves the tar
 if [ "$how" = one-command ]; then
   step "install.sh --restore-from (in-app zip)"
   if install_server new.example.test --restore-from="$zip" --restore-passphrase-file="$off/zip-passphrase"; then
-    snapshot /tmp/after; compare "$off/before" /tmp/after "one command"; signin new.example.test "one command"
+    after_restore new.example.test; snapshot /tmp/after; compare "$off/before" /tmp/after "one command"; signin new.example.test "one command"
   else fail "one command: install.sh --restore-from failed"; fi
 else
   step "install.sh: a new, empty server"
@@ -37,7 +37,7 @@ else
   refuses "wrong passphrase" "${r[@]}" --passphrase-file="$off/wrong-passphrase"
   refuses "lost passphrase (none given)" "${r[@]}"
   step "Restore"
-  if "${r[@]}" --passphrase-file="$good"; then snapshot /tmp/after; compare "$off/before" /tmp/after "$how"; signin new.example.test "$how"
+  if timed "restore" "${r[@]}" --passphrase-file="$good"; then after_restore new.example.test; snapshot /tmp/after; compare "$off/before" /tmp/after "$how"; signin new.example.test "$how"
   else fail "$how: the restore failed"; fi
 fi
 [ $rc -eq 0 ] && echo "RESTORE ($how): WORKS" || echo "RESTORE ($how): PROBLEMS"
