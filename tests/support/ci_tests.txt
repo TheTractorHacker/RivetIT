@@ -581,3 +581,4 @@ tests/it_ticket_phone_test.php
 tests/it_departments_phone_test.php
 tests/it_dashboard_phone_test.php
 tests/it_dead_ends_test.php
+tests/it_report_unassigned_test.php

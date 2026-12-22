@@ -42,7 +42,7 @@ final class ReportScope
     /** " AND col IN (1,2)" for the session, or ''. */
     public static function clause(string $column): string
     {
-        $sql = self::clauseFor(self::sessionIds(), $column);
+        $sql = substr($column, -16) === 'ticket_client_id' ? self::ticketClauseFor(self::sessionIds(), $column) : self::clauseFor(self::sessionIds(), $column);
         // The universal report filters (ReportFilters) ride on the same call: any ticket query that already applies the department
         // scope also applies the filters the current report declared, and nothing else ever has an active filter.
         if (substr($column, -16) === 'ticket_client_id') {
@@ -63,6 +63,15 @@ final class ReportScope
             return ' AND 1 = 0';
         }
         return " AND $column IN (" . implode(',', array_map('intval', $ids)) . ')';
+    }
+
+    /**
+     * Tickets a restricted person may see: their departments plus tickets without a department (0), the same rule as the Tickets list
+     * and the ticket page (IN (0, <their departments>)). Other records keep clauseFor().
+     */
+    public static function ticketClauseFor(?array $ids, string $column): string
+    {
+        return $ids === null ? '' : self::clauseFor(array_merge([0], $ids), $column);
     }
 
     /** Is this client visible to the session? */
