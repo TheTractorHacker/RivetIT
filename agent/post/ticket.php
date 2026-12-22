@@ -1119,7 +1119,7 @@ if (isset($_POST['edit_ticket_vendor'])) {
 
     $current_vendor_id = intval(getFieldById('tickets', $ticket_id, 'ticket_vendor_id'));
     enforceVendorAssignable($vendor_id, $client_id, $current_vendor_id);
-    // IT-DS-101: a newly chosen vendor must be global or in the ticket's department; saving the one the ticket already has stays possible after it was unshared
+    // IT-DS-101: the vendor must be global or in the ticket's department. Saving the one the ticket already has stays possible after it was unshared.
     if ($vendor_id !== $current_vendor_id && ticketReferenceOutsideClient($client_id, 0, 0, 0, $vendor_id)) {
         flash_alert("That vendor does not belong to this ticket's department", 'error');
         redirect();
