@@ -35,6 +35,7 @@ while (true) {
     if ($result['raw']['complete'] && $result['hour_rollups']['complete']) {
         break;
     }
+    sleep(2);   // lets a waiting import or roll-up go first
     printf("removed %s so far, %d s, about %s left\n", number_format($total), microtime(true) - $started, number_format(MetricRetentionService::status($mysqli)['left']));
 }
 if ($total > 0) {
