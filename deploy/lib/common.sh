@@ -1907,7 +1907,8 @@ rivetit_check_archive() {
         || die "Cannot read the list of files in the backup archive. Nothing was changed."
     why="$(paste -d ' ' <(printf '%s\n' "${types}") <(printf '%s\n' "${names}") | awk '
         { type = substr($0, 1, 1); name = substr($0, 3); sub(/^\.\//, "", name); inner = "/" name "/" }
-        type != "-" && type != "d" { print "\"" name "\" is not a plain file or folder"; exit }
+        # "h" is a hard link: inside uploads/ it restores as a copy (tar cannot point it outside the unpacked files)
+        type != "-" && type != "d" && !(type == "h" && name ~ /^uploads\/./) { print "\"" name "\" is not a plain file or folder"; exit }
         substr(name, 1, 1) == "/" || index(inner, "/../") { print "\"" name "\" is not a path inside the archive"; exit }
         name ~ /^uploads\/./ || (type == "d" && (name == "" || name == "uploads" || name == "uploads/")) { next }
         type == "-" && (name ~ /^[^\/]+\.sql$/ || name == "backup-manifest.json" || name == "table-snapshot.json" || name ~ /^rmm-postgres[A-Za-z0-9._-]*\.dump$/) { next }

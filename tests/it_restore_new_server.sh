@@ -76,7 +76,16 @@ out="$(arch backup-db-1.sql rmm-postgres-1.dump uploads)"; [[ "$out" == *ACCEPTE
 n=0; refuse() { n=$((n + 1)); local o; o="$(arch "$@")"; [[ "$o" != *ACCEPTED* && "$o" == *"restore input checks"* ]] || bad "archive case $n: $o"; }
 ln -s /etc/hostname "$a/restore.prepared"; refuse backup-db-1.sql restore.prepared; rm "$a/restore.prepared"
 ln -s /etc/hostname "$a/uploads/l"; refuse backup-db-1.sql uploads; rm "$a/uploads/l"
-ln "$a/uploads/t/a b.txt" "$a/uploads/second"; refuse backup-db-1.sql uploads; rm "$a/uploads/second"
+ln "$a/uploads/t/a b.txt" "$a/uploads/second"; out="$(arch backup-db-1.sql uploads)"
+rm -rf "$W/un"; mkdir "$W/un"; tar -xzf "$W/arch.tgz" -C "$W/un"; [[ "$out" == *ACCEPTED* && "$(cat "$W/un/uploads/second")" == x ]] && ok "a hard link inside uploads/ restores" || bad "hard link: $out"; rm "$a/uploads/second"
+ln "$a/backup-db-1.sql" "$a/backup-manifest.json"; refuse backup-db-1.sql backup-manifest.json; rm "$a/backup-manifest.json"
+# a hard link that names a file of the host never brings it in
+python3 - "$W/evil.tgz" <<'PY'
+import sys, tarfile
+with tarfile.open(sys.argv[1], 'w:gz') as t:
+    m = tarfile.TarInfo('uploads/h'); m.type = tarfile.LNKTYPE; m.linkname = '/etc/hostname'; t.addfile(m)
+PY
+rm -rf "$W/un"; mkdir "$W/un"; tar -xzf "$W/evil.tgz" -C "$W/un" 2>/dev/null; [[ $? -ne 0 && ! -e "$W/un/uploads/h" ]] && ok "a hard link to a host file unpacks nothing" || bad "host hard link"
 mkfifo "$a/uploads/p"; refuse backup-db-1.sql uploads; rm "$a/uploads/p"
 echo x > "$a/restore.prepared"; refuse backup-db-1.sql restore.prepared; rm "$a/restore.prepared"
 [[ $fail -eq 0 ]] && ok "links, special files and unknown names are refused before unpacking"
