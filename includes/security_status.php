@@ -331,3 +331,28 @@ function rivetSecOneRowPerConnection(array $providers, array $global, array $own
 
     return array_merge(array_values($merged), $out);
 }
+
+/** Severity in words a person can act on. */
+function rivetSecSeverityWords(string $severity): string
+{
+    return match ($severity) { 'critical' => 'Critical: deal with it today', 'high' => 'High: deal with it soon', 'medium' => 'Medium: plan a fix', 'low' => 'Low: fix when convenient', default => 'For information' };
+}
+
+/** The next step for a finding of this kind. */
+function rivetSecNextStep(string $provider, string $kind): string
+{
+    if (in_array($kind, ['threat', 'malware', 'virus', 'detection', 'intrusion'], true)) {
+        return $provider === 'clamav' ? 'Quarantine the file from Actions if it is still there, then scan the computer again.' : 'Check the computer for the activity named here, then acknowledge or resolve it.';
+    }
+    if (str_contains($kind, 'vulnerab')) {
+        return 'Update or remove the affected program; the finding clears at a later check.';
+    }
+    if (str_contains($kind, 'config') || str_contains($kind, 'sca') || str_contains($kind, 'compliance')) {
+        return 'Change the setting on the computer; the finding clears at a later check.';
+    }
+    if (str_contains($kind, 'file') || str_contains($kind, 'integrity')) {
+        return 'Confirm the change was expected. If it was, acknowledge it; if not, treat the computer as suspect.';
+    }
+
+    return 'Open it in the tool for the details, then acknowledge, resolve or ignore it.';
+}

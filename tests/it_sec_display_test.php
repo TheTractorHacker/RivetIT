@@ -17,4 +17,6 @@ $ok($j('{"ok":false,"error":"clamd is not running"}') === 'clamd is not running'
 $ok($j('{"ok":false,"files":3}') === 'No reason was reported.' && $j("{\n  \"files\": [") === 'No reason was reported.', 'no raw JSON is ever the reason');
 $mine = rivetSecOneRowPerConnection([$p(21, 'ok'), $p(22, 'down'), $p(23, 'ok')], ['wazuh'], ['wazuh' => [22]]);
 $ok(count($mine) === 2 && $mine[0]['client_id'] === 0 && $mine[0]['status'] === 'ok' && $mine[1]['client_id'] === 22 && $mine[1]['status'] === 'down', 'a department with its own connection keeps its row and its outage');
+$ok(rivetSecSeverityWords('critical') === 'Critical: deal with it today' && rivetSecSeverityWords('x') === 'For information', 'severity in words');
+$ok(str_contains(rivetSecNextStep('clamav', 'threat'), 'Quarantine') && str_contains(rivetSecNextStep('wazuh', 'vulnerability'), 'Update') && rivetSecNextStep('wazuh', 'other') !== '', 'every finding has a next step');
 exit($fail ? 1 : 0);

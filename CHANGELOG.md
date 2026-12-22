@@ -7,6 +7,12 @@ continues unchanged.
 ## [Unreleased]
 
 ### Changed
+- A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
+
+### Fixed
+- The configuration change view is readable in light mode; words no longer break mid-way in Security and Assets tables; Link agents waits for a tested connection; filters and the connections table fit a phone.
+
+### Changed
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 
 ### Fixed
