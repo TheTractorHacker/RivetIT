@@ -430,6 +430,8 @@ sudo systemctl daemon-reload</code></pre>
     </div>
     <?php } ?>
 
+    <?= $host_step_needed ? '' : trustedToolingNotice(dirname(__DIR__)) ?>
+
     <section class="card card-dark mb-3" id="update-checks">
         <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">
             <h3 class="card-title mb-0 me-auto"><i class="fas fa-fw fa-stethoscope me-2" aria-hidden="true"></i>Checks</h3>
