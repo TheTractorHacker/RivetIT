@@ -2,6 +2,7 @@
 // What a restore takes from a backup's uploads/ (deploy/lib/upload_guard.php): the REAL wizard extraction of a manipulated uploads.zip (a changed
 // index.php, a .phtml, a .htaccess in a subfolder), our own guard files in every upload folder, and the backup passphrase check. No database.
 // Run: php tests/it_restore_uploads_guard.php
+require_once __DIR__ . '/support/test_bootstrap.php';
 require __DIR__ . '/../setup/setup_functions.php';
 $fail = 0; $ok = function (string $n, bool $c) use (&$fail) { echo ($c ? 'ok   ' : 'FAIL ') . $n . "\n"; $fail += $c ? 0 : 1; };
 $root = dirname(__DIR__);

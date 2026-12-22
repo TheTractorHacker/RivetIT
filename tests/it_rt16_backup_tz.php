@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /*
  * IT-RT16 (admin/post/backup.php): the in-app dump reads TIMESTAMP columns in UTC whatever the web session's zone is, says so in its header, and hands the session its
  * zone back. BEFORE: RIVETIT_RT16_OLD_BACKUP=<0b52d29a0 backup.php>. Needs DSC_SOCK under /tmp, DSC_DB containing 'scratch', DSC_USER, DSC_PASS (a private server); else SKIP.

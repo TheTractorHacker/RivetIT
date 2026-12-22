@@ -2192,6 +2192,10 @@ rivetit_ae_decrypt() {
 verify_signin_page() {
     local domain="$1" port="$2"
     shift 2
+    if ! command -v curl >/dev/null 2>&1; then
+        warn "curl is not installed, so the sign-in page was not checked: open https://${domain}/login.php yourself."
+        return 0
+    fi
     local url="https://${domain}/login.php" body code="" try p holder
     local -a to=(--noproxy '*' --connect-to "${domain}:443:127.0.0.1:${port}" --max-time 20)
     body="$(mktemp)"
@@ -2218,4 +2222,28 @@ verify_signin_page() {
         die "The sign-in page does not answer at ${url}: nothing is listening on port ${port}. See 'journalctl -u nginx' and /var/log/nginx/error.log (look for 'bind()'), fix it, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
     fi
     die "The sign-in page does not answer at ${url} (port ${port} returned HTTP ${code:-nothing}). See /var/log/nginx/error.log and the PHP-FPM log, fix the error, then open ${url}. This install is NOT complete."
+}
+
+# db_account_reusable APP_DIR NAME [CONFIG_GLOB]: before install.sh gives an EXISTING database or user NAME a new password (a re-run after
+# a failure), make sure nothing else uses them: no other instance's config.php names them, the account has no rights anywhere else and no
+# open connection, and the database is empty. Stops with the reason; changes nothing. NAME is [a-z0-9_] only.
+db_account_reusable() {
+    local app="$1" name="$2" glob="${3:-/var/www/*/config.php}" f grants line scope
+    # shellcheck disable=SC2086
+    for f in ${glob}; do
+        [[ -f "${f}" && "${f%/config.php}" != "${app%/}" ]] || continue
+        if grep -qE "^[[:space:]]*\\\$(dbusername|database)[[:space:]]*=[[:space:]]*['\"]${name}['\"]" "${f}"; then
+            die "The database or user '${name}' is used by ${f}. Pick another with --db-name; nothing was changed."
+        fi
+    done
+    grants="$(mysql -u root -N -r -e "SHOW GRANTS FOR '${name}'@'localhost'" 2>/dev/null || true)"
+    while IFS= read -r line; do
+        [[ "${line}" == "GRANT "* && "${line}" != "GRANT USAGE ON *.*"* ]] || continue
+        scope="${line#* ON }"; scope="${scope%% TO *}"; scope="${scope//\\/}"
+        [[ "${scope}" == "\`${name}\`."* ]] || die "The database user '${name}' already exists with rights beyond '${name}' (${line%% IDENTIFIED*}), so another application may use it. Pick another --db-name, or remove that user yourself; nothing was changed."
+    done <<<"${grants}"
+    [[ "$(mysql -u root -N -e "SELECT COUNT(*) FROM information_schema.processlist WHERE user = '${name}'")" == 0 ]] \
+        || die "The database user '${name}' has open connections, so something is using it. Stop that first, or pick another --db-name; nothing was changed."
+    [[ "$(mysql -u root -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = '${name}'")" == 0 ]] \
+        || die "The database '${name}' already has tables but ${app} has no config.php, so it may hold data. Pick another --db-name, or drop it yourself if it is a failed install's leftover; nothing was changed."
 }

@@ -3,6 +3,8 @@
 # holding EXACTLY the privileges deploy/install.sh grants, so a missing grant or a half-run migration fails here.
 #
 #   schema_install.sh fresh     install, update the database, compare the schema with expected_schema.txt
+#   schema_install.sh upgrade-current   like upgrade, but the release was fully working and lost the grant: the database matches it, so the
+#                               way back is offered and must work
 #   schema_install.sh upgrade   install the release FROM_REF without the view grants, update it with that release's OWN updater, expect the
 #                               stop and its instructions, run the printed go-back and GRANT commands, then finish the update
 #   schema_install.sh write     like fresh, but rewrite expected_schema.txt (after a change that adds tables, views or migrations)
@@ -73,7 +75,7 @@ case "${mode}" in
         diff -u "${here}/expected_schema.txt" <(snapshot) || fail "the installed schema differs from expected_schema.txt (if the change is intended: tests/.../schema_install.sh write)"
         echo "OK: fresh install matches expected_schema.txt"
         ;;
-    upgrade)
+    upgrade|upgrade-current)
         [[ -n "${FROM_REF}" ]] || fail "set FROM_REF to the current release tag"
         new="$(git -C "${repo}" rev-parse HEAD)"; old="$(git -C "${repo}" rev-parse "${FROM_REF}^{commit}")"
         # the branch a server on the default (production) channel is on
@@ -92,12 +94,16 @@ case "${mode}" in
         libs
         privs="$(grants "${old}")"
         echo "== ${FROM_REF} installed with its own grants: ${privs}"
-        if ! install_app "${privs}" > "${work}/setup.log" 2>&1; then
+        if [[ "${mode}" == upgrade-current ]] || ! install_app "${privs}" > "${work}/setup.log" 2>&1; then
             # this release cannot even load db.sql without the grant: install with it, then take it away (an account restored or hand-made without it)
             install_app "${privs}, CREATE VIEW, SHOW VIEW" > "${work}/setup.log" 2>&1 || { cat "${work}/setup.log"; fail "setup of ${FROM_REF} failed"; }
+            [[ "${mode}" != upgrade-current ]] || update_db || fail "${FROM_REF} did not reach its own latest version"
             root -e "REVOKE CREATE VIEW, SHOW VIEW ON ${db}.* FROM ${db}@localhost"
         fi
-        update_db || echo "== (${FROM_REF} stops here, as released)"
+        [[ "${mode}" == upgrade-current ]] || update_db || echo "== (${FROM_REF} stops here, as released)"
+        at="$(root -N "${db}" -e "SELECT config_current_database_version FROM settings LIMIT 1")"
+        code="$(git -C "${repo}" show "${old}:includes/database_version.php" | sed -n -E 's/.*LATEST_DATABASE_VERSION",[[:space:]]*"([0-9.]+)".*/\1/p')"
+        echo "== database at ${at}; ${FROM_REF} code expects ${code}"
         git -C "${repo}" push -q "${work}/remote.git" "+${new}:refs/heads/${branch}"
 
         echo "== update with ${FROM_REF}'s own updater"
@@ -121,6 +127,11 @@ case "${mode}" in
         grep -q 'sudo mysql -e' "${work}/update.log" || fail "no GRANT command in the output"
         [[ "$(git -C "${app}" rev-parse HEAD)" == "${new}" ]] || fail "the new code was not pulled"
 
+        if [[ "${at}" != "${code}" ]]; then
+            # older files on a database they do not match are not offered
+            [[ "${mode}" == upgrade ]] || fail "the database does not match ${FROM_REF}"
+            grep -q 'Do not move the files back' "${work}/update.log" && ! grep -q 'reset --keep' "${work}/update.log" || fail "a go-back command was printed for a database that does not match"
+        else
         echo "== the printed go-back command"
         back="$(grep -E 'reset --keep' "${work}/update.log" | head -n 1 | sed -E 's/ && sudo systemctl .*//; s/sudo -u [^ ]+ //g')"
         [[ -n "${back}" ]] || fail "no go-back command in the output"
@@ -128,6 +139,7 @@ case "${mode}" in
         [[ "$(git -C "${app}" rev-parse HEAD)" == "${old}" ]] || fail "go-back did not return to ${FROM_REF}"
         git -C "${app}" checkout -q -- . && git -C "${app}" merge -q --ff-only "${new}"; libs
 
+        fi
         echo "== the printed GRANT, then the update again"
         sql="$(grep -E "sudo mysql -e" "${work}/update.log" | head -n 1 | sed -E "s/^[^']*'//; s/'[^']*$//")"
         root -e "${sql}"
@@ -135,5 +147,5 @@ case "${mode}" in
         diff <(grep -E '^(view|migration) ' "${here}/expected_schema.txt") <(snapshot | grep -E '^(view|migration) ') || fail "views or migrations differ from a fresh install"
         echo "OK: ${FROM_REF} updated, stopped with instructions, and completed after the GRANT"
         ;;
-    *) echo "usage: $0 fresh|upgrade|write"; exit 2 ;;
+    *) echo "usage: $0 fresh|upgrade|upgrade-current|write"; exit 2 ;;
 esac

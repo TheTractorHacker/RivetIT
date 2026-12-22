@@ -2,6 +2,7 @@
 // deploy/lib/sql_restore.php: splits a dump without changing a byte, turns DEFINER names into CURRENT_USER only in object headers (never in
 // data), and lists what the dump creates. The statements below are the shapes mysqldump / mariadb-dump and SHOW CREATE (the in-app zip) write.
 // Run: php tests/it_sql_restore.php
+require_once __DIR__ . '/support/test_bootstrap.php';
 require __DIR__ . '/../deploy/lib/sql_restore.php';
 $fail = 0; $ok = function (string $n, bool $c) use (&$fail) { echo ($c ? 'ok   ' : 'FAIL ') . $n . "\n"; $fail += $c ? 0 : 1; };
 
