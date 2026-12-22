@@ -15,14 +15,18 @@ namespace ITFlow\Reports;
  */
 final class ReportScope
 {
-    /** Normalise to a list of positive ints, or null when there is no restriction. */
+    /**
+     * The departments a person is limited to. null = no limit: an administrator, or an empty string. Otherwise the positive ids, which may
+     * be none at all: load_user_session.php stores "-1" for someone whose permission rows name no real department, and that person is
+     * restricted to nothing, not unrestricted.
+     */
     public static function ids(?string $accessString, bool $isAdmin): ?array
     {
         if ($isAdmin || $accessString === null || trim($accessString) === '') {
             return null;
         }
         $ids = array_values(array_unique(array_filter(array_map('intval', explode(',', $accessString)), static fn ($v) => $v > 0)));
-        return $ids === [] ? null : $ids;
+        return $ids;
     }
 
     /** Scope of the current web session, or null. */
@@ -42,7 +46,7 @@ final class ReportScope
     /** " AND col IN (1,2)" for the session, or ''. */
     public static function clause(string $column): string
     {
-        $sql = self::clauseFor(self::sessionIds(), $column);
+        $sql = substr($column, -16) === 'ticket_client_id' ? self::ticketClauseFor(self::sessionIds(), $column) : self::clauseFor(self::sessionIds(), $column);
         // The universal report filters (ReportFilters) ride on the same call: any ticket query that already applies the department
         // scope also applies the filters the current report declared, and nothing else ever has an active filter.
         if (substr($column, -16) === 'ticket_client_id') {
@@ -62,7 +66,19 @@ final class ReportScope
         if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/', $column)) {
             return ' AND 1 = 0';
         }
+        if ($ids === []) {
+            return ' AND 1 = 0';
+        }
         return " AND $column IN (" . implode(',', array_map('intval', $ids)) . ')';
+    }
+
+    /**
+     * Tickets a restricted person may see: their departments plus tickets without a department (0), the same rule as the Tickets list
+     * and the ticket page (IN (0, <their departments>)). Other records keep clauseFor().
+     */
+    public static function ticketClauseFor(?array $ids, string $column): string
+    {
+        return $ids === null ? '' : self::clauseFor(array_merge([0], $ids), $column);
     }
 
     /** Is this client visible to the session? */

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../includes/ticket_access.php';
 
 require_once "includes/inc_all.php";
 require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
@@ -106,7 +107,7 @@ if (isset($_GET['query'])) {
             OR ticket_details LIKE '%$query%'
             OR CONCAT(ticket_prefix,ticket_number) LIKE '%$query%'
             OR ticket_number = '$ticket_num_query')
-            $access_permission_query
+            " . ticketAccessSql('tickets.ticket_client_id') . "
         ORDER BY ticket_id DESC LIMIT 5"
     );
 

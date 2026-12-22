@@ -2236,7 +2236,7 @@ function report_business_days($date_from, $date_to)
  *
  * @return array<int, array{rated_count:int, sum_rating:int, satisfied_count:int, comment_count:int}>
  */
-function getCsatAggregateByGroup(mysqli $mysqli, string $group_column, string $from_dt, string $to_dt, $client_id = null, int $satisfied_threshold = 4): array
+function getCsatAggregateByGroup(mysqli $mysqli, string $group_column, string $from_dt, string $to_dt, $client_id = null, int $satisfied_threshold = 4, bool $with_zero = false): array
 {
     $allowed_columns = ['ticket_assigned_to', 'ticket_client_id'];
     if (!in_array($group_column, $allowed_columns, true)) {
@@ -2253,7 +2253,7 @@ function getCsatAggregateByGroup(mysqli $mysqli, string $group_column, string $f
             SUM(CASE WHEN ticket_csat_comment IS NOT NULL AND ticket_csat_comment <> '' THEN 1 ELSE 0 END) AS comment_count
          FROM tickets
          WHERE ticket_csat_rated_at BETWEEN '$from_dt' AND '$to_dt'
-           AND ticket_archived_at IS NULL AND $group_column > 0$client_clause
+           AND ticket_archived_at IS NULL AND $group_column " . ($with_zero ? '>= 0' : '> 0') . "$client_clause
          GROUP BY $group_column");
     while ($row = mysqli_fetch_assoc($res)) {
         $grp = intval($row['grp']);
@@ -2435,7 +2435,7 @@ function getTechnicianPerformanceReport(mysqli $mysqli, $date_from, $date_to, $c
  * actually submitted (ticket_csat_rated_at) - a deliberately different lens ("when
  * sentiment was expressed" vs "of the work finished this period, how did it land").
  */
-function getCsatReport(mysqli $mysqli, $date_from, $date_to, $client_id = null, int $low_rating_threshold = 2): array
+function getCsatReport(mysqli $mysqli, $date_from, $date_to, $client_id = null, int $low_rating_threshold = 2, bool $include_no_department = false): array
 {
     if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $date_from)) {
         $date_from = date('Y-01-01');
@@ -2559,7 +2559,7 @@ function getCsatReport(mysqli $mysqli, $date_from, $date_to, $client_id = null, 
     // --- Per-client breakdown (only meaningful company-wide; skip when already client-scoped) ---
     $by_client = [];
     if ($client_id === null) {
-        $csat_by_client = getCsatAggregateByGroup($mysqli, 'ticket_client_id', $from_dt, $to_dt, null);
+        $csat_by_client = getCsatAggregateByGroup($mysqli, 'ticket_client_id', $from_dt, $to_dt, null, 4, $include_no_department);
         if (!empty($csat_by_client)) {
             $cids = implode(',', array_map('intval', array_keys($csat_by_client)));
             $res = mysqli_query($mysqli, "SELECT client_id, client_name FROM clients WHERE client_id IN ($cids) AND client_archived_at IS NULL");
@@ -2568,6 +2568,9 @@ function getCsatReport(mysqli $mysqli, $date_from, $date_to, $client_id = null, 
                 $cnames[intval($row['client_id'])] = $row['client_name'];
             }
             foreach ($csat_by_client as $cid => $agg) {
+                if ($cid === 0 && $include_no_department) {
+                    $cnames[0] = 'No department';
+                }
                 if (!isset($cnames[$cid])) {
                     continue;
                 }
