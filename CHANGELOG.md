@@ -13,6 +13,7 @@ continues unchanged.
 - Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
 
 ### Fixed
+- On PHP's built-in server (the demo), live update streams no longer hold a worker for a minute and make other requests wait.
 - Workflows: the status and type filters work again (their inline handlers were blocked by the security policy).
 
 ### Changed

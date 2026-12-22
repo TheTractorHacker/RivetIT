@@ -506,3 +506,4 @@ tests/it_api_direct_call_test.php
 tests/it_sec_clamav_count_test.php
 tests/it_sec_pages_hardening_test.php
 tests/it_rmm_release_rows_test.php
+tests/it_sse_runtime_test.php
