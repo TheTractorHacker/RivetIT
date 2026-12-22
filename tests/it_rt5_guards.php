@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
+// CI-TIMEOUT: 600 (slow by design)
 /* IT-RT5 lane A: the sign-in / log-row guards of includes/redis_guards.php and the API sign-in gate.
  *  - rivetLogRoom is per address BUCKET (an IPv6 /64) with a global ceiling, a lock against parallel refusals, on the company clock whatever the session zone
  *  - the API sign-in counters (pair, ident, addr) are per /64; the password step has no account-keyed refusal (no existence oracle); the address-wide

@@ -4,6 +4,8 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT3: RMM Assets rows agree with the tiles for assets with several links; the RMM dashboard counts assets, not links; alerts of a
  * department-less device are in a restricted agent's scope (scratch DB; page code extracted from agent/rmm_assets.php, agent/rmm_dashboard.php). */
 require __DIR__ . '/dsF_lib.php';
+require_once dirname(__DIR__) . '/includes/rmm_display_name.php';   // used by the extracted page code
+require_once dirname(__DIR__) . '/includes/ticket_parked.php';
 $root = dirname(__DIR__);
 $db = dsF_db();
 foreach (['assets', 'asset_rmm_links', 'rmm_integrations', 'rmm_alerts', 'clients'] as $t) { $db->query("DELETE FROM $t"); }

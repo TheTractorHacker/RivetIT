@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+// CI-EMPTY-DB: needs a database with no tables (it creates its own)
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 /*
  * IT-DS-twin-R14: every path that changes a ticket's contact (or department) or removes a watcher rotates ticket_url_key, so the

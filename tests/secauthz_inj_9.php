@@ -4,6 +4,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common tes
 /* IT-INJ-9: a ticket cannot reference another department's contact/asset/location/vendor. */
 require __DIR__ . '/secauthz_bootstrap.php';
 sec_fn(['ticketReferenceOutsideClient']);
+require_once dirname(__DIR__) . '/includes/vendor_sharing.php';   // functions.php loads it in production
 function resolveTicketAssignee($x) { return (int) $x; }
 function resolveTicketCreationStatus($x) { return 1; }
 function resolveTicketCategory($x) { return (int) $x; }
@@ -13,7 +14,8 @@ $q("INSERT INTO contacts SET contact_id = 2, contact_name = 'B1', contact_client
 $q("INSERT INTO assets SET asset_id = 1, asset_name = 'A-pc', asset_client_id = 1");
 $q("INSERT INTO assets SET asset_id = 2, asset_name = 'B-pc', asset_client_id = 2");
 $q("INSERT INTO locations SET location_id = 2, location_name = 'B-loc', location_client_id = 2");
-$q("INSERT INTO vendors SET vendor_id = 1, vendor_name = 'Global', vendor_client_id = 0");
+$q("INSERT INTO vendors SET vendor_id = 1, vendor_name = 'Global', vendor_client_id = 0, vendor_shared = 1");
+$q("INSERT INTO vendors SET vendor_id = 3, vendor_name = 'Central private', vendor_client_id = 0, vendor_shared = 0");
 $q("INSERT INTO vendors SET vendor_id = 2, vendor_name = 'B-vendor', vendor_client_id = 2");
 $q("INSERT INTO tickets SET ticket_id = 1, ticket_prefix = 'T', ticket_number = 1, ticket_subject = 's', ticket_client_id = 1, ticket_contact_id = 1, ticket_asset_id = 1");
 $GLOBALS['T_perm'] = ['module_support' => 2, 'module_assets' => 2];
@@ -21,6 +23,7 @@ $GLOBALS['T_perm'] = ['module_support' => 2, 'module_assets' => 2];
 // helper
 $ok(ticketReferenceOutsideClient(1, 1, 1, 0, 1) === null, "helper: own contact/asset and a global vendor pass");
 $ok(ticketReferenceOutsideClient(1, 0, 0, 0, 0) === null, "helper: empty references pass");
+$ok(ticketReferenceOutsideClient(1, 0, 0, 0, 3) === 'vendor', "helper: an unshared central vendor is flagged");
 $ok(ticketReferenceOutsideClient(1, 2) === 'contact' && ticketReferenceOutsideClient(1, 0, 2) === 'asset' && ticketReferenceOutsideClient(1, 0, 0, 2) === 'location' && ticketReferenceOutsideClient(1, 0, 0, 0, 2) === 'vendor', "helper: foreign contact/asset/location/vendor are flagged");
 $ok(ticketReferenceOutsideClient(1, 0, 1, 0, 0, [1, 2]) === 'asset', "helper: a foreign additional asset is flagged");
 

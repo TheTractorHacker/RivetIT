@@ -10,7 +10,7 @@ $root = dirname(__DIR__);
 $fail = 0; $ok = function (bool $c, string $m) use (&$fail): void { echo ($c ? 'PASS  ' : 'FAIL  ') . $m . "\n"; if (!$c) { $fail++; } };
 $f = fn(string $p): string => (string) file_get_contents($root . '/' . $p);
 $redis = $f('docs/REDIS.md'); $dec = $f('docs/FINDINGS-DECISIONS.md'); $run = $f('docs/RECOVERY_RUNBOOK.md'); $cl = $f('CHANGELOG.md');
-$u = (int) strpos($cl, '## [Unreleased]'); $nx = strpos($cl, "\n## [", $u + 10); $head = substr($cl, $u, $nx === false ? 400000 : $nx - $u);
+$head = $cl;   // the notes move out of "Unreleased" at each release, so the whole file is read
 
 // code facts the text relies on
 $mcp = $f('src/Mcp/OAuth/OAuthHttp.php'); $auth = $f('oidc/authorize.php'); $reset = $f('client/login_reset.php'); $comet = $f('comet_webhook.php');

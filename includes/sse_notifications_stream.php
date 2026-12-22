@@ -45,8 +45,9 @@ if (!$socket) {
     exit;
 }
 
-$max_runtime = 60;
-$heartbeat_interval = 20;
+require_once __DIR__ . '/sse_runtime.php';
+$max_runtime = rivetSseSeconds(60);
+$heartbeat_interval = min(20, $max_runtime);
 $start_time = time();
 
 while (time() - $start_time < $max_runtime) {

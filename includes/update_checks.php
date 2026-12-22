@@ -10,6 +10,7 @@
  */
 
 require_once __DIR__ . '/release_channel.php';
+require_once __DIR__ . '/db_privileges.php';
 
 /**
  * Run git in $dir with a time limit. Arguments are passed one per element and escaped here, never as a raw string.
@@ -198,6 +199,12 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         }
     }
 
+    // The database account can create the views the schema needs
+    if ($db !== null) {
+        $problem = dbPrivilegeProblem($db);
+        $add('dbgrants', 'The database account can take updates', $problem === '' ? 'ok' : 'fail', $problem === '' ? 'It can create and read views.' : 'It lacks a privilege that updates need.', $problem);
+    }
+
     // 9. Composer: informational. The release ships its vendor/ folder, so the server does not need it to update.
     $composer = trim((string) @shell_exec('command -v composer 2>/dev/null'));
     $entra_checks = [];
@@ -224,6 +231,8 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
             $add('coremigrations', 'RivetCore migrations are applied', 'warn', count($core_pending) . ' RivetCore migration(s) have not been applied yet (' . implode(', ', array_slice($core_pending, 0, 5)) . (count($core_pending) > 5 ? ', ...' : '') . ').', 'Run Update Database on this page: it now applies them. Features that depend on them stay off or limited until it has run.');
         } elseif ($core_pending !== null) {
             $add('coremigrations', 'RivetCore migrations are applied', 'ok', 'Nothing is waiting.');
+        } else {
+            $add('coremigrations', 'RivetCore migrations are applied', 'warn', 'Could not check which RivetCore migrations have been applied.', 'Check the PHP error log, and that the PHP libraries are installed.');
         }
     }
 

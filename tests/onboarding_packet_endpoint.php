@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 // Source-wiring checks for the onboarding packet endpoint and saver, plus no-DB behaviour checks of the
 // transaction / ticket-attachment cleanup (a mysqli subclass that never connects). CLI only.
 if (PHP_SAPI !== 'cli') { exit(1); }
@@ -73,7 +74,8 @@ $clientFromReq = '/\$_(POST|GET|REQUEST|COOKIE)\s*\[\s*[\'"]client_id/';
 chk('endpoint never reads client_id from the request', preg_match($clientFromReq, $ep) === 0 && !str_contains($ep, "\$_POST['client_id']") && !str_contains($ep, '$_POST["client_id"]'));
 chk('context never reads the request', preg_match('/\$_(POST|GET|REQUEST|COOKIE|SESSION)/', $cx) === 0);
 chk('modal never reads client_id from the request', preg_match($clientFromReq, $md) === 0);
-chk('endpoint: $client_id assigned only from the context', substr_count($ep, '$client_id =') === 1);
+chk('endpoint: $client_id comes from the context, or from the department picker', substr_count($ep, '$client_id =') === 2 && str_contains($ep, '$client_id = $obpk_ctx->clientId;'));
+chk('department picker: active non-lead department only, access checked, before it is used; the contact is unlinked', preg_match('/client_id = \? AND client_lead = 0 AND client_archived_at IS NULL.*?PacketContext::departmentDenied\(\$mysqli, \$obpk_dept.*?obpk_text\(422.*?enforceClientAccess\(\$obpk_dept\);\s*\$client_id = \$obpk_dept;.*?\$contact_id = 0;/s', $ep) === 1);
 
 // ---- Two modes: ticket mode (ticket_id + person_name; contact_id ignored) or contact mode (contact_id).
 chk('mode: strict id parser', str_contains($ep, "preg_match('/^[1-9][0-9]{0,9}\$/D', \$raw)") && str_contains($ep, '<= 2147483647'));
@@ -93,7 +95,7 @@ chk('person_name validated inside the 422 try', preg_match('/try \{\s*\$obpk_req
 chk('audit uses a tag-stripped person name', str_contains($ep, '$obpk_person_log = trim(strip_tags($person));') && str_contains($ep, 'onboarding packet for $obpk_person_log'));
 
 // ---- Attach to the ticket.
-chk('attach: attach_passwords ignored without attach_ticket', str_contains($ep, "\$obpk_attach_pw = \$obpk_attach && (\$_POST['attach_passwords'] ?? null) === '1';") && substr_count($ep, "\$_POST['attach_passwords']") === 1);
+chk('attach: passwords are never put in the ticket copy (attach_passwords is not read)', str_contains($ep, '$obpk_attach_pw = false;') && substr_count($ep, '$obpk_attach_pw =') === 1 && !str_contains($ep, "\$_POST['attach_passwords']"));
 chk('attach: only "1" opts in', str_contains($ep, "\$obpk_attach = (\$_POST['attach_ticket'] ?? null) === '1';") && substr_count($ep, "\$_POST['attach_ticket']") === 1);
 chk('attach: refused (422) in contact mode', preg_match('/if \(\$obpk_attach && !\$obpk_ticket_mode\) \{\s*obpk_text\(422/', $ep) === 1);
 chk('attach: Support edit permission, like upload_ticket_attachment', preg_match("/if \(\\\$obpk_attach\) \{\s*(\/\/[^\n]*\n\s*)?enforceUserPermission\('module_support', 2\);/", $ep) === 1);
@@ -101,8 +103,8 @@ chk('attach: goes to the ticket whichever department the packet is for (no depar
 chk('attach: enforceClientAccess on the ticket department', str_contains($ep, "enforceClientAccess(\$obpk_ticket['client_id']);"));
 chk('attach: closed ticket refused (422) before render', preg_match("/if \(\\\$obpk_ticket\['closed'\]\) \{\s*obpk_text\(422/", $ep) === 1 && $pos("\$obpk_ticket['closed']") < $pos('PacketPdf::render('));
 chk('attach: all checks before the first render', $pos("enforceUserPermission('module_support', 2)") < $pos('PacketPdf::render(') && $pos('PacketContext::resolve(') < $pos('PacketPdf::render('));
-chk('attach: ticket copy masked unless opted in; download unmasked', str_contains($ep, '$obpk_att_pdf = $obpk_attach_pw ? $obpk_pdf : PacketPdf::render($obpk_req, $person, $client_name, $obpk_support, $obpk_logo, true, true);') && str_contains($ep, '$obpk_pdf = PacketPdf::render($obpk_req, $person, $client_name, $obpk_support, $obpk_logo);') && str_contains($ep, 'echo $obpk_pdf;') && !str_contains($ep, 'echo $obpk_att_pdf'));
-chk('attach: both renders before save', $pos('true, true);') < $pos('PacketSaver::save('));
+chk('attach: ticket copy masked unless opted in; download unmasked', str_contains($ep, '$obpk_att_pdf = $obpk_attach_pw ? $obpk_pdf : PacketPdf::render($obpk_req, $person, $client_name, $obpk_support, $obpk_logo, true, true, $obpk_accent, $obpk_tpl);') && str_contains($ep, '$obpk_pdf = PacketPdf::render($obpk_req, $person, $client_name, $obpk_support, $obpk_logo, true, false, $obpk_accent, $obpk_tpl);') && str_contains($ep, 'echo $obpk_pdf;') && !str_contains($ep, 'echo $obpk_att_pdf'));
+chk('attach: both renders before save', $pos('true, true, $obpk_accent') > 0 && $pos('true, true, $obpk_accent') < $pos('PacketSaver::save('));
 chk('attach: written inside the Logins transaction (callback passed to save)', str_contains($ep, "PacketTicketAttachment::store(\$db, dirname(__DIR__) . '/uploads', \$obpk_att_ticket, \$obpk_att_name, \$obpk_att_pdf, \$obpk_att_path)") && $pos('PacketTicketAttachment::store(') < $pos('PacketSaver::save(') && str_contains($ep, '$obpk_in_tx = static function (\mysqli $db)'));
 chk('saver: callback runs after begin_transaction and before commit', strpos($sv, 'begin_transaction') < strpos($sv, '$inTransaction($db)') && strpos($sv, '$inTransaction($db)') < strpos($sv, '$db->commit()'));
 chk('saver: failed commit is an error (rolls back)', str_contains($sv, 'if (!$db->commit())'));
@@ -131,7 +133,7 @@ require_once "$root/src/Onboarding/PacketTicketAttachment.php";
 // trust as require_once), never input.
 $fsrc = (string) file_get_contents("$root/functions.php");
 $toks = token_get_all($fsrc);
-foreach (['ticketAttachmentAllowedExtensions', 'isUploadReferenceName', 'mkdirMissing'] as $fn) {
+foreach (['ticketAttachmentAllowedExtensions', 'isUploadReferenceName', 'uploadFolderGuard', 'mkdirMissing'] as $fn) {
     if (function_exists($fn)) { continue; }
     $code = ''; $depth = 0; $on = false; $started = false;
     for ($i = 0, $n = count($toks); $i < $n; $i++) {
@@ -172,7 +174,7 @@ mkdir($uploads, 0700);
 $listFiles = static function (string $dir): array {
     if (!is_dir($dir)) { return []; }
     $out = [];
-    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) { $out[] = (string) $f; }
+    foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($dir, FilesystemIterator::SKIP_DOTS)) as $f) { if ($f->getFilename() !== 'index.php') { $out[] = (string) $f; } }   // uploadFolderGuard()'s own file
     return $out;
 };
 $noSave = PacketRequest::fromPost(['computer' => ['username' => 'jdoe', 'password' => 'pw-not-saved']]);
@@ -245,6 +247,7 @@ chk('credential name: no room -> line name alone', PacketSaver::credentialName(s
 
 // Clean up the temp tree.
 foreach (array_reverse($listFiles($tmp)) as $f) { @unlink($f); }
+foreach (glob("$uploads{,/tickets,/tickets/*}/index.php", GLOB_BRACE) ?: [] as $f) { @unlink($f); }
 foreach (["$uploads/tickets/42", "$uploads/tickets/43", "$uploads/tickets/44", "$uploads/tickets", $uploads, $tmp] as $d) { @rmdir($d); }
 chk('temp tree removed', !is_dir($tmp));
 

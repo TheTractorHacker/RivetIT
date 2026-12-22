@@ -16,6 +16,9 @@ final class BackupStatus
     private static array $open = [];
     private static bool $hooked = false;
 
+    /** An install this many days old with no good backup at all is told so. */
+    public const NEVER_AFTER_DAYS = 3;
+
     /** Pure: ok | stale | none. $ageSeconds is the age of the newest good backup, null when there is none. */
     public static function staleState(?int $ageSeconds, int $staleHours): string
     {
@@ -95,6 +98,7 @@ final class BackupStatus
         if ($ok) {
             RecoveryAlerts::clear($db, 'backup.failed');
             RecoveryAlerts::clear($db, 'backup.stale');
+            RecoveryAlerts::clear($db, 'backup.never');
 
             return;
         }
@@ -124,7 +128,7 @@ final class BackupStatus
         @mysqli_query($db, 'UPDATE backup_runs SET run_started_at = FROM_UNIXTIME(' . max(0, $startedAt) . ') WHERE run_id = ' . (int) $id);
         $offsite = $r['offsite'] ?? null;
         self::finish($db, $id, $r);
-        if (is_string($offsite) && str_starts_with($offsite, 'failed')) {   // IT-RT14: whatever ok is (a refused dump is ok=0 and its off-site copy can fail too)
+        if (is_string($offsite)) {   // IT-RT14: whatever ok is (a refused dump is ok=0 and its off-site copy can fail too)
             self::noteOffsite($db, (string) ($r['file'] ?? ''), $offsite);
         }
 
@@ -143,8 +147,16 @@ final class BackupStatus
         }
     }
 
-    /** Records the off-site (S3) outcome on the newest run for this file. */
-    public static function noteOffsite(\mysqli $db, string $file, string $result): void
+    /** Alert keys: the in-app S3 upload and the off-site step of deploy/backup.sh fail and recover independently. */
+    public const OFFSITE_KEY_APP = 'backup.offsite_failed.s3';
+    public const OFFSITE_KEY_SCRIPT = 'backup.offsite_failed';
+
+    /**
+     * Records the off-site outcome ('ok: ...', 'failed: ...') on the newest run for this file and alerts: once when it starts
+     * failing, weekly while it stays failing, once when it works again. $reason is the text used in the notification; the raw
+     * $result stays in the run record only, because it can name the storage endpoint or bucket.
+     */
+    public static function noteOffsite(\mysqli $db, string $file, string $result, string $key = self::OFFSITE_KEY_SCRIPT, ?string $reason = null): void
     {
         if (!self::available($db)) {
             return;
@@ -153,10 +165,70 @@ final class BackupStatus
         $r = mysqli_real_escape_string($db, substr($result, 0, 255));
         @mysqli_query($db, "UPDATE backup_runs SET run_offsite_result = '$r' WHERE run_file = '$f' ORDER BY run_id DESC LIMIT 1");
         if (str_starts_with($result, 'failed')) {
-            RecoveryAlerts::raise($db, 'backup.offsite_failed', 'Off-site backup copy failed: ' . substr($result, 0, 150),
-                "The backup $file was saved locally but copying it off-site failed.\n\n$result\n\nCheck Admin > Backup > Remote Storage.",
-                'backup.failed', ['error' => $result, 'file' => $file, 'stage' => 'offsite']);
+            $reason ??= 'the off-site step of deploy/backup.sh reported an error (see its log)';
+            RecoveryAlerts::raiseWeekly($db, $key, "Off-site backup copy failed: $reason",
+                "The backup was saved on this server, but copying it off-site failed: $reason.\n\nCheck Admin > Backup. You will be reminded weekly while this continues.",
+                'backup.failed', ['error' => $reason, 'file' => basename($file), 'stage' => 'offsite']);
+        } elseif (str_starts_with($result, 'ok')) {
+            RecoveryAlerts::recovered($db, $key, 'Off-site backup copy is working again', 'A backup has been copied off-site again.');
         }
+    }
+
+    /**
+     * When this install came into use, as a unix timestamp: the oldest user or company record. Without either, the first time
+     * this ran (remembered in recovery_settings), so the count starts then.
+     */
+    public static function installedSince(\mysqli $db): int
+    {
+        $oldest = null;
+        foreach (['SELECT UNIX_TIMESTAMP(MIN(user_created_at)) FROM users', 'SELECT UNIX_TIMESTAMP(MIN(company_created_at)) FROM companies'] as $sql) {
+            try {
+                $r = @mysqli_query($db, $sql);
+            } catch (\Throwable) {
+                continue;
+            }
+            $v = $r ? (mysqli_fetch_row($r)[0] ?? null) : null;
+            if ($v !== null && (int) $v > 0) {
+                $oldest = $oldest === null ? (int) $v : min($oldest, (int) $v);
+            }
+        }
+        if ($oldest !== null) {
+            return $oldest;
+        }
+        $seen = RecoverySettings::int($db, 'backup_watch_since');
+        if ($seen <= 0) {
+            $seen = time();
+            RecoverySettings::set($db, 'backup_watch_since', (string) $seen);
+        }
+
+        return $seen;
+    }
+
+    /**
+     * The "no successful backup has ever been made" alert, for an install more than NEVER_AFTER_DAYS old: once, then weekly.
+     * Silent when the administrator has said backups are made outside the application.
+     *
+     * @return bool true when an alert was sent now
+     */
+    public static function watchNever(\mysqli $db, ?int $newestGoodAge): bool
+    {
+        // Without these tables the alert could not be de-duplicated or switched off.
+        if (!RecoverySettings::ready($db)) {
+            return false;
+        }
+        if ($newestGoodAge !== null || OffsiteStatus::externalDeclared($db)) {
+            RecoveryAlerts::clear($db, 'backup.never');
+
+            return false;
+        }
+        if (time() - self::installedSince($db) <= self::NEVER_AFTER_DAYS * 86400) {
+            return false;
+        }
+        $what = 'No successful backup has been made on this server yet';
+
+        return RecoveryAlerts::raiseWeekly($db, 'backup.never', $what,
+            "$what.\n\nOpen Admin > Backup, set a backup passphrase and take a backup. If this server runs deploy/backup.sh on a schedule, check its log and run sudo deploy/install-trusted-tooling.sh. If backups are made outside RivetIT, say so on Admin > Backup to stop this reminder.",
+            'backup.stale', ['age_seconds' => null]);
     }
 
     /**
@@ -210,15 +282,16 @@ final class BackupStatus
         $age = self::newestGoodAge($db, $backupDir);
         $hours = max(1, RecoverySettings::int($db, 'backup_stale_hours'));
         $state = self::staleState($age, $hours);
-        if ($state === 'none' && !$scheduledOn) {
-            return 'not_expected';
+        self::watchNever($db, $age);   // "never backed up" has its own rule and cadence, scheduled or not
+        if ($state === 'none') {
+            return $scheduledOn ? 'none' : 'not_expected';
         }
         if ($state === 'ok') {
             RecoveryAlerts::clear($db, 'backup.stale');
 
             return 'ok';
         }
-        $what = $age === null ? 'No successful backup exists' : 'The newest successful backup is ' . round($age / 3600, 1) . ' hours old';
+        $what = 'The newest successful backup is ' . round($age / 3600, 1) . ' hours old';
         RecoveryAlerts::raise($db, 'backup.stale', $what . " (limit $hours h)",
             "$what, and the limit is $hours hours.\n\nA backup that is not recent is a backup you cannot restore from. Check that the scheduled backup cron job is running (Admin > Server Status), look at Admin > Backup for the last error, and run a manual backup.",
             'backup.stale', ['age_seconds' => $age, 'limit_hours' => $hours]);

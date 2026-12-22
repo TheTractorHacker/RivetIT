@@ -6,6 +6,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/credential_reveal_markup.php'; // IT-DS-20
+$page_extra_css = ['/css/itflow_asset.css'];   // this page's own rules (includes/header.php)
 if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0 && lookupUserPermission('module_client') < 1 && itflow_can_assets(1)) {
     unset($_GET['client_id']);
 }
@@ -97,6 +98,7 @@ if (isset($_GET['asset_id'])) {
 
         $contact_name = nullable_htmlentities($row['contact_name']);
         $contact_email = nullable_htmlentities($row['contact_email']);
+        $row_contact_email = (string) $row['contact_email'];
         $contact_phone_country_code = nullable_htmlentities($row['contact_phone_country_code']);
         $contact_phone = nullable_htmlentities(formatPhoneNumber($row['contact_phone'], $contact_phone_country_code));
         $contact_extension = nullable_htmlentities($row['contact_extension']);
@@ -376,107 +378,86 @@ if (isset($_GET['asset_id'])) {
             <?php } ?>
             <li class="breadcrumb-item active"><?= $asset_name; ?></li>
         </ol>
-                <div class="d-flex align-items-center flex-wrap asset-topbar-actions" style="gap:6px">
+        </div>
+        <?php
+        ob_start();   // the header's one "More" menu: New, Link, Manage
+        ?>
                 <?php if (lookupUserPermission('module_support') >= 1) { // New ticket/credential/document/file and Link: Tickets/assets/docs (P4) ?>
-                <div class="btn-group asset-actions">
-                    <div class="dropdown me-2">
-                        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="dropdown" data-boundary="window"><i class="fas fa-plus me-2"></i>New</button>
-                        <div class="dropdown-menu dropdown-menu-end dropdown-menu-right">
-                            <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/ticket/ticket_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
+                    <h6 class="dropdown-header">New</h6>
+                    <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/ticket/ticket_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
                                 <i class="fa fa-fw fa-life-ring me-2"></i>New Ticket
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/recurring_ticket/recurring_ticket_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
                                 <i class="fa fa-fw fa-recycle me-2"></i>New Recurring Ticket
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php if (itflow_modal_allowed('credential/credential_add.php')) { // needs Credentials (includes/modal_permissions.php) ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/credential/credential_add.php?<?= $client_url ?>asset_id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-key me-2"></i>New Credential
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php } ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/document/document_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
                                 <i class="fa fa-fw fa-file-alt me-2"></i>New Document
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/file/file_upload.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-upload me-2"></i>Upload file(s)
                             </a>
-                        </div>
-                    </div>
-
-                    <div class="dropdown">
-                        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="dropdown" data-boundary="window"><i class="fas fa-link me-2"></i>Link</button>
-                        <div class="dropdown-menu dropdown-menu-end dropdown-menu-right">
-                            <a class="dropdown-item text-dark ajax-modal" href="#"
+                    <div class="dropdown-divider"></div>
+                    <h6 class="dropdown-header">Link</h6>
+                    <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_software.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-cube me-2"></i>License
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php if (itflow_modal_allowed('asset/asset_link_credential.php')) { // needs Credentials ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_credential.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-key me-2"></i>Credential
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php } ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_service.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-stream me-2"></i>Service
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_document.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-folder me-2"></i>Document
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_file.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-paperclip me-2"></i>File
                             </a>
-                        </div>
-                    </div>
-                </div>
                 <?php } ?>
                 <?php
                 // Archive / Unarchive, Delete, Retire device, Revoke device (includes/rmm_asset_lifecycle.php; the post handler decides again).
+                $hdr_record_pills = '';
                 if (itflow_can_assets(2)) {
                     require_once dirname(__DIR__) . '/includes/rmm_asset_lifecycle.php';
-                    echo rivetAssetLcControl($mysqli, $asset_id, ['edit' => itflow_can_assets(2), 'delete' => itflow_can_assets(3)],
-                        rivetRmmEnabled($mysqli) ? rivetRmmModule($mysqli) : null, (int) $session_user_id, $rmm_agent_ui === null);
+                    $lc_parts = null;
+                    rivetAssetLcControl($mysqli, $asset_id, ['edit' => itflow_can_assets(2), 'delete' => itflow_can_assets(3)],
+                        rivetRmmEnabled($mysqli) ? rivetRmmModule($mysqli) : null, (int) $session_user_id, $rmm_agent_ui === null, 'btn-sm', '', $lc_parts);
+                    $hdr_record_pills = $lc_parts['pills'] ?? '';
+                    if (($lc_parts['menu'] ?? '') !== '') {
+                        echo '<div class="dropdown-divider"></div><h6 class="dropdown-header">Manage</h6>' . $lc_parts['menu'];
+                    }
                 }
                 ?>
-                </div>
-        </div>
-
-        <?php if ($rmm_agent_ui !== null) { echo rivetRmmUiStrip($rmm_agent_ui); } ?>
+        <?php
+        $hdr_record_menu = trim(ob_get_clean());
+        ob_start();   // vendor RMM and Intune status lines, printed inside the header card
+        $intune_link = null;
+        $intune_pol = [];
+        $intune_apps = [];
+        ?>
 
         <div class="asset-devstrip">
         <?php if ($rmm_link): ?>
-        <div class="card card-dark dev-seg" style="border-left:4px solid <?= $rmm_border ?>;">
-            <div class="card-body py-2 px-3">
+        <div class="dev-seg asset-mline">
                 <div class="d-flex align-items-center flex-wrap" style="gap:8px">
-                    <div class="me-auto">
-                        <span class="dev-seg-label"><i class="fas fa-server me-1"></i><?= nullable_htmlentities($rmm_provider_name) ?></span>
-                        <span class="badge <?= $rmm_badge ?> ms-2"><?= ucfirst($rmm_link['rmm_status']) ?></span>
+                    <div class="me-auto min-w-0">
+                        <span class="dev-seg-label"><i class="fas fa-server me-1" aria-hidden="true"></i><?= nullable_htmlentities($rmm_provider_name) ?></span>
+                        <span class="badge <?= $rmm_badge ?> ms-2"><?= nullable_htmlentities(ucfirst((string) $rmm_link['rmm_status'])) ?></span>
                         <?php if ($rmm_alerts_count > 0): ?>
-                            <span class="badge text-bg-danger ms-1"><i class="fas fa-bell me-1"></i><?= $rmm_alerts_count ?> Alert<?= $rmm_alerts_count != 1 ? 's' : '' ?></span>
+                            <span class="badge text-bg-danger ms-1"><i class="fas fa-bell me-1" aria-hidden="true"></i><?= $rmm_alerts_count ?> Alert<?= $rmm_alerts_count != 1 ? 's' : '' ?></span>
                         <?php endif; ?>
-                        <div class="text-muted small mt-1">
-                            <?php if ($rmm_link['os_name']):
-                                $rmm_os_lower = strtolower($rmm_link['os_name']);
-                                if (str_contains($rmm_os_lower, 'linux')) {
-                                    $rmm_os_icon = 'fa-linux';
-                                } elseif (str_contains($rmm_os_lower, 'mac') || str_contains($rmm_os_lower, 'darwin')) {
-                                    $rmm_os_icon = 'fa-apple';
-                                } else {
-                                    $rmm_os_icon = 'fa-windows';
-                                }
-                            ?><i class="fab <?= $rmm_os_icon ?> me-1"></i><?= nullable_htmlentities($rmm_link['os_name']) ?>&nbsp;<?php endif; ?>
-                            <?php if ($rmm_link['logged_in_user']): ?>&bull;&nbsp;<i class="fas fa-user mx-1"></i><?= nullable_htmlentities($rmm_link['logged_in_user']) ?>&nbsp;<?php endif; ?>
-                            <?php if ($rmm_link['last_seen']): ?>&bull;&nbsp;<i class="fas fa-clock mx-1"></i>Last seen <?= nullable_htmlentities($rmm_link['last_seen']) ?><?php endif; ?>
-                        </div>
                         <?php
                         $hcpu = $rmm_link['rmm_cpu_percent']; $hram = $rmm_link['rmm_ram_percent']; $hdisk = $rmm_link['rmm_disk_percent'];
                         $rmm_has_health = (($hcpu !== null && $hcpu !== '') || ($hram !== null && $hram !== '') || ($hdisk !== null && $hdisk !== '')
@@ -495,12 +476,11 @@ if (isset($_GET['asset_id'])) {
                             <?php if ($rmm_link['rmm_needs_reboot']): ?><span class="badge text-bg-warning"><i class="fas fa-power-off me-1"></i>Reboot required</span><?php endif; ?>
                             <?php if ($rmm_link['rmm_maintenance_mode']): ?><span class="badge text-bg-info"><i class="fas fa-tools me-1"></i>Maintenance</span><?php endif; ?>
                             <?php if ($rmm_link['rmm_patches_pending']): ?><span class="badge text-bg-secondary"><i class="fas fa-download me-1"></i>Updates pending</span><?php endif; ?>
-                            <?php if ($rmm_link['rmm_last_boot']): ?><span class="dev-health-note"><i class="fas fa-clock me-1"></i>Booted <?= nullable_htmlentities(substr($rmm_link['rmm_last_boot'], 0, 16)) ?></span><?php endif; ?>
-                            <?php if ($rmm_link['rmm_health_updated_at']): ?><span class="dev-health-note">as of <?= nullable_htmlentities(substr($rmm_link['rmm_health_updated_at'], 0, 16)) ?></span><?php endif; ?>
                         </div>
                         <?php endif; ?>
                     </div>
-                    <div class="d-flex align-items-center" style="gap:6px">
+                    <div class="d-flex align-items-center flex-wrap" style="gap:6px" role="group" aria-label="Device actions">
+                        <?php if ($asset_anydesk_uri) { ?><a href="<?= $asset_anydesk_uri ?>" class="btn btn-outline-primary btn-sm order-last"><i class="fa fa-fw fa-desktop me-1" aria-hidden="true"></i>AnyDesk <?= $asset_anydesk_id ?></a><?php } ?>
                         <?php if (lookupUserPermission('module_rmm_remote_connect') >= 1 && !empty($rmm_link['tactical_agent_id'])): ?>
                         <div class="btn-group">
                             <button class="btn btn-success btn-sm" data-rmm-action="connect" data-link-id="<?= intval($rmm_link['id']) ?>" data-rmm-type="<?= htmlspecialchars($rmm_type, ENT_QUOTES) ?>">
@@ -538,15 +518,12 @@ if (isset($_GET['asset_id'])) {
                         <?php endif; ?>
                     </div>
                 </div>
-            </div>
         </div>
         <?php endif; ?>
-        <?php /* the Intune and MDM segments render next, into the same strip */ ?>
 
         <?php
         // Intune Integration — load cached link data (device-management data
         // synced from Microsoft Intune via Graph API; separate from RMM above).
-        $intune_link = null;
         if (lookupUserPermission('module_client') >= 1) {
             $intune_link = mysqli_fetch_assoc(mysqli_query($mysqli,
                 "SELECT * FROM asset_intune_links WHERE asset_id = $asset_id LIMIT 1"
@@ -556,44 +533,25 @@ if (isset($_GET['asset_id'])) {
         if ($intune_link):
             $intune_compliance = strtolower((string) ($intune_link['compliance_state'] ?? ''));
             if ($intune_compliance === 'compliant') {
-                $intune_badge = 'text-bg-success'; $intune_border = '#0078d4'; $intune_compliance_label = 'Compliant';
+                $intune_badge = 'text-bg-success'; $intune_compliance_label = 'Compliant';
             } elseif ($intune_compliance === 'noncompliant') {
-                $intune_badge = 'text-bg-danger'; $intune_border = '#dc3545'; $intune_compliance_label = 'Not Compliant';
+                $intune_badge = 'text-bg-danger'; $intune_compliance_label = 'Not Compliant';
             } else {
-                $intune_badge = 'text-bg-secondary'; $intune_border = '#0078d4';
+                $intune_badge = 'text-bg-secondary';
                 $intune_compliance_label = $intune_link['compliance_state'] ? nullable_htmlentities($intune_link['compliance_state']) : 'Unknown';
             }
+            // Say each fact once: the Intune user and OS only when the header does not already say the same.
+            $intune_upn = (string) ($intune_link['primary_user_upn'] ?? '');
+            $intune_show_user = $intune_upn !== '' && strcasecmp($intune_upn, (string) $row_contact_email) !== 0;
         ?>
-        <div class="card card-dark dev-seg" style="border-left:4px solid <?= $intune_border ?>;">
-            <div class="card-body py-2 px-3">
-                <div class="d-flex align-items-center flex-wrap" style="gap:8px">
-                    <div class="me-auto">
-                        <span class="dev-seg-label"><i class="fab fa-microsoft me-1"></i>Microsoft Intune</span>
-                        <span class="badge <?= $intune_badge ?> ms-2"><?= $intune_compliance_label ?></span>
-                        <?php if (intval($intune_link['is_encrypted'] ?? 0)): ?>
-                            <span class="badge text-bg-info ms-1"><i class="fas fa-lock me-1"></i>Encrypted</span>
-                        <?php endif; ?>
-                        <div class="text-muted small mt-1">
-                            <?php if ($intune_link['os_name']):
-                                $intune_os_lower = strtolower($intune_link['os_name']);
-                                if (str_contains($intune_os_lower, 'android')) {
-                                    $intune_os_icon = 'fa-android';
-                                } elseif (str_contains($intune_os_lower, 'ios') || str_contains($intune_os_lower, 'ipados') || str_contains($intune_os_lower, 'ipad')) {
-                                    $intune_os_icon = 'fa-apple';
-                                } elseif (str_contains($intune_os_lower, 'linux')) {
-                                    $intune_os_icon = 'fa-linux';
-                                } elseif (str_contains($intune_os_lower, 'mac') || str_contains($intune_os_lower, 'darwin')) {
-                                    $intune_os_icon = 'fa-apple';
-                                } else {
-                                    $intune_os_icon = 'fa-windows';
-                                }
-                            ?><i class="fab <?= $intune_os_icon ?> me-1"></i><?= nullable_htmlentities($intune_link['os_name']) ?><?php if ($intune_link['os_version']): ?>&nbsp;<?= nullable_htmlentities($intune_link['os_version']) ?><?php endif; ?>&nbsp;<?php endif; ?>
-                            <?php if ($intune_link['primary_user_upn']): ?>&bull;&nbsp;<i class="fas fa-user mx-1"></i><?= nullable_htmlentities($intune_link['primary_user_upn']) ?>&nbsp;<?php endif; ?>
-                            <?php if ($intune_link['intune_last_sync_at']): ?>&bull;&nbsp;<i class="fas fa-clock mx-1"></i>Intune sync: <?= nullable_htmlentities($intune_link['intune_last_sync_at']) ?><?php endif; ?>
-                        </div>
-                    </div>
-                </div>
-            </div>
+        <div class="dev-seg asset-mline">
+            <span class="dev-seg-label"><i class="fab fa-microsoft me-1" aria-hidden="true"></i>Microsoft Intune</span>
+            <span class="badge <?= $intune_badge ?> ms-2"><?= $intune_compliance_label ?></span>
+            <?php if (intval($intune_link['is_encrypted'] ?? 0)): ?>
+                <span class="badge text-bg-info ms-1"><i class="fas fa-lock me-1" aria-hidden="true"></i>Encrypted</span>
+            <?php endif; ?>
+            <?php if (!$rmm_link && $rmm_agent_ui === null && $intune_link['os_name']): ?><span class="text-muted small ms-2"><?= nullable_htmlentities(trim($intune_link['os_name'] . ' ' . $intune_link['os_version'])) ?></span><?php endif; ?>
+            <?php if ($intune_show_user): ?><span class="text-muted small ms-2">Primary user <?= nullable_htmlentities($intune_upn) ?></span><?php endif; ?>
         </div>
         <?php
         // Compliance policy states and detected apps (Entra / Intune "details" sync, DB 2.6.226; off unless an administrator switched it on). Cached rows only.
@@ -610,8 +568,7 @@ if (isset($_GET['asset_id'])) {
             } catch (\Throwable $e) { $intune_pol = []; $intune_apps = []; }
         }
         if ($intune_pol || $intune_apps): ?>
-        <div class="card card-dark mb-2">
-            <div class="card-body py-2 px-3">
+        <div class="asset-mline">
                 <?php if ($intune_pol): ?>
                 <div class="small text-muted mb-1">Compliance policies (read <?= nullable_htmlentities($intune_link['details_synced_at']) ?>)</div>
                 <div class="mb-2">
@@ -637,11 +594,13 @@ if (isset($_GET['asset_id'])) {
                     </div>
                 </details>
                 <?php endif; ?>
-            </div>
         </div>
         <?php endif; ?>
         <?php endif; ?>
-        </div>
+        <?php
+        $hdr_management = trim(ob_get_clean());
+        require __DIR__ . '/includes/asset/header.php';
+        ?>
 
         <?php
         // ManageEngine MDM: cached device data from the read-only sync (separate from Intune above). Never contacts ManageEngine.
@@ -686,10 +645,7 @@ if (isset($_GET['asset_id'])) {
             #asset-details-content .tab-pane td { overflow-wrap: break-word; min-width: 0; } #asset-details-content .tab-pane code { overflow-wrap: anywhere; }
             .asset-topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .75rem; }
             .asset-topbar .breadcrumb { padding: 0; }
-            .asset-devstrip { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr)); gap: .5rem; }
-            .asset-devstrip:has(.dev-seg) { margin-bottom: .75rem; }
-            .asset-devstrip .dev-seg { margin: 0; border-radius: 4px; }
-            .dev-seg-label { font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--if-muted, #6c757d); }
+                        .dev-seg-label { font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--if-muted, #6c757d); }
             /* one header style for every card on the right: same height, title left, actions right, same button size */
             #asset-details-content .asset-main .card > .card-header:not(.p-0) { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .5rem 1rem; min-height: 3rem; }
             #asset-details-content .asset-main .card > .card-header:not(.p-0) .card-title { margin: 0; float: none; }
@@ -710,217 +666,17 @@ if (isset($_GET['asset_id'])) {
             #asset-details-content [style*="font-size:13px"] { font-size: 14px !important; }
         </style>
 
-        <div class="row" id="asset-details-content">
+        <?php $asset_details_first = $rmm_agent_ui === null && !$rmm_link;   // a device with tabs leads with them, anything else with its details ?>
+        <div class="asset-grid <?= $asset_details_first ? 'asset-grid-plain' : 'asset-grid-device' ?>" id="asset-details-content">
 
-            <div class="asset-side col-12 col-lg-4 col-xxl-3">
+            <?php
+            ob_start();   // the Details column
+            require __DIR__ . '/includes/asset/details_column.php';
+            $asset_side_html = ob_get_clean();
+            if ($asset_details_first) { echo $asset_side_html; }
+            ?>
 
-                <div class="card">
-                    <div class="card-header asset-head">
-                        <div class="asset-head-row">
-                            <h4 class="text-bold asset-name"><i class="fa fa-fw text-secondary fa-<?= $device_icon; ?> me-2"></i><?= str_replace('-', "\u{2011}", $asset_name); ?>
-                                <?php if ($asset_favorite) { ?><i class="fas fa-fw text-warning fa-star" title="Favorite"></i><?php } ?>
-                            </h4>
-                            <button type="button" class="btn btn-light ajax-modal"
-                                data-modal-url="modals/asset/asset_edit.php?id=<?= $asset_id ?>">
-                                <i class="fas fa-fw fa-edit"></i>
-                            </button>
-                        </div>
-                        <?php if ($asset_description) { ?>
-                            <div class="text-secondary asset-desc"><?= $asset_description; ?></div>
-                        <?php } ?>
-                        <?php if ($asset_photo) { ?>
-                            <img class="asset-photo" alt="asset_photo" src="<?= "../uploads/clients/$client_id/$asset_photo"; ?>">
-                        <?php } ?>
-                    </div>
-                    <div class="card-body">
-                        <div class="d-flex flex-wrap align-items-center mb-3" style="gap:.35rem">
-                            <?= $asset_tags_display ?>
-                            <a href="#" class="btn btn-xs btn-outline-secondary ajax-modal" data-modal-url="modals/asset/asset_edit.php?id=<?= $asset_id ?>" data-modal-tab="pills-notes" title="Manage tags"><i class="fa fa-fw fa-tag me-1"></i>+ Tag</a>
-                        </div>
-                        <?php
-                        // Labelled facts (the old list was icons only: "2026-03-10" did not say whether it was the purchase, install or warranty date).
-                        $fact_when = static function ($date): array {
-                            $t = strtotime((string) $date);
-                            if (!$t) { return [null, '']; }
-                            $d = (int) floor(($t - strtotime('today')) / 86400);
-                            $span = static function (int $days): string {
-                                $days = abs($days);
-                                if ($days >= 730) { return floor($days / 365) . ' years'; }
-                                if ($days >= 60) { return floor($days / 30) . ' months'; }
-                                return $days . ($days === 1 ? ' day' : ' days');
-                            };
-                            return [$d, $span($d)];
-                        };
-                        $asset_facts = [];
-                        if ($asset_type) { $asset_facts[] = ['Type', 'fa-tag', $asset_type, null]; }
-                        if ($asset_make) { $asset_facts[] = ['Model', 'fa-microchip', (stripos($asset_model, $asset_make) === 0 ? $asset_model : trim("$asset_make $asset_model")), null]; }
-                        if ($asset_os) { $asset_facts[] = ['OS', 'fa-compact-disc', $asset_os, null]; }
-                        if ($asset_serial) { $asset_facts[] = ['Serial', 'fa-barcode', $asset_serial, null]; }
-                        if ($asset_tag) { $asset_facts[] = ['Asset tag', 'fa-hashtag', $asset_tag, null]; }
-                        if ($asset_pin) { $asset_facts[] = ['PIN', 'fa-key', $asset_pin, null]; }
-                        if ($asset_purchase_date) {
-                            [$pd, $pspan] = $fact_when($asset_purchase_date);
-                            $asset_facts[] = ['Purchased', 'fa-shopping-cart', date('Y-m-d', strtotime($asset_purchase_date)), $pd !== null && $pd <= 0 ? [$pspan . ' old', 'muted'] : null];
-                        }
-                        if ($asset_install_date) { $asset_facts[] = ['Installed', 'fa-calendar-check', date('Y-m-d', strtotime($asset_install_date)), null]; }
-                        if ($asset_warranty_expire) {
-                            [$wd, $wspan] = $fact_when($asset_warranty_expire);
-                            $wchip = null;
-                            if ($wd !== null) {
-                                $wchip = $wd < 0 ? ['expired ' . $wspan . ' ago', 'danger'] : ($wd <= 90 ? ['ends in ' . $wspan, 'warning'] : ['covered, ' . $wspan . ' left', 'success']);
-                            }
-                            $asset_facts[] = ['Warranty ends', 'fa-shield-alt', date('Y-m-d', strtotime($asset_warranty_expire)), $wchip];
-                        }
-                        ?>
-                        <dl class="asset-facts mb-0">
-                            <?php foreach ($asset_facts as [$fl, $fi, $fv, $fc]) { ?>
-                                <dt><i class="fa fa-fw <?= $fi ?> me-1" aria-hidden="true"></i><?= $fl ?></dt>
-                                <dd><?= $fv /* already escaped above, or a formatted date */ ?><?php if ($fc) { ?> <span class="badge text-bg-<?= $fc[1] === 'muted' ? 'secondary' : $fc[1] ?><?= $fc[1] === 'warning' ? ' text-dark' : '' ?> ms-1"><?= nullable_htmlentities($fc[0]) ?></span><?php } ?></dd>
-                            <?php } ?>
-                        </dl>
-                    </div>
-                </div>
-
-                <?php if ($asset_anydesk_uri): ?>
-                <div class="card card-dark">
-                    <div class="card-header">
-                        <h5 class="card-title">Remote Access</h5>
-                    </div>
-                    <div class="card-body">
-                        <a href="<?= $asset_anydesk_uri; ?>" class="btn btn-primary btn-block">
-                            <i class="fa fa-fw fa-desktop me-2"></i>Connect via AnyDesk (<?= $asset_anydesk_id; ?>)
-                        </a>
-                    </div>
-                </div>
-                <?php endif; ?>
-
-                <?php if ($asset_uri || $asset_uri_2 || $asset_uri_client): ?>
-                <div class="card card-dark">
-                    <div class="card-header">
-                        <h5 class="card-title">Links</h5>
-                    </div>
-                    <div class="card-body">
-                        <?php if ($asset_uri) { ?>
-                            <div><i class="fa fa-fw fa-link text-secondary me-2"></i><a href="<?= $asset_uri; ?>" target="_blank" title="<?= $asset_uri; ?>"><?= truncate($asset_uri, 40); ?></a></div>
-                        <?php }
-                        if ($asset_uri_2) { ?>
-                            <div class="mt-2"><i class="fa fa-fw fa-link text-secondary me-2"></i><a href="<?= $asset_uri_2; ?>" target="_blank" title="<?= $asset_uri_2; ?>"><?= truncate($asset_uri_2, 40); ?></a></div>
-                        <?php } ?>
-                        <?php
-                        if ($asset_uri_client) { ?>
-                            <div class="mt-2"><i class="fa fa-fw fa-link text-secondary me-2"></i>Department URI: <a href="<?= $asset_uri_client; ?>" target="_blank" title="<?= $asset_uri_client ?>"><?= truncate($asset_uri_client, 40); ?></a></div>
-                        <?php } ?>
-                    </div>
-                </div>
-                <?php endif; ?>
-
-
-                <?php
-                // Network: the address this device reaches the internet from (RMM / agent), compared with the location's WAN IP, plus its LAN IP.
-                $asset_public = \ITFlow\Assets\PublicIp::forAsset($mysqli, $asset_id);
-                $net_lan = (!empty($asset_ip) && filter_var(html_entity_decode((string) $asset_ip), FILTER_VALIDATE_IP)) ? $asset_ip : '';
-                if ($asset_public || $net_lan) {
-                    $net_loc_wan = [];
-                    $net_loc = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT l.location_wan_ip FROM assets a JOIN locations l ON l.location_id = a.asset_location_id WHERE a.asset_id = $asset_id"));
-                    if ($net_loc) { $net_loc_wan = \ITFlow\Assets\PublicIp::parseList((string) ($net_loc['location_wan_ip'] ?? '')); }
-                ?>
-                <div class="card card-dark">
-                    <div class="card-header">
-                        <h5 class="card-title">Network</h5>
-                    </div>
-                    <div class="card-body">
-                        <?php if ($asset_public) { $net_pub = nullable_htmlentities($asset_public['ip']); ?>
-                            <div class="text-muted small text-uppercase" style="letter-spacing:.4px"><i class="fa fa-fw fa-globe me-1"></i>Public (WAN) IP</div>
-                            <div class="d-flex align-items-center gap-2 mt-1">
-                                <code class="fs-5 user-select-all"><?= $net_pub ?></code>
-                                <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1 net-copy" data-copy="<?= $net_pub ?>" title="Copy" aria-label="Copy public IP"><i class="fa fa-fw fa-copy"></i></button>
-                            </div>
-                            <div class="small text-muted mt-1">Reported by <?= $asset_public['source'] === 'agent' ? 'the RivetIT agent' : 'the RMM' ?>.
-                            <?php if ($net_loc_wan) {
-                                if (in_array($asset_public['ip'], $net_loc_wan, true)) { ?>
-                                    <span class="text-success"><i class="fa fa-fw fa-check-circle"></i>Matches the location's WAN IP.</span>
-                                <?php } else { ?>
-                                    <span class="text-warning"><i class="fa fa-fw fa-exclamation-triangle"></i>Not the location's WAN IP (<?= nullable_htmlentities(implode(', ', $net_loc_wan)) ?>).</span>
-                                <?php }
-                            } ?></div>
-                        <?php } ?>
-                        <?php if ($net_lan) { ?>
-                            <div class="text-muted small text-uppercase<?= $asset_public ? ' mt-3' : '' ?>" style="letter-spacing:.4px"><i class="fa fa-fw fa-network-wired me-1"></i>LAN IP</div>
-                            <code class="user-select-all"><?= $net_lan ?></code>
-                        <?php } ?>
-                    </div>
-                <script nonce="<?= htmlspecialchars($csp_nonce ?? '', ENT_QUOTES) ?>">
-                document.querySelectorAll('.net-copy').forEach(function (b) {
-                    b.addEventListener('click', function () { navigator.clipboard.writeText(b.dataset.copy); b.innerHTML = '<i class="fa fa-fw fa-check"></i>'; });
-                });
-                </script>
-                </div>
-                <?php } ?>
-
-                <div class="card card-dark">
-                    <div class="card-header">
-                        <h5 class="card-title">Assignment</h5>
-                    </div>
-                    <div class="card-body">
-                        <?php if ($location_name) { ?>
-                            <div><i class="fa fa-fw fa-map-marker-alt text-secondary me-2"></i><?= $location_name_display; ?></div>
-                        <?php }
-                        if ($contact_name) { ?>
-                            <div class="mt-2"><i class="fa fa-fw fa-user text-secondary me-2"></i><?= $contact_name_display; ?></div>
-                        <?php }
-                        // Email, phone, extension and mobile are People data: Departments only. An Assets role
-                        // without Departments sees who has the asset, nothing more (security review 2026-09-26).
-                        if (lookupUserPermission('module_client') < 1) {
-                            $contact_email = $contact_phone = $contact_extension = $contact_mobile = '';
-                        }
-                        if ($contact_email) { ?>
-                            <div class="mt-2"><i class="fa fa-fw fa-envelope text-secondary me-2"></i><a href='mailto:<?= $contact_email; ?>'><?= $contact_email; ?></a><button class='btn btn-sm clipboardjs' data-clipboard-text='<?= $contact_email; ?>'><i class='far fa-copy text-secondary'></i></button></div>
-                        <?php }
-                        if ($contact_phone) { ?>
-                            <div class="mt-2"><i class="fa fa-fw fa-phone text-secondary me-2"></i><?= $contact_phone ?></div>
-                        <?php }
-                        if ($contact_extension) { ?>
-                            <div class="mt-1"><i class="fa fa-fw text-secondary me-2"></i><?= "ext. $contact_extension" ?></div>
-                        <?php }
-                        if ($contact_mobile) { ?>
-                            <div class="mt-2"><i class="fa fa-fw fa-mobile-alt text-secondary me-2"></i><?= $contact_mobile ?></div>
-                        <?php } ?>
-
-                    </div>
-                </div>
-
-                <?php
-                $asset_assignment_history = (new \ITFlow\Assets\AssetAssignmentService($mysqli))->history($asset_id);
-                if ($asset_assignment_history) { ?>
-                <div class="card card-dark">
-                    <div class="card-header">
-                        <h5 class="card-title">Assignment History</h5>
-                    </div>
-                    <div class="card-body">
-                        <?php foreach ($asset_assignment_history as $assignment) { ?>
-                            <div class="mt-1">
-                                <i class="fa fa-fw fa-user-clock text-secondary me-2"></i>
-                                <?= nullable_htmlentities($assignment['contact_name'] ?? 'Unknown contact') ?>
-                                <span class="text-secondary">
-                                    &mdash; <?= date('Y-m-d', strtotime($assignment['assigned_at'])) ?>
-                                    <?= $assignment['returned_at'] ? ' to ' . date('Y-m-d', strtotime($assignment['returned_at'])) : ' (current)' ?>
-                                </span>
-                            </div>
-                        <?php } ?>
-                    </div>
-                </div>
-                <?php } ?>
-
-                <div class="card card-dark mb-3">
-                    <div class="card-header">
-                        <h5 class="card-title">Additional Notes</h5>
-                    </div>
-                    <textarea class="form-control" rows=6 id="assetNotes" placeholder="Enter quick notes here" data-asset-id="<?= $asset_id ?>"><?= $asset_notes ?></textarea>
-                </div>
-
-            </div>
-
-            <div class="asset-main col-12 col-lg-8 col-xxl-9">
+            <div class="asset-main asset-top">
 
 
                 <?php
@@ -946,67 +702,29 @@ if (isset($_GET['asset_id'])) {
                 <?php if ($rmm_link): ?>
                 <div class="card card-dark mb-3">
                     <div class="card-header p-0 border-bottom-0">
-                        <ul class="nav nav-tabs px-3 pt-2" id="rmmDetailTabs">
-                            <li class="nav-item">
-                                <a class="nav-link active small" data-bs-toggle="tab" href="#rdt-overview">
-                                    <i class="fas fa-server me-1"></i>RMM Overview
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-hardware"
-                                   data-rmm-action="load-live" data-live-type="wmi" data-link-id="<?= intval($rmm_link['id']) ?>">
-                                    <i class="fas fa-microchip me-1"></i>Hardware
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-software"
-                                   data-rmm-action="load-live" data-live-type="software" data-link-id="<?= intval($rmm_link['id']) ?>">
-                                    <i class="fas fa-cube me-1"></i>Software
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-services"
-                                   data-rmm-action="load-live" data-live-type="services" data-link-id="<?= intval($rmm_link['id']) ?>">
-                                    <i class="fas fa-cogs me-1"></i>Services
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-checks"
-                                   data-rmm-action="load-live" data-live-type="checks" data-link-id="<?= intval($rmm_link['id']) ?>">
-                                    <i class="fas fa-heartbeat me-1"></i>Monitoring
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-metrics">
-                                    <i class="fas fa-chart-line me-1"></i>Performance
-                                </a>
-                            </li>
-                            <?php if ($rmm_type === 'tactical_rmm'): ?>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-patches"
-                                   data-rmm-action="load-live" data-live-type="patches" data-link-id="<?= intval($rmm_link['id']) ?>">
-                                    <i class="fas fa-download me-1"></i>Patches
-                                </a>
-                            </li>
-                            <?php endif; ?>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-tickets">
-                                    <i class="fas fa-life-ring me-1"></i>Tickets<?php if ($ticket_count > 0): ?><span class="badge text-bg-secondary ms-1"><?= $ticket_count ?></span><?php endif; ?>
-                                </a>
-                            </li>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-alerts">
-                                    <i class="fas fa-bell me-1"></i>Alerts<?php if ($rmm_alerts_count > 0): ?><span class="badge text-bg-danger ms-1"><?= $rmm_alerts_count ?></span><?php endif; ?>
-                                </a>
-                            </li>
-                            <?php if (lookupUserPermission('module_rmm_scripts') >= 1): ?>
-                            <li class="nav-item">
-                                <a class="nav-link small" data-bs-toggle="tab" href="#rdt-scripts">
-                                    <i class="fas fa-code me-1"></i>Scripts
-                                </a>
-                            </li>
-                            <?php endif; ?>
-                        </ul>
+                        <?php
+                        $rdt_live = static fn (string $type) => ' data-rmm-action="load-live" data-live-type="' . $type . '" data-link-id="' . intval($rmm_link['id']) . '"';
+                        $rdt_tabs = [];
+                        foreach ([   // [id, icon, label, shown, in the row, count, badge tone, live data]
+                            ['overview', 'server', 'Overview', true, true, 0, '', ''],
+                            ['software', 'cube', 'Software', true, true, 0, '', 'software'],
+                            ['patches', 'download', 'Patches', $rmm_type === 'tactical_rmm', true, 0, '', 'patches'],
+                            ['tickets', 'life-ring', 'Tickets', true, true, $ticket_count, 'secondary', ''],
+                            ['alerts', 'bell', 'Alerts', true, true, $rmm_alerts_count, 'danger', ''],
+                            ['hardware', 'microchip', 'Hardware', true, false, 0, '', 'wmi'],
+                            ['services', 'cogs', 'Services', true, false, 0, '', 'services'],
+                            ['checks', 'heartbeat', 'Monitoring', true, false, 0, '', 'checks'],
+                            ['metrics', 'chart-line', 'Performance', true, false, 0, '', ''],
+                            ['scripts', 'code', 'Scripts', lookupUserPermission('module_rmm_scripts') >= 1, false, 0, '', ''],
+                        ] as [$rid, $ricon, $rlabel, $rshown, $rrow, $rcount, $rtone, $rtype]) {
+                            if ($rshown) {
+                                $rdt_tabs[] = ['id' => 'rdt-tab-' . $rid, 'target' => 'rdt-' . $rid, 'icon' => $ricon, 'label' => $rlabel, 'row' => $rrow, 'count' => (int) $rcount,
+                                    'tone' => $rtone, 'active' => $rid === 'overview', 'attr' => $rtype !== '' ? $rdt_live($rtype) : ''];
+                            }
+                        }
+                        require_once dirname(__DIR__) . '/includes/rmm_ui_render.php';
+                        echo rivetRmmUiTabBar($rdt_tabs, 'rmmDetailTabs');
+                        ?>
                     </div>
                     <div class="tab-content">
                         <?php
@@ -1022,48 +740,21 @@ if (isset($_GET['asset_id'])) {
                         require_once __DIR__ . '/includes/asset/metrics_tab.php';
                         ?>
                         <div class="tab-pane active p-3" id="rdt-overview">
-                            <div class="row">
-                                <div class="col-md-6">
-                                    <table class="table table-sm table-borderless mb-0">
-                                        <?php
-                                        $rdt = function($lbl,$val){ if(trim(strip_tags($val??''))) echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>$lbl</td><td>$val</td></tr>"; };
-                                        if ($asset_tags_display) echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>Tags</td><td>$asset_tags_display</td></tr>";
-                                        $rdt('Hostname',   nullable_htmlentities($rmm_link['hostname']));
-                                        require_once dirname(__DIR__) . '/includes/rmm_display_name.php';
-                                        $rmm_can_name = lookupUserPermission('module_rmm') >= 2;
-                                        if ($rmm_can_name) { $rmm_name_scripts = true; }
-                                        if (trim((string) ($rmm_link['display_name'] ?? '')) !== '' || $rmm_can_name) {
-                                            echo "<tr><td class='text-muted pe-3' style='width:40%;white-space:nowrap'>Custom name</td><td>" . nullable_htmlentities((string) ($rmm_link['display_name'] ?? ''))
-                                                . ($rmm_can_name ? ' <button type="button" class="btn btn-link btn-sm p-0 text-muted js-rmm-edit-name" data-link-id="' . intval($rmm_link['id']) . '" data-display-name="' . nullable_htmlentities((string) ($rmm_link['display_name'] ?? '')) . '" data-hostname="' . nullable_htmlentities((string) $rmm_link['hostname']) . '" data-csrf="' . nullable_htmlentities((string) $_SESSION['csrf_token']) . '" title="Set a custom name" aria-label="Edit the custom name"><i class="fas fa-pencil-alt fa-xs" aria-hidden="true"></i></button>' : '')
-                                                . "</td></tr>";
-                                        }
-                                        $rdt('OS',         trim(nullable_htmlentities($rmm_link['os_name']).' '.nullable_htmlentities($rmm_link['os_version'])));
-                                        $rdt('Manufacturer', nullable_htmlentities($rmm_link['manufacturer']));
-                                        $rdt('Model',      nullable_htmlentities($rmm_link['model']));
-                                        $rdt('CPU',        nullable_htmlentities($rmm_link['cpu']));
-                                        if ($rmm_link['ram_gb']) $rdt('RAM', nullable_htmlentities($rmm_link['ram_gb']).' GB');
-                                        $pctd = function ($v) { return ($v !== null && $v !== '') ? intval($v).'%' : ''; };
-                                        $rdt('CPU Load',    $pctd($rmm_link['rmm_cpu_percent']));
-                                        $rdt('Memory Used', $pctd($rmm_link['rmm_ram_percent']));
-                                        $rdt('Disk Used',   $pctd($rmm_link['rmm_disk_percent']));
-                                        $rdt('Last Boot',   nullable_htmlentities($rmm_link['rmm_last_boot']));
-                                        if ($rmm_link['rmm_needs_reboot']) echo "<tr><td class='text-muted pe-3'>Reboot</td><td><span class='badge text-bg-warning'>Required</span></td></tr>";
-                                        if ($rmm_link['rmm_maintenance_mode']) echo "<tr><td class='text-muted pe-3'>Maintenance</td><td><span class='badge text-bg-info'>On</span></td></tr>";
-                                        ?>
-                                    </table>
-                                </div>
-                                <div class="col-md-6">
-                                    <table class="table table-sm table-borderless mb-0">
-                                        <?php
-                                        $rdt('Logged-in User', nullable_htmlentities($rmm_link['logged_in_user']));
-                                        $rdt('Last Seen',  nullable_htmlentities($rmm_link['last_seen']));
-                                        $rdt('Last Sync',  nullable_htmlentities($rmm_link['last_sync']));
-                                        echo "<tr><td class='text-muted pe-3'>Status</td><td><span class='badge {$rmm_badge}'>".ucfirst($rmm_link['rmm_status'])."</span></td></tr>";
-                                        $rdt('Agent ID', '<code class="small">'.nullable_htmlentities($rmm_link['tactical_agent_id']).'</code>');
-                                        ?>
-                                    </table>
-                                </div>
-                            </div>
+                            <dl class="asset-facts mb-0">
+                                <?php
+                                $rdt = function ($lbl, $val) { if (trim(strip_tags($val ?? '')) !== '') { echo "<dt>$lbl</dt><dd>$val</dd>"; } };
+                                if (strcasecmp(trim((string) $rmm_link['hostname']), trim(html_entity_decode((string) $asset_name, ENT_QUOTES))) !== 0) {
+                                    $rdt('Hostname', nullable_htmlentities($rmm_link['hostname']));
+                                }
+                                $rmm_reported_model = trim($rmm_link['manufacturer'] . ' ' . $rmm_link['model']);
+                                if ($asset_make && stripos($rmm_reported_model, html_entity_decode((string) $asset_model, ENT_QUOTES)) === false) {
+                                    $rdt('Reported model', nullable_htmlentities($rmm_reported_model));
+                                }
+                                $rdt('CPU', nullable_htmlentities($rmm_link['cpu']));
+                                if ($rmm_link['ram_gb']) { $rdt('RAM', nullable_htmlentities($rmm_link['ram_gb']) . ' GB'); }
+                                $rdt('Last boot', nullable_htmlentities($rmm_link['rmm_last_boot']));
+                                ?>
+                            </dl>
                         </div>
                         <div class="tab-pane p-3" id="rdt-hardware">
                             <div class="text-center p-4 text-muted rdt-loading"><i class="fas fa-spinner fa-spin me-2"></i>Loading from <?= nullable_htmlentities($rmm_provider_name) ?>...</div>
@@ -1127,7 +818,7 @@ if (isset($_GET['asset_id'])) {
                                     <input type="text" class="form-control form-control-sm rdt-search" placeholder="Search software..." style="max-width:300px" data-rdt-type="software">
                                 </div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">Name</th><th>Version</th><th>Publisher</th></tr>
                                         </thead>
@@ -1147,7 +838,7 @@ if (isset($_GET['asset_id'])) {
                                     <input type="text" class="form-control form-control-sm rdt-search" placeholder="Search services..." style="max-width:300px" data-rdt-type="services">
                                 </div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">Service</th><th>Status</th><th>Start Type</th></tr>
                                         </thead>
@@ -1165,7 +856,7 @@ if (isset($_GET['asset_id'])) {
                             <div class="rdt-data" style="display:none">
                                 <div class="rdt-checks-summary mb-2"></div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">Status</th><th>Check</th><th>Detail</th><th>Last Run</th></tr>
                                         </thead>
@@ -1187,7 +878,7 @@ if (isset($_GET['asset_id'])) {
                             <div class="text-center p-4 text-muted rdt-loading"><i class="fas fa-spinner fa-spin me-2"></i>Loading from <?= nullable_htmlentities($rmm_provider_name) ?>...</div>
                             <div class="rdt-data" style="display:none">
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">KB</th><th>Title</th><th>Severity</th><th>State</th></tr>
                                         </thead>
@@ -1201,7 +892,7 @@ if (isset($_GET['asset_id'])) {
                             <?php if ($ticket_count == 0): ?>
                             <p class="text-muted text-center mb-0">No tickets for this asset.</p>
                             <?php else: ?>
-                            <table class="table table-sm table-hover mb-0">
+                            <table class="table table-sm table-hover mb-0 stack-cards">
                                 <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                     <tr><th>Number</th><th>Subject</th><th>Priority</th><th>Status</th><th>Updated</th></tr>
                                 </thead>
@@ -1228,7 +919,7 @@ if (isset($_GET['asset_id'])) {
                             if (mysqli_num_rows($sql_rdt_alerts) == 0): ?>
                             <p class="text-muted text-center mb-0">No alerts for this device.</p>
                             <?php else: ?>
-                            <table class="table table-sm table-hover mb-0">
+                            <table class="table table-sm table-hover mb-0 stack-cards">
                                 <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                     <tr><th>Severity</th><th>Message</th><th>Status</th><th>Created</th><th></th></tr>
                                 </thead>
@@ -1319,7 +1010,7 @@ if (isset($_GET['asset_id'])) {
                                     <?php if (mysqli_num_rows($sql_rdt_runs) === 0): ?>
                                     <p class="text-muted small">No scripts run yet on this asset.</p>
                                     <?php else: ?>
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-2">Script</th><th>Status</th><th>Started</th><th></th></tr>
                                         </thead>
@@ -1383,6 +1074,9 @@ if (isset($_GET['asset_id'])) {
                     </div>
                 </div>
                 <?php endif; ?>
+            </div>
+            <?php if (!$asset_details_first) { echo $asset_side_html; } ?>
+            <div class="asset-main asset-records">
 
                 <div class="card card-dark">
                     <div class="card-header py-2">
@@ -1440,8 +1134,8 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <form id="bulkActions" action="post.php" method="post">
                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
-                        <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover table-sm">
+                        <div class="table-responsive">
+                            <table class="table table-striped table-borderless table-hover table-sm stack-cards iface-table">
                                 <thead class="<?php if ($interface_count == 0) { echo "d-none"; } ?>">
                                     <tr>
                                         <td class="bg-light checkbox-column">
@@ -1563,7 +1257,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead>
                                 <tr>
                                     <th>Name</th>
@@ -1690,7 +1384,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Software</th>
@@ -1776,7 +1470,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Document Title</th>
@@ -1857,7 +1551,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Name</th>
@@ -1931,7 +1625,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Subject</th>
@@ -2007,7 +1701,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Number</th>
@@ -2502,6 +2196,17 @@ async function rmmPatchAction(linkId, action, btn) {
         RivetDialog.alert(d.success ? (d.message || 'Done.') : ('Failed: ' + (d.error || 'Unknown error')));
     }).catch(() => { if (btn) btn.disabled = false; RivetDialog.alert('Network error.'); });
 }
+
+// An address that names a tab (#rdt-patches, ...) opens it, also when the tab sits under "More".
+(function () {
+    function openNamedTab() {
+        const m = /^#(rdt-[a-z]+)$/.exec(window.location.hash || '');
+        const btn = m && document.querySelector('#rmmDetailTabs [data-bs-target="#' + m[1] + '"]');
+        if (btn) { btn.click(); }
+    }
+    window.addEventListener('hashchange', openNamedTab);
+    window.addEventListener('load', openNamedTab);
+})();
 
 // Delegated wiring (CSP forbids inline onclick= attributes): any
 // [data-rmm-action] dispatches to the matching RMM function above. Covers

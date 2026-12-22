@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT20 lane D: DB 2.6.248 (explicit contact vetting). The block of admin/database_updates.php is cut out of the source and run against a scratch DB at the 2.6.247 shape
  * (vetting columns dropped) with POPULATED contacts: it must add the three columns, leave every existing contact UNVETTED (NULL), reach 2.6.248, be safe to run twice (also after a
- * partial run), and db.sql must describe the same columns. LATEST_DATABASE_VERSION must be 2.6.248. */
+ * partial run), and db.sql must describe the same columns. LATEST_DATABASE_VERSION must be 2.6.248 or later. */
 require __DIR__ . '/rtB_lib.php';
 $db = dsF_db();
 $root = dirname(__DIR__);
@@ -11,7 +11,7 @@ $src = (string) file_get_contents($root . '/admin/database_updates.php');
 preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.247'\\) \\{.*?\n    \\}\n/s", $src, $mm);
 $block = $mm[0] ?? '';
 dsF_ok($block !== '' && str_contains($block, "'2.6.248'") && str_contains($block, 'ADD COLUMN IF NOT EXISTS `contact_vetted_hash` char(64)'), 'M0: the 2.6.247 -> 2.6.248 block is there and idempotent in shape');
-dsF_ok(str_contains((string) file_get_contents($root . '/includes/database_version.php'), '"2.6.248"'), 'M0b: LATEST_DATABASE_VERSION is 2.6.248');
+dsF_ok(preg_match('/LATEST_DATABASE_VERSION",\s*"([0-9.]+)"/', (string) file_get_contents($root . '/includes/database_version.php'), $lv) === 1 && version_compare($lv[1], '2.6.248', '>='), 'M0b: LATEST_DATABASE_VERSION is 2.6.248 or later');
 dsF_ok(preg_match('/CREATE TABLE `contacts` \(.*?`contact_vetted_by` int\(11\) DEFAULT NULL,\s+`contact_vetted_hash` char\(64\) DEFAULT NULL,\s+`contact_vetted_at` datetime DEFAULT NULL/s', (string) file_get_contents($root . '/db.sql')) === 1, 'M0c: db.sql has the three columns (fresh installs)');
 $db->query("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.247' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 $ver = fn() => (string) ($db->query("SELECT config_current_database_version FROM settings WHERE company_id = 1")->fetch_row()[0] ?? '');

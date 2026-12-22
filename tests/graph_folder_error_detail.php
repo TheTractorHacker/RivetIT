@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 
 // graphFindOrCreateItflowFolder() must say why it failed (HTTP status + Graph error code), without leaking tokens or bodies.
 // Run: php tests/graph_folder_error_detail.php
