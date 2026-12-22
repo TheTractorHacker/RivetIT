@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
+
 ### Changed
 - A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
 
