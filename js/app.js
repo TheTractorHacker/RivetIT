@@ -1549,21 +1549,29 @@ document.addEventListener('change', function (e) {
 }());
 
 // Whole words in table cells where there is room (css/itflow_design.edition.css, .words-whole): a table takes the class only if it still fits
-// its box with it, with normal or else tighter cell padding, so no table gets a horizontal scroll bar it did not have before.
+// its box with it, with normal or else tighter cell padding, so no table gets a horizontal scroll bar it did not have before. All tables are
+// changed first and measured together, so the page is laid out a fixed number of times however many tables it has.
 (function () {
-    function fit(table) {
-        table.classList.remove('words-whole', 'words-tight');
-        var box = table.parentElement;
-        if (!table.offsetParent || !box) return;
-        var fits = function () { return table.scrollWidth <= box.clientWidth + 1; };
-        table.classList.add('words-whole');
-        if (fits()) return;
-        table.classList.add('words-tight');
-        if (!fits()) table.classList.remove('words-whole', 'words-tight');
+    function run() {
+        var all = Array.prototype.slice.call(document.querySelectorAll('main table.table'));
+        all.forEach(function (t) { t.classList.remove('words-whole', 'words-tight'); });
+        // A very long table (a log) is left as it is: laying it out two or three more times costs hundreds of milliseconds.
+        var tables = all.filter(function (t) { return t.rows.length <= 151 && t.offsetParent && t.parentElement; });
+        var tooWide = function (t) { return t.scrollWidth > t.parentElement.clientWidth + 1; };
+        tables.forEach(function (t) { t.classList.add('words-whole'); });
+        var wide = tables.filter(tooWide);
+        if (!wide.length) return;
+        wide.forEach(function (t) { t.classList.add('words-tight'); });
+        wide.filter(tooWide).forEach(function (t) { t.classList.remove('words-whole', 'words-tight'); });
     }
-    function run() { Array.prototype.forEach.call(document.querySelectorAll('main table.table'), fit); }
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
-    var timer = null;
-    window.addEventListener('resize', function () { clearTimeout(timer); timer = setTimeout(run, 150); });
+    // A phone fires resize whenever its address bar slides away: only a real change of width is worth measuring again.
+    var timer = null, width = window.innerWidth;
+    window.addEventListener('resize', function () {
+        if (window.innerWidth === width) return;
+        width = window.innerWidth;
+        clearTimeout(timer);
+        timer = setTimeout(run, 150);
+    });
     document.addEventListener('shown.bs.tab', run);
 }());
