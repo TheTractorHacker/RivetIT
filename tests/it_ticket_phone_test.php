@@ -16,8 +16,11 @@ $check(str_contains($src, 'class="tk-quickline d-md-none') && str_contains($src,
 $button = strpos($src, 'id="ticketReplyToggle"');
 $form = strpos($src, 'id="ticketReplyForm">');
 $check($button !== false && $button < $form && str_contains(file_get_contents('css/itflow_ticket.css'), '#ticketReplyForm.tk-collapsed { display: none; }'), 'one button, before the composer, folds it');
-$check(str_contains($src, "localStorage.getItem('ticket_draft_<?= \$ticket_id ?>')"), 'a waiting draft opens the composer');
-$check(str_contains($src, "if (this.id === 'ticketReplyForm') clearInterval(autosave);"), 'sending the reply stops the autosave');
+$check(str_contains($src, "localStorage.getItem('ticket_sent_<?= \$ticket_id ?>')"), 'a waiting draft opens the composer');
+$draft = file_get_contents('js/ticket_draft.js');
+$check(str_contains($draft, 'if (sending || !ed') && str_contains($draft, "if (e.target !== form) { save(); return; }"), 'sending stops the autosave; another form saves the reply first');
+$check(str_contains($draft, "return type === '1' || type === '2' ? type : '0';"), 'an unknown reply type is Internal');
+$check(str_contains(file_get_contents('agent/post/ticket.php'), '$_SESSION[\'ticket_reply_saved\']') && str_contains($src, 'data-saved=') && str_contains($src, 'ticket-reply-unsent-banner'), 'a submitted reply is kept until the server says it was stored');
 
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

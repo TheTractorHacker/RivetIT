@@ -941,11 +941,18 @@ if (isset($_GET['ticket_id'])) {
                             </div>
 
                             <div class="form-group">
-                                <div id="ticket-reply-draft-banner" class="alert alert-warning mb-2" style="display:none;border-radius:6px;padding:8px 14px;align-items:center;justify-content:space-between;">
-                                    <span><i class="fas fa-history me-2"></i>You have an unsaved draft for this ticket.</span>
+                                <div id="ticket-reply-unsent-banner" class="alert alert-warning mb-2" role="status" style="display:none;border-radius:6px;padding:8px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;">
+                                    <span><i class="fas fa-history me-2" aria-hidden="true"></i>This reply may not have been sent.</span>
                                     <div>
-                                        <button type="button" id="draft-restore-btn" class="btn btn-sm btn-warning me-2">Restore Draft</button>
-                                        <button type="button" id="draft-discard-btn" class="btn btn-sm btn-outline-secondary">Discard</button>
+                                        <button type="button" class="btn btn-sm btn-warning me-2" data-draft-restore>Restore</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" data-draft-discard>Discard</button>
+                                    </div>
+                                </div>
+                                <div id="ticket-reply-draft-banner" class="alert alert-warning mb-2" role="status" style="display:none;border-radius:6px;padding:8px 14px;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.5rem;">
+                                    <span><i class="fas fa-history me-2" aria-hidden="true"></i>You have an unsaved draft for this ticket.</span>
+                                    <div>
+                                        <button type="button" class="btn btn-sm btn-warning me-2" data-draft-restore>Restore</button>
+                                        <button type="button" class="btn btn-sm btn-outline-secondary" data-draft-discard>Discard</button>
                                     </div>
                                 </div>
                                 <?php
@@ -1035,7 +1042,7 @@ if (isset($_GET['ticket_id'])) {
                         var form = document.getElementById('ticketReplyForm'), btn = document.getElementById('ticketReplyToggle');
                         if (!form || !btn) { return; }
                         var draft = false;
-                        try { draft = !!localStorage.getItem('ticket_draft_<?= $ticket_id ?>'); } catch (e) {}
+                        try { draft = !!(localStorage.getItem('ticket_draft_<?= $ticket_id ?>') || localStorage.getItem('ticket_sent_<?= $ticket_id ?>')); } catch (e) {}
                         function set(open) {
                             form.classList.toggle('tk-collapsed', !open);
                             btn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -2640,49 +2647,9 @@ if (_tasksList) new Sortable(_tasksList, {
 })();
 </script>
 
+<?php /* The reply draft: kept until the server says it was stored (js/ticket_draft.js, agent/post/ticket.php). */ ?>
+<script src="/js/ticket_draft.js?v=<?= filemtime($_SERVER['DOCUMENT_ROOT'] . '/js/ticket_draft.js') ?>" data-ticket="<?= $ticket_id ?>" data-saved="<?= htmlspecialchars(json_encode(array_values($_SESSION['ticket_reply_saved'] ?? [])), ENT_QUOTES) ?>"></script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
-// Ticket reply draft autosave
-(function() {
-    var draftKey = 'ticket_draft_<?= $ticket_id ?>';
-    var $banner  = $('#ticket-reply-draft-banner');
-    var saved    = localStorage.getItem(draftKey);
-
-    // Show restore banner if draft exists
-    if (saved && saved.trim() !== '' && saved.trim() !== '<p></p>') {
-        $banner.css('display', 'flex');
-        $('#draft-restore-btn').on('click', function() {
-            tinymce.get('ticket-reply-editor').setContent(saved);
-            $banner.hide();
-        });
-        $('#draft-discard-btn').on('click', function() {
-            localStorage.removeItem(draftKey);
-            $banner.hide();
-        });
-    }
-
-    // Save every 3 seconds if content changed
-    var lastSaved = '';
-    var autosave = setInterval(function() {
-        var ed = tinymce.get('ticket-reply-editor');
-        if (!ed) return;
-        var content = ed.getContent();
-        if (content === lastSaved) return;
-        lastSaved = content;
-        if (content.trim() !== '' && content.trim() !== '<p></p>') {
-            localStorage.setItem(draftKey, content);
-        } else {
-            localStorage.removeItem(draftKey);
-        }
-    }, 3000);
-
-    // Clear on submit, and stop saving: a tick during the page change used to store the sent text again as an "unsaved draft".
-    $('form').on('submit', function(e) {
-        if (e.isDefaultPrevented()) return;
-        if (this.id === 'ticketReplyForm') clearInterval(autosave);
-        localStorage.removeItem(draftKey);
-    });
-})();
-
 // Insert canned response into the reply editor
 $(document).on('click', '.insert-canned-response', function(e) {
     e.preventDefault();
