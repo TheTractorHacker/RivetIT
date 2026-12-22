@@ -29,8 +29,8 @@ $ok(update_pre_backup() === null, 'a restorable backup lets the update go on');
 $_GET['no_backup'] = '1'; $restorable = false;
 $ok(update_pre_backup() === null, 'the explicit "Back up first" off switch still skips it');
 // source-level: the other paths
-$cron = (string) file_get_contents($root . '/cron/backup_cron.php');
-$ok(str_contains($cron, "empty(\$result['restorable'])") && str_contains($cron, 'would be refused when you restore it'), 'cron/backup_cron.php: a refused dump is notified as an error, not "Auto-backup saved"');
+$cron = (string) file_get_contents($root . '/includes/auto_backup.php');   // shared by cron/cron.php and cron/backup_cron.php
+$ok(str_contains($cron, "empty(\$result['restorable'])") && str_contains($cron, 'would be refused when you restore it'), 'the auto-backup runner: a refused dump is notified as an error, not "Auto-backup saved"');
 $bk = (string) file_get_contents($root . '/admin/post/backup.php');
 $ok(substr_count($bk, "empty(\$result['restorable'])") >= 4, 'admin/post/backup.php: save, S3-now, download and cron_backup all look at restorable');
 echo $fail === 0 ? "ALL OK\n" : "$fail FAILED\n"; exit($fail === 0 ? 0 : 1);

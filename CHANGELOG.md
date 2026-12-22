@@ -6,6 +6,16 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
+- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
+
+### Changed
+- A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
+
+### Fixed
+- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
+
 ### Changed
 - Asset page: one header with the state, who has the device, who signed in, department, location and the actions; Intune and the vendor RMM are status lines in it instead of separate cards; each fact appears once; one Details card with technical details closed; less used tabs sit under More, and an address with a tab name opens that tab.
 

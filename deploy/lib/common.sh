@@ -1494,6 +1494,10 @@ read_app_config() {
         echo ($installation_id ?? "") . "\n";
         echo ($config_settings_enc_key ?? "") . "\n";
     ' -- "${app_dir}/config.php")"; then
+        # No usable web-user record means PHP never ran, so say that instead of pointing at the database.
+        if _rivetit_is_root && ! ( rivetit_web_user "${app_dir}" ) >/dev/null 2>&1; then
+            die "Configuration was not read from ${app_dir}/config.php: there is no usable account to run application code as (see the refusal above)."
+        fi
         die "Failed to read configuration from ${app_dir}/config.php via 'php -r' (see PHP's error output above). config.php connects to MySQL as a side effect of being require()'d — this usually means the database is unreachable, not just a bad config file."
     fi
 

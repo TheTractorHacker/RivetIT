@@ -161,7 +161,7 @@ $rec_ago = function (?int $sec): string {
                 <div class="col-md-4 form-group"><label class="small">UniFi sync interval (min, <code>auto</code>, 0 = off)</label>
                     <input type="text" class="form-control form-control-sm" name="sync_interval_unifi" value="<?= nullable_htmlentities(RecoverySettings::get($mysqli, 'sync_interval_unifi')) ?>"></div>
             </div>
-            <small class="text-muted d-block mb-2">A sync is reported as stopped after three times its interval with no run, and as failing after the number of errored runs above. A sync whose newest run is older than the dormant limit is shown as dormant and not mailed. Each alert repeats at most every <?= RecoveryAlerts::repeatHours($mysqli) ?> hours (the first one is immediate).</small>
+            <small class="text-muted d-block mb-2">A sync is reported as stopped after three times its interval with no run, and as failing after the number of errored runs above. A sync whose newest run is older than the dormant limit is shown as dormant and not mailed. Each alert repeats at most every <?= RecoveryAlerts::repeatHours($mysqli) ?> hours (the first one is immediate). Reminders about a failing off-site copy or a missing first backup are weekly.</small>
             <button type="submit" name="save_recovery_settings" class="btn btn-primary btn-sm" <?= $rec_ready ? '' : 'disabled' ?>><i class="fas fa-check me-1"></i>Save</button>
         </form>
 

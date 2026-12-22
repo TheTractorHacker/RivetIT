@@ -21,6 +21,8 @@ tests/automation_author_ds156_155.php
 tests/automation_engine.php
 tests/automation_entra_dept_binding.php
 tests/automation_i33.php
+tests/backup_auto_runners.php
+tests/backup_offsite_status.php
 tests/backup_skip_telemetry.php
 tests/catalog_self_approval.php
 tests/chat_integration.php

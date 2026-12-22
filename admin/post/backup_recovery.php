@@ -59,6 +59,22 @@ if (isset($_POST['save_recovery_settings'])) {
     redirect();
 }
 
+if (isset($_POST['save_external_backups'])) {
+    validateCSRFToken($_POST['csrf_token']);
+
+    $external = isset($_POST['external_backups']) ? '1' : '0';
+    if (!RecoverySettings::set($mysqli, 'external_backups', $external)) {
+        flash_alert('Run the database update first (Admin > Update): the recovery tables are not there yet.', 'error');
+        redirect();
+    }
+    if ($external === '1') {
+        \ITFlow\Recovery\RecoveryAlerts::clear($mysqli, 'backup.never');
+    }
+    logAction('Settings', 'Edit', "$session_name set \"Backups are made outside RivetIT\" " . ($external === '1' ? 'on' : 'off'));
+    flash_alert('Backup setting saved');
+    redirect();
+}
+
 if (isset($_POST['run_restore_drill'])) {
     validateCSRFToken($_POST['csrf_token']);
 
