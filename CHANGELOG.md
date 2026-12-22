@@ -12,6 +12,7 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 - Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
 - Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
 - Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.

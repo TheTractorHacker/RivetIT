@@ -36,4 +36,22 @@ $ok($r['http'] === 200 && ($r['body']['status'] ?? '') === 'processed' && (int) 
 $db->query("UPDATE quality_inbound_events SET qi_status='received', qi_received_at = NOW()");
 $r = $send($body);
 $ok($r['http'] === 503, 'a fresh in-flight row is not claimed twice: 503 retry');
+
+// A sender limited to some departments maps only what is inside them; outside reads as unknown.
+$db->query("DELETE FROM quality_inbound_events"); $db->query("DELETE FROM quality_id_map");
+$db->query("UPDATE contacts SET contact_client_id=17 WHERE contact_id=900");
+$db->query("INSERT IGNORE INTO clients SET client_id=17, client_name='d17', client_currency_code='USD', client_net_terms=0, client_created_at=NOW()");
+$limited = function (string $n, string $type, array $data, array $departments) use ($db, $secret) {
+    $body = json_encode(['id' => "evt-limit-$n", 'type' => $type, 'schema_version' => 1, 'occurred_at' => gmdate('Y-m-d\TH:i:s\Z'), 'data' => $data]);
+    $t = time();
+    return InboundEvents::handle($db, $body, "t=$t,v1=" . hash_hmac('sha256', "$t.$body", $secret), 'qms', $departments)['http'];
+};
+$maps = fn() => (int) $db->query('SELECT COUNT(*) FROM quality_id_map')->fetch_row()[0];
+$ok($limited('0001', 'qms.employee.mapped', ['qms_id' => 'q-2', 'rivetit_id' => '900'], [18]) === 422, 'person outside the limit: refused');
+$ok($limited('0002', 'qms.employee.mapped', ['qms_id' => 'q-2', 'odoo_employee_id' => '1842'], [18]) === 422, 'the same by Odoo id: refused');
+$ok($limited('0003', 'qms.department.mapped', ['qms_id' => 'd-2', 'rivetit_id' => '17'], [18]) === 422, 'department outside the limit: refused');
+$ok($limited('0004', 'qms.department.mapped', ['qms_id' => 'd-2', 'rivetit_id' => '17'], []) === 422 && $maps() === 0, 'a limit of none: refused, nothing written');
+$ok($limited('0005', 'qms.employee.mapped', ['qms_id' => 'q-2', 'odoo_employee_id' => '1842'], [17]) === 200, 'person inside the limit: mapped');
+$ok($limited('0006', 'qms.department.mapped', ['qms_id' => 'd-2', 'rivetit_id' => '17'], [17, 18]) === 200 && $maps() === 2, 'department inside the limit: mapped');
+
 exit($fails ? 1 : 0);
