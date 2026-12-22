@@ -505,15 +505,7 @@ if (isset($_POST['restore'])) {
         setupConfigChanged($configPath);
         $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
     }
-    if ($stageResult['skipped']) {
-        $left = [];
-        foreach ($stageResult['skipped'] as $name => $reason) {
-            error_log("RivetIT restore: not restored from uploads.zip: $name ($reason)");
-            logAction("Backup Restore", "Skipped File", substr("$name ($reason)", 0, 200));
-            $left[] = htmlspecialchars("$name ($reason)", ENT_QUOTES, 'UTF-8');
-        }
-        $_SESSION['alert_message'] .= ' Not restored from uploads (' . count($left) . '): ' . implode(', ', array_slice($left, 0, 20)) . (count($left) > 20 ? ', ... (see the log)' : '') . '.';
-    }
+    $_SESSION['alert_message'] .= htmlspecialchars(setupQuarantineReport($mysqli, $stageResult['skipped'], $stageResult['quarantine']), ENT_QUOTES, 'UTF-8');
     // Manifest outcome is appended as its own sentence regardless of which branch above ran,
     // so a browser restore that recovers (or fails to recover) settings_enc_key is exactly as
     // visible as one that succeeds/fails the setup-flag write.

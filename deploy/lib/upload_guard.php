@@ -3,14 +3,18 @@
 declare(strict_types=1);
 
 /*
- * RivetIT - what a restore takes from a backup's uploads/. Used by deploy/restore.sh and by the setup wizard, on an unpacked private copy.
+ * RivetIT - what a restore puts back into uploads/. Used by deploy/restore*.sh and by the setup wizard, on an unpacked private copy.
  *
- * A backup never supplies anything the web server would run or read as configuration: those files are left out, and uploads/' guard files
- * (index.php, .htaccess) are written from this code. A guard in the archive counts only when its bytes are exactly one the app writes.
+ * Decided by NAME only, never by content. A file whose name a web server could run or read as configuration is not put into uploads/: it is
+ * moved, with its relative path, into a quarantine folder outside the web root and listed, so nothing is lost. uploads/' guard files
+ * (index.php, .htaccess) are written by this code; a guard in the archive counts only when its bytes are exactly one the app writes.
  *
- *   php upload_guard.php sanitize <unpacked uploads dir> <guards.json>   removes what is not restored; prints "path<TAB>reason" per file left out
- *   php upload_guard.php guards <uploads dir> <guards.json>              writes the guard files
+ *   php upload_guard.php sanitize <unpacked uploads dir> <guards.json> <quarantine dir>   prints "path<TAB>reason" per file left out
+ *   php upload_guard.php guards <uploads dir> <guards.json>                              writes the guard files
+ *   php upload_guard.php columns-query                                                   SQL: the columns that hold stored upload names
+ *   php upload_guard.php records-query <quarantine dir>   (that result on stdin)         SQL: which record each quarantined file belongs to
  */
+
 
 /** The upload folders an install has (deploy/install.sh UPLOAD_SUBDIRS; a test keeps them equal). */
 const RIVET_UPLOAD_FOLDERS = ['contracts', 'clients', 'custom', 'documents', 'document_templates', 'expenses', 'kb', 'recurring_tickets',
@@ -33,8 +37,8 @@ function rivetUploadHtaccessGuards(): array
 /** Extensions a web server may execute or parse. Looked for in EVERY dot-separated part of a name: "x.php.jpg" runs under some handler setups. */
 const RIVET_UPLOAD_WEB_EXTENSIONS = '/^(php\d?|phtml|phtm|pht|phps|phar|shtml|shtm|stm|ctp|cgi|pl|asp|aspx|jsp)$/';
 
-/** Why this file is not restored, or null. Script attachments the web server does not execute (.sh, .ps1, .bat, ...) are kept. */
-function rivetUploadSkipReason(string $file, string $name): ?string
+/** Why a file of this name is not put into uploads/, or null. The app stores uploads under random names with an allow-listed extension. */
+function rivetUploadSkipReason(string $name): ?string
 {
     $base = rtrim(strtolower(basename($name)), ". \t");   // trailing dots and spaces are dropped by some file systems and servers
     if (str_starts_with($base, '.ht') || in_array($base, ['.user.ini', '.env', 'web.config', 'apache.conf', 'apache2.conf', 'nginx.conf', 'index.php'], true)) {
@@ -45,27 +49,23 @@ function rivetUploadSkipReason(string $file, string $name): ?string
     if (preg_grep(RIVET_UPLOAD_WEB_EXTENSIONS, $extensions)) {
         return 'file type that can run';
     }
-    $size = (int) filesize($file);
-    $data = (string) file_get_contents($file, false, null, 0, 4096) . ($size > 4096 ? (string) file_get_contents($file, false, null, max(4096, $size - 4096)) : '');
-    // PHP's opening tags: "<?php", "<?=" and "<? ". XML prologs ("<?xml", "<?xpacket") are none of them. The short forms must be followed by
-    // readable text, which the chance bytes of a picture or archive hardly ever are.
-    if (stripos($data, '<?php') !== false || preg_match('/<\?(?:=|(?=\s))[\t\n\r\x20-\x7e]{3,}/', $data)) {
-        return 'PHP code in the file';
-    }
-    // A program under a harmless name: only looked for where the name promises a picture or nothing.
-    if (in_array((string) end($extensions), ['', 'jpg', 'jpeg', 'png', 'gif', 'webp'], true) && (str_starts_with($data, '#!') || str_starts_with($data, "\x7fELF"))) {
-        return 'program content';
-    }
 
     return null;
 }
 
+/** A name as it can be shown or logged. */
+function rivetUploadPrintable(string $name): string
+{
+    return (string) preg_replace('/[^\x20-\x7e]/', '?', $name);
+}
+
 /**
- * Removes from $dir everything that is not restored.
+ * Takes out of $dir everything that does not go into uploads/: files into $quarantine (created when needed, private to this user), links are
+ * removed.
  *
  * @return array{skipped: array<string,string>, guards: array<string,string>} files left out (path => reason); known guard files (path => content)
  */
-function rivetUploadSanitize(string $dir): array
+function rivetUploadSanitize(string $dir, string $quarantine): array
 {
     $result = ['skipped' => [], 'guards' => []];
     $htaccess = rivetUploadHtaccessGuards();
@@ -90,10 +90,19 @@ function rivetUploadSanitize(string $dir): array
                 unlink($path);
                 continue;
             }
-            $reason = rivetUploadSkipReason($path, $name);
+            $reason = rivetUploadSkipReason($name);
         }
         if ($reason !== null) {
-            $result['skipped'][preg_replace('/[^\x20-\x7e]/', '?', $name)] = $reason;
+            if (!$item->isLink() && $item->isFile()) {
+                $to = rtrim($quarantine, '/') . '/' . $name;
+                $mask = umask(0077);
+                $ok = (is_dir(dirname($to)) || mkdir(dirname($to), 0700, true)) && copy($path, $to) && chmod($to, 0600);
+                umask($mask);
+                if (!$ok) {
+                    throw new RuntimeException("cannot move $name into the quarantine folder $quarantine");
+                }
+            }
+            $result['skipped'][rivetUploadPrintable($name)] = $reason;
             if (!unlink($path)) {
                 throw new RuntimeException("cannot remove $name from the unpacked uploads");
             }
@@ -140,10 +149,52 @@ function rivetUploadWriteGuards(string $uploadDir, array $guards): void
     }
 }
 
+/** Lists (table, column, primary key) of every column that holds the stored name of an upload. */
+function rivetUploadColumnsQuery(): string
+{
+    return "SELECT c.TABLE_NAME, c.COLUMN_NAME, k.COLUMN_NAME FROM information_schema.COLUMNS c JOIN information_schema.KEY_COLUMN_USAGE k"
+        . " ON k.TABLE_SCHEMA = c.TABLE_SCHEMA AND k.TABLE_NAME = c.TABLE_NAME AND k.CONSTRAINT_NAME = 'PRIMARY' AND k.ORDINAL_POSITION = 1"
+        . " WHERE c.TABLE_SCHEMA = DATABASE() AND c.COLUMN_NAME LIKE '%reference\\_name'";
+}
+
+/**
+ * The query saying which record each quarantined file belongs to ('' when there is nothing to ask).
+ *
+ * @param list<array<int,string>> $columns rows of rivetUploadColumnsQuery()
+ */
+function rivetUploadRecordsQuery(string $quarantine, array $columns): string
+{
+    $names = [];
+    if (is_dir($quarantine)) {
+        foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($quarantine, FilesystemIterator::SKIP_DOTS)) as $file) {
+            $names[$file->getFilename()] = "X'" . bin2hex($file->getFilename()) . "'";   // hex literals: nothing from the archive is SQL text
+        }
+    }
+    $parts = [];
+    foreach ($columns as [$table, $column, $key]) {
+        if ($names && preg_match('/^\w+$/', $table . $column . $key)) {
+            $parts[] = "SELECT `$column`, CONCAT('$table.$key=', `$key`) FROM `$table` WHERE `$column` IN (" . implode(',', $names) . ')';
+        }
+    }
+
+    return implode(' UNION ALL ', $parts);
+}
+
 if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
     try {
-        if (($argv[1] ?? '') === 'sanitize' && isset($argv[3])) {
-            $result = rivetUploadSanitize($argv[2]);
+        if (($argv[1] ?? '') === 'columns-query') {
+            echo rivetUploadColumnsQuery(), ";\n";
+            exit(0);
+        }
+        if (($argv[1] ?? '') === 'records-query' && isset($argv[2])) {
+            $rows = array_filter(array_map(static fn (string $l): array => explode("\t", $l), explode("\n", trim((string) stream_get_contents(STDIN)))),
+                static fn (array $r): bool => count($r) === 3);
+            $sql = rivetUploadRecordsQuery($argv[2], $rows);
+            echo $sql === '' ? 'DO 0' : $sql, ";\n";
+            exit(0);
+        }
+        if (($argv[1] ?? '') === 'sanitize' && isset($argv[4])) {
+            $result = rivetUploadSanitize($argv[2], $argv[4]);
             if (file_put_contents($argv[3], json_encode((object) $result['guards'])) === false) {
                 throw new RuntimeException('cannot write ' . $argv[3]);
             }
@@ -156,7 +207,7 @@ if (PHP_SAPI === 'cli' && realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? ''))
             rivetUploadWriteGuards($argv[2], is_file($argv[3]) ? (array) json_decode((string) file_get_contents($argv[3]), true) : []);
             exit(0);
         }
-        fwrite(STDERR, "usage: upload_guard.php sanitize|guards <dir> <guards.json>\n");
+        fwrite(STDERR, "usage: upload_guard.php sanitize|guards|columns-query|records-query (see the file header)\n");
         exit(2);
     } catch (Throwable $e) {
         fwrite(STDERR, $e->getMessage() . "\n");

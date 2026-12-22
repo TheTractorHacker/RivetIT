@@ -450,7 +450,8 @@ creates an instance from nothing, only restores data into one that already exist
 Both restore scripts (and the setup wizard) prepare a backup before anything is changed: `DEFINER=` account names in view/trigger/routine/event
 headers are replaced by the restoring account (`lib/sql_restore.php`; row data is not changed), an app database account that lacks part of what
 `install.sh` grants on its own database (such as `CREATE VIEW`/`SHOW VIEW`) is given it, and after the import every object the backup lists is
-checked. From `uploads/` only documents are restored: files that could run and server-configuration files are left out and listed, and the
+checked. From `uploads/` only documents are restored: files whose name could run and server-configuration files go to a quarantine folder next to the restore log (the wizard uses
+`/var/lib/rivetit/restore-quarantine`) and are listed; content is never judged, and the
 guard files are written by the tooling (`lib/upload_guard.php`). If the backup's manifest is encrypted and its passphrase is lost,
 `restore_admin_zip.sh` needs `--restore-without-settings-key` (with `--admin-user`): saved passwords and keys will not be readable.
 

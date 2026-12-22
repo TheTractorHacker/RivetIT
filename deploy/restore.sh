@@ -331,6 +331,7 @@ import_database() {
     else
         success "Database import complete."
     fi
+    rivetit_report_quarantine_records "${defaults_file}" "${DB_NAME}"
 }
 
 restore_uploads() {

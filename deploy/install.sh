@@ -722,6 +722,9 @@ set_file_permissions() {
         # IT-RT19: as the web user (it owns the tree after the chown above): find lists, then acts, so a root chmod could be aimed at another file in between.
         [[ -d "${APP_DIR}/${_d}" ]] && { ( cd / && runuser -u www-data -- find -P "${APP_DIR}/${_d}" -xdev ! -type l -exec chmod u+rwX,g+rwX {} + ) || warn "Could not widen ${APP_DIR}/${_d}."; }
     done
+    # Where a restore from the setup wizard (the web user) puts files that do not belong in uploads/: outside the web root, private to it.
+    [[ -d /var/lib/rivetit ]] || install -d -m 0755 /var/lib/rivetit
+    install -d -m 0700 -o www-data -g www-data /var/lib/rivetit/restore-quarantine
 
     # u+x,g+x only (not a bare +x, which would also grant other-execute on
     # top of the 640 these files already have from the chmod above — a
