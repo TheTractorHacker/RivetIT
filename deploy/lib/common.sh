@@ -690,6 +690,9 @@ sql_dump_preflight() {
         local binlog_v
         binlog_v="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -B -e 'SELECT @@global.log_bin, @@global.log_bin_trust_function_creators' 2>/dev/null | head -n1 || true)"
         [[ "${binlog_v}" != $'1\t0' ]] || filter_args+=(--binlog-no-trust)
+        if [[ -n "${RIVETIT_PREFLIGHT_REQUIRED_PRIVS:-}" ]]; then   # restore scripts: rivetit_require_app_grants asks for these afterwards
+            printf '%s,%s\n' "$(head -n1 "${privs_file}" 2>/dev/null || true)" "${RIVETIT_PREFLIGHT_REQUIRED_PRIVS}" > "${privs_file}.new" && cat "${privs_file}.new" > "${privs_file}"; rm -f "${privs_file}.new"
+        fi
         filter_args+=(--account-privs="$(head -n1 "${privs_file}" 2>/dev/null || true)")
         [[ -z "${cur_user}" ]] || filter_args+=(--current-user="${cur_user}")
     fi
@@ -1887,6 +1890,38 @@ rivetit_sync_uploads() {
 # Restore helpers shared by restore.sh and restore_admin_zip.sh (lib/sql_restore.php, lib/upload_guard.php)
 # ---------------------------------------------------------------------------
 
+# rivetit_work_dir: a root-only folder (RIVETIT_WORK_DIR) for everything a restore generates. Nothing from an archive is unpacked into it.
+RIVETIT_WORK_DIR=""
+rivetit_work_dir() {
+    [[ -z "${RIVETIT_WORK_DIR}" ]] || return 0
+    RIVETIT_WORK_DIR="$(mktemp -d)"
+    chmod 700 "${RIVETIT_WORK_DIR}"
+    register_tmpfile "${RIVETIT_WORK_DIR}"
+}
+
+# rivetit_check_archive TARGZ: a deploy/backup.sh archive holds only plain files and folders, under the names backup.sh gives them. Call
+# BEFORE unpacking; stops otherwise.
+rivetit_check_archive() {
+    local names types why
+    names="$(tar --quoting-style=escape -tzf "$1")" && types="$(tar --quoting-style=escape -tvzf "$1" | cut -c1)" \
+        || die "Cannot read the list of files in the backup archive. Nothing was changed."
+    why="$(paste -d ' ' <(printf '%s\n' "${types}") <(printf '%s\n' "${names}") | awk '
+        { type = substr($0, 1, 1); name = substr($0, 3); sub(/^\.\//, "", name); inner = "/" name "/" }
+        type != "-" && type != "d" { print "\"" name "\" is not a plain file or folder"; exit }
+        substr(name, 1, 1) == "/" || index(inner, "/../") { print "\"" name "\" is not a path inside the archive"; exit }
+        name ~ /^uploads\/./ || (type == "d" && (name == "" || name == "uploads" || name == "uploads/")) { next }
+        type == "-" && (name ~ /^[^\/]+\.sql$/ || name == "backup-manifest.json" || name == "table-snapshot.json" || name ~ /^rmm-postgres[A-Za-z0-9._-]*\.dump$/) { next }
+        { print "\"" name "\" is not something a backup holds"; exit }')"
+    [[ -z "${why}" ]] || die "This archive did not pass the restore input checks: ${why}. Nothing was changed. (A link inside uploads/ also stops a restore: unpack the archive by hand, remove it, and pack it again.)"
+}
+
+# rivetit_refuse_system_database DB: the server's own databases are never a restore target.
+rivetit_refuse_system_database() {
+    case "${1,,}" in
+        mysql|sys|information_schema|performance_schema) die "'$1' is a database of the server itself, never a restore target. Check \$database in config.php. Nothing was changed." ;;
+    esac
+}
+
 # rivetit_prepare_dump DUMP WORKDIR: MariaDB and MySQL write DEFINER=`user`@`host` into views, triggers, routines and events; on a new server that
 # account does not exist, and keeping another account's definer needs SET USER. Writes WORKDIR/restore.prepared (those headers, never data, now
 # name CURRENT_USER) and WORKDIR/restore.inventory.json (what the dump creates). The prepared file is what gets checked and imported.
@@ -1896,44 +1931,60 @@ rivetit_prepare_dump() {
         || die "Could not read the database dump (see above). Nothing was changed: the database and uploads/ are as they were."
 }
 
-# rivetit_check_objects DEFAULTS_FILE DB WORKDIR: what the backup lists (the dump's CREATE statements and, when it has one, its table snapshot)
-# and DB does not have. Prints it; non-zero when anything is missing or the check cannot run.
+# rivetit_check_objects DEFAULTS_FILE DB WORKDIR SNAPSHOT: what the backup lists (the dump's CREATE statements and, when it has one, its table
+# snapshot) and DB does not have. Prints it; non-zero when anything is missing or the check cannot run.
 rivetit_check_objects() {
     local actual
     actual="$(php "${_COMMON_LIB_DIR}/sql_restore.php" query objects | mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" \
         || return 1
-    php "${_COMMON_LIB_DIR}/sql_restore.php" check "$3/restore.inventory.json" "--snapshot=$3/table-snapshot.json" <<< "${actual}"
+    php "${_COMMON_LIB_DIR}/sql_restore.php" check "$3/restore.inventory.json" "--snapshot=$4" <<< "${actual}"
 }
 
-# rivetit_ensure_app_grants DEFAULTS_FILE DB_HOST DB: the instance's database account must hold on its own database what deploy/install.sh
-# grants today (an account made by an earlier install may not: CREATE VIEW and SHOW VIEW). Added as root where root administers the database,
-# on the grant entry the account already uses (lib/sql_restore.php rivetSqlGrantSql), so nothing it had is narrowed.
-rivetit_ensure_app_grants() {
-    local defaults_file="$1" host="$2" db="$3"
-    local grants account sql
-    grants="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SHOW GRANTS")" || return 0
-    account="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SELECT CURRENT_USER()")" || return 0
-    [[ "${account}" != *[\'\\]* && "${account}" == *@* ]] || return 0
-    sql="$(php "${_COMMON_LIB_DIR}/sql_restore.php" grant-sql "${db}" "${account}" <<< "${grants}")" || return 0
+# rivetit_require_app_grants DEFAULTS_FILE DB: the instance's database account must hold on its own database what deploy/install.sh grants.
+# Nothing is granted here: the command to run is printed and the restore stops. Call after every other check, before anything changes.
+rivetit_require_app_grants() {
+    local defaults_file="$1" db="$2" grants account sql
+    grants="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SHOW GRANTS")" \
+        && account="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SELECT CURRENT_USER()")" \
+        && sql="$(php "${_COMMON_LIB_DIR}/sql_restore.php" grant-sql "${db}" "${account}" <<< "${grants}")" \
+        || die "Could not check the database account's privileges on '${db}'. Nothing was changed."
     [[ -n "${sql}" ]] || return 0
-    if [[ "${host}" == "localhost" || "${host}" == "127.0.0.1" ]] && mysql -e "${sql}" 2>/dev/null; then
-        info "Granted the database account ${account} what it lacked on '${db}': ${sql}"
-    else
-        warn "The database account ${account} lacks privileges on '${db}' and 'mysql' as root could not add them. On the database server run: sudo mysql -e '${sql}'"
-    fi
+    [[ "${account}${db}" != *[\'\\]* ]] || die "Database account '${account}' lacks privileges on '${db}'. Grant what deploy/install.sh grants, then run the restore again. Nothing was changed."
+    die "Database account '${account}' lacks privileges on '${db}' that this release needs. Nothing was changed. On the database server, run:
+  sudo mysql -e '${sql}'
+then run the restore again."
 }
 
 # rivetit_prepare_uploads DIR WORKDIR: decides, on the unpacked private copy and before anything is changed, which uploads are restored (by name
-# only): files that could run go to a root-only quarantine folder next to the restore log (${LOG_FILE}), not into uploads/. Guard files from the
-# archive are not used. Sets RIVETIT_SKIPPED_UPLOADS and RIVETIT_QUARANTINE_DIR; the known guards go to WORKDIR/upload-guards.json.
+# only). Files that could run are set aside; rivetit_publish_quarantine keeps them next to the restore log (${LOG_FILE}) once the restore goes
+# ahead. Guard files from the archive are not used. Sets RIVETIT_SKIPPED_UPLOADS; the known guards go to WORKDIR/upload-guards.json.
 RIVETIT_SKIPPED_UPLOADS=""
 RIVETIT_QUARANTINE_DIR=""
 rivetit_prepare_uploads() {
     [[ -d "$1" && ! -L "$1" ]] || die "uploads in the backup is not a directory. Nothing was changed."
     RIVETIT_QUARANTINE_DIR="${LOG_FILE%.log}-quarantine/$(date -u +%Y%m%dT%H%M%SZ)-$$"
-    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json" "${RIVETIT_QUARANTINE_DIR}")" \
+    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json" "$2/quarantine")" \
         || die "Could not check the uploads in the backup (see above). Nothing was changed: the database and uploads/ are as they were."
+}
+
+rivetit_publish_quarantine() {
+    [[ -d "$1/quarantine" ]] || return 0
+    ( umask 077; mkdir -p -- "$(dirname "${RIVETIT_QUARANTINE_DIR}")" && cp -a -- "$1/quarantine" "${RIVETIT_QUARANTINE_DIR}" ) \
+        || die "Could not write the quarantine folder ${RIVETIT_QUARANTINE_DIR}. The database and uploads/ are as they were."
     rivetit_report_skipped_uploads
+}
+
+# rivetit_prepare_upload_tool APP_DIR: the guard files are written by a copy of the tooling the web user can read (the script may run from a
+# folder it cannot, such as a clone under /root). Checked, with the destination, BEFORE anything is replaced.
+RIVETIT_UPLOAD_TOOL_DIR=""
+rivetit_prepare_upload_tool() {
+    local dest="$1/uploads" probe
+    [[ ! -L "${dest}" ]] || die "${dest} is a symlink; refusing to restore uploads through it. Nothing was changed."
+    RIVETIT_UPLOAD_TOOL_DIR="$(mktemp -d)"; register_tmpfile "${RIVETIT_UPLOAD_TOOL_DIR}"; chmod 755 "${RIVETIT_UPLOAD_TOOL_DIR}"
+    install -m 0644 "${_COMMON_LIB_DIR}/upload_guard.php" "${_COMMON_LIB_DIR}/uploads.htaccess" "${RIVETIT_UPLOAD_TOOL_DIR}/"
+    probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"
+    ( as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" columns-query > /dev/null && as_app_user "$1" test -w "${probe}" ) \
+        || die "The web user cannot write the upload guard files into ${dest} (it must be able to write there and to read a temporary folder under ${TMPDIR:-/tmp}). Nothing was changed."
 }
 
 rivetit_report_skipped_uploads() {
@@ -1959,9 +2010,10 @@ rivetit_report_quarantine_records() {
 # rivetit_write_upload_guards APP_DIR WORKDIR: the guard files (index.php, .htaccess), written by the tooling as the web user after the copy.
 rivetit_write_upload_guards() {
     local stage
+    [[ -n "${RIVETIT_UPLOAD_TOOL_DIR}" ]] || rivetit_prepare_upload_tool "$1"
     stage="$(mktemp -d)"; register_tmpfile "${stage}"; chmod 755 "${stage}"
     if [[ -f "$2/upload-guards.json" ]]; then install -m 644 "$2/upload-guards.json" "${stage}/guards.json"; fi
-    as_app_user "$1" php "${_COMMON_LIB_DIR}/upload_guard.php" guards "$1/uploads" "${stage}/guards.json" \
+    as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" guards "$1/uploads" "${stage}/guards.json" \
         || die "uploads/ was copied but its guard files could not be written. Fix the cause and run the restore again before using the site."
 }
 

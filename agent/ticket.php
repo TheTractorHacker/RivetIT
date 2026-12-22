@@ -6,6 +6,8 @@ if (!isset($_GET['ticket_id'])) {
     exit;
 }
 
+ob_start();   // buffer the page: "not found" can then still answer 404 after the app shell has started
+
 // If client_id is in URI then show client Side Bar and client header
 $page_extra_css = ['/css/itflow_ticket.css'];   // this page's own rules (includes/header.php)
 
@@ -65,9 +67,11 @@ if (isset($_GET['ticket_id'])) {
     );
 
     if (mysqli_num_rows($sql) == 0) {
-        echo "<center><h1 class='text-secondary mt-5'>Nothing to see here</h1><a class='btn btn-lg btn-secondary mt-3' href='tickets.php'><i class='fa fa-fw fa-arrow-left'></i> Go Back</a></center>";
-
+        // One answer for a ticket that does not exist and one this person may not see, so ticket numbers cannot be told apart.
+        http_response_code(404);
+        echo "<center><h1 class='h3 text-secondary mt-5'>This ticket doesn't exist or you don't have access</h1><a class='btn btn-secondary mt-3' href='tickets.php'><i class='fa fa-fw fa-arrow-left me-1'></i>Back to tickets</a></center>";
         require_once "../includes/footer.php";
+        exit;   // nothing below applies without a ticket
     } else {
 
         $row = mysqli_fetch_assoc($sql);
@@ -1967,7 +1971,7 @@ if (isset($_GET['ticket_id'])) {
 
                         <!-- Add task -->
                         <?php if (empty($ticket_resolved_at) && lookupUserPermission("module_support") >= 2) { ?>
-                        <form action="post.php" method="post" autocomplete="off" class="px-3 py-2<?= $task_count ? ' border-top' : '' ?>">
+                        <form action="post.php" method="post" autocomplete="off" data-keep-place="ticket-task-<?= $ticket_id ?>" class="px-3 py-2<?= $task_count ? ' border-top' : '' ?>">
                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                             <input type="hidden" name="ticket_id" value="<?= $ticket_id ?>">
                             <div class="input-group input-group-sm">
@@ -2648,7 +2652,7 @@ if (_tasksList) new Sortable(_tasksList, {
 </script>
 
 <?php /* The reply draft: kept until the server says it was stored (js/ticket_draft.js, agent/post/ticket.php). */ ?>
-<script src="/js/ticket_draft.js?v=<?= filemtime($_SERVER['DOCUMENT_ROOT'] . '/js/ticket_draft.js') ?>" data-ticket="<?= $ticket_id ?>" data-saved="<?= htmlspecialchars(jsonForScript(array_values($_SESSION['ticket_reply_saved'] ?? [])), ENT_QUOTES) ?>"></script>
+<script src="/js/ticket_draft.js?v=<?= filemtime($_SERVER['DOCUMENT_ROOT'] . '/js/ticket_draft.js') ?>" data-ticket="<?= $ticket_id ?>" data-user="<?= (int) $session_user_id ?>" data-saved="<?= htmlspecialchars(jsonForScript(array_values($_SESSION['ticket_reply_saved'] ?? [])), ENT_QUOTES) ?>"></script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 // Insert canned response into the reply editor
 $(document).on('click', '.insert-canned-response', function(e) {

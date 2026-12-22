@@ -226,7 +226,7 @@ ob_start();
                     <?php } ?>
                     <div class="dropdown-divider"></div>
                     <?php /* IT-RT4: on the account pages (/agent/user/*) an MFA-blocked agent may only use that folder's own handler; /agent/post.php is bounced by the MFA gate and the session would stay alive */ ?>
-                    <a href="<?= nullable_htmlentities(logoutUrl(str_starts_with((string) ($_SERVER['SCRIPT_NAME'] ?? ''), '/agent/user/') ? '/agent/user/post.php' : '/agent/post.php')) ?>" class="dropdown-item"><i class="fas fa-fw fa-sign-out-alt me-2"></i>Sign out</a>
+                    <a data-draft-user="<?= (int) ($session_user_id ?? 0) ?>" href="<?= nullable_htmlentities(logoutUrl(str_starts_with((string) ($_SERVER['SCRIPT_NAME'] ?? ''), '/agent/user/') ? '/agent/user/post.php' : '/agent/post.php')) ?>" class="dropdown-item"><i class="fas fa-fw fa-sign-out-alt me-2"></i>Sign out</a>
                 </div>
             </div>
         </li>

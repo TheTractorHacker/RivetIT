@@ -18,7 +18,7 @@ $clean();
 $q("INSERT INTO user_roles SET role_id=990001, role_name='t-admin', role_description='', role_is_admin=1");
 $q("INSERT INTO user_roles SET role_id=990002, role_name='t-tech', role_description='', role_is_admin=0");
 $q("INSERT INTO user_roles SET role_id=990003, role_name='t-noreports', role_description='', role_is_admin=0");
-foreach ([990001 => 990001, 990002 => 990002, 990003 => 990002, 990004 => 990003] as $uid => $role) {
+foreach ([990001 => 990001, 990002 => 990002, 990003 => 990002, 990004 => 990003, 990005 => 990002] as $uid => $role) {
     $q("INSERT INTO users SET user_id=$uid, user_name='t$uid', user_email='t$uid@example.test', user_password='', user_type=1, user_status=1, user_role_id=$role");
 }
 foreach (['module_reporting', 'module_support'] as $m) {
@@ -43,6 +43,9 @@ $ok(api_report_departments() === null, 'technician without department limits: ev
 $as(990003);
 $ok(api_report_departments() === [17] && api_report_filter('t.ticket_client_id') === ' AND t.ticket_client_id = 17', 'one-department technician: that department only');
 $ok(api_report_client() === 17, 'and the shared report functions get the same limit');
+$q('INSERT INTO user_client_permissions SET user_id=990005, client_id=0');   // rows that name no real department
+$as(990005);
+$ok(api_report_departments() === [0] && api_report_filter('t.ticket_client_id') === ' AND t.ticket_client_id = 0' && api_report_client() === 0, 'rows naming no real department: not every department');
 $as(990004);
 $ok(!api_has_module_permission($mysqli, 990004, 'module_reporting'), 'a technician without report rights is refused');
 $as(990002, null);
@@ -62,6 +65,9 @@ $clean();
 $dir = __DIR__ . '/../api/v1';
 $plain = array_filter(glob("$dir/reports/*.php"), static fn (string $f): bool => preg_match('/api_key_report_client|api_key_client_filter/', file_get_contents($f)) === 1);
 $ok($plain === [], 'no report uses the key-only limit: ' . implode(', ', array_map('basename', $plain)));
+$time = file_get_contents("$dir/reports/time.php");
+$ok(str_contains($time, "api_has_module_permission(\$mysqli, \$api_user_id, 'module_sales')") && str_contains($time, '$mine || $own_only'), "colleagues' hours need the right the web page asks for");
+$ok((bool) preg_match('/SELECT DISTINCT a\.asset_type .*?AND \$asset_client_scope_clause/s', file_get_contents(dirname($dir) . '/v1/assets.php')), 'the asset type list follows the department limit');
 $ok(str_contains(file_get_contents("$dir/reports.php"), "api_require_module_permission(\$mysqli, \$api_user_id, 'module_reporting');"), 'every report needs report rights first');
 
 echo $fails === 0 ? "ALL PASS\n" : "$fails FAILED\n";

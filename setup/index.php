@@ -320,6 +320,7 @@ if (isset($_POST['restore'])) {
         'budget' => $diskBudget, 'temp_dir' => $tempDir, 'max_entries' => 200000,   // IT-RT11: real-bytes budget, scratch files under $tempDir
         'content_scan' => false,   // IR30: ordinary text/script attachments must not block a restore
         'skip_runnable' => true,
+        'quarantine' => "$tempDir/quarantine",   // kept for good only once the restore has gone through
     ]);
     $stageZip->close();
     if (!$stageResult['ok']) {
@@ -336,6 +337,11 @@ if (isset($_POST['restore'])) {
         && !setupManifestOpens("$tempDir/backup-manifest.json.enc", trim((string) ($_POST['backup_passphrase'] ?? '')))) {
         deleteDir($tempDir);
         die("Nothing was restored: the backup passphrase is missing or wrong (it does not open this backup's manifest). Enter the passphrase that was set when the backup was taken. Only if it is lost, tick \"Restore without the settings key\" on the restore page.");
+    }
+
+    if (in_array(strtolower((string) ($database ?? '')), ['mysql', 'sys', 'information_schema', 'performance_schema'], true)) {
+        deleteDir($tempDir);
+        die('Nothing was restored: config.php names a database of the server itself, which is never a restore target.');
     }
 
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
@@ -494,9 +500,6 @@ if (isset($_POST['restore'])) {
         }
     }
 
-    // ---------- 7) Cleanup temp ----------
-    deleteDir($tempDir);
-
     // ---------- 8) Finalize setup flag (append safely) ----------
     $append = "\n\$config_enable_setup = 0;\n\n";
     if (!@file_put_contents($configPath, $append, FILE_APPEND | LOCK_EX)) {
@@ -505,7 +508,15 @@ if (isset($_POST['restore'])) {
         setupConfigChanged($configPath);
         $_SESSION['alert_message'] = "Full backup restored successfully ($fileCount files, $dirCount folders).";
     }
-    $_SESSION['alert_message'] .= htmlspecialchars(setupQuarantineReport($mysqli, $stageResult['skipped'], $stageResult['quarantine']), ENT_QUOTES, 'UTF-8');
+    $keptIn = setupQuarantineDir();
+    try {
+        setupPublishQuarantine("$tempDir/quarantine", $keptIn);
+        $_SESSION['alert_message'] .= htmlspecialchars(setupQuarantineReport($mysqli, $stageResult['skipped'], $keptIn), ENT_QUOTES, 'UTF-8');
+    } catch (Throwable $e) {
+        error_log('Restore: ' . $e->getMessage());
+        $_SESSION['alert_message'] .= ' Some files were not put back into uploads and could not be kept either; they are still in the backup.';
+    }
+    deleteDir($tempDir);
     // Manifest outcome is appended as its own sentence regardless of which branch above ran,
     // so a browser restore that recovers (or fails to recover) settings_enc_key is exactly as
     // visible as one that succeeds/fails the setup-flag write.
