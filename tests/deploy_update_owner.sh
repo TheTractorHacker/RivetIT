@@ -5,8 +5,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 export RIVETIT_REDIS_HOST=127.0.0.1 RIVETIT_REDIS_PORT=1 RIVETIT_REDIS_ENV_FILE=/nonexistent
 T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
 fail=0; ok(){ echo "PASS  $1"; }; bad(){ echo "FAIL  $1"; fail=1; }
-app="$T/app"; mkdir -p "$app/scripts" "$app/includes" "$app/vendor/composer"; : >"$app/config.php"; : >"$app/functions.php"; : >"$app/scripts/update_cli.php"; : >"$app/vendor/autoload.php"
-chmod -R go-w "$app"
+app="$T/app"; mkdir -p "$app/scripts" "$app/includes" "$app/src/Deep" "$app/admin" "$app/config" "$app/uploads" "$app/vendor/composer" "$app/vendor/acme/lib/src/a/b" "$app/vendor/bin" "$app/plugins"
+: >"$app/config.php"; : >"$app/functions.php"; : >"$app/scripts/update_cli.php"; : >"$app/vendor/autoload.php"; : >"$app/includes/x.php"; : >"$app/vendor/acme/lib/src/a/b/deep.php"; : >"$app/config/audit_chain_head.json"
+chmod -R go-w "$app"; chmod 777 "$app/uploads"; chmod 666 "$app/config/audit_chain_head.json"
+ln -s ../acme/lib/src/a/b/deep.php "$app/vendor/bin/tool"
 me="$(id -un)"; privileged=0
 die() { echo "DIE $*"; exit 1; }
 rivetit_user_sudo_capable() { [[ $privileged -eq 1 ]] && echo "sudo group"; }
@@ -18,4 +20,9 @@ privileged=1; check; [[ $rc -ne 0 && "$out" == *config.php* ]] && ok "a privileg
 chmod g-w "$app/config.php"; check; [[ $rc -eq 0 ]] && ok "protected files: allowed" || bad "$out"
 chmod o+w "$app/includes"; check; [[ $rc -ne 0 ]] && ok "a world-writable includes folder: refused" || bad "not refused"; chmod o-w "$app/includes"
 rm "$app/config.php"; ln -s "$T/elsewhere" "$app/config.php"; check; [[ $rc -ne 0 ]] && ok "a linked config.php: refused" || bad "link accepted"
+rm "$app/config.php"; : >"$app/config.php"; chmod go-w "$app/config.php"
+chmod g+w "$app/vendor/acme/lib/src/a/b/deep.php"; check; [[ $rc -ne 0 && "$out" == *"a/b/deep.php"* ]] && ok "one writable file deep in vendor: refused and named" || bad "deep vendor: $out"; chmod g-w "$app/vendor/acme/lib/src/a/b/deep.php"
+chmod o+w "$app/includes/x.php"; check; [[ $rc -ne 0 && "$out" == *"includes/x.php"* ]] && ok "one writable file in includes: refused and named" || bad "includes file: $out"; chmod o-w "$app/includes/x.php"
+ln -s /tmp "$app/src/Deep/link"; check; [[ $rc -ne 0 && "$out" == *"src/Deep/link"* ]] && ok "a link among the code: refused" || bad "link: $out"; rm "$app/src/Deep/link"
+check; [[ $rc -eq 0 ]] && ok "writable uploads and audit anchor, and composer's vendor/bin link, do not block" || bad "false refusal: $out"
 exit $fail

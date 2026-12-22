@@ -284,18 +284,21 @@ determine_owner() {
 }
 
 # update_cli.php loads config.php and code from the app folder. Run as root or as a sudo-capable account, whoever else can change one of
-# those files would act with that account's rights, so then every one of them must belong to root or the owner and be writable by no one else.
-# The usual install (everything owned by the unprivileged web user) is not affected.
+# those files would act with that account's rights, so then the folders it loads code from, and everything in them, must belong to root or the
+# owner, be writable by no one else and hold no link (composer's own links in vendor/bin apart). Folders the app writes to (uploads, backups,
+# the audit anchor in config/) are not code. The usual install (everything owned by the unprivileged web user) is not affected.
 require_owner_code_protected() {
-    local app="$1" owner="$2" p u m
+    local app="$1" owner="$2" hit="" d
     if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
-    for p in "${app}" "${app}/config.php" "${app}/functions.php" "${app}/scripts" "${app}/scripts/update_cli.php" "${app}/includes" \
-             "${app}/vendor" "${app}/vendor/autoload.php" "${app}/vendor/composer"; do
-        [[ -e "${p}" || -L "${p}" ]] || continue
-        u="$(stat -c '%U' -- "${p}")"; m="$(stat -c '%a' -- "${p}")"
-        [[ ! -L "${p}" && ( "${u}" == "root" || "${u}" == "${owner}" ) ]] && (( (8#${m} & 022) == 0 )) \
-            || die "Refusing to update: it would run as '${owner}', which has administrator rights, while ${p} can be changed by another account (owner ${u}, mode ${m}). Give the whole app folder to the web user (as install.sh does), or make that file belong to '${owner}' and not group/other-writable."
-    done
+    local -a bad=( '(' '(' '!' -user root '!' -user "${owner}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' -type l '!' -path '*/vendor/bin/*' ')' ')' -print -quit )
+    local -a dirs=()
+    for d in includes src scripts admin vendor plugins; do [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}"); done
+    # the app folder itself, the PHP and composer files at the top, the PHP files in config/, then all of the code folders
+    hit="$(find "${app}" -maxdepth 0 "${bad[@]}")" || die "Refusing to update: could not check ${app}."
+    [[ -n "${hit}" ]] || hit="$(find "${app}" -mindepth 1 -maxdepth 1 '(' -name '*.php' -o -name 'composer.*' ')' "${bad[@]}")" || die "Refusing to update: could not check ${app}."
+    [[ -n "${hit}" || ! -e "${app}/config" ]] || hit="$(find "${app}/config" '(' -name '*.php' ')' "${bad[@]}")" || die "Refusing to update: could not check ${app}/config."
+    [[ -n "${hit}" || ${#dirs[@]} -eq 0 ]] || hit="$(find "${dirs[@]}" "${bad[@]}")" || die "Refusing to update: could not check the code folders in ${app}."
+    [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while ${hit} can be changed by another account (or is a link). Give the whole app folder to the web user (as install.sh does), or make its code belong to '${owner}' and not group/other-writable."
 }
 
 # IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
