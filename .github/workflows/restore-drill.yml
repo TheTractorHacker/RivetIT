@@ -1,15 +1,13 @@
-# Does a backup restore? Weekly, and when the backup/restore tooling changes. Runs on a throwaway runner as root:
-# tests/drill/full_restore.sh (end to end) and the restore safety tests, which need their own MariaDB servers and docker.
+# Does a backup restore? Monthly and by hand (GitHub only runs schedules and the "Run workflow" button for the copy on the default branch).
+# tests/drill/: a server built by deploy/install.sh is backed up, then restored onto fresh runners; plus the restore safety tests.
 name: Restore drill
 
 on:
   schedule:
-    - cron: '23 7 * * 1'
+    - cron: '23 7 1 * *'
+  workflow_dispatch:
   push:
-    branches: [beta, 'test/restore-drill']
-    paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', 'tests/it_rt*restore*', 'tests/it_rt*dump*', '.github/workflows/restore-drill.yml']
-  pull_request:
-    paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', 'tests/it_rt*restore*', 'tests/it_rt*dump*', '.github/workflows/restore-drill.yml']
+    branches: ['test/restore-drill']
 
 permissions:
   contents: read

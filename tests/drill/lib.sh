@@ -70,6 +70,8 @@ after_restore() {  # after_restore <domain>: what is running the moment the rest
     sleep 1
   done
   echo "TIME  first sign-in page after the restore: $((SECONDS - t0)) s (HTTP $code)"
+  local i bad=0; for i in $(seq 1 30); do code="$(curl -sk -m 5 --resolve "$1:443:127.0.0.1" -o /dev/null -w '%{http_code}' "https://$1/login.php" || true)"; [ "$code" = 200 ] || bad=$((bad + 1)); sleep 3; done
+  echo "STATE sign-in page over the next 90 s: $bad of 30 requests failed"
 }
 
 signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser would
@@ -79,5 +81,5 @@ signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser w
   tok="$(grep -o 'name="csrf_token" value="[^"]*"' /tmp/login.html | head -1 | sed 's/.*value="//; s/"$//' || true)"   # absent on some login pages
   sleep 1
   where="$("${c[@]}" --retry 5 --retry-connrefused --retry-delay 3 -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode email=admin@example.test --data-urlencode "password=$pw" --data-urlencode "csrf_token=$tok" --data login= "https://$1/login.php" || true)"
-  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: POST $where (login page HTTP $code)"; { head -c 600 /tmp/login.html 2>/dev/null || true; echo; }; systemctl is-active nginx php8.5-fpm mariadb | tr '\n' ' '; echo; ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | head -3; tail -5 "/var/log/nginx/$1.error.log" 2>/dev/null || tail -5 /var/log/nginx/error.log || true;; esac
+  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: POST $where (login page HTTP $code)"; { head -c 600 /tmp/login.html 2>/dev/null || true; echo; }; journalctl -u nginx -u php8.5-fpm --since '-10 min' --no-pager 2>/dev/null | tail -20; ufw status 2>/dev/null | head -5; fail2ban-client status 2>/dev/null | head -5; systemctl is-active nginx php8.5-fpm mariadb | tr '\n' ' '; echo; ss -ltnp 2>/dev/null | grep -E ':(80|443) ' | head -3; tail -5 "/var/log/nginx/$1.error.log" 2>/dev/null || tail -5 /var/log/nginx/error.log || true;; esac
 }
