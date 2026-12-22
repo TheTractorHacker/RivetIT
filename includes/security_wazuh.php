@@ -6,26 +6,52 @@
  * judges a link itself. Used by includes/security_ui.php and includes/security_pages.php.
  */
 
-/** @return ?array<string,mixed> Core's sync state as this person may see it: the company's, else one of their departments'; null when there is none */
+/**
+ * Core's sync state for this person: the company's for someone with no department limit; for someone limited to departments only their own,
+ * with the counts of those departments added up (never the company-wide numbers). null when there is none.
+ *
+ * @return ?array<string,mixed>
+ */
 function rivetSecWazuhSyncState(array $ctx): ?array
 {
     static $known = false;
     if ($known !== false) {
         return $known;
     }
-    $ids = array_merge([0], array_map('intval', array_keys(rivetRmmLogClients($ctx['mysqli'], $ctx['uid']))));
-    foreach ($ids as $client) {
+    $limited = empty($GLOBALS['session_is_admin']) && (string) ($GLOBALS['client_access_string'] ?? '') !== '';
+    $scopes = $limited ? array_map('intval', array_keys(rivetRmmLogClients($ctx['mysqli'], $ctx['uid']))) : [0];
+    $states = [];
+    foreach ($scopes as $client) {
         try {
             $state = rivetRmmModule($ctx['mysqli'])->wazuhSyncState((int) $ctx['uid'], $client);
         } catch (\Throwable) {
             continue;   // Core refuses this scope to this person
         }
         if ($state !== null) {
-            return $known = $state;
+            $states[] = $state;
         }
     }
+    if ($states === []) {
+        return $known = null;
+    }
+    $sum = $states[0];
+    foreach (array_slice($states, 1) as $more) {
+        foreach (['agents_matched', 'hidden_links', 'findings_hidden', 'missing_agents', 'waiting_for_full_sync'] as $k) {
+            if (($sum[$k] ?? null) !== null || ($more[$k] ?? null) !== null) {
+                $sum[$k] = (int) ($sum[$k] ?? 0) + (int) ($more[$k] ?? 0);
+            }
+        }
+        $sum['hold'] ??= $more['hold'] ?? null;
+    }
 
-    return $known = null;
+    return $known = $sum;
+}
+
+/** Computers not shown because their agent may be a different computer now, in words; '' for none. */
+function rivetSecWazuhWaitingWords(int $n): string
+{
+    return $n < 1 ? '' : $n . ($n === 1 ? ' computer is' : ' computers are') . ' not shown: ' . ($n === 1 ? 'its' : 'their')
+        . ' Wazuh agent may be a different computer now. A full sync of the connection decides.';
 }
 
 /** Why one kind of finding was not read completely, in words. */
@@ -116,6 +142,10 @@ function rivetSecWazuhSyncRows(array $ctx): string
     }
     if ($problems !== []) {
         $o .= $row('Not complete', implode('<br>', $problems), true);
+    }
+    $waiting = rivetSecWazuhWaitingWords((int) ($s['waiting_for_full_sync'] ?? 0));
+    if ($waiting !== '') {
+        $o .= $row('Waiting for a full sync', rmmH($waiting), true);
     }
     $hidden = rivetSecWazuhHiddenWords($s);
     if ($hidden !== '') {
