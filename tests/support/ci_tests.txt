@@ -1,5 +1,6 @@
 # Scratch-database tests that pass in CI. Add new tests here. Left out ones: ci_excluded.md
 tests/admin_firebase_key_ds15_73.php
+tests/assetlinks_release_only.php
 tests/admin_localization_tz_ds36.php
 tests/admin_login_key_ds77_146_147.php
 tests/admin_mail_imap_tls_ds37.php
