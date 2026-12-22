@@ -1042,6 +1042,11 @@ if (isset($_GET['ticket_id'])) {
                 <?php } ?>
                 <?php
 
+                // one attachment query for the whole ticket (above), not one per reply
+                require_once dirname(__DIR__) . '/includes/ticket_reply_view.php';
+                $reply_attachments = rivetTicketAttachmentsByReply(mysqli_fetch_all($sql_ticket_all_attachments, MYSQLI_ASSOC));
+                mysqli_data_seek($sql_ticket_all_attachments, 0);   // the attachment list further down reads it again
+
                 while ($row = mysqli_fetch_assoc($sql_ticket_replies)) {
                     $ticket_reply_id = intval($row['ticket_reply_id']);
                     $ticket_reply = $purifier->purify($row['ticket_reply']);
@@ -1103,13 +1108,7 @@ if (isset($_GET['ticket_id'])) {
                         $ticket_reply_time_worked = $row['ticket_reply_time_worked'];
                     }
 
-                    $sql_ticket_reply_attachments = mysqli_query(
-                        $mysqli,
-                        "SELECT * FROM ticket_attachments
-                        WHERE ticket_attachment_reply_id = $ticket_reply_id
-                        AND ticket_attachment_ticket_id = $ticket_id"
-                    );
-
+                    ob_start();   // the card's own markup is squeezed; the reply text is echoed outside the buffer, untouched
                     ?>
 
                     <!-- Begin ticket reply card -->
@@ -1197,10 +1196,10 @@ if (isset($_GET['ticket_id'])) {
                         </div>
 
                         <div class="card-body prettyContent">
-                            <?php echo $ticket_reply; ?>
+                            <?php echo rivetSqueezeTemplate(ob_get_clean()); echo $ticket_reply; ob_start(); ?>
 
                             <?php
-                            while ($ticket_attachment = mysqli_fetch_assoc($sql_ticket_reply_attachments)) {
+                            foreach ($reply_attachments[$ticket_reply_id] ?? [] as $ticket_attachment) {
                                 $name = nullable_htmlentities($ticket_attachment['ticket_attachment_name']);
                                 $att_link_id = intval($ticket_attachment['ticket_attachment_id']);
                                 echo "<hr><i class='fas fa-fw fa-paperclip text-secondary me-1'></i>$name | <a href='ticket_attachment.php?id=$att_link_id&amp;download=1' download='$name'><i class='fas fa-fw fa-download me-1'></i>Download</a> | <a target='_blank' rel='noopener' href='ticket_attachment.php?id=$att_link_id'><i class='fas fa-fw fa-external-link-alt me-1'></i>View</a>";
@@ -1211,6 +1210,7 @@ if (isset($_GET['ticket_id'])) {
                     <!-- End ticket reply card -->
 
                     <?php
+                    echo rivetSqueezeTemplate(ob_get_clean());
 
                 }
 
