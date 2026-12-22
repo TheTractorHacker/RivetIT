@@ -6,6 +6,28 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
+- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
+
+### Changed
+- Contacts on phones: one card per person, with Select all. The table fits a 1280px screen.
+
+### Fixed
+- Table cells no longer break words in the middle ("Producti / on") where the table has room for whole words.
+
+### Changed
+- Tickets list on phones: one card per ticket and all filters behind one Filters button that shows how many are on. Search and New ticket stay visible.
+
+### Fixed
+- The Tickets list shows the SLA badge and the Merged label again.
+
+### Changed
+- A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
+
+### Fixed
+- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
+
 ### Changed
 - Software catalog and Patch compliance on phones: table rows are cards, so starter template notes are readable. The compliance table fits a 1280px screen.
 

@@ -744,61 +744,9 @@ $config_backup_retain_count = max(1, intval($settings_row['config_backup_retain_
 
 try {
 if ($config_backup_auto_enabled) {
-    $backup_dir   = dirname(__DIR__) . '/backups';
-    $should_run   = false;
-    // Backup files keep the pre-RivetIT name itflow_<YmdHis>_<manual|auto>.zip on purpose: the Backup
-    // page lists, prunes and serves downloads by that exact pattern (admin/post/backup.php).
-
-    if ($config_backup_frequency === 'daily') {
-        // Run if no auto-backup exists from today
-        $today_pattern = $backup_dir . '/itflow_' . date('Ymd') . '*_auto.zip';
-        $should_run    = empty(glob($today_pattern));
-    } elseif ($config_backup_frequency === 'weekly') {
-        // Run if no auto-backup exists from this ISO week
-        $week_prefix  = date('YW'); // e.g. 202620
-        $all_auto     = glob($backup_dir . '/itflow_*_auto.zip') ?: [];
-        $has_this_week = false;
-        foreach ($all_auto as $f) {
-            $fdate = substr(basename($f), 7, 8); // YYYYMMDD portion
-            if (date('YW', mktime(0, 0, 0, substr($fdate,4,2), substr($fdate,6,2), substr($fdate,0,4))) === $week_prefix) {
-                $has_this_week = true;
-                break;
-            }
-        }
-        $should_run = !$has_this_week;
-    }
-
-    if ($should_run) {
-        // Inline build_backup logic (cron runs as CLI, can't call HTTP handlers)
-        // backup.php guards against direct access -- mark this as an authorized include.
-        if (!defined('FROM_POST_HANDLER')) {
-            define('FROM_POST_HANDLER', true);
-        }
-        require_once dirname(__DIR__) . '/admin/post/backup.php';
-        try {
-            $result = build_backup($mysqli, 'auto', $backup_dir);
-        } catch (BackupPassphraseRequired | BackupStoreFailed $e) {
-            logApp('Backup', 'error', 'Auto-backup refused: ' . $e->getMessage());
-            appNotify('Backup', 'Automatic backup was NOT taken: set a backup passphrase (16+ characters) in Admin > Backup.', '/admin/backup.php');
-            echo gmdate('Y-m-d\TH:i:s\Z') . " cron: auto-backup refused (no backup passphrase)\n";
-            $result = null;
-        }
-        if ($result !== null) {
-        prune_backups($backup_dir, $config_backup_retain_count);
-        if (empty($result['restorable'])) {
-            // IT-RT14: written, but the restore tools would refuse its db.sql (BackupStatus already recorded the run as failed): never announce it as a plain success (same branch as cron/backup_cron.php)
-            logApp('Backup', 'error', "Auto-backup {$result['name']} would be refused by the restore tools: " . (string) ($result['restorable_reason'] ?? ''));
-            appNotify('Backup', "Auto-backup {$result['name']} was written, but its database dump would be refused when you restore it. See Admin > Backup.", '/admin/backup.php');
-        } else {
-            logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
-            appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
-        }
-        // Mirrors cron/backup_cron.php's own heartbeat line - see its comment for why an
-        // otherwise-silent cron block is worth a one-liner in the log on the run(s) that
-        // actually do something, even on this straight-line, mostly-silent script.
-        echo gmdate('Y-m-d\TH:i:s\Z') . " cron: auto-backup built {$result['name']}" . (empty($result['restorable']) ? ' (WOULD BE REFUSED BY THE RESTORE TOOLS)' : '') . "\n";
-        }
-    }
+    // The same function cron/backup_cron.php calls (includes/auto_backup.php): build, prune, notify, off-site copy.
+    require_once dirname(__DIR__) . '/includes/auto_backup.php';
+    rivetit_run_auto_backup($mysqli, dirname(__DIR__) . '/backups', $config_backup_frequency, $config_backup_retain_count, 'cron');
 }
 } catch (\Throwable $e) {
     cronSectionFailed('auto-backup', $e);

@@ -18,6 +18,21 @@ final class RecoveryAlerts
         return max(1, min(720, RecoverySettings::int($db, 'alert_repeat_hours')));
     }
 
+    /** Reminder interval for backup problems that stay as they are (off-site copy failing, no backup ever made). */
+    public const WEEKLY_HOURS = 168;
+
+    /** The repeat window as the mail footer words it. */
+    public static function windowText(int $hours): string
+    {
+        return $hours === self::WEEKLY_HOURS ? '7 days' : "$hours hours";
+    }
+
+    /** One alert when the problem starts, then a weekly reminder while it continues. */
+    public static function raiseWeekly(\mysqli $db, string $key, string $subject, string $body, string $event, array $payload = []): bool
+    {
+        return self::raise($db, $key, $subject, $body, $event, $payload, '/admin/backup.php', self::WEEKLY_HOURS);
+    }
+
     /** Pure: may an alert whose last send was $lastSentTs be sent again at $nowTs? */
     public static function dueAgain(?int $lastSentTs, int $nowTs, int $dedupeHours = self::DEDUPE_HOURS): bool
     {
@@ -76,11 +91,24 @@ final class RecoveryAlerts
         }
     }
 
-    /** Forget a key so the next failure alerts immediately (used when the condition clears). */
-    public static function clear(\mysqli $db, string $key): void
+    /** Forget a key so the next failure alerts immediately (used when the condition clears). True when there was alert state. */
+    public static function clear(\mysqli $db, string $key): bool
     {
         $k = mysqli_real_escape_string($db, substr($key, 0, 120));
         @mysqli_query($db, "DELETE FROM recovery_alerts WHERE alert_key = '$k'");
+
+        return mysqli_affected_rows($db) > 0;
+    }
+
+    /** Announces a recovery once: only when an alert for $key had been raised; its state is removed so the next failure alerts at once. */
+    public static function recovered(\mysqli $db, string $key, string $subject, string $body, string $link = '/admin/backup.php'): bool
+    {
+        if (!self::clear($db, $key)) {
+            return false;
+        }
+        self::notice($db, $subject, $body, $link);
+
+        return true;
     }
 
     /** @return list<string> distinct recipient addresses */
@@ -126,7 +154,7 @@ final class RecoveryAlerts
                 error_log('RecoveryAlerts: appNotify failed: ' . $e->getMessage());
             }
         }
-        self::email($db, $subject, $body, ('Sent by the ' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' recovery monitor. The same alert is not repeated for ') . ($repeatHours ?? self::repeatHours($db)) . ' hours.');
+        self::email($db, $subject, $body, ('Sent by the ' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' recovery monitor. The same alert is not repeated for ') . self::windowText($repeatHours ?? self::repeatHours($db)) . '.');
         if (!function_exists('rivetEmitEvent') && is_file(dirname(__DIR__, 2) . '/includes/event_bus.php')) {
             require_once dirname(__DIR__, 2) . '/includes/event_bus.php';   // the same lazy load queueWebhookEvent() does
         }
