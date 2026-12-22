@@ -17,6 +17,7 @@ if (!is_string($appDir) || !is_dir($appDir)) {
 
 require $appDir . '/config.php';
 require $appDir . '/vendor/autoload.php';
+require $appDir . '/functions.php';   // decryptSetting(): the saved connection's password is sealed with it
 require $appDir . '/includes/event_bus.php';   // rivetCoreDb()
 require $appDir . '/includes/rmm_bootstrap.php';
 

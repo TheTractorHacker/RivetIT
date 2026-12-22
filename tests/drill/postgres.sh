@@ -55,8 +55,11 @@ if [ "$how" = old ]; then
   signin old.example.test "original server"
   snapshot "$off/before"; history_picture "$pgtables"
   step "Both kinds of backup"
-  "$tools/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite
-  cp -a "$app"/backups/backup-*.tar.gz.enc* "$off/"; cp -a "$app"/backups/*.settings-key "$off/" 2>/dev/null || true
+  if "$tools/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite; then
+    cp -a "$app"/backups/backup-*.tar.gz.enc* "$off/"; cp -a "$app"/backups/*.settings-key "$off/" 2>/dev/null || true
+  elif [ -n "${DRILL_SRC:-}" ]; then
+    echo "NOTE  deploy/backup.sh of the $DRILL_CODE code made NO backup on this PostgreSQL server (see above); only the in-app zip is carried on"
+  else fail "deploy/backup.sh failed"; fi
   ( cd "$app/cron" && sudo -u www-data php8.5 -r 'require "../config.php"; require "../includes/inc_set_timezone.php"; require "../functions.php"; require "../includes/backup_cron_settings.php";
     rivetit_load_backup_cron_settings(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM companies, settings WHERE companies.company_id = settings.company_id AND companies.company_id = 1")));
     define("FROM_POST_HANDLER", true); require "../admin/post/backup.php"; build_backup($mysqli, "manual", dirname(__DIR__) . "/backups");' )
@@ -68,7 +71,7 @@ fi
 
 chmod 600 "$off"/*passphrase
 check_backups "$off"
-archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
+archive="$(ls "$off"/backup-*.tar.gz.enc 2>/dev/null | head -n1 || true)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
 step "A new server with an empty PostgreSQL database"
 install_server new.example.test
 pg_server
