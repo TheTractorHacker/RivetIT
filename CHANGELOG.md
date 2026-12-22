@@ -29,6 +29,9 @@ continues unchanged.
 - Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
 
 ### Changed
+- Software catalog and Patch compliance on phones: table rows are cards, so starter template notes are readable. The compliance table fits a 1280px screen.
+
+### Changed
 - Asset page: one header with the state, who has the device, who signed in, department, location and the actions; Intune and the vendor RMM are status lines in it instead of separate cards; each fact appears once; one Details card with technical details closed; less used tabs sit under More, and an address with a tab name opens that tab.
 
 - A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.

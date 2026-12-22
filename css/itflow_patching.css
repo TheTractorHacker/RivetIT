@@ -1,0 +1,16 @@
+/* Software catalog and Patch compliance (agent/rmm_software.php, rmm_patches.php). Loaded only there; the views' markup is not changed. */
+
+/* The wide summary tables: headings may wrap, so nine columns fit a 1280px screen. */
+@media (min-width: 768px) and (max-width: 1599.98px) {
+  .rv-stack .table > thead > tr > th { white-space: normal !important; vertical-align: bottom; }
+  .rv-stack .table > :not(caption) > * > * { padding-left: .4rem; padding-right: .4rem; }
+  .rv-stack .table > thead > tr > th, .rv-stack .table > thead > tr > th * { overflow-wrap: break-word !important; letter-spacing: 0; }
+}
+
+@media (max-width: 767.98px) {
+  /* A template's name, arguments and notes each get the full width (notes were one word per line). */
+  .rv-stack #templates .table.stack-cards > tbody > tr > td { flex: 1 1 100%; }
+  .rv-stack .table.stack-cards > tbody > tr > td:first-child { flex: 1 1 100%; font-weight: 600; }
+  .rv-stack .table.stack-cards > tbody > tr > td:first-child::before { display: none; }
+  .rv-stack .table.stack-cards > tbody > tr > td:empty { display: none; }
+}
