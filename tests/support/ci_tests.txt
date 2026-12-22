@@ -582,6 +582,7 @@ tests/it_ticket_phone_test.php
 tests/it_ticket_access_test.php
 tests/it_sec_connection_form_test.php
 tests/it_nested_forms_test.php
+tests/it_csv_access_test.php
 tests/it_departments_phone_test.php
 tests/it_dashboard_phone_test.php
 tests/it_dead_ends_test.php
