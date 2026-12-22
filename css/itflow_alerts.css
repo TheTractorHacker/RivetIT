@@ -8,7 +8,14 @@
   #alertsTable td.al-msg { min-width: 9rem !important; }
   #alertsTable td.al-device { min-width: 0 !important; }
   #alertsTable th { white-space: normal !important; }
-  #alertsTable td.al-actions { min-width: 7.5rem !important; }
+}
+
+/* The row's actions on one line, as icons with their name as tooltip and accessible name, so rows stay short. */
+@media (min-width: 992px) and (max-width: 1599.98px) {
+  #alertsTable td.al-actions { white-space: nowrap; }
+  #alertsTable td.al-actions .js-alert-action { font-size: 0; min-width: 2rem; padding: .3rem .45rem; margin-right: .2rem !important; }
+  #alertsTable td.al-actions .js-alert-action i { font-size: .8rem; margin: 0 !important; }
+  #alertsTable td.al-actions a.small { display: block; margin: 0 0 .25rem !important; }
 }
 
 @media (max-width: 991.98px) {
