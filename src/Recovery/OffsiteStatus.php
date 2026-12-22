@@ -38,6 +38,60 @@ final class OffsiteStatus
         return $enabled && $bucket === '' ? 'off-site copy is on, but no bucket is set' : 'off-site copy is off';
     }
 
+    /**
+     * The newest off-site copy attempt of the last RECENT_DAYS, when it failed: ['at' => datetime, 'reason' => safe text,
+     * 'raw' => the stored result, 'file' => backup file name]. Null when the newest attempt worked or there was none.
+     * Runs with no attempt (switched off, not configured) are not attempts and do not hide an earlier failure.
+     *
+     * @return array{at:string,reason:string,raw:string,file:string}|null
+     */
+    public static function lastFailure(\mysqli $db): ?array
+    {
+        if (!BackupStatus::available($db)) {
+            return null;
+        }
+        $days = self::RECENT_DAYS;
+        $r = @mysqli_query($db, "SELECT run_offsite_result, run_file, COALESCE(run_finished_at, run_started_at) AS at FROM backup_runs
+                                 WHERE (run_offsite_result LIKE 'ok:%' OR run_offsite_result LIKE 'failed%') AND run_started_at > NOW() - INTERVAL $days DAY
+                                 ORDER BY run_id DESC LIMIT 1");
+        $row = $r ? mysqli_fetch_assoc($r) : null;
+        if (!$row || !str_starts_with((string) $row['run_offsite_result'], 'failed')) {
+            return null;
+        }
+        $raw = (string) $row['run_offsite_result'];
+
+        return ['at' => (string) $row['at'], 'reason' => self::storedReason($raw), 'raw' => $raw, 'file' => (string) $row['run_file']];
+    }
+
+    /**
+     * The safe wording for a stored 'failed: ...' result (from the in-app upload or deploy/backup.sh). The stored text can name the
+     * endpoint, the bucket or the file, so nothing from it is repeated except a storage service error code.
+     */
+    public static function storedReason(string $result): string
+    {
+        $text = trim((string) preg_replace('/^failed:?/', '', $result));
+        if (preg_match('/^(AccessDenied|InvalidAccessKeyId|SignatureDoesNotMatch|Forbidden):/', $text)) {
+            return 'the storage service rejected the credentials or permissions';
+        }
+        if (str_starts_with($text, 'NoSuchBucket:')) {
+            return 'the storage service says the bucket does not exist';
+        }
+        if (preg_match('/^([A-Z][A-Za-z]{2,39}):/', $text, $m) && !preg_match('/(Error|Exception)$/', $m[1])) {
+            return "the storage service returned {$m[1]}";
+        }
+        if (preg_match('/^could not copy /', $text)) {
+            return 'the copy to off-site storage failed (see the backup script log)';
+        }
+        if (preg_match('/ bytes at the destination, expected /', $text)) {
+            return 'the copy at the destination is missing or incomplete';
+        }
+        if (preg_match('/cURL error|could not resolve|connection|timed out/i', $text)) {
+            return 'the storage service could not be reached';
+        }
+
+        return 'the upload did not complete (see the app log)';
+    }
+
     /** Should the "only on this server" notice be shown? */
     public static function localOnly(\mysqli $db): bool
     {

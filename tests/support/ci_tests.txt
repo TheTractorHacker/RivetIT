@@ -568,6 +568,7 @@ tests/upload_folder_guard_ds34.php
 tests/upload_name_random_test.php
 tests/verify_throttle_client_key.php
 tests/it_live_stream_workers_test.php
+tests/backup_last_run_offsite.php
 tests/shared_vendors_handlers.php
 tests/it_ticket_reply_view_test.php
 tests/it_table_words_test.php
