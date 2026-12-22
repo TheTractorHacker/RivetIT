@@ -15,6 +15,9 @@ try {
 
 $checks = [];
 
+// The checks below can take a while on a large server; do not hold the session lock, which would stall every other page of this sign-in.
+session_write_close();
+
 // Execute the git command to get the latest commit hash
 $commitHash = shell_exec('git log -1 --format=%H');
 
@@ -205,7 +208,8 @@ $sslChecks[] = [
 // SSL Certificate Validity Check
 if ($https) {
     $streamContext = stream_context_create(["ssl" => ["capture_peer_cert" => true]]);
-    $socket = @stream_socket_client("ssl://{$_SERVER['HTTP_HOST']}:443", $errno, $errstr, 30, STREAM_CLIENT_CONNECT, $streamContext);
+    // A server that cannot reach its own public name must not hold the page: a few seconds, then "Unable to retrieve".
+    $socket = @stream_socket_client("ssl://{$_SERVER['HTTP_HOST']}:443", $errno, $errstr, 3, STREAM_CLIENT_CONNECT, $streamContext);
 
     if ($socket) {
         $params = stream_context_get_params($socket);
@@ -307,6 +311,14 @@ if (is_dir($uploadsDir)) {
 // Section: Database Stats
 $databaseStats = [];
 
+// The columns of every table in one query; also used by the structure comparison below.
+$dbTables = [];
+$columnsResult = $mysqli->query("SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, ORDINAL_POSITION");
+while ($col = $columnsResult->fetch_assoc()) {
+    $dbTables[$col['TABLE_NAME']][$col['COLUMN_NAME']] = $col['COLUMN_TYPE'];
+}
+$columnsResult->free();
+
 // Get list of tables
 $tablesResult = $mysqli->query("SHOW TABLE STATUS");
 if ($tablesResult) {
@@ -319,20 +331,14 @@ if ($tablesResult) {
     while ($table = $tablesResult->fetch_assoc()) {
         $tableName = $table['Name'];
 
-        // Accurate row count
-        $countResult = $mysqli->query("SELECT COUNT(*) AS cnt FROM `$tableName`");
-        $countRow = $countResult->fetch_assoc();
-        $tableRows = $countRow['cnt'];
-        $countResult->free();
+        // The database's own estimate: counting every row of every table takes minutes on a large install.
+        $tableRows = (int) $table['Rows'];
 
         $dataLength = $table['Data_length'];
         $indexLength = $table['Index_length'];
         $tableSize = ($dataLength + $indexLength) / (1024 * 1024); // Size in MB
 
-        // Get number of fields
-        $fieldsResult = $mysqli->query("SHOW COLUMNS FROM `$tableName`");
-        $numFields = $fieldsResult->num_rows;
-        $fieldsResult->free();
+        $numFields = count($dbTables[$tableName] ?? []);
 
         $totalTables++;
         $totalFields += $numFields;
@@ -357,7 +363,7 @@ if ($tablesResult) {
         'value' => $totalFields,
     ];
     $databaseStats[] = [
-        'name' => 'Total number of rows',
+        'name' => 'Total number of rows (estimated)',
         'value' => $totalRows,
     ];
     $databaseStats[] = [
@@ -442,21 +448,6 @@ if (file_exists($dbSqlFile)) {
             $sqlTables[$tableName] = $columns;
         }
     }
-
-    // Get current database table structures
-    $dbTables = [];
-    $tablesResult = $mysqli->query("SHOW TABLES");
-    while ($row = $tablesResult->fetch_row()) {
-        $tableName = $row[0];
-        $columnsResult = $mysqli->query("SHOW COLUMNS FROM `$tableName`");
-        $columns = [];
-        while ($col = $columnsResult->fetch_assoc()) {
-            $columns[$col['Field']] = $col['Type'];
-        }
-        $columnsResult->free();
-        $dbTables[$tableName] = $columns;
-    }
-    $tablesResult->free();
 
     // Compare the structures
     foreach ($sqlTables as $tableName => $sqlColumns) {
@@ -809,7 +800,7 @@ $mysqli->close();
                     <?php foreach ($tableDetails as $table): ?>
                         <tr>
                             <td><?= htmlspecialchars($table['name']); ?></td>
-                            <td><?= htmlspecialchars("Fields: {$table['fields']}, Rows: {$table['rows']}"); ?></td>
+                            <td><?= htmlspecialchars("Fields: {$table['fields']}, Rows (estimated): {$table['rows']}"); ?></td>
                             <td><?= htmlspecialchars($table['size'] . ' MB'); ?></td>
                         </tr>
                     <?php endforeach; ?>

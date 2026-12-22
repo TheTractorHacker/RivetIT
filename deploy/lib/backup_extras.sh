@@ -76,7 +76,7 @@ backup_postgres_dump() {
         return 2
     }
     info "Dumping the RMM PostgreSQL store..."
-    rivetit_pg_with_env "${env_lines}" "${pgscript}" > "${out}"
+    rivetit_pg_with_env "${env_lines}" bash "${pgscript}" > "${out}"
     local rc=$?
     if [[ ${rc} -ne 0 || ! -s "${out}" ]]; then
         error "rmm-postgres-backup.sh failed (exit ${rc}). No usable backup was produced this run; nothing sensitive was left on disk."

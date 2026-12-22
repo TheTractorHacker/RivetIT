@@ -4,6 +4,8 @@
 set -euo pipefail
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 pkill -x outbound-proxy 2>/dev/null || true
+# The backups this script makes (and the one it makes fail on purpose) write alerts and notifications after the picture of the old server is taken.
+runlog="${runlog%) }|notifications|recovery_alerts) "
 how="${1:?old|archive|zip|wizard}"; off="${2:?folder}"; mkdir -p "$off"; chmod 700 "$off"
 pgpass='rmm-drill-pass'; pgtables="$off/pg.counts"
 P() { PGPASSWORD="$pgpass" psql -h 127.0.0.1 -U rmm -d rmmdrill -At -v ON_ERROR_STOP=1 "$@"; }
@@ -60,8 +62,9 @@ if [ "$how" = old ]; then
   elif [ -n "${DRILL_SRC:-}" ]; then
     echo "NOTE  deploy/backup.sh of the $DRILL_CODE code made NO backup on this PostgreSQL server (see above); only the in-app zip is carried on"
   else fail "deploy/backup.sh failed"; fi
+  # released code (before the fix) starts the script directly; this code and beta run it with bash and need no file mode
   for s in "$app"/vendor/rivet/rivet-core/scripts/rmm-postgres-{backup,restore}.sh; do
-    [ -x "$s" ] || { echo "NOTE  FOUND: ${s##*/} is not executable on a fresh install (mode $(stat -c %a "$s" 2>/dev/null || echo missing)): the in-app backup of a PostgreSQL store cannot start. Set executable here to go on."; chmod 750 "$s"; }
+    [ "${DRILL_CODE:-}" != released ] || [ -x "$s" ] || { echo "NOTE  FOUND: ${s##*/} is not executable on a fresh install (mode $(stat -c %a "$s" 2>/dev/null || echo missing)): the in-app backup of a PostgreSQL store cannot start. Set executable here to go on."; chmod 750 "$s"; }
   done
   ( cd "$app/cron" && sudo -u www-data php8.5 -r 'require "../config.php"; require "../includes/inc_set_timezone.php"; require "../functions.php"; require "../includes/backup_cron_settings.php";
     rivetit_load_backup_cron_settings(mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT * FROM companies, settings WHERE companies.company_id = settings.company_id AND companies.company_id = 1")));
