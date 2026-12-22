@@ -7,6 +7,9 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- On PHP's built-in server (the demo), live update streams no longer hold a worker for a minute and make other requests wait.
+
+### Fixed
 - A company-wide connection is shown once with one state; "Published by" names the person; scan history says why a job failed; row actions stay on screen on Profiles, Drift and Quarantine; the agent releases table fits a phone.
 
 ### Fixed
