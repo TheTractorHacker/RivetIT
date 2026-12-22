@@ -25,6 +25,8 @@ jobs:
           persist-credentials: false
       - name: Every test file is run or listed as excluded
         run: bash tests/support/ci_check_lists.sh
+      - name: deploy/install.sh installs the PHP composer.json requires
+        run: bash tests/support/check_php_version.sh
 
   scratch-tests:
     runs-on: ubuntu-latest
