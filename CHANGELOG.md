@@ -6,6 +6,13 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Before you update
+- **Update the server first, then the agents.** Run **Update Database**; the Security tables change. On a server set up by the installer, check first that the database user may create views (CREATE VIEW).
+- **Wazuh 5.0.0 or newer is required.** An older manager is shown as down.
+- **Existing Wazuh links and their findings are hidden until a sync** (Administration > Security connections > Sync now, or the scheduled one). Computers with the same name in two departments are not matched by name: link those by hand with the agent id from Wazuh.
+- **ClamAV findings recorded before this update read "unverified"** until an updated agent scans again, and quarantine needs the updated agent.
+- **Security configuration profiles are per department for now:** one profile does not cover the whole company.
+
 ### Fixed
 - A ticket that does not exist or that you may not see shows a "not found" page instead of a server error; exporting one department's software works again.
 - CSV templates and exports follow department access, and a location lists only your own departments.
