@@ -203,3 +203,9 @@ main .card .table.secx-list > tbody > tr > td.secx-wrap.font-monospace, main .ca
 
 /* Nine Security tabs on a laptop: closer together so the last one is not cut. */
 @media (min-width: 768px) and (max-width: 1599.98px) { .secx-tab { padding-left: .55rem; padding-right: .55rem; font-size: .84rem; } .secx-tabs ul { gap: 0; } }
+/* Phones: when "?" is the only action it stays beside the title instead of taking a line of its own. */
+@media (max-width: 575.98px) {
+  .rmmx-head:has(> .rmmx-head-actions > .secx-about:only-child) { grid-template-columns: minmax(0, 1fr) auto; }
+  .rmmx-head > .rmmx-head-actions:has(> .secx-about:only-child) { grid-column: 2; grid-row: 1; width: auto; }
+  .rmmx-head-actions > .secx-about:only-child .secx-about-pop { right: 0; left: auto; }
+}
