@@ -21,13 +21,14 @@ function rivetit_render_update_unfinished(bool $admin, string $why): void
         . '<title>Update not finished</title><link rel="stylesheet" href="/plugins/tabler/css/tabler.min.css"></head><body>'
         . '<main class="container-tight py-5 px-3"><div class="card"><div class="card-body">';
     if ($admin) {
+        // no_backup: this step installs packages for code that is already here and touches no data; Update Database takes its own backup.
         echo '<h1 class="h2">The update is not finished</h1>'
             . '<p>The new code is in place, but its PHP packages were not all installed. Your data has not been changed.</p>'
             . '<p class="text-muted">' . $h($why) . '</p>'
             . ($last !== '' ? '<div class="alert alert-warning">' . $last . '</div>' : '')
             . '<p>Check that this server can reach <strong>github.com</strong>, then press the button. It can take a few minutes. '
             . 'When it has finished, run Update Database if this page offers it.</p>'
-            . '<a class="btn btn-primary" href="/admin/post.php?update&amp;csrf_token=' . $h(urlencode((string) ($_SESSION['csrf_token'] ?? ''))) . '">Finish the update</a>'
+            . '<a class="btn btn-primary" href="/admin/post.php?update&amp;no_backup=1&amp;csrf_token=' . $h(urlencode((string) ($_SESSION['csrf_token'] ?? ''))) . '">Finish the update</a>'
             . '<p class="small text-muted mt-3 mb-0">From a shell instead: <code>php update_cli.php --update</code> in the <code>scripts</code> folder.</p>';
     } else {
         echo '<h1 class="h2">RivetIT is being updated</h1><p class="mb-0">The update has not finished yet. Try again in a few minutes. '
