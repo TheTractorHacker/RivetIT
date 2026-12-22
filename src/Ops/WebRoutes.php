@@ -148,6 +148,13 @@ final class WebRoutes
     public static function applyCommand(string $appRoot, string $domain): string
     {
         $q = static fn(string $v) => preg_match('~^[A-Za-z0-9_./=:-]+$~', $v) ? $v : escapeshellarg($v);
-        return 'sudo ' . $q(rtrim($appRoot, '/') . '/' . self::APPLY_SCRIPT) . ' --domain ' . $q($domain);
+        // Never a script from the web folder: the root-owned copy when there is one, otherwise a fresh download by root.
+        $copy = '/usr/local/lib/rivetit';
+        if (is_file("$copy/src/Ops/WebRoutes.php")) {
+            return "sudo $copy/" . self::APPLY_SCRIPT . ' --domain ' . $q($domain);
+        }
+        $name = preg_match('~^[A-Za-z0-9.:-]+$~', $domain) ? $domain : '<your domain>';
+
+        return "sudo sh -c 'd=\$(mktemp -d /root/rivetit.XXXXXX) && git clone -q --depth 1 https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && \"\$d\"/" . self::APPLY_SCRIPT . " --domain $name'";
     }
 }

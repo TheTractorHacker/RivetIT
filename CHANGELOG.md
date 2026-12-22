@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Restore tools:** updating from the browser now records the database as this installation's own; refreshing the root-owned tools works on a standard install; commands shown to administrators no longer run scripts from the web folder.
 - **Restore:** before it replaces anything, a restore checks that the database in `config.php` is empty or belongs to this installation; otherwise it asks for the database name (`--confirm-database=<name>`, or the "Database name" field in setup). Setup only writes into an empty database. Updating marks your existing database.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 

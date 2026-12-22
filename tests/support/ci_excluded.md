@@ -34,3 +34,5 @@ See ci_tests.txt for what does run. Remove a line here when its test is added th
 - `tests/it_rt_delta10_dump_preflight.sh`
 - `tests/quality_module.php`
 - `tests/service_catalog_browser_seed.php`
+
+- `tests/deploy_refresh_other_owner.sh`: needs root on a disposable machine; the restore drill runs it.
