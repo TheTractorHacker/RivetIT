@@ -42,7 +42,7 @@ $ok(ReportScope::clause('ticket_client_id') === " AND ticket_assigned_to = 5 AND
 $ok(strpos(ReportScope::clause('t.ticket_client_id'), 't.ticket_assigned_to = 5') !== false, 'alias is preserved through ReportScope::clause()');
 $ok(ReportScope::clause('client_id') === '' && ReportScope::clause('ra.client_id') === '', 'non-ticket columns are untouched (RMM report etc.)');
 $GLOBALS['client_access_string'] = '2,3'; $GLOBALS['session_is_admin'] = false;
-$ok(strpos(ReportScope::clause('ticket_client_id'), ' AND ticket_client_id IN (2,3) AND ticket_assigned_to = 5') === 0, 'department restriction and filters combine (both apply)');
+$ok(strpos(ReportScope::clause('ticket_client_id'), ' AND ticket_client_id IN (0,2,3) AND ticket_assigned_to = 5') === 0, 'department restriction (with tickets that have no department) and filters combine (both apply)');
 unset($GLOBALS['client_access_string'], $GLOBALS['session_is_admin']);
 ReportFilters::activate('ticket_by_client', ['f_priority' => 'High']);
 $ok(ReportScope::clause('ticket_client_id') === '', 'a report that declares no filters never activates any');
