@@ -345,6 +345,7 @@ if ($do_collect) {
             // device leaves the others alone.
             foreach (metricsCronBatches($mysqli, $intg_id, $devices) as [$batch, $since]) {
                 foreach ($batch as $device) {
+                    @touch($metrics_lock_path);   // still at work: the lock must not look stale to the next run
                     try {
                         $samples = $provider->collect([$device], $since);
                     } catch (Throwable $e) {

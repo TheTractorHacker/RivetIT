@@ -88,26 +88,30 @@ class MetricIngestService
         if ($this->addToCleanedHours || !$samples) {
             return $this->write($samples, $integrationId);
         }
+        // Samples no cleanup can touch yet need no lock: a collector must not wait for a running cleanup on every device.
+        $safe = gmdate('Y-m-d H:i:s', time() - MetricRetentionService::fromSettings($this->mysqli)->rawRetentionDays() * 86400 + 3600);
+        $old = false;
+        foreach ($samples as $s) {
+            if ($s instanceof MetricSample && $s->sampledAtSql() < $safe) {
+                $old = true;
+                break;
+            }
+        }
+        if (!$old) {
+            return $this->write($samples, $integrationId);
+        }
 
         // Data that can come more than once (collector history, pushed samples). For an hour that is already cleaned up and HAS a summary for that
         // device, nothing would recognize the repeat and it would be added again, so it is left out. Without a summary it is new (a device linked
         // today) and is stored. The lock keeps a cleanup out meanwhile.
         if (!MetricRollupService::lock($this->mysqli, $this->lockWaitSeconds)) {
-            // A cleanup is at work. Fresh samples are safe to store; with older ones among them nothing is stored, so that the source's cursor
-            // stays where it is and all of it comes again on the next run.
-            $days = MetricRetentionService::fromSettings($this->mysqli)->rawRetentionDays();
-            $safe = gmdate('Y-m-d H:i:s', time() - $days * 86400 + 3600);
-            foreach ($samples as $s) {
-                if ($s instanceof MetricSample && $s->sampledAtSql() < $safe) {
-                    $result = $this->write([], $integrationId);
-                    $result['rejected'] = count($samples);
-                    $result['reject_reasons']['cleanup_running'] = count($samples);
+            // A cleanup is at work: nothing of this batch is stored, so that the source's cursor stays where it is and all of it comes
+            // again on the next run.
+            $result = $this->write([], $integrationId);
+            $result['rejected'] = count($samples);
+            $result['reject_reasons']['cleanup_running'] = count($samples);
 
-                    return $result;
-                }
-            }
-
-            return $this->write($samples, $integrationId);
+            return $result;
         }
         try {
             $keep = $this->withoutRepeats($samples);

@@ -12,7 +12,7 @@ continues unchanged.
 
 ### Fixed
 - Tactical RMM devices: the pages now say that only uptime and pending restart are recorded (CPU, memory and disk history comes from the built-in agent), and the log no longer repeats a warning about it on every run.
-- Metric imports: history for a newly linked device is kept, nothing is lost when a cleanup is running at the same moment, and a first import works device by device.
+- Metric imports: history for a newly linked device is kept, nothing is lost when a cleanup is running at the same moment, the collector only waits for a cleanup when it brings old history, and a first import works device by device.
 - Old device metric samples are removed again on installs where metric collection is switched off, on Docker, and on servers upgraded from before the collector had its own schedule. Each hour is summarized before it is deleted, the work is done in small batches, and the first cleanup of a large table takes many runs (`scripts/metrics_cleanup.php` does it in one go). It stops with a message when disk space is too short. Late samples from an offline device with the built-in agent are added to the summaries; repeated history from connected RMMs for hours already cleaned up is ignored. The database file does not shrink by itself. Settings > Integrations > RMM shows the size, oldest sample and last cleanup.
 - Backup alert tickets and the RMM asset page show device names and error messages exactly as written.
 - Missing off-site backups are easier to see: the notice on Admin > Backup is now a warning, and Server tasks shows an "Off-site copy" line. Both stay quiet when backups are marked as made outside RivetIT.

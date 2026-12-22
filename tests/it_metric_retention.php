@@ -166,6 +166,13 @@ $busy = new \ITFlow\Metrics\MetricIngestService($db);
 $busy->lockWaitSeconds = 0;
 $held = $busy->ingest([\ITFlow\Metrics\MetricSample::of(5557, 'cpu.utilization', null, 1, $instant(20, 0)), \ITFlow\Metrics\MetricSample::of(5557, 'cpu.utilization', null, 1, $instant(1, 0))]);
 $fresh = $busy->ingest([\ITFlow\Metrics\MetricSample::of(5558, 'cpu.utilization', null, 1, $instant(1, 0))]);
+// many devices with only fresh samples while the lock is held: no device waits for it
+$quick = new \ITFlow\Metrics\MetricIngestService($db);   // the default wait, 10 s
+$t = microtime(true); $stored = 0;
+for ($d = 0; $d < 200; $d++) { $stored += $quick->ingest([\ITFlow\Metrics\MetricSample::of(40000 + $d, 'cpu.utilization', null, 1, $instant(0, 0))])['inserted']; }
+$took = microtime(true) - $t;
+printf("      200 devices with fresh samples while a cleanup holds the lock: %.2f s\n", $took);
+dsF_ok($stored === 200 && $took < 9, 'fresh samples never wait for a cleanup');
 $other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
 dsF_ok(($held['reject_reasons']['cleanup_running'] ?? 0) === 2 && (int) $one('SELECT COUNT(*) FROM device_metric_samples WHERE asset_id = 5557') === 0 && $fresh['inserted'] === 1, 'during a cleanup: old history waits for the next run, a fresh sample is stored');
 
