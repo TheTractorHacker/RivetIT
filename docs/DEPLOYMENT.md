@@ -249,9 +249,8 @@ the web user). Docker installs have no systemd units and are not affected. See `
 > root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
-> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Fix with
-> `sudo chmod -R go-w <app>/.git && sudo chown -R <update user> <app>/.git`, or let `install-trusted-tooling.sh --fix-git-perms` do it (it
-> always prints what it would change; it changes it only with that flag). On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
+> (`core.sshCommand`, `remote.*.uploadpack`, `filter.*.smudge`, `include.path`, `credential.helper`, ...). There is no override. Do not change its
+> owner or permissions by hand: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md. On mw-itflow the `.git` is `www-data:sysadmin` group-writable, so
 > **Update App will be refused there until the host layout is changed** (by the RivetCore / host owner); that is intended.
 > **HOST STEP after updating to the hardened Cron Manager helper (IT-DS-cronmgr).** The helper now accepts only an exact
 > `--check|--set INSTANCE FILE LINE HASH "SCHEDULE"` call, validates every argument itself, and the sudoers rule has no argument list. It also
@@ -265,3 +264,17 @@ the web user). Docker installs have no systemd units and are not affected. See `
 > ```
 > 
 > `<site>` is the domain the instance was installed with and `<path>` its application directory; both are required.
+
+## When an update refuses the .git folder
+
+Update App and `update.sh` stop when another account could write `.git`. It may then hold planted settings that run when git is used, so
+there is one answer, also for code files that another account changed or could have replaced with a link:
+
+1. Do not run git there, and do not change owners or permissions.
+2. Make a backup (Administration > Backup).
+3. Set up a fresh installation from the official address and restore the backup there ([RECOVER_A_LOST_SERVER.md](RECOVER_A_LOST_SERVER.md)).
+
+If `.git` is protected but **Update App cannot write to it or to the app files**, do not open them up to more accounts. Update from the
+command line instead: `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app folder>`.
+
+Run root commands only from `/usr/local/lib/rivetit` or from a fresh download in a folder only root can write to, never from the web folder.

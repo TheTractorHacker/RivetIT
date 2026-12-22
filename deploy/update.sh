@@ -352,13 +352,20 @@ require_owner_code_protected() {
     local why="Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link)."
     odd="$(_owner_scan alien)" || die "Refusing to update: could not check the code in ${app}."
     if [[ -n "${odd}" ]]; then
-        die "${why} $(printf '%q' "${odd}") is a link or belongs to another account. Do not adjust it: put the code back from a clean download (or give the whole app folder to the web user, as install.sh does)."
+        die "${why} $(printf '%q' "${odd}") is a link or belongs to another account. Do not adjust it. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
+    fi
+    # What another account could write inside .git is not repaired in place: it may hold planted settings.
+    local -a code=() gitdirs=()
+    for d in "${dirs[@]}"; do if [[ "${d}" == "${app}/.git/"* ]]; then gitdirs+=("${d}"); else code+=("${d}"); fi; done
+    if [[ ${#gitdirs[@]} -gt 0 && -n "$(find "${gitdirs[@]}" '!' -type l -perm /022 -print -quit)" ]]; then
+        die "${why} Do not run git there or change its permissions. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
     fi
     # Only permissions are wrong (a manual git pull with umask 002): a command that touches nothing but the mode, never through a link.
-    local fix="'!' -type l -perm /022 -exec chmod go-w '{}' +"
-    fix="sudo find $(printf '%q ' "${dirs[@]}")-xdev ${fix} && sudo find $(printf '%q' "${app}") -xdev -maxdepth 1 '(' -path $(printf '%q' "${app}") -o -name '*.php' -o -name 'composer.*' ')' ${fix}"
+    local fix="'!' -type l -perm /022 -exec chmod go-w '{}' +" pre=""
+    [[ ${#code[@]} -eq 0 ]] || pre="sudo find $(printf '%q ' "${code[@]}")-xdev ${fix} && "   # never a find without a folder
+    fix="${pre}sudo find $(printf '%q' "${app}") -xdev -maxdepth 1 '(' -path $(printf '%q' "${app}") -o -name '*.php' -o -name 'composer.*' ')' ${fix}"
     [[ ! -d "${app}/config" ]] || fix+=" && sudo find $(printf '%q' "${app}/config") -xdev -name '*.php' '!' -type l -perm /022 -exec chmod go-w '{}' +"
-    die "${why} Only permissions are wrong; this puts them right: ${fix}"
+    die "${why} Only permissions are wrong in the code; this puts them right: ${fix}"
 }
 
 # IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
@@ -378,6 +385,7 @@ GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|
 # Reads the config as a plain file: no git runs.
 git_repo_guard() {
     local app="$1" owner="$2" p t u m key line
+    local repair="Do not change its owner or permissions by hand. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
     for p in "${app}/.git" "${app}/.git/config"; do
         [[ -e "${p}" || -L "${p}" ]] || die "Refusing to update: ${p} is missing."
         [[ ! -L "${p}" ]] || die "Refusing to update: ${p} is a symlink."
@@ -385,9 +393,9 @@ git_repo_guard() {
         if [[ "${p}" == */config ]]; then [[ "${t}" == "regular file" ]] || die "Refusing to update: ${p} is not a regular file."
         else [[ "${t}" == "directory" ]] || die "Refusing to update: ${p} is not a directory."; fi
         read -r u m < <(stat -c '%U %a' -- "${p}")
-        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. Fix: sudo chown -R ${owner} '${app}/.git'."
+        [[ "${u}" == "${owner}" ]] || die "Refusing to update: ${p} is owned by '${u}', not '${owner}'. ${repair}"
         if (( (8#${m} & 8#022) != 0 )); then
-            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. Fix: sudo chmod -R go-w '${app}/.git' && sudo chown -R ${owner} '${app}/.git' (or: sudo deploy/install-trusted-tooling.sh --fix-git-perms --app-dir='${app}'). See deploy/README.md."
+            die "Refusing to update: ${p} is writable by group or others (mode ${m}); another account could plant git config that runs code as ${owner}. ${repair}"
         fi
     done
     while IFS= read -r line; do

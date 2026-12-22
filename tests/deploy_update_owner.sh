@@ -29,19 +29,19 @@ check; [[ $rc -eq 0 ]] && ok "writable uploads and audit anchor, and composer's 
 chmod g+w "$app/deploy"; check; [[ $rc -ne 0 ]] && ok "a writable deploy folder: refused" || bad "deploy folder accepted"; chmod g-w "$app/deploy"
 : >"$app/.git/objects/ab/cd"; chmod go-w "$app/.git/objects/ab/cd"; check; [[ $rc -eq 0 ]] || bad "clean before the git cases: $out"
 chmod g+w "$app/.git/objects/ab"; check; [[ $rc -ne 0 && "$out" == *".git/objects/ab"* ]] && ok "a writable folder in .git/objects: refused" || bad "objects: $out"; chmod g-w "$app/.git/objects/ab"
-chmod g+w "$app/.git/refs/heads"; check; [[ $rc -ne 0 && "$out" == *".git/refs/heads"* && "$out" == *"chmod go-w"* && "$out" != *chown* && "$out" != *"chmod -R"* ]] && ok "a writable ref folder: refused, only a mode repair is printed" || bad "refs: $out"; chmod g-w "$app/.git/refs/heads"
+chmod g+w "$app/.git/refs/heads"; check; [[ $rc -ne 0 && "$out" == *".git/refs/heads"* && "$out" == *"docs/DEPLOYMENT.md"* && "$out" != *chown* && "$out" != *"chmod "* && "$out" != *"git status"* ]] && ok "a writable ref folder: refused, no command, points to the documentation" || bad "refs: $out"; chmod g-w "$app/.git/refs/heads"
 chmod g+w "$T"; check; [[ $rc -ne 0 && "$out" == *"could be swapped"* ]] && ok "a parent folder others can write: refused" || bad "parent: $out"; chmod g-w "$T"
 # --- the printed repair, run as written against names an attacker could choose
-mkdir -p "$app/custom" "$app/.git" "$T/outside"; : >"$app/.git/HEAD"; : >"$T/outside/victim"; chmod 664 "$T/outside/victim"
+mkdir -p "$app/custom" "$app/.git" "$T/outside"; : >"$app/.git/HEAD"; chmod go-w "$app/.git/HEAD"; : >"$T/outside/victim"; chmod 664 "$T/outside/victim"
 : >"$app/custom/custom_action_handler.php"; : >"$app/includes/--reference=x.php"; : >"$app/--reference=x.php"; : >"$app/includes/with space
 and line.php"
 chmod -R g+w "$app/custom" "$app/includes" "$app/--reference=x.php" "$app/config.php"
-check; [[ $rc -ne 0 && "$out" == *"this puts them right: "* ]] && ok "writable custom/, hostile names: refused with a repair" || bad "hostile: $out"
+check; [[ $rc -ne 0 && "$out" == *"this puts them right: "* && "${out#*this puts them right: }" != *.git* ]] && ok "writable custom/, hostile names: refused with a repair" || bad "hostile: $out"
 repair="${out#*this puts them right: }"
 ( sudo() { "$@"; }; export -f sudo; cd "$T/outside" && bash -c "$repair" ) >"$T/repair.log" 2>&1; rr=$?
 check; [[ $rr -eq 0 && $rc -eq 0 ]] && ok "the printed repair runs and is enough" || bad "repair rc=$rr then $rc: $(cat "$T/repair.log") $out"
 [[ "$(stat -c %a "$app/config.php")" != 4777 && "$(stat -c %a "$app/config.php")" == 644 && "$(stat -c %a "$T/outside/victim")" == 664 && "$(stat -c %a "$app/uploads")" == 777 ]] && ok "nothing else was changed: no option injection, nothing outside, uploads untouched" || bad "modes: $(stat -c '%a %n' "$app/config.php" "$T/outside/victim" "$app/uploads")"
-no_command() { check; [[ $rc -ne 0 && "$out" != *"sudo find"* && "$out" != *chmod* && "$out" == *"clean download"* ]] && ok "$1: refused, no command" || bad "$1: $out"; }
+no_command() { check; [[ $rc -ne 0 && "$out" != *"sudo find"* && "$out" != *chmod* && "$out" == *"docs/DEPLOYMENT.md"* ]] && ok "$1: refused, no command" || bad "$1: $out"; }
 ln -s "$T/outside" "$app/includes/linked-dir"; no_command "a linked folder"; rm "$app/includes/linked-dir"
 ln -s "$T/outside/victim" "$app/custom/linked.php"; chmod g+w "$app/includes"; no_command "a linked file beside a permission problem"; rm "$app/custom/linked.php"; chmod g-w "$app/includes"
 rm -r "$app/config"; ln -s "$T/outside" "$app/config"; no_command "a linked config folder"; rm "$app/config"; mkdir "$app/config"
