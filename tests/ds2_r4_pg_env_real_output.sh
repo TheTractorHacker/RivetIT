@@ -7,7 +7,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 chmod 755 "$T"; fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 APP="$T/app"; mkdir -p "$APP/vendor" "$APP/includes" "$T/rmm"; chmod 755 "$T/rmm"
-echo "<?php \$mysqli = null;" > "$APP/config.php"; : > "$APP/vendor/autoload.php"; : > "$APP/includes/event_bus.php"
+echo "<?php \$mysqli = null;" > "$APP/config.php"; : > "$APP/vendor/autoload.php"; : > "$APP/includes/event_bus.php"; : > "$APP/functions.php"
 cat > "$APP/includes/rmm_bootstrap.php" <<'PHP'
 <?php
 namespace RivetCore\Rmm\Store { enum RmmDataStoreKind: string { case POSTGRES = 'postgres'; case MARIADB = 'mariadb'; } }
@@ -18,7 +18,8 @@ namespace {
             public function password(): string { return getenv('T_PW') ?: ''; } };
         return new class($cfg) { public function __construct(private $c) {}
             public function settings() { return new class { public function dataStore() { return getenv('T_KIND') === 'maria' ? \RivetCore\Rmm\Store\RmmDataStoreKind::MARIADB : \RivetCore\Rmm\Store\RmmDataStoreKind::POSTGRES; } }; }
-            public function dataStoreSwitch() { $c = $this->c; return new class($c) { public function __construct(private $c) {} public function postgresConfig() { return $this->c; } }; } };
+            public function dataStoreSwitch() { $c = $this->c; return new class($c) { public function __construct(private $c) {} public function postgresConfig() { return $this->c; }
+                public function connectionSettings() { return ['password_set' => (getenv('T_PW') ?: '') !== '']; } }; } };
     }
 }
 PHP
