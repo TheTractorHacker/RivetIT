@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common bootstrap (the isolation scan requires it first)
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /*
  * IT-RT13 helper for tests/it_rt13_convert_tz_restore.sh (also usable alone): modes against a PRIVATE scratch server.
  *   php it_rt13_convert_tz_views.php build  SOCK DB USER PW   load db.sql, create the six rpt_ views with CONVERT_TZ('America/Chicago') as USER, add rows

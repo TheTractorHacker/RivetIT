@@ -50,7 +50,17 @@ final class TableSnapshot
         }
         $dbRow = $db->query('SELECT DATABASE() AS d')?->fetch_assoc();
 
-        return ['snapshot_version' => self::VERSION, 'taken_at' => gmdate('Y-m-d\TH:i:s\Z'), 'database' => $dbRow['d'] ?? null,
+        require_once __DIR__ . '/../../deploy/lib/sql_restore.php';
+        $objects = [];
+        $res = $db->query(rivetSqlObjectsQuery());
+        while ($res && ($row = $res->fetch_row())) {
+            $objects[$row[0]][] = (string) $row[1];
+        }
+        if ($res) {
+            $res->close();
+        }
+
+        return ['snapshot_version' => self::VERSION, 'objects' => $objects, 'taken_at' => gmdate('Y-m-d\TH:i:s\Z'), 'database' => $dbRow['d'] ?? null,
             'tables' => $tables, 'core_counts' => $core];
     }
 

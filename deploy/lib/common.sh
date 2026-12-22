@@ -1883,6 +1883,72 @@ rivetit_sync_uploads() {
     success "uploads/ restored."
 }
 
+# ---------------------------------------------------------------------------
+# Restore helpers shared by restore.sh and restore_admin_zip.sh (lib/sql_restore.php, lib/upload_guard.php)
+# ---------------------------------------------------------------------------
+
+# rivetit_prepare_dump DUMP WORKDIR: MariaDB and MySQL write DEFINER=`user`@`host` into views, triggers, routines and events; on a new server that
+# account does not exist, and keeping another account's definer needs SET USER. Writes WORKDIR/restore.prepared (those headers, never data, now
+# name CURRENT_USER) and WORKDIR/restore.inventory.json (what the dump creates). The prepared file is what gets checked and imported.
+rivetit_prepare_dump() {
+    info "Reading $(basename "$1")..."
+    php -d memory_limit=1G "${_COMMON_LIB_DIR}/sql_restore.php" prepare "$1" "$2/restore.prepared" "$2/restore.inventory.json" \
+        || die "Could not read the database dump (see above). Nothing was changed: the database and uploads/ are as they were."
+}
+
+# rivetit_check_objects DEFAULTS_FILE DB WORKDIR: what the backup lists (the dump's CREATE statements and, when it has one, its table snapshot)
+# and DB does not have. Prints it; non-zero when anything is missing or the check cannot run.
+rivetit_check_objects() {
+    local actual
+    actual="$(php "${_COMMON_LIB_DIR}/sql_restore.php" query objects | mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" \
+        || return 1
+    php "${_COMMON_LIB_DIR}/sql_restore.php" check "$3/restore.inventory.json" "--snapshot=$3/table-snapshot.json" <<< "${actual}"
+}
+
+# rivetit_ensure_app_grants DEFAULTS_FILE DB_HOST DB: the instance's database account must hold on its own database what deploy/install.sh
+# grants today (an account made by an earlier install may not: CREATE VIEW and SHOW VIEW). Added as root where root administers the database.
+rivetit_ensure_app_grants() {
+    local defaults_file="$1" host="$2" db="$3" grants missing account
+    [[ "${host}" == "localhost" || "${host}" == "127.0.0.1" ]] || return 0
+    grants="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SHOW GRANTS")" || return 0
+    missing="$(php "${_COMMON_LIB_DIR}/sql_restore.php" missing "${db}" <<< "${grants}")" || return 0
+    [[ -n "${missing}" ]] || return 0
+    account="$(mysql --defaults-extra-file="${defaults_file}" "${MYSQL_SANDBOX_ARGS[@]}" -N -r -e "SELECT CURRENT_USER()")" || return 0
+    [[ "${account}" != *[\'\\]* && "${account}" == *@* ]] || return 0
+    if mysql -e "GRANT ${missing} ON \`${db}\`.* TO '${account%@*}'@'${account##*@}';" 2>/dev/null; then
+        info "Granted the database account ${account} what it lacked on '${db}': ${missing}."
+    else
+        warn "The database account ${account} lacks ${missing} on '${db}' and 'mysql' as root could not grant it."
+    fi
+}
+
+# rivetit_prepare_uploads DIR WORKDIR: decides, on the unpacked private copy and before anything is changed, which uploads are restored: nothing
+# that could run, and no guard file from the archive. Sets RIVETIT_SKIPPED_UPLOADS; the known guards go to WORKDIR/upload-guards.json.
+RIVETIT_SKIPPED_UPLOADS=""
+rivetit_prepare_uploads() {
+    [[ -d "$1" && ! -L "$1" ]] || die "uploads in the backup is not a directory. Nothing was changed."
+    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json")" \
+        || die "Could not check the uploads in the backup (see above). Nothing was changed: the database and uploads/ are as they were."
+    rivetit_report_skipped_uploads
+}
+
+rivetit_report_skipped_uploads() {
+    [[ -n "${RIVETIT_SKIPPED_UPLOADS}" ]] || return 0
+    local name reason
+    while IFS=$'\t' read -r name reason; do
+        warn "Not restored from the backup's uploads/: ${name} (${reason})"
+    done <<< "${RIVETIT_SKIPPED_UPLOADS}"
+}
+
+# rivetit_write_upload_guards APP_DIR WORKDIR: the guard files (index.php, .htaccess), written by the tooling as the web user after the copy.
+rivetit_write_upload_guards() {
+    local stage
+    stage="$(mktemp -d)"; register_tmpfile "${stage}"; chmod 755 "${stage}"
+    if [[ -f "$2/upload-guards.json" ]]; then install -m 644 "$2/upload-guards.json" "${stage}/guards.json"; fi
+    as_app_user "$1" php "${_COMMON_LIB_DIR}/upload_guard.php" guards "$1/uploads" "${stage}/guards.json" \
+        || die "uploads/ was copied but its guard files could not be written. Fix the cause and run the restore again before using the site."
+}
+
 # apply_settings_enc_key(config_file, key): rewrites config.php's
 # $config_settings_enc_key line in place to `key` (typically
 # MANIFEST_SETTINGS_ENC_KEY from read_manifest_dir above), so every secret

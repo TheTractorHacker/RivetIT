@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Restore onto a new server (deploy/restore.sh's REAL prepare / preflight / import): a mariadb-dump made under one account with a view, restored under
+# another one that an earlier install gave no view privileges; data containing "DEFINER=" stays byte for byte; a missing object is reported.
+# PRIVATE MariaDB only (own datadir under /tmp, removed on exit). Run: bash tests/it_restore_new_server.sh
+set -uo pipefail
+. "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null && command -v mariadb-dump >/dev/null || { echo "SKIP: needs mariadbd, mariadb-install-db and mariadb-dump on PATH"; exit 77; }
+[[ "$(id -u)" != 0 ]] || { echo "SKIP: run as an unprivileged user"; exit 77; }
+W="$(mktemp -d /tmp/itnew.XXXXXX)"; chmod 700 "$W"; fail=0
+ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
+cleanup(){ [[ -n "${SPID:-}" ]] && { kill "$SPID" 2>/dev/null; wait "$SPID" 2>/dev/null; }; rm -rf "$W"; }
+trap cleanup EXIT
+trap 'exit 143' INT TERM HUP
+mkdir -p "$W/data" "$W/run" "$W/tmp" "$W/bin"
+mariadb-install-db --no-defaults --datadir="$W/data" --auth-root-authentication-method=normal --skip-test-db >"$W/install.log" 2>&1 || { echo "install-db failed"; exit 2; }
+SOCK="$W/run/s.sock"
+mariadbd --no-defaults --datadir="$W/data" --tmpdir="$W/tmp" --socket="$SOCK" --skip-networking --log-error="$W/run/err.log" --innodb-buffer-pool-size=64M >/dev/null 2>&1 &
+SPID=$!
+R="mariadb --no-defaults -S $SOCK -uroot -N -r"
+for _ in $(seq 1 120); do $R -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 0.25; done
+$R -e 'SELECT 1' >/dev/null || { echo "private server did not start"; exit 2; }
+# the scripts' own `mysql` calls: the target's (--defaults-extra-file) and root's reach the private server; the preflight's own temporary server keeps its file
+cat > "$W/bin/mysql" <<SH
+#!/bin/sh
+case "\$1" in
+  --defaults-extra-file=*) f="\$1"; shift; exec mariadb "\$f" --socket="$SOCK" "\$@" ;;
+  --defaults-file=*) exec mariadb "\$@" ;;
+  --help) exec mariadb --help ;;
+  *) exec mariadb --no-defaults --socket="$SOCK" -uroot "\$@" ;;
+esac
+SH
+chmod 755 "$W/bin/mysql"
+
+basic="SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES"
+$R -e "CREATE DATABASE itn_src; CREATE USER itn_old@localhost IDENTIFIED BY 'pw'; GRANT ALL ON itn_src.* TO itn_old@localhost;
+       CREATE DATABASE itn_scratch_dst; CREATE USER itn_new@localhost IDENTIFIED BY 'pw'; GRANT $basic ON itn_scratch_dst.* TO itn_new@localhost;"
+mariadb --no-defaults -S "$SOCK" -uitn_old -ppw itn_src <<'SQL'
+CREATE TABLE tickets (id int PRIMARY KEY, body text);
+INSERT INTO tickets VALUES (1,'DEFINER=`x`@`y` SQL SECURITY DEFINER;\n/*!50017 DEFINER=`x`@`y`*/'),(2,'it''s -- not "a" comment');
+CREATE VIEW v_open AS SELECT id, 'DEFINER=`x`@`y`' AS note FROM tickets;
+SQL
+mariadb-dump --no-defaults -S "$SOCK" -uroot --single-transaction --quick --routines --triggers itn_src > "$W/plain.sql"
+rows="$($R itn_src -e 'SELECT id, HEX(body) FROM tickets ORDER BY id')"
+
+run() {   # run <extra bash>
+    rm -rf "$W/x"; mkdir "$W/x"; cp "$W/plain.sql" "$W/x/backup.sql"
+    PATH="$W/bin:$PATH" TMPDIR="$W/tmp" RIVETIT_RESTORE_TMPDIR="$W" bash -c '
+        source "$1/deploy/restore.sh"
+        DB_HOST=localhost DB_USER=itn_new DB_PASS=pw DB_NAME=itn_scratch_dst EXTRACT_DIR="$2" BACKUP_FILE=backup APP_DIR=app NO_PRE_RESTORE_BACKUP_CONFIRMED=1
+        mysql_require_sandbox
+        rivetit_prepare_dump "$2/backup.sql" "$2"; SQL_FILE="$2/restore.prepared"
+        eval "$3"
+    ' _ "$ROOT" "$W/x" "$1" 2>&1
+}
+out="$(run 'preflight_database; import_database; [[ -z "$OBJECT_PROBLEMS" ]]')"; rc=$?
+[[ $rc -eq 0 ]] && ok "restore under another account succeeds" || bad "restore: $(echo "$out" | tail -5)"
+[[ "$out" == *"Granted the database account itn_new@localhost"*"CREATE VIEW, SHOW VIEW."* ]] && ok "the missing view privileges are granted" || bad "grants: $out"
+[[ "$($R -e "SELECT definer FROM information_schema.views WHERE table_schema='itn_scratch_dst'")" == itn_new@localhost ]] && ok "the view belongs to the new account" || bad "definer"
+[[ "$($R itn_scratch_dst -e 'SELECT id, HEX(body) FROM tickets ORDER BY id')" == "$rows" ]] && ok "row data byte for byte" || bad "data"
+out="$(run 'echo "{\"objects\":{\"view\":[\"v_lost\"]}}" > "$EXTRACT_DIR/table-snapshot.json"; preflight_database; import_database; echo "PROBLEMS=$OBJECT_PROBLEMS"')"
+[[ "$out" == *"PROBLEMS=missing view v_lost"* ]] && ok "an object the backup lists and the database lacks is reported" || bad "check: $(echo "$out" | tail -5)"
+exit $fail

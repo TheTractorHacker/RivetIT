@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /*
  * IT-RT5 helper for tests/it_rt5_dump_import.sh: writes the IN-APP backup dump (admin/post/backup.php dump_database_streaming) of a scratch schema.
  * usage: php it_rt5_inapp_dump.php <socket> <user> <pass> <db> <out.sql>

@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
+require_once __DIR__ . '/../deploy/lib/sql_restore.php';   // used by the dump functions eval'd below
 /*
  * IT-RT15 (admin/post/backup.php, src/Recovery/BackupStatus.php). BEFORE: RIVETIT_RT15_OLD_BACKUP=<7a4c2fd03 backup.php>.
  *  pure: backup_rename_extract_trim_from() is linear when a backtick name holds "trim(" (it scanned to the end of the text for every such name);

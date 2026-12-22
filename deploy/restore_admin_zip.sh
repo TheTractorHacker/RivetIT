@@ -142,6 +142,7 @@ LOG_FILE="/var/log/itflow-restore-admin-zip.log"
 
 APP_DIR=""
 BACKUP_FILE=""
+RESTORE_WITHOUT_SETTINGS_KEY=0
 PASSPHRASE_FILE=""
 ADMIN_USER=""
 ADMIN_PASSWORD_FILE=""
@@ -206,6 +207,10 @@ file's comments for the full tradeoffs):
                               app's zips since 26.10.30 always encrypt the key inside
                               the manifest, so --passphrase-file is what recovers it).
                               Checked against the fingerprint in the manifest.
+  --restore-without-settings-key
+                              Needed with --admin-user when the backup's manifest is encrypted and the passphrase
+                              is lost: the settings-encryption key is not recovered, so saved SMTP/IMAP passwords,
+                              API keys and 2FA seeds are unreadable unless this instance already has that key.
   --admin-user=<email>        Fallback with no passphrase: an existing,
                               active Administrator account's login email on
                               --app-dir AS IT IS RIGHT NOW (before this
@@ -267,6 +272,7 @@ parse_args() {
             --app-dir=*)              APP_DIR="${arg#*=}" ;;
             --backup=*)                BACKUP_FILE="${arg#*=}" ;;
             --passphrase-file=*)      PASSPHRASE_FILE="${arg#*=}" ;;
+            --restore-without-settings-key) RESTORE_WITHOUT_SETTINGS_KEY=1 ;;
             --settings-key-file=*)    SETTINGS_KEY_FILE="${arg#*=}" ;;
             --key-file=*)             KEY_FILE_RESTORE="${arg#*=}" ;;
             --key-file-dest=*)        KEY_FILE_DEST="${arg#*=}" ;;
@@ -569,6 +575,7 @@ extract_zip() {
 # "an entire 1 to 1 copy".
 # restore_defaults_file(): the target's client defaults (host/user/password from config.php) in a root-only temp file; sets RESTORE_DEFAULTS_FILE.
 RESTORE_DEFAULTS_FILE=""
+OBJECT_PROBLEMS=""
 restore_defaults_file() {
     [[ -z "${RESTORE_DEFAULTS_FILE}" ]] || return 0
     RESTORE_DEFAULTS_FILE="$(mktemp)"
@@ -586,7 +593,8 @@ EOF
 # longer writes a full backup first). Nothing in the target is touched.
 preflight_database() {
     restore_defaults_file
-    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${EXTRACT_DIR}/db.sql" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+    rivetit_ensure_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_HOST}" "${DB_NAME}"
+    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${EXTRACT_DIR}/restore.prepared" "${DB_NAME}"   # IT-RT-IT-DELTA-10
 }
 
 import_database() {
@@ -622,37 +630,47 @@ import_database() {
         info "No existing tables, views or routines in '${DB_NAME}' to drop."
     fi
 
-    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}/db.sql"; then
+    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}/restore.prepared"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored (every old table was already dropped), and no pre-restore safety backup was taken. Investigate manually before running the app."
         else
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored (every old table was already dropped) — restore the safety backup taken at the start of this run before running the app."
         fi
     fi
-    success "Database import complete."
+    # Reported now, fatal at the end of the run: uploads/ and the settings key are still worth restoring.
+    OBJECT_PROBLEMS="$(rivetit_check_objects "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}")" || OBJECT_PROBLEMS="${OBJECT_PROBLEMS:-the schema check could not run}"
+    if [[ -n "${OBJECT_PROBLEMS}" ]]; then
+        error "After the import '${DB_NAME}' does not match the backup: ${OBJECT_PROBLEMS}"
+    else
+        success "Database import complete."
+    fi
 }
 
-restore_uploads() {
-    announce "Extracting the backup's uploads.zip (boundary/symlink-checked by the root-owned safe_zip_extract.php) and replacing ${APP_DIR}/uploads with it (rsync --delete — anything added since the backup that isn't in it will be removed)."
-    local uploads_extract
-    uploads_extract="$(mktemp -d)"
-    register_tmpfile "${uploads_extract}"
+# prepare_uploads(): the nested uploads.zip is unpacked and checked BEFORE the database or uploads/ is changed.
+UPLOADS_EXTRACT=""
+prepare_uploads() {
+    UPLOADS_EXTRACT="$(mktemp -d)"
+    register_tmpfile "${UPLOADS_EXTRACT}"
 
     # Uses the SAME safeExtractZip()-based shim as the outer zip above, not
     # raw `unzip` — this is the extraction whose output gets rsync'd straight
     # into the live, web-served ${APP_DIR}/uploads tree, so a symlink entry
     # left unblocked here is a real arbitrary-file-read/serve risk (rsync -a
     # preserves symlinks as symlinks rather than dereferencing them). See
-    # deploy/lib/safe_zip_extract.php's own doc comment for the full story,
-    # including why extractUploadsZipWithValidationReport()'s extra
-    # extension/content/size checks are deliberately NOT used here.
+    # deploy/lib/safe_zip_extract.php's own doc comment for the full story.
+    # What is restored from it is then decided by lib/upload_guard.php.
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
-    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${EXTRACT_DIR}/uploads.zip" "${uploads_extract}" 2>"${extract_err}"; then
-        die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). The database has already been imported at this point — investigate the uploads mismatch manually."
+    if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${EXTRACT_DIR}/uploads.zip" "${UPLOADS_EXTRACT}" 2>"${extract_err}"; then
+        die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). Nothing was changed."
     fi
+    rivetit_prepare_uploads "${UPLOADS_EXTRACT}" "${EXTRACT_DIR}"
+}
 
-    rivetit_sync_uploads "${uploads_extract}" "${APP_DIR}"
+restore_uploads() {
+    announce "Replacing ${APP_DIR}/uploads with the backup's uploads (rsync --delete — anything added since the backup that isn't in it will be removed)."
+    rivetit_sync_uploads "${UPLOADS_EXTRACT}" "${APP_DIR}"
+    rivetit_write_upload_guards "${APP_DIR}" "${EXTRACT_DIR}"
 }
 
 # read_manifest_or_skip(): calls lib/common.sh's read_manifest_dir(), except
@@ -667,6 +685,9 @@ restore_uploads() {
 # --passphrase-file was in fact given, same as before.
 read_manifest_or_skip() {
     if [[ -z "${PASSPHRASE_FILE}" && -f "${EXTRACT_DIR}/backup-manifest.json.enc" ]]; then
+        if [[ -z "${SETTINGS_KEY_FILE}" && "${RESTORE_WITHOUT_SETTINGS_KEY}" -ne 1 ]]; then
+            die "This backup's manifest is encrypted with the backup passphrase and no --passphrase-file was given. Nothing was changed. Give the passphrase that was set when the backup was taken. Only if it is lost: add --restore-without-settings-key (with --admin-user); saved SMTP/IMAP passwords, API keys, 2FA seeds and other encrypted settings will NOT be readable afterwards unless this instance already has the original key."
+        fi
         if [[ -n "${SETTINGS_KEY_FILE}" ]]; then
             # The encrypted manifest cannot be read, but the operator supplied the key directly: use it (no fingerprint to check against).
             load_settings_key_file "${SETTINGS_KEY_FILE}" ""
@@ -698,6 +719,8 @@ main() {
     # IT-DS-8: nothing from the zip is imported before its signature checks out (candidate keys: the one read from the operator's key file or
     # the passphrase-opened manifest, then this target's own).
     rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
+    rivetit_prepare_dump "${EXTRACT_DIR}/db.sql" "${EXTRACT_DIR}"
+    prepare_uploads
     preflight_database
     run_pre_restore_backup
     import_database
@@ -712,6 +735,10 @@ main() {
     if [[ "${ADMIN_AUTH_VERIFIED}" -eq 1 ]]; then
         recover_master_key_via_admin
     fi
+
+    rivetit_report_skipped_uploads
+    [[ -z "${OBJECT_PROBLEMS}" ]] \
+        || die "Restore INCOMPLETE: the database is missing part of what ${BACKUP_FILE} lists: ${OBJECT_PROBLEMS}. Do not rely on this instance until it is fixed."
 
     success "=== Restore complete: ${APP_DIR} now reflects ${BACKUP_FILE} ==="
     log "RESTORE OK app_dir=${APP_DIR} backup=${BACKUP_FILE} database=${DB_NAME} admin_user_mode=${ADMIN_AUTH_VERIFIED}"

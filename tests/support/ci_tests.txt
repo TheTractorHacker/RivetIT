@@ -173,6 +173,9 @@ tests/integration_retarget_handlers_ds35.php
 tests/it_api_catalog_request_id_test.php
 tests/it_api_direct_call_test.php
 tests/it_ds_b_api.php
+tests/it_restore_new_server.sh
+tests/it_restore_uploads_guard.php
+tests/it_sql_restore.php
 tests/it_rmm_release_rows_test.php
 tests/it_rt10_backup_views.php
 tests/it_rt10_crash_dedupe.php
