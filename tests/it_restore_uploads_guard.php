@@ -43,5 +43,16 @@ exec('openssl enc -aes-256-cbc -pbkdf2 -salt -in ' . escapeshellarg("$tmp/man.js
 $ok('the manifest opens with the backup passphrase only', setupManifestOpens("$tmp/man.enc", 'correct horse battery staple 1') && !setupManifestOpens("$tmp/man.enc", 'wrong') && !setupManifestOpens("$tmp/man.enc", ''));
 $index = file_get_contents("$root/setup/index.php");
 $ok('the wizard checks it before it drops anything', strpos($index, 'setupManifestOpens(') !== false && strpos($index, 'setupManifestOpens(') < strpos($index, 'SELECT CONCAT(\'DROP '));
+// names and contents that could run, against ones that only look alike
+$cases = ['x.php.jpg' => 'a', 'x.PhTmL.png' => 'a', 'y.php .jpg' => 'a', 'z.pHp. ' => 'a', 'note.txt' => '<?= system($_GET["c"]) ?>', 'short.txt' => "<?\nsystem('id');",
+    'photo.jpg' => "\xff\xd8\x00<?php echo 1;"];
+$kept = ['data.xml' => '<?xml version="1.0"?><a/>', 'logo.svg' => '<?xml version="1.0"?><?xml-stylesheet href="a.css"?><svg/>',
+    'meta.jpg' => "\xff\xd8\x00<?xpacket begin='' id='W5M0'?>", 'www.acme.com.pdf' => '%PDF', 'noise.png' => "\x89PNG\x00<?=\x00\x01<? \x02"];
+mkdir("$tmp/names", 0700);
+foreach ($cases + $kept as $n => $c) { file_put_contents("$tmp/names/$n", $c); }
+$r = rivetUploadSanitize("$tmp/names");
+$left = array_keys($r['skipped']); sort($left); $want = array_keys($cases); sort($want);
+$ok('left out: ' . implode(', ', $left), $left === $want);
+$ok('XML, SVG, metadata and picture bytes are kept', array_filter(array_keys($kept), fn($n) => !is_file("$tmp/names/$n")) === []);
 deleteDir($tmp);
 exit($fail ? 1 : 0);
