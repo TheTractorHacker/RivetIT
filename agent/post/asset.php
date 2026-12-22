@@ -1324,7 +1324,11 @@ if (isset($_POST["import_assets_csv"])) {
 
 if (isset($_GET['download_assets_csv_template'])) {
 
+    // The same right and department access as the import this template belongs to (the file name carries the department's name)
+    enforceAssetPermission(2);
+
     $client_id = intval($_GET['download_assets_csv_template']);
+    enforceClientAccess($client_id);
 
     //get records from database
     $sql = mysqli_query($mysqli,"SELECT client_name FROM clients WHERE client_id = $client_id");
@@ -1365,6 +1369,7 @@ if (isset($_POST['export_assets_csv'])) {
 
     if ($_POST['client_id']) {
         $client_id = intval($_POST['client_id']);
+        enforceClientAccess($client_id);   // before the name goes into the file name
         $client_query = "AND asset_client_id = $client_id";
 
         $client_row = mysqli_fetch_assoc(mysqli_query($mysqli,"SELECT client_name FROM clients WHERE client_id = $client_id"));
@@ -1975,11 +1980,19 @@ if (isset($_POST["import_client_asset_interfaces_csv"])) {
 }
 
 if (isset($_GET['download_client_asset_interfaces_csv_template'])) {
+    enforceAssetPermission(2);   // the same right as the import this template belongs to
+
     $asset_id = intval($_GET['download_client_asset_interfaces_csv_template']);
 
     //get records from database
     $sql = mysqli_query($mysqli,"SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id");
     $row = mysqli_fetch_assoc($sql);
+    // An asset that does not exist is answered like one in a department the person may not see (2147483647 names no department)
+    enforceClientAccess($row ? intval($row['asset_client_id']) : 2147483647);
+    if (!$row) {
+        flash_alert('Access Denied - You do not have permission to access that department!', 'error');
+        redirect('clients.php');
+    }
 
     $asset_name = $row['asset_name'];
 
@@ -2016,9 +2029,15 @@ if (isset($_POST['export_client_asset_interfaces_csv'])) {
 
     $asset_id = intval($_POST['asset_id']);
 
-    $client_id = intval(getFieldById('assets', $asset_id, 'asset_client_id'));
+    $asset_row = mysqli_fetch_assoc(mysqli_query($mysqli, "SELECT asset_name, asset_client_id FROM assets WHERE asset_id = $asset_id"));
+    $client_id = intval($asset_row['asset_client_id'] ?? 2147483647);   // unknown is answered like forbidden
 
     enforceClientAccess();
+    if (!$asset_row) {
+        flash_alert('Access Denied - You do not have permission to access that department!', 'error');
+        redirect('clients.php');
+    }
+    $asset_name = $asset_row['asset_name'];
 
     //get records from database
     $sql = mysqli_query($mysqli,"SELECT * FROM asset_interfaces LEFT JOIN assets ON asset_id = interface_asset_id LEFT JOIN networks ON interface_network_id = network_id LEFT JOIN clients ON asset_client_id = client_id WHERE asset_id = $asset_id AND interface_archived_at IS NULL ORDER BY interface_name ASC");

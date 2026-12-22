@@ -248,7 +248,7 @@ if (isset($_POST['export_software_csv'])) {
 
     if ($_POST['client_id']) {
         $client_id = intval($_POST['client_id']);
-        $client_query = "WHERE software_client_id = $client_id";
+        $client_query = "AND software_client_id = $client_id";
         $client_name = getFieldById('clients', $client_id, 'client_name');
         $file_name_prepend = "$client_name-";
         enforceClientAccess();

@@ -14,6 +14,10 @@ if (isset($_GET['client_id'])) {
     $client_url = '';
 }
 
+// The ticket feeds: what the Tickets list shows this person, including tickets without a department.
+require_once dirname(__DIR__) . '/includes/ticket_access.php';
+$cal_ticket_where = (isset($_GET['client_id']) ? 'WHERE ticket_client_id = ' . intval($client_id) : 'WHERE 1 = 1') . ticketAccessSql();
+
 // The calendar is a Tickets/assets/docs page (roles audit P1c): its events, tickets and schedules are IT
 // work. Each built-in feed below also checks the module that owns it.
 enforceUserPermission('module_support');
@@ -273,11 +277,11 @@ while ($row = mysqli_fetch_assoc($sql)) {
             }
 
             // Tickets Created
-            $sql = !$cal_feed_support ? false : mysqli_query($mysqli, "SELECT * FROM clients
-                LEFT JOIN tickets ON client_id = ticket_client_id
+            $sql = !$cal_feed_support ? false : mysqli_query($mysqli, "SELECT * FROM tickets
+                LEFT JOIN clients ON client_id = ticket_client_id
                 LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
                 LEFT JOIN users ON ticket_assigned_to = user_id
-                $client_query $access_permission_query"
+                $cal_ticket_where"
             );
             while ($sql && $row = mysqli_fetch_assoc($sql)) {
                 $event_id = intval($row['ticket_id']);
@@ -332,11 +336,11 @@ while ($row = mysqli_fetch_assoc($sql)) {
             }
 
             // Tickets Scheduled
-            $sql = !$cal_feed_support ? false : mysqli_query($mysqli, "SELECT * FROM clients
-                LEFT JOIN tickets ON client_id = ticket_client_id
+            $sql = !$cal_feed_support ? false : mysqli_query($mysqli, "SELECT * FROM tickets
+                LEFT JOIN clients ON client_id = ticket_client_id
                 LEFT JOIN ticket_statuses ON ticket_status = ticket_status_id
                 LEFT JOIN users ON ticket_assigned_to = user_id
-                $client_query $access_permission_query AND ticket_schedule IS NOT NULL"
+                $cal_ticket_where AND ticket_schedule IS NOT NULL"
             );
             while ($sql && $row = mysqli_fetch_assoc($sql)) {
                 $event_id = intval($row['ticket_id']);
@@ -368,12 +372,12 @@ while ($row = mysqli_fetch_assoc($sql)) {
             $sql_ts = !$cal_feed_support ? false : mysqli_query($mysqli, "SELECT ts.schedule_id, ts.schedule_start, ts.schedule_end,
                 t.ticket_id, t.ticket_prefix, t.ticket_number, t.ticket_subject,
                 st.ticket_status_name, u.user_name, u.user_color
-            FROM clients c
-            LEFT JOIN tickets t ON t.ticket_client_id = c.client_id
+            FROM tickets t
+            LEFT JOIN clients c ON t.ticket_client_id = c.client_id
             LEFT JOIN ticket_schedules ts ON ts.schedule_ticket_id = t.ticket_id
             LEFT JOIN ticket_statuses st ON t.ticket_status = st.ticket_status_id
             LEFT JOIN users u ON u.user_id = ts.schedule_tech_id
-            " . str_replace('clients.client_id', 'c.client_id', "$client_query $access_permission_query") . " AND ts.schedule_archived_at IS NULL");   // clients is aliased c here: the department filter used to fatal for department-restricted users
+            " . str_replace('ticket_client_id', 't.ticket_client_id', $cal_ticket_where) . " AND ts.schedule_archived_at IS NULL");
             while ($sql_ts && $row = mysqli_fetch_assoc($sql_ts)) {
                 $event_id  = intval($row['ticket_id']) * 100000 + intval($row['schedule_id']);
                 $tech_name = $row['user_name'] ? substr($row['user_name'], 0, 9) . '...' : '';

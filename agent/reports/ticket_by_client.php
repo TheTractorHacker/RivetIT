@@ -24,24 +24,29 @@ if (isset($_GET['month'])) {
 $sql_ticket_years = mysqli_query($mysqli, "SELECT DISTINCT YEAR(ticket_created_at) AS ticket_year FROM tickets ORDER BY ticket_year DESC");
 
 $sql_clients = mysqli_query($mysqli, "SELECT client_id, client_name FROM clients WHERE client_archived_at IS NULL" . \ITFlow\Reports\ReportScope::clause('client_id') . " ORDER BY client_name ASC");
+$client_rows = mysqli_fetch_all($sql_clients, MYSQLI_ASSOC);
+$client_rows[] = ['client_id' => 0, 'client_name' => 'No department'];   // shown only when it has tickets, like every other row
 
 // Headline: which department drives the load, and who waits longest for a fix (one aggregate query, scoped like the table).
-$hl_rs = mysqli_query($mysqli, "SELECT c.client_name, COUNT(t.ticket_id) AS raised, SUM(t.ticket_priority = 'High') AS high,
+$hl_rs = mysqli_query($mysqli, "SELECT COALESCE(c.client_name, 'No department') AS client_name, COALESCE(c.client_id, 0) AS client_id, COUNT(t.ticket_id) AS raised, SUM(t.ticket_priority = 'High') AS high,
         AVG(CASE WHEN t.ticket_resolved_at IS NOT NULL THEN TIMESTAMPDIFF(SECOND, t.ticket_created_at, t.ticket_resolved_at) END) AS avg_resolve
-    FROM tickets t JOIN clients c ON c.client_id = t.ticket_client_id
-    WHERE YEAR(t.ticket_created_at) = " . intval($year) . " AND c.client_archived_at IS NULL" . \ITFlow\Reports\ReportScope::clause('c.client_id') . "
+    FROM tickets t LEFT JOIN clients c ON c.client_id = t.ticket_client_id
+    WHERE YEAR(t.ticket_created_at) = " . intval($year) . " AND (t.ticket_client_id = 0 OR (c.client_id IS NOT NULL AND c.client_archived_at IS NULL))" . \ITFlow\Reports\ReportScope::clause('t.ticket_client_id') . "
     GROUP BY c.client_id, c.client_name HAVING raised > 0 ORDER BY raised DESC");
 $hl = [];
 while ($hr = mysqli_fetch_assoc($hl_rs)) { $hl[] = $hr; }
 if ($hl) {
+    // tickets without a department are their own row, not a department
+    $hl_none = array_sum(array_column(array_filter($hl, static fn (array $r): bool => (int) $r['client_id'] === 0), 'raised'));
+    $hl_departments = count(array_filter($hl, static fn (array $r): bool => (int) $r['client_id'] !== 0));
     $hl_total = array_sum(array_column($hl, 'raised'));
     $top = $hl[0];
     $slow = null;
     foreach ($hl as $hr) { if ($hr['avg_resolve'] !== null && ($slow === null || $hr['avg_resolve'] > $slow['avg_resolve'])) { $slow = $hr; } }
     $pct = $hl_total ? round($top['raised'] / $hl_total * 100) : 0;
     reportHeadline('fa-building', $top['client_name'] . " raised the most tickets in $year: {$top['raised']} ($pct% of $hl_total)",
-        ($slow ? 'Slowest to resolve on average: ' . $slow['client_name'] . ' (' . secondsToTime($slow['avg_resolve']) . '). ' : '') . count($hl) . ' departments raised tickets.',
-        'primary', ['Departments' => count($hl), 'High priority' => array_sum(array_column($hl, 'high'))]);
+        ($slow ? 'Slowest to resolve on average: ' . $slow['client_name'] . ' (' . secondsToTime($slow['avg_resolve']) . '). ' : '') . $hl_departments . ($hl_departments === 1 ? ' department' : ' departments') . ' raised tickets' . ($hl_none ? '; ' . $hl_none . ($hl_none === 1 ? ' ticket has' : ' tickets have') . ' no department' : '') . '.',
+        'primary', ['Departments' => $hl_departments, 'High priority' => array_sum(array_column($hl, 'high'))]);
 } else {
     reportHeadline('fa-info-circle', "No tickets were raised in $year", 'Pick another year.', 'secondary');
 }
@@ -106,7 +111,7 @@ if ($hl) {
                             </thead>
                             <tbody>
                             <?php
-                            while ($row = mysqli_fetch_assoc($sql_clients)) {
+                            foreach ($client_rows as $row) {
                                 $client_id = intval($row['client_id']);
                                 $client_name = nullable_htmlentities($row['client_name']);
 
@@ -227,9 +232,8 @@ if ($hl) {
                             </thead>
                             <tbody>
                             <?php
-                            mysqli_data_seek($sql_clients, 0); // Reset
-                            $m_rows = 0;
-                            while ($row = mysqli_fetch_assoc($sql_clients)) {
+                                                        $m_rows = 0;
+                            foreach ($client_rows as $row) {
                                 $client_id = intval($row['client_id']);
                                 $client_name = nullable_htmlentities($row['client_name']);
 

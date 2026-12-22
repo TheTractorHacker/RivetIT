@@ -8,11 +8,25 @@ continues unchanged.
 - **Before updating:** the app's database account needs `CREATE VIEW` and `SHOW VIEW`, which earlier installers did not grant ("Update Database" stopped with `CREATE VIEW command denied`). Run this on the server first, with `$database` and `$dbusername` from `config.php`: ``sudo mysql -e 'GRANT CREATE VIEW, SHOW VIEW ON `your_database`.* TO "your_user"@"localhost";'``. A fresh install now fails, instead of only warning, when the database update does not finish. If `SHOW GRANTS` shows the account's rights on a pattern (such as `itflow\_%`), name that pattern instead, or the account loses its other rights on this database.
 
 ### Fixed
+- A ticket that does not exist or that you may not see shows a "not found" page instead of a server error; exporting one department's software works again.
+- CSV templates and exports follow department access, and a location lists only your own departments.
+- Locations: bulk actions no longer carry the fields of the "Use" button for a seen public IP.
+- Security connections: "Save changes" saves the Wazuh connection instead of removing it.
 - API reports follow the same department access as the pages.
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Adding a task on a ticket comes back to the task list; the By department report counts only departments; icon-only row buttons have a name for screen readers.
+- Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
+- A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
+- Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.
+- E-mail addresses wrap only after "@" or "."; section tabs are one scrolling line on phones; the alert list's row actions are one line on laptop screens.
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
+- Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
+- Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
+- Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.
+- Phone fixes: the ticket subject sits beside its number, empty contact dashes are gone, software assignment rows stack like the other software tables, and dashboard panels with nothing to show take one line.
 - Employee portal: the top bar fits any width (what does not fit is under More, the account menu always shows). Home starts with How can we help, then what waits for you, your tickets and devices; empty sections are one line. Tables in articles keep addresses and codes whole and scroll in their own box.
 - Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
 - New page: what to do when the server is gone (docs/RECOVER_A_LOST_SERVER.md), linked from Admin > Backup.
@@ -62,6 +76,7 @@ continues unchanged.
 - **Add device / Build installer: a clear empty state for "Install with the agent".** When the catalog has no app for the department and OS, the block now shows a muted card with an icon, "No catalog apps for this department and OS yet" and a link to the software catalog, instead of one bare line (same for "software deployment is switched off"). App tick-boxes use the same size and spacing as the Mesh and Managed-by-another-RMM boxes above them. Both the full page and the installer pop-up.
 
 ### Fixed
+- **Reports count tickets that have no department for people limited to some departments**, as the Tickets list already does, so some figures (including scheduled reports) can go up. Tickets by department, the time detail and the CSAT breakdown show them in a "No department" row.
 - A sent reply is no longer offered back as an unsaved draft.
 - A half-written reply survives adding a task or logging time, and a reply that did not reach the server (session expired, no connection) is offered back with its reply type.
 - Departments on phones and tablets: one card per department. The list fits a 1280px screen.

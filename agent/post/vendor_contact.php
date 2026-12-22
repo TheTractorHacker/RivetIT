@@ -227,7 +227,11 @@ if (isset($_GET['download_vendor_contacts_csv_template'])) {
 
     validateCSRFToken($_GET['csrf_token']);
 
-    $client_id = intval($_GET['download_client_contacts_csv_template']);
+    // The same right and department access as the import this template belongs to (the file name carries the department's name)
+    enforceUserPermission('module_client', 2);
+
+    $client_id = intval($_GET['download_vendor_contacts_csv_template']);
+    enforceClientAccess($client_id);
 
     //get records from database
     $sql = mysqli_query($mysqli,"SELECT client_name FROM clients WHERE client_id = $client_id");

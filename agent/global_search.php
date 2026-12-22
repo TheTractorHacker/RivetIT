@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/../includes/ticket_access.php';
 
 require_once "includes/inc_all.php";
 require_once __DIR__ . '/../includes/credential_reveal_markup.php'; // IT-DS-20: masked placeholders, values fetched on demand
@@ -13,7 +14,20 @@ rivet_html_policy_apply($purifier_config, 'strict');
 $purifier_config->set('URI.AllowedSchemes', ['data' => true, 'src' => true, 'http' => true, 'https' => true]);
 $purifier = new HTMLPurifier($purifier_config);
 
-if (isset($_GET['query'])) {
+$gs_term = isset($_GET['query']) && is_string($_GET['query']) ? trim($_GET['query']) : '';
+
+// The page's own search field: the only one there is on a phone (the top bar's is hidden below md and its magnifier leads here), and what
+// shows at any width before anything has been searched for.
+?>
+<form class="gs-form mb-3<?= $gs_term !== '' ? ' d-md-none' : '' ?>" action="global_search.php" role="search">
+    <div class="input-group">
+        <input type="search" class="form-control" name="query" value="<?= nullable_htmlentities($gs_term) ?>" placeholder="Name, ticket number, serial number..." aria-label="Search everywhere" enterkeyhint="search"<?= $gs_term === '' ? ' autofocus' : '' ?>>
+        <button class="btn btn-primary" type="submit"><i class="fas fa-search me-1" aria-hidden="true"></i>Search</button>
+    </div>
+</form>
+<?php
+
+if ($gs_term !== '') {
 
     $query = sanitizeInput($_GET['query']);
 
@@ -106,7 +120,7 @@ if (isset($_GET['query'])) {
             OR ticket_details LIKE '%$query%'
             OR CONCAT(ticket_prefix,ticket_number) LIKE '%$query%'
             OR ticket_number = '$ticket_num_query')
-            $access_permission_query
+            " . ticketAccessSql('tickets.ticket_client_id') . "
         ORDER BY ticket_id DESC LIMIT 5"
     );
 
@@ -181,7 +195,7 @@ if (isset($_GET['query'])) {
         <h4 class="card-title text-center"><i class="fas fa-fw fa-search me-2"></i>Global Search</h4>
     </div>
 
-    <div class="card-body">
+    <div class="card-body rv-stack">
 
     <?php ob_start(); // result cards are buffered so a search with no hits can say so instead of rendering an empty card ?>
     <div class="row">
