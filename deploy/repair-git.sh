@@ -32,8 +32,21 @@ stop() { echo "Nothing was changed: $1" >&2; exit 1; }
 # The account the app's files belong to afterwards: the recorded web user, never the owner of a file in the web folder.
 if [[ "${TEST}" -eq 1 ]]; then OWNER="$(id -un)"; else OWNER="$(rivetit_web_user "${APP}")" || stop "no web user is recorded."; fi
 
-WORK="$(mktemp -d)"; chmod 700 "${WORK}"
-trap 'rm -rf "${WORK:?}"' EXIT
+# The work folder is beside the app: on the same disk, so the swap is two renames, and in a folder only root (or in a test, this user) can
+# change, so nobody can put something else where the new .git is taken from.
+PARENT="$(dirname -- "${APP}")"
+me=0; [[ "${TEST}" -eq 0 ]] || me="${EUID}"
+[[ "$(stat -c '%u' -- "${PARENT}")" == "${me}" ]] && (( (8#$(stat -c '%a' -- "${PARENT}") & 022) == 0 )) \
+    || stop "the folder ${PARENT} must belong to root and not be writable by group or others."
+WORK="$(mktemp -d "${PARENT}/.rivetit-repair.XXXXXX")"; chmod 700 "${WORK}"
+# Stopped between the two renames, the old .git goes back. The work folder is removed only when the old one is not in it any more.
+swapping=0
+finish() {
+    if [[ "${swapping}" -eq 1 && ! -e "${APP}/.git" && -d "${WORK}/old-git" ]]; then mv -T -- "${WORK}/old-git" "${APP}/.git" || true; fi
+    if [[ -e "${WORK}/old-git" ]]; then echo "The old .git is still in ${WORK}/old-git." >&2; else rm -rf "${WORK:?}"; fi
+}
+trap finish EXIT
+trap 'exit 1' INT TERM HUP
 G=(env -i "PATH=${PATH}" "HOME=${WORK}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C
    git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c protocol.allow=never -c protocol.https.allow=always
    -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
@@ -94,15 +107,26 @@ done >>"${report}" || true
 "${G[@]}" --git-dir="${WORK}/new/.git" config core.logallrefupdates true
 chmod -R go-w "${WORK}/new/.git"
 [[ "${TEST}" -eq 1 ]] || chown -R -h "${OWNER}:${OWNER}" "${WORK}/new/.git"
-install -d -m 0700 "${KEEP}"
-old="${KEEP}/git-before-repair-$(date +%Y%m%d-%H%M%S)-$$"
-mv -- "${APP}/.git" "${old}"
-if ! mv -T -- "${WORK}/new/.git" "${APP}/.git"; then
-    mv -T -- "${old}" "${APP}/.git"
-    stop "the new .git could not be put in place."
-fi
+swapping=1
+mv -T -- "${APP}/.git" "${WORK}/old-git"
+[[ "${TEST}" -eq 0 || -z "${RIVETIT_REPAIR_TEST_ABORT:-}" ]] || kill -TERM $$   # test hook: stopped between the renames
+mv -T -- "${WORK}/new/.git" "${APP}/.git" || stop "the new .git could not be put in place."
+swapping=0
 echo "${APP}/.git is a clean copy of the official ${CHANNEL} channel at ${installed}, owned by ${OWNER}."
-echo "The old one is kept in ${old} (do not run git inside it)."
 if [[ -s "${report}" ]]; then
-    echo "It had these, which were NOT taken over:"; sed 's/^/  /' "${report}"
+    echo "The old one had these, which were NOT taken over:"; sed 's/^/  /' "${report}"
+fi
+
+# The old one is kept outside the web folder; the five newest are.
+old="${KEEP}/git-before-repair-$(date +%Y%m%d-%H%M%S)-$$"
+if install -d -m 0700 "${KEEP}" && cp -a -- "${WORK}/old-git" "${old}"; then
+    rm -rf "${WORK:?}/old-git"
+    echo "The old one is kept in ${old} (do not run git inside it)."
+    find "${KEEP}" -maxdepth 1 -type d -name 'git-before-repair-*' -printf '%f\n' | sort -r | tail -n +6 | while IFS= read -r name; do
+        rm -rf "${KEEP:?}/${name:?}"
+        echo "Removed the oldest kept copy, ${name}."
+    done
+else
+    [[ -e "${old}" ]] && rm -rf "${old:?}"
+    echo "WARNING: the old one could not be copied to ${KEEP} (is the disk full?); it stays in ${WORK}/old-git." >&2
 fi

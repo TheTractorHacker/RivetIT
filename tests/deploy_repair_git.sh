@@ -38,6 +38,16 @@ run; [[ $rc -ne 0 && "$out" == *"not part of the official"* && "$(snap)" == "$be
 dirty; before="$(snap)"
 RIVETIT_REPAIR_TEST_REPO="$T/nowhere" run; [[ $rc -ne 0 && "$out" == *"could not be fetched"* && "$(snap)" == "$before" ]] && ok "no network: nothing changed" || bad "offline: $out"
 
+dirty; before="$(snap)"
+RIVETIT_REPAIR_TEST_ABORT=1 run; [[ $rc -ne 0 && "$(snap)" == "$before" ]] && ok "stopped between the two renames: the old .git is back" || bad "abort: $out"
+[[ -z "$(find "$T" -maxdepth 1 -name '.rivetit-repair.*')" ]] && ok "no work folder left beside the app" || bad "work folder left"
+dirty; : >"$T/nodir"; run_keep_fails() { out="$(bash "$ROOT/deploy/repair-git.sh" --app-dir="$T/app" --keep-dir="$T/nodir/x" 2>&1)"; rc=$?; }
+run_keep_fails; left="$(find "$T" -maxdepth 2 -type d -name old-git)"
+[[ $rc -eq 0 && "$(guard)" == OK && -n "$left" && "$out" == *"could not be copied"* ]] && ok "the keep folder cannot be written: repaired, and the old one is not lost" || bad "keep fails: $out"
+rm -rf "${T:?}"/.rivetit-repair.*
+for i in 1 2 3 4 5 6 7; do dirty; run; sleep 1; done
+[[ "$(find "$T/keep" -maxdepth 1 -name 'git-before-repair-*' | wc -l)" == 5 && "$out" == *"Removed the oldest"* ]] && ok "only the five newest old copies are kept" || bad "kept: $(ls "$T/keep")"
+
 # no script tells anyone to chown or chmod the app's .git
 hits="$(grep -nE '(chown|chmod)[^#]*\.git' "$ROOT/deploy/update.sh" "$ROOT/deploy/install-trusted-tooling.sh" "$ROOT/includes/release_channel.php" "$ROOT/deploy/README.md" "$ROOT/docs/DEPLOYMENT.md" | grep -vE ':[[:space:]]*#' || true)"
 [[ -z "$hits" ]] && ok "no message or document suggests changing .git by hand" || bad "$hits"
