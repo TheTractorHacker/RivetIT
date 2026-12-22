@@ -1041,14 +1041,14 @@ if (isset($_GET['ticket_id'])) {
                     (function () {
                         var form = document.getElementById('ticketReplyForm'), btn = document.getElementById('ticketReplyToggle');
                         if (!form || !btn) { return; }
-                        var draft = false;
-                        try { draft = !!(localStorage.getItem('ticket_draft_<?= $ticket_id ?>') || localStorage.getItem('ticket_sent_<?= $ticket_id ?>')); } catch (e) {}
                         function set(open) {
                             form.classList.toggle('tk-collapsed', !open);
                             btn.setAttribute('aria-expanded', open ? 'true' : 'false');
                             btn.querySelector('span').textContent = open ? 'Hide reply' : 'Reply or add a note';
                         }
-                        set(draft || window.location.hash === '#reply');
+                        set(window.location.hash === '#reply');
+                        // js/ticket_draft.js says when something is waiting, after it has dropped what the server confirmed.
+                        form.addEventListener('draft-waiting', function () { set(true); });
                         btn.addEventListener('click', function () {
                             var open = form.classList.contains('tk-collapsed');
                             set(open);

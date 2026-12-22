@@ -16,7 +16,7 @@ $check(str_contains($src, 'class="tk-quickline d-md-none') && str_contains($src,
 $button = strpos($src, 'id="ticketReplyToggle"');
 $form = strpos($src, 'id="ticketReplyForm">');
 $check($button !== false && $button < $form && str_contains(file_get_contents('css/itflow_ticket.css'), '#ticketReplyForm.tk-collapsed { display: none; }'), 'one button, before the composer, folds it');
-$check(str_contains($src, "localStorage.getItem('ticket_sent_<?= \$ticket_id ?>')"), 'a waiting draft opens the composer');
+$check(str_contains($src, "addEventListener('draft-waiting'") && str_contains(file_get_contents('js/ticket_draft.js'), "new CustomEvent('draft-waiting')"), 'a waiting draft opens the composer');
 $draft = file_get_contents('js/ticket_draft.js');
 $check(str_contains($draft, 'if (sending || !ed') && str_contains($draft, "if (e.target !== form) { save(); return; }"), 'sending stops the autosave; another form saves the reply first');
 $check(str_contains($draft, "return type === '1' || type === '2' ? type : '0';"), 'an unknown reply type is Internal');

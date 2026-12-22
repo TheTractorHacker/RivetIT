@@ -106,6 +106,9 @@
     var draft = parse(waiting);
     banner('draft', draft && !empty(draft.html) ? draft : null, function (restored) { if (!restored && get(DRAFT) === waiting) { drop(DRAFT); } });
 
+    // A folded composer (phones) opens when there is something to restore.
+    if (form && ((draft && !empty(draft.html)) || sentList().length)) { form.dispatchEvent(new CustomEvent('draft-waiting')); }
+
     window.setInterval(save, 3000);
     window.addEventListener('pagehide', save);
     window.addEventListener('pageshow', function (e) { if (e.persisted) { sending = false; offerUnsent(); } });
