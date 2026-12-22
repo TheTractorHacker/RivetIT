@@ -477,20 +477,20 @@ $portal_resource_pages =['contacts.php', 'contact_add.php', 'contact_edit.php', 
 
         <div class="collapse navbar-collapse" id="navbarSupportedContent">
             <ul class="navbar-nav me-auto">
-                <li class="nav-item">
+                <li class="nav-item" data-nav-keep>
                     <a class="nav-link <?php if (basename($_SERVER['PHP_SELF']) == "index.php") {echo "active";} ?>" href="/client/index.php">Home</a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-nav-keep>
                     <a class="nav-link <?php if (basename($_SERVER['PHP_SELF']) == "tickets.php" || basename($_SERVER['PHP_SELF']) == "ticket_add.php" || basename($_SERVER['PHP_SELF']) == "ticket.php") {echo "active";} ?>" href="/client/tickets.php">Tickets</a>
                 </li>
-                <li class="nav-item">
+                <li class="nav-item" data-nav-keep>
                     <a class="nav-link <?php if ($portal_nav_page == "service_catalog.php") {echo "active";} ?>" href="/client/service_catalog.php">Request service</a>
                 </li>
                 <?php
                 // "My approvals" only for contacts who are approvers (a manager somebody reports to) - service catalog approvals
                 require_once $_SERVER['DOCUMENT_ROOT'] . '/src/ITSM/ServiceCatalogService.php';
                 if ((new \ITFlow\ITSM\ServiceCatalogService($mysqli))->contactIsApprover(intval($session_contact_id), intval($session_client_id))) { ?>
-                <li class="nav-item">
+                <li class="nav-item" data-nav-keep>
                     <a class="nav-link <?php if ($portal_nav_page == "my_approvals.php") {echo "active";} ?>" href="/client/my_approvals.php">My approvals</a>
                 </li>
                 <?php } ?>
@@ -529,7 +529,7 @@ $portal_resource_pages =['contacts.php', 'contact_add.php', 'contact_edit.php', 
                 <?php } ?>
 
                 <?php if ($config_module_enable_kb == 1) { ?>
-                    <li class="nav-item">
+                    <li class="nav-item" data-nav-keep>
                         <a class="nav-link <?php if (basename($_SERVER['PHP_SELF']) == "kb_articles.php" || basename($_SERVER['PHP_SELF']) == "kb_article.php") {echo "active";} ?>" href="/client/kb_articles.php">Knowledge Base</a>
                     </li>
                 <?php } ?>
@@ -612,6 +612,11 @@ $portal_resource_pages =['contacts.php', 'contact_add.php', 'contact_edit.php', 
 
                 <?php } ?>
 
+                <!-- js/portal.js moves what does not fit into this menu (wide screens only; a phone has the whole list) -->
+                <li class="nav-item dropdown" data-portal-more hidden>
+                    <button type="button" class="nav-link dropdown-toggle" data-bs-toggle="dropdown" aria-expanded="false">More<span class="badge text-bg-danger ms-1" data-portal-more-badge hidden></span></button>
+                    <div class="dropdown-menu" data-portal-more-menu></div>
+                </li>
             </ul><!-- End left nav -->
 
             <div class="portal-nav-right">

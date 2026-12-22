@@ -453,3 +453,26 @@ tr[hidden], [hidden].text-center { display: none !important; }
 .portal-ticket-meta dt { font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; color: var(--if-muted); font-weight: 600; }
 .portal-ticket-meta dd { margin: 0; font-size: .95rem; }
 .client-portal-nav .nav-link { white-space: nowrap; }
+
+/* Top bar on a wide screen: one line, and nothing wraps inside an entry; js/portal.js moves the overflow into "More". */
+@media (min-width: 1200px) {
+  .client-portal-nav .navbar-collapse { min-width: 0; }
+  .client-portal-nav .navbar-nav.me-auto { flex-wrap: nowrap; min-width: 0; }
+  .client-portal-nav .nav-link { white-space: nowrap; }
+  .client-portal-nav .portal-nav-right { flex: 0 0 auto; }
+}
+.client-portal-nav button.nav-link { border: 0; background: transparent; }
+
+.portal-quiet { margin: -.5rem 0 1rem; }
+
+/* Quick links that are already in the menu are left out on a phone. */
+@media (max-width: 767.98px) {
+  .portal-tile--in-menu { display: none !important; }
+  .portal-quicklinks:not(:has(.portal-tile:not(.portal-tile--in-menu))) { display: none; }
+}
+
+/* Tables in articles and documents: addresses, commands and codes stay whole and the table scrolls in its own box. */
+main .prettyContent table { display: block; max-width: 100%; overflow-x: auto; }
+main .prettyContent table :is(th, td), main .prettyContent table :is(th, td) :where(div, span, a, p, li, strong, small, code) { overflow-wrap: normal !important; word-break: normal !important; }
+main .prettyContent table :is(th, td) { min-width: 6rem; }
+
