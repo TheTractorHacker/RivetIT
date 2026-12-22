@@ -4,10 +4,11 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 /*
  * deploy/update.sh checks a list of folders before it runs the app's PHP as a privileged account. This follows every require/include from
  * scripts/update_cli.php through the files it loads and fails when one of them leads outside that list, so a new include cannot slip through.
+ * It cannot see classes composer autoloads (src/ and vendor/ are therefore required by name) or a file name built only from variables.
  */
 $root = dirname(__DIR__);
 $sh = (string) file_get_contents("$root/deploy/update.sh");
-preg_match('/^\s*for d in ([^;]+); do \[\[ ! -e "\$\{app\}\/\$\{d\}"/m', $sh, $m);
+preg_match('/^\s*for d in ([^;\n]+); do$/m', $sh, $m);
 $checked = preg_split('/\s+/', trim($m[1] ?? ''));
 $fails = 0;
 $ok = static function (bool $c, string $l) use (&$fails): void { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; $fails += $c ? 0 : 1; };
@@ -64,11 +65,17 @@ while ($queue) {
             $c = $normal($c);
             if (is_file($c)) { $queue[] = $c; break; }
         }
+        // a file that is not in the repository (an optional one, such as custom/) still names a folder the updater would load from
+        if (!array_filter(array_map($normal, $candidates), 'is_file') && str_contains($path, '/')) {
+            $c = $normal($candidates[0]);
+            if (str_starts_with($c, "$root/")) { $rel2 = substr($c, strlen($root) + 1); $reached[str_contains($rel2, '/') ? strstr($rel2, '/', true) : $rel2] ??= "$rel2 (optional, loaded by $rel)"; }
+        }
     }
 }
 $ok(count($seen) > 15, count($seen) . ' files followed from scripts/update_cli.php');
 // composer's autoloader can load from these; vendor/ and plugins/ are checked as a whole
 $reached['src'] ??= 'composer autoload (ITFlow\\)';
+$ok(isset($reached['custom']), 'the optional custom/ include is seen');
 $reached['vendor'] ??= 'composer autoload';
 foreach ($reached as $top => $example) {
     // top-level PHP files and config.php are checked by name pattern

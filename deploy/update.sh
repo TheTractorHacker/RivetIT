@@ -288,20 +288,42 @@ determine_owner() {
 # owner, be writable by no one else and hold no link (composer's own links in vendor/bin apart). Folders the app writes to (uploads, backups,
 # the audit anchor in config/) are not code. The usual install (everything owned by the unprivileged web user) is not affected.
 require_owner_code_protected() {
-    local app="$1" owner="$2" hit="" d
+    local app="$1" owner="$2" hit="" odd="" d
     if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
-    local -a bad=( '(' '(' '!' -user root '!' -user "${owner}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' -type l '!' -path '*/vendor/bin/*' ')' ')' -print -quit )
+    local -a foreign=( '!' -user root '!' -user "${owner}" )
+    local -a linked=( -type l '!' -path '*/vendor/bin/*' )
+    local -a bad=( '(' '(' "${foreign[@]}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' "${linked[@]}" ')' ')' -print -quit )
+    local -a alien=( '(' '(' "${foreign[@]}" ')' -o '(' "${linked[@]}" ')' ')' -print -quit )   # what no permission change can put right
     local parent; parent="$(dirname -- "${app}")"
-    hit="$(find "${parent}" -maxdepth 0 '(' '(' '!' -user root '!' -user "${owner}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
-    [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. Fix: sudo chown root ${parent} && sudo chmod go-w ${parent}"
+    hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
+    [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. It must belong to root or '${owner}' and not be writable by group or others."
     local -a dirs=()
-    for d in includes src scripts admin agent vendor plugins deploy .git/objects .git/refs; do [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}"); done
-    # the app folder itself, the PHP and composer files at the top, the PHP files in config/, then all of the code folders
-    hit="$(find "${app}" -maxdepth 0 "${bad[@]}")" || die "Refusing to update: could not check ${app}."
-    [[ -n "${hit}" ]] || hit="$(find "${app}" -mindepth 1 -maxdepth 1 '(' -name '*.php' -o -name 'composer.*' ')' "${bad[@]}")" || die "Refusing to update: could not check ${app}."
-    [[ -n "${hit}" || ! -e "${app}/config" ]] || hit="$(find "${app}/config" '(' -name '*.php' ')' "${bad[@]}")" || die "Refusing to update: could not check ${app}/config."
-    [[ -n "${hit}" || ${#dirs[@]} -eq 0 ]] || hit="$(find "${dirs[@]}" "${bad[@]}")" || die "Refusing to update: could not check the code folders in ${app}."
-    [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while ${hit} can be changed by another account (or is a link). If a manual git pull left files group-writable (umask 002), this puts it right: cd ${app} && sudo chown -R -h ${owner} ${dirs[*]#"${app}/"} && sudo chmod -R go-w ${dirs[*]#"${app}/"} && sudo chmod go-w . *.php composer.*. Otherwise give the whole app folder to the web user (as install.sh does)."
+    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD; do
+        [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}")
+    done
+    local -a top=( -maxdepth 1 '(' -path "${app}" -o -name '*.php' -o -name 'composer.*' ')' )
+    # the app folder itself and the PHP and composer files at the top; config/ (not a link, its PHP files); then all of the code folders
+    _owner_scan() {   # _owner_scan <test array name>: the first hit, or nothing
+        local -n test="$1"
+        local out=""
+        out="$(find "${app}" "${top[@]}" "${test[@]}")" || return 1
+        [[ -n "${out}" || ! -L "${app}/config" ]] || out="${app}/config"
+        [[ -n "${out}" || ! -d "${app}/config" ]] || out="$(find "${app}/config" -name '*.php' "${test[@]}")" || return 1
+        [[ -n "${out}" || ${#dirs[@]} -eq 0 ]] || out="$(find "${dirs[@]}" "${test[@]}")" || return 1
+        printf '%s' "${out}"
+    }
+    hit="$(_owner_scan bad)" || die "Refusing to update: could not check the code in ${app}."
+    [[ -n "${hit}" ]] || return 0
+    local why="Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link)."
+    odd="$(_owner_scan alien)" || die "Refusing to update: could not check the code in ${app}."
+    if [[ -n "${odd}" ]]; then
+        die "${why} $(printf '%q' "${odd}") is a link or belongs to another account. Do not adjust it: put the code back from a clean download (or give the whole app folder to the web user, as install.sh does)."
+    fi
+    # Only permissions are wrong (a manual git pull with umask 002): a command that touches nothing but the mode, never through a link.
+    local fix="'!' -type l -perm /022 -exec chmod go-w '{}' +"
+    fix="sudo find $(printf '%q ' "${dirs[@]}")-xdev ${fix} && sudo find $(printf '%q' "${app}") -xdev -maxdepth 1 '(' -path $(printf '%q' "${app}") -o -name '*.php' -o -name 'composer.*' ')' ${fix}"
+    [[ ! -d "${app}/config" ]] || fix+=" && sudo find $(printf '%q' "${app}/config") -xdev -name '*.php' '!' -type l -perm /022 -exec chmod go-w '{}' +"
+    die "${why} Only permissions are wrong; this puts them right: ${fix}"
 }
 
 # IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
