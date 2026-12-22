@@ -574,3 +574,4 @@ tests/it_table_words_test.php
 tests/it_ticket_list_row_test.php
 tests/it_asset_tabbar_test.php
 tests/it_patching_layout_test.php
+tests/it_portal_home_test.php

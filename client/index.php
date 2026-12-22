@@ -221,6 +221,128 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/src/Portal/EmployeeHome.php';
 $portal_eh_sections = \ITFlow\Portal\EmployeeHome::parseSections($config_portal_home_sections ?? null);
 $portal_employee_view = !$portal_is_tech && count($portal_eh_sections) > 0;
 ?>
+<?php
+// The employee sections (request search, approvals, training, checklist, help articles; for people who are not department
+// administrators also their requests and devices). Sections an administrator switched off (Settings > Portal) are skipped.
+$eh_blocks = ['urgent' => '', 'notices' => '', 'help' => '', 'approvals' => '', 'checklist' => '', 'training' => '', 'quiet' => [], 'requests' => '', 'devices' => '', 'kb' => ''];
+if (count($portal_eh_sections) > 0) {
+    // Administrators have their own "Recent tickets" and "Assigned assets" cards below.
+    $eh_skip = $portal_is_tech ? ['requests', 'devices'] : [];
+    require __DIR__ . '/includes/employee_home.php';
+}
+echo $eh_blocks['urgent'], $eh_blocks['help'];
+
+// Waiting for me
+$portal_waiting = array_filter([$eh_blocks['approvals'], $eh_blocks['checklist'], $eh_blocks['training']]);
+if ($portal_waiting) {
+    echo '<div class="row g-3 mb-4">';
+    foreach ($portal_waiting as $portal_key => $portal_card) {
+        echo '<div class="col-lg col-md-12">' . $portal_card . '</div>';
+    }
+    echo '</div>';
+}
+foreach ($eh_blocks['quiet'] as $portal_line) {
+    echo '<p class="portal-quiet text-secondary small"><i class="fas fa-check-circle me-1" aria-hidden="true"></i>' . nullable_htmlentities($portal_line) . '</p>';
+}
+
+if ($eh_blocks['requests'] !== '' || $eh_blocks['devices'] !== '') {
+    echo '<div class="row g-3 mb-4">'
+        . ($eh_blocks['requests'] !== '' ? '<div class="col-lg-7 col-md-12">' . $eh_blocks['requests'] . '</div>' : '')
+        . ($eh_blocks['devices'] !== '' ? '<div class="col-lg col-md-12">' . $eh_blocks['devices'] . '</div>' : '')
+        . '</div>';
+}
+?>
+<?php if (!$portal_employee_view) { ?>
+<div class="row g-3 mb-4">
+
+    <!-- Recent Tickets -->
+    <div class="col-lg-7 col-md-12">
+        <div class="card portal-card h-100">
+            <div class="card-header d-flex align-items-center justify-content-between">
+                <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-ticket-alt" aria-hidden="true"></i></span>Recent tickets</h2>
+                <a href="tickets.php" class="btn btn-sm btn-outline-primary">View all</a>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover mb-0">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>Subject</th>
+                                <th>Status</th>
+                                <th>Last update</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <?php
+                            if (mysqli_num_rows($sql_recent_tickets) == 0) { ?>
+                                <tr>
+                                    <td colspan="4">
+                                        <div class="portal-empty"><i class="far fa-life-ring" aria-hidden="true"></i>No tickets yet. Need help? <a href="ticket_add.php">Open a ticket</a>.</div>
+                                    </td>
+                                </tr>
+                            <?php }
+                            while ($row = mysqli_fetch_assoc($sql_recent_tickets)) {
+                                $ticket_id = intval($row['ticket_id']);
+                                $ticket_prefix = nullable_htmlentities($row['ticket_prefix']);
+                                $ticket_number = intval($row['ticket_number']);
+                                $ticket_subject = nullable_htmlentities($row['ticket_subject']);
+                                $ticket_status = nullable_htmlentities($row['ticket_status_name']);
+                                $ticket_updated_at = $row['ticket_updated_at'] ? timeAgo($row['ticket_updated_at']) : 'No reply yet';
+                            ?>
+                                <tr>
+                                    <td class="text-nowrap"><a href="ticket.php?id=<?php echo $ticket_id; ?>">#<?php echo "$ticket_prefix$ticket_number"; ?></a></td>
+                                    <td><a href="ticket.php?id=<?php echo $ticket_id; ?>"><?php echo $ticket_subject; ?></a></td>
+                                    <td><span class="badge text-bg-secondary"><?php echo $ticket_status; ?></span></td>
+                                    <td class="text-secondary"><?php echo $ticket_updated_at; ?></td>
+                                </tr>
+                            <?php } ?>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Assigned Assets -->
+    <div class="col-lg-5 col-md-12">
+        <div class="card portal-card h-100">
+            <div class="card-header">
+                <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-desktop" aria-hidden="true"></i></span>Your assigned assets</h2>
+            </div>
+            <div class="card-body p-0">
+                <ul class="list-group list-group-flush">
+                    <?php if ($portal_assigned_count == 0) { ?>
+                        <li class="list-group-item"><div class="portal-empty"><i class="fas fa-laptop" aria-hidden="true"></i>No assets assigned to you.</div></li>
+                    <?php }
+                    mysqli_data_seek($sql_assigned_assets, 0);
+                    while ($row = mysqli_fetch_assoc($sql_assigned_assets)) {
+                        $asset_name = nullable_htmlentities($row['asset_name']);
+                        $asset_type = nullable_htmlentities($row['asset_type']);
+                        $asset_uri_client = sanitize_url($row['asset_uri_client']);
+                        ?>
+                        <li class="list-group-item d-flex justify-content-between align-items-center gap-2">
+                            <span><i class="fas fa-fw fa-desktop text-secondary me-2" aria-hidden="true"></i><?= $asset_name ?> <span class="text-secondary">(<?= $asset_type ?>)</span></span>
+                            <?php if ($asset_uri_client) { ?>
+                                <a href="<?= $asset_uri_client ?>" target="_blank" rel="noopener noreferrer" aria-label="Open <?= $asset_name ?>"><i class="fas fa-external-link-alt" aria-hidden="true"></i></a>
+                            <?php } ?>
+                        </li>
+                    <?php } ?>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+</div>
+<?php } ?>
+
+<?php
+echo $eh_blocks['notices'];
+if ($eh_blocks['kb'] !== '') {
+    echo '<div class="mb-4" id="help-articles">' . $eh_blocks['kb'] . '</div>';
+}
+?>
+
 <?php if (!$portal_employee_view) { ?>
 <!-- Stat cards -->
 <div class="portal-stats portal-stagger">
@@ -270,119 +392,6 @@ $portal_employee_view = !$portal_is_tech && count($portal_eh_sections) > 0;
 </div>
 <?php } ?>
 
-<?php
-// Employee view: contacts who are not department administrators get the employee home (own requests, devices, approvals,
-// checklist, training, request search) in place of the department-oriented cards below; administrators keep the original
-// page and get the extra sections underneath it. Sections an administrator switched off (Settings > Portal) are skipped.
-if ($portal_employee_view) {
-    $eh_skip = [];
-    require __DIR__ . '/includes/employee_home.php';
-}
-?>
-<?php if (!$portal_employee_view) { ?>
-<div class="row g-3 mb-4">
-
-    <!-- Recent Tickets -->
-    <div class="col-lg-7 col-md-12">
-        <div class="card portal-card h-100">
-            <div class="card-header d-flex align-items-center justify-content-between">
-                <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-ticket-alt" aria-hidden="true"></i></span>Recent tickets</h2>
-                <a href="tickets.php" class="btn btn-sm btn-outline-primary">View all</a>
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover mb-0">
-                        <thead>
-                            <tr>
-                                <th>#</th>
-                                <th>Subject</th>
-                                <th>Status</th>
-                                <th>Last update</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            <?php
-                            if (mysqli_num_rows($sql_recent_tickets) == 0) { ?>
-                                <tr>
-                                    <td colspan="4">
-                                        <div class="portal-empty"><i class="far fa-life-ring" aria-hidden="true"></i>No tickets yet. Need help? <a href="ticket_add.php">Open a ticket</a>.</div>
-                                    </td>
-                                </tr>
-                            <?php }
-                            while ($row = mysqli_fetch_assoc($sql_recent_tickets)) {
-                                $ticket_id = intval($row['ticket_id']);
-                                $ticket_prefix = nullable_htmlentities($row['ticket_prefix']);
-                                $ticket_number = intval($row['ticket_number']);
-                                $ticket_subject = nullable_htmlentities($row['ticket_subject']);
-                                $ticket_status = nullable_htmlentities($row['ticket_status_name']);
-                                $ticket_updated_at = $row['ticket_updated_at'] ? timeAgo($row['ticket_updated_at']) : '-';
-                            ?>
-                                <tr>
-                                    <td class="text-nowrap"><a href="ticket.php?id=<?php echo $ticket_id; ?>">#<?php echo "$ticket_prefix$ticket_number"; ?></a></td>
-                                    <td><a href="ticket.php?id=<?php echo $ticket_id; ?>"><?php echo $ticket_subject; ?></a></td>
-                                    <td><span class="badge text-bg-secondary"><?php echo $ticket_status; ?></span></td>
-                                    <td class="text-secondary"><?php echo $ticket_updated_at; ?></td>
-                                </tr>
-                            <?php } ?>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Assigned Assets -->
-    <div class="col-lg-5 col-md-12">
-        <div class="card portal-card h-100">
-            <div class="card-header">
-                <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-desktop" aria-hidden="true"></i></span>Your assigned assets</h2>
-            </div>
-            <div class="card-body p-0">
-                <div class="table-responsive">
-                    <table class="table table-hover mb-0">
-                        <tbody>
-                        <?php
-                        if ($portal_assigned_count == 0) { ?>
-                            <tr>
-                                <td><div class="portal-empty"><i class="fas fa-laptop" aria-hidden="true"></i>No assets assigned to you.</div></td>
-                            </tr>
-                        <?php }
-                        mysqli_data_seek($sql_assigned_assets, 0);
-                        while ($row = mysqli_fetch_assoc($sql_assigned_assets)) {
-                            $asset_name = nullable_htmlentities($row['asset_name']);
-                            $asset_type = nullable_htmlentities($row['asset_type']);
-                            $asset_uri_client = sanitize_url($row['asset_uri_client']);
-
-                            ?>
-                            <tr>
-                                <td><i class="fas fa-fw fa-desktop text-secondary me-2"></i><?php echo $asset_name; ?> <span class="text-secondary">(<?php echo $asset_type; ?>)</span></td>
-                                <td class="text-end">
-                                    <?php if ($asset_uri_client) { ?>
-                                        <a href="<?= $asset_uri_client ?>" target="_blank" rel="noopener noreferrer" aria-label="Open"><i class="fas fa-external-link-alt"></i></a>
-                                    <?php } ?>
-                                </td>
-                            </tr>
-                            <?php
-                        }
-                        ?>
-                        </tbody>
-                    </table>
-                </div>
-            </div>
-        </div>
-    </div>
-
-</div>
-<?php } ?>
-
-<?php
-if ($portal_is_tech && count($portal_eh_sections) > 0) {
-    // Administrators already have recent tickets and assigned assets above; add the rest.
-    $eh_skip = ['requests', 'devices'];
-    require __DIR__ . '/includes/employee_home.php';
-}
-?>
-
 <?php if ($portal_is_tech) { ?>
 <!-- Needs Attention -->
 <div class="card portal-card mb-4" id="tech-alerts">
@@ -430,20 +439,20 @@ if ($portal_is_tech && count($portal_eh_sections) > 0) {
 <?php } ?>
 
 <!-- Quick Links -->
-<div class="card portal-card">
+<div class="card portal-card portal-quicklinks">
     <div class="card-header">
         <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-th-large" aria-hidden="true"></i></span>Quick links</h2>
     </div>
     <div class="card-body">
         <div class="portal-tiles portal-stagger">
-            <a href="ticket_add.php" class="portal-tile"><span class="portal-tile-icon"><i class="fas fa-plus" aria-hidden="true"></i></span>New ticket</a>
-            <a href="tickets.php" class="portal-tile"><span class="portal-tile-icon"><i class="fas fa-ticket-alt" aria-hidden="true"></i></span>Tickets</a>
-            <a href="service_catalog.php" class="portal-tile"><span class="portal-tile-icon"><i class="fas fa-concierge-bell" aria-hidden="true"></i></span>Request something</a>
+            <a href="ticket_add.php" class="portal-tile portal-tile--in-menu"><span class="portal-tile-icon"><i class="fas fa-plus" aria-hidden="true"></i></span>New ticket</a>
+            <a href="tickets.php" class="portal-tile portal-tile--in-menu"><span class="portal-tile-icon"><i class="fas fa-ticket-alt" aria-hidden="true"></i></span>Tickets</a>
+            <a href="service_catalog.php" class="portal-tile portal-tile--in-menu"><span class="portal-tile-icon"><i class="fas fa-concierge-bell" aria-hidden="true"></i></span>Request something</a>
             <?php if ($config_module_enable_kb == 1) { ?>
-                <a href="kb_articles.php" class="portal-tile"><span class="portal-tile-icon"><i class="fas fa-book" aria-hidden="true"></i></span>Knowledge base</a>
+                <a href="kb_articles.php" class="portal-tile portal-tile--in-menu"><span class="portal-tile-icon"><i class="fas fa-book" aria-hidden="true"></i></span>Knowledge base</a>
             <?php } ?>
             <?php if ($portal_training_on) { ?>
-                <a href="training.php" class="portal-tile"><span class="portal-tile-icon"><i class="fas fa-graduation-cap" aria-hidden="true"></i></span>Training</a>
+                <a href="training.php" class="portal-tile portal-tile--in-menu"><span class="portal-tile-icon"><i class="fas fa-graduation-cap" aria-hidden="true"></i></span>Training</a>
             <?php } ?>
             <?php
             // Quality (issue #52): the department person's own Quality pages, only when the module is on, their department is enabled and a page is switched on.
