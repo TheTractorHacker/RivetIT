@@ -20,7 +20,22 @@ refuses() {  # refuses <label> <command...>: fails, says why, and leaves the tar
   [ "$(sha256sum "$app/config.php")" = "$cfg" ] && ok "$label: config.php unchanged" || fail "$label: config.php changed"
 }
 
-if [ "$how" = one-command ]; then
+if [ "$how" = newer-backup ]; then
+  # A backup from a NEWER release restored onto older code (beta backup, production install) must be refused before anything changes.
+  step "install.sh: a new server whose code is older than the backup"
+  install_server new.example.test
+  sed -i 's/\("LATEST_DATABASE_VERSION", "\)[0-9.]*"/\12.6.100"/' "$app/includes/database_version.php"
+  grep LATEST_DATABASE_VERSION "$app/includes/database_version.php"
+  refuses_version() {  # <label> <command...>
+    local label="$1"; shift; snapshot /tmp/untouched.before; local cfg; cfg="$(sha256sum "$app/config.php")"
+    if "$@" >/tmp/refuse.log 2>&1; then fail "$label: a newer backup was RESTORED over older code"; else ok "$label: refused -> $(grep -iE 'newer|version' /tmp/refuse.log | head -n1 | cut -c1-200)"; fi
+    grep -qiE 'newer' /tmp/refuse.log || fail "$label: the message does not say the backup is newer"
+    snapshot /tmp/untouched.after; compare /tmp/untouched.before /tmp/untouched.after "$label left the server untouched"
+    [ "$(sha256sum "$app/config.php")" = "$cfg" ] && ok "$label: config.php unchanged" || fail "$label: config.php changed"
+  }
+  refuses_version "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase"
+  refuses_version "restore.sh" "$tools/restore.sh" --app-dir="$app" --backup="$archive" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/passphrase"
+elif [ "$how" = one-command ]; then
   step "install.sh --restore-from (in-app zip)"
   if install_server new.example.test --restore-from="$zip" --restore-passphrase-file="$off/zip-passphrase"; then
     after_restore new.example.test; snapshot /tmp/after; compare "$off/before" /tmp/after "one command"; signin new.example.test "one command"
