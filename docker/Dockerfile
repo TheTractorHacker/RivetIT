@@ -10,8 +10,8 @@
 #
 # Extension list mirrors deploy/install.sh's REQUIRED_PHP_PACKAGES exactly
 # (php-mysql -> mysqli+pdo_mysql, php-curl, php-gd, php-mbstring, php-intl,
-# php-xml, php-zip, php-bcmath; opcache is compiled in below too, bundled by
-# default as of the PHP version install.sh now targets) so this image and a
+# php-xml, php-zip, php-bcmath; OPcache is already built into the PHP 8.5 base image and
+# must not be installed again, the build fails if it is) so this image and a
 # bare-metal install.sh box behave the same way at the PHP level. Keep the
 # two lists — and the FROM tag's PHP version below, and install.sh's
 # PHP_VERSION constant — in sync if either changes.
@@ -34,7 +34,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libonig-dev libcurl4-openssl-dev \
     && docker-php-ext-configure gd --with-freetype --with-jpeg \
     && docker-php-ext-install -j"$(nproc)" \
-        mysqli pdo_mysql gd intl zip bcmath opcache mbstring curl \
+        mysqli pdo_mysql gd intl zip bcmath mbstring curl \
     # The compiled gd/zip/intl/curl .so files need these RUNTIME shared
     # libraries at every request, not just at build time - but apt only
     # knows them as dependencies of the *-dev packages being purged below,
