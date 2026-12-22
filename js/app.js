@@ -1531,3 +1531,19 @@ document.addEventListener('change', function (e) {
         }, 0);
     }, true);
 });
+
+// Phone cards (.stack-cards): each cell carries its column's heading, which the stylesheet prints above the value on small screens.
+(function () {
+    function label(table) {
+        var heads = table.tHead && table.tHead.rows.length ? table.tHead.rows[table.tHead.rows.length - 1].cells : null;
+        if (!heads) { return; }
+        Array.prototype.forEach.call(table.tBodies, function (body) {
+            Array.prototype.forEach.call(body.rows, function (row) {
+                if (row.cells.length !== heads.length) { return; }
+                Array.prototype.forEach.call(row.cells, function (cell, i) { cell.setAttribute('data-col', heads[i].textContent.replace(/\s+/g, ' ').trim()); });
+            });
+        });
+    }
+    function run() { Array.prototype.forEach.call(document.querySelectorAll('table.stack-cards'), label); }
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
+}());

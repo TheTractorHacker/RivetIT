@@ -404,3 +404,29 @@ p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .
     .card .table#af-table tbody tr:not(.collapse) > td:nth-child(6) { margin-left: auto; }
     #af-table tbody tr.collapse.show, #af-table tbody tr.collapsing, #af-table tbody tr.collapse.show > td { display: block; }
 }
+
+/* Phone cards: a table marked .stack-cards shows one card per row, each value under its column name, instead of squeezed or cut-off columns. */
+@media (max-width: 767.98px) {
+    .table.stack-cards, .table.stack-cards > tbody { display: block; width: 100%; min-width: 0 !important; }
+    .table.stack-cards > thead { display: none; }
+    .card .table.stack-cards > tbody > tr { display: flex; flex-wrap: wrap; align-items: flex-start; position: relative; column-gap: .75rem; padding: .6rem .25rem; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+    .card .table.stack-cards > tbody > tr > td { display: block; flex: 1 1 calc(50% - .75rem); width: auto !important; max-width: 100% !important; min-width: 0 !important; border: 0 !important; padding: .2rem 0; white-space: normal; overflow-wrap: break-word; text-align: left !important; box-shadow: none !important; background: transparent !important; position: static; }
+    .card .table.stack-cards > tbody > tr > td[data-col]:not([data-col=""])::before { content: attr(data-col); display: block; font-size: .7rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--tblr-secondary-color, #667085); }
+    /* Assets: the name is the card's title, the tick box sits beside it, the row menu ends the card. Type is already under the name. */
+    .card .table.assets-table.stack-cards > tbody > tr > td.checkbox-column { flex: 0 0 auto; }
+    .card .table.assets-table.stack-cards > tbody > tr > td.checkbox-column + td { flex: 1 1 calc(100% - 3.5rem); font-weight: 600; }
+    .card .table.assets-table.stack-cards > tbody > tr > td.checkbox-column::before, .card .table.assets-table.stack-cards > tbody > tr > td.checkbox-column + td::before, .card .table.assets-table.stack-cards > tbody > tr > td:last-child::before { display: none; }
+    .card .table.assets-table.stack-cards > tbody > tr > td:last-child { flex: 1 1 100%; }
+    .assets-table.stack-cards .asset-col-type { display: none !important; }
+    .assets-table.stack-cards .asset-type-line { display: block; font-weight: 400; }
+}
+
+/* Smaller laptops (1280px): Tickets keeps its last column on screen, and the asset page does not scroll sideways. */
+@media (min-width: 992px) and (max-width: 1399.98px) {
+    .card .table.tk-table { font-size: .84rem; }
+    .card .table.tk-table tbody td.text-nowrap { white-space: normal !important; }
+    .card .table.tk-table thead th, .card .table.tk-table thead th a { white-space: normal !important; }
+    .card .table.tk-table .tk-col-subject { min-width: 130px; }
+    .card .table.tk-table .tkt-pill-badge.tk-dot, .card .table.tk-table .tkt-pill-badge.tk-person { max-width: 7.25rem; overflow: hidden; text-overflow: ellipsis; }
+    .card .table.stack-cards > :not(caption) > * > * { padding-left: .35rem; padding-right: .35rem; }
+}
