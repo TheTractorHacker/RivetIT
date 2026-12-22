@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
+
 ### Fixed
 - A company-wide connection is shown once with one state; "Published by" names the person; scan history says why a job failed; row actions stay on screen on Profiles, Drift and Quarantine; the agent releases table fits a phone.
 
