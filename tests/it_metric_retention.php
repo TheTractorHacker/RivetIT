@@ -34,7 +34,9 @@ dsF_ok($total >= 250000 && $old > 0, "$total samples, $old older than 14 days");
 // a second connection: the cleanup of another process holds the lock
 $other = dsF_db();
 $other->query("SELECT GET_LOCK(CONCAT('rivet_metric_prune_', DATABASE()), 0)");
-$r = R::fromSettings($db)->prune();
+$p = R::fromSettings($db);
+$p->lockWaitSeconds = 0;
+$r = $p->prune();
 dsF_ok($r['deleted_total'] === 0 && $r['raw']['reason'] === 'another cleanup or import is running', 'only one cleanup at a time');
 $other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
 
@@ -127,7 +129,7 @@ $collector = new \ITFlow\Metrics\MetricIngestService($db);
 R::maintain($db, 60);   // the mark is set
 $firstRun = $collector->ingest($history);
 for ($run = 0; $run < 4; $run++) { $again = $collector->ingest($history); R::maintain($db, 60); }
-dsF_ok($count() === 0 && ($again['reject_reasons']['already_cleaned_up'] ?? 0) === 24 && $again['rejected'] === 24, "repeated history for cleaned hours is dropped and counted ({$again['rejected']}), summaries do not grow (" . $count() . ')');
+dsF_ok($count() === 24 && ($again['reject_reasons']['already_cleaned_up'] ?? 0) === 24 && $again['rejected'] === 24, "repeated history for cleaned hours is dropped and counted ({$again['rejected']}), summaries do not grow (" . $count() . ')');
 dsF_ok((int) $one('SELECT COUNT(*) FROM device_metric_samples WHERE asset_id = 5555') === 12, 'recent history is stored once');
 // before the first cleanup of an hour, history is stored, and summarized exactly once however often it comes
 $db->query("DELETE FROM recovery_settings WHERE setting_key = 'metrics_pruned_through'");
@@ -147,6 +149,32 @@ $roll = new \ITFlow\Metrics\MetricRollupService($db);
 $roll->lockWaitSeconds = 0;
 dsF_ok($roll->run()['hour']['reason'] === 'a cleanup or import is running', 'the roll-up waits for a running cleanup');
 $other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
+
+// a newly linked device: its old history has no summary yet, so it is kept, summarized once, and not a second time
+$db->query("INSERT INTO recovery_settings (setting_key, setting_value) VALUES ('metrics_pruned_through', '$cutHour') ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+$linked = [];
+for ($i = 0; $i < 12; $i++) { $linked[] = \ITFlow\Metrics\MetricSample::of(5556, 'cpu.utilization', null, 40, $instant(20, $i)); }
+$collector->ingest($linked);
+R::maintain($db, 60);
+$again = $collector->ingest($linked);
+R::maintain($db, 60);
+$n5556 = (int) $one("SELECT COALESCE(SUM(sample_count),0) FROM device_metric_rollups WHERE bucket = 'hour' AND asset_id = 5556");
+dsF_ok($n5556 === 12 && $again['rejected'] === 12, "a new device's old history is kept and counted once ($n5556 of 12)");
+// while a cleanup holds the lock, old history is held back whole, fresh samples are stored
+$other->query("SELECT GET_LOCK(CONCAT('rivet_metric_prune_', DATABASE()), 0)");
+$busy = new \ITFlow\Metrics\MetricIngestService($db);
+$busy->lockWaitSeconds = 0;
+$held = $busy->ingest([\ITFlow\Metrics\MetricSample::of(5557, 'cpu.utilization', null, 1, $instant(20, 0)), \ITFlow\Metrics\MetricSample::of(5557, 'cpu.utilization', null, 1, $instant(1, 0))]);
+$fresh = $busy->ingest([\ITFlow\Metrics\MetricSample::of(5558, 'cpu.utilization', null, 1, $instant(1, 0))]);
+// many devices with only fresh samples while the lock is held: no device waits for it
+$quick = new \ITFlow\Metrics\MetricIngestService($db);   // the default wait, 10 s
+$t = microtime(true); $stored = 0;
+for ($d = 0; $d < 200; $d++) { $stored += $quick->ingest([\ITFlow\Metrics\MetricSample::of(40000 + $d, 'cpu.utilization', null, 1, $instant(0, 0))])['inserted']; }
+$took = microtime(true) - $t;
+printf("      200 devices with fresh samples while a cleanup holds the lock: %.2f s\n", $took);
+dsF_ok($stored === 200 && $took < 9, 'fresh samples never wait for a cleanup');
+$other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
+dsF_ok(($held['reject_reasons']['cleanup_running'] ?? 0) === 2 && (int) $one('SELECT COUNT(*) FROM device_metric_samples WHERE asset_id = 5557') === 0 && $fresh['inserted'] === 1, 'during a cleanup: old history waits for the next run, a fresh sample is stored');
 
 $db->query("INSERT INTO device_metric_samples VALUES (6666, 1, 0, UTC_TIMESTAMP() - INTERVAL 30 DAY, 1)");
 $st = R::status($db);
