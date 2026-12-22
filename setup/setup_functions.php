@@ -1487,3 +1487,32 @@ if (!function_exists('applyManifestSettingsEncKey')) {
         return ['status' => 'applied', 'message' => "Settings-encryption key recovered from this backup's manifest and applied to config.php - SMTP/IMAP passwords, RMM/webhook secrets and the credential vault should decrypt normally."];
     }
 }
+
+if (!function_exists('setupBackupVersionGate')) {
+    /**
+     * Compare the extracted dump's database version with this code, before the restore changes anything.
+     *
+     * @return array{refusal: string, warning: string} refusal: why not to restore ('' to go on); warning: what to say afterwards
+     */
+    function setupBackupVersionGate(string $sqlPath, string $appDir, bool $unknownOk): array
+    {
+        require_once __DIR__ . '/../deploy/lib/backup_version.php';
+        $codeCore = [];
+        if (class_exists(\RivetCore\Migration\CoreMigrations::class)) {
+            foreach (\RivetCore\Migration\CoreMigrations::all() as $migration) {
+                $codeCore[] = $migration->id();
+            }
+        }
+        $v = backupVersionCompare(backupVersionRead($sqlPath), backupVersionOfCode($appDir . '/includes/database_version.php'), $codeCore);
+        $both = "Backup: {$v['backup']}. Installed code: {$v['code']}.";
+        $update = "Run the database update now: cd $appDir/scripts && sudo -u www-data php update_cli.php --update_db";
+        if ($v['verdict'] === 'newer') {
+            return ['refusal' => "Restore refused: this backup is newer than the installed code. $both Nothing was changed. Install the beta branch, or a newer release, then restore again.", 'warning' => ''];
+        }
+        if ($v['verdict'] === 'unknown' && !$unknownOk) {
+            return ['refusal' => "Restore refused: the version cannot be compared. $both Nothing was changed. If you know this backup is not newer than the installed code, tick \"Restore even if the version is unknown\" and try again.", 'warning' => ''];
+        }
+
+        return ['refusal' => '', 'warning' => $v['verdict'] === 'same' ? '' : ($v['verdict'] === 'older' ? "This backup is older than the installed code. $both " : "The backup's version was not compared. $both ") . $update];
+    }
+}

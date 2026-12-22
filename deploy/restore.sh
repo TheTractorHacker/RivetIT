@@ -63,6 +63,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/version_check.sh
+source "${SCRIPT_DIR}/lib/version_check.sh"
 
 LOG_FILE="/var/log/itflow-restore.log"
 
@@ -127,6 +129,10 @@ Options:
                               target. Default: a private temporary server is started for it (or the one named
                               by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
                               but fails in the server is refused before anything is dropped.
+  --restore-even-if-version-unknown
+                              The restore first compares the backup's database version with the installed code: a newer backup is
+                              refused (exit 20, nothing changed), an older one is restored and the database update must be run.
+                              This option restores a backup even when the two versions cannot be compared. It never allows a newer one.
   --unattended                 Cron-friendly: log file only, no terminal echo.
   --help                       Show this help and exit.
 
@@ -161,6 +167,7 @@ parse_args() {
             --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
             --unattended)               UNATTENDED=1 ;;
             --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
+            --restore-even-if-version-unknown) RESTORE_UNKNOWN_VERSION_OK=1 ;;
             --help|-h)
                 print_help
                 exit 0
@@ -402,6 +409,7 @@ main() {
         info "Found the settings-key file next to the archive: ${SETTINGS_KEY_FILE}"
     fi
     decrypt_and_extract
+    check_backup_version "${APP_DIR}" "${SQL_FILE}"
     read_manifest
     rivetit_prepare_dump "${SQL_FILE}" "${EXTRACT_DIR}"
     SQL_FILE="${EXTRACT_DIR}/restore.prepared"
@@ -424,6 +432,7 @@ main() {
 
     success "=== Restore complete: ${APP_DIR} now reflects ${BACKUP_FILE} ==="
     log "RESTORE OK app_dir=${APP_DIR} backup=${BACKUP_FILE} database=${DB_NAME}"
+    remind_database_update "${APP_DIR}"
     info "Reminder: credential vault data decrypts with each user's own password-derived key, not a separate secret in the dump. If the admin password changed after this backup was taken, use Settings -> Backup's 'retrieve master key' option (admin only) if vault access is needed."
 }
 
