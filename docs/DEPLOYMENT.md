@@ -277,4 +277,7 @@ account put there look trusted.
 - **Anything else** (a file of another account, a link): another account could have changed this code. Make a backup (Administration >
   Backup), set up a fresh installation from the official address, and restore the backup there ([RECOVER_A_LOST_SERVER.md](RECOVER_A_LOST_SERVER.md)).
 
+- **Update App cannot write to `.git` or the app files:** do not open them up to more accounts. Update from the command line instead:
+  `sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<app folder>`.
+
 Run root commands only from `/usr/local/lib/rivetit` or from a fresh download in a folder only root can write to, never from the web folder.

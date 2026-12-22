@@ -6,7 +6,7 @@
  *
  * Each check is ['id', 'title', 'status' => ok|warn|fail|info, 'detail' => what was found, 'fix' => plain-English next step ('' when fine)].
  * The usual shared setup: the web server user (www-data) runs git against a checkout owned by the person who administers the server,
- * so the checkout needs a shared group (git config core.sharedRepository group, g+w and setgid on the folders) and a safe.directory entry.
+ * so a checkout the web user cannot write is updated from the command line instead.
  */
 
 require_once __DIR__ . '/release_channel.php';
@@ -71,7 +71,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     $text = trim(implode(' ', $out));
     if ($code !== 0 && stripos($text, 'dubious ownership') !== false) {
         $add('repo', 'This folder is a git checkout', 'fail', 'Git refuses to work here because the folder is owned by a different user than ' . $user . '.',
-            'The update checks name this folder as safe themselves, so this is not a safe.directory problem: ' . $dir . '/.git and ' . $dir . '/.git/config must be owned by ' . $user . ' and not writable by group or others. As root run: chown -R ' . $user . ' ' . escapeshellarg($dir . '/.git') . ' && chmod -R go-w ' . escapeshellarg($dir . '/.git') . '  (see deploy/README.md).');
+            'The update checks name this folder as safe themselves, so this is not a safe.directory problem: ' . $dir . '/.git and ' . $dir . '/.git/config must be owned by ' . $user . ' and not writable by group or others. See "When an update refuses the .git folder" in docs/DEPLOYMENT.md.');
     } elseif ($code !== 0) {
         $add('repo', 'This folder is a git checkout', 'fail', 'Git could not read the repository: ' . substr($text, 0, 200), 'Check that ' . $user . ' can read the .git folder (ls -ld ' . $dir . '/.git).');
     } else {
@@ -95,7 +95,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
         $owner = function_exists('posix_getpwuid') ? (posix_getpwuid((int) fileowner($git))['name'] ?? '?') : '?';
         $group = function_exists('posix_getgrgid') ? (posix_getgrgid((int) filegroup($git))['name'] ?? '?') : '?';
         $add('gitwrite', 'The web user can write to .git', 'fail', $user . ' cannot write to: ' . implode(', ', array_slice($unwritable, 0, 5)) . ' (owner ' . $owner . ', group ' . $group . '). Fetching and updating will fail.',
-            'Give a shared group write access, as root: chgrp -R ' . $group . ' ' . $dir . '/.git && chmod -R g+rwX ' . $dir . '/.git && find ' . $dir . '/.git -type d -exec chmod g+s {} + && git -C ' . $dir . ' config core.sharedRepository group   (and add ' . $user . ' to that group).');
+            'Update from the command line instead: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md.');
     } else {
         $add('gitwrite', 'The web user can write to .git', 'ok', $user . ' can write to the repository.');
     }
@@ -109,7 +109,7 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
     }
     if ($locked) {
         $add('treewrite', 'The web user can write to the app files', 'fail', $user . ' cannot write to: ' . implode(', ', $locked) . '. Update App would stop partway.',
-            'Make the app files writable for the shared group, as root: chmod -R g+rwX ' . $dir . ' (the group must include ' . $user . ').');
+            'Update from the command line instead: see "When an update refuses the .git folder" in docs/DEPLOYMENT.md.');
     } else {
         $add('treewrite', 'The web user can write to the app files', 'ok', 'The app folder and the files a release replaces are writable.');
     }
