@@ -35,7 +35,7 @@ function rivetDatabaseIsSystem(string $database): bool
 }
 
 /**
- * Lower-case names of the tables the application under $root can create: db.sql, its own code, the numbered updates and RivetCore.
+ * Lower-case names of the tables, views and routines the application under $root can create: db.sql, its own code, the numbered updates and RivetCore.
  *
  * @return array<string,true>
  */
@@ -54,9 +54,15 @@ function rivetDatabaseKnownTables(string $root): array
     }
     $known = [];
     foreach ($files as $file) {
-        if (is_file($file) && preg_match_all('/CREATE\b[^;(\'"]{0,200}?\b(?:TABLE|VIEW)\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_]+)/i', (string) file_get_contents($file), $m)) {
+        if (is_file($file) && preg_match_all('/CREATE\b[^;(\'"]{0,200}?\b(?:TABLE|VIEW|PROCEDURE|FUNCTION|EVENT)\s+(?:IF\s+NOT\s+EXISTS\s+)?`?([A-Za-z0-9_]+)/i', (string) file_get_contents($file), $m)) {
             foreach ($m[1] as $name) {
                 $known[strtolower($name)] = true;
+            }
+        }
+        // RivetCore's reporting views are declared by name in its catalogue, not in a CREATE statement.
+        if (is_file($file) && preg_match_all('/[\'"](rpt_[a-z0-9_]+)[\'"]/', (string) file_get_contents($file), $m)) {
+            foreach ($m[1] as $name) {
+                $known[$name] = true;
             }
         }
     }
@@ -77,11 +83,13 @@ function rivetDatabaseUnknownNames(array $tables, string $root): array
     return array_values(array_filter($tables, static fn (string $t): bool => $t !== '' && !isset($known[strtolower($t)])));
 }
 
-/** @return list<string> the tables of the connected database that are not this application's */
+/** @return list<string> the tables, views, routines and events of the connected database that are not this application's */
 function rivetDatabaseUnknownTables(mysqli $db, ?string $root = null): array
 {
     $names = [];
-    $result = $db->query('SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type <> \'VIEW\' ORDER BY table_name');
+    $result = $db->query('SELECT table_name AS n FROM information_schema.tables WHERE table_schema = DATABASE()'
+        . ' UNION SELECT routine_name FROM information_schema.routines WHERE routine_schema = DATABASE()'
+        . ' UNION SELECT event_name FROM information_schema.events WHERE event_schema = DATABASE() ORDER BY n');
     while ($row = $result->fetch_row()) {
         $names[] = (string) $row[0];
     }
@@ -141,6 +149,14 @@ function rivetDatabaseAdopt(mysqli $db, string $installationId): void
     }
     if (rivetDatabaseValue($db, 'SELECT schema_comment FROM information_schema.schemata WHERE schema_name = DATABASE()') === '') {
         rivetDatabaseSetMark($db, rivetDatabaseMark($installationId, $name));
+    }
+}
+
+/** Marks an unmarked database after a database update, and only after one that finished: every step ran and the version is the newest. */
+function rivetDatabaseAdoptAfterUpdate(mysqli $db, string $installationId, bool $coreOk, string $version, string $latest): void
+{
+    if ($coreOk && $version === $latest) {
+        rivetDatabaseAdopt($db, $installationId);
     }
 }
 

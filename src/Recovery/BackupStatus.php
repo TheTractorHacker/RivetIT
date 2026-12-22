@@ -227,7 +227,7 @@ final class BackupStatus
         $what = 'No successful backup has been made on this server yet';
 
         return RecoveryAlerts::raiseWeekly($db, 'backup.never', $what,
-            "$what.\n\nOpen Admin > Backup, set a backup passphrase and take a backup. If this server runs deploy/backup.sh on a schedule, check its log and run sudo deploy/install-trusted-tooling.sh. If backups are made outside RivetIT, say so on Admin > Backup to stop this reminder.",
+            "$what.\n\nOpen Admin > Backup, set a backup passphrase and take a backup. If this server runs deploy/backup.sh on a schedule, check its log and see Administration > Server for the root-owned tools. If backups are made outside RivetIT, say so on Admin > Backup to stop this reminder.",
             'backup.stale', ['age_seconds' => null]);
     }
 

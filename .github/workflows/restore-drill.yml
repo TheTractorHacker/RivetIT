@@ -1,0 +1,257 @@
+# Does a backup restore? Monthly and by hand (GitHub only runs schedules and the "Run workflow" button for the copy on the default branch).
+# tests/drill/: a server built by deploy/install.sh is backed up, then restored onto fresh runners; plus the restore safety tests.
+name: Restore drill
+
+on:
+  schedule:
+    - cron: '23 7 1 * *'
+  workflow_dispatch:
+  push:
+    branches: ['test/restore-drill']
+
+permissions:
+  contents: read
+
+# one drill per ref: a newer push replaces the run that is waiting or running
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # one commit per old code for the whole run: a branch that moves while the run is queued must not change what "beta" means half way
+  refs:
+    runs-on: ubuntu-latest
+    outputs:
+      beta: ${{ steps.r.outputs.beta }}
+      production: ${{ steps.r.outputs.production }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: r
+        run: for b in beta production; do echo "$b=$(git rev-parse "origin/$b")" >> "$GITHUB_OUTPUT"; done
+  old-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the server installed here is a full clone, as the documented install is
+      - name: install.sh, data, both kinds of backup
+        run: sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+      - name: The nightly restore drill, on this server's own newest backup
+        run: |
+          # the drill's own database account (Admin > Backup > Restore drill), here through config.php
+          sudo mariadb -e "CREATE USER 'rivet_drill'@'localhost' IDENTIFIED BY 'drill-throwaway-pass'; GRANT ALL PRIVILEGES ON \`drill\\_%\`.* TO 'rivet_drill'@'localhost'"
+          printf "\$config_drill_db_user = 'rivet_drill';\n\$config_drill_db_pass = 'drill-throwaway-pass';\n" | sudo tee -a /var/www/rt/config.php >/dev/null
+          sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=/var/www/rt --passphrase-file="$RUNNER_TEMP/offline/passphrase"
+      - name: The root-owned tools refresh themselves from a commit id, on a standard install and from another account's repository
+        run: |
+          app=/var/www/rt   # as in tests/drill/lib.sh
+          sha="$(sudo -u www-data git -C "$app" rev-parse HEAD)"
+          sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir="$app" --refresh-tooling --trust-commit="$sha"
+          sudo env RIVETIT_DISPOSABLE=1 bash tests/deploy_refresh_other_owner.sh
+      - name: Carry what was kept off the server to the new one
+        run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-offline
+          path: offline.tar
+          retention-days: 1
+
+  new-server:
+    needs: old-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [script-archive, script-zip, one-command, wizard-zip]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drill-offline
+      - name: Restore onto this empty machine
+        run: |
+          sudo tar -C /root -xf offline.tar
+          sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" DRILL_BACKUP_CODE=this DRILL_BACKUP_SHA="$(git rev-parse HEAD)" tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
+
+  # The device history in PostgreSQL: a real server, a new empty one, every restore path.
+  postgres-old-server:
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { code: this, ref: '' }
+          - { code: released, ref: production }
+          - { code: beta, ref: beta }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.ref != ''
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.refs.outputs[matrix.ref] }}
+          path: oldcode
+      - name: install.sh, PostgreSQL store with history, both kinds of backup
+        run: |
+          src=""
+          if [ -d oldcode ]; then mv oldcode "$RUNNER_TEMP/oldcode"; src="$RUNNER_TEMP/oldcode"; fi
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$src" DRILL_GRANT="${{ matrix.code == 'released' && '1' || '0' }}" DRILL_CODE="${{ matrix.code }}" DRILL_SHA="$(git -C "${src:-.}" rev-parse HEAD)" tests/drill/postgres.sh old "$RUNNER_TEMP/offline"
+      - name: Carry what was kept off the server to the new one
+        run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-postgres-${{ matrix.code }}
+          path: offline.tar
+          retention-days: 1
+
+  postgres-new-server:
+    needs: [refs, postgres-old-server]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { code: this, how: archive }
+          - { code: this, how: zip }
+          - { code: this, how: wizard }
+          - { code: released, how: zip }
+          - { code: beta, how: zip }
+          # released deploy/backup.sh cannot back up a PostgreSQL store, so released and beta are restored from the in-app zip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.code != 'this'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ matrix.code == 'released' && needs.refs.outputs.production || needs.refs.outputs.beta }}
+          path: oldcode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drill-postgres-${{ matrix.code }}
+      - name: Restore (${{ matrix.how }}, backup made by ${{ matrix.code }})
+        run: |
+          sudo tar -C /root -xf offline.tar
+          made="$(git rev-parse HEAD)"; [ ! -d oldcode ] || made="$(git -C oldcode rev-parse HEAD)"
+          sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" DRILL_BACKUP_CODE="${{ matrix.code }}" DRILL_BACKUP_SHA="$made" tests/drill/postgres.sh ${{ matrix.how }} /root/offline
+
+  # What works TODAY with the released code on both servers (backups cannot move to a server with another database user).
+  released-old-server:
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        dbuser: ['', 'legacy_app']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.refs.outputs.production }}
+          path: released
+      - name: Released install.sh, the grant, data, both kinds of backup
+        run: |
+          mv released "$RUNNER_TEMP/released"
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 DRILL_CODE=released DRILL_SHA="$(git -C "$RUNNER_TEMP/released" rev-parse HEAD)" DRILL_DBUSER="${{ matrix.dbuser }}" tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+          sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-released-${{ matrix.dbuser || 'plain' }}
+          path: offline.tar
+          retention-days: 1
+          overwrite: true
+
+  released-new-server:
+    needs: [refs, released-old-server]
+    if: always() && !cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { how: same-db-name, backup: plain }
+          - { how: zip-other-name, backup: plain }
+          - { how: different-db-user, backup: legacy_app }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.refs.outputs.production }}
+          path: released
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drill-released-${{ matrix.backup }}
+      - name: Released scripts (${{ matrix.how }})
+        run: |
+          mv released "$RUNNER_TEMP/released"
+          sudo tar -C /root -xf offline.tar
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 DRILL_CODE=released DRILL_SHA="$(git -C "$RUNNER_TEMP/released" rev-parse HEAD)" DRILL_BACKUP_CODE=released DRILL_BACKUP_SHA="$(git -C "$RUNNER_TEMP/released" rev-parse HEAD)" tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
+
+  restore-safety-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [it_rt9_restore_server, it_rt6_restore_server, it_rt5_dump_import, it_rt_delta10_dump_preflight]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: mysqli, openssl, mbstring, gd, curl, zip, intl
+      - name: Install MariaDB and tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-server rsync redis-server
+          sudo systemctl stop mariadb 2>/dev/null || true
+          sudo aa-disable /usr/sbin/mariadbd 2>/dev/null || sudo apparmor_parser -R /etc/apparmor.d/mariadbd 2>/dev/null || true
+          docker pull -q mariadb:11
+      # The tests run as an ordinary user (their private MariaDB uses socket authentication for it); their root-only checks run inside docker.
+      - name: Run the test
+        shell: bash   # pipefail: the test's exit code, not tee's
+        run: |
+          if [ "${{ matrix.test }}" = it_rt_delta10_dump_preflight ]; then
+            d=$(mktemp -d /tmp/d10.XXXXXX); mariadb-install-db --no-defaults --datadir=$d/data --auth-root-authentication-method=normal >/dev/null
+            mariadbd --no-defaults --datadir=$d/data --socket=$d/s.sock --skip-networking >$d/log 2>&1 &
+            for _ in $(seq 1 60); do mariadb --no-defaults -S $d/s.sock -uroot -e 'SELECT 1' >/dev/null 2>&1 && break; sleep 1; done
+            mariadb --no-defaults -S $d/s.sock -uroot -e "CREATE DATABASE d10_scratch; CREATE USER 'd10'@'localhost' IDENTIFIED BY 'd10-scratch'; GRANT ALL ON d10_scratch.* TO 'd10'@'localhost'"
+            export DSC_SOCK=$d/s.sock DSC_DB=d10_scratch DSC_USER=d10 DSC_PASS=d10-scratch RIVETIT_KEYFILE=$d/keys.json
+          fi
+          # run the file directly so a failure shows every line, not just the runner's tail; a SKIP line still fails the job
+          bash tests/${{ matrix.test }}.sh 2>&1 | tee /tmp/test.log
+          ! grep -qE "^[[:space:]]*SKIP" /tmp/test.log

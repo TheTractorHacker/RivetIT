@@ -198,7 +198,7 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   php -r '$f=fopen($argv[1],"w"); fwrite($f,"CREATE TABLE s (a int, b text) ENGINE=InnoDB;\n"); for($i=0;$i<300000;$i++){ fwrite($f,"INSERT INTO s VALUES ($i, \x27".str_repeat("x",200)."\x27);\n"); } fclose($f);' "$T/slow.sql"
   # (a fresh bash, like the restore scripts: the EXIT trap that runs the cleanup hooks is not inherited by a ( ) subshell)
   bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$T/slow.sql" "$DB" >/dev/null 2>&1 & p=$!
-  seen=""; for _ in $(seq 1 60); do seen="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")"; [[ -n "$seen" ]] && break; sleep 0.25; done
+  seen=""; for _ in $(seq 1 720); do kill -0 "$p" 2>/dev/null || break; seen="$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")"; [[ -n "$seen" ]] && break; sleep 0.25; done
   [[ -n "$seen" ]] && ok "the throwaway schema exists while the import runs" || bad "never saw the throwaway schema"
   kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 1
   [[ -z "$(mariadb -S "$D2/s.sock" -uroot -N -e "SHOW DATABASES LIKE 'rcheck\\_%'")" ]] && ok "after SIGTERM no throwaway schema remains" || bad "schema left after SIGTERM"
@@ -223,7 +223,7 @@ if command -v mariadbd >/dev/null && command -v mariadb-install-db >/dev/null; t
   rc="$(RESTORE_SKIP_TEST_IMPORT=1 runb "$T/trunc.sql")"; [[ "$rc" == 0 ]] && grep -q "skipped on request" "$T/out" && ok "--skip-test-import skips it on purpose, with a warning" || bad "skip flag (rc=$rc)"
   # SIGTERM while the temporary server is up removes it
   bash -c 'source "$1/deploy/lib/common.sh"; mysql_require_sandbox; sql_dump_preflight "$2" "$3" "$4"' _ "$ROOT" "$T/d.cnf" "$T/slow.sql" "$DB" >/dev/null 2>&1 & p=$!
-  for _ in $(seq 1 120); do [[ -n "$(leftover)" ]] && break; sleep 0.25; done
+  for _ in $(seq 1 720); do kill -0 "$p" 2>/dev/null || break; [[ -n "$(leftover)" ]] && break; sleep 0.25; done
   [[ -n "$(leftover)" ]] && ok "the temporary server directory exists while the run is going" || bad "never saw the temporary directory"
   sleep 4; kill -TERM $p 2>/dev/null; wait $p 2>/dev/null; sleep 2
   [[ -z "$(leftover)" ]] && ok "after SIGTERM the temporary server and its files are gone" || bad "left after SIGTERM: $(leftover)"

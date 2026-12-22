@@ -308,6 +308,7 @@ restore_defaults_file() {
 host=${DB_HOST}
 user=${DB_USER}
 password=${DB_PASS}
+$(rivetit_server_options)
 EOF
 }
 
@@ -369,27 +370,7 @@ restore_postgres() {
     local dump_file="${EXTRACT_DIR}/${member}"
     [[ -f "${dump_file}" ]] || die "The manifest names a PostgreSQL dump member (${member}) but it is not inside the archive. The restore stopped before touching PostgreSQL; the control database has already been imported."
 
-    announce "This backup includes an RMM PostgreSQL dump (${member}). Restoring it into the RMM PostgreSQL store."
-    local env_lines
-    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
-        die "Could not read the RMM PostgreSQL connection from the restored control database (pg_dump_env.php failed); see its stderr above. The control database was restored; PostgreSQL was not."
-    fi
-    if [[ -z "${env_lines}" ]]; then
-        die "The manifest says this backup includes a PostgreSQL dump, but the restored control database's data store setting is not 'postgres'. Investigate before trusting this restore (the setting may have changed between the backup and this archive, or the restore target is wrong)."
-    fi
-    # Root runs the root-owned copy of the restore script with values from the web user's helper, validated (no eval, no path from the app).
-    local pgscript
-    pgscript="$(rivetit_rmm_script rmm-postgres-restore.sh)" || die "No trusted rmm-postgres-restore.sh; the control database was restored, PostgreSQL was not."
-    info "Restoring into the RMM PostgreSQL store (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
-    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" bash "${pgscript}" < "${dump_file}" )
-    local rc=$?
-    [[ ${rc} -eq 0 ]] || die "rmm-postgres-restore.sh failed (exit ${rc}, see above). The control database has already been imported; PostgreSQL may now be partially restored. Fix the cause and re-run restore.sh, or restore PostgreSQL by hand from ${dump_file}."
-    success "RMM PostgreSQL store restored."
-
-    info "Reconciling the control database against the restored PostgreSQL store (read-only)..."
-    if ! as_app_user "${APP_DIR}" php "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-store-verify.php" --bootstrap="${APP_DIR}/includes/rmm_store_cli_bootstrap.php"; then
-        warn "rmm-store-verify.php reported findings (see above) or could not run - review them before trusting the RMM history (orphan rows, ledger drift and a hot store older/newer than the control database are all explained in docs/rmm/POSTGRES.md section 8.6). This does NOT fail the restore: both databases are already restored."
-    fi
+    rivetit_restore_postgres "${dump_file}"
 }
 
 main() {
@@ -415,6 +396,9 @@ main() {
     decrypt_and_extract
     read_manifest
     # Every check comes before the first change.
+    if grep -qs '"rmm_postgres_member"' "${EXTRACT_DIR}/backup-manifest.json" || compgen -G "${EXTRACT_DIR}/rmm-postgres*.dump" >/dev/null; then
+        rivetit_require_postgres_restore
+    fi
     rivetit_work_dir
     rivetit_prepare_dump "${SQL_FILE}" "${RIVETIT_WORK_DIR}"
     SQL_FILE="${RIVETIT_WORK_DIR}/restore.prepared"

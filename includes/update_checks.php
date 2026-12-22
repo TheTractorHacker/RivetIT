@@ -244,11 +244,42 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
 }
 
 /**
+ * What an administrator runs (in a root shell) to install or refresh the root-owned tools and point the backup units at them. Nothing in it is
+ * run from this web folder, and the commit id is the one the operator reads on the release page.
+ */
+function trustedToolingCommands(string $webUser, string $appDir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+{
+    $app = escapeshellarg($appDir);
+    if (is_file("$copy/update.sh")) {
+        return "$copy/update.sh --app-dir=$app --refresh-tooling --trust-commit=<commit id from the release page>\n"
+            . "$copy/install-trusted-tooling.sh --repoint-units\nsystemctl daemon-reload";
+    }
+
+    return "d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git \"\$d\" && git -C \"\$d\" checkout -q <commit id from the release page>\n"
+        . "bash \"\$d\"/deploy/install-trusted-tooling.sh --web-user=" . escapeshellarg($webUser) . " --app-dir=$app --repoint-units\nsystemctl daemon-reload";
+}
+
+/**
  * HTML warning while the root-owned copy of deploy/ (deploy/install-trusted-tooling.sh) differs from the app's own: updating the app does not
  * refresh it, so the restore tool in it stays old. '' when there is no copy or it matches; a copy this user cannot read is one to check.
  */
-function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/rivetit/deploy', bool $postgres = false): string
 {
+    // The RMM PostgreSQL scripts sit next to deploy/ in the root-owned folder; without them a PostgreSQL install makes no backup at all.
+    $rmm = '';
+    if ($postgres && (file_exists($copy) || file_exists(dirname($copy)))) {
+        foreach (['rmm-postgres-backup.sh', 'rmm-postgres-restore.sh'] as $name) {
+            $installed = dirname($copy) . "/rmm/$name";
+            $shipped = "$dir/vendor/rivet/rivet-core/scripts/$name";
+            if (!is_file($installed) || (is_file($shipped) && hash_file('sha256', $shipped) !== @hash_file('sha256', $installed))) {
+                $command = 'sudo ' . $copy . '/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>';
+                $rmm = '<div class="alert alert-danger">The PostgreSQL scripts in the root-owned tools are missing or older than the app. Until they are installed, the backup taken by update.sh before an update, a restore run as root, and backups run by root timers fail. Backups made by the app (Admin &gt; Backup and its schedule) are not affected. '
+                    . 'Take the commit id from the RivetCore release page and run: <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+                break;
+            }
+        }
+    }
+
     if (!file_exists($copy) && !file_exists(dirname($copy))) {
         return '';
     }
@@ -257,14 +288,27 @@ function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/riveti
         $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
             static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
         if (!$old) {
-            return '';
+            return $rmm;
         }
         $text = 'The restore tool on this server is older than the app. Take the commit id of this release from the release page on GitHub (not from this server) and run:';
     } elseif (is_readable(dirname($copy)) && !file_exists($copy)) {
-        return '';
+        return $rmm;
     }
     // Only the root-owned copy is run, and the operator brings the commit id: nothing this page could be changed to say is executed.
     $command = 'sudo ' . $copy . '/update.sh --app-dir=' . escapeshellarg($dir) . ' --refresh-tooling --trust-commit=<commit id from the release page>';
 
-    return '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+    return $rmm . '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+}
+
+/** Whether the RMM data store is PostgreSQL; false when that cannot be read. */
+function trustedToolingNeedsPostgres(?mysqli $mysqli): bool
+{
+    if ($mysqli === null || !function_exists('rivetRmmModule')) {
+        return false;
+    }
+    try {
+        return rivetRmmModule($mysqli)->settings()->dataStore() === \RivetCore\Rmm\Store\RmmDataStoreKind::POSTGRES;
+    } catch (\Throwable $e) {
+        return false;
+    }
 }
