@@ -111,7 +111,7 @@ foreach ([
     "CREATE TABLE clients (client_id int, client_name varchar(200), client_created_at datetime, client_archived_at datetime)",
     "CREATE TABLE locations (location_id int, location_client_id int, location_name varchar(200), location_archived_at datetime)",
     "CREATE TABLE assets (asset_id int, asset_client_id int, asset_location_id int, asset_type varchar(100), asset_name varchar(200), asset_status varchar(100), asset_created_at datetime, asset_archived_at datetime)",
-    "CREATE TABLE ticket_statuses (ticket_status_id int, ticket_status_name varchar(100))",
+    "CREATE TABLE ticket_statuses (ticket_status_id int, ticket_status_name varchar(100), ticket_status_parked tinyint NOT NULL DEFAULT 0)",
     "CREATE TABLE tickets (ticket_id int, ticket_client_id int, ticket_location_id int, ticket_asset_id int, ticket_priority varchar(20), ticket_status int, ticket_closed_at datetime, ticket_resolved_at datetime,
         ticket_created_at datetime, ticket_first_response_at datetime, ticket_counts_sla tinyint, ticket_sla_response_due datetime, ticket_sla_resolution_due datetime, ticket_sla_response_met tinyint, ticket_sla_resolution_met tinyint,
         ticket_csat_rating int, ticket_archived_at datetime)",

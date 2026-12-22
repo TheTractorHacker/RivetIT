@@ -268,7 +268,7 @@ $ok(secSetting('mfa_policy_since') !== '' && abs(strtotime(secSetting('mfa_polic
 $ok((int) $one("SELECT COUNT(*) FROM audit_events WHERE event_type='settings.security_policy_changed'") === 1, 'and the change is audited');
 $ba->go('POST', '/admin/post.php', ['csrf_token' => $mc[1], 'edit_security_policy' => '1', 'mfa_policy' => 'bogus', 'mfa_grace_days' => '-3', 'password_min_length' => '2', 'session_idle_minutes' => '0', 'vault_stepup_minutes' => '99999', 'vault_reveal_limit' => '0'], ['Referer: ' . $base . '/admin/settings_security.php']);
 secSettingsAll($db, true);
-$ok(secSetting('mfa_policy') === 'off' && secSettingInt('mfa_grace_days') === 0 && secSettingInt('password_min_length') === 8 && secSettingInt('session_idle_minutes') === 5 && secSettingInt('vault_stepup_minutes') === 1440 && secSettingInt('vault_reveal_limit') === 1, 'out-of-range values are clamped');
+$ok(secSetting('mfa_policy') === 'off' && secSettingInt('mfa_grace_days') === 0 && secSettingInt('password_min_length') === 12 && secSettingInt('session_idle_minutes') === 5 && secSettingInt('vault_stepup_minutes') === 1440 && secSettingInt('vault_reveal_limit') === 1, 'out-of-range values are clamped');
 // the login key secret is stored wrapped
 $ba->go('POST', '/admin/post.php', ['csrf_token' => $mc[1], 'edit_security_settings' => '1', 'config_login_message' => '', 'config_login_key_required' => '0', 'config_login_key_secret' => 'MYKEY123', 'config_login_remember_me_expire' => '30', 'config_login_session_lifetime' => '480', 'config_log_retention' => '0'], ['Referer: ' . $base . '/admin/settings_security.php']);
 $stored = $one("SELECT config_login_key_secret FROM settings WHERE company_id=1");

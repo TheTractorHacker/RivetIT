@@ -1,6 +1,7 @@
 <?php
 
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 
 // deploy/update.sh reload_php_fpm() must reload the unit that is actually running: php<major.minor.patch>-fpm on a PHP built
 // from source (php8.5.12-fpm), php<major.minor>-fpm on a distro package, and say so when neither is active.

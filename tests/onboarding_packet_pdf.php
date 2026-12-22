@@ -1,8 +1,10 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 // CLI-only: php tests/onboarding_packet_pdf.php
 if (PHP_SAPI !== 'cli') { exit(1); }
 require_once __DIR__ . '/../src/Onboarding/PacketRequest.php';
+require_once __DIR__ . '/../src/Onboarding/PacketTemplate.php';
 require_once __DIR__ . '/../src/Onboarding/PacketPdf.php';
 
 use ITFlow\Onboarding\PacketPdf;
@@ -15,7 +17,7 @@ $pw = "P\u{e4}ssw0rd<b>&'\"%";
 $post = [
     'start_date' => '2026-12-01', 'manager_name' => 'Mary Manager',
     'computer' => ['name' => 'Laptop', 'username' => 'jdoe', 'password' => $pw, 'change' => '1'],
-    'email' => ['name' => 'Mail', 'username' => 'jdoe@example.com', 'password' => 'mailpw1', 'change' => '0'],
+    'email' => ['name' => 'jdoe@example.com', 'password' => 'mailpw1', 'change' => '0'],
     'software' => [['name' => 'CRM', 'uri' => 'https://crm.example.com', 'username' => 'jd', 'password' => 'crmpw1', 'note' => 'Ask IT', 'change' => '1']],
 ];
 $req = PacketRequest::fromPost($post);
@@ -114,7 +116,8 @@ foreach ($secrets as $label => $secret) {
 // Usernames print in their own grid cell beside a "Username" label. Match whole text runs ([(<UTF-16BE>)] TJ) so the
 // software username 'jd' cannot pass by matching inside 'jdoe'.
 $run = static fn(string $d, string $s): bool => str_contains($d, '[(' . mb_convert_encoding($s, 'UTF-16BE', 'UTF-8') . ')] TJ');
-check('masked: usernames present', $run($masked, 'Username') && $run($masked, 'jdoe') && $run($masked, 'jdoe@example.com') && $run($masked, 'jd'));
+check('masked: usernames present', $run($masked, 'Username') && $run($masked, 'jdoe') && $run($masked, 'Email') && $run($masked, 'jdoe@example.com') && $run($masked, 'jd'));
+check('the e-mail address prints once, as one "Email" row (not again as a Username)', substr_count($masked, '[(' . mb_convert_encoding('jdoe@example.com', 'UTF-16BE', 'UTF-8') . ')] TJ') === 1);
 check('masked: banner "Passwords and notes hidden in this copy" present', $has($masked, PacketPdf::MASK_NOTE) && PacketPdf::MASK_NOTE === 'Passwords and notes hidden in this copy');
 check('masked: mask glyphs present', $has($masked, PacketPdf::MASK) && PacketPdf::MASK === str_repeat("\u{2022}", 8));
 check('masked: link and heading still print; note text does not, label and stars do', $has($masked, 'https://crm.example.com') && $has($masked, 'Welcome to Acme Corp') && !$has($masked, 'Ask IT') && $has($masked, '********') && $has($masked, 'Notes'));
@@ -138,7 +141,7 @@ $fallback = PacketPdf::render($req, $person, 'Acme Corp', 'help@msp.example', $t
 check('masked + undecodable logo: still masked', str_starts_with($fallback, '%PDF-') && !$has($fallback, 'crmpw1') && !$has($fallback, $pw) && $has($fallback, PacketPdf::MASK_NOTE));
 $withLogoMasked = PacketPdf::render($req, $person, 'Acme Corp', 'help@msp.example', $png, false, true);
 check('masked + valid logo: still masked', str_contains($withLogoMasked, '/Subtype /Image') && !$has($withLogoMasked, 'crmpw1') && !$has($withLogoMasked, $pw));
-check('render keeps BC signature (new param is trailing, optional)', str_contains($__src, 'bool $compress = true, bool $maskPasswords = false): string'));
+check('render keeps BC signature (new param is trailing, optional)', str_contains($__src, 'bool $compress = true, bool $maskPasswords = false, ?string $accentHex = null, array $template = []): string'));
 
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

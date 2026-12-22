@@ -430,3 +430,8 @@ p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .
     .card .table.tk-table .tkt-pill-badge.tk-dot, .card .table.tk-table .tkt-pill-badge.tk-person { max-width: 7.25rem; overflow: hidden; text-overflow: ellipsis; }
     .card .table.stack-cards > :not(caption) > * > * { padding-left: .35rem; padding-right: .35rem; }
 }
+
+/* Assets: a department, location or name breaks between words, never inside one. (The shared stylesheet allows breaking anywhere inside main, with !important.) */
+@media (min-width: 768px) {
+    main .card .table.assets-table > tbody > tr > td, main .card .table.assets-table > tbody > tr > td :is(div, span, a, button) { overflow-wrap: normal !important; word-break: normal; }
+}

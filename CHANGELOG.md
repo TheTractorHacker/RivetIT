@@ -13,8 +13,23 @@ continues unchanged.
 ### Changed
 - A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
 
+### Fixed
+- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
+
+### Changed
+- A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
+
+### Fixed
+- The configuration change view is readable in light mode; words no longer break mid-way in Security and Assets tables; Link agents waits for a tested connection; filters and the connections table fit a phone.
+
 ### Changed
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
+
+### Fixed
+- A ticket whose vendor is no longer shared with its department can be saved again without changing the vendor.
+
+### Changed
+- Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
 
 ### Fixed
 - On PHP's built-in server (the demo), live update streams no longer hold a worker for a minute and make other requests wait.

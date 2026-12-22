@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Shared central vendors (vendors.vendor_shared, DB 2.6.240), SCRATCH database only (schema from db.sql, no rows copied).
@@ -224,7 +225,7 @@ $ok($one("SELECT config_current_database_version FROM settings LIMIT 1") === '2.
 $q("UPDATE vendors SET vendor_shared = 1 WHERE vendor_id = 30");
 $runStep();
 $ok($db->error === '' && (int) $one("SELECT vendor_shared FROM vendors WHERE vendor_id = 30") === 1, 'running the step again is harmless and keeps a shared flag');
-$ok(str_contains((string) file_get_contents("$root/includes/database_version.php"), '"2.6.240"'), 'LATEST_DATABASE_VERSION is 2.6.240');
+$ok(preg_match('/LATEST_DATABASE_VERSION",\s*"([0-9.]+)"/', (string) file_get_contents("$root/includes/database_version.php"), $lv) === 1 && version_compare($lv[1], '2.6.240', '>='), 'LATEST_DATABASE_VERSION is 2.6.240 or later');
 $ok(str_contains((string) file_get_contents("$root/db.sql"), "`vendor_shared` tinyint(1) NOT NULL DEFAULT 0"), 'db.sql carries the column');
 
 // ---- 7. column absent: nothing errors, nothing is shared

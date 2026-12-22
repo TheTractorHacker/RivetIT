@@ -11,8 +11,10 @@ if (!function_exists('randomString')) { function randomString($n = 32) { return 
 function ticketCategoryApplyOnCategoryChange(...$a) { return []; }
 function ticketBillableOverrideColumnExists($m) { return false; }
 function ticketNotifyHooks(...$a) {}
-$tok = token_get_all((string) file_get_contents(dirname(__DIR__, 2) . '/functions.php'));
-$want = ['ticketReferenceOutsideClient', 'ticketRotateGuestKey', 'ticketRotateClientApprovalKeys', 'ticketDetachTasksFromProject', 'ticketHistoryNote'];   // IT-RT11: the real key rotation (it was a stub returning '')
+// the vendor helpers are lifted too (not required: rtB_stub_ticket.php stubs enforceVendorAssignable(), which the include also declares)
+$tok = token_get_all((string) file_get_contents(dirname(__DIR__, 2) . '/functions.php') . '?>' . (string) file_get_contents(dirname(__DIR__, 2) . '/includes/vendor_sharing.php'));
+$want = ['ticketReferenceOutsideClient', 'ticketRotateGuestKey', 'ticketRotateClientApprovalKeys', 'ticketDetachTasksFromProject', 'ticketHistoryNote',
+    'vendorSharedColumnExists', 'vendorSqlPrefix', 'vendorSharedCentralSql', 'vendorVisibleSql', 'vendorAssignableToClient'];   // IT-RT11: the real key rotation (it was a stub returning '')
 for ($i = 0, $N = count($tok); $i < $N; $i++) {
     if (!is_array($tok[$i]) || $tok[$i][0] !== T_FUNCTION) { continue; }
     $j = $i + 1; while (is_array($tok[$j]) && $tok[$j][0] === T_WHITESPACE) { $j++; }

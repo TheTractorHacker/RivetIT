@@ -69,7 +69,8 @@ $db->query("SET SESSION sql_mode=''");
 $q = fn (string $sql) => $db->query($sql);
 $one = fn (string $sql) => ($r = $db->query($sql)) ? ($r->fetch_row()[0] ?? null) : null;
 foreach (['recurring_tickets', 'tickets', 'email_queue', 'contacts', 'clients', 'app_logs'] as $t) { $q("DELETE FROM $t"); }
-$q("UPDATE settings SET config_enable_cron = 1, config_ticket_next_number = 1 WHERE company_id = 1");
+$q("UPDATE settings SET config_enable_cron = 1, config_ticket_next_number = 1, config_timezone = 'UTC' WHERE company_id = 1");
+$q("SET time_zone = '+00:00'");   // the same "today" as cron.php, which runs on the company clock
 $q("INSERT INTO clients SET client_id = 1, client_name = 'Dept A'");
 $q("INSERT INTO clients SET client_id = 2, client_name = 'Dept B'");
 $q("INSERT INTO contacts SET contact_id = 1, contact_name = 'A One', contact_email = 'a1@example.test', contact_client_id = 1");

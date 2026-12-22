@@ -27,6 +27,6 @@ function rpt_extract_functions(array $names, string $file = __DIR__ . '/../funct
     foreach ($names as $fn) {
         if (function_exists($fn)) continue;
         if (!preg_match('/^function ' . preg_quote($fn, '/') . '\(.*?^}\n/ms', $src, $m)) { echo "FAIL  could not find $fn\n"; exit(1); }
-        eval($m[0]);
+        eval(str_replace('__DIR__', var_export(dirname($file), true), $m[0]));   // the body requires files beside functions.php
     }
 }

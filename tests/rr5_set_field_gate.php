@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';
+// CI-EMPTY-DB: needs a database with no tables (it creates its own)
 /* RR5-2: when the outtake gate blocks the close, the 'Set ticket fields' automation action must not REPORT the status change: not in the change
  * list, the dry-run answer, the internal note, record()/audit, nor the ticket.status_changed / ticket.updated events (which can fire other rules).
  * Other fields in the same rule still apply. Real SetTicketFieldAction against a private scratch DB: DSC_SOCK DSC_DB (contains 'scratch') [DSC_USER=root].

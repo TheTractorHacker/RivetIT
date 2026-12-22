@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /* Onboarding packet: PacketRequest validation. Pure PHP, no DB.  php tests/onboarding_packet_request.php */
 require __DIR__ . '/../src/Onboarding/PacketRequest.php';
@@ -13,7 +14,7 @@ $throws = function (array $post, string $needle = '') {
 
 $base = [
     'computer' => ['username' => 'jdoe', 'password' => 'pc-pass'],
-    'email' => ['username' => 'jdoe@x.test', 'password' => 'mail-pass'],
+    'email' => ['name' => 'jdoe@x.test', 'password' => 'mail-pass'],
     'software' => [['name' => 'CRM', 'username' => 'a', 'password' => 'b'], ['name' => 'ERP', 'username' => 'c', 'password' => 'd']],
     'start_date' => '2026-12-01', 'manager_name' => 'Pat',
 ];
@@ -21,9 +22,11 @@ $r = PacketRequest::fromPost($base);
 $ok(count($r->lines) === 4 && array_column($r->lines, 'kind') === ['computer', 'email', 'software', 'software'], '4 lines in order computer,email,software,software');
 $ok($r->startDate === '2026-12-01' && $r->managerName === 'Pat', 'start date and manager captured');
 
+$ok($r->lines[1]['username'] === 'jdoe@x.test' && $r->lines[1]['password'] === 'mail-pass', 'the e-mail address is the e-mail line\'s username');
+
 $p = $base; $p['email_same'] = '1';
 $r = PacketRequest::fromPost($p);
-$ok($r->lines[1]['kind'] === 'email' && $r->lines[1]['username'] === 'jdoe' && $r->lines[1]['password'] === 'pc-pass', 'email_same copies computer username/password, ignores posted email password');
+$ok($r->lines[1]['kind'] === 'email' && $r->lines[1]['username'] === 'jdoe@x.test' && $r->lines[1]['password'] === 'pc-pass', 'email_same copies the computer password (the address stays the username), ignores posted email password');
 
 $p = $base; $p['computer']['change'] = '0'; $p['email']['save'] = '1';
 $r = PacketRequest::fromPost($p);
