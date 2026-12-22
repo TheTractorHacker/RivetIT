@@ -343,6 +343,16 @@ run_git_pull() {
     fi
 }
 
+# run_preflight(): the database account must be able to take the update (RivetCore's reporting views need CREATE VIEW). Nothing changes
+# before it passes; the check and the exact GRANT it prints live in includes/db_privileges.php.
+run_preflight() {
+    grep -q "preflight" "${APP_DIR}/scripts/update_cli.php" || return 0
+    announce "Checking that the database account can take this update."
+    if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --preflight; then
+        die "Update stopped by the pre-update check (see above). No app file and no database was changed."
+    fi
+}
+
 run_db_migrations() {
     announce "Running scripts/update_cli.php --update_db as ${OWNER}."
     if ! sudo -u "${OWNER}" env "${GIT_SAFE_ENV[@]}" php "${APP_DIR}/scripts/update_cli.php" --update_db; then
@@ -494,13 +504,13 @@ main() {
 
     info "=== RivetIT update starting for ${APP_DIR} ==="
 
-    run_pre_update_backup
-
     # OWNER is intentionally a plain (non-local) global here, set by
     # determine_owner() and read by every run_*() step below — same
     # single-script "populated later in main()" convention install.sh uses
     # for DB_PASSWORD, not a scoping accident.
     determine_owner
+    run_preflight
+    run_pre_update_backup
     ignore_git_filemode "${APP_DIR}" "${OWNER}"
 
     run_git_pull

@@ -118,6 +118,12 @@ if (isset($_GET['update'])) {
         redirect();
     }
 
+    require_once __DIR__ . '/../../includes/db_privileges.php';
+    if (($db_problem = dbPrivilegeProblem($mysqli)) !== '') {
+        flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES) . '</pre>', 'error');
+        redirect();
+    }
+
     if (($backup_error = update_pre_backup()) !== null) {
         flash_alert($backup_error, 'error');
         redirect();
@@ -167,6 +173,12 @@ if (isset($_GET['update_db'])) {
     validateCSRFToken($_GET['csrf_token'] ?? '');
 
     //validateAdminRole(); // Old function
+
+    require_once __DIR__ . '/../../includes/db_privileges.php';
+    if (($db_problem = updatePreflight($mysqli, dirname(__DIR__, 2), true)) !== '') {
+        flash_alert('<pre class="small mb-0" style="white-space:pre-wrap">' . htmlspecialchars($db_problem, ENT_QUOTES) . '</pre>', 'error');
+        redirect();
+    }
 
     if (($backup_error = update_pre_backup(true)) !== null) {
         flash_alert($backup_error, 'error');
