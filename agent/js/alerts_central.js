@@ -20,9 +20,50 @@
         }).then(function (r) { return r.json().catch(function () { return { success: false, error: 'Unexpected answer from the server.' }; }); });
     }
 
-    function done(rowId) {
+    // The four count tiles are, in order: new, critical + error still new, acknowledged, resolved (agent/alerts.php).
+    function tile(position, delta) {
+        var box = document.querySelector('.rmmx-kpis .rmmx-kpi:nth-child(' + position + ')');
+        var value = box && box.querySelector('.rmmx-kpi-value');
+        if (!value) { return; }
+        var n = Math.max(0, (parseInt(value.textContent, 10) || 0) + delta);
+        value.textContent = String(n);
+        box.classList.toggle('is-zero', n === 0);
+    }
+
+    // The sidebar badge counts open critical and error alerts.
+    function badge(delta) {
+        var el = document.querySelector('a.nav-link[href="/agent/alerts.php"] .badge');
+        if (!el || !el.firstChild) { return; }
+        var n = Math.max(0, (parseInt(el.firstChild.textContent, 10) || 0) + delta);
+        el.firstChild.textContent = String(n);
+        el.hidden = n === 0;
+    }
+
+    // Say what happened at once: the row's state and the counts, so nobody taps a second time because it still says "New".
+    function relabel(row, action) {
+        var next = action === 'acknowledge' ? 'acknowledged' : action === 'resolve' ? 'resolved' : '';
+        var cell = row.querySelector('.al-state'), label = cell && cell.querySelector('.rmmx-state');
+        if (!next || !label) { return; }
+        var was = label.textContent.trim().toLowerCase();
+        if (was === next) { return; }
+        label.textContent = next === 'acknowledged' ? 'Acknowledged' : 'Resolved';
+        label.className = 'rmmx-state rmmx-tone-' + (next === 'acknowledged' ? 'warn' : 'ok');
+        if (was === 'new') {
+            tile(1, -1);
+            if (row.classList.contains('rmmx-sev-critical') || row.classList.contains('rmmx-sev-error')) { tile(2, -1); badge(-1); }
+        } else if (was === 'acknowledged') { tile(3, -1); }
+        tile(next === 'acknowledged' ? 3 : 4, 1);
+        var gone = next === 'acknowledged' ? '[data-alert-action="acknowledge"]' : '[data-alert-action="acknowledge"], [data-alert-action="resolve"]';
+        Array.prototype.forEach.call(row.querySelectorAll(gone), function (b) { b.remove(); });
+    }
+
+    function done(rowId, action) {
         var row = document.getElementById('alert-row-' + rowId);
-        if (row) { row.classList.add('is-done'); var c = row.querySelector('.alert-chk'); if (c) { c.checked = false; c.disabled = true; } }
+        if (row) {
+            relabel(row, action);
+            row.classList.add('is-done');
+            var c = row.querySelector('.alert-chk'); if (c) { c.checked = false; c.disabled = true; }
+        }
         updateBar();
     }
 
@@ -42,7 +83,7 @@
             if (d.success) {
                 if (d.vendor_warning) { RivetDialog.alert('Updated here, but not synced to the RMM: ' + d.vendor_warning); }
                 if (d.redirect) { window.location.href = d.redirect; return; }
-                done(rowId);
+                done(rowId, action);
             } else {
                 el.disabled = false;
                 RivetDialog.alert('Failed: ' + (d.error || 'Unknown error'));
@@ -67,7 +108,7 @@
                 var c = queue.shift();
                 try {
                     var d = await request(c.dataset.source, c.dataset.id, action);
-                    if (d.success) { done(c.dataset.row); } else { failed++; var m = d.error || 'Unknown error'; errors[m] = (errors[m] || 0) + 1; }
+                    if (d.success) { done(c.dataset.row, action); } else { failed++; var m = d.error || 'Unknown error'; errors[m] = (errors[m] || 0) + 1; }
                 } catch (err) { failed++; errors['The request did not complete.'] = (errors['The request did not complete.'] || 0) + 1; }
             }
         }

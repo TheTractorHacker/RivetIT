@@ -574,10 +574,12 @@ tests/it_ticket_reply_view_test.php
 tests/it_table_words_test.php
 tests/it_ticket_list_row_test.php
 tests/it_asset_tabbar_test.php
+tests/it_api_report_scope_test.php
 tests/it_patching_layout_test.php
 tests/it_portal_home_test.php
 tests/it_alerts_phone_test.php
 tests/it_ticket_phone_test.php
+tests/it_ticket_access_test.php
 tests/it_departments_phone_test.php
 tests/it_dashboard_phone_test.php
 tests/it_dead_ends_test.php

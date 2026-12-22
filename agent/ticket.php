@@ -2648,7 +2648,7 @@ if (_tasksList) new Sortable(_tasksList, {
 </script>
 
 <?php /* The reply draft: kept until the server says it was stored (js/ticket_draft.js, agent/post/ticket.php). */ ?>
-<script src="/js/ticket_draft.js?v=<?= filemtime($_SERVER['DOCUMENT_ROOT'] . '/js/ticket_draft.js') ?>" data-ticket="<?= $ticket_id ?>" data-saved="<?= htmlspecialchars(json_encode(array_values($_SESSION['ticket_reply_saved'] ?? [])), ENT_QUOTES) ?>"></script>
+<script src="/js/ticket_draft.js?v=<?= filemtime($_SERVER['DOCUMENT_ROOT'] . '/js/ticket_draft.js') ?>" data-ticket="<?= $ticket_id ?>" data-user="<?= (int) $session_user_id ?>" data-saved="<?= htmlspecialchars(jsonForScript(array_values($_SESSION['ticket_reply_saved'] ?? [])), ENT_QUOTES) ?>"></script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
 // Insert canned response into the reply editor
 $(document).on('click', '.insert-canned-response', function(e) {

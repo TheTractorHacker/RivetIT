@@ -6,7 +6,16 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- API reports follow the same department access as the pages.
+- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
+- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
+
 ### Changed
+- Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
+- Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
+- Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.
+- Phone fixes: the ticket subject sits beside its number, empty contact dashes are gone, software assignment rows stack like the other software tables, and dashboard panels with nothing to show take one line.
 - Employee portal: the top bar fits any width (what does not fit is under More, the account menu always shows). Home starts with How can we help, then what waits for you, your tickets and devices; empty sections are one line. Tables in articles keep addresses and codes whole and scroll in their own box.
 - Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
 - New page: what to do when the server is gone (docs/RECOVER_A_LOST_SERVER.md), linked from Admin > Backup.

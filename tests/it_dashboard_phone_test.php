@@ -15,7 +15,7 @@ $check = static function (bool $ok, string $what) use (&$fail): void {
 
 $check(strpos($page, "isset(\$_GET['needs'])") < strpos($page, 'require_once "includes/inc_all.php";') && str_contains($page, 'if (!box || asked || !phone.matches)'), 'the block is a separate request, made only on a phone');
 $check(str_contains($needs, "lookupUserPermission('module_support') >= 1") && str_contains($needs, "lookupUserPermission('module_rmm_alerts') >= 1"), 'tiles need the same modules as their lists');
-$check(str_contains($needs, 'ticketNotParkedSql($mysqli)') && str_contains($needs, 'ticket_client_id IN (0,'), 'ticket counts leave out parked tickets and follow department access, like the list');
+$check(str_contains($needs, 'ticketNotParkedSql($mysqli)') && str_contains($needs, 'ticketAccessSql()'), 'ticket counts leave out parked tickets and follow department access, like the list');
 $check(str_contains($page, "classList.add('dash-extra')"), 'long lists are cut with a class, not removed');
 
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
