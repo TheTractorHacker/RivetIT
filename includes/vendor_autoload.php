@@ -9,6 +9,7 @@ require_once __DIR__ . '/composer_install.php';
 if (rivetit_autoload_problem(dirname(__DIR__)) === '') {
     try {
         require_once dirname(__DIR__) . '/vendor/autoload.php';
+        define('RIVETIT_VENDOR_LOADED', true);
 
         return;
     } catch (\Throwable $e) {

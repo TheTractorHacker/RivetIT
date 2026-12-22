@@ -132,14 +132,13 @@ if (isset($options['update']) || isset($options['force_update'])) {
 if (isset($options['update_db'])) {
     // Before any database step: the RivetCore on disk must be the one this code was built for.
     require_once __DIR__ . '/../includes/composer_install.php';
-    $core_problem = rivetit_autoload_problem(dirname(__DIR__)) !== ''
-        ? 'The PHP packages are incomplete. Run "php scripts/update_cli.php --update" first.'
+    $core_problem = !defined('RIVETIT_VENDOR_LOADED')
+        ? 'The PHP packages could not be loaded. Run "php scripts/update_cli.php --update", then run this again.'
         : rivetit_core_version_problem(dirname(__DIR__));
     if ($core_problem !== '') {
         fwrite(STDERR, "The database was not updated. " . $core_problem . "\n");
         exit(1);
     }
-    require_once __DIR__ . '/../vendor/autoload.php';
 
     require_once "../includes/database_version.php";
 
