@@ -1922,12 +1922,15 @@ rivetit_ensure_app_grants() {
     fi
 }
 
-# rivetit_prepare_uploads DIR WORKDIR: decides, on the unpacked private copy and before anything is changed, which uploads are restored: nothing
-# that could run, and no guard file from the archive. Sets RIVETIT_SKIPPED_UPLOADS; the known guards go to WORKDIR/upload-guards.json.
+# rivetit_prepare_uploads DIR WORKDIR: decides, on the unpacked private copy and before anything is changed, which uploads are restored (by name
+# only): files that could run go to a root-only quarantine folder next to the restore log (${LOG_FILE}), not into uploads/. Guard files from the
+# archive are not used. Sets RIVETIT_SKIPPED_UPLOADS and RIVETIT_QUARANTINE_DIR; the known guards go to WORKDIR/upload-guards.json.
 RIVETIT_SKIPPED_UPLOADS=""
+RIVETIT_QUARANTINE_DIR=""
 rivetit_prepare_uploads() {
     [[ -d "$1" && ! -L "$1" ]] || die "uploads in the backup is not a directory. Nothing was changed."
-    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json")" \
+    RIVETIT_QUARANTINE_DIR="${LOG_FILE%.log}-quarantine/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    RIVETIT_SKIPPED_UPLOADS="$(php "${_COMMON_LIB_DIR}/upload_guard.php" sanitize "$1" "$2/upload-guards.json" "${RIVETIT_QUARANTINE_DIR}")" \
         || die "Could not check the uploads in the backup (see above). Nothing was changed: the database and uploads/ are as they were."
     rivetit_report_skipped_uploads
 }
@@ -1935,9 +1938,21 @@ rivetit_prepare_uploads() {
 rivetit_report_skipped_uploads() {
     [[ -n "${RIVETIT_SKIPPED_UPLOADS}" ]] || return 0
     local name reason
+    warn "Not put back into uploads/, kept in ${RIVETIT_QUARANTINE_DIR} (same relative paths):"
     while IFS=$'\t' read -r name reason; do
-        warn "Not restored from the backup's uploads/: ${name} (${reason})"
+        warn "  ${name} (${reason})"
     done <<< "${RIVETIT_SKIPPED_UPLOADS}"
+}
+
+# rivetit_report_quarantine_records DEFAULTS_FILE DB: which records point at the quarantined files (best effort, after the import).
+rivetit_report_quarantine_records() {
+    [[ -n "${RIVETIT_SKIPPED_UPLOADS}" && -d "${RIVETIT_QUARANTINE_DIR}" ]] || return 0
+    local columns sql name record
+    columns="$(php "${_COMMON_LIB_DIR}/upload_guard.php" columns-query | mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2")" || return 0
+    sql="$(php "${_COMMON_LIB_DIR}/upload_guard.php" records-query "${RIVETIT_QUARANTINE_DIR}" <<< "${columns}")" || return 0
+    mysql --defaults-extra-file="$1" "${MYSQL_SANDBOX_ARGS[@]}" -N -r "$2" <<< "${sql}" | while IFS=$'\t' read -r name record; do
+        warn "  quarantined ${name//[^[:print:]]/?} belongs to ${record}"
+    done || true
 }
 
 # rivetit_write_upload_guards APP_DIR WORKDIR: the guard files (index.php, .htaccess), written by the tooling as the web user after the copy.

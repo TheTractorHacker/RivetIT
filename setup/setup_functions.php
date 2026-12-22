@@ -1248,7 +1248,9 @@ if (!function_exists('extractUploadsZipWithValidationReport')) {
             return ['ok' => true];
         }
         try {
-            return ['ok' => true] + rivetUploadSanitize($rootReal);
+            $quarantine = (string) ($options['quarantine'] ?? setupQuarantineDir());
+
+            return ['ok' => true, 'quarantine' => $quarantine] + rivetUploadSanitize($rootReal, $quarantine);
         } catch (\Throwable $e) {
             return ['ok' => false, 'issues' => [['path' => '(staging)', 'reason' => $e->getMessage()]]];
         }
@@ -1288,6 +1290,49 @@ if (!function_exists('setupRestoreProblems')) {
         $actual = $mysqli->query(rivetSqlObjectsQuery())->fetch_all(MYSQLI_NUM);
 
         return rivetSqlCheck($inventory, $actual, rivetSqlSnapshotObjects($snapshotFile));
+    }
+}
+
+if (!function_exists('setupQuarantineDir')) {
+    /**
+     * Where the wizard (running as the web user) puts files that do not go into uploads/: /var/lib/rivetit/restore-quarantine (made by
+     * deploy/install.sh, mode 0700, outside the web root), else the system temporary folder. Both are outside the web root, so no request
+     * reaches them; the temporary folder may be emptied at a restart, which the restore's message says.
+     */
+    function setupQuarantineDir(string $preferred = '/var/lib/rivetit/restore-quarantine'): string {
+        $base = is_dir($preferred) && is_writable($preferred) ? $preferred : sys_get_temp_dir() . "/rivetit-restore-quarantine";
+
+        return $base . '/' . gmdate('Ymd\THis\Z') . '-' . bin2hex(random_bytes(3));
+    }
+}
+
+if (!function_exists('setupQuarantineReport')) {
+    /** The sentence about files left out of uploads/: where they are and, where the database says so, which record each belongs to. */
+    function setupQuarantineReport(object $mysqli, array $skipped, string $quarantine): string {
+        if (!$skipped) {
+            return '';
+        }
+        $records = [];
+        try {
+            $columns = $mysqli->query(rivetUploadColumnsQuery())->fetch_all(MYSQLI_NUM);
+            if (($sql = rivetUploadRecordsQuery($quarantine, $columns)) !== '') {
+                foreach ($mysqli->query($sql)->fetch_all(MYSQLI_NUM) as [$name, $record]) {
+                    $records[rivetUploadPrintable($name)][] = $record;
+                }
+            }
+        } catch (\Throwable $e) {
+            error_log('Restore: could not look up the records of quarantined files: ' . $e->getMessage());
+        }
+        $lines = [];
+        foreach ($skipped as $name => $reason) {
+            $line = "$name ($reason" . (isset($records[basename($name)]) ? ', record ' . implode(', ', $records[basename($name)]) : '') . ')';
+            error_log("Restore: not put into uploads/: $line; quarantine folder $quarantine");
+            $lines[] = $line;
+        }
+        $temporary = str_starts_with($quarantine, sys_get_temp_dir() . '/') ? ' This is a temporary folder: copy what you need before the server restarts.' : '';
+
+        return ' Not put back into uploads (' . count($lines) . '), kept in ' . $quarantine . ': ' . implode(', ', array_slice($lines, 0, 20))
+            . (count($lines) > 20 ? ', ... (the full list is in the error log)' : '') . '.' . $temporary;
     }
 }
 

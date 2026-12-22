@@ -644,6 +644,7 @@ import_database() {
     else
         success "Database import complete."
     fi
+    rivetit_report_quarantine_records "${defaults_file}" "${DB_NAME}"
 }
 
 # prepare_uploads(): the nested uploads.zip is unpacked and checked BEFORE the database or uploads/ is changed.
