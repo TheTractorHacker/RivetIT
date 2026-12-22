@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Locations: bulk actions no longer carry the fields of the "Use" button for a seen public IP.
 - Security connections: "Save changes" saves the Wazuh connection instead of removing it.
 - API reports follow the same department access as the pages.
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
@@ -20,6 +21,10 @@ continues unchanged.
 - A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
 - Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.
 - E-mail addresses wrap only after "@" or "."; section tabs are one scrolling line on phones; the alert list's row actions are one line on laptop screens.
+<<<<<<< HEAD
+=======
+- API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
+>>>>>>> fix/locations-nested-form
 - Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
 - Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
 - Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.

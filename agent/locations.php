@@ -254,6 +254,7 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
         </form>
         <?php require_once "includes/inc_org_helpers.php"; orgListStyle(); ?>
         <hr>
+        <?php $seen_uses = []; ?>
         <form id="bulkActions" action="post.php" method="post" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?>">
 
@@ -444,7 +445,9 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                                         $wan_n_h = nullable_htmlentities($wan_n);
                                         echo "<div class='small mt-1' title='" . nullable_htmlentities($wan_tip) . " (" . intval($wan_seen[$wan_n]) . " device(s))'><span class='wan-seen " . ($wan_list ? 'wan-seen-diff' : '') . "'><i class='fa fa-fw fa-satellite-dish me-1'></i>Seen: $wan_n_h</span>";
                                         if (lookupUserPermission('module_client') >= 2) {
-                                            echo " <form action='post.php' method='post' class='d-inline ms-1'><input type='hidden' name='csrf_token' value='" . $_SESSION['csrf_token'] . "'><input type='hidden' name='location_id' value='" . $location_id . "'><input type='hidden' name='seen_ip' value='$wan_n_h'><button type='submit' name='use_seen_wan_ip' class='btn btn-sm btn-outline-secondary wan-seen-use'>Use</button></form>";
+                                            // The button belongs to its own form, printed after the bulk form (a form cannot sit inside a form).
+                                            $seen_uses[] = ['location_id' => $location_id, 'ip' => $wan_n_h];
+                                            echo " <button type='submit' form='seenip-" . (count($seen_uses) - 1) . "' name='use_seen_wan_ip' class='btn btn-sm btn-outline-secondary ms-1 wan-seen-use'>Use</button>";
                                         }
                                         echo '</div>';
                                     }
@@ -497,6 +500,13 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                 </table>
             </div>
         </form>
+        <?php foreach ($seen_uses as $i => $use) { ?>
+            <form id="seenip-<?php echo $i; ?>" action="post.php" method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?>">
+                <input type="hidden" name="location_id" value="<?php echo (int) $use['location_id']; ?>">
+                <input type="hidden" name="seen_ip" value="<?php echo $use['ip']; ?>">
+            </form>
+        <?php } ?>
         <?php require_once "../includes/filter_footer.php"; ?>
     </div>
 </div>
