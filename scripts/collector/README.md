@@ -1,5 +1,9 @@
 # RivetIT Windows metrics collector
 
+> **Not available yet.** The server endpoint this script posts to is not released: it has no route, its token table is not
+> part of the database and there is no page to issue tokens (docs/API.md, "Not available yet"). Do not deploy the script;
+> the text below describes how it is meant to work.
+
 `itflow_metrics_collector.ps1` gathers one batch of device metrics from a Windows
 endpoint and POSTs it to RivetIT's device-metrics ingest endpoint. It is designed
 to run as a **Tactical RMM Script Check** on a 300 second interval.

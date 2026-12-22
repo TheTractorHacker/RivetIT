@@ -61,15 +61,24 @@ ensure_upload_dirs() {
 
 install_composer_deps() {
     [[ -f "${APP_DIR}/composer.json" ]] || return 0
+    # The checkout is writable by the web user (a bind mount), so nothing from it runs as root here: PHP and composer run as www-data.
     # vendor/ is always there in a git checkout (some packages are tracked), so ask what is actually installed.
-    local problem
-    problem="$(php -r 'require $argv[1] . "/includes/composer_install.php"; echo rivetit_core_version_problem($argv[1]) . rivetit_packages_unfinished($argv[1]);' -- "${APP_DIR}")"
+    local problem home
+    problem="$(runuser -u www-data -- php -r 'require $argv[1] . "/includes/composer_install.php"; echo rivetit_core_version_problem($argv[1]) . rivetit_packages_unfinished($argv[1]);' -- "${APP_DIR}")"
     [[ -n "${problem}" ]] || return 0
+    if [[ -L "${APP_DIR}/vendor" ]]; then
+        echo "entrypoint: ${APP_DIR}/vendor is a link; not installing packages into it." >&2
+        return 0
+    fi
     echo "entrypoint: ${problem} Running composer install (persists to the bind mount)..."
+    mkdir -p "${APP_DIR}/vendor"
+    chown -R -h www-data:www-data "${APP_DIR}/vendor"
+    home="$(mktemp -d)"
+    chown www-data:www-data "${home}"
     # Not fatal: without a network the site still starts and says on screen that the update is not finished.
-    ( cd "${APP_DIR}" && composer install --no-dev --optimize-autoloader --no-interaction ) \
+    ( cd "${APP_DIR}" && runuser -u www-data -- env COMPOSER_HOME="${home}" composer install --no-dev --no-plugins --no-scripts --optimize-autoloader --no-interaction ) \
         || echo "entrypoint: composer install failed; it is tried again at the next start, or from Administration > Update." >&2
-    chown -R www-data:www-data "${APP_DIR}/vendor"
+    rm -rf "${home:?}"
 }
 
 # restore_from_backup(): the container-first-boot counterpart to

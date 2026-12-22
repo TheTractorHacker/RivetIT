@@ -73,6 +73,9 @@ class MetricRetentionService
     /** Pause between delete batches, microseconds. Lets ingest interleave. */
     public int $chunkPauseMicroseconds = 10000;
 
+    /** How long a cleanup waits for an import or roll-up before it leaves the run to the next one. */
+    public int $lockWaitSeconds = 5;
+
     /** Bytes the cleanup may need per row it still has to remove: the summaries it writes, and the binary log when that is on. */
     private const BYTES_PER_ROW_SUMMARY = 10;
     private const BYTES_PER_ROW_BINLOG = 40;
@@ -168,7 +171,7 @@ class MetricRetentionService
         $this->errors = [];
         $deadline = $started + max(1, $this->timeBudgetSeconds);
 
-        if (!MetricRollupService::lock($this->mysqli, 0)) {
+        if (!MetricRollupService::lock($this->mysqli, $this->lockWaitSeconds)) {
             $raw  = $this->emptyTierResult('raw');
             $hour = $this->emptyTierResult('hour_rollups');
             $raw['reason'] = $hour['reason'] = 'another cleanup or import is running';
