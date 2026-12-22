@@ -11,6 +11,12 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Tickets list on phones: one card per ticket and all filters behind one Filters button that shows how many are on. Search and New ticket stay visible.
+
+### Fixed
+- The Tickets list shows the SLA badge and the Merged label again.
+
+### Changed
 - A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
 
 ### Fixed
