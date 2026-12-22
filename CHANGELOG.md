@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- On PHP's built-in server (the demo), live update streams no longer hold a worker for a minute and make other requests wait.
 - Workflows: the status and type filters work again (their inline handlers were blocked by the security policy).
 
 ### Changed
