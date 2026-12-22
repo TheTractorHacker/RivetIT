@@ -135,28 +135,10 @@ function rivetSecCfgCounts(array $ctx, int $clientId): array
     return ['profiles' => count($c['profiles']), 'approvals' => count($c['pending']), 'deployments' => $active, 'drift' => count($c['drift'])];
 }
 
-/** The status strip of the Configuration pages (kept as the same four chips, now company-wide). */
-function rivetSecCfgSummary(array $ctx, int $clientId): string
-{
-    $n = rivetSecCfgCounts($ctx, $clientId);
-    if ($n['approvals'] + $n['drift'] + $n['deployments'] === 0) {
-        return '';   // nothing waiting: four zeros say nothing
-    }
-    $q = $clientId > 0 ? '?client_id=' . $clientId : '';
-    $base = '/admin/config_';
-
-    return '<div class="secx-strip secx-cfg-strip">'
-        . rivetSecChip('fa-sliders-h', 'Profiles', '<span>' . $n['profiles'] . '</span>', '', $base . 'profiles.php' . $q)
-        . rivetSecChip('fa-check-double', 'Waiting for approval', '<span>' . $n['approvals'] . '</span>' . ($n['approvals'] > 0 ? rivetRmmUiPill('warn', 'Needs a decision') : ''), '', $base . 'approvals.php' . $q)
-        . rivetSecChip('fa-rocket', 'Deployments in progress', '<span>' . $n['deployments'] . '</span>', '', $base . 'deployments.php' . $q)
-        . rivetSecChip('fa-exchange-alt', 'Computers drifted', '<span>' . $n['drift'] . '</span>' . ($n['drift'] > 0 ? rivetRmmUiPill('warn', 'Review') : ''), '', $base . 'drift.php' . $q)
-        . '</div>';
-}
-
-/** A Configuration page header: the tab bar with counts, the title, the status strip. */
+/** A Configuration page header: the tab bar with counts and the title. */
 function rivetSecCfgHead(array $ctx, int $clientId, string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
 {
-    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml) . rivetSecCfgSummary($ctx, $clientId);
+    return rivetSecTabs('configuration', rivetSecCfgCounts($ctx, $clientId)) . rivetSecPageHead($icon, $title, $intro, $actionsHtml);
 }
 
 /** The page title with its first sentence; anything longer opens on request, so the content starts near the top. */
@@ -188,7 +170,7 @@ function rivetSecConnectionNotice(array $ctx): string
     return '<div class="alert alert-warning py-2" role="status">Wazuh is ' . rmmH(strtolower($st['label'])) . ($st['text'] !== '' ? ': ' . rmmH($st['text']) : '.') . '</div>';
 }
 
-/** A Security page header: the tab bar with counts, the title, the status strip. */
+/** A Security page header: the tab bar with counts and the title. */
 function rivetSecHead(array $ctx, string $icon, string $title, string $intro = '', string $actionsHtml = ''): string
 {
     $cid = rivetSecGetClient($ctx);
@@ -370,15 +352,9 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             $dev = (int) ($x['device_id'] ?? 0);
 
             return rivetSecDetailGrid([
-                'Finding' => rmmH((string) $x['title']),
-                'Kind' => rmmH((string) ($x['kind'] ?? '')),
-                'Severity' => rivetSecSevPill((string) $x['severity']),
-                'Status' => rivetSecStatusPill((string) $x['status']) . (!empty($x['status_at']) ? ' <span class="small text-muted">changed ' . rmmxWhen((string) $x['status_at']) . '</span>' : ''),
-                'Found by' => rmmH(rivetSecProvLabel((string) $x['provider'])) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')),
-                'Computer' => $dev > 0 ? rivetSecDeviceLink($devices, $dev) : '',
-                'Department' => rmmH((string) ($clients[(int) $x['client_id']] ?? '')),
+                'Status changed' => !empty($x['status_at']) ? rmmxWhen((string) $x['status_at']) : '',
+                'In the tool' => rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')),
                 'First seen' => rmmxWhen($x['first_seen'] ?? null),
-                'Last seen' => rmmxWhen($x['last_seen'] ?? null),
                 'Tool reference' => ($x['external_id'] ?? '') !== '' ? '<span class="font-monospace small text-break">' . rmmH((string) $x['external_id']) . '</span>' : '',
             ]);
         },
@@ -697,11 +673,9 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         ],
         'extra_chips' => rivetSecDeptChips($clients, $clientId),
         'detail' => static fn (array $x): string => rivetSecDetailGrid([
-            'Computer' => rivetSecDeviceLink($names, (int) $x['device_id']),
-            'Kind' => rmmH(ucfirst((string) $x['kind'])),
             'Requested by' => rmmH(ucfirst((string) ($x['source'] ?? ''))),
-            'Requested' => rmmxWhen($x['requested_at'] ?? null),
-            'Result' => $pill((string) ($x['state'] ?? '')),
+            'Started' => !empty($x['started_at']) ? rmmxWhen($x['started_at']) : '',
+            'Finished' => !empty($x['finished_at']) ? rmmxWhen($x['finished_at']) : '',
             'Files scanned' => ($x['scanned_files'] ?? null) !== null ? (string) (int) $x['scanned_files'] : '',
             'Infected files' => ($x['infected_files'] ?? null) !== null ? (string) (int) $x['infected_files'] : '',
             'Details' => rmmH((string) ($x['summary'] ?? '')),
@@ -753,7 +727,7 @@ function rivetSecCfgProfilesPage(array $ctx, array $clients, int $clientId): str
         'filters' => [
             'provider' => ['label' => 'Tool', 'get' => 'provider', 'label_of' => static fn (string $v): string => rivetSecProvLabel($v)],
             'status' => ['label' => 'State', 'get' => 'status', 'label_of' => static fn (string $v): string => ucfirst($v)],
-            'layer' => ['label' => 'Applies to', 'get' => 'layer', 'label_of' => static fn (string $v): string => ucfirst($v)],
+            'layer' => ['label' => 'Applies to', 'all' => 'Any scope', 'get' => 'layer', 'label_of' => static fn (string $v): string => ucfirst($v)],
         ],
         'extra_chips' => rivetSecDeptChips($clients, $clientId),
         'detail' => static fn (array $p): string => rivetSecDetailGrid([
@@ -765,12 +739,12 @@ function rivetSecCfgProfilesPage(array $ctx, array $clients, int $clientId): str
             'Created' => rmmxWhen($p['created_at'] ?? null),
             'Changed' => rmmxWhen($p['updated_at'] ?? null),
         ], '<h6 class="mt-3">Draft settings</h6><pre class="secx-body">' . rmmH((string) ($p['body'] ?? '')) . '</pre>'),
-        'empty' => ['file-code', 'No profiles yet', $canAny ? 'Create the first one below.' : 'Nothing has been configured yet.'],
+        'empty' => ['file-code', 'No profiles yet', $canAny ? 'Create the first one with New profile below.' : 'Nothing has been configured yet.'],
     ]) . rivetRmmAutoConfirmModal();
     if (!$canAny) {
         return $o;
     }
-    $o .= '<div class="card mt-3"><div class="card-header"><h4 class="card-title mb-0">New profile</h4></div><div class="card-body"><form method="post" action="/agent/post/config_mgmt.php" autocomplete="off">' . rivetRmmAutoHidden($ctx['csrf'], $return)
+    $o .= '<details class="mt-3 secx-new"><summary class="btn btn-primary"><i class="fas fa-plus me-1" aria-hidden="true"></i>New profile</summary><div class="card mt-2"><div class="card-body"><form method="post" action="/agent/post/config_mgmt.php" autocomplete="off">' . rivetRmmAutoHidden($ctx['csrf'], $return)
         . '<input type="hidden" name="action" value="config_profile_create"><div class="row g-3">'
         . '<div class="col-md-3"><label class="form-label" for="np_name">Name</label><input class="form-control" id="np_name" name="name" maxlength="120" required></div>'
         . '<div class="col-md-3"><label class="form-label" for="np_prov">Tool</label><select class="form-select" id="np_prov" name="provider">';
@@ -778,7 +752,7 @@ function rivetSecCfgProfilesPage(array $ctx, array $clients, int $clientId): str
         $o .= '<option value="' . rmmH($id) . '">' . rmmH($label) . '</option>';
     }
     $o .= '</select></div><div class="col-md-3"><label class="form-label" for="np_fmt">Format</label><select class="form-select" id="np_fmt" name="format"><option value="json">JSON</option></select><div class="form-text">ClamAV settings are JSON: {"clamd.MaxThreads": 8}.</div></div>'
-        . '<div class="col-md-3"><label class="form-label" for="np_client">Applies to</label><select class="form-select" id="np_client" name="client_id">';
+        . '<div class="col-md-3"><label class="form-label" for="np_client">Applies to</label><select class="form-select" id="np_client" name="client_id" required><option value="">Choose a department</option>';
     foreach ($clients as $id => $name) {
         if (rivetSecCan($ctx, 'config.edit', (int) $id)) {
             $o .= '<option value="' . (int) $id . '"' . ($id === $clientId ? ' selected' : '') . '>' . rmmH($name) . '</option>';
@@ -786,7 +760,7 @@ function rivetSecCfgProfilesPage(array $ctx, array $clients, int $clientId): str
     }
     $o .= '</select><div class="form-text">The computers of this department.</div></div>'
         . '<div class="col-12"><label class="form-label" for="np_body">Settings</label><textarea class="form-control font-monospace" id="np_body" name="body" rows="8" required>{}</textarea></div></div>'
-        . '<button class="btn btn-primary mt-3"><i class="fas fa-plus me-1" aria-hidden="true"></i>Create draft</button><div class="form-text">Passwords never go in a profile.</div></form></div></div>';
+        . '<button class="btn btn-primary mt-3"><i class="fas fa-plus me-1" aria-hidden="true"></i>Create draft</button><div class="form-text">Passwords never go in a profile.</div></form></div></div></details>';
 
     return $o;
 }
