@@ -72,29 +72,54 @@ jobs:
   postgres-old-server:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { code: this, ref: '' }
+          - { code: released, ref: production }
+          - { code: beta, ref: beta }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.ref != ''
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ matrix.ref }}
+          path: oldcode
       - name: install.sh, PostgreSQL store with history, both kinds of backup
-        run: sudo env GITHUB_ACTIONS=true tests/drill/postgres.sh old "$RUNNER_TEMP/offline"
+        run: |
+          src=""
+          if [ -d oldcode ]; then mv oldcode "$RUNNER_TEMP/oldcode"; src="$RUNNER_TEMP/oldcode"; fi
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$src" DRILL_GRANT="${{ matrix.code == 'released' && '1' || '0' }}" tests/drill/postgres.sh old "$RUNNER_TEMP/offline"
       - name: Carry what was kept off the server to the new one
         run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: drill-postgres
+          name: drill-postgres-${{ matrix.code }}
           path: offline.tar
           retention-days: 1
 
   postgres-new-server:
     needs: postgres-old-server
+    if: always() && !cancelled()
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        how: [archive, zip, wizard]
+        include:
+          - { code: this, how: archive }
+          - { code: this, how: zip }
+          - { code: this, how: wizard }
+          - { code: released, how: zip }
+          - { code: released, how: archive }
+          - { code: beta, how: zip }
+          - { code: beta, how: archive }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -102,8 +127,8 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: drill-postgres
-      - name: Restore (${{ matrix.how }})
+          name: drill-postgres-${{ matrix.code }}
+      - name: Restore (${{ matrix.how }}, backup made by ${{ matrix.code }})
         run: |
           sudo tar -C /root -xf offline.tar
           sudo env GITHUB_ACTIONS=true tests/drill/postgres.sh ${{ matrix.how }} /root/offline
