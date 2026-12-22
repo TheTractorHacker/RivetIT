@@ -69,7 +69,7 @@ final class ReportScope
         if ($ids === []) {
             return ' AND 1 = 0';
         }
-        return " AND $column IN (". implode(',', array_map('intval', $ids)) . ')';
+        return " AND $column IN (" . implode(',', array_map('intval', $ids)) . ')';
     }
 
     /**
