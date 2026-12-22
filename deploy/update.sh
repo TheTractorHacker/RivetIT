@@ -292,7 +292,7 @@ require_owner_code_protected() {
     if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
     local -a bad=( '(' '(' '!' -user root '!' -user "${owner}" ')' -o '(' '!' -type l -perm /022 ')' -o '(' -type l '!' -path '*/vendor/bin/*' ')' ')' -print -quit )
     local -a dirs=()
-    for d in includes src scripts admin vendor plugins; do [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}"); done
+    for d in includes src scripts admin vendor plugins deploy; do [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}"); done
     # the app folder itself, the PHP and composer files at the top, the PHP files in config/, then all of the code folders
     hit="$(find "${app}" -maxdepth 0 "${bad[@]}")" || die "Refusing to update: could not check ${app}."
     [[ -n "${hit}" ]] || hit="$(find "${app}" -mindepth 1 -maxdepth 1 '(' -name '*.php' -o -name 'composer.*' ')' "${bad[@]}")" || die "Refusing to update: could not check ${app}."
