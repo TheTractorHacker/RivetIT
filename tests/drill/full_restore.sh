@@ -9,6 +9,7 @@ set -euo pipefail
 [ ! -e /etc/rivetit ] || { echo "Refusing: /etc/rivetit already exists." >&2; exit 2; }
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 app=/var/www/rt; off=/root/offline; mkdir -p "$off"; chmod 700 "$off"
+tools=/usr/local/lib/rivetit/deploy   # the root-owned copy of the deploy tooling, where a real install runs backup and restore from
 pw='Drill-Admin-pass-1234'; dbpass="drill-$(openssl rand -hex 12)"; secret="smtp-secret-$(openssl rand -hex 8)"
 step() { printf '\n===== %s\n' "$*"; }
 M() { mariadb -uroot "$@"; }
@@ -22,6 +23,9 @@ install_app() {  # install_app <host:port> : a fresh instance at $app with its o
   grep -q 'config_https_only *= *FALSE' "$app/config.php" || echo '$config_https_only = FALSE;' >> "$app/config.php"
   for _ in $(seq 1 600); do out="$(cd "$app/scripts" && php update_cli.php --update_db </dev/null 2>&1)" || { echo "$out" | tail; exit 1; }; grep -q 'already at the latest' <<<"$out" && break; done
   chown -R www-data:www-data "$app/uploads"
+  # as install.sh leaves it: the web user reads config.php and the key file, and the tooling runs from its root-owned copy
+  chgrp www-data "$app/config.php"; chmod 640 "$app/config.php"; chgrp -R www-data /etc/rivetit; chmod 750 /etc/rivetit; chmod 640 /etc/rivetit/keys.json
+  "$app/deploy/install-trusted-tooling.sh" --web-user=www-data >/tmp/tooling.log 2>&1 || { tail -20 /tmp/tooling.log; exit 1; }
 }
 
 snapshot() {  # $1 output prefix: per-table checksums, upload file hashes, the decrypted secret
@@ -66,7 +70,7 @@ signin() {  # signin <host:port> <label>
   case "$where" in "302 "*agent*) echo "OK    $2: sign-in with the original password";; *) fail "$2: sign-in: $where";; esac
 }
 
-lose_server() { M -e "DROP DATABASE drill; DROP USER 'drill'@'localhost'"; rm -rf "$app" /etc/rivetit; }
+lose_server() { M -e "DROP DATABASE drill; DROP USER 'drill'@'localhost'"; rm -rf "$app" /etc/rivetit /usr/local/lib/rivetit; }
 
 step "Install the original server"
 install_app 127.0.0.1:8765
@@ -84,7 +88,7 @@ snapshot "$off/before"
 [ "$(cat "$off/before.secret")" = "$(printf 'setting=%s\ncredential=vault-%s' "$secret" "$secret")" ] || { echo "seeded secrets did not round-trip"; cat "$off/before.secret"; exit 1; }
 
 step "Back up: deploy/backup.sh"
-"$app/deploy/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite
+"$tools/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite
 cp -a "$app"/backups/backup-*.tar.gz.enc* "$off/"; cp -a "$app"/backups/*.settings-key "$off/" 2>/dev/null || true
 step "Back up: in-app zip (the code behind Admin > Backup)"
 mkdir -p "$app/backups"
@@ -98,21 +102,21 @@ archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*
 
 step "A. deploy/backup.sh archive onto a new server"
 lose_server; install_app 127.0.0.1:8876
-a=("$app/deploy/restore.sh" --app-dir="$app" --backup="$archive" --key-file="$off/keys.json" --confirm-restore --no-pre-restore-backup-confirmed)
+a=("$tools/restore.sh" --app-dir="$app" --backup="$archive" --key-file="$off/keys.json" --confirm-restore --no-pre-restore-backup-confirmed)
 refuses "A wrong passphrase" "${a[@]}" --passphrase-file="$off/wrong-passphrase"
 refuses "A lost passphrase (none given)" "${a[@]}"
 if "${a[@]}" --passphrase-file="$off/passphrase"; then snapshot "$off/after-a"; compare "$off/before" "$off/after-a" "A"; signin 127.0.0.1:8876 A; else fail "A: restore.sh failed"; fi
 
 step "B. in-app zip onto a new server"
 lose_server; install_app 127.0.0.1:8987
-b=("$app/deploy/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" --confirm-restore --no-pre-restore-backup-confirmed)
+b=("$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" --confirm-restore --no-pre-restore-backup-confirmed)
 refuses "B wrong passphrase" "${b[@]}" --key-file="$off/keys.json" --passphrase-file="$off/wrong-passphrase"
 refuses "B lost passphrase (none given)" "${b[@]}" --key-file="$off/keys.json"
 if "${b[@]}" --key-file="$off/keys.json" --passphrase-file="$off/zip-passphrase"; then snapshot "$off/after-b"; compare "$off/before" "$off/after-b" "B"; signin 127.0.0.1:8987 B; else fail "B: restore_admin_zip.sh failed"; fi
 
 step "C. in-app zip and passphrase only (no copy of the key file): what comes back"
 lose_server; install_app 127.0.0.1:8998
-if "$app/deploy/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" --passphrase-file="$off/zip-passphrase" --confirm-restore --no-pre-restore-backup-confirmed >"$off/c.log" 2>&1; then
+if "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" --passphrase-file="$off/zip-passphrase" --confirm-restore --no-pre-restore-backup-confirmed >"$off/c.log" 2>&1; then
   if snapshot "$off/after-c" 2>/dev/null && diff -q "$off/before.secret" "$off/after-c.secret" >/dev/null; then echo "NOTE  C: restored, and stored secrets are readable without a key file copy"
   else echo "NOTE  C: data restored, but stored secrets are NOT readable without the key file copy"; grep -iE 'key' "$off/c.log" | head -5; fi
   signin 127.0.0.1:8998 C
