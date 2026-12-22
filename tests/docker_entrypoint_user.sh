@@ -2,6 +2,7 @@
 # docker/entrypoint.sh install_composer_deps: PHP and composer from the checkout run as the web user, never as root. Stand-ins, no Docker.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export RIVETIT_REDIS_HOST=127.0.0.1 RIVETIT_REDIS_PORT=1 RIVETIT_REDIS_ENV_FILE=/nonexistent
 T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
 fail=0; ok(){ echo "PASS  $1"; }; bad(){ echo "FAIL  $1"; fail=1; }
 APP_DIR="$T/app"; mkdir -p "$APP_DIR"; echo '{}' >"$APP_DIR/composer.json"
