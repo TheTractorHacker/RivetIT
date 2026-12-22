@@ -81,7 +81,7 @@ mkfifo /tmp/pipe; chmod 666 /tmp/pipe; sudo -u www-data git -C "$app" config inc
 s=$SECONDS; "$lib/deploy/auto-refresh-tooling.sh" >"$T/hang.log" 2>&1 && fail "hang: exit 0" || true
 { [ $((SECONDS - s)) -lt 60 ] && grep -q 'could not read which version' "$T/hang.log"; } && ok "a hanging git config is cut off ($((SECONDS - s)) s)" || { cat "$T/hang.log"; fail "hang"; }
 pgrep -u www-data -f 'rev-parse HEAD' >/dev/null && fail "a git of the web user was left running" || ok "nothing left running"
-sudo -u www-data git config --file "$app/.git/config" --unset include.path
+rm -f /tmp/pipe; sudo -u www-data git -C "$app" config --unset include.path   # the pipe goes first: git would wait on it
 sed -i 's/^127.0.0.1 github.com$/127.0.0.2 github.com/' /etc/hosts
 before="$(keep)"; "$lib/deploy/auto-refresh-tooling.sh" --enable --app-dir="$app" --channel=production </dev/null >"$T/net.log" 2>&1 && fail "enable without GitHub succeeded" || { [ "$(keep)" = "$before" ] && systemctl is-active rivetit-tooling-refresh.timer >/dev/null && ok "a failed --enable leaves tools, records and the running timer" || { cat "$T/net.log"; fail "failed enable"; }; }
 sed -i 's/^127.0.0.2 github.com$/127.0.0.1 github.com/' /etc/hosts
