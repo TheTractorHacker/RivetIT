@@ -55,7 +55,7 @@ run() {   # run <extra bash>
 }
 out="$(run 'preflight_database; import_database; [[ -z "$OBJECT_PROBLEMS" ]]')"; rc=$?
 [[ $rc -eq 0 ]] && ok "restore under another account succeeds" || bad "restore: $(echo "$out" | tail -5)"
-[[ "$out" == *"Granted the database account itn_new@localhost"*"CREATE VIEW, SHOW VIEW."* ]] && ok "the missing view privileges are granted" || bad "grants: $out"
+[[ "$out" == *"Granted the database account itn_new@localhost"*"GRANT CREATE VIEW, SHOW VIEW ON"* ]] && ok "the missing view privileges are granted" || bad "grants: $out"
 [[ "$($R -e "SELECT definer FROM information_schema.views WHERE table_schema='itn_scratch_dst'")" == itn_new@localhost ]] && ok "the view belongs to the new account" || bad "definer"
 [[ "$($R itn_scratch_dst -e 'SELECT id, HEX(body) FROM tickets ORDER BY id')" == "$rows" ]] && ok "row data byte for byte" || bad "data"
 out="$(run 'echo "{\"objects\":{\"view\":[\"v_lost\"]}}" > "$EXTRACT_DIR/table-snapshot.json"; preflight_database; import_database; echo "PROBLEMS=$OBJECT_PROBLEMS"')"
