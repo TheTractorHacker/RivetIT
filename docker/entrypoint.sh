@@ -60,11 +60,16 @@ ensure_upload_dirs() {
 }
 
 install_composer_deps() {
-    if [[ -f "${APP_DIR}/composer.json" && ! -d "${APP_DIR}/vendor" ]]; then
-        echo "entrypoint: vendor/ missing, running composer install (first boot against this checkout only — persists to the bind mount)..."
-        ( cd "${APP_DIR}" && composer install --no-dev --optimize-autoloader --no-interaction )
-        chown -R www-data:www-data "${APP_DIR}/vendor"
-    fi
+    [[ -f "${APP_DIR}/composer.json" ]] || return 0
+    # vendor/ is always there in a git checkout (some packages are tracked), so ask what is actually installed.
+    local problem
+    problem="$(php -r 'require $argv[1] . "/includes/composer_install.php"; echo rivetit_core_version_problem($argv[1]) . rivetit_packages_unfinished($argv[1]);' -- "${APP_DIR}")"
+    [[ -n "${problem}" ]] || return 0
+    echo "entrypoint: ${problem} Running composer install (persists to the bind mount)..."
+    # Not fatal: without a network the site still starts and says on screen that the update is not finished.
+    ( cd "${APP_DIR}" && composer install --no-dev --optimize-autoloader --no-interaction ) \
+        || echo "entrypoint: composer install failed; it is tried again at the next start, or from Administration > Update." >&2
+    chown -R www-data:www-data "${APP_DIR}/vendor"
 }
 
 # restore_from_backup(): the container-first-boot counterpart to

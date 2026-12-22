@@ -88,3 +88,38 @@ function rivetit_core_version_problem(string $root): string
     return 'RivetCore on this server is ' . ($have === '' ? 'missing' : $have) . ' but this version of RivetIT needs ' . $want
         . '. Run "composer install --no-dev" in the install folder (if it says there is nothing to install: "composer reinstall rivet/rivet-core").';
 }
+
+/**
+ * '' when composer finished its last run here, otherwise what is missing. Composer lists a package in installed.json only once it has
+ * installed it, so a locked package that is not listed means the package step failed or was stopped half way.
+ */
+function rivetit_packages_unfinished(string $root): string
+{
+    $lock = json_decode((string) @file_get_contents($root . '/composer.lock'), true);
+    if (!is_array($lock)) {
+        return '';
+    }
+    $installed = json_decode((string) @file_get_contents($root . '/vendor/composer/installed.json'), true);
+    $have = array_column($installed['packages'] ?? [], 'name');
+    $missing = array_diff(array_column($lock['packages'] ?? [], 'name'), $have);
+
+    return $missing === [] ? '' : count($missing) . ' PHP package(s) were not installed: the last update did not finish.';
+}
+
+/**
+ * rivetit_core_version_problem() for every page request: the answer only changes when composer.lock or Core's changelog does, so a
+ * signed-in session remembers a good result and the files are not read again.
+ */
+function rivetit_core_version_problem_cached(string $root): string
+{
+    $key = (int) @filemtime($root . '/composer.lock') . ':' . (int) @filemtime($root . '/vendor/rivet/rivet-core/CHANGELOG.md');
+    if (($_SESSION['rivetit_core_ok'] ?? '') === $key) {
+        return '';
+    }
+    $problem = rivetit_core_version_problem($root);
+    if ($problem === '') {
+        $_SESSION['rivetit_core_ok'] = $key;
+    }
+
+    return $problem;
+}
