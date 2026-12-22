@@ -31,6 +31,10 @@ if (!isset($_SESSION)) {
     session_start();
 }
 
+// An update whose package step failed leaves new code on an old RivetCore: a plain notice instead of an error further down.
+require_once __DIR__ . '/../../includes/update_unfinished.php';
+rivetit_gate_update_unfinished(false, (string) ($_SERVER['SCRIPT_NAME'] ?? ''));
+
 require_once __DIR__ . '/portal_preview.php';
 
 /*
