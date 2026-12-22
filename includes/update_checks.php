@@ -242,3 +242,29 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
 
     return $checks;
 }
+
+/**
+ * HTML warning while the root-owned copy of deploy/ (deploy/install-trusted-tooling.sh) differs from the app's own: updating the app does not
+ * refresh it, so the restore tool in it stays old. '' when there is no copy or it matches; a copy this user cannot read is one to check.
+ */
+function trustedToolingNotice(string $dir, string $copy = '/usr/local/lib/rivetit/deploy'): string
+{
+    if (!file_exists($copy) && !file_exists(dirname($copy))) {
+        return '';
+    }
+    $text = 'The restore tool on this server could not be compared with the app: check it. If it is older, run:';
+    if (is_readable("$copy/lib/common.sh")) {
+        $old = array_filter(glob("$dir/deploy/{*.sh,lib/*.sh,lib/*.php}", GLOB_BRACE) ?: [],
+            static fn (string $f): bool => @hash_file('sha256', $copy . substr($f, strlen("$dir/deploy"))) !== hash_file('sha256', $f));
+        if (!$old) {
+            return '';
+        }
+        $text = 'The restore tool on this server is older than the app. Run:';
+    } elseif (is_readable(dirname($copy)) && !file_exists($copy)) {
+        return '';
+    }
+    $user = function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data';
+    $command = 'sudo bash ' . escapeshellarg("$dir/deploy/install-trusted-tooling.sh") . ' --web-user=' . escapeshellarg($user);
+
+    return '<div class="alert alert-warning">' . $text . ' <code>' . htmlspecialchars($command, ENT_QUOTES, 'UTF-8') . '</code></div>';
+}

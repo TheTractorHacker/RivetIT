@@ -24,6 +24,8 @@ function fmt_age(?int $ts): string {
     if (!$ts) return '<span class="text-muted">Never</span>';
     return '<span title="' . date('Y-m-d H:i:s', $ts) . '">' . timeAgo(date('Y-m-d H:i:s', $ts)) . '</span>';
 }
+require_once "../includes/update_checks.php";
+echo trustedToolingNotice(dirname(__DIR__));
 ?>
 
 <?php $backup_passphrase_ready = strlen((string) $config_backup_passphrase) >= 16; ?>
