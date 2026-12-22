@@ -29,7 +29,11 @@ snapshot() {  # $1 output prefix: per-table checksums, upload file hashes, the d
     while read -r t; do M -N drill -e "CHECKSUM TABLE \`$t\`" | awk '{sub(/^drill\./,"",$1); print $1, $2}'; done > "$1.tables"
   M -N drill -e "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema='drill' ORDER BY 1; SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema='drill' ORDER BY 1; SELECT routine_name FROM information_schema.routines WHERE routine_schema='drill' ORDER BY 1" > "$1.objects"
   ( cd "$app/uploads" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum ) > "$1.files"
-  ( cd "$app/scripts" && php -r 'require "../config.php"; require "../functions.php"; $r = mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_smtp_password FROM settings WHERE company_id = 1")); echo decryptSetting((string) $r[0]), "\n";' ) > "$1.secret"
+  ( cd "$app/scripts" && DRILL_PW="$pw" php -r 'require "../config.php"; require "../functions.php";
+    $r = mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_smtp_password FROM settings WHERE company_id = 1")); echo "setting=", decryptSetting((string) $r[0]), "\n";
+    $u = mysqli_fetch_row(mysqli_query($mysqli, "SELECT user_specific_encryption_ciphertext FROM users WHERE user_email = \"admin@example.test\""));
+    $c = mysqli_fetch_row(mysqli_query($mysqli, "SELECT credential_password FROM credentials WHERE credential_name = \"Drill credential\""));
+    $key = decryptUserSpecificKey((string) $u[0], getenv("DRILL_PW")); echo "credential=", $c ? decryptCredentialEntryWithKey((string) $c[0], $key) : "(none)", "\n";' ) > "$1.secret"
 }
 
 
@@ -73,9 +77,11 @@ M drill --init-command="SET SESSION sql_mode=''" -e "INSERT INTO clients SET cli
 mkdir -p "$app/uploads/tickets/drill"; head -c 200000 /dev/urandom > "$app/uploads/tickets/drill/blob.bin"; echo 'hello drill' > "$app/uploads/tickets/drill/note.txt"; chown -R www-data:www-data "$app/uploads"
 openssl rand -hex 24 > "$off/passphrase"; openssl rand -hex 24 > "$off/zip-passphrase"; openssl rand -hex 24 > "$off/wrong-passphrase"; chmod 600 "$off"/*passphrase
 ( cd "$app/scripts" && DRILL_SECRET="$secret" DRILL_ZIP="$(cat "$off/zip-passphrase")" php -r 'require "../config.php"; require "../functions.php";
-  foreach (["config_smtp_password" => getenv("DRILL_SECRET"), "config_backup_passphrase" => getenv("DRILL_ZIP")] as $col => $v) { $e = mysqli_real_escape_string($mysqli, encryptSetting($v)); mysqli_query($mysqli, "UPDATE settings SET $col = \"$e\" WHERE company_id = 1"); }' )
+  foreach (["config_smtp_password" => getenv("DRILL_SECRET"), "config_backup_passphrase" => getenv("DRILL_ZIP")] as $col => $v) { $e = mysqli_real_escape_string($mysqli, encryptSetting($v)); mysqli_query($mysqli, "UPDATE settings SET $col = \"$e\" WHERE company_id = 1"); }
+  $p = mysqli_real_escape_string($mysqli, encryptCredentialEntryWithKey("vault-" . getenv("DRILL_SECRET"), getCanonicalVaultKey($mysqli)));
+  mysqli_query($mysqli, "SET SESSION sql_mode = \"\""); if (!mysqli_query($mysqli, "INSERT INTO credentials SET credential_name = \"Drill credential\", credential_password = \"$p\", credential_client_id = 4242, credential_created_at = NOW()")) { fwrite(STDERR, mysqli_error($mysqli)); exit(1); }' )
 snapshot "$off/before"
-[ "$(cat "$off/before.secret")" = "$secret" ] || { echo "seed secret did not round-trip"; exit 1; }
+[ "$(cat "$off/before.secret")" = "$(printf 'setting=%s\ncredential=vault-%s' "$secret" "$secret")" ] || { echo "seeded secrets did not round-trip"; cat "$off/before.secret"; exit 1; }
 
 step "Back up: deploy/backup.sh"
 "$app/deploy/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite
@@ -107,7 +113,7 @@ if "${b[@]}" --key-file="$off/keys.json" --passphrase-file="$off/zip-passphrase"
 step "C. in-app zip and passphrase only (no copy of the key file): what comes back"
 lose_server; install_app 127.0.0.1:8998
 if "$app/deploy/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" --passphrase-file="$off/zip-passphrase" --confirm-restore --no-pre-restore-backup-confirmed >"$off/c.log" 2>&1; then
-  if snapshot "$off/after-c" 2>/dev/null && [ "$(cat "$off/after-c.secret")" = "$secret" ]; then echo "NOTE  C: restored, and stored secrets are readable without a key file copy"
+  if snapshot "$off/after-c" 2>/dev/null && diff -q "$off/before.secret" "$off/after-c.secret" >/dev/null; then echo "NOTE  C: restored, and stored secrets are readable without a key file copy"
   else echo "NOTE  C: data restored, but stored secrets are NOT readable without the key file copy"; grep -iE 'key' "$off/c.log" | head -5; fi
   signin 127.0.0.1:8998 C
 else echo "NOTE  C: restore refused without a key file: $(grep -iE 'error|key' "$off/c.log" | head -n1)"; fi
