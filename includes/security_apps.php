@@ -12,16 +12,17 @@ const RIVET_SEC_APP_SOURCES = ['updates' => 'System update', 'vulns' => 'Known v
 const RIVET_SEC_APP_SEVERITY = [4 => 'critical', 3 => 'high', 2 => 'medium', 1 => 'low', 0 => 'info'];
 
 /**
- * @return array{items:list<array<string,mixed>>,notes:list<string>,errors:list<string>,capped:bool}
+ * @return array{items:list<array<string,mixed>>,notes:list<string>,errors:list<string>,capped:bool,sources:int} sources = how many are switched on
  */
 function rivetSecAppsData(array $ctx, int $clientId): array
 {
-    $out = ['items' => [], 'notes' => [], 'errors' => [], 'capped' => false];
+    $out = ['items' => [], 'notes' => [], 'errors' => [], 'capped' => false, 'sources' => 0];
     $client = $clientId > 0 ? ['client_id' => (string) $clientId] : [];
 
     if (!rivetRmmFeatureOn('patching', $ctx['mysqli'])) {
         $out['notes'][] = 'System updates are not listed: patch management is switched off.';
     } else {
+        ++$out['sources'];
         $r = rivetRmmPatApi($ctx, 'GET', ['patches'], ['status' => 'available', 'limit' => '500'] + $client);
         if (!$r['ok']) {
             $out['errors'][] = 'System updates could not be read. ' . (string) $r['error'];
@@ -41,6 +42,7 @@ function rivetSecAppsData(array $ctx, int $clientId): array
     if (!rivetRmmFeatureOn('vulnerability_scan', $ctx['mysqli'])) {
         $out['notes'][] = 'Vulnerable applications are not listed: vulnerability scanning is switched off.';
     } else {
+        ++$out['sources'];
         $r = rivetRmmAutoApi($ctx['mysqli'], $ctx['uid'], $ctx['name'], 'GET', ['vulnerabilities'], ['limit' => '100'] + $client);
         if (!$r['ok']) {
             $out['errors'][] = 'Vulnerable applications could not be read. ' . (string) $r['error'];
@@ -95,11 +97,17 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
 {
     $page = '/agent/security_apps.php';
     $o = rivetSecHead($ctx, 'arrow-circle-up', 'Apps to update', 'What needs updating on your computers: missing system updates the agent reports, and applications with known vulnerabilities. Installing follows your patch policy and its maintenance window.',
-        '<a class="btn btn-sm btn-outline-secondary" href="/agent/rmm_patch_updates.php"><i class="fas fa-check-double me-1" aria-hidden="true"></i>Approve updates</a>');
+        rivetRmmFeatureOn('patching', $ctx['mysqli']) ? '<a class="btn btn-sm btn-outline-secondary" href="/agent/rmm_patch_updates.php"><i class="fas fa-check-double me-1" aria-hidden="true"></i>Approve updates</a>' : '');
     if ($clients === []) {
         return $o . rivetSecEmpty('building', 'No department to show', 'You do not have access to any department.');
     }
     $data = rivetSecAppsData($ctx, $clientId);
+    if ($data['sources'] === 0) {   // nothing feeds the list: say what to switch on, never an empty table that reads as "all up to date"
+        $admin = !empty($GLOBALS['session_is_admin']);
+
+        return $o . rivetSecEmpty('arrow-circle-up', 'Nothing can be listed yet', 'Switch on patch management to list missing system updates, or vulnerability scanning to list applications with known problems.' . ($admin ? '' : ' An administrator can do that.'),
+            $admin ? '<a class="btn btn-primary" href="/admin/settings_endpoint_agent.php">Endpoint agent settings</a>' : '');
+    }
     foreach ($data['errors'] as $e) {
         $o .= rivetSecAlert($e);
     }
@@ -147,7 +155,7 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
 
             return $li === '' ? '<p class="text-muted mb-0">No computer to show.</p>' : '<ul class="secx-hosts">' . $li . '</ul>' . ($more > 0 ? '<p class="small text-muted mb-0">And ' . $more . ' more.</p>' : '');
         },
-        'empty' => ['check-circle', 'Nothing to update', 'No computer has reported a missing update or a vulnerable application. Computers that have not been scanned yet are not counted.'],
+        'empty' => ['check-circle', 'Nothing reported', 'No computer has reported a missing update or a vulnerable application. A computer that has not been scanned yet is not counted, so this does not mean every computer is up to date.'],
     ]);
 
     return $o . ($data['capped'] ? '<p class="small text-muted">Only the first 500 system updates are shown.</p>' : '');
