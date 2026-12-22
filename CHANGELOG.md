@@ -5,6 +5,10 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Script schedules:** a schedule is now made with a simple form: pick the script, the computers (device groups come first, with their device count), and when: every day, chosen weekdays, monthly on a day, or every few minutes or hours, at a time in the company time zone. A plain sentence and the next three run times update as you change the form. Cron stays under "Advanced" and old schedules still work; a schedule with a simple timetable opens in the simple form and is shown in the list and details in company time as well as UTC. RivetCore only knows UTC, so the time is saved in UTC: when daylight saving time changes, the computers run one hour earlier or later by the clock until you set the time again. "Computers that are off wait up to" starts at 23 hours for a daily schedule.
+- **Script schedules, Run now:** administrators can run a schedule's pinned script version at once, on its own computers, with its own settings. The schedule does not change. A paused schedule can be run too; a schedule that is not approved yet cannot. A secret parameter stays a `{{field.name}}` placeholder.
+- **Script schedules, newest version:** when a newer version of the script exists, the schedule page offers "Use the newest version" (saved like any change, so approval rules apply again). The script page has a "Schedule this script" button, and a device group page has "Schedule a script".
+- **Scripts:** the script page now says plainly that everyone who may run saved scripts can read the script text, so keys do not belong in it.
 - **Setup:** after `config.php` was removed to run setup again, the database step could read PHP's cached copy of the old file and the restore then refused the database as not this installation's. It now reads the file it has just written.
 - **PostgreSQL device history:** `deploy/backup.sh` and `deploy/restore.sh` can use a connection that has a password again (they could not open it, so no backup was made).
 - **PostgreSQL device history, Admin > Backup:** the in-app backup now runs on a server set up by the installer (it stopped with "pg_dump could not be started"), and a failed one says why.
@@ -14,6 +18,7 @@ continues unchanged.
 ### Fixed
 - Tactical RMM devices: the pages now say that only uptime and pending restart are recorded (CPU, memory and disk history comes from the built-in agent), and the log no longer repeats a warning about it on every run.
 - Metric imports: history for a newly linked device is kept, nothing is lost when a cleanup is running at the same moment, the collector only waits for a cleanup when it brings old history, and a first import works device by device.
+- Command-line update: on a server where the code belongs to an administrator account, the update stops if another account can change files it would load.
 - Android app links: this server now lists the released RivetIT app, and only it.
 - Docker: installing the PHP packages at container start runs as the web user.
 - Updated the bundled HTTP and date libraries (symfony/http-foundation 7.4.27, nesbot/carbon 3.16.1); CI now checks the locked PHP packages for published advisories.
