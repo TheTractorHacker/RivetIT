@@ -33,7 +33,8 @@ if ($eh_show('announcements')) {
         $eh_list = array_values(array_filter($eh_announcements, static fn(array $x): bool => ($x['announcement_severity'] === 'urgent') === $eh_want_urgent));
         if (!$eh_list) { continue; }
         ob_start(); ?>
-<div class="mb-4">
+<!-- index.php#announcements (notifications link here): on whichever announcement block comes first -->
+<div class="mb-4"<?= $eh_blocks['urgent'] === '' ? ' id="announcements"' : '' ?>>
     <?php foreach ($eh_list as $eh_a) {
         $eh_sev = isset($eh_sev_class[$eh_a['announcement_severity']]) ? $eh_a['announcement_severity'] : 'info'; ?>
         <div class="alert alert-<?= $eh_sev_class[$eh_sev] ?> mb-2" role="<?= $eh_sev === 'urgent' ? 'alert' : 'status' ?>">
@@ -210,7 +211,7 @@ if ($eh_show('onboarding')) {
     $eh_check = $eh->myChecklist($eh_cid, $eh_client);
     if ($eh_check) {
         ob_start(); ?>
-        <div class="card portal-card h-100">
+        <div id="checklist" class="card portal-card h-100">
             <div class="card-header d-flex align-items-center justify-content-between">
                 <h2 class="card-title"><span class="portal-card-chip"><i class="fas fa-tasks" aria-hidden="true"></i></span>My <?= $eh_check['run']['type'] === 'offboarding' ? 'offboarding' : 'onboarding' ?> checklist</h2>
                 <span class="portal-badge portal-badge--muted"><?= intval($eh_check['done']) ?> of <?= intval($eh_check['total']) ?> done</span>

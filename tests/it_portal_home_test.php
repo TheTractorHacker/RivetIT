@@ -26,5 +26,9 @@ $check(str_contains($index, "'No reply yet'") && str_contains($home, "'No reply 
 $check(substr_count($header, '<li class="nav-item" data-nav-keep>') === 5 && str_contains($header, 'data-portal-more-menu'), 'five entries are kept longest and the rest can move under More');
 $check(str_contains(file_get_contents('js/portal.js'), 'if (window.innerWidth === width) { return; }'), 'the bar is measured again only when the width changes');
 
+preg_match_all('/index\.php#([A-Za-z0-9_-]+)/', file_get_contents('src/Portal/PortalFeed.php'), $anchors);
+$missing = array_filter(array_unique($anchors[1]), static fn (string $id): bool => !preg_match('/id="' . preg_quote($id, '/') . '"/', $index . $home));
+$check(count($anchors[1]) >= 2 && $missing === [], 'every index.php#… link in the notifications feed has its id on Home: ' . implode(', ', $missing));
+
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

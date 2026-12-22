@@ -476,3 +476,8 @@ main .prettyContent table { display: block; max-width: 100%; overflow-x: auto; }
 main .prettyContent table :is(th, td), main .prettyContent table :is(th, td) :where(div, span, a, p, li, strong, small, code) { overflow-wrap: normal !important; word-break: normal !important; }
 main .prettyContent table :is(th, td) { min-width: 6rem; }
 
+/* How can we help: the title stands off its icon like the other cards', and the popular requests are easy to tap on a phone. */
+.portal-help h3 .portal-card-chip { margin-right: .65rem; vertical-align: middle; }
+@media (max-width: 767.98px) {
+  .portal-help a.portal-badge { display: inline-flex; align-items: center; min-height: 32px; margin-bottom: .4rem; }
+}
