@@ -1,0 +1,57 @@
+/* Alerts (agent/alerts.php). Loaded only there. On a phone: one card per alert and the filters behind one button. */
+.al-toolbar .al-filterbtn { display: none; }
+
+/* A small laptop: tighter cells so the row's actions stay inside the card. */
+@media (min-width: 992px) and (max-width: 1439.98px) {
+  #alertsTable { min-width: 0 !important; }
+  #alertsTable th, #alertsTable td { padding-left: .35rem !important; padding-right: .35rem !important; }
+  #alertsTable td.al-msg { min-width: 9rem !important; }
+  #alertsTable td.al-device { min-width: 0 !important; }
+  #alertsTable th { white-space: normal !important; }
+  #alertsTable td.al-actions { min-width: 7.5rem !important; }
+}
+
+@media (max-width: 991.98px) {
+  .rmmx-head .rmmx-sub { display: none; }
+
+  /* The four counts stay as quick filters, small, so the first alert is on the first screen. */
+  .rmmx-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; margin-bottom: .6rem; }
+  .rmmx-kpis .rmmx-kpi { min-height: 0; padding: .4rem .6rem; }
+  .rmmx-kpis .rmmx-kpi-icon, .rmmx-kpis .rmmx-kpi-sub { display: none !important; }
+  .rmmx-kpis .rmmx-kpi-body { display: flex; align-items: baseline; gap: .4rem; }
+  .rmmx-kpis .rmmx-kpi-value { font-size: 1.2rem; }
+  .rmmx-kpis .rmmx-kpi-label { font-size: .8rem; overflow-wrap: normal !important; }
+  .al-toolbar .rmmx-grow { flex: 1 1 10rem; }
+  .al-toolbar .rmmx-grow label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+  /* Filters: search and the button stay; the rest opens. */
+  .al-toolbar .al-filterbtn { display: block; }
+  .al-toolbar:not(.al-open) > .rmmx-field:not(.rmmx-grow):not(.al-filterbtn),
+  .al-toolbar:not(.al-open) > .rmmx-actions { display: none; }
+
+  /* One card per alert: severity and state, the message, then device, department, age and the actions. */
+  .rmmx-scroll #alertsTable, #alertsTable tbody { display: block; width: 100%; min-width: 0; }
+  #alertsTable tbody tr:not(.rmmx-group) { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .6rem; padding: .7rem .6rem; border-bottom: 1px solid var(--if-border, #e6ebee); }
+  #alertsTable tbody tr:not(.rmmx-group) > td { display: block; width: auto; min-width: 0 !important; max-width: 100%; padding: 0; border: 0; box-shadow: none; }
+  #alertsTable tbody tr.rmmx-sev-critical { box-shadow: inset 3px 0 0 #c2272d; }
+  #alertsTable tbody tr.rmmx-sev-warning, #alertsTable tbody tr.rmmx-sev-error { box-shadow: inset 3px 0 0 #d9822b; }
+  #alertsTable tbody tr.rmmx-group, #alertsTable tbody tr.rmmx-group > td { display: block; position: static; }
+  #alertsTable td.al-pick { order: 0; }
+  #alertsTable td.al-sev { order: 1; }
+  #alertsTable td.al-state { order: 2; }
+  #alertsTable td.al-age { order: 3; margin-left: auto; font-size: .8rem; color: var(--bs-secondary-color, #5d6f76); }
+  #alertsTable td.al-msg { order: 4; flex: 1 1 100%; font-weight: 500; overflow-wrap: break-word !important; }
+  #alertsTable td.al-device { order: 5; }
+  #alertsTable td.al-dept { order: 6; font-size: .875rem; }
+  #alertsTable td.al-check, #alertsTable td.al-source, #alertsTable td.al-none { display: none !important; }
+  #alertsTable td.al-actions { order: 7; flex: 1 1 100%; display: flex !important; flex-wrap: wrap; gap: .4rem; text-align: left !important; white-space: normal !important; }
+  #alertsTable td.al-actions > * { margin: 0 !important; }
+  #alertsTable .alert-src-label { position: static; }
+
+  /* The column headings go; "select all" stays. */
+  #alertsTable thead { display: block; }
+  #alertsTable thead tr { display: flex; align-items: center; padding: .45rem .6rem; border-bottom: 1px solid var(--if-border-strong, #c8d1d6); }
+  #alertsTable thead th { display: none; position: static; }
+  #alertsTable thead th.checkbox-column { display: flex; align-items: center; gap: .5rem; width: auto !important; padding: 0; border: 0; white-space: nowrap; }
+  #alertsTable thead th.checkbox-column:has(input)::after { content: "Select all"; font-size: .875rem; font-weight: 400; text-transform: none; letter-spacing: 0; }
+}
