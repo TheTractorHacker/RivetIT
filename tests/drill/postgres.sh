@@ -62,10 +62,12 @@ if [ "$how" = old ]; then
     define("FROM_POST_HANDLER", true); require "../admin/post/backup.php"; build_backup($mysqli, "manual", dirname(__DIR__) . "/backups");' )
   cp -a "$app"/backups/itflow_*.zip "$off/"
   cat "$pgtables" | head -12
+  stamp_backups "$off"
   [ $rc -eq 0 ]; exit
 fi
 
 chmod 600 "$off"/*passphrase
+check_backups "$off"
 archive="$(ls "$off"/backup-*.tar.gz.enc | head -n1)"; zip="$(ls "$off"/itflow_*.zip | head -n1)"
 step "A new server with an empty PostgreSQL database"
 install_server new.example.test

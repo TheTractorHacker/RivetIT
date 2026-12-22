@@ -27,7 +27,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0   # the server installed here is a full clone, as the documented install is
       - name: install.sh, data, both kinds of backup
-        run: sudo env GITHUB_ACTIONS=true tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+        run: sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
       - name: The nightly restore drill, on this server's own newest backup
         run: |
           # the drill's own database account (Admin > Backup > Restore drill), here through config.php
@@ -60,13 +60,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: drill-offline
       - name: Restore onto this empty machine
         run: |
           sudo tar -C /root -xf offline.tar
-          sudo env GITHUB_ACTIONS=true tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
+          sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" DRILL_BACKUP_CODE=this DRILL_BACKUP_SHA="$(git rev-parse HEAD)" tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
 
   # The device history in PostgreSQL: a real server, a new empty one, every restore path.
   postgres-old-server:
@@ -95,7 +96,7 @@ jobs:
         run: |
           src=""
           if [ -d oldcode ]; then mv oldcode "$RUNNER_TEMP/oldcode"; src="$RUNNER_TEMP/oldcode"; fi
-          sudo env GITHUB_ACTIONS=true DRILL_SRC="$src" DRILL_GRANT="${{ matrix.code == 'released' && '1' || '0' }}" tests/drill/postgres.sh old "$RUNNER_TEMP/offline"
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$src" DRILL_GRANT="${{ matrix.code == 'released' && '1' || '0' }}" DRILL_CODE="${{ matrix.code }}" DRILL_SHA="$(git -C "${src:-.}" rev-parse HEAD)" tests/drill/postgres.sh old "$RUNNER_TEMP/offline"
       - name: Carry what was kept off the server to the new one
         run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -125,13 +126,21 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: matrix.code != 'this'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ matrix.code == 'released' && 'production' || 'beta' }}
+          path: oldcode
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: drill-postgres-${{ matrix.code }}
       - name: Restore (${{ matrix.how }}, backup made by ${{ matrix.code }})
         run: |
           sudo tar -C /root -xf offline.tar
-          sudo env GITHUB_ACTIONS=true tests/drill/postgres.sh ${{ matrix.how }} /root/offline
+          made="$(git rev-parse HEAD)"; [ ! -d oldcode ] || made="$(git -C oldcode rev-parse HEAD)"
+          sudo env GITHUB_ACTIONS=true DRILL_CODE=this DRILL_SHA="$(git rev-parse HEAD)" DRILL_BACKUP_CODE="${{ matrix.code }}" DRILL_BACKUP_SHA="$made" tests/drill/postgres.sh ${{ matrix.how }} /root/offline
 
   # What works TODAY with the released code on both servers (backups cannot move to a server with another database user).
   released-old-server:
@@ -145,15 +154,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: production
           path: released
       - name: Released install.sh, the grant, data, both kinds of backup
         run: |
           mv released "$RUNNER_TEMP/released"
-          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 DRILL_DBUSER="${{ matrix.dbuser }}" tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 DRILL_CODE=released DRILL_SHA="$(git -C "$RUNNER_TEMP/released" rev-parse HEAD)" DRILL_DBUSER="${{ matrix.dbuser }}" tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
           sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -178,9 +189,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+          fetch-depth: 0
           ref: production
           path: released
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -190,7 +203,7 @@ jobs:
         run: |
           mv released "$RUNNER_TEMP/released"
           sudo tar -C /root -xf offline.tar
-          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
+          sudo env GITHUB_ACTIONS=true DRILL_SRC="$RUNNER_TEMP/released" DRILL_GRANT=1 DRILL_CODE=released DRILL_SHA="$(git -C "$RUNNER_TEMP/released" rev-parse HEAD)" DRILL_BACKUP_CODE=released DRILL_BACKUP_SHA="$(git -C "$RUNNER_TEMP/released" rev-parse HEAD)" tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
 
   restore-safety-tests:
     runs-on: ubuntu-latest
