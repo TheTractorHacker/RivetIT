@@ -257,6 +257,8 @@ encrypted `deploy/backup.sh` archive, or the app's own in-app `.zip`). Run it ag
 
 ### Backups and updates
 
+Lost a server? See [What to do when the server is gone](docs/RECOVER_A_LOST_SERVER.md).
+
 - `deploy/backup.sh` (encrypted, with a systemd timer) is the disaster-recovery backup and
   `deploy/restore.sh` its restore; the in-app backup (Admin > Backup) makes quick unencrypted snapshots,
   optionally to S3-compatible storage. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md#4-backup--disaster-recovery)
@@ -270,6 +272,7 @@ encrypted `deploy/backup.sh` archive, or the app's own in-app `.zip`). Run it ag
 |---|---|
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker vs. bare metal, backups and disaster recovery, updating |
 | [deploy/README.md](deploy/README.md) | Every deployment script and flag |
+| [docs/RECOVER_A_LOST_SERVER.md](docs/RECOVER_A_LOST_SERVER.md) | What to do when the server is gone |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Code layout, sign-in and permissions, data model, modules, migrations, integrations |
 | [docs/ORG_CHART.md](docs/ORG_CHART.md) | Org chart access, filters, hierarchy context, and navigation |
 | [docs/API.md](docs/API.md) | The REST API |

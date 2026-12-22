@@ -8,12 +8,14 @@ if (!isset($mysqli, $backup_dir)) { http_response_code(404); exit; }   // only e
 
 use ITFlow\Recovery\BackupStatus;
 use ITFlow\Recovery\DrillVerifier;
+use ITFlow\Recovery\OffsiteStatus;
 use ITFlow\Recovery\RecoveryAlerts;
 use ITFlow\Recovery\RecoverySettings;
 use ITFlow\Recovery\RestoreDrill;
 
 $rec_ready = RecoverySettings::ready($mysqli);
 $rec_last_run = $rec_ready ? BackupStatus::last($mysqli) : null;
+$rec_offsite_failure = $rec_ready ? OffsiteStatus::lastFailure($mysqli) : null;
 $rec_age = BackupStatus::newestGoodAge($mysqli, $backup_dir);
 $rec_stale_h = max(1, RecoverySettings::int($mysqli, 'backup_stale_hours'));
 $rec_state = BackupStatus::staleState($rec_age, $rec_stale_h);
@@ -58,14 +60,7 @@ $rec_ago = function (?int $sec): string {
             <div class="col-md-4"><div class="rec-tile">
                 <div class="rec-tile-label">Last backup run</div>
                 <div class="rec-tile-value">
-                    <?php if ($rec_last_run): ?>
-                        <span class="badge text-bg-<?= $rec_last_run['run_ok'] ? 'success' : 'danger' ?>"><?= $rec_last_run['run_ok'] ? 'OK' : 'Failed' ?></span>
-                        <?= nullable_htmlentities($rec_ago((int) $rec_last_run['age_seconds'])) ?>
-                        <small class="text-muted d-block"><?= nullable_htmlentities($rec_last_run['run_kind']) ?><?= $rec_last_run['run_size'] ? ', ' . round($rec_last_run['run_size'] / 1048576, 1) . ' MB' : '' ?><?= $rec_last_run['run_offsite_result'] ? ', off-site: ' . nullable_htmlentities($rec_last_run['run_offsite_result']) : '' ?></small>
-                        <?php if (!$rec_last_run['run_ok'] && $rec_last_run['run_error']): ?><small class="text-danger d-block"><?= nullable_htmlentities($rec_last_run['run_error']) ?></small><?php endif; ?>
-                    <?php else: ?>
-                        <span class="text-muted">none recorded yet</span>
-                    <?php endif; ?>
+                    <?php require __DIR__ . '/backup_last_run.php'; ?>
                 </div>
             </div></div>
             <div class="col-md-4"><div class="rec-tile">
@@ -161,7 +156,7 @@ $rec_ago = function (?int $sec): string {
                 <div class="col-md-4 form-group"><label class="small">UniFi sync interval (min, <code>auto</code>, 0 = off)</label>
                     <input type="text" class="form-control form-control-sm" name="sync_interval_unifi" value="<?= nullable_htmlentities(RecoverySettings::get($mysqli, 'sync_interval_unifi')) ?>"></div>
             </div>
-            <small class="text-muted d-block mb-2">A sync is reported as stopped after three times its interval with no run, and as failing after the number of errored runs above. A sync whose newest run is older than the dormant limit is shown as dormant and not mailed. Each alert repeats at most every <?= RecoveryAlerts::repeatHours($mysqli) ?> hours (the first one is immediate).</small>
+            <small class="text-muted d-block mb-2">A sync is reported as stopped after three times its interval with no run, and as failing after the number of errored runs above. A sync whose newest run is older than the dormant limit is shown as dormant and not mailed. Each alert repeats at most every <?= RecoveryAlerts::repeatHours($mysqli) ?> hours (the first one is immediate). Reminders about a failing off-site copy or a missing first backup are weekly.</small>
             <button type="submit" name="save_recovery_settings" class="btn btn-primary btn-sm" <?= $rec_ready ? '' : 'disabled' ?>><i class="fas fa-check me-1"></i>Save</button>
         </form>
 

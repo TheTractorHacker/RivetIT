@@ -55,7 +55,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                             <td class="checkbox-column">
                                 <?php if ($status !== 'Closed') { ?>
                                 <div class="form-check">
-                                    <input class="form-check-input" id="selectAllCheckbox" type="checkbox">
+                                    <input class="form-check-input" id="selectAllCheckbox" type="checkbox" aria-label="Select all tickets">
                                 </div>
                                 <?php } ?>
                             </td>
@@ -138,6 +138,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                         $group_index = 0;
 
                         foreach ($_all_rows as $row) {
+                            $ticket_row = $row;   // $row is reused below for the last reply and the task count
                             $ticket_id = intval($row['ticket_id']);
                             $ticket_prefix = nullable_htmlentities($row['ticket_prefix']);
                             $ticket_number = intval($row['ticket_number']);
@@ -282,13 +283,13 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                     <!-- Ticket Bulk Select (for open tickets) -->
                                     <?php if (empty($ticket_closed_at)) { ?>
                                     <div class="form-check">
-                                        <input class="form-check-input bulk-select" type="checkbox" name="ticket_ids[]" value="<?php echo $ticket_id ?>">
+                                        <input class="form-check-input bulk-select" type="checkbox" name="ticket_ids[]" value="<?php echo $ticket_id ?>" aria-label="Select ticket <?php echo "$ticket_prefix$ticket_number"; ?>">
                                     </div>
                                     <?php } ?>
                                 </td>
 
                                 <!-- Ticket Number -->
-                                <td>
+                                <td class="tk-c-num">
                                     <a href="ticket.php?ticket_id=<?= "$ticket_id$has_client" ?>">
                                         <span class="tk-num"><?php echo "$ticket_prefix$ticket_number"; ?></span>
                                     </a>
@@ -297,7 +298,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 <!-- Ticket Subject -->
                                 <td class="tk-col-subject">
                                     <a href="ticket.php?ticket_id=<?= "$ticket_id$has_client" ?>"><?= $ticket_subject ?></a>
-                                    <?php if (!empty($row['ticket_merged_into_id'])) { ?>
+                                    <?php if (!empty($ticket_row['ticket_merged_into_id'])) { ?>
                                     <small class="text-muted ms-1"><i class="fas fa-code-branch fa-sm"></i> Merged</small>
                                     <?php } ?>
 
@@ -312,9 +313,9 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 </td>
 
                                 <!-- Category pill -->
-                                <td>
+                                <td class="tk-c-cat">
                                     <?php
-                                    $cat_color = ($row['category_color'] ?? '') ?: (($_cat_color_by_id[intval($row['ticket_category'] ?? 0)] ?? '') ?: '#6c757d');
+                                    $cat_color = ($ticket_row['category_color'] ?? '') ?: (($_cat_color_by_id[intval($ticket_row['ticket_category'] ?? 0)] ?? '') ?: '#6c757d');
                                     $cat_label = $ticket_category_name ?: 'Uncategorized';
                                     if (lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at)) { ?>
                                     <div class="dropdown">
@@ -358,8 +359,8 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 </td>
 
                                 <!-- Ticket Contact -->
-                                <td>
-                                    <?php if (!$client_url) { ?>
+                                <td class="tk-c-who<?= !$client_url && $client_name === '' && $contact_name === '' ? ' tk-empty' : '' ?>">
+                                    <?php if (!$client_url && $client_id) { /* a ticket without a department has no department page to open */ ?>
                                     <a href="tickets.php?client_id=<?php echo $client_id; ?>"><strong><?php echo $client_name; ?></strong></a>
                                     <?php } ?>
                                     <div><?php echo $contact_display; ?></div>
@@ -368,7 +369,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
 
 
                                 <!-- Priority -->
-                                <td>
+                                <td class="tk-c-prio">
                                     <?php $_prio_hex = ['danger' => '#d63939', 'warning' => '#f59f00', 'info' => '#2f8fe6'][$ticket_priority_color] ?? '#6c757d'; ?>
                                     <?php if (lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at)) { ?>
                                     <div class="dropdown">
@@ -394,13 +395,13 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                     <?php
                                     // SLA badge - worst-case of response (if not yet first-responded) / resolution
                                     $_sla_due = null;
-                                    if (empty($row['ticket_first_response_at']) && !empty($row['ticket_sla_response_due'])) {
-                                        $_sla_due = $row['ticket_sla_response_due'];
-                                    } elseif (!empty($row['ticket_sla_resolution_due'])) {
-                                        $_sla_due = $row['ticket_sla_resolution_due'];
+                                    if (empty($ticket_row['ticket_first_response_at']) && !empty($ticket_row['ticket_sla_response_due'])) {
+                                        $_sla_due = $ticket_row['ticket_sla_response_due'];
+                                    } elseif (!empty($ticket_row['ticket_sla_resolution_due'])) {
+                                        $_sla_due = $ticket_row['ticket_sla_resolution_due'];
                                     }
                                     if ($_sla_due && empty($ticket_closed_at)) {
-                                        $_sla_state = slaDueState($mysqli, $row, $_sla_due);
+                                        $_sla_state = slaDueState($mysqli, $ticket_row, $_sla_due);
                                         $_sla_breached = $_sla_state['breached'];
                                         $_sla_color = $_sla_breached ? 'danger' : ($_sla_state['paused'] ? 'secondary' : ($_sla_state['remaining'] < 7200 ? 'warning' : 'success'));
                                         $_sla_label = $_sla_breached ? 'SLA breached' : ($_sla_state['paused'] ? 'SLA paused' : 'SLA ok');
@@ -422,7 +423,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 <?php } ?>
 
                                 <!-- Ticket Status -->
-                                <td>
+                                <td class="tk-c-status">
                                     <?php if (lookupUserPermission("module_support") >= 2 && empty($ticket_closed_at)) { ?>
                                     <div class="dropdown">
                                         <span class="badge rounded-pill tkt-pill-badge tk-pill dropdown-toggle"
@@ -449,7 +450,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 </td>
 
                                 <!-- Assigned agent pill -->
-                                <td>
+                                <td class="tk-c-agent">
                                     <?php
                                     $agent_name_raw = $ticket_assigned_to ? $ticket_assigned_user_name : '';
                                     $agent_label = $agent_name_raw ?: 'Unassigned';
@@ -487,12 +488,12 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 </td>
 
                                 <!-- Tags -->
-                                <td>
+                                <td class="tk-c-tags">
                                     <?php echo $ticket_tags_display ?: "<span class='text-muted'>-</span>"; ?>
                                 </td>
 
                                 <!-- Ticket Last Response -->
-                                <td>
+                                <td class="tk-c-resp">
                                     <div title="<?php echo $ticket_reply_created_at; ?>">
                                         <span class="text-nowrap"><?php echo $ticket_reply_created_at_time_ago; ?></span>
                                     </div>
@@ -500,7 +501,10 @@ foreach ($_cat_subs as $_pid => $_subs) {
                                 </td>
 
                                 <!-- Ticket Created At -->
-                                <td>
+                                <td class="tk-c-created">
+                                    <?php if (empty($ticket_closed_at) && empty($ticket_row['ticket_resolved_at']) && !empty($ticket_row['ticket_due_at']) && strtotime($ticket_row['ticket_due_at']) < time()) { ?>
+                                    <span class="badge text-bg-danger me-1 d-md-none">Overdue</span>
+                                    <?php } ?>
                                     <span class="text-nowrap"><?php echo $ticket_created_at_time_ago; ?></span>
                                     <br>
                                     <small class="text-secondary"><?php echo date("$config_date_format $config_time_format", strtotime($ticket_created_at)); ?></small>

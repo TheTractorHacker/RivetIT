@@ -161,6 +161,8 @@ skips a box that already has a backup unit for the same app directory. By hand: 
 
 ## 6. Full recovery order
 
+In a hurry after losing a server: start with [What to do when the server is gone](RECOVER_A_LOST_SERVER.md).
+
 Use this for a lost server, a ransomware rebuild, or a restore onto a new host. The order matters: keys before data, schema before
 services, verification before anything talks to the outside world.
 

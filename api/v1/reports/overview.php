@@ -10,7 +10,7 @@ $year = isset($_GET['year']) ? intval($_GET['year']) : intval(date('Y'));
 // A legacy API key deliberately restricted to one client ($api_key_client_id) must never
 // see another client's (or the whole company's) ticket overview - an unrestricted key
 // keeps the same company-wide behavior as the classic web dashboard.
-$client_where = api_key_client_filter('ticket_client_id');
+$client_where = api_report_filter('ticket_client_id');
 // Open-ticket metrics leave out Parked statuses (resolved-time metrics below keep using $client_where alone).
 require_once dirname(__DIR__, 3) . '/includes/ticket_parked.php';
 $open_not_parked = ticketNotParkedSql($mysqli, 'ticket_status');

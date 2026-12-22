@@ -2577,6 +2577,11 @@ if (isset($_POST['add_ticket_reply'])) {
 
         $ticket_reply_id = mysqli_insert_id($mysqli);
 
+        // Tell the ticket page this submission is stored, so the browser may forget its copy (js/ticket_draft.js). The last 20 are kept.
+        if ($ticket_reply_id && preg_match('/^[a-z0-9]{6,40}$/', (string) ($_POST['reply_token'] ?? ''))) {
+            $_SESSION['ticket_reply_saved'] = array_slice(array_merge($_SESSION['ticket_reply_saved'] ?? [], [$_POST['reply_token']]), -20);
+        }
+
         // New reply invalidates any cached AI summary for this ticket
         markTicketSummaryStale($mysqli, $ticket_id);
 

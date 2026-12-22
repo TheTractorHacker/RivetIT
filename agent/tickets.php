@@ -25,6 +25,8 @@ if (!isset($_GET['client_id'])) {
     }
 }
 
+$page_extra_css = ['/css/itflow_tickets.css'];   // this page's own rules (includes/header.php)
+
 // If client_id is in URI then show client Side Bar and client header
 if (isset($_GET['client_id'])) {
     require_once "includes/inc_all_client.php";
@@ -696,6 +698,25 @@ $sql_ticket_tags_filter = mysqli_query($mysqli, "SELECT * FROM tags WHERE tag_ty
                         $_sel_assigned[] = $_aid === 0 ? 'unassigned' : ($_aid === (int) $session_user_id ? 'me' : (string) $_aid);
                     }
                     ?>
+                    <div class="col-auto mb-2 tf-search">
+                        <div class="input-group">
+                            <input type="search" class="form-control" name="q" value="<?php if (isset($q)) { echo stripslashes(nullable_htmlentities($q)); } ?>" placeholder="Search tickets...">
+                            <div class="input-group-append">
+                                <button class="btn btn-primary"><i class="fa fa-search"></i></button>
+                            </div>
+                        </div>
+                    </div>
+                    <?php
+                    $_more_count = ($filter_sets['onsite'] ? 1 : 0) + (($filter_sets['overdue'] || $filter_sets['due_today']) ? 1 : 0) + ($ticket_project_filter_id !== '' ? 1 : 0) + ($ticket_tag_filter ? 1 : 0) + ($ticket_date_field !== ticketDateFieldFromRequest([]) ? 1 : 0);
+                    // On a phone every filter sits behind this one button (css/itflow_tickets.css); it counts what is narrowing the list.
+                    $_phone_count = $_more_count + ($board_filter ? 1 : 0) + ($category_filter ? 1 : 0) + ($priority_filter ? 1 : 0) + ($ticket_assigned_filter_ids ? 1 : 0)
+                        + (($status_list || $status_filter_id !== '' || $status !== 'Open') ? 1 : 0) + ($show_parked ? 1 : 0) + ($date_range_explicit ? 1 : 0);
+                    ?>
+                    <div class="col-auto mb-2 tf-phone">
+                        <button class="btn btn-outline-secondary" type="button" id="ticketPhoneFilters" aria-expanded="false" aria-controls="ticketMainCol">
+                            <i class="fas fa-fw fa-filter me-1" aria-hidden="true"></i>Filters<?= $_phone_count ? ' <span class="badge bg-primary text-white rounded-pill ms-1">' . $_phone_count . '</span>' : '' ?>
+                        </button>
+                    </div>
                     <div class="col-auto mb-2">
                         <?php ticketFilterCheckGroup('tvp_board', 'Board', 'board[]', $_opts_boards, array_map('strval', $board_filter), ['mode' => 'dropdown', 'autosubmit' => true, 'empty' => 'No boards yet']); ?>
                     </div>
@@ -755,21 +776,12 @@ $sql_ticket_tags_filter = mysqli_query($mysqli, "SELECT * FROM tags WHERE tag_ty
                     <div class="col-auto mb-2">
                         <?php ticketFilterCheckGroup('tvp_assigned', 'Assigned to', 'assigned[]', $_opts_assigned, $_sel_assigned, ['mode' => 'dropdown', 'autosubmit' => true]); ?>
                     </div>
-                    <div class="col-auto mb-2 tf-search">
-                        <div class="input-group">
-                            <input type="search" class="form-control" name="q" value="<?php if (isset($q)) { echo stripslashes(nullable_htmlentities($q)); } ?>" placeholder="Search tickets...">
-                            <div class="input-group-append">
-                                <button class="btn btn-primary"><i class="fa fa-search"></i></button>
-                            </div>
-                        </div>
-                    </div>
                     <div class="col-auto mb-2 tf-date">
                         <?php echo dateRangePickerField($date_range, 'canned_date', ['id' => 'ticketDateRange', 'label' => 'Ticket date range']); ?>
                     </div>
                     <div class="col-auto mb-2 tf-reset">
                         <a href="?<?= $client_url ?>" class="btn btn-outline-secondary" <?= $_effective_default ? 'title="Back to your default view: ' . nullable_htmlentities($_effective_default['ticket_saved_view_name']) . '"' : '' ?>><i class="fas fa-undo me-1"></i><?= $_effective_default ? 'Reset' : 'Reset filters' ?></a>
                     </div>
-                    <?php $_more_count = ($filter_sets['onsite'] ? 1 : 0) + (($filter_sets['overdue'] || $filter_sets['due_today']) ? 1 : 0) + ($ticket_project_filter_id !== '' ? 1 : 0) + ($ticket_tag_filter ? 1 : 0) + ($ticket_date_field !== ticketDateFieldFromRequest([]) ? 1 : 0); ?>
                     <div class="col-auto mb-2 tf-more">
                         <button class="btn btn-outline-dark" type="button" data-bs-toggle="collapse" data-bs-target="#advancedFilter"><i class="fas fa-sliders-h me-1"></i>More filters<?= $_more_count ? ' <span class="badge bg-primary rounded-pill ms-1">' . $_more_count . '</span>' : '' ?></button>
                     </div>
@@ -977,6 +989,14 @@ if (isset($_GET["view"])) {
         var hide = !body.classList.contains('d-none');
         apply(hide);
         try { localStorage.setItem('ticketFiltersHidden', hide ? '1' : '0'); } catch (e) {}
+    });
+})();
+// Phone: the one "Filters" button shows and hides the stat cards, the filter buttons and the active-filter chips.
+(function () {
+    var btn = document.getElementById('ticketPhoneFilters'), main = document.getElementById('ticketMainCol');
+    if (!btn || !main) return;
+    btn.addEventListener('click', function () {
+        btn.setAttribute('aria-expanded', main.classList.toggle('tf-open') ? 'true' : 'false');
     });
 })();
 // Collapsible saved-views rail: the ticket table gets the full width when the rail is hidden (remembered per browser).
