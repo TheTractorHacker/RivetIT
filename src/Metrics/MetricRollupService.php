@@ -149,6 +149,11 @@ class MetricRollupService
         if ($start < $safeStart) {
             $start = $safeStart;
         }
+        // Hours that retention has finished hold all their samples in the summary; what raw holds for them now is late and is added by retention.
+        $pruned = \ITFlow\Recovery\RecoverySettings::get($this->mysqli, 'metrics_pruned_through');
+        if ($pruned !== '' && $start < $pruned) {
+            $start = $pruned;
+        }
 
         // Clock skew, or a hand-edited watermark, must not create a backwards range.
         if ($start > $currentHour) {
@@ -404,8 +409,7 @@ class MetricRollupService
     // ------------------------------------------------------------------
 
     /**
-     * Summarize one hour of raw samples, and its day, without touching the watermarks. Retention calls this right before it deletes that hour,
-     * so nothing is deleted that is not summarized, samples that arrived late (an agent that was offline) included.
+     * Summarize one hour of raw samples, and its day, without touching the watermarks. Retention calls this right before it deletes that hour.
      */
     public function rollWindow(string $hourStartUtc): bool
     {
@@ -416,6 +420,37 @@ class MetricRollupService
         $day = $this->floorDay($hourStartUtc);
 
         return $this->rollDayChunk($day, $this->addHours($day, 24)) !== null;
+    }
+
+    /**
+     * Samples that arrived for an hour whose raw rows are already gone (an agent that was offline): ADD them to that hour and its day.
+     * The caller deletes exactly these rows in the same transaction, so they are counted once.
+     */
+    public function addLateWindow(string $hourStartUtc): bool
+    {
+        $start = $this->mysqli->real_escape_string($hourStartUtc);
+        $end = $this->mysqli->real_escape_string($this->addHours($hourStartUtc, 1));
+        foreach (['hour' => $start, 'day' => $this->mysqli->real_escape_string($this->floorDay($hourStartUtc))] as $bucket => $period) {
+            $sql = "INSERT INTO `device_metric_rollups`
+                        (`bucket`,`asset_id`,`metric_id`,`instance_id`,`period_start`,`min_value`,`max_value`,`sum_value`,`sample_count`)
+                    SELECT '{$bucket}', `asset_id`, `metric_id`, `instance_id`, '{$period}',
+                           MIN(`metric_value`), MAX(`metric_value`), SUM(`metric_value`), COUNT(*)
+                      FROM `device_metric_samples`
+                     WHERE `sampled_at` >= '{$start}' AND `sampled_at` < '{$end}'
+                     GROUP BY `asset_id`, `metric_id`, `instance_id`
+                    ON DUPLICATE KEY UPDATE
+                           `min_value`    = LEAST(`device_metric_rollups`.`min_value`, VALUES(`min_value`)),
+                           `max_value`    = GREATEST(`device_metric_rollups`.`max_value`, VALUES(`max_value`)),
+                           `sum_value`    = `device_metric_rollups`.`sum_value` + VALUES(`sum_value`),
+                           `sample_count` = `device_metric_rollups`.`sample_count` + VALUES(`sample_count`)";
+            if ($this->mysqli->query($sql) === false) {
+                $this->addError("adding late samples to the {$bucket} summary failed: " . $this->mysqli->error);
+
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

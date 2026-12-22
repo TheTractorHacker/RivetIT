@@ -5,13 +5,15 @@ require_once __DIR__ . '/support/test_bootstrap.php';
  * samples written meanwhile are not held up. Needs RIVETIT_TEST_DB_SOCK/_NAME/_USER/_PASS. METRIC_TEST_ROWS=5000000 for the volume run. */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
+require_once "$root/src/Recovery/RecoverySettings.php";
 foreach (['MetricRollupService', 'MetricRetentionService'] as $class) { require_once "$root/src/Metrics/$class.php"; }
 use ITFlow\Metrics\MetricRetentionService as R;
 $db = dsF_db();
 $db->query("SET time_zone = '+00:00'");
 foreach (['device_metric_samples', 'device_metric_rollups', 'device_metric_rollup_state'] as $t) { $db->query("TRUNCATE $t"); }
+$db->query("DELETE FROM recovery_settings WHERE setting_key = 'metrics_pruned_through'");
 $one = static fn (string $sql) => $db->query($sql)->fetch_row()[0];
-$rows = max(20000, (int) getenv('METRIC_TEST_ROWS'));
+$rows = max(250000, (int) getenv('METRIC_TEST_ROWS'));
 $days = 30;
 // $rows samples, evenly over $days days, 100 devices x 5 metrics
 $step = $days * 86400 / ($rows / 500);
@@ -27,7 +29,7 @@ $cut = gmdate('Y-m-d H:i:s', time() - 14 * 86400);
 $old = (int) $one("SELECT COUNT(*) FROM device_metric_samples WHERE sampled_at < '$cut'");
 $cutHour = substr($cut, 0, 13) . ':00:00';
 $oldWholeHours = (int) $one("SELECT COUNT(*) FROM device_metric_samples WHERE sampled_at < '$cutHour'");
-dsF_ok($total >= 20000 && $old > 0, "$total samples, $old older than 14 days");
+dsF_ok($total >= 250000 && $old > 0, "$total samples, $old older than 14 days");
 
 // a second connection: the cleanup of another process holds the lock
 $other = dsF_db();
@@ -38,9 +40,10 @@ $other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
 
 // an interrupted run: a few small batches only
 $s = R::fromSettings($db);
-$s->chunkSize = 100; $s->maxChunksPerTier = 3;
+$s->maxChunksPerTier = 3;
 $r = $s->prune();
-dsF_ok($r['raw']['deleted'] === 300 && !$r['raw']['complete'], 'a run can stop half way through an hour');
+$first = $r['raw']['deleted'];
+dsF_ok($first > 0 && !$r['raw']['complete'] && $r['hour_rollups']['reason'] === 'kept until the sample cleanup has finished', 'a run can stop after some hours, and keeps the hour summaries until it is done');
 
 // simulated check-ins while the cleanup runs, in their own process
 $sock = getenv('RIVETIT_TEST_DB_SOCK'); $flag = tempnam(sys_get_temp_dir(), 'mr');
@@ -49,18 +52,18 @@ while (file_exists($argv[1])) { $t = microtime(true); $m->query("INSERT INTO dev
 echo json_encode([$n, $max]);';
 $proc = proc_open([PHP_BINARY, '-r', $writer, '--', $flag], [1 => ['pipe', 'w']], $pipes);
 usleep(300000);
-$began = microtime(true); $runs = 0; $deleted = 300; $errors = [];
+$began = microtime(true); $runs = 0; $deleted = $first; $errors = [];
 do { $r = R::maintain($db, 60); $runs++; $deleted += $r['raw']['deleted']; $errors = array_merge($errors, $r['errors']); } while ($r['ok'] && !$r['raw']['complete'] && $runs < 500);
 $secs = microtime(true) - $began;
 unlink($flag);
 [$written, $slowest] = json_decode((string) stream_get_contents($pipes[1]), true); proc_close($proc);
 printf("      %d rows deleted in %.1f s (%d run(s)) = %d rows/s; %d check-in writes meanwhile, slowest %.3f s\n", $deleted, $secs, $runs, $deleted / $secs, $written, $slowest);
 dsF_ok($errors === [], 'no errors: ' . implode('; ', array_slice($errors, 0, 2)));
-dsF_ok((int) $one("SELECT COUNT(*) FROM device_metric_samples WHERE sampled_at < '$cut'") === 0 && $deleted === $old, 'every sample older than 14 days is gone');
+dsF_ok((int) $one("SELECT COUNT(*) FROM device_metric_samples WHERE sampled_at < '$cutHour'") === 0 && $deleted === $oldWholeHours, 'every sample older than 14 days (whole hours) is gone');
 dsF_ok($written > 0 && $slowest < 5.0, 'check-ins were not held up');
 // every deleted sample is in a summary: hour rows up to the cutoff hour account for them all
 $summed = (int) $one("SELECT COALESCE(SUM(sample_count), 0) FROM device_metric_rollups WHERE bucket = 'hour' AND asset_id <= 100 AND period_start < '$cutHour'");
-dsF_ok($summed === $oldWholeHours, "every sample of the $oldWholeHours deleted before the cutoff hour is in an hour summary ($summed), the interrupted hour included");
+dsF_ok($summed === $oldWholeHours, "every sample of the $oldWholeHours deleted before the cutoff hour is in an hour summary ($summed), stopped run included");
 $dayN = (int) $one("SELECT COALESCE(SUM(sample_count), 0) FROM device_metric_rollups WHERE bucket = 'day' AND asset_id <= 100");
 dsF_ok($dayN >= $oldWholeHours, "day summaries count them too ($dayN)");
 
@@ -73,7 +76,52 @@ $db->query("INSERT INTO device_metric_samples VALUES (8888, 1, 0, UTC_TIMESTAMP(
 $db->query("INSERT INTO device_metric_rollups SELECT 'hour', asset_id, metric_id, instance_id, DATE_FORMAT(sampled_at, '%Y-%m-%d %H:00:00'), 7, 7, 7, 1 FROM device_metric_samples WHERE asset_id = 8888");
 R::maintain($db, 60);
 dsF_ok((int) $one("SELECT COUNT(*) FROM device_metric_rollups WHERE asset_id = 8888 AND bucket = 'day'") === 1, 'an hour summarized without its day gets the day');
+$q = static fn (string $bucket, int $asset) => $db->query("SELECT COALESCE(SUM(sample_count),0), COALESCE(SUM(sum_value),0), MIN(min_value), MAX(max_value) FROM device_metric_rollups WHERE bucket = '$bucket' AND asset_id = $asset")->fetch_row();
+$late = static fn (int $asset, int $instant, float $v) => $db->query("INSERT INTO device_metric_samples VALUES ($asset, 1, 0, '" . gmdate('Y-m-d H:i:s', $instant) . "', $v)");
+$when = intdiv(time() - 16 * 86400, 3600) * 3600 + 60;
+// a finished hour with three samples gets fewer, then more: each is added, none replaces
+foreach ([[0, 10.0], [1, 20.0], [2, 30.0]] as [$i, $v]) { $late(9999, $when + $i, $v); }
+R::maintain($db, 60);
+$late(9999, $when + 10, 5.0); R::maintain($db, 60);
+foreach (range(20, 25) as $i) { $late(9999, $when + $i, 100.0); }
+R::maintain($db, 60);
+foreach (['hour', 'day'] as $bucket) {
+    [$n, $sum, $min, $max] = $q($bucket, 9999);
+    dsF_ok((int) $n === 10 && (float) $sum === 665.0 && (float) $min === 5.0 && (float) $max === 100.0, "late samples are added to the $bucket summary (count $n, sum $sum)");
+}
+// a sample written between the summary and the delete cannot get in
+$late(9998, $when, 1.0);
+$blocked = null;
+$p = R::fromSettings($db);
+$p->beforeDelete = static function () use ($other, $when, &$blocked): void {
+    $other->query('SET SESSION innodb_lock_wait_timeout = 1');
+    try { $blocked = $other->query("INSERT INTO device_metric_samples VALUES (9998, 1, 0, '" . gmdate('Y-m-d H:i:s', $when + 5) . "', 2)") === false; }
+    catch (mysqli_sql_exception $e) { $blocked = true; }
+};
+$p->prune();
+dsF_ok($blocked === true, 'a check-in for the hour being removed waits for it to finish');
+// an error in the summary keeps the hour and the hour summaries
+$late(9997, $when, 3.0);
+$p = R::fromSettings($db);
+$p->beforeDelete = static function (): void { throw new RuntimeException('boom'); };
+$res = $p->prune();
+dsF_ok($res['raw']['error'] !== null && $res['hour_rollups']['ran'] === false && (int) $one('SELECT COUNT(*) FROM device_metric_samples WHERE asset_id = 9997') === 1 && (int) $q('hour', 9997)[0] === 0, 'a failed hour is rolled back completely');
+// disk space
+$db->query("INSERT INTO device_metric_samples SELECT asset_id + 20000, metric_id, instance_id, sampled_at - INTERVAL 20 DAY, metric_value FROM device_metric_samples LIMIT 200000");
+$p = R::fromSettings($db);
+$p->freeBytes = static fn (): float => 1000.0;
+$before = (int) $one('SELECT COUNT(*) FROM device_metric_samples');
+$res = $p->prune();
+if ((int) $res['raw']['deleted'] === 0 && $res['raw']['error'] !== null) {
+    dsF_ok(str_contains($res['raw']['error'], 'not enough disk space') && (int) $one('SELECT COUNT(*) FROM device_metric_samples') === $before, 'short of disk space: nothing is removed, and it says why');
+} else {
+    dsF_ok($before < 100000, 'disk check is skipped for a small cleanup');
+}
 $st = R::status($db);
-dsF_ok($st['oldest'] !== null && $st['oldest'] >= $cut, 'the page shows the oldest sample');
+dsF_ok($st['left'] > 0, "the page says how much is left ({$st['left']} rows)");
+for ($i = 0; $i < 50 && R::status($db)['left'] > 0; $i++) { R::maintain($db, 60); }
+$st = R::status($db);
+dsF_ok($st['left'] === 0 && $st['oldest'] !== null && $st['oldest'] >= $cutHour, 'the page shows the oldest sample, and nothing left to remove');
 foreach (['device_metric_samples', 'device_metric_rollups', 'device_metric_rollup_state'] as $t) { $db->query("TRUNCATE $t"); }
+$db->query("DELETE FROM recovery_settings WHERE setting_key = 'metrics_pruned_through'");
 dsF_done();

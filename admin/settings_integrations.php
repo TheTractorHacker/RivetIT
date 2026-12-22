@@ -469,6 +469,11 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
                 <?= number_format($metric_status['bytes'] / 1048576) ?> MB.
                 Oldest: <?= $metric_status['oldest'] !== null ? htmlspecialchars($metric_status['oldest']) . ' UTC' : 'none' ?>.
                 Last cleanup: <?= $metric_status['last_cleanup'] !== null ? htmlspecialchars($metric_status['last_cleanup']) : 'none recorded' ?>.
+                <?php if ($metric_status['left'] > 0): ?>
+                <span class="d-block"><strong>Cleaning up, about <?= number_format($metric_status['left']) ?> rows left.</strong>
+                    It continues in the background with each cron run. To finish it sooner, run this on the server in the install folder
+                    (it can be stopped at any time): <code>sudo -u www-data php scripts/metrics_cleanup.php</code></span>
+                <?php endif; ?>
                 <span class="text-muted d-block">The database file does not shrink after a cleanup; the space is used again for new data.</span>
             </p>
             <form action="post.php" method="post">
