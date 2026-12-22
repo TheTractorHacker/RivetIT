@@ -608,6 +608,10 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
         'version' => ['label' => 'Version', 'sort' => 'version', 'cell' => static fn (array $a): string => '<span class="small">' . rmmH((string) ($a['version'] ?? '')) . '</span>'],
         'computer' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $a): string => (int) ($a['device_id'] ?? 0) > 0 ? rivetSecDeviceLink($devices, (int) $a['device_id']) : rivetRmmUiPill('off', 'Not linked')],
     ] + rivetSecDeptCol($clients);
+    if (!empty($GLOBALS['session_is_admin'])) {
+        $cols['unlink'] = ['label' => '', 'class' => 'text-end', 'cell' => static fn (array $a): string => (int) ($a['device_id'] ?? 0) < 1 ? '' : rivetRmmAutoActionForm('security', 'wazuh_unlink',
+            ['device_id' => (int) $a['device_id'], 'client_id' => (int) ($a['client_id'] ?? 0)], $ctx['csrf'], $return, 'Unlink', 'btn btn-sm btn-outline-secondary', 'Unlink this agent from the computer? You can link the pair again under Administration.')];
+    }
     if ($managerEdit && $groupNames !== []) {
         $cols['actions'] = ['label' => '', 'cell' => static function (array $a) use ($ctx, $return, $groupNames): string {
             $did = (int) ($a['device_id'] ?? 0);
@@ -661,7 +665,7 @@ function rivetSecAgentsPage(array $vm, array $ctx, array $clients, bool $manage,
             . '<div class="form-text">Changing groups changes the Wazuh manager, so it is limited to administrators.</div>';
     }
 
-    return $o . '</div></div>';
+    return $o . '</div></div>' . (!empty($GLOBALS['session_is_admin']) ? rivetRmmAutoConfirmModal() : '');
 }
 
 // ---------------------------------------------------------------- Scan history

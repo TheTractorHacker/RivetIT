@@ -12,6 +12,7 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Wazuh: the status shows what the last sync could not read and what is hidden; a server that looks rebuilt is held with a warning until an administrator accepts it; hidden and waiting links can be decided under Security connections. Wazuh 5.0.0 or newer is required.
 - Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
 - A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
 - Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.

@@ -31,11 +31,11 @@ function rivetSecSyncLast(): ?array
 /**
  * Sync the company-wide connection now, as this person.
  *
- * @return array{ok:bool,status:int,error:string,agents:int,matched:int,findings:int}
+ * @return array{ok:bool,status:int,error:string,reason:string,agents:int,matched:int,findings:int}
  */
 function rivetSecWazuhSyncNow(\mysqli $mysqli, int $userId): array
 {
-    $out = ['ok' => false, 'status' => 502, 'error' => '', 'agents' => 0, 'matched' => 0, 'findings' => 0];
+    $out = ['ok' => false, 'status' => 502, 'error' => '', 'reason' => '', 'agents' => 0, 'matched' => 0, 'findings' => 0];
     try {
         $sync = rivetRmmModule($mysqli)->wazuhSync();
         if ($sync === null) {
@@ -45,7 +45,7 @@ function rivetSecWazuhSyncNow(\mysqli $mysqli, int $userId): array
         }
         $r = $sync->syncConnection($userId, 0);
         rivetSecRecordHealth($mysqli);
-        $out = ['ok' => true, 'status' => 200, 'error' => '', 'agents' => (int) $r['agents'], 'matched' => (int) $r['matched'], 'findings' => (int) $r['findings']];
+        $out = ['ok' => true, 'status' => 200, 'error' => '', 'reason' => (string) ($r['reason'] ?? ''), 'agents' => (int) $r['agents'], 'matched' => (int) $r['matched'], 'findings' => (int) $r['findings']];
     } catch (\RivetCore\Contracts\AccessDenied) {
         $out['status'] = 403;
         $out['error'] = 'Only an administrator can run the Wazuh sync.';
