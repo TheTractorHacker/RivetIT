@@ -23,11 +23,13 @@ namespace ITFlow\Metrics;
  * finished, so an operator can see that a first prune of a large backlog needs
  * another pass rather than assuming it silently did nothing.
  *
- * NEVER PRUNE AHEAD OF THE ROLLUPS. The cutoff for raw samples is clamped to the
- * hour tier's rolled_through, and the cutoff for hour rollups to the day tier's.
- * If rollups have been failing for a week, retention stops at the point the
- * rollups reached instead of deleting samples that were never aggregated. Data
- * loss from a broken cron is not an acceptable outcome of a cleanup job.
+ * NEVER DELETE WHAT IS NOT SUMMARIZED. Raw samples are removed one hour at a
+ * time, and that hour (and its day) is rolled up immediately before, whatever the
+ * forward rollup has reached. If that fails, nothing of the hour is deleted. Hour
+ * rollups are clamped to the day tier's rolled_through.
+ *
+ * ONE AT A TIME. cron.php and metrics_collect.php both call prune(); a database
+ * lock lets only one of them work.
  *
  * TIME CONVENTION: sampled_at, period_start and rolled_through are UTC (a
  * deliberate divergence from the rest of the app, which stores local time), so
@@ -152,8 +154,20 @@ class MetricRetentionService
         $this->errors = [];
         $deadline = $started + max(1, $this->timeBudgetSeconds);
 
-        $raw  = $this->pruneRawSamples($deadline);
-        $hour = $this->pruneHourRollups($deadline);
+        $lock = "CONCAT('rivet_metric_prune_', DATABASE())";
+        $got = $this->mysqli->query("SELECT GET_LOCK({$lock}, 0)");
+        if ($got === false || (int) $got->fetch_row()[0] !== 1) {
+            $raw  = $this->emptyTierResult('raw');
+            $hour = $this->emptyTierResult('hour_rollups');
+            $raw['reason'] = $hour['reason'] = 'another cleanup is running';
+        } else {
+            try {
+                $raw  = $this->pruneRawSamples($deadline);
+                $hour = $this->pruneHourRollups($deadline);
+            } finally {
+                $this->mysqli->query("SELECT RELEASE_LOCK({$lock})");
+            }
+        }
 
         // Stated explicitly rather than omitted, so a reader of the summary can
         // see that day rollups were considered and deliberately kept.
@@ -196,19 +210,6 @@ class MetricRetentionService
         }
 
         $cutoff = $this->utcCutoff($this->rawRetentionDays);
-
-        if ($this->respectRollupWatermarks) {
-            $watermark = $this->watermark(MetricRollupService::BUCKET_HOUR);
-            if ($watermark === null) {
-                $result['reason'] = 'hour rollups have never run; raw samples kept until they do';
-                return $result;
-            }
-            if ($watermark < $cutoff) {
-                // Rollups are behind. Prune only what has actually been aggregated.
-                $cutoff = $watermark;
-            }
-        }
-
         $result['cutoff'] = $cutoff;
         $result['ran'] = true;
 
@@ -225,7 +226,92 @@ class MetricRetentionService
             return $result;
         }
 
-        return $this->deleteInChunks($result, 'device_metric_samples', $where, $deadline);
+        if (!$this->respectRollupWatermarks) {
+            return $this->deleteInChunks($result, 'device_metric_samples', $where, $deadline);
+        }
+
+        // Oldest hour first: summarize it, then delete it. MIN() and the delete both use the sampled_at index.
+        $rollup = new MetricRollupService($this->mysqli);
+        while (true) {
+            if ($deadline !== null && microtime(true) >= $deadline) {
+                $result['complete'] = false;
+                $result['reason'] = 'time budget reached; re-run to continue pruning';
+                return $result;
+            }
+            $res = $this->mysqli->query("SELECT MIN(`sampled_at`) FROM `device_metric_samples`");
+            if ($res === false) {
+                $result['error'] = 'reading the oldest sample failed: ' . $this->mysqli->error;
+                $this->addError($result['error']);
+                $result['complete'] = false;
+                return $result;
+            }
+            $oldest = $res->fetch_row()[0];
+            $res->free();
+            if ($oldest === null || $oldest >= $cutoff) {
+                return $result;
+            }
+            $hourStart = substr((string) $oldest, 0, 13) . ':00:00';
+            if (!$rollup->rollWindow($hourStart)) {
+                $result['error'] = 'the samples were kept because they could not be summarized: ' . implode('; ', $rollup->errors());
+                $this->addError($result['error']);
+                $result['complete'] = false;
+                return $result;
+            }
+            $hourEnd = gmdate('Y-m-d H:i:s', strtotime($hourStart . ' UTC') + 3600);
+            $before = min($hourEnd, $cutoff);
+            $result = $this->deleteInChunks($result, 'device_metric_samples', "`sampled_at` < '" . $this->mysqli->real_escape_string($before) . "'", $deadline);
+            if ($result['error'] !== null || !$result['complete']) {
+                return $result;
+            }
+        }
+    }
+
+    /**
+     * Summarize and clean up, within about $seconds. Runs whether or not the metric collector is switched on: endpoint agents write samples
+     * either way.
+     *
+     * @return array<string,mixed> the result of prune()
+     */
+    public static function maintain(\mysqli $mysqli, int $seconds): array
+    {
+        $rollup = new MetricRollupService($mysqli);
+        $rollup->hoursPerChunk = 6;
+        $rollup->timeBudgetSeconds = max(1, intdiv($seconds, 3));
+        $rolled = $rollup->run();
+
+        $retention = self::fromSettings($mysqli);
+        $retention->timeBudgetSeconds = max(1, $seconds - (int) ceil($rolled['duration_ms'] / 1000));
+        $result = $retention->prune();
+        $result['errors'] = array_merge($rolled['errors'], $result['errors']);
+        $result['ok'] = $result['ok'] && $rolled['ok'];
+
+        return $result;
+    }
+
+    /**
+     * What the settings page shows about the sample table. Row count and size are the database's estimates; the oldest row uses the index.
+     *
+     * @return array{oldest:?string,rows:int,bytes:int,last_cleanup:?string}
+     */
+    public static function status(\mysqli $mysqli): array
+    {
+        $one = static function (string $sql) use ($mysqli): ?array {
+            try {
+                $res = $mysqli->query($sql);
+
+                return $res ? $res->fetch_row() : null;
+            } catch (\Throwable $e) {
+                return null;
+            }
+        };
+        $size = $one("SELECT TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'device_metric_samples'");
+
+        return [
+            'oldest' => $one('SELECT MIN(`sampled_at`) FROM `device_metric_samples`')[0] ?? null,
+            'rows' => (int) ($size[0] ?? 0),
+            'bytes' => (int) ($size[1] ?? 0),
+            'last_cleanup' => $one("SELECT app_log_created_at FROM app_logs WHERE app_log_category = 'Cron-Metrics' AND app_log_details LIKE 'Device metrics retention:%' ORDER BY app_log_id DESC LIMIT 1")[0] ?? null,
+        ];
     }
 
     /**

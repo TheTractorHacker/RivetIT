@@ -69,6 +69,9 @@ class MetricRollupService
 
     public int $daysPerChunk = self::DEFAULT_DAYS_PER_CHUNK;
 
+    /** Stop the hour tier after this many seconds and go on from there next time. 0: no limit. */
+    public int $timeBudgetSeconds = 0;
+
     private \mysqli $mysqli;
 
     /** @var string[] */
@@ -167,7 +170,15 @@ class MetricRollupService
         }
 
         $cursor = $start;
+        $deadline = $this->timeBudgetSeconds > 0 ? microtime(true) + $this->timeBudgetSeconds : null;
         while ($cursor < $end && $result['chunks'] < self::MAX_CHUNKS_PER_TIER) {
+            if ($deadline !== null && $result['chunks'] > 0 && microtime(true) >= $deadline) {
+                $this->advance(self::BUCKET_HOUR, $this->floorHour($cursor));
+                $result['rolled_through'] = $this->floorHour($cursor);
+                $result['reason'] = 'time budget reached; the next run continues';
+                return $result;
+            }
+
             $chunkEnd = $this->addHours($cursor, $this->hoursPerChunk);
             if ($chunkEnd > $end) {
                 $chunkEnd = $end;
@@ -393,6 +404,24 @@ class MetricRollupService
     // ------------------------------------------------------------------
 
     /**
+     * Summarize one hour of raw samples, and its day, without touching the watermarks. Retention calls this right before it deletes that hour,
+     * so nothing is deleted that is not summarized, samples that arrived late (an agent that was offline) included.
+     */
+    public function rollWindow(string $hourStartUtc): bool
+    {
+        $written = $this->rollHourChunk($hourStartUtc, $this->addHours($hourStartUtc, 1));
+        if ($written === null) {
+            return false;
+        }
+        if ($written === 0) {
+            return true;
+        }
+        $day = $this->floorDay($hourStartUtc);
+
+        return $this->rollDayChunk($day, $this->addHours($day, 24)) !== null;
+    }
+
+    /**
      * Raw -> hour, for [$startUtc, $endUtc).
      *
      * @return int|null rows affected, or null on SQL failure
@@ -421,10 +450,10 @@ class MetricRollupService
                  GROUP BY `asset_id`, `metric_id`, `instance_id`,
                           DATE_FORMAT(`sampled_at`, '%Y-%m-%d %H:00:00')
                 ON DUPLICATE KEY UPDATE
-                       `min_value`    = VALUES(`min_value`),
-                       `max_value`    = VALUES(`max_value`),
-                       `sum_value`    = VALUES(`sum_value`),
-                       `sample_count` = VALUES(`sample_count`)";
+                       `min_value` = IF(VALUES(`sample_count`) >= `device_metric_rollups`.`sample_count`, VALUES(`min_value`), `device_metric_rollups`.`min_value`),
+                       `max_value` = IF(VALUES(`sample_count`) >= `device_metric_rollups`.`sample_count`, VALUES(`max_value`), `device_metric_rollups`.`max_value`),
+                       `sum_value` = IF(VALUES(`sample_count`) >= `device_metric_rollups`.`sample_count`, VALUES(`sum_value`), `device_metric_rollups`.`sum_value`),
+                       `sample_count` = GREATEST(`device_metric_rollups`.`sample_count`, VALUES(`sample_count`))";
 
         if ($this->mysqli->query($sql) === false) {
             $this->addError("hour rollup {$startUtc}..{$endUtc} failed: " . $this->mysqli->error);
@@ -482,10 +511,10 @@ class MetricRollupService
                                   DATE_FORMAT(`period_start`, '%Y-%m-%d 00:00:00')
                        ) AS `src`
                 ON DUPLICATE KEY UPDATE
-                       `min_value`    = VALUES(`min_value`),
-                       `max_value`    = VALUES(`max_value`),
-                       `sum_value`    = VALUES(`sum_value`),
-                       `sample_count` = VALUES(`sample_count`)";
+                       `min_value` = IF(VALUES(`sample_count`) >= `device_metric_rollups`.`sample_count`, VALUES(`min_value`), `device_metric_rollups`.`min_value`),
+                       `max_value` = IF(VALUES(`sample_count`) >= `device_metric_rollups`.`sample_count`, VALUES(`max_value`), `device_metric_rollups`.`max_value`),
+                       `sum_value` = IF(VALUES(`sample_count`) >= `device_metric_rollups`.`sample_count`, VALUES(`sum_value`), `device_metric_rollups`.`sum_value`),
+                       `sample_count` = GREATEST(`device_metric_rollups`.`sample_count`, VALUES(`sample_count`))";
 
         if ($this->mysqli->query($sql) === false) {
             $this->addError("day rollup {$startUtc}..{$endUtc} failed: " . $this->mysqli->error);

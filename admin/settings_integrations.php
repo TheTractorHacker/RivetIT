@@ -458,10 +458,18 @@ foreach ($directory_field_canonical as $df_provider => $df_fields) {
         <div class="card-body">
             <p class="text-muted small mb-3">
                 Records CPU, memory, disk and network history for RMM-linked assets and draws it on the
-                <strong>Performance</strong> tab of each asset. Turning this off stops collection but keeps
-                everything already recorded &mdash; the charts stay readable, they just stop extending.
-                Collection runs from <span class="text-monospace">cron/metrics_collect.php</span>; if that cron
-                entry is not installed, nothing is gathered regardless of this switch.
+                <strong>Performance</strong> tab of each asset. Turning this off stops collection from connected
+                RMMs; devices running the built-in agent keep reporting, and old samples are still summarized and
+                removed. Collection runs from <span class="text-monospace">cron/metrics_collect.php</span>; if that
+                cron entry is not installed, nothing is collected from connected RMMs.
+            </p>
+            <?php $metric_status = \ITFlow\Metrics\MetricRetentionService::status($mysqli); ?>
+            <p class="small mb-3">
+                Stored samples: about <?= number_format($metric_status['rows']) ?> rows,
+                <?= number_format($metric_status['bytes'] / 1048576) ?> MB.
+                Oldest: <?= $metric_status['oldest'] !== null ? htmlspecialchars($metric_status['oldest']) . ' UTC' : 'none' ?>.
+                Last cleanup: <?= $metric_status['last_cleanup'] !== null ? htmlspecialchars($metric_status['last_cleanup']) : 'none recorded' ?>.
+                <span class="text-muted d-block">The database file does not shrink after a cleanup; the space is used again for new data.</span>
             </p>
             <form action="post.php" method="post">
                 <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">

@@ -234,7 +234,9 @@ $config_metrics_interval      = intval($settings_row['config_metrics_collect_int
 $config_enable_cron           = intval($settings_row['config_enable_cron'] ?? 0);
 
 if ($config_enable_device_metrics !== 1) {
-    exit("Metrics: device metrics are not enabled in admin settings -- Quitting..\n");
+    // Off stops collecting from other RMMs. Endpoint agents keep writing samples, so summarizing and cleaning up still run.
+    metricsCronOut('Note: device metric collection is off in admin settings; only roll-ups and retention run.');
+    $do_collect = false;
 }
 
 // Deliberately NOT a hard gate: this script is scheduled independently of the cron.php monolith, so metrics
