@@ -38,6 +38,7 @@ tests/console_connect_live.php
 tests/console_launch_js_test.js
 tests/core_pending_migrations_i95.php
 tests/it_db_privileges.php
+tests/it_signin_check.sh
 tests/credential_restore_guard_ds171.php
 tests/credential_revoke_matrix_ds17.php
 tests/csp_inline_handlers.php

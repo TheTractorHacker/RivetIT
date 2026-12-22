@@ -2170,3 +2170,37 @@ rivetit_ae_decrypt() {
     done
     echo "Decryption failed (wrong passphrase or damaged archive)." >&2; return 1
 }
+
+# verify_signin_page DOMAIN PORT [OTHER_PORT...]: open https://DOMAIN/login.php once, from this server, on the local PORT nginx should serve
+# it on (443; 8443 behind a reverse proxy). An install that nobody can sign in to must not report success: nginx keeps serving what it had
+# when it cannot bind a port (another program on any address of that port is enough). A certificate browsers do not trust is only noted.
+verify_signin_page() {
+    local domain="$1" port="$2"
+    shift 2
+    local url="https://${domain}/login.php" body code="" try p holder
+    local -a to=(--noproxy '*' --connect-to "${domain}:443:127.0.0.1:${port}" --max-time 20)
+    body="$(mktemp)"
+    for try in 1 2 3; do
+        code="$(curl -ksS "${to[@]}" -o "${body}" -w '%{http_code}' "${url}" 2>/dev/null)" || true
+        if [[ "${code}" == 200 ]] && grep -qiE 'name="(password|login)"|sign in' "${body}"; then
+            rm -f "${body}"
+            success "The sign-in page answers at ${url} (checked from this server, port ${port})."
+            if ! curl -sS "${to[@]}" -o /dev/null "${url}" >/dev/null 2>&1; then
+                warn "The certificate on port ${port} is not trusted (self-signed or from an unknown authority): browsers will warn until a trusted one is in place. Behind a reverse proxy this is expected."
+            fi
+            return 0
+        fi
+        [[ "${try}" -eq 3 ]] || sleep 2
+    done
+    rm -f "${body}"
+    for p in "${port}" "$@"; do
+        holder="$(ss -Hltnp "sport = :${p}" 2>/dev/null | grep -oE '\("[^"]+",pid=[0-9]+' | grep -v '^("nginx"' | cut -d'"' -f2 | sort -u | paste -sd, -)" || true
+        if [[ -n "${holder}" ]]; then
+            die "The sign-in page does not answer at ${url}: port ${p} is already used by ${holder}, so nginx cannot open it. See 'sudo ss -ltnp \"sport = :${p}\"', stop or move that program, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
+        fi
+    done
+    if [[ -z "$(ss -Hltn "sport = :${port}" 2>/dev/null)" ]]; then
+        die "The sign-in page does not answer at ${url}: nothing is listening on port ${port}. See 'journalctl -u nginx' and /var/log/nginx/error.log (look for 'bind()'), fix it, run 'sudo systemctl restart nginx', then open ${url}. This install is NOT complete."
+    fi
+    die "The sign-in page does not answer at ${url} (port ${port} returned HTTP ${code:-nothing}). See /var/log/nginx/error.log and the PHP-FPM log, fix the error, then open ${url}. This install is NOT complete."
+}
