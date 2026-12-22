@@ -21,9 +21,11 @@ openssl rand -hex 24 > "$off/passphrase"; openssl rand -hex 24 > "$off/zip-passp
   foreach (["config_smtp_password" => getenv("DRILL_SECRET"), "config_backup_passphrase" => getenv("DRILL_ZIP")] as $col => $v) { $e = mysqli_real_escape_string($mysqli, encryptSetting($v)); mysqli_query($mysqli, "UPDATE settings SET $col = \"$e\" WHERE company_id = 1"); }
   $p = mysqli_real_escape_string($mysqli, encryptCredentialEntryWithKey("vault-" . getenv("DRILL_SECRET"), getCanonicalVaultKey($mysqli)));
   mysqli_query($mysqli, "SET SESSION sql_mode = \"\""); if (!mysqli_query($mysqli, "INSERT INTO credentials SET credential_name = \"Drill credential\", credential_password = \"$p\", credential_client_id = 4242, credential_created_at = NOW()")) { fwrite(STDERR, mysqli_error($mysqli)); exit(1); }' )
+# sign in first: signing in writes to the database, and the "before" picture must be what the backups hold
+signin old.example.test "original server"
 snapshot "$off/before"
 [ "$(cat "$off/before.secret")" = "$(printf 'setting=%s\ncredential=vault-%s' "$secret" "$secret")" ] || { echo "seeded secrets did not round-trip"; cat "$off/before.secret"; exit 1; }
-signin old.example.test "original server"
+[ -s "$off/before.files" ] || { echo "no uploads in the before picture"; exit 1; }
 
 step "deploy/backup.sh (from the trusted copy install.sh made)"
 "$tools/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite
