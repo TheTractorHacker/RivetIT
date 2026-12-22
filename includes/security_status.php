@@ -244,12 +244,30 @@ function rivetSecJobReason(array $job): string
     if ($reason !== '') {
         return ucfirst(str_replace('_', ' ', $reason));
     }
-    $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', (string) ($job['output'] ?? '')) ?: []), static fn (string $l): bool => $l !== ''));
+    $output = trim((string) ($job['output'] ?? ''));
+    $lines = array_values(array_filter(array_map('trim', preg_split('/\R/', $output) ?: []), static fn (string $l): bool => $l !== ''));
     if ($lines !== []) {
-        return mb_substr((string) end($lines), 0, 160);
+        $last = (string) end($lines);
+        // ClamAV and configuration jobs report JSON: say its error or detail, never a piece of the JSON itself
+        $json = json_decode($output, true) ?? json_decode($last, true);
+        if (is_array($json)) {
+            foreach (['error', 'detail', 'message', 'reason'] as $k) {
+                $v = is_array($json[$k] ?? null) ? ($json[$k]['message'] ?? $json[$k]['detail'] ?? null) : ($json[$k] ?? null);
+                if (is_string($v) && trim($v) !== '') {
+                    return mb_substr(trim($v), 0, 160);
+                }
+            }
+
+            return 'No reason was reported.';
+        }
+        if (preg_match('/^[{}\[\]"]|[{},\[]$/', $last) === 1) {
+            return 'No reason was reported.';   // cut-off or pretty-printed JSON
+        }
+
+        return mb_substr($last, 0, 160);
     }
 
-    return $job['exit_code'] === null || !isset($job['exit_code']) ? 'No reason was reported.' : 'Ended with exit code ' . (int) $job['exit_code'] . '.';
+    return !isset($job['exit_code']) ? 'No reason was reported.' : 'Ended with exit code ' . (int) $job['exit_code'] . '.';
 }
 
 /** The reasons for the listed jobs (their ids come from Core's history, which has already checked access). @param list<string> $jobIds @return array<string,string> */
@@ -259,7 +277,7 @@ function rivetSecJobReasons(\mysqli $mysqli, array $jobIds): array
     $out = [];
     try {
         foreach (array_chunk($ids, 200) as $chunk) {
-            $r = mysqli_query($mysqli, "SELECT job_id, state, reason, RIGHT(output, 600) AS output, exit_code FROM endpoint_agent_jobs WHERE job_id IN ('" . implode("','", $chunk) . "')");
+            $r = mysqli_query($mysqli, "SELECT job_id, state, reason, RIGHT(output, 20000) AS output, exit_code FROM endpoint_agent_jobs WHERE job_id IN ('" . implode("','", $chunk) . "')");
             while ($r && ($row = mysqli_fetch_assoc($r))) {
                 $out[(string) $row['job_id']] = rivetSecJobReason($row);
             }
@@ -291,16 +309,17 @@ function rivetSecUserNames(\mysqli $mysqli, array $ids): array
  *
  * @param list<array<string,mixed>> $providers Core's health rows
  * @param list<string> $global providers connected company-wide
+ * @param array<string,list<int>> $own provider => departments with a connection of their own: those keep their row
  * @return list<array<string,mixed>> the collapsed rows have client_id 0
  */
-function rivetSecOneRowPerConnection(array $providers, array $global): array
+function rivetSecOneRowPerConnection(array $providers, array $global, array $own = []): array
 {
     $rank = ['down' => 3, 'degraded' => 2, 'unknown' => 1, 'ok' => 0];
     $out = [];
     $merged = [];
     foreach ($providers as $p) {
         $name = (string) ($p['provider'] ?? '');
-        if (!in_array($name, $global, true)) {
+        if (!in_array($name, $global, true) || in_array((int) ($p['client_id'] ?? 0), $own[$name] ?? [], true)) {
             $out[] = $p;
             continue;
         }
