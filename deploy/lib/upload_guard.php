@@ -30,25 +30,31 @@ function rivetUploadHtaccessGuards(): array
         "Require all denied\n"];
 }
 
+/** Extensions a web server may execute or parse. Looked for in EVERY dot-separated part of a name: "x.php.jpg" runs under some handler setups. */
+const RIVET_UPLOAD_WEB_EXTENSIONS = '/^(php\d?|phtml|phtm|pht|phps|phar|shtml|shtm|stm|ctp|cgi|pl|asp|aspx|jsp)$/';
+
 /** Why this file is not restored, or null. Script attachments the web server does not execute (.sh, .ps1, .bat, ...) are kept. */
 function rivetUploadSkipReason(string $file, string $name): ?string
 {
-    $base = strtolower(basename($name));
-    if (str_starts_with($base, '.ht') || in_array($base, ['.user.ini', 'web.config', 'index.php'], true)) {
+    $base = rtrim(strtolower(basename($name)), ". \t");   // trailing dots and spaces are dropped by some file systems and servers
+    if (str_starts_with($base, '.ht') || in_array($base, ['.user.ini', '.env', 'web.config', 'apache.conf', 'apache2.conf', 'nginx.conf', 'index.php'], true)) {
         return 'server configuration or guard file';
     }
-    $ext = pathinfo($base, PATHINFO_EXTENSION);
-    if (preg_match('/^(php\d?|phtml|phtm|pht|phps|phar|shtml|shtm|stm|ctp|cgi|pl|asp|aspx|jsp)$/', $ext)) {
+    $extensions = array_map('trim', explode('.', $base));
+    array_shift($extensions);
+    if (preg_grep(RIVET_UPLOAD_WEB_EXTENSIONS, $extensions)) {
         return 'file type that can run';
     }
-    // A program under a harmless name: only looked for where the name promises a picture or nothing, so documents quoting code are kept.
-    if (in_array($ext, ['', 'jpg', 'jpeg', 'png', 'gif', 'webp'], true)) {
-        $size = (int) filesize($file);
-        $head = (string) file_get_contents($file, false, null, 0, 4096);
-        $tail = $size > 4096 ? (string) file_get_contents($file, false, null, $size - 4096) : '';
-        if (str_starts_with($head, '#!') || str_starts_with($head, "\x7fELF") || stripos($head . $tail, '<?php') !== false) {
-            return 'program content';
-        }
+    $size = (int) filesize($file);
+    $data = (string) file_get_contents($file, false, null, 0, 4096) . ($size > 4096 ? (string) file_get_contents($file, false, null, max(4096, $size - 4096)) : '');
+    // PHP's opening tags: "<?php", "<?=" and "<? ". XML prologs ("<?xml", "<?xpacket") are none of them. The short forms must be followed by
+    // readable text, which the chance bytes of a picture or archive hardly ever are.
+    if (stripos($data, '<?php') !== false || preg_match('/<\?(?:=|(?=\s))[\t\n\r\x20-\x7e]{3,}/', $data)) {
+        return 'PHP code in the file';
+    }
+    // A program under a harmless name: only looked for where the name promises a picture or nothing.
+    if (in_array((string) end($extensions), ['', 'jpg', 'jpeg', 'png', 'gif', 'webp'], true) && (str_starts_with($data, '#!') || str_starts_with($data, "\x7fELF"))) {
+        return 'program content';
     }
 
     return null;
