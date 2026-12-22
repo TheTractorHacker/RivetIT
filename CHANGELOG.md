@@ -7,6 +7,12 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- A ticket whose vendor is no longer shared with its department can be saved again without changing the vendor.
+
+### Changed
+- Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
+
+### Fixed
 - Workflows: the status and type filters work again (their inline handlers were blocked by the security policy).
 
 ### Changed

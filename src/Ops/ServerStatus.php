@@ -110,7 +110,24 @@ final class ServerStatus
         $missing = array_values(array_filter(['mysqli', 'curl', 'mbstring', 'gd', 'zip', 'openssl', 'json'], static fn($e) => !extension_loaded($e)));
         $out[] = $missing ? self::c('fail', 'PHP extensions', 'Missing: ' . implode(', ', $missing) . '.')
             : self::c('ok', 'PHP extensions', 'PHP ' . PHP_VERSION . ' with every required extension.');
+        $pool = self::phpPoolCheck(function_exists('fpm_get_status') ? (fpm_get_status(false) ?: null) : null);
+        if ($pool !== null) {
+            $out[] = $pool;
+        }
+
         return $out;
+    }
+
+    /** Whether PHP-FPM has run out of processes since it started. Null when not running under FPM. @param array<string,mixed>|null $status */
+    public static function phpPoolCheck(?array $status): ?array
+    {
+        if ($status === null || !isset($status['max-children-reached'])) {
+            return null;
+        }
+        $n = (int) $status['max-children-reached'];
+
+        return $n === 0 ? self::c('ok', 'PHP processes', 'The pool has not run out since PHP started.')
+            : self::c('warn', 'PHP processes', 'The pool has run out ' . $n . ' time' . ($n === 1 ? '' : 's') . ' since PHP started, so requests waited. Every ticket page in view and every open mobile app holds a process for up to a minute: raise pm.max_children in the PHP-FPM pool.');
     }
 
     private function storage(): array

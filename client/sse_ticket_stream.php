@@ -22,6 +22,16 @@ if (!$ticket_id || !$row || !($session_contact_id == $row['ticket_contact_id'] |
     exit;
 }
 
+// ?poll=1: one short answer instead of a stream (a hidden tab coming back, or no stream slot free).
+if (isset($_GET['poll'])) {
+    session_write_close();
+    require_once __DIR__ . '/../includes/ticket_live_state.php';
+    header('Content-Type: application/json');
+    header('Cache-Control: no-store');
+    echo json_encode(rivetTicketLiveState($mysqli, $ticket_id, true));
+    exit;
+}
+
 // Release the session file lock before entering the long-lived SSE loop below -
 // otherwise every other request from this browser (other tabs, navigation) blocks
 // on session_start() for up to $max_runtime seconds while this connection is open.
