@@ -9,6 +9,7 @@ if ($unfinished !== '' && !empty($session_is_admin)) {
 }
 
 require_once "includes/inc_all_admin.php";
+require_once "../includes/rmm_bootstrap.php";
 
 require_once "../includes/database_version.php";
 require_once "../includes/update_checks.php";
@@ -437,7 +438,7 @@ $changelog_link = APP_CHANGELOG_URL !== ''
     </div>
     <?php } ?>
 
-    <?= $host_step_needed ? '' : trustedToolingNotice(dirname(__DIR__)) ?>
+    <?= $host_step_needed ? '' : trustedToolingNotice(dirname(__DIR__), '/usr/local/lib/rivetit/deploy', trustedToolingNeedsPostgres($mysqli)) ?>
 
     <section class="card card-dark mb-3" id="update-checks">
         <div class="card-header py-2 d-flex align-items-center flex-wrap gap-2">
