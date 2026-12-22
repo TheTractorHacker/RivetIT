@@ -521,6 +521,7 @@ tests/rmm_longpoll_cap_test.php
 tests/rmm_pg_credential_no_plaintext_test.php
 tests/rmm_sched_time_test.php
 tests/rmm_sched_ui_test.php
+tests/rmm_sched_core_caps_test.php
 tests/rmm_script_create_restricted_test.php
 tests/rr2_outtake_gate_names.php
 tests/rr3_outtake_close_by_name.php

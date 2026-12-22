@@ -103,8 +103,8 @@ function rivetRmmScrSecondsWords(int $s): string
     return $s . ' second' . ($s === 1 ? '' : 's');
 }
 
-/** A five-field UTC cron expression in words as far as the common shapes go; anything else is returned as the expression itself. */
-function rivetRmmScrCronWords(string $expr): string
+/** A five-field cron expression (read in UTC, or on the clock of `$zone`) in words as far as the common shapes go; anything else is returned as the expression itself. */
+function rivetRmmScrCronWords(string $expr, string $zone = 'UTC'): string
 {
     $p = preg_split('/\s+/', trim($expr)) ?: [];
     if (count($p) !== 5) {
@@ -114,7 +114,7 @@ function rivetRmmScrCronWords(string $expr): string
     $days = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
     $num = static fn (string $v): bool => preg_match('/^\d{1,2}$/', $v) === 1;
     $step = static fn (string $v): ?int => preg_match('~^\*/(\d{1,2})$~', $v, $m) === 1 && (int) $m[1] > 0 ? (int) $m[1] : null;
-    $at = static fn (string $hh, string $mm): string => sprintf('%02d:%02d UTC', (int) $hh, (int) $mm);
+    $at = static fn (string $hh, string $mm): string => sprintf('%02d:%02d', (int) $hh, (int) $mm) . ' ' . $zone;
     $restStar = $dom === '*' && $mon === '*' && $dow === '*';
     if ($mi === '*' && $h === '*' && $restStar) {
         return 'Every minute';
@@ -159,6 +159,13 @@ function rivetRmmScrLocalSpec(array $s, ?\DateTimeImmutable $now = null): ?array
     if (($s['kind'] ?? '') !== 'cron' || (string) ($s['cron'] ?? '') === '') {
         return null;
     }
+    $zone = (string) ($s[RIVET_SCHED_CORE_FIELDS['timezone']] ?? 'UTC');
+    if ($zone !== 'UTC' && $zone !== '') {
+        // a schedule kept on the company clock: the expression already IS local time (no shift); another zone stays in Advanced
+        $p = $zone === rivetCompanyTimezone() ? rivetSchedParseCron((string) $s['cron'], 'UTC', $now) : null;
+
+        return $p === null ? null : $p + ['native' => true];
+    }
 
     return rivetSchedParseCron((string) $s['cron'], rivetCompanyTimezone(), $now);
 }
@@ -166,16 +173,18 @@ function rivetRmmScrLocalSpec(array $s, ?\DateTimeImmutable $now = null): ?array
 /** The cadence of a schedule row in words: a simple timetable is shown in company time with the UTC time beside it. */
 function rivetRmmScrCadence(array $s, ?\DateTimeImmutable $now = null): string
 {
+    $start = !empty($s[RIVET_SCHED_CORE_FIELDS['on_start']]) ? ', and when a computer starts' : '';
     if (($s['kind'] ?? '') === 'interval') {
-        return 'Every ' . rivetRmmScrSecondsWords((int) ($s['interval_s'] ?? 0));
+        return 'Every ' . rivetRmmScrSecondsWords((int) ($s['interval_s'] ?? 0)) . $start;
     }
     $spec = rivetRmmScrLocalSpec($s, $now);
     if ($spec !== null) {
-        return ucfirst(rivetSchedWhenWords($spec)) . ' ' . rivetTimeZoneLabel() . ' (' . $spec['utc'] . ' UTC)';
+        return ucfirst(rivetSchedWhenWords($spec)) . ' ' . (!empty($spec['native']) ? '(' . (string) $s[RIVET_SCHED_CORE_FIELDS['timezone']] . ')' : rivetTimeZoneLabel() . ' (' . $spec['utc'] . ' UTC)') . $start;
     }
-    $w = rivetRmmScrCronWords((string) ($s['cron'] ?? ''));
+    $zone = (string) ($s[RIVET_SCHED_CORE_FIELDS['timezone']] ?? 'UTC') ?: 'UTC';
+    $w = rivetRmmScrCronWords((string) ($s['cron'] ?? ''), $zone);
 
-    return $w === (string) ($s['cron'] ?? '') ? 'Cron ' . $w . ' (UTC)' : $w . ' (cron ' . (string) $s['cron'] . ')';
+    return ($w === (string) ($s['cron'] ?? '') ? 'Cron ' . $w . ' (' . $zone . ')' : $w . ' (cron ' . (string) $s['cron'] . ')') . $start;
 }
 
 /** @return array{0:?string,1:bool} [UTC SQL time of the next run, whether it was computed here ("about")] */
@@ -187,7 +196,9 @@ function rivetRmmScrNextRun(array $s, ?int $now = null): array
     $now ??= time();
     try {
         if (($s['kind'] ?? '') === 'cron' && (string) ($s['cron'] ?? '') !== '') {
-            $n = CronSchedule::parse((string) $s['cron'])->next(new \DateTimeImmutable('@' . $now));
+            $c = CronSchedule::parse((string) $s['cron']);
+            $z = (string) ($s[RIVET_SCHED_CORE_FIELDS['timezone']] ?? 'UTC') !== 'UTC' && method_exists($c, 'nextIn') ? CronSchedule::zone((string) $s[RIVET_SCHED_CORE_FIELDS['timezone']]) : null;
+            $n = $z !== null ? $c->nextIn(new \DateTimeImmutable('@' . $now), $z) : $c->next(new \DateTimeImmutable('@' . $now));
 
             return [$n === null ? null : $n->format('Y-m-d\TH:i:s\Z'), true];
         }
@@ -201,6 +212,12 @@ function rivetRmmScrNextRun(array $s, ?int $now = null): array
     }
 
     return [null, false];
+}
+
+/** Why a run or a job exists, when Core says (a Core with "also when a computer starts" puts `trigger` on each row): at its time, or because a computer started. */
+function rivetRmmScrTriggerWords(array $r): string
+{
+    return ($r[RIVET_SCHED_CORE_FIELDS['trigger']] ?? 'time') === 'start' ? 'A computer started' : 'Its time';
 }
 
 /** A badge for a job or run state, icon and word. */
@@ -1216,24 +1233,46 @@ function rivetRmmScrSchedulesPage(array $vm, array $ctx): string
 }
 
 /**
- * What the schedule form leaves room for until Core can do it: a "Also when a computer starts" tick box and a real time zone. Both are off, and nothing is
- * shown for them. When Core gains them, switch the flag on and fill the block marked below.
+ * What the installed Core can do for a schedule: "Also when a computer starts" (`run_on_start`) and a real time zone for the times (`time_zone`). Found by asking
+ * the code (rivetSchedCoreCaps) and checking that the database has the columns (Core migration 0083, applied by "Update Database"). Both false on a Core that
+ * lacks them, and then nothing about them is shown: the page is as it was. Core's field names are in RIVET_SCHED_CORE_FIELDS (includes/rmm_sched_time.php).
  *
  * @return array{run_on_start:bool,time_zone:bool}
  */
 function rivetRmmScrScheduleCaps(): array
 {
-    return ['run_on_start' => false, 'time_zone' => false];
+    static $caps = null;
+    if ($caps === null) {
+        $caps = rivetSchedCoreCaps();
+        if ($caps['run_on_start'] || $caps['time_zone']) {
+            $db = $GLOBALS['mysqli'] ?? null;
+            $has = false;
+            if ($db instanceof \mysqli) {
+                $q = @$db->query("SHOW COLUMNS FROM `rmm_schedules` LIKE '" . RIVET_SCHED_CORE_FIELDS['timezone'] . "'");
+                $has = $q instanceof \mysqli_result && $q->num_rows > 0;
+            }
+            if (!$has) {
+                $caps = ['run_on_start' => false, 'time_zone' => false];
+            }
+        }
+    }
+
+    return $caps;
 }
 
 /**
  * The fields of the "When" part as the form shows them: from the saved schedule, or from a refused save (the draft), or the defaults of a new schedule.
  *
- * @return array{when:string,at:string,days:list<int>,dom:int,iv_value:int,iv_unit:string,cron:string,start_in_min:string}
+ * @return array{when:string,at:string,days:list<int>,dom:int,iv_value:int,iv_unit:string,cron:string,start_in_min:string,on_start:bool,follow:bool,cron_zone:string}
  */
 function rivetRmmScrWhenState(?array $s, ?array $draft = null, ?\DateTimeImmutable $now = null): array
 {
-    $st = ['when' => 'daily', 'at' => '05:00', 'days' => [1, 2, 3, 4, 5], 'dom' => 1, 'iv_value' => 6, 'iv_unit' => 'hour', 'cron' => '', 'start_in_min' => ''];
+    $st = ['when' => 'daily', 'at' => '05:00', 'days' => [1, 2, 3, 4, 5], 'dom' => 1, 'iv_value' => 6, 'iv_unit' => 'hour', 'cron' => '', 'start_in_min' => '',
+        'on_start' => !empty($s[RIVET_SCHED_CORE_FIELDS['on_start']]), 'follow' => false, 'cron_zone' => 'company'];
+    if ($s !== null && isset($s['kind']) && ($s['kind'] ?? '') === 'cron') {
+        $z = (string) ($s[RIVET_SCHED_CORE_FIELDS['timezone']] ?? 'UTC') ?: 'UTC';
+        $st['cron_zone'] = $z === 'UTC' ? 'UTC' : ($z === rivetCompanyTimezone() ? 'company' : 'keep');   // an old schedule keeps the zone its expression is read on
+    }
     if ($s !== null && isset($s['kind'])) {
         if (($s['kind'] ?? '') === 'interval') {
             $iv = (int) ($s['interval_s'] ?? 21600);
@@ -1262,6 +1301,9 @@ function rivetRmmScrWhenState(?array $s, ?array $draft = null, ?\DateTimeImmutab
         $st['iv_unit'] = in_array($f['interval_unit'] ?? '', ['minute', 'hour', 'day'], true) ? $f['interval_unit'] : $st['iv_unit'];
         $st['cron'] = is_string($f['cron'] ?? null) ? mb_substr($f['cron'], 0, 100) : $st['cron'];
         $st['start_in_min'] = is_string($f['start_in_min'] ?? null) ? $f['start_in_min'] : '';
+        $st['on_start'] = !empty($f['on_start']);
+        $st['follow'] = !empty($f['follow_local']);
+        $st['cron_zone'] = in_array($f['cron_zone'] ?? '', ['company', 'UTC', 'keep'], true) ? $f['cron_zone'] : $st['cron_zone'];
     }
 
     return $st;
@@ -1286,7 +1328,7 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
     $new = $s === null;
     $tz = rivetCompanyTimezone();
     $now = $opts['now'] ?? null;
-    $caps = rivetRmmScrScheduleCaps();
+    $caps = $opts['caps'] ?? rivetRmmScrScheduleCaps();
     if ($draft !== null) {
         $s = array_merge($s ?? [], $draft, ['params' => (array) ($draft['params'] ?? [])]);
         $s['schedule_id'] = (int) ($s['schedule_id'] ?? 0);
@@ -1298,6 +1340,10 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         $selScript = in_array($want, array_map(static fn (array $c): int => (int) $c['script']['script_id'], $choices), true) ? $want : (int) ($choices[0]['script']['script_id'] ?? 0);
     }
     $st = rivetRmmScrWhenState($new ? null : $s, $draft, $now);
+    // a Core with time zones keeps a new schedule on the company clock; an old UTC schedule is offered the move and stays UTC unless it is ticked
+    $curZone = $new ? 'UTC' : ((string) ($s[RIVET_SCHED_CORE_FIELDS['timezone']] ?? 'UTC') ?: 'UTC');
+    $offer = $caps['time_zone'] && !$new && $curZone === 'UTC' && ($s['kind'] ?? '') === 'cron' && rivetRmmScrLocalSpec($s, $now) !== null;
+    $onLocal = $caps['time_zone'] && ($new || $curZone !== 'UTC' || ($offer && $st['follow']));
     $o = '<form method="post" action="/agent/post/' . RIVET_RMM_SCR_HANDLER . '.php" data-rmm-once="1" id="sch-form" data-sch-tz="' . rmmH($tz) . '" data-sch-tzlabel="' . rmmH(rivetTimeZoneLabel()) . '">'
         . rivetRmmAutoHidden($csrf, $new ? $self : $self . '?schedule_id=' . (int) $s['schedule_id'])
         . '<input type="hidden" name="action" value="save_schedule"><input type="hidden" name="schedule_id" value="' . (int) ($s['schedule_id'] ?? 0) . '"><div class="row g-3">'
@@ -1387,18 +1433,41 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         . '<label class="visually-hidden" for="sch_ivu">Unit</label><select class="form-select" id="sch_ivu" name="interval_unit">' . $units . '</select></div><div class="form-text">At least 1 minute, at most 30 days.</div></div>'
         . '<div class="col-sm-6 col-md-3" data-sch-panel="interval"><label class="form-label" for="sch_start">' . ($new ? 'First run in, minutes' : 'Restart the clock: first run in, minutes') . '</label><input class="form-control" type="number" min="0" id="sch_start" name="start_in_min" value="' . rmmH($st['start_in_min']) . '" placeholder="' . ($new ? 'one interval' : 'leave empty to keep') . '">'
         . '<div class="form-text">' . ($new ? 'Empty means after one interval.' : 'Only fill this in to change when it runs next.') . '</div></div>'
-        . '<div class="col-12" data-sch-panel="daily,weekdays,monthly"><div class="form-text" id="sch_dst">Times are in the company time zone (' . rmmH($tz) . '). When daylight saving changes, this runs one hour earlier or later until you set the time again.</div></div>';
-    // the later "Also when a computer starts" tick box and a real time zone go here, when Core has them (rivetRmmScrScheduleCaps): nothing is shown until then
-    if ($caps['run_on_start'] || $caps['time_zone']) {
-        $o .= '<div class="col-12" id="sch-when-extra"></div>';
+        . '<div class="col-12" data-sch-panel="daily,weekdays,monthly">'
+        . ($caps['time_zone'] ? '<div class="form-text' . ($onLocal ? '' : ' d-none') . '" id="sch_dst_local">Times are in the company time zone (' . rmmH($tz) . '). Daylight saving is handled for you: it keeps running at this time on the clock all year.</div>' : '')
+        . (!$caps['time_zone'] || $offer || $curZone === 'UTC' && !$new ? '<div class="form-text' . ($onLocal ? ' d-none' : '') . '" id="sch_dst">Times are in the company time zone (' . rmmH($tz) . '). When daylight saving changes, this runs one hour earlier or later until you set the time again.</div>' : '')
+        . '</div>';
+    if ($offer) {
+        $o .= '<div class="col-12" data-sch-panel="daily,weekdays,monthly"><div class="form-check" id="sch-follow"><input class="form-check-input" type="checkbox" id="sch_follow" name="follow_local" value="1"' . ($st['follow'] ? ' checked' : '') . '>'
+            . '<label class="form-check-label" for="sch_follow">Follow local time from now on</label><div class="form-text">This schedule was saved in UTC, so it moves by an hour when daylight saving changes. Tick this to keep it at ' . rmmH($st['at']) . ' company time all year. '
+            . 'It changes what was approved, so a second person may have to approve it again.</div></div></div>';
     }
-    $o .= '</div>'
-        . '<details class="mt-3" id="sch-adv"' . ($st['when'] === 'cron' ? ' open' : '') . '><summary class="small">Advanced: a cron timetable (UTC)</summary><div class="pt-2">'
-        . rivetRmmScrWhenRadio('cron', 'Use this cron timetable instead of the choices above', $st['when'])
-        . '<label class="form-label mt-2" for="sch_cron">Cron expression, five fields, UTC</label><input class="form-control rmm-mono" type="text" id="sch_cron" name="cron" maxlength="100" value="' . rmmH($st['cron']) . '" placeholder="30 2 * * *">'
-        . '<div class="form-text">Minute, hour, day of month, month, day of week (0 to 7, Sunday is 0 or 7). Each field takes <code>*</code>, a number, a range <code>1-5</code>, a list <code>1,3</code> or a step <code>*/15</code>. Examples: '
-        . '<code>*/15 * * * *</code> every 15 minutes; <code>30 2 * * *</code> every day at 02:30 UTC; <code>0 6 * * 1-5</code> Monday to Friday at 06:00 UTC. Names such as MON and shortcuts such as @daily are not supported. '
-        . 'A schedule saved this way that has a simple shape is shown above in company time when you open it again.</div></div></details></fieldset>';
+    $o .= '</div>';
+    if ($caps['run_on_start']) {
+        $o .= '<div class="form-check mt-3" id="sch-onstart"><input class="form-check-input" type="checkbox" id="sch_onstart" name="on_start" value="1"' . ($st['on_start'] ? ' checked' : '') . '>'
+            . '<label class="form-check-label" for="sch_onstart">Also run it when a computer starts</label>'
+            . '<div class="form-text">A computer that starts or restarts gets the script once, at most every 15 minutes. Waking up after 15 minutes or more of sleep counts as a start too. '
+            . 'Do not use this for a script that restarts the computer: it would run again after every restart.</div></div>';
+    }
+    if ($caps['time_zone']) {
+        $keepZone = $curZone !== 'UTC' && $curZone !== $tz ? $curZone : null;
+        $czOpts = '<option value="company" data-label="' . rmmH($tz) . '"' . ($st['cron_zone'] === 'company' ? ' selected' : '') . '>Company time (' . rmmH($tz) . ')</option>'
+            . '<option value="UTC" data-label="UTC"' . ($st['cron_zone'] === 'UTC' ? ' selected' : '') . '>UTC</option>'
+            . ($keepZone !== null ? '<option value="keep" data-label="' . rmmH($keepZone) . '"' . ($st['cron_zone'] === 'keep' ? ' selected' : '') . '>' . rmmH($keepZone) . ' (as saved)</option>' : '');
+        $o .= '<details class="mt-3" id="sch-adv"' . ($st['when'] === 'cron' ? ' open' : '') . '><summary class="small">Advanced: a cron timetable</summary><div class="pt-2">'
+            . rivetRmmScrWhenRadio('cron', 'Use this cron timetable instead of the choices above', $st['when'])
+            . '<div class="row g-3 mt-0"><div class="col-md-6"><label class="form-label" for="sch_cron">Cron expression, five fields</label><input class="form-control rmm-mono" type="text" id="sch_cron" name="cron" maxlength="100" value="' . rmmH($st['cron']) . '" placeholder="30 2 * * *"></div>'
+            . '<div class="col-md-6"><label class="form-label" for="sch_cron_zone">Read its times in</label><select class="form-select" id="sch_cron_zone" name="cron_zone">' . $czOpts . '</select></div></div>'
+            . '<div class="form-text">Minute, hour, day of month, month, day of week (0 to 7, Sunday is 0 or 7). Each field takes <code>*</code>, a number, a range <code>1-5</code>, a list <code>1,3</code> or a step <code>*/15</code>. Examples: '
+            . '<code>*/15 * * * *</code> every 15 minutes; <code>30 2 * * *</code> every day at 02:30; <code>0 6 * * 1-5</code> Monday to Friday at 06:00. Names such as MON and shortcuts such as @daily are not supported.</div></div></details></fieldset>';
+    } else {
+        $o .= '<details class="mt-3" id="sch-adv"' . ($st['when'] === 'cron' ? ' open' : '') . '><summary class="small">Advanced: a cron timetable (UTC)</summary><div class="pt-2">'
+            . rivetRmmScrWhenRadio('cron', 'Use this cron timetable instead of the choices above', $st['when'])
+            . '<label class="form-label mt-2" for="sch_cron">Cron expression, five fields, UTC</label><input class="form-control rmm-mono" type="text" id="sch_cron" name="cron" maxlength="100" value="' . rmmH($st['cron']) . '" placeholder="30 2 * * *">'
+            . '<div class="form-text">Minute, hour, day of month, month, day of week (0 to 7, Sunday is 0 or 7). Each field takes <code>*</code>, a number, a range <code>1-5</code>, a list <code>1,3</code> or a step <code>*/15</code>. Examples: '
+            . '<code>*/15 * * * *</code> every 15 minutes; <code>30 2 * * *</code> every day at 02:30 UTC; <code>0 6 * * 1-5</code> Monday to Friday at 06:00 UTC. Names such as MON and shortcuts such as @daily are not supported. '
+            . 'A schedule saved this way that has a simple shape is shown above in company time when you open it again.</div></div></details></fieldset>';
+    }
 
     // ---- the sentence and the next runs (the page fills them in again as you change the form)
     $tType = $selType;
@@ -1409,11 +1478,11 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         $expH = 23.0;   // a computer that was off gets the run when it starts; 24 hours would run into the next day's run, which is then skipped
     }
     $timing = rivetSchedTimingFromPost(['when' => $st['when'], 'at' => $st['at'], 'days' => array_map('strval', $st['days']), 'dom' => (string) $st['dom'], 'interval_value' => (string) $st['iv_value'],
-        'interval_unit' => $st['iv_unit'], 'cron' => $st['cron']], $tz, $now);
-    $sentence = $timing['ok'] ? rivetSchedSentence($timing['words'], rivetSchedTargetPhrase($tType, $tName), $expH !== null ? (int) round($expH * 3600) : null) : '';
+        'interval_unit' => $st['iv_unit'], 'cron' => $st['cron'], 'cron_zone' => $st['cron_zone']], $tz, $now, ['zone' => $caps['time_zone'], 'local' => $onLocal, 'keep_zone' => $curZone]);
+    $sentence = $timing['ok'] ? rivetSchedSentence($timing['words'], rivetSchedTargetPhrase($tType, $tName), $expH !== null ? (int) round($expH * 3600) : null, $caps['run_on_start'] && $st['on_start']) : '';
     $nextText = '';
     if ($timing['ok'] && ($timing['timing']['kind'] ?? '') === 'cron') {
-        $nextText = implode('; ', array_map(static fn (\DateTimeImmutable $d): string => $d->format('D Y-m-d H:i T'), rivetSchedNextRuns((string) $timing['timing']['cron'], $tz, 3, $now)));
+        $nextText = implode('; ', array_map(static fn (\DateTimeImmutable $d): string => $d->format('D Y-m-d H:i T'), rivetSchedNextRuns((string) $timing['timing']['cron'], $tz, 3, $now, $timing['timing'][RIVET_SCHED_CORE_FIELDS['timezone']] ?? null)));
     }
     $o .= '<div class="col-12"><div class="border rounded p-3 bg-body-tertiary" id="sch-summary" role="status" aria-live="polite"><div id="sch-sentence">' . rmmH($sentence) . '</div>'
         . '<div class="small text-muted mt-1"><span id="sch-next-label">' . ($nextText !== '' ? 'Next runs: ' : '') . '</span><span id="sch-next">' . rmmH($nextText) . '</span></div></div></div>';
@@ -1526,7 +1595,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
         if ($vm['scripts'] === []) {
             return rivetRmmAutoHeader('New schedule', 'clock', $back) . '<div class="alert alert-warning" role="alert">There is no library script to schedule yet. <a href="/agent/rmm_script_library.php">Publish one first.</a></div>';
         }
-        $o = rivetRmmAutoHeader($vm['new'] ? 'New schedule' : 'Edit schedule', 'clock', $back, 'Times are shown in the company time zone; a cron expression is always written in UTC.');
+        $o = rivetRmmAutoHeader($vm['new'] ? 'New schedule' : 'Edit schedule', 'clock', $back, rivetRmmScrScheduleCaps()['time_zone'] ? 'Times are shown in the company time zone.' : 'Times are shown in the company time zone; a cron expression is always written in UTC.');
         $o .= rivetRmmUiCard('Schedule', 'edit', rivetRmmScrScheduleForm($vm['schedule'], $vm['scripts'], $vm['scope'], $csrf, $vm['draft'], ['group_counts' => $vm['group_counts'], 'prefill' => $vm['prefill']]));
         if (count($vm['scripts']) >= 40) {
             $o .= '<p class="small text-muted">Only the first 40 scripts are offered here.</p>';
@@ -1582,11 +1651,12 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
     ]));
     // last 20 runs (one row per time the schedule came due)
     $rr = '';
+    $why = $vm['runs'] !== [] && isset($vm['runs'][0][RIVET_SCHED_CORE_FIELDS['trigger']]);   // only a Core that tells why has the column
     foreach ($vm['runs'] as $r) {
-        $rr .= '<tr><td class="ps-3">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td><td>' . rivetRmmScrJobPill((string) $r['state']) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
+        $rr .= '<tr><td class="ps-3' . ($why ? ' text-nowrap' : '') . '">' . rivetRmmAutoUtc((string) $r['slot_at']) . '</td>' . ($why ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($r)) . '</td>' : '') . '<td>' . rivetRmmScrJobPill((string) $r['state']) . '</td><td>' . (int) $r['jobs_created'] . '</td><td>' . (int) $r['skipped_overlap'] . '</td><td>' . (int) $r['skipped_gate'] . '</td><td>' . (int) $r['skipped_other'] . '</td><td' . ($why ? ' class="text-nowrap"' : '') . '>' . rivetRmmAutoUtc($r['finished_at']) . '</td></tr>';
     }
     $o .= rivetRmmUiCard('Last runs', 'history', $vm['runs'] === [] ? '<div class="p-3 text-muted small">It has not run yet.</div>' : '<p class="small text-muted px-3 pt-2 mb-0">A run stays Running while some devices are held back (by a maintenance window, or by the spread time). They start when the hold ends, until the offline window closes.</p><div class="table-responsive"><table class="table table-sm mb-0"><caption class="visually-hidden">The last runs of this schedule</caption>'
-        . rivetRmmUiThead(['Due at', 'State', 'Jobs queued', 'Skipped: still running', 'Skipped: maintenance window', 'Skipped: other', 'Finished']) . '<tbody>' . $rr . '</tbody></table></div>', '', '', true);
+        . rivetRmmUiThead(array_merge(['Due at'], $why ? ['Why'] : [], ['State', 'Jobs queued', 'Skipped: still running', 'Skipped: maintenance window', 'Skipped: other', 'Finished'])) . '<tbody>' . $rr . '</tbody></table></div>', '', '', true);
     // per-device history
     $devs = '<option value="0">All devices</option>';
     foreach ($vm['scope']['devices'] as $did => $dn) {
@@ -1595,15 +1665,16 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
     $hf = '<form method="get" action="' . $self . '" class="p-3 border-bottom"><input type="hidden" name="schedule_id" value="' . $id . '"><div class="row g-2 align-items-end"><div class="col-md-4"><label class="form-label" for="sch_hdev">Device</label><select class="form-select select2" id="sch_hdev" name="device_id">' . $devs . '</select></div>'
         . '<div class="col-md-2"><button class="btn btn-outline-primary" type="submit">Filter</button></div></div></form>';
     $hr = '';
+    $hwhy = $vm['history'] !== [] && isset($vm['history'][0][RIVET_SCHED_CORE_FIELDS['trigger']]);
     foreach ($vm['history'] as $h) {
-        $hr .= '<tr><td class="ps-3">' . rmmH($h['hostname'] !== '' ? $h['hostname'] : 'device #' . $h['device_id']) . '</td><td>' . rivetRmmAutoUtc((string) $h['queued_at']) . '</td><td>' . rivetRmmScrJobPill((string) $h['state']) . '</td>'
+        $hr .= '<tr><td class="ps-3">' . rmmH($h['hostname'] !== '' ? $h['hostname'] : 'device #' . $h['device_id']) . '</td><td>' . rivetRmmAutoUtc((string) $h['queued_at']) . '</td>' . ($hwhy ? '<td class="text-nowrap">' . rmmH(rivetRmmScrTriggerWords($h)) . '</td>' : '') . '<td>' . rivetRmmScrJobPill((string) $h['state']) . '</td>'
             . '<td>' . ($h['exit_code'] === null ? '<span class="text-muted">none</span>' : (int) $h['exit_code']) . '</td><td>' . rivetRmmAutoUtc($h['finished_at']) . '</td></tr>';
     }
     $url = static fn (int $p): string => $self . '?' . http_build_query(array_filter(['schedule_id' => $id, 'device_id' => $vm['device'] ?: '', 'page' => $p > 1 ? $p : ''], static fn ($v): bool => $v !== ''));
     $pager = ($vm['page'] > 1 ? '<a class="btn btn-sm btn-outline-secondary me-1" href="' . rmmH($url($vm['page'] - 1)) . '">Previous</a>' : '')
         . (count($vm['history']) >= RIVET_RMM_SCR_PAGE ? '<a class="btn btn-sm btn-outline-secondary" href="' . rmmH($url($vm['page'] + 1)) . '">Next</a>' : '');
     $o .= rivetRmmUiCard('Result history per device', 'tasks', $hf . ($vm['history'] === [] ? '<div class="p-3 text-muted small">No device has run it yet.</div>'
-        : '<div class="table-responsive"><table class="table table-sm table-hover mb-0"><caption class="visually-hidden">One row per job this schedule created</caption>' . rivetRmmUiThead(['Device', 'Queued', 'State', 'Exit code', 'Finished']) . '<tbody>' . $hr . '</tbody></table></div>')
+        : '<div class="table-responsive"><table class="table table-sm table-hover mb-0"><caption class="visually-hidden">One row per job this schedule created</caption>' . rivetRmmUiThead(array_merge(['Device', 'Queued'], $hwhy ? ['Why'] : [], ['State', 'Exit code', 'Finished'])) . '<tbody>' . $hr . '</tbody></table></div>')
         . ($pager !== '' ? '<div class="p-3">' . $pager . '</div>' : ''), '', '', true);
 
     return $o . rivetRmmAutoConfirmModal() . rivetRmmAutoScriptsOn();

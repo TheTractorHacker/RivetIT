@@ -148,9 +148,19 @@ switch (rivetRmmAutoStr('action', 40)) {
         }
         // the timing is built here from the posted fields: for the simple choices (every day, chosen weekdays, monthly, an interval) the UTC cron expression is made
         // by rivetSchedBuildCron() from the time of day in the company zone; a cron string is read only when the Advanced option "cron" is chosen
-        $tm = rivetSchedTimingFromPost($_POST, rivetCompanyTimezone());
+        // a Core that reads a cron on a time zone (rivetRmmScrScheduleCaps) is given the local expression and the zone; an old schedule that is saved in UTC stays a
+        // UTC schedule unless "Follow local time from now on" is ticked. The current row is read first for that and for the "unchanged timing" check below.
+        $caps = rivetRmmScrScheduleCaps();
+        $c = [];
+        if ($sid > 0) {
+            $c = (array) ($api('GET', ['schedules', $sid])['data']['schedule'] ?? []);
+        }
+        $curZone = (string) ($c[RIVET_SCHED_CORE_FIELDS['timezone']] ?? 'UTC') ?: 'UTC';
+        $local = $caps['time_zone'] && ($sid === 0 || $curZone !== 'UTC' || !empty($_POST['follow_local']));
+        $tm = rivetSchedTimingFromPost($_POST, rivetCompanyTimezone(), null, ['zone' => $caps['time_zone'], 'local' => $local, 'keep_zone' => $curZone]);
         $whenForm = ['when' => rivetRmmAutoStr('when', 12), 'at' => rivetRmmAutoStr('at', 8), 'days' => rivetSchedDays($_POST['days'] ?? []), 'dom' => $id('dom'), 'interval_value' => rivetRmmAutoStr('interval_value', 8),
-            'interval_unit' => rivetRmmAutoStr('interval_unit', 8), 'cron' => rivetRmmAutoStr('cron', 100), 'start_in_min' => rivetRmmAutoStr('start_in_min', 8)];
+            'interval_unit' => rivetRmmAutoStr('interval_unit', 8), 'cron' => rivetRmmAutoStr('cron', 100), 'start_in_min' => rivetRmmAutoStr('start_in_min', 8),
+            'cron_zone' => rivetRmmAutoStr('cron_zone', 8), 'on_start' => !empty($_POST['on_start']), 'follow_local' => !empty($_POST['follow_local'])];
         $keep = $paramVals;
         foreach ($schema as $def) {
             if (($def['type'] ?? '') === 'secret') {
@@ -166,11 +176,13 @@ switch (rivetRmmAutoStr('action', 40)) {
         }
         $timing = $tm['timing'];
         $kind = (string) $timing['kind'];
+        if ($caps['run_on_start']) {
+            $body[RIVET_SCHED_CORE_FIELDS['on_start']] = !empty($_POST['on_start']);
+        }
         if ($sid > 0) {
             // Core re-times a schedule whenever a timing field is sent, so send the timing only when it really changed
-            $cur = $api('GET', ['schedules', $sid]);
-            $c = (array) ($cur['data']['schedule'] ?? []);
-            $same = ($c['kind'] ?? '') === $kind && ($kind === 'interval' ? (int) ($c['interval_s'] ?? 0) === (int) ($timing['interval_s'] ?? -1) : (string) ($c['cron'] ?? '') === preg_replace('/\s+/', ' ', (string) ($timing['cron'] ?? '')));
+            $same = ($c['kind'] ?? '') === $kind && ($kind === 'interval' ? (int) ($c['interval_s'] ?? 0) === (int) ($timing['interval_s'] ?? -1)
+                : (string) ($c['cron'] ?? '') === preg_replace('/\s+/', ' ', (string) ($timing['cron'] ?? '')) && (!isset($timing[RIVET_SCHED_CORE_FIELDS['timezone']]) || $curZone === $timing[RIVET_SCHED_CORE_FIELDS['timezone']]));
             if ($same && !isset($timing['start_in_s'])) {
                 $timing = [];
             }

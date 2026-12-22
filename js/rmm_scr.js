@@ -210,9 +210,15 @@
                 var n = parseInt(val('sch_iv'), 10), unit = val('sch_ivu');
                 when = n >= 1 ? intervalWords(n, unit) : '';
             } else {
-                var c = val('sch_cron').trim();
-                when = c ? 'on the cron timetable ' + c + ' (UTC)' : '';
+                var c = val('sch_cron').trim(), zs = document.getElementById('sch_cron_zone'), zl = 'UTC';
+                if (zs && zs.options[zs.selectedIndex]) { zl = zs.options[zs.selectedIndex].getAttribute('data-label') || 'UTC'; }
+                when = c ? 'on the cron timetable ' + c + ' (' + zl + ')' : '';
             }
+            var os = document.getElementById('sch_onstart');
+            if (when && os && os.checked) { when += ', and also when a computer starts,'; }
+            // an old UTC schedule: the daylight-saving note follows the "Follow local time" box
+            var fl = document.getElementById('sch_follow'), dl = document.getElementById('sch_dst_local'), du = document.getElementById('sch_dst');
+            if (fl && dl && du) { dl.classList.toggle('d-none', !fl.checked); du.classList.toggle('d-none', fl.checked); }
             var exp = parseFloat(val('sch_exp'));
             var sentence = when ? 'Runs ' + when + ' on ' + targetPhrase() + '.' + (exp > 0 ? ' Computers that are off get it when they start, up to ' + waitWords(exp) + ' later.' : '') : 'Fill in the time to see when it runs.';
             var se = document.getElementById('sch-sentence'), ne = document.getElementById('sch-next'), nl = document.getElementById('sch-next-label');
