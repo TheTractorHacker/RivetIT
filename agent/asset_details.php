@@ -1399,6 +1399,9 @@ if (isset($_GET['asset_id'])) {
 
                                 while ($row = mysqli_fetch_assoc($sql_related_software)) {
                                     $software_id = intval($row['software_id']);
+                                    // A licence can belong to a department this person cannot open (its dialog would answer "not found"), so the name is then not a link.
+                                    $software_client = intval($row['software_client_id']);
+                                    $software_open = $session_is_admin || !$client_access_string || $software_client === 0 || in_array($software_client, array_map('intval', explode(',', (string) $client_access_string)), true);
                                     $software_name = nullable_htmlentities($row['software_name']);
                                     $software_version = nullable_htmlentities($row['software_version']);
                                     $software_type = nullable_htmlentities($row['software_type']);
@@ -1434,10 +1437,14 @@ if (isset($_GET['asset_id'])) {
                                     ?>
                                     <tr>
                                         <td>
+                                            <?php if ($software_open) { ?>
                                             <a class="text-dark ajax-modal" href="#"
                                                 data-modal-url="modals/software/software_edit.php?id=<?= $software_id ?>">
                                                 <?= "$software_name<br><span class='text-secondary'>$software_version</span>"; ?>
                                             </a>
+                                            <?php } else { ?>
+                                            <?= "$software_name<br><span class='text-secondary'>$software_version</span>"; ?>
+                                            <?php } ?>
                                         </td>
                                         <td><?= $software_type; ?></td>
                                         <td><?= $software_license_type; ?></td>

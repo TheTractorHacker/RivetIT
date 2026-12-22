@@ -7,6 +7,7 @@
  * agent-alert reconciliation are in includes/alerts_central.php.
  */
 
+$page_extra_css = ['/css/itflow_alerts.css'];   // this page's own rules (includes/header.php)
 require_once "includes/inc_all.php";
 enforceUserPermission('module_rmm_alerts');
 require_once dirname(__DIR__) . '/includes/alerts_central.php';
@@ -105,10 +106,13 @@ if ($f['group'] !== '') {
     ['icon' => 'fa-check-circle', 'label' => 'Resolved', 'value' => $tot['resolved'], 'sub' => 'Closed', 'tone' => 'ok', 'href' => $url(['status' => 'resolved']), 'active' => $f['status'] === 'resolved', 'title' => 'Show resolved alerts'],
 ]) ?>
 
-<form method="get" action="/agent/alerts.php" class="rmmx-toolbar" role="search" aria-label="Filter alerts">
+<form method="get" action="/agent/alerts.php" id="alertsFilterForm" class="rmmx-toolbar al-toolbar" role="search" aria-label="Filter alerts">
     <div class="rmmx-field rmmx-grow">
         <label for="al-q">Search</label>
         <input type="search" id="al-q" name="q" value="<?= rmmxH($f['q']) ?>" class="form-control" placeholder="Message, device, check or department">
+    </div>
+    <div class="rmmx-field al-filterbtn">
+        <button type="button" class="btn btn-outline-secondary" id="alertsFilters" aria-expanded="false" aria-controls="alertsFilterForm"><i class="fas fa-filter me-1" aria-hidden="true"></i>Filters<?= $chips ? ' <span class="badge bg-primary text-white rounded-pill ms-1">' . count($chips) . '</span>' : '' ?></button>
     </div>
     <div class="rmmx-field">
         <label for="al-source">Source</label>
@@ -177,16 +181,16 @@ if ($f['group'] !== '') {
             $msg = $shortMsg($a);
             ?>
             <tr id="alert-row-<?= rmmxH($rk) ?>" class="<?= trim($sevRowClass($a['severity'])) ?>" data-source="<?= rmmxH($a['source']) ?>">
-                <td class="checkbox-column"><?php if ($can_ack && $a['status'] !== 'resolved') { ?><input type="checkbox" class="form-check-input alert-chk" data-status="<?= rmmxH($a['status']) ?>" data-id="<?= (int) $a['id'] ?>" data-source="<?= rmmxH($a['source']) ?>" data-row="<?= rmmxH($rk) ?>" aria-label="Select this alert"><?php } ?></td>
-                <td><?= rmmxSeverity($a['severity']) ?></td>
-                <td><?= rmmxState(['new' => 'New', 'acknowledged' => 'Acknowledged', 'resolved' => 'Resolved'][$a['status']] ?? $a['status'], $stateTone[$a['status']] ?? 'neutral') ?><?php if ($a['status'] === 'acknowledged' && $a['ack_by']) { ?><div class="small text-muted">by <?= rmmxH($a['ack_by']) ?></div><?php } ?></td>
-                <td style="min-width:9rem"><?php if ($a['subject_url']) { ?><a href="<?= rmmxH($a['subject_url']) ?>" class="rmmx-mono"><?= rmmxH($a['subject']) ?></a><?php } elseif ($a['subject']) { ?><span class="rmmx-mono"><?= rmmxH($a['subject']) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                <td><?php if ($a['client_id']) { ?><a href="/agent/client_overview.php?client_id=<?= (int) $a['client_id'] ?>"><?= rmmxH($a['client_name']) ?></a><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                <td><?php if ($checkOf($a) !== '') { ?><span class="rmmx-tag rmmx-mono"><?= rmmxH($checkOf($a)) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
-                <td class="rmmx-msg" title="<?= rmmxH($a['message']) ?>"><?= rmmxH(mb_strimwidth($msg, 0, 160, '…')) ?><?php if (!empty($a['auto_ticket_failed'])) { ?> <span class="rmmx-tag" title="Automatic ticket creation failed for this alert. Use Ticket to retry, or Acknowledge it."><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Auto-ticket failed</span><?php } ?></td>
-                <td><?= rmmxWhen($a['created_at']) ?></td>
-                <td><span class="rmmx-tag" title="<?= rmmxH($src) ?>"><i class="fas <?= $icon ?>" aria-hidden="true"></i><span class="alert-src-label ms-1"><?= rmmxH(mb_strimwidth($src, 0, 22, '…')) ?></span></span></td>
-                <td class="text-end text-nowrap">
+                <td class="checkbox-column al-pick"><?php if ($can_ack && $a['status'] !== 'resolved') { ?><input type="checkbox" class="form-check-input alert-chk" data-status="<?= rmmxH($a['status']) ?>" data-id="<?= (int) $a['id'] ?>" data-source="<?= rmmxH($a['source']) ?>" data-row="<?= rmmxH($rk) ?>" aria-label="Select this alert"><?php } ?></td>
+                <td class="al-sev"><?= rmmxSeverity($a['severity']) ?></td>
+                <td class="al-state"><?= rmmxState(['new' => 'New', 'acknowledged' => 'Acknowledged', 'resolved' => 'Resolved'][$a['status']] ?? $a['status'], $stateTone[$a['status']] ?? 'neutral') ?><?php if ($a['status'] === 'acknowledged' && $a['ack_by']) { ?><div class="small text-muted">by <?= rmmxH($a['ack_by']) ?></div><?php } ?></td>
+                <td class="al-device" style="min-width:9rem"><?php if ($a['subject_url']) { ?><a href="<?= rmmxH($a['subject_url']) ?>" class="rmmx-mono"><?= rmmxH($a['subject']) ?></a><?php } elseif ($a['subject']) { ?><span class="rmmx-mono"><?= rmmxH($a['subject']) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
+                <td class="al-dept<?= $a['client_id'] ? '' : ' al-none' ?>"><?php if ($a['client_id']) { ?><a href="/agent/client_overview.php?client_id=<?= (int) $a['client_id'] ?>"><?= rmmxH($a['client_name']) ?></a><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
+                <td class="al-check"><?php if ($checkOf($a) !== '') { ?><span class="rmmx-tag rmmx-mono"><?= rmmxH($checkOf($a)) ?></span><?php } else { ?><span class="text-muted">-</span><?php } ?></td>
+                <td class="rmmx-msg al-msg" title="<?= rmmxH($a['message']) ?>"><?= rmmxH(mb_strimwidth($msg, 0, 160, '…')) ?><?php if (!empty($a['auto_ticket_failed'])) { ?> <span class="rmmx-tag" title="Automatic ticket creation failed for this alert. Use Ticket to retry, or Acknowledge it."><i class="fas fa-exclamation-triangle me-1" aria-hidden="true"></i>Auto-ticket failed</span><?php } ?></td>
+                <td class="al-age"><?= rmmxWhen($a['created_at']) ?></td>
+                <td class="al-source"><span class="rmmx-tag" title="<?= rmmxH($src) ?>"><i class="fas <?= $icon ?>" aria-hidden="true"></i><span class="alert-src-label ms-1"><?= rmmxH(mb_strimwidth($src, 0, 22, '…')) ?></span></span></td>
+                <td class="text-end text-nowrap al-actions">
                     <?php if ($a['ticket_id']) { ?><a href="/agent/ticket.php?ticket_id=<?= (int) $a['ticket_id'] ?>" class="small me-2" title="Linked ticket"><i class="fas fa-ticket-alt me-1" aria-hidden="true"></i><?= rmmxH($a['ticket_label']) ?></a>
                     <?php } elseif ($a['can_create_ticket'] && $can_ticket && $a['status'] !== 'resolved') { ?><button type="button" class="btn btn-sm btn-outline-secondary js-alert-action me-1" data-source="<?= rmmxH($a['source']) ?>" data-alert-id="<?= (int) $a['id'] ?>" data-alert-action="create_ticket" data-row-id="<?= rmmxH($rk) ?>"><i class="fas fa-ticket-alt me-1" aria-hidden="true"></i>Ticket</button><?php } ?>
                     <?php if ($can_ack && $a['status'] === 'new') { ?><button type="button" class="btn btn-sm btn-outline-secondary js-alert-action me-1" data-source="<?= rmmxH($a['source']) ?>" data-alert-id="<?= (int) $a['id'] ?>" data-alert-action="acknowledge" data-row-id="<?= rmmxH($rk) ?>"><i class="fas fa-eye me-1" aria-hidden="true"></i>Acknowledge</button><?php } ?>
@@ -232,6 +236,13 @@ if ($f['group'] !== '') {
     .rmmx-scroll td.text-end .btn { padding-left: .5rem; padding-right: .5rem; }
     @media (max-width: 1699px) { #alertsTable td.text-end { white-space: normal !important; min-width: 9rem; } #alertsTable td.text-end .btn { margin: 0 0 .25rem .25rem !important; } }
 </style>
+<script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
+// Phone: the one "Filters" button shows and hides the other filter fields.
+(function () {
+    var btn = document.getElementById('alertsFilters'), form = document.getElementById('alertsFilterForm');
+    if (btn && form) { btn.addEventListener('click', function () { btn.setAttribute('aria-expanded', form.classList.toggle('al-open') ? 'true' : 'false'); }); }
+})();
+</script>
 <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">window.ALERT_ENDPOINTS = <?= jsonForScript($endpointFor) ?>;</script>
 <script src="/agent/js/alerts_central.js?v=<?= filemtime(__DIR__ . '/js/alerts_central.js') ?>"></script>
 
