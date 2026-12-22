@@ -441,3 +441,11 @@ p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .
 @media (min-width: 768px) {
     main .card .table.assets-table > tbody > tr > td, main .card .table.assets-table > tbody > tr > td :is(div, span, a, button) { overflow-wrap: normal !important; word-break: normal; }
 }
+
+/* Table cells break between words, not inside them ("Producti / on"), wherever the table still fits that way (js/app.js decides per table).
+   itflow_custom.css (shared, not edited here) sets overflow-wrap: anywhere on everything, which lets a column shrink below its longest word.
+   Code and monospace values (hashes, ids) still break anywhere. */
+main .table.words-whole :is(th, td), main .table.words-whole :is(th, td) :where(div, span, a, p, li, strong, small, label) { overflow-wrap: break-word !important; }
+main .table.words-whole :is(th, td) :is(code, pre, .font-monospace, .text-break), main .table.words-whole :is(td.font-monospace, td.text-break),
+main .table.words-whole :is(th, td) :is(code, pre, .font-monospace, .text-break) :where(div, span, a) { overflow-wrap: anywhere !important; }
+main .table.words-whole.words-tight > * > tr > :is(th, td) { padding-left: .3rem !important; padding-right: .3rem !important; }

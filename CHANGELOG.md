@@ -11,6 +11,12 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Contacts on phones: one card per person, with Select all. The table fits a 1280px screen.
+
+### Fixed
+- Table cells no longer break words in the middle ("Producti / on") where the table has room for whole words.
+
+### Changed
 - Tickets list on phones: one card per ticket and all filters behind one Filters button that shows how many are on. Search and New ticket stay visible.
 
 ### Fixed
