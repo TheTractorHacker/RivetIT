@@ -549,6 +549,17 @@ extract_zip() {
 
     local extract_err
     extract_err="$(mktemp)"; register_tmpfile "${extract_err}"
+    # Only the files a backup is made of are unpacked.
+    local unknown
+    unknown="$(php -r '
+        $z = new ZipArchive();
+        if ($z->open($argv[1]) !== true) { exit(1); }
+        $known = ["db.sql", "uploads.zip", "version.txt", "backup-manifest.json", "backup-manifest.json.enc", "table-snapshot.json", "rmm-postgres.dump", "backup-integrity.json"];
+        for ($i = 0; $i < $z->numFiles; $i++) {
+            if (!in_array($z->getNameIndex($i), $known, true)) { echo preg_replace("/[^\x20-\x7e]/", "?", (string) $z->getNameIndex($i)); exit(0); }
+        }
+    ' -- "${BACKUP_FILE}")" || die "Cannot read ${BACKUP_FILE}. Nothing was changed."
+    [[ -z "${unknown}" ]] || die "This backup did not pass the restore input checks: it holds \"${unknown}\", which a backup does not. Nothing was changed."
     if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${BACKUP_FILE}" "${EXTRACT_DIR}" 2>"${extract_err}"; then
         die "Safe extraction of ${BACKUP_FILE} failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt, contain a path-traversal or symlink entry (rejected for safety), or not actually be an admin-panel backup zip."
     fi
@@ -593,8 +604,8 @@ EOF
 # longer writes a full backup first). Nothing in the target is touched.
 preflight_database() {
     restore_defaults_file
-    rivetit_ensure_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_HOST}" "${DB_NAME}"
-    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${EXTRACT_DIR}/restore.prepared" "${DB_NAME}"   # IT-RT-IT-DELTA-10
+    local RIVETIT_PREFLIGHT_REQUIRED_PRIVS="CREATE VIEW,SHOW VIEW"
+    sql_dump_preflight "${RESTORE_DEFAULTS_FILE}" "${RIVETIT_WORK_DIR}/restore.prepared" "${DB_NAME}"   # IT-RT-IT-DELTA-10
 }
 
 import_database() {
@@ -630,7 +641,7 @@ import_database() {
         info "No existing tables, views or routines in '${DB_NAME}' to drop."
     fi
 
-    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}/restore.prepared"; then
+    if ! rivetit_restore_import "${defaults_file}" "${DB_NAME}" "${RIVETIT_WORK_DIR}/restore.prepared"; then
         if [[ "${NO_PRE_RESTORE_BACKUP_CONFIRMED}" -eq 1 ]]; then
             die "Database import failed partway through (see mysql's output above). The database may now be partially restored (every old table was already dropped), and no pre-restore safety backup was taken. Investigate manually before running the app."
         else
@@ -638,7 +649,7 @@ import_database() {
         fi
     fi
     # Reported now, fatal at the end of the run: uploads/ and the settings key are still worth restoring.
-    OBJECT_PROBLEMS="$(rivetit_check_objects "${defaults_file}" "${DB_NAME}" "${EXTRACT_DIR}")" || OBJECT_PROBLEMS="${OBJECT_PROBLEMS:-the schema check could not run}"
+    OBJECT_PROBLEMS="$(rivetit_check_objects "${defaults_file}" "${DB_NAME}" "${RIVETIT_WORK_DIR}" "${EXTRACT_DIR}/table-snapshot.json")" || OBJECT_PROBLEMS="${OBJECT_PROBLEMS:-the schema check could not run}"
     if [[ -n "${OBJECT_PROBLEMS}" ]]; then
         error "After the import '${DB_NAME}' does not match the backup: ${OBJECT_PROBLEMS}"
     else
@@ -665,13 +676,13 @@ prepare_uploads() {
     if ! php "${PHP_SAFE_ZIP_EXTRACT}" "${EXTRACT_DIR}/uploads.zip" "${UPLOADS_EXTRACT}" 2>"${extract_err}"; then
         die "Safe extraction of the backup's nested uploads.zip failed or was rejected: $(cat "${extract_err}" 2>/dev/null). It may be corrupt or contain a path-traversal/symlink entry (rejected for safety). Nothing was changed."
     fi
-    rivetit_prepare_uploads "${UPLOADS_EXTRACT}" "${EXTRACT_DIR}"
+    rivetit_prepare_uploads "${UPLOADS_EXTRACT}" "${RIVETIT_WORK_DIR}"
 }
 
 restore_uploads() {
     announce "Replacing ${APP_DIR}/uploads with the backup's uploads (rsync --delete — anything added since the backup that isn't in it will be removed)."
     rivetit_sync_uploads "${UPLOADS_EXTRACT}" "${APP_DIR}"
-    rivetit_write_upload_guards "${APP_DIR}" "${EXTRACT_DIR}"
+    rivetit_write_upload_guards "${APP_DIR}" "${RIVETIT_WORK_DIR}"
 }
 
 # read_manifest_or_skip(): calls lib/common.sh's read_manifest_dir(), except
@@ -687,7 +698,7 @@ restore_uploads() {
 read_manifest_or_skip() {
     if [[ -z "${PASSPHRASE_FILE}" && -f "${EXTRACT_DIR}/backup-manifest.json.enc" ]]; then
         if [[ -z "${SETTINGS_KEY_FILE}" && "${RESTORE_WITHOUT_SETTINGS_KEY}" -ne 1 ]]; then
-            die "This backup's manifest is encrypted with the backup passphrase and no --passphrase-file was given. Nothing was changed. Give the passphrase that was set when the backup was taken. Only if it is lost: add --restore-without-settings-key (with --admin-user); saved SMTP/IMAP passwords, API keys, 2FA seeds and other encrypted settings will NOT be readable afterwards unless this instance already has the original key."
+            die "This backup's manifest is encrypted with the backup passphrase and no --passphrase-file was given. Nothing was changed. Give the passphrase that was set when the backup was taken. Only if it is lost: add --restore-without-settings-key (with --admin-user; on a server whose own settings key differs, the backup's signature cannot be verified and --allow-unsigned is needed too); saved SMTP/IMAP passwords, API keys, 2FA seeds and other encrypted settings will NOT be readable afterwards unless this instance already has the original key."
         fi
         if [[ -n "${SETTINGS_KEY_FILE}" ]]; then
             # The encrypted manifest cannot be read, but the operator supplied the key directly: use it (no fingerprint to check against).
@@ -709,6 +720,7 @@ main() {
     info "=== RivetIT admin-zip restore starting: ${BACKUP_FILE} -> ${APP_DIR} ==="
 
     read_app_config "${APP_DIR}"
+    rivetit_refuse_system_database "${DB_NAME}"
 
     if [[ -n "${ADMIN_USER}" ]]; then
         resolve_admin_password
@@ -720,10 +732,15 @@ main() {
     # IT-DS-8: nothing from the zip is imported before its signature checks out (candidate keys: the one read from the operator's key file or
     # the passphrase-opened manifest, then this target's own).
     rivetit_verify_backup_integrity "${EXTRACT_DIR}" "${ALLOW_UNSIGNED}" "${PHP_INTEGRITY_VERIFY}" "${MANIFEST_SETTINGS_ENC_KEY}" "${SETTINGS_ENC_KEY}"
-    rivetit_prepare_dump "${EXTRACT_DIR}/db.sql" "${EXTRACT_DIR}"
+    # Every check comes before the first change.
+    rivetit_work_dir
+    rivetit_prepare_dump "${EXTRACT_DIR}/db.sql" "${RIVETIT_WORK_DIR}"
     prepare_uploads
+    rivetit_prepare_upload_tool "${APP_DIR}"
     preflight_database
+    rivetit_require_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}"
     run_pre_restore_backup
+    rivetit_publish_quarantine "${RIVETIT_WORK_DIR}"
     import_database
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"

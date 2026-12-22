@@ -1300,9 +1300,32 @@ if (!function_exists('setupQuarantineDir')) {
      * reaches them; the temporary folder may be emptied at a restart, which the restore's message says.
      */
     function setupQuarantineDir(string $preferred = '/var/lib/rivetit/restore-quarantine'): string {
-        $base = is_dir($preferred) && is_writable($preferred) ? $preferred : sys_get_temp_dir() . "/rivetit-restore-quarantine";
+        $name = gmdate('Ymd\THis\Z') . '-' . bin2hex(random_bytes(16));
 
-        return $base . '/' . gmdate('Ymd\THis\Z') . '-' . bin2hex(random_bytes(3));
+        // never a name someone else on the machine could have made first
+        return is_dir($preferred) && is_writable($preferred) ? "$preferred/$name" : sys_get_temp_dir() . "/rivetit-restore-quarantine-$name";
+    }
+}
+
+if (!function_exists('setupPublishQuarantine')) {
+    /** Moves the files set aside from the private staging folder to where they are kept. Only called once the restore has gone through. */
+    function setupPublishQuarantine(string $staged, string $final): void {
+        if (!is_dir($staged)) {
+            return;
+        }
+        $mask = umask(0077);
+        try {
+            $walk = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($staged, FilesystemIterator::SKIP_DOTS));
+            foreach ($walk as $file) {
+                $to = $final . substr($file->getPathname(), strlen($staged));
+                if (!(is_dir(dirname($to)) || mkdir(dirname($to), 0700, true)) || !copy($file->getPathname(), $to)) {
+                    throw new RuntimeException("cannot keep the set-aside files in $final");
+                }
+                chmod($to, 0600);
+            }
+        } finally {
+            umask($mask);
+        }
     }
 }
 
