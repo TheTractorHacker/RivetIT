@@ -27,6 +27,31 @@ jobs:
         run: bash tests/support/ci_check_lists.sh
       - name: deploy/install.sh installs the PHP composer.json requires
         run: bash tests/support/check_php_version.sh
+      - name: The tracked composer metadata lists only packages whose files are tracked
+        run: php scripts/vendor_metadata.php --check
+
+  update-path:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+        with:
+          php-version: '8.5'
+          extensions: mysqli, openssl, mbstring, gd, curl, zip, intl, redis
+          tools: composer:v2
+      - name: Install MariaDB
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mariadb-server
+          sudo systemctl stop mariadb 2>/dev/null || true
+          sudo aa-disable /usr/sbin/mariadbd 2>/dev/null || sudo apparmor_parser -R /etc/apparmor.d/mariadbd 2>/dev/null || true
+      - name: Update older installs to this commit
+        run: bash tests/update_path_core.sh
 
   scratch-tests:
     runs-on: ubuntu-latest
