@@ -28,7 +28,11 @@ jobs:
       - name: install.sh, data, both kinds of backup
         run: sudo env GITHUB_ACTIONS=true tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
       - name: The nightly restore drill, on this server's own newest backup
-        run: sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=/var/www/rt --passphrase-file="$RUNNER_TEMP/offline/passphrase"
+        run: |
+          # the drill's own database account (Admin > Backup > Restore drill), here through config.php
+          sudo mariadb -e "CREATE USER 'rivet_drill'@'localhost' IDENTIFIED BY 'drill-throwaway-pass'; GRANT ALL PRIVILEGES ON \`drill\\_%\`.* TO 'rivet_drill'@'localhost'"
+          printf "\$config_drill_db_user = 'rivet_drill';\n\$config_drill_db_pass = 'drill-throwaway-pass';\n" | sudo tee -a /var/www/rt/config.php >/dev/null
+          sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=/var/www/rt --passphrase-file="$RUNNER_TEMP/offline/passphrase"
       - name: The root-owned tools refresh themselves from a commit id, on a standard install and from another account's repository
         run: |
           app=/var/www/rt   # as in tests/drill/lib.sh
