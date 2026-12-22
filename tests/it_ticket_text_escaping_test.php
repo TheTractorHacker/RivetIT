@@ -36,6 +36,11 @@ $ok(str_contains($f, 'rivetTicketLinesHtml(') && str_contains($f, 'rivetTicketSu
 $g = $src('src/Core/Adapter/Endpoint/EndpointPanelGateway.php');
 $ok(substr_count($g, 'rivetTicketTextHtml($body)') === 2, 'tickets and replies from the computer panel');
 
+$c = $src('includes/comet.php');
+$ok(substr_count($c, 'rivetTicketTextHtml(') === 2 && substr_count($c, 'rivetTicketSubjectText(') === 2 && !str_contains($c, 'sanitizeInput("Backup '), 'backup alert tickets');
+$a = $src('agent/rmm_asset.php');
+$ok(!str_contains($a, "addslashes(\$link") && !str_contains($a, '${d.error') , 'asset page: script values and error text');
+
 echo "== event rule tickets\n";
 spl_autoload_register(function ($c) use ($root) { if (str_starts_with($c, 'ITFlow\\')) { $f = $root . '/src/' . str_replace('\\', '/', substr($c, 7)) . '.php'; if (is_file($f)) require $f; } });
 if (is_file("$root/vendor/autoload.php")) {

@@ -10,6 +10,7 @@ continues unchanged.
 
 ### Fixed
 - Old device metric samples are removed again on installs where metric collection is switched off, on Docker, and on servers upgraded from before the collector had its own schedule. Each hour is summarized before it is deleted, the work is done in small batches, and the first cleanup of a large table takes many runs (`scripts/metrics_cleanup.php` does it in one go). It stops with a message when disk space is too short. Late samples from an offline device with the built-in agent are added to the summaries; repeated history from connected RMMs for hours already cleaned up is ignored. The database file does not shrink by itself. Settings > Integrations > RMM shows the size, oldest sample and last cleanup.
+- Backup alert tickets and the RMM asset page show device names and error messages exactly as written.
 - Missing off-site backups are easier to see: the notice on Admin > Backup is now a warning, and Server tasks shows an "Off-site copy" line. Both stay quiet when backups are marked as made outside RivetIT.
 - Docker quick start: the image builds again (it tried to install OPcache, which PHP 8.5 already includes), and the README says that a new install needs HTTPS to sign in.
 - Administration > Debug loads quickly on large installs: table row counts are now the database's estimates, the columns are read in one query, the certificate check gives up after 3 seconds, and the page no longer blocks your other tabs while it loads.
