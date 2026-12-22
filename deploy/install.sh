@@ -54,7 +54,7 @@ PHP_SOCK="/run/php/php${PHP_VERSION}-fpm.sock"
 # but installing it here means a fresh install gets full functionality by
 # default instead of a silent degrade nobody notices. All are near-universally preinstalled/packaged on Ubuntu, but are
 # listed explicitly so a minimal/container base image still works.
-REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw fail2ban git composer openssl unattended-upgrades gettext-base rsync redis-server poppler-utils util-linux cron)
+REQUIRED_BASE_PACKAGES=(nginx mariadb-server certbot python3-certbot-nginx ufw fail2ban git composer openssl unattended-upgrades gettext-base rsync redis-server poppler-utils util-linux cron curl iproute2)
 
 # poppler-utils (pdfinfo/pdftoppm/pdftotext/pdftohtml) and util-linux (prlimit) are run by the Training PDF
 # lessons and the KB PDF import; without them every PDF upload fails with "not a readable PDF".
@@ -760,6 +760,14 @@ provision_database() {
         return 0
     fi
 
+    # No config.php: a new install, or a re-run after one that failed before writing it. A user or database left by that run gets the new
+    # password and grants, but only when nothing else is using them.
+    local existing
+    existing="$(mysql -u root -N -e "SELECT (SELECT COUNT(*) FROM mysql.user WHERE user = '${DB_NAME}') + (SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name = '${DB_NAME}')")"
+    [[ "${existing}" == 0 ]] || db_account_reusable "${APP_DIR}" "${DB_NAME}"
+    # "_" is a wildcard in a grant's database name (ex_com would also cover exacom): escape it.
+    local db_grant="${DB_NAME//_/\\_}"
+
     info "Provisioning MariaDB database and user '${DB_NAME}'..."
 
     local defaults_file
@@ -797,9 +805,13 @@ CREATE USER IF NOT EXISTS '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}
 -- diverge. ALTER USER unconditionally syncs it to what config.php is
 -- about to be written with, making this self-healing on retry.
 ALTER USER '${DB_NAME}'@'localhost' IDENTIFIED BY '${DB_PASSWORD}';
-GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES, CREATE VIEW, SHOW VIEW ON \`${DB_NAME}\`.* TO '${DB_NAME}'@'localhost';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES, LOCK TABLES, CREATE TEMPORARY TABLES, CREATE VIEW, SHOW VIEW ON \`${db_grant}\`.* TO '${DB_NAME}'@'localhost';
 FLUSH PRIVILEGES;
 SQL
+    # a wildcard grant an earlier installer made for this same user is replaced by the escaped one above
+    if [[ "${db_grant}" != "${DB_NAME}" ]] && mysql -u root -N -r -e "SHOW GRANTS FOR '${DB_NAME}'@'localhost'" | grep -qF "ON \`${DB_NAME}\`.*"; then
+        mysql -u root -e "REVOKE ALL PRIVILEGES ON \`${DB_NAME}\`.* FROM '${DB_NAME}'@'localhost'"
+    fi
 
     success "Database '${DB_NAME}' and user '${DB_NAME}'@'localhost' are ready."
 }

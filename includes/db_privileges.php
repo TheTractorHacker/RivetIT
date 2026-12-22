@@ -7,7 +7,75 @@
  */
 
 /**
- * The privileges from $needed that the SHOW GRANTS lines do not give on database $database.
+ * SHOW GRANTS lines as [grantee => ['global' => privileges, 'db' => [[pattern, privileges]]]]. The grantee is the account, a role
+ * (plain SHOW GRANTS lists the active role's grants too) or PUBLIC.
+ *
+ * @param list<string> $grants
+ */
+function dbGrantEntries(array $grants): array
+{
+    $out = [];
+    foreach ($grants as $line) {
+        if (!preg_match('/^GRANT (.+?) ON (\*\.\*|`((?:[^`]|``)+)`\.\*) TO (PUBLIC|`(?:[^`]|``)*`(?:@`(?:[^`]|``)*`)?)/', (string) $line, $m)) {
+            continue;
+        }
+        $privileges = array_map(static fn($p) => strtoupper(trim($p)), explode(',', $m[1]));
+        $out[$m[4]] ??= ['global' => [], 'db' => []];
+        if ($m[2] === '*.*') {
+            $out[$m[4]]['global'] = array_merge($out[$m[4]]['global'], $privileges);
+        } else {
+            $out[$m[4]]['db'][] = [str_replace('``', '`', $m[3]), $privileges];
+        }
+    }
+
+    return $out;
+}
+
+/**
+ * The database-level entries MariaDB actually uses for $database from one grantee's list. It does NOT add up everything that matches:
+ * only the most specific entry counts (no wildcard first, then the longest literal start). Entries that tie are all returned.
+ *
+ * @param list<array{0:string,1:list<string>}> $entries
+ * @return list<array{0:string,1:list<string>}>
+ */
+function dbEffectiveEntries(array $entries, string $database): array
+{
+    $best = [];
+    $bestRank = -1;
+    foreach ($entries as $entry) {
+        // \_ and \% are literal, _ and % are wildcards
+        preg_match_all('/\\\\.|./su', $entry[0], $chars);
+        $re = '';
+        $literal = 0;
+        $wild = false;
+        foreach ($chars[0] as $c) {
+            if ($c === '%' || $c === '_') {
+                $wild = true;
+                $re .= $c === '%' ? '.*' : '.';
+                continue;
+            }
+            $re .= preg_quote(strlen($c) > 1 && $c[0] === '\\' ? substr($c, 1) : $c, '/');
+            $literal += $wild ? 0 : 1;
+        }
+        if (!preg_match('/^' . $re . '$/ui', $database)) {
+            continue;
+        }
+        $rank = $wild ? $literal : PHP_INT_MAX;
+        if ($rank > $bestRank) {
+            $best = [];
+            $bestRank = $rank;
+        }
+        if ($rank === $bestRank) {
+            $best[] = $entry;
+        }
+    }
+
+    return $best;
+}
+
+/**
+ * The privileges from $needed that the account does not have on $database: each grantee gives its global privileges plus those of its
+ * effective database entry (all of the tied ones, if it cannot be told which).
  *
  * @param list<string> $grants
  * @param list<string> $needed
@@ -16,49 +84,60 @@
 function dbMissingPrivileges(array $grants, string $database, array $needed = ['CREATE VIEW', 'SHOW VIEW']): array
 {
     $held = [];
-    foreach ($grants as $line) {
-        if (!preg_match('/^GRANT (.+?) ON (\*\.\*|`((?:[^`]|``)+)`\.\*) TO /', (string) $line, $m)) {
-            continue;
-        }
-        if ($m[2] !== '*.*') {
-            // a database-level grant may be a LIKE pattern: \_ and \% are literal, _ and % are wildcards
-            $re = '';
-            preg_match_all('/\\\\.|./su', str_replace('``', '`', $m[3]), $chars);
-            foreach ($chars[0] as $c) {
-                $re .= $c === '%' ? '.*' : ($c === '_' ? '.' : preg_quote(strlen($c) > 1 && $c[0] === '\\' ? substr($c, 1) : $c, '/'));
-            }
-            if (!preg_match('/^' . $re . '$/u', $database)) {
-                continue;
-            }
-        }
-        foreach (explode(',', $m[1]) as $priv) {
-            $held[strtoupper(trim($priv))] = true;
+    foreach (dbGrantEntries($grants) as $grantee) {
+        $held = array_merge($held, $grantee['global']);
+        $best = array_column(dbEffectiveEntries($grantee['db'], $database), 1);
+        if ($best) {
+            $held = array_merge($held, count($best) > 1 ? array_intersect(...$best) : $best[0]);
         }
     }
 
-    return isset($held['ALL PRIVILEGES']) ? [] : array_values(array_filter($needed, static fn($p) => !isset($held[$p])));
+    return in_array('ALL PRIVILEGES', $held, true) ? [] : array_values(array_diff($needed, $held));
 }
 
-/** '' when the connected account is good (or cannot be asked), otherwise what is missing and the exact GRANT to run. */
-function dbPrivilegeProblem(mysqli $db): string
+/**
+ * The GRANT statements that add the view privileges to $account ("user@host") without taking anything away. A grant on a name more
+ * specific than the account's existing one would REPLACE that one for this database, so the privileges are added to the very entry
+ * (pattern included) MariaDB uses now. Only when the account has no database entry of its own is a new one made, for this name alone.
+ *
+ * @param list<string> $grants
+ */
+function dbViewGrantSql(array $grants, string $database, string $account): string
 {
-    try {
-        $row = mysqli_fetch_row(mysqli_query($db, 'SELECT DATABASE(), CURRENT_USER()'));
-        $grants = array_column(mysqli_fetch_all(mysqli_query($db, 'SHOW GRANTS FOR CURRENT_USER()')), 0);
-    } catch (\Throwable $e) {
-        return '';
-    }
-    [$database, $account] = $row;
-    $missing = dbMissingPrivileges($grants, (string) $database);
+    $at = (int) strrpos($account, '@');
+    $user = substr($account, 0, $at);
+    $host = substr($account, $at + 1);
+    $own = dbGrantEntries($grants)['`' . str_replace('`', '``', $user) . '`@`' . str_replace('`', '``', $host) . '`']['db'] ?? [];
+    $patterns = array_column(dbEffectiveEntries($own, $database), 0) ?: [addcslashes($database, '_%\\')];
+    $sql = array_map(static fn($pattern) => 'GRANT CREATE VIEW, SHOW VIEW ON `' . str_replace('`', '``', $pattern) . '`.* TO "' . $user . '"@"' . $host . '";', $patterns);
+
+    return implode(' ', $sql);
+}
+
+/** '' when the account is good, otherwise what is missing and the exact command to run. */
+function dbGrantProblem(array $grants, string $database, string $account): string
+{
+    $missing = dbMissingPrivileges($grants, $database);
     if (!$missing) {
         return '';
     }
-    $at = strrpos((string) $account, '@');
-
-    $sql = 'GRANT CREATE VIEW, SHOW VIEW ON `' . str_replace('`', '``', (string) $database) . '`.* TO "' . substr((string) $account, 0, $at) . '"@"' . substr((string) $account, $at + 1) . '";';
 
     return "The database account $account lacks " . implode(' and ', $missing) . " on $database, which this release needs. Run this on the server, then run the update again:\n"
-        . "  sudo mysql -e '" . $sql . "'";
+        . "  sudo mysql -e '" . str_replace("'", "'\\''", dbViewGrantSql($grants, $database, $account)) . "'";
+}
+
+/** dbGrantProblem() for the connected account; '' when it cannot be asked. */
+function dbPrivilegeProblem(mysqli $db): string
+{
+    try {
+        [$database, $account] = mysqli_fetch_row(mysqli_query($db, 'SELECT DATABASE(), CURRENT_USER()'));
+        // plain SHOW GRANTS: it includes an active (default) role, which "FOR CURRENT_USER()" leaves out
+        $grants = array_column(mysqli_fetch_all(mysqli_query($db, 'SHOW GRANTS')), 0);
+    } catch (\Throwable $e) {
+        return '';
+    }
+
+    return dbGrantProblem($grants, (string) $database, (string) $account);
 }
 
 /** '' when this PHP satisfies the installed code's composer.json / composer.lock, otherwise what to install. */
@@ -85,9 +164,10 @@ function updatePhpProblem(string $dir, string $phpVersion = PHP_VERSION): string
 /**
  * How to return to the code this server ran before its last change, or '' when git did not record one. The HEAD reflog has it after a
  * pull, a reset or a channel switch, also when an OLD updater made the change (which is when this matters: the new code is already in
- * place and only the database step can still refuse). $composer: the edition does not track vendor/.
+ * place and only the database step can still refuse). Older code on a newer database is not safe, so the command is given only when
+ * the database is exactly at that code's version. $composer: the edition does not track vendor/.
  */
-function updateGoBack(string $dir, bool $composer): string
+function updateGoBack(string $dir, bool $composer, string $databaseVersion): string
 {
     $previous = '';
     foreach (array_reverse(@file($dir . '/.git/logs/HEAD') ?: []) as $line) {
@@ -98,6 +178,11 @@ function updateGoBack(string $dir, bool $composer): string
     }
     if ($previous === '') {
         return '';
+    }
+    $file = [];
+    @exec('git -c core.fsmonitor=false -c core.hooksPath=/dev/null -C ' . escapeshellarg($dir) . ' show ' . escapeshellarg($previous . ':includes/database_version.php') . ' 2>/dev/null', $file);
+    if (!preg_match('/LATEST_DATABASE_VERSION[\'"]\s*,\s*[\'"]([0-9.]+)/', implode("\n", $file), $v) || $v[1] !== $databaseVersion) {
+        return "Do not move the files back to the earlier release: the database (version $databaseVersion) is not known to match it. Finish this update, or restore the backup taken before it.";
     }
     $owner = 'www-data';
     if (function_exists('posix_getpwuid') && ($info = posix_getpwuid((int) @fileowner($dir . '/scripts/update_cli.php')))) {
@@ -120,7 +205,13 @@ function updatePreflight(mysqli $db, string $dir, bool $composer): string
         return '';
     }
 
-    return "Stopped before the first database step; the database was not changed.\n" . implode("\n", $problems) . "\n" . updateGoBack($dir, $composer);
+    try {
+        $version = (string) (mysqli_fetch_row(mysqli_query($db, 'SELECT config_current_database_version FROM settings LIMIT 1'))[0] ?? '');
+    } catch (\Throwable $e) {
+        $version = '';
+    }
+
+    return "Stopped before the first database step; the database was not changed.\n" . implode("\n", $problems) . "\n" . updateGoBack($dir, $composer, $version);
 }
 
 /**
