@@ -386,12 +386,20 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                         // to departments many-to-many via department_sites)
                         $location_department_display_array = array();
                         $sql_location_departments = mysqli_query($mysqli, "SELECT clients.client_id, clients.client_name FROM department_sites LEFT JOIN clients ON clients.client_id = department_sites.client_id WHERE department_sites.location_id = $location_id AND clients.client_archived_at IS NULL ORDER BY client_name ASC");
+                        // A person limited to departments is shown only their own names; "and others" stands for the rest, without a count.
+                        $own_departments = !empty($client_access_string) && empty($session_is_admin) ? array_map('intval', explode(',', (string) $client_access_string)) : null;
+                        $other_departments = false;
                         while ($row = mysqli_fetch_assoc($sql_location_departments)) {
+                            if ($own_departments !== null && !in_array(intval($row['client_id']), $own_departments, true)) {
+                                $other_departments = true;
+                                continue;
+                            }
                             $location_department_id = intval($row['client_id']);
                             $location_department_name = nullable_htmlentities($row['client_name']);
                             $location_department_display_array[] = "<a href='locations.php?client_id=$location_department_id' class='badge text-bg-secondary me-1 mb-1'>$location_department_name</a>";
                         }
-                        $location_departments_display = implode('', $location_department_display_array);
+                        $location_departments_display = implode('', $location_department_display_array)
+                            . ($other_departments ? "<span class='text-muted small'>and others</span>" : '');
 
                         ?>
                         <tr>
