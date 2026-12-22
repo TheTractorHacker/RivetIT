@@ -68,6 +68,11 @@ dsF_ok($dayN >= $oldWholeHours, "day summaries count them too ($dayN)");
 $db->query("INSERT INTO device_metric_samples VALUES (7777, 1, 0, UTC_TIMESTAMP() - INTERVAL 20 DAY, 42)");
 R::maintain($db, 60);
 dsF_ok((int) $one('SELECT COUNT(*) FROM device_metric_samples WHERE asset_id = 7777') === 0 && (int) $one("SELECT COUNT(*) FROM device_metric_rollups WHERE asset_id = 7777 AND max_value = 42") === 2, 'a late sample is summarized (hour and day) before it is deleted');
+// a run that wrote the hour and stopped before the day: the next one still writes the day before deleting
+$db->query("INSERT INTO device_metric_samples VALUES (8888, 1, 0, UTC_TIMESTAMP() - INTERVAL 20 DAY, 7)");
+$db->query("INSERT INTO device_metric_rollups SELECT 'hour', asset_id, metric_id, instance_id, DATE_FORMAT(sampled_at, '%Y-%m-%d %H:00:00'), 7, 7, 7, 1 FROM device_metric_samples WHERE asset_id = 8888");
+R::maintain($db, 60);
+dsF_ok((int) $one("SELECT COUNT(*) FROM device_metric_rollups WHERE asset_id = 8888 AND bucket = 'day'") === 1, 'an hour summarized without its day gets the day');
 $st = R::status($db);
 dsF_ok($st['oldest'] !== null && $st['oldest'] >= $cut, 'the page shows the oldest sample');
 foreach (['device_metric_samples', 'device_metric_rollups', 'device_metric_rollup_state'] as $t) { $db->query("TRUNCATE $t"); }

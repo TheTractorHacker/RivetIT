@@ -409,13 +409,10 @@ class MetricRollupService
      */
     public function rollWindow(string $hourStartUtc): bool
     {
-        $written = $this->rollHourChunk($hourStartUtc, $this->addHours($hourStartUtc, 1));
-        if ($written === null) {
+        if ($this->rollHourChunk($hourStartUtc, $this->addHours($hourStartUtc, 1)) === null) {
             return false;
         }
-        if ($written === 0) {
-            return true;
-        }
+        // The day is rolled even when the hour did not change: an earlier run may have written the hour and then failed on the day.
         $day = $this->floorDay($hourStartUtc);
 
         return $this->rollDayChunk($day, $this->addHours($day, 24)) !== null;
