@@ -23,7 +23,7 @@ if [[ "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${EUID}" -ne 0 ]]; then
 fi
 [[ "${EUID}" -eq 0 || "${TEST}" -eq 1 ]] || { echo "Run as root." >&2; exit 1; }
 CONF="${DEST}/refresh.conf"; STATE="${DEST}/refresh.state"; STATUS="${DEST}/refresh.status"; OFF="${DEST}/refresh.off"
-SWAP_WAIT=60; [[ "${TEST}" -eq 0 ]] || SWAP_WAIT=1
+SWAP_WAIT=60; ENABLE_WAIT=900; [[ "${TEST}" -eq 0 ]] || { SWAP_WAIT=1; ENABLE_WAIT=2; }
 CORE="${DEST}/refresh.core"; DONE="${DEST}/refresh.done"; MIRROR="${DEST}/refresh-repo"
 UNIT="rivetit-tooling-refresh"
 
@@ -202,7 +202,7 @@ if [[ "${MODE}" == "enable" || "${HINT}" != "${INSTALLED}" ]]; then
     if [[ "${MODE}" == "run" ]]; then
         flock -x -w "${SWAP_WAIT}" "${TOOLS}" || { echo "A backup, restore or update is running; next time."; exit 0; }
     else
-        flock -x -w 900 "${TOOLS}" || refuse "a backup or restore kept running; try again later"
+        flock -x -w "${ENABLE_WAIT}" "${TOOLS}" || refuse "a backup or restore kept running; try again later"
     fi
     mkdir "${WORK}/before"
     for i in "${!saved[@]}"; do [[ ! -f "${saved[$i]}" ]] || cp -a "${saved[$i]}" "${WORK}/before/${i}"; done
@@ -241,7 +241,6 @@ for p in json.load(sys.stdin)["packages"]:
         printf '[Unit]\nDescription=RivetIT: keep the root-owned tools in step with the app\n\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=15min\nRandomizedDelaySec=2min\n\n[Install]\nWantedBy=timers.target\n' > "${UNIT_DIR}/${UNIT}.timer"
         chmod 0644 "${UNIT_DIR}/${UNIT}.service" "${UNIT_DIR}/${UNIT}.timer"
         if [[ "${TEST}" -eq 0 ]]; then systemctl daemon-reload; systemctl enable --now "${UNIT}.timer"; fi
-        echo "Automatic refresh is on for the ${CHANNEL} channel."
     fi
     command -v logger >/dev/null 2>&1 && logger -t rivetit-deploy -- "root-owned tools refreshed to ${HINT} (${CHANNEL})" || true
     echo "Refreshed the root-owned tools to ${HINT}."
@@ -250,7 +249,12 @@ fi
 # What follows the swap (backup unit settings, PostgreSQL scripts) is recorded on its own and tried again until it works.
 if [[ -f "${DONE}" && "$(cat "${DONE}")" == "${INSTALLED}" ]]; then ok_status; COMMITTED=1; exit 0; fi
 exec {TOOLS2}<"${DEST}/tools.lock"
-flock -x -w "${SWAP_WAIT}" "${TOOLS2}" || { echo "A backup, restore or update is running; the remaining steps come next time."; exit 0; }
+# The timer can come back to these steps; --enable cannot exit as done without them.
+if [[ "${MODE}" == "enable" ]]; then
+    flock -x -w "${ENABLE_WAIT}" "${TOOLS2}" || refuse "a backup or restore kept running; try again later"
+else
+    flock -x -w "${SWAP_WAIT}" "${TOOLS2}" || { echo "A backup, restore or update is running; the remaining steps come next time."; exit 0; }
+fi
 problem=""
 core_ref="$(cat "${CORE}" 2>/dev/null || true)"
 if [[ "${TEST}" -eq 1 ]]; then
@@ -275,3 +279,4 @@ fi
 record "${DONE}" "${INSTALLED}"
 ok_status
 COMMITTED=1
+[[ "${MODE}" != "enable" ]] || echo "Automatic refresh is on for the ${CHANNEL} channel."
