@@ -360,7 +360,7 @@ foreach ($_cat_subs as $_pid => $_subs) {
 
                                 <!-- Ticket Contact -->
                                 <td class="tk-c-who<?= !$client_url && $client_name === '' && $contact_name === '' ? ' tk-empty' : '' ?>">
-                                    <?php if (!$client_url) { ?>
+                                    <?php if (!$client_url && $client_id) { /* a ticket without a department has no department page to open */ ?>
                                     <a href="tickets.php?client_id=<?php echo $client_id; ?>"><strong><?php echo $client_name; ?></strong></a>
                                     <?php } ?>
                                     <div><?php echo $contact_display; ?></div>
