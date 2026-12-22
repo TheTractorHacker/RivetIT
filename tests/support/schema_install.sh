@@ -105,9 +105,12 @@ case "${mode}" in
         if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
             # that release's deploy/update.sh, from a root-owned copy as install.sh leaves it; sudo drops PHP_INI_SCAN_DIR, so set the socket system-wide
             sudo cp "${work}/ini/zz-schema.ini" "$(php -r 'echo PHP_CONFIG_FILE_SCAN_DIR;')/zz-schema.ini"
-            sudo rm -rf /usr/local/lib/schema-old-deploy; sudo mkdir -p /usr/local/lib/schema-old-deploy
-            git -C "${repo}" archive "${old}" deploy | sudo tar -x -C /usr/local/lib/schema-old-deploy --no-same-owner
-            sudo bash /usr/local/lib/schema-old-deploy/deploy/update.sh --app-dir="${app}" --no-backup-confirmed > "${work}/update.log" 2>&1 || rc=$?
+            # RivetIT's update.sh runs only from its own trusted folder
+            tooling=/usr/local/lib/schema-old-deploy
+            ! git -C "${repo}" show "${old}:deploy/update.sh" | grep -q RIVETIT_TRUSTED_DIR || tooling=/usr/local/lib/rivetit
+            sudo rm -rf "${tooling}/deploy"; sudo mkdir -p "${tooling}"
+            git -C "${repo}" archive "${old}" deploy | sudo tar -x -C "${tooling}" --no-same-owner
+            sudo bash "${tooling}/deploy/update.sh" --app-dir="${app}" --no-backup-confirmed 2>&1 | tee "${work}/update.log" >/dev/null || rc=$?
         else
             # not on a runner (no root): the two commands that updater runs
             { ( cd "${app}/scripts" && php update_cli.php --update ) && libs && ( cd "${app}/scripts" && php update_cli.php --update_db ); } > "${work}/update.log" 2>&1 || rc=$?
