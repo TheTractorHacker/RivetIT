@@ -855,7 +855,7 @@ if (array_sum($_att)) { ?>
             <input type="hidden" name="csrf_token" value="<?php echo $_SESSION['csrf_token'] ?>">
 
             <div class="table-responsive table-sticky-head">
-                <table class="table border table-hover assets-table">
+                <table class="table border table-hover assets-table stack-cards">
                     <thead class="thead-light <?php if (!$num_rows[0]) { echo "d-none"; } ?> text-nowrap">
                     <tr>
                         <td class="bg-light checkbox-column">

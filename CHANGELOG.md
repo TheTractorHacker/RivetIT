@@ -6,6 +6,9 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Changed
+- On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
+
 ### Fixed
 - On PHP's built-in server (the demo), live update streams no longer hold a worker for a minute and make other requests wait.
 - Workflows: the status and type filters work again (their inline handlers were blocked by the security policy).

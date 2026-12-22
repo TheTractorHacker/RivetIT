@@ -1127,7 +1127,7 @@ if (isset($_GET['asset_id'])) {
                                     <input type="text" class="form-control form-control-sm rdt-search" placeholder="Search software..." style="max-width:300px" data-rdt-type="software">
                                 </div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">Name</th><th>Version</th><th>Publisher</th></tr>
                                         </thead>
@@ -1147,7 +1147,7 @@ if (isset($_GET['asset_id'])) {
                                     <input type="text" class="form-control form-control-sm rdt-search" placeholder="Search services..." style="max-width:300px" data-rdt-type="services">
                                 </div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">Service</th><th>Status</th><th>Start Type</th></tr>
                                         </thead>
@@ -1165,7 +1165,7 @@ if (isset($_GET['asset_id'])) {
                             <div class="rdt-data" style="display:none">
                                 <div class="rdt-checks-summary mb-2"></div>
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">Status</th><th>Check</th><th>Detail</th><th>Last Run</th></tr>
                                         </thead>
@@ -1187,7 +1187,7 @@ if (isset($_GET['asset_id'])) {
                             <div class="text-center p-4 text-muted rdt-loading"><i class="fas fa-spinner fa-spin me-2"></i>Loading from <?= nullable_htmlentities($rmm_provider_name) ?>...</div>
                             <div class="rdt-data" style="display:none">
                                 <div class="table-responsive">
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-3">KB</th><th>Title</th><th>Severity</th><th>State</th></tr>
                                         </thead>
@@ -1201,7 +1201,7 @@ if (isset($_GET['asset_id'])) {
                             <?php if ($ticket_count == 0): ?>
                             <p class="text-muted text-center mb-0">No tickets for this asset.</p>
                             <?php else: ?>
-                            <table class="table table-sm table-hover mb-0">
+                            <table class="table table-sm table-hover mb-0 stack-cards">
                                 <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                     <tr><th>Number</th><th>Subject</th><th>Priority</th><th>Status</th><th>Updated</th></tr>
                                 </thead>
@@ -1228,7 +1228,7 @@ if (isset($_GET['asset_id'])) {
                             if (mysqli_num_rows($sql_rdt_alerts) == 0): ?>
                             <p class="text-muted text-center mb-0">No alerts for this device.</p>
                             <?php else: ?>
-                            <table class="table table-sm table-hover mb-0">
+                            <table class="table table-sm table-hover mb-0 stack-cards">
                                 <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                     <tr><th>Severity</th><th>Message</th><th>Status</th><th>Created</th><th></th></tr>
                                 </thead>
@@ -1319,7 +1319,7 @@ if (isset($_GET['asset_id'])) {
                                     <?php if (mysqli_num_rows($sql_rdt_runs) === 0): ?>
                                     <p class="text-muted small">No scripts run yet on this asset.</p>
                                     <?php else: ?>
-                                    <table class="table table-sm table-hover mb-0">
+                                    <table class="table table-sm table-hover mb-0 stack-cards">
                                         <thead class="border-bottom text-muted" style="font-size:11px;text-transform:uppercase;letter-spacing:.4px">
                                             <tr><th class="ps-2">Script</th><th>Status</th><th>Started</th><th></th></tr>
                                         </thead>
@@ -1441,7 +1441,7 @@ if (isset($_GET['asset_id'])) {
                     <form id="bulkActions" action="post.php" method="post">
                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover table-sm">
+                            <table class="table table-striped table-borderless table-hover table-sm stack-cards">
                                 <thead class="<?php if ($interface_count == 0) { echo "d-none"; } ?>">
                                     <tr>
                                         <td class="bg-light checkbox-column">
@@ -1563,7 +1563,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead>
                                 <tr>
                                     <th>Name</th>
@@ -1690,7 +1690,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Software</th>
@@ -1776,7 +1776,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Document Title</th>
@@ -1857,7 +1857,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Name</th>
@@ -1931,7 +1931,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Subject</th>
@@ -2007,7 +2007,7 @@ if (isset($_GET['asset_id'])) {
                     </div>
                     <div class="card-body">
                         <div class="table-responsive-sm">
-                            <table class="table table-striped table-borderless table-hover">
+                            <table class="table table-striped table-borderless table-hover stack-cards">
                                 <thead class="text-dark">
                                 <tr>
                                     <th>Number</th>
