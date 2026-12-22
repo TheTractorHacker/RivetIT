@@ -46,6 +46,7 @@ tests/csp_inline_handlers.php
 tests/db_hot_query_indexes_i96.php
 tests/deploy_admin_zip_signature_ds8.sh
 tests/deploy_git_perms.sh
+tests/deploy_auto_refresh.sh
 tests/deploy_update_owner.sh
 tests/deploy_update_owner_includes.php
 tests/docker_entrypoint_user.sh
@@ -185,6 +186,7 @@ tests/it_restore_database_check.sh
 tests/it_sql_restore.php
 tests/pg_dump_env_password.php
 tests/backup_rmm_pg_script.sh
+tests/it_wizard_restore.sh
 tests/it_rmm_release_rows_test.php
 tests/it_rt10_backup_views.php
 tests/it_rt10_crash_dedupe.php

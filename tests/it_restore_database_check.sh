@@ -69,6 +69,9 @@ script() {   # script restore.sh|restore_admin_zip.sh <backup> [options]
 }
 # a copy of deploy/ whose scripts can be sourced (the last "main" line of restore_admin_zip.sh removed; restore.sh guards its own)
 mkdir -p "$W/copy"; cp -r "$ROOT/deploy" "$W/copy/deploy"; sed -i '/^main "\$@"$/d' "$W/copy/deploy/restore_admin_zip.sh"
+printf '<?php\n$dbhost="localhost"; $dbusername="own"; $dbpassword="pw"; $database="mysql"; $installation_id="%s";\n' "$ID" > "$W/app/config.php"
+: > "$W/b.tar.gz.enc"; out="$(script restore.sh "$W/b.tar.gz.enc" --confirm-database=mysql)"; [[ "$out" == *"server itself"* && "$out" != *Decrypt* ]] && ok "restore.sh never takes a server database, even when named" || bad "system db: $(echo "$out" | tail -3)"
+printf '<?php\n$dbhost="localhost"; $dbusername="own"; $dbpassword="pw"; $database="own_scratch"; $installation_id="%s";\n' "$ID" > "$W/app/config.php"
 for pair in "restore.sh $W/b.tar.gz.enc Decrypt" "restore_admin_zip.sh $W/b.zip Extracting"; do
     read -r s b next <<< "$pair"
     foreign; before="$(state)"; out="$(script "$s" "$b")"; rc=$?
@@ -82,6 +85,24 @@ shared; out="$(gate own_scratch $ID '' 1)"; [[ "$out" != *ALLOWED* && "$out" == 
 PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_mark_database "$2" own_scratch "$3" "$1"' _ "$ROOT" "$W/cli.cnf" $ID
 [[ -z "$(mark)" ]] && ok "a shared database is not marked by a restore" || bad "shared marked: $(mark)"
 $R -e "ALTER DATABASE own_scratch COMMENT = 'x'"
+
+# foreign views, routines and events count like foreign tables
+for obj in "CREATE VIEW own_scratch.other_view AS SELECT 1 AS a|other_view" "CREATE FUNCTION own_scratch.other_fn() RETURNS INT DETERMINISTIC RETURN 1|other_fn" "CREATE EVENT own_scratch.other_ev ON SCHEDULE EVERY 1 DAY DO SELECT 1|other_ev"; do
+    app; $R -e "INSERT INTO own_scratch.settings SET company_id=1, config_current_database_version='1.0.0'"; $R -e "${obj%|*}"
+    PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_mark_database "$2" own_scratch "$3" "$1"' _ "$ROOT" "$W/cli.cnf" $ID
+    php -d mysqli.default_socket="$SOCK" -r 'require $argv[1]; $db = new mysqli("localhost", "own", "pw", "own_scratch"); rivetDatabaseAdopt($db, $argv[2]);' -- "$ROOT/deploy/lib/restore_guard.php" $ID
+    out="$(gate own_scratch $ID '' 1)"; [[ -z "$(mark)" && "$out" != *ALLOWED* && "$out" == *"${obj##*|}"* ]] && ok "a foreign object (${obj##*|}) is named and prevents the mark" || bad "${obj##*|}: mark=$(mark) $out"
+done
+# after an update: only a finished one marks
+app; $R -e "INSERT INTO own_scratch.settings SET company_id=1, config_current_database_version='1.0.0'"
+after() { php -d mysqli.default_socket="$SOCK" -r 'require $argv[1]; $db = new mysqli("localhost", "own", "pw", "own_scratch"); rivetDatabaseAdoptAfterUpdate($db, $argv[2], (bool) $argv[3], $argv[4], "2.0");' -- "$ROOT/deploy/lib/restore_guard.php" $ID "$1" "$2"; mark; }
+[[ -z "$(after 0 2.0)$(after 1 1.9)" ]] && ok "a failed Core migration or an older version leaves no mark" || bad "marked after a failed update"
+[[ "$(after 1 2.0)" == rivetit:* ]] && ok "a finished update marks" || bad "no mark after a finished update"
+grep -q 'rivetDatabaseAdoptAfterUpdate(' "$ROOT/admin/post/update.php" && ok "Update Database in the browser marks too" || bad "web update does not mark"
+# the socket and CA of the server's option files are carried into the tools' own option file, nothing else
+mkdir -p "$W/fake"; printf '#!/bin/sh\necho "$HOME" > "%s/fake/home"; echo "mysql would have been started with the following arguments:"; echo "--socket=/x/s.sock --ssl-ca=/x/ca.pem --user=someone --password=nope"\n' "$W" > "$W/fake/mysql"; chmod 755 "$W/fake/mysql"
+out="$(PATH="$W/fake:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; rivetit_server_options' _ "$ROOT")"
+[[ "$out" == $'socket=/x/s.sock\nssl-ca=/x/ca.pem' && "$(cat "$W/fake/home")" == /nonexistent ]] && ok "socket and ssl-ca are carried over, no personal option file" || bad "server options: $out"
 
 # PHP: same mark as bash; adoption only of an unmarked database that holds this application's tables and nothing else
 adopt() { php -d mysqli.default_socket="$SOCK" -r 'require $argv[1]; $db = new mysqli("localhost", "own", "pw", "own_scratch"); rivetDatabaseAdopt($db, $argv[2]);' -- "$ROOT/deploy/lib/restore_guard.php" "${1:-$ID}" 2>&1; mark; }
