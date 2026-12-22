@@ -131,11 +131,9 @@ if (empty($result['restorable'])) {
 }
 
 // Remote (S3-compatible) upload, if configured - see Admin > Backup > Remote Storage.
-$s3_uploaded = null;
-if (function_exists('backup_upload_to_s3')) {
-    $s3_uploaded = backup_upload_to_s3($result['path'], $result['name']);
-}
+// true: copied, null: off or not set up, false: failed (the administrator is alerted, see BackupStatus::noteOffsite()).
+$s3_uploaded = backup_upload_to_s3($result['path'], $result['name']);
 
 echo gmdate('Y-m-d\TH:i:s\Z') . " backup_cron: built {$result['name']}" . (empty($result['restorable']) ? ' (WOULD BE REFUSED BY THE RESTORE TOOLS)' : '')
-    . ($s3_uploaded === null ? '' : ($s3_uploaded ? ', uploaded to S3' : ', S3 upload FAILED'))
+    . ($s3_uploaded === null ? ', off-site copy is off' : ($s3_uploaded ? ', uploaded to S3' : ', S3 upload FAILED: ' . $GLOBALS['backup_s3_last_reason']))
     . "\n";

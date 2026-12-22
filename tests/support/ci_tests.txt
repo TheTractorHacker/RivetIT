@@ -17,6 +17,7 @@ tests/audit_client_ip.php
 tests/automation_author_ds156_155.php
 tests/automation_entra_dept_binding.php
 tests/automation_i33.php
+tests/backup_offsite_status.php
 tests/backup_skip_telemetry.php
 tests/catalog_self_approval.php
 tests/chat_teams.php

@@ -36,6 +36,15 @@ function fmt_age(?int $ts): string {
 </div>
 <?php endif; ?>
 
+<?php if (\ITFlow\Recovery\OffsiteStatus::localOnly($mysqli)): ?>
+<div class="alert alert-info" role="status">
+    <i class="fas fa-info-circle me-2"></i><strong>Backups are only on this server.</strong>
+    No off-site copy has been made in the last <?= \ITFlow\Recovery\OffsiteStatus::RECENT_DAYS ?> days.
+    <a href="#remote-storage" class="alert-link">Off-site storage settings</a>.
+    Backed up some other way? <a href="#external-backups" class="alert-link">Say so here</a>.
+</div>
+<?php endif; ?>
+
 <!-- ── Hero card ─────────────────────────────────────────────────────────── -->
 <div class="card mb-3" style="border-top:3px solid #007bff;">
     <div class="card-body">
@@ -204,7 +213,7 @@ function fmt_age(?int $ts): string {
 </div>
 
 <!-- ── Remote Storage (S3-compatible) ─────────────────────────────────────── -->
-<div class="card mb-3">
+<div class="card mb-3" id="remote-storage">
     <div class="card-header py-2">
         <h3 class="card-title"><i class="fas fa-fw fa-cloud-upload-alt me-2"></i>Remote Storage (S3-compatible)</h3>
     </div>
@@ -294,6 +303,21 @@ function fmt_age(?int $ts): string {
             <button type="submit" name="backup_s3_test" class="btn btn-outline-secondary btn-sm">
                 <i class="fas fa-plug me-1"></i>Test Connection
             </button>
+        </form>
+    </div>
+</div>
+
+<!-- ── Backups made outside the application ──────────────────────────────── -->
+<div class="card mb-3" id="external-backups">
+    <div class="card-body py-3">
+        <form action="post.php" method="post" class="m-0">
+            <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
+            <div class="form-check form-switch mb-2">
+                <input type="checkbox" class="form-check-input" id="external_backups" name="external_backups" value="1" <?= \ITFlow\Recovery\OffsiteStatus::externalDeclared($mysqli) ? 'checked' : '' ?>>
+                <label class="form-check-label" for="external_backups">Backups are made outside RivetIT</label>
+            </div>
+            <p class="text-muted small mb-2">For example virtual machine snapshots or a backup agent. This turns off the "Backups are only on this server" notice and the "No successful backup has been made" alert. Failures of backups taken here are still reported.</p>
+            <button type="submit" name="save_external_backups" class="btn btn-outline-secondary btn-sm">Save</button>
         </form>
     </div>
 </div>

@@ -18,6 +18,15 @@ final class RecoveryAlerts
         return max(1, min(720, RecoverySettings::int($db, 'alert_repeat_hours')));
     }
 
+    /** Reminder interval for backup problems that stay as they are (off-site copy failing, no backup ever made). */
+    public const WEEKLY_HOURS = 168;
+
+    /** One alert when the problem starts, then a weekly reminder while it continues. */
+    public static function raiseWeekly(\mysqli $db, string $key, string $subject, string $body, string $event, array $payload = []): bool
+    {
+        return self::raise($db, $key, $subject, $body, $event, $payload, '/admin/backup.php', self::WEEKLY_HOURS);
+    }
+
     /** Pure: may an alert whose last send was $lastSentTs be sent again at $nowTs? */
     public static function dueAgain(?int $lastSentTs, int $nowTs, int $dedupeHours = self::DEDUPE_HOURS): bool
     {
@@ -76,11 +85,24 @@ final class RecoveryAlerts
         }
     }
 
-    /** Forget a key so the next failure alerts immediately (used when the condition clears). */
-    public static function clear(\mysqli $db, string $key): void
+    /** Forget a key so the next failure alerts immediately (used when the condition clears). True when there was alert state. */
+    public static function clear(\mysqli $db, string $key): bool
     {
         $k = mysqli_real_escape_string($db, substr($key, 0, 120));
         @mysqli_query($db, "DELETE FROM recovery_alerts WHERE alert_key = '$k'");
+
+        return mysqli_affected_rows($db) > 0;
+    }
+
+    /** Announces a recovery once: only when an alert for $key had been raised; its state is removed so the next failure alerts at once. */
+    public static function recovered(\mysqli $db, string $key, string $subject, string $body, string $link = '/admin/backup.php'): bool
+    {
+        if (!self::clear($db, $key)) {
+            return false;
+        }
+        self::notice($db, $subject, $body, $link);
+
+        return true;
     }
 
     /** @return list<string> distinct recipient addresses */
