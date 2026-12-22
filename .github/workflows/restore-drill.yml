@@ -7,9 +7,9 @@ on:
     - cron: '23 7 * * 1'
   push:
     branches: [beta, 'test/restore-drill']
-    paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', '.github/workflows/restore-drill.yml']
+    paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', 'tests/it_rt*restore*', 'tests/it_rt*dump*', '.github/workflows/restore-drill.yml']
   pull_request:
-    paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', '.github/workflows/restore-drill.yml']
+    paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', 'tests/it_rt*restore*', 'tests/it_rt*dump*', '.github/workflows/restore-drill.yml']
 
 permissions:
   contents: read
