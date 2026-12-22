@@ -224,6 +224,8 @@ function updateChecks(string $dir, ?string $currentDbVersion = null, ?string $la
             $add('coremigrations', 'RivetCore migrations are applied', 'warn', count($core_pending) . ' RivetCore migration(s) have not been applied yet (' . implode(', ', array_slice($core_pending, 0, 5)) . (count($core_pending) > 5 ? ', ...' : '') . ').', 'Run Update Database on this page: it now applies them. Features that depend on them stay off or limited until it has run.');
         } elseif ($core_pending !== null) {
             $add('coremigrations', 'RivetCore migrations are applied', 'ok', 'Nothing is waiting.');
+        } else {
+            $add('coremigrations', 'RivetCore migrations are applied', 'warn', 'Could not check which RivetCore migrations have been applied.', 'Check the PHP error log, and that the PHP libraries are installed.');
         }
     }
 

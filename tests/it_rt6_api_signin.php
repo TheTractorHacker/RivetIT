@@ -106,6 +106,7 @@ foreach ([['a' => 'cold', 'n' => 0], ['a' => 'delay', 'n' => 8], ['a' => 'silent
             $reset();
             $gate($base . '.' . intdiv($i, 5), $name, $uid, $email);
         }
+        if ($redis !== null) { foreach (rivetRedisProvider()->client()->keys(rivetRedisKeyPrefix() . 'logfloor:*') as $fk) { rivetRedisProvider()->client()->del($fk); } }   // the log floor is cached for all callers: both probes must pay for it
         [$rr, $sc] = $probe($base . '.99', $name, $uid, $email);
         $counts[] = [$rr > 0 || $rr === -2 ? 'proceed/401' : 'refused', $rr === -2 ? 'silent' : 'plain', $sc];
     }

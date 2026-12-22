@@ -3,6 +3,7 @@
 # repairs IT-RT18/19-rendered units, renders the off-site drop-in with "-" from the backup.sh parser (local dir, rclone config), and installer chmods use runuser + cd /.
 . "$(dirname "${BASH_SOURCE[0]}")/support/test_env.sh" 2>/dev/null
 set -uo pipefail
+umask 022   # the off-site parser refuses a group-writable conf, so the result must not depend on the caller's umask
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; fail=0; ok(){ echo "ok   $1"; }; bad(){ echo "FAIL $1"; fail=1; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 for u in backup restore-drill; do t="$ROOT/deploy/templates/itflow-$u.service"
@@ -45,7 +46,7 @@ printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=relative/dir\n' > "$T/offsite.co
 [[ "$(rc_of)" == "0" ]] && ok "relative local dir exits 0" || bad "relative local dir: --units-only failed"
 printf 'OFFSITE_METHOD=local\nOFFSITE_LOCAL_DIR=/mnt/with space/x\n' > "$T/offsite.conf"
 out2="$(RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_UNIT_DIR="$T/units" OFFSITE_CONF="$T/offsite.conf" bash "$ROOT/deploy/install-trusted-tooling.sh" --dest="$T/dest" --units-only 2>&1)"; rc2=$?
-[[ "$rc2" == "0" && "$out2" == *"not accepted by the off-site parser"* ]] && ok "a path with a space exits 0 and says so" || bad "space path: rc=$rc2 $out2"
+[[ "$rc2" == "0" && "$out2" == *"contains a space or %"* && ! -e "$d/10-offsite.conf" ]] && ok "a path with a space exits 0 and says so" || bad "space path: rc=$rc2 $out2"
 grep -q 'refresh_trusted_copy' "$ROOT/deploy/update.sh" && sed -n '/^refresh_trusted_copy()/,/^}/p' "$ROOT/deploy/update.sh" | grep -q -- '--units-only' && ok "update.sh repairs the units with the NEW installer in the same run" || bad "update.sh does not repair in the same run"
 
 # IT-RT21 (round 21 review): a config path that would open the whole filesystem or /etc is refused with a warning, rc 0, no drop-in

@@ -2,9 +2,9 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 require_once __DIR__ . '/support/it_rt_d.php';
-/* IT-RT13 lane C: the DB 2.6.238 back-fill of login_recognition (admin/database_updates.php, the block is taken from the source and run).
+/* IT-RT13 lane C: the DB 2.6.246 back-fill of login_recognition (admin/database_updates.php, the block is taken from the source and run).
  * (1) a huge log_id gap costs a handful of statements, not one per empty 20,000-id window; (2) junk / empty / multi-address log_ip values in a recent Login Success row are skipped, under
- * STRICT sql_mode too (on MySQL INET6_ATON('junk') raises 1411 and aborted the update at 2.6.237 on every retry); (3) the CLI updater (loads functions.php only) gets the 30-day floor helper.
+ * STRICT sql_mode too (on MySQL INET6_ATON('junk') raises 1411 and aborted the update at 2.6.245 on every retry); (3) the CLI updater (loads functions.php only) gets the 30-day floor helper.
  * Scratch DB only. MariaDB cannot show the MySQL strict-mode error itself: that part is a source-shape check plus the strict-mode run here. */
 define('FROM_API', 1);
 $root = dirname(__DIR__);
@@ -13,10 +13,10 @@ $m = itrtDb();
 $GLOBALS['mysqli'] = $m; $mysqli = $m;
 require_once $root . '/vendor/autoload.php';
 require_once $root . '/functions.php';
-mysqli_query($m, "INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
+mysqli_query($m, "INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.246' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");
 $val = fn(string $sql) => mysqli_fetch_row(mysqli_query($m, $sql))[0] ?? null;
 $src = (string) file_get_contents(getenv('RT13_UPDATES_SRC') ?: $root . '/admin/database_updates.php');   // RT13_UPDATES_SRC: run an older copy for a before/after
-preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.237'\\) \\{.*?\n    \\}\n/s", $src, $mm);
+preg_match("/    if \\(\\\$rivetit_db_version\\(\\) == '2\\.6\\.245'\\) \\{.*?\n    \\}\n/s", $src, $mm);
 $block = $mm[0] ?? '';
 itrtOk($block !== '' && str_contains($block, "require_once dirname(__DIR__) . '/includes/redis_guards.php'") && str_contains($block, 'INSERT IGNORE INTO `login_recognition`') && str_contains($block, 'IS_IPV4(log_ip) OR IS_IPV6(log_ip)'),
     'B0: block loads the floor helper itself, uses INSERT IGNORE and filters on IS_IPV4/IS_IPV6');
@@ -31,7 +31,7 @@ $u = (int) mysqli_insert_id($m);
 $ins = function (string $ip, int $days) use ($m, &$u) { return mysqli_query($m, "INSERT INTO logs SET log_type='Login', log_action='Success', log_description='x r13bf.test', log_ip='" . mysqli_real_escape_string($m, $ip) . "', log_user_id=$u, log_created_at = UTC_TIMESTAMP() - INTERVAL $days DAY"); };
 $rivetit_db_version = static function () use ($m): string { return (string) (mysqli_fetch_row(mysqli_query($m, "SELECT config_current_database_version FROM settings WHERE company_id = 1 LIMIT 1"))[0] ?? ''); };
 $run = function () use ($block, $m, $rivetit_db_version): void { $mysqli = $m; eval('?>' . "<?php\n" . $block); };
-$reset = function () use ($m, $u): void { mysqli_query($m, "DROP TABLE IF EXISTS login_recognition"); mysqli_query($m, "UPDATE settings SET config_current_database_version = '2.6.237' WHERE company_id = 1"); };
+$reset = function () use ($m, $u): void { mysqli_query($m, "DROP TABLE IF EXISTS login_recognition"); mysqli_query($m, "UPDATE settings SET config_current_database_version = '2.6.245' WHERE company_id = 1"); };
 
 // B1: junk addresses under STRICT mode (the production default on MySQL; MariaDB's strict flags are set explicitly)
 mysqli_query($m, "SET SESSION sql_mode='STRICT_TRANS_TABLES,STRICT_ALL_TABLES,NO_ENGINE_SUBSTITUTION'");
@@ -43,7 +43,7 @@ try { $run(); } catch (\Throwable $e) { $thrown = $e->getMessage(); }
 mysqli_report(MYSQLI_REPORT_OFF);
 $rows = []; $q = mysqli_query($m, "SELECT bucket FROM login_recognition WHERE user_id = $u ORDER BY bucket"); while ($q && ($r = mysqli_fetch_row($q))) { $rows[] = $r[0]; }
 itrtOk($thrown === '' && $rows === ['198.19.113.1', '20010db80113' . '0009/64'], 'B1: junk, empty, multi-address and scoped log_ip values are skipped, the update completes (' . ($thrown ?: implode(',', $rows)) . ')');
-itrtOk($rivetit_db_version() === '2.6.238', 'B1b: version reaches 2.6.238');
+itrtOk($rivetit_db_version() === '2.6.246', 'B1b: version reaches 2.6.246');
 
 // B2: a huge id gap is crossed in a handful of statements
 $clean(); mysqli_query($m, "SET SESSION sql_mode=''");

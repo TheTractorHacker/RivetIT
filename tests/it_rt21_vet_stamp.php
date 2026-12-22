@@ -1,9 +1,10 @@
 <?php
-// IT-RT21: approvalContactVetStamp's 4th argument (the SQL-escaped address the handler wrote). Needs a private scratch MariaDB: RIVETIT_TEST_DB_SOCK (+ RIVETIT_TEST_MYSQL_ROOT optional);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
+// IT-RT21: approvalContactVetStamp's 4th argument (the SQL-escaped address the handler wrote). Needs a private scratch MariaDB: RIVETIT_TEST_DB_SOCK (+ RIVETIT_TEST_DB_USER / _PASS, default root with no password);
 // builds its own tiny schema in a throwaway database. Exit 77 when no scratch socket is given. Never touches the application database.
 $sock = getenv('RIVETIT_TEST_DB_SOCK'); if (!$sock) { echo "SKIP: RIVETIT_TEST_DB_SOCK not set\n"; exit(77); }
 mysqli_report(MYSQLI_REPORT_OFF);
-$mysqli = new mysqli(null, getenv('RIVETIT_TEST_DB_USER') ?: 'root', getenv('RIVETIT_TEST_MYSQL_ROOT') ?: '', null, 0, $sock);
+$mysqli = new mysqli(null, getenv('RIVETIT_TEST_DB_USER') ?: 'root', getenv('RIVETIT_TEST_DB_PASS') ?: '', null, 0, $sock);
 if ($mysqli->connect_errno) { echo "SKIP: cannot connect\n"; exit(77); }
 $dbn = 'it_rt21_vet_' . getmypid();
 register_shutdown_function(function () use ($mysqli, $dbn) { @$mysqli->query("DROP DATABASE IF EXISTS `$dbn`"); });

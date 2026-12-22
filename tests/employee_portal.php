@@ -24,6 +24,7 @@ use ITFlow\Portal\EmployeeHome as H;
 $fails = 0;
 $ok = function (bool $c, string $l) use (&$fails) { echo ($c ? 'PASS' : 'FAIL') . "  $l\n"; if (!$c) $fails++; };
 $q = fn(string $sql) => mysqli_query($mysqli, $sql);
+$q("UPDATE settings SET config_workflows_hire_leave = 1 WHERE company_id = 1");   // onboarding / offboarding workflows are off by default
 $one = fn(string $sql) => mysqli_fetch_row($q($sql))[0] ?? null;
 
 foreach (['workflow_task_log', 'workflow_run_tasks', 'workflow_runs', 'workflow_template_tasks', 'workflow_templates', 'service_catalog_request_approvals', 'service_catalog_requests', 'service_catalog_items', 'tickets', 'assets'] as $t) { $q("DELETE FROM $t"); }

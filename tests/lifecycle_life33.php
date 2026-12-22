@@ -134,8 +134,9 @@ $suffix = substr(md5((string) getmypid() . microtime()), 0, 6);
 $cleanup = [];
 
 // ===================================================================================================================================
+$db->query("UPDATE settings SET config_workflows_hire_leave = 1 WHERE company_id = 1");   // onboarding / offboarding workflows are off by default
 section('Migration 2.6.232 / 2.6.233');
-ok(LATEST_DATABASE_VERSION === '2.6.233', 'LATEST_DATABASE_VERSION is 2.6.233 (range 232-233)');
+ok(version_compare(LATEST_DATABASE_VERSION, '2.6.233', '>='), 'LATEST_DATABASE_VERSION is 2.6.233 or later (range 232-233)');
 ok(q1($db, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='hr_workflow_requests'") == 1, 'hr_workflow_requests exists');
 foreach (['config_portal_hr_requests', 'config_lifecycle_okta_actions', 'config_lifecycle_okta_domain', 'config_lifecycle_okta_token'] as $col) {
     ok(q1($db, "SELECT COUNT(*) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='settings' AND COLUMN_NAME='$col'") == 1, "settings.$col exists");
@@ -144,8 +145,8 @@ ok(q1($db, "SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS WHERE TABLE_SC
 shell_exec('cd ' . escapeshellarg($ROOT . '/scripts') . ' && php update_cli.php --update_db 2>&1'); // bring the scratch DB to the tip first (other tests may leave it lower)
 $before = q1($db, "SELECT config_current_database_version FROM settings WHERE company_id=1");
 $out = shell_exec('cd ' . escapeshellarg($ROOT . '/scripts') . ' && php update_cli.php --update_db 2>&1');
-ok($before === '2.6.233', 'sanity: scratch DB is at 2.6.233', (string) $before);
-ok( q1($db, "SELECT config_current_database_version FROM settings WHERE company_id=1") === '2.6.233', 're-running the updater at 2.6.233 changes nothing');
+ok($before === LATEST_DATABASE_VERSION, 'sanity: scratch DB is at the latest version', (string) $before);
+ok( q1($db, "SELECT config_current_database_version FROM settings WHERE company_id=1") === $before, 're-running the updater at the latest version changes nothing');
 
 // ===================================================================================================================================
 section('Okta connector: gate, domain, create, suspend, groups');
