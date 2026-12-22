@@ -14,6 +14,7 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Security: findings show whether a ClamAV detection is confirmed and why quarantine is not offered; publishing a configuration is bound to the draft you reviewed, and the button says when it also approves.
 - API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 
 - Wazuh: the status shows what the last sync could not read and what is hidden; a server that looks rebuilt is held with a warning until an administrator accepts it; hidden and waiting links can be decided under Security connections. Wazuh 5.0.0 or newer is required.

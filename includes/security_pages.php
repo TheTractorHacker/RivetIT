@@ -877,9 +877,12 @@ function rivetSecCfgEditorPage(array $ctx, array $clients, int $clientId, int $p
         . '<form method="post" action="/agent/post/config_mgmt.php" autocomplete="off">' . rivetRmmAutoHidden($ctx['csrf'], $return) . '<input type="hidden" name="client_id" value="' . $clientId . '"><input type="hidden" name="profile_id" value="' . $profileId . '">'
         . '<label class="form-label" for="cfg_body">Settings</label><textarea class="form-control font-monospace" id="cfg_body" name="body" rows="16"' . ($edit ? '' : ' readonly') . ' spellcheck="false">' . rmmH((string) $p['body']) . '</textarea>' . $hint;
     if ($edit) {
-        $left .= '<div class="mt-3 d-flex flex-wrap" style="gap:8px"><button class="btn btn-primary" name="action" value="config_profile_save"><i class="fas fa-save me-1" aria-hidden="true"></i>Save draft</button>'
+        // Publishing is bound to the draft shown here: Core refuses (409) when somebody changed it in the meantime. The button says whether publishing also approves it.
+        $out = rivetSecApi($ctx, 'GET', ['security_config', 'profiles', $profileId, 'publish_outcome'], ['client_id' => (string) $clientId]);
+        $publish = $out['ok'] && ($out['data']['outcome'] ?? '') === 'approved' ? 'Approve and publish' : 'Publish';
+        $left .= '<input type="hidden" name="content_hash" value="' . rmmH((string) ($p['content_hash'] ?? '')) . '"><div class="mt-3 d-flex flex-wrap" style="gap:8px"><button class="btn btn-primary" name="action" value="config_profile_save"><i class="fas fa-save me-1" aria-hidden="true"></i>Save draft</button>'
             . '<button class="btn btn-outline-secondary" name="action" value="config_profile_validate">Validate</button>'
-            . '<button class="btn btn-outline-success" name="action" value="config_profile_publish" title="Make a numbered revision from the saved draft">Publish revision</button></div>'
+            . '<button class="btn btn-outline-success" name="action" value="config_profile_publish" title="Make a numbered revision from the saved draft shown here">' . $publish . '</button></div>'
             . '<div class="form-text">Validate and Publish use the saved draft: save first.</div>';
     }
     $left .= '</form></div></div>';
