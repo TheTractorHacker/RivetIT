@@ -24,10 +24,9 @@ See ci_tests.txt for what does run. Remove a line here when its test is added th
 - `tests/security_findings_i29.php`
 - `tests/service_catalog_i30_migration.php`
 
-## Fails on beta today; not yet sorted into stale test or real bug (details are kept out of this public file) (5)
+## Fails on beta today; not yet sorted into stale test or real bug (details are kept out of this public file) (4)
 
 - `tests/i34_reports_migration.php`
 - `tests/it_rt_delta10_dump_preflight.sh`
 - `tests/quality_module.php`
 - `tests/service_catalog_browser_seed.php`
-- `tests/shared_vendors_handlers.php`
