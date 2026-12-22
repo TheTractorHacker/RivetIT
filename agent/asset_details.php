@@ -6,6 +6,7 @@ require_once $_SERVER['DOCUMENT_ROOT'] . '/config.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/functions.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/check_login.php';
 require_once $_SERVER['DOCUMENT_ROOT'] . '/includes/credential_reveal_markup.php'; // IT-DS-20
+$page_extra_css = ['/css/itflow_asset.css'];   // this page's own rules (includes/header.php)
 if (isset($_GET['client_id']) && intval($_GET['client_id']) > 0 && lookupUserPermission('module_client') < 1 && itflow_can_assets(1)) {
     unset($_GET['client_id']);
 }

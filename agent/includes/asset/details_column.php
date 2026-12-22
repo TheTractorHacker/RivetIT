@@ -11,23 +11,8 @@ if (lookupUserPermission('module_client') < 1) {
     $contact_email = $contact_phone = $contact_extension = $contact_mobile = '';
 }
 
-// Labelled facts (an icon-only list did not say whether a date was the purchase, install or warranty date).
-$fact_when = static function ($date): array {
-    $t = strtotime((string) $date);
-    if (!$t) { return [null, '']; }
-    $d = (int) floor(($t - strtotime('today')) / 86400);
-    $span = static function (int $days): string {
-        $days = abs($days);
-        if ($days >= 730) { return floor($days / 365) . ' years'; }
-        if ($days >= 60) { return floor($days / 30) . ' months'; }
-        return $days . ($days === 1 ? ' day' : ' days');
-    };
-    return [$d, $span($d)];
-};
 $asset_facts = [];   // [label, value (escaped HTML), chip]
 if ($asset_type) { $asset_facts[] = ['Type', $asset_type, null]; }
-$fact_model = $asset_make ? (stripos($asset_model, $asset_make) === 0 ? $asset_model : trim("$asset_make $asset_model")) : $asset_model;
-if (!$fact_model && $rmm_link) { $fact_model = nullable_htmlentities(trim($rmm_link['manufacturer'] . ' ' . $rmm_link['model'])); }
 if ($fact_model) { $asset_facts[] = ['Model', $fact_model, null]; }
 // The header shows the operating system a managed device reports; the recorded one is shown for everything else.
 if ($asset_os && $rmm_agent_ui === null && !($rmm_link && $rmm_link['os_name'])) { $asset_facts[] = ['OS', $asset_os, null]; }
@@ -39,17 +24,7 @@ if ($asset_purchase_date) {
     $asset_facts[] = ['Purchased', date('Y-m-d', strtotime($asset_purchase_date)), $pd !== null && $pd <= 0 ? [$pspan . ' old', 'secondary'] : null];
 }
 if ($asset_install_date) { $asset_facts[] = ['Installed', date('Y-m-d', strtotime($asset_install_date)), null]; }
-if ($asset_warranty_expire) {
-    [$wd, $wspan] = $fact_when($asset_warranty_expire);
-    $wchip = null;
-    if ($wd !== null) {
-        $wchip = $wd < 0 ? ['expired ' . $wspan . ' ago', 'danger'] : ($wd <= 90 ? ['ends in ' . $wspan, 'warning'] : ['covered, ' . $wspan . ' left', 'success']);
-    }
-    $asset_facts[] = ['Warranty ends', date('Y-m-d', strtotime($asset_warranty_expire)), $wchip];
-}
-$copy_btn = static function (string $value, string $what): string {   // $value is already escaped
-    return ' <button type="button" class="btn btn-sm btn-link p-0 ms-1 clipboardjs" data-clipboard-text="' . $value . '" title="Copy ' . $what . '" aria-label="Copy ' . $what . '"><i class="far fa-copy text-secondary" aria-hidden="true"></i></button>';
-};
+if ($fact_warranty) { $asset_facts[] = ['Warranty ends', $fact_warranty[0], $fact_warranty[1]]; }
 if ($contact_email) { $asset_facts[] = ['Email', '<a href="mailto:' . $contact_email . '">' . $contact_email . '</a>' . $copy_btn($contact_email, 'email'), null]; }
 if ($contact_phone) { $asset_facts[] = ['Phone', $contact_phone . ($contact_extension ? " ext. $contact_extension" : ''), null]; }
 elseif ($contact_extension) { $asset_facts[] = ['Phone', "ext. $contact_extension", null]; }
@@ -86,7 +61,7 @@ if ($intune_link && $intune_link['intune_last_sync_at']) { $asset_technical[] = 
 $asset_assignment_history = (new \ITFlow\Assets\AssetAssignmentService($mysqli))->history($asset_id);
 ?>
 <div class="asset-side">
-    <div class="card card-dark">
+    <div class="card card-dark" id="asset-details-card" tabindex="-1">
         <div class="card-header py-2"><h2 class="card-title h5 mb-0">Details</h2></div>
         <div class="card-body">
             <?php if ($asset_photo) { ?>

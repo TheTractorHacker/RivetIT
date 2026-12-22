@@ -6,6 +6,31 @@
  * already checked access; nothing here queries the database.
  */
 
+// Model, warranty and the copy button: used by the line under Location on a narrow screen and by the Details card (details_column.php).
+$fact_when = static function ($date): array {
+    $t = strtotime((string) $date);
+    if (!$t) { return [null, '']; }
+    $d = (int) floor(($t - strtotime('today')) / 86400);
+    $span = static function (int $days): string {
+        $days = abs($days);
+        if ($days >= 730) { return floor($days / 365) . ' years'; }
+        if ($days >= 60) { return floor($days / 30) . ' months'; }
+        return $days . ($days === 1 ? ' day' : ' days');
+    };
+    return [$d, $span($d)];
+};
+$fact_model = $asset_make ? (stripos($asset_model, $asset_make) === 0 ? $asset_model : trim("$asset_make $asset_model")) : $asset_model;
+if (!$fact_model && $rmm_link) { $fact_model = nullable_htmlentities(trim($rmm_link['manufacturer'] . ' ' . $rmm_link['model'])); }
+$fact_warranty = null;   // [date, [state text, colour]]
+if ($asset_warranty_expire) {
+    [$wd, $wspan] = $fact_when($asset_warranty_expire);
+    $fact_warranty = [date('Y-m-d', strtotime($asset_warranty_expire)), $wd === null ? null
+        : ($wd < 0 ? ['expired ' . $wspan . ' ago', 'danger'] : ($wd <= 90 ? ['ends in ' . $wspan, 'warning'] : ['covered, ' . $wspan . ' left', 'success']))];
+}
+$copy_btn = static function (string $value, string $what): string {   // $value is already escaped
+    return ' <button type="button" class="btn btn-sm btn-link p-0 ms-1 clipboardjs" data-clipboard-text="' . $value . '" title="Copy ' . $what . '" aria-label="Copy ' . $what . '"><i class="far fa-copy text-secondary" aria-hidden="true"></i></button>';
+};
+
 $hdr_signed_in = (string) ($rmm_agent_ui['logged_in_user'] ?? $rmm_link['logged_in_user'] ?? '');
 
 $hdr_fact = static function (string $label, string $icon, string $html): string {
@@ -30,6 +55,16 @@ if ($rmm_agent_ui === null && $rmm_link) {   // the agent strip has its own OS a
         $hdr_facts .= $hdr_fact('Last seen', 'fa-clock', nullable_htmlentities(substr((string) $rmm_link['last_seen'], 0, 16)));
     }
 }
+// A managed device's Details card sits below its tabs on a narrow screen, so what is looked up at the computer is repeated here (hidden where the card is beside the page).
+$hdr_quick = '';
+if ($rmm_agent_ui !== null || $rmm_link) {
+    $quick = [];
+    if ($fact_model) { $quick[] = $fact_model; }
+    if ($asset_serial) { $quick[] = '<span class="text-nowrap"><code class="user-select-all">' . $asset_serial . '</code>' . $copy_btn($asset_serial, 'serial number') . '</span>'; }
+    if ($fact_warranty && $fact_warranty[1]) { $quick[] = '<span class="text-' . $fact_warranty[1][1] . '">Warranty ' . nullable_htmlentities($fact_warranty[1][0]) . '</span>'; }
+    $quick[] = '<a href="#asset-details-card">Details</a>';
+    $hdr_quick = '<div class="asset-quickline d-lg-none">' . implode(' <span class="text-muted" aria-hidden="true">&middot;</span> ', $quick) . '</div>';
+}
 $hdr_status = $asset_status ? '<span class="badge text-bg-light border ms-2" title="Asset status">' . $asset_status . '</span>' : '';
 $hdr_star = $asset_favorite ? '<i class="fas fa-fw text-warning fa-star" title="Favorite" aria-label="Favorite"></i>' : '';
 $hdr_icon = '<i class="fa fa-fw text-secondary fa-' . $device_icon . ' me-2" aria-hidden="true"></i>';
@@ -49,7 +84,7 @@ if ($rmm_agent_ui !== null) {
     echo '<div class="asset-header asset-devstrip">' . rivetRmmUiStrip($rmm_agent_ui, [
         'before_title' => $hdr_icon,
         'after_title'  => ($hdr_other_name ? '<span class="text-muted small ms-1" title="Asset name">' . $asset_name . '</span> ' : '') . $hdr_star . $hdr_status,
-        'facts'        => $hdr_desc . '<div class="asset-factline">' . $hdr_facts . '</div>',
+        'facts'        => $hdr_desc . '<div class="asset-factline">' . $hdr_facts . '</div>' . $hdr_quick,
         'record'       => $hdr_record,
         'device'       => $hdr_anydesk,
         'foot'         => $hdr_management,
@@ -77,6 +112,7 @@ $hdr_edge = !$rmm_link ? 'off' : ($rmm_link['rmm_status'] === 'online' ? 'ok' : 
                 <?= $hdr_star ?><?= $hdr_status ?>
                 <?= $hdr_desc ?>
                 <div class="asset-factline"><?= $hdr_facts ?></div>
+                <?= $hdr_quick ?>
             </div>
             <?= $hdr_record ?>
         </div>
