@@ -147,7 +147,7 @@ if ($ROOTCMD === '') { fwrite(STDERR, "SKIP: set RIVETIT_TEST_MYSQL_ROOT to a ro
 $rootRun = static function (string $sql) use ($ROOTCMD): string { return (string) shell_exec('printf %s ' . escapeshellarg($sql) . ' | ' . escapeshellcmd($ROOTCMD) . ' 2>/dev/null'); };
 $oldDb = "i31_scratch_old_$suffix";
 $freshDb = "i31_scratch_fresh_$suffix";
-$base = shell_exec('git show origin/beta:db.sql 2>/dev/null');
+$base = shell_exec('git show origin/beta:db.sql 2>/dev/null') ?: file_get_contents($ROOT . '/db.sql');   // a shallow CI checkout has no origin/beta
 ok(is_string($base) && strlen($base) > 100000, 'base db.sql (origin/beta) is readable');
 $tmp = sys_get_temp_dir() . "/i31_base_$suffix.sql";
 file_put_contents($tmp, $base);
@@ -191,7 +191,7 @@ $rootRun("DROP DATABASE IF EXISTS `$oldDb`; DROP DATABASE IF EXISTS `$freshDb`;"
 section('The scratch DB under test is on the new schema');
 foreach (q($db, "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = DATABASE() AND ((table_name='workflow_templates' AND column_name IN ('variables_json','preset_key')) OR (table_name='workflow_template_tasks' AND column_name IN ('delay_days','condition_json')) OR (table_name='workflow_run_tasks' AND column_name='run_after') OR (table_name='workflow_runs' AND column_name='variables_json'))") as $_) {}
 ok((int) q1($db, "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND ((table_name='workflow_templates' AND column_name IN ('variables_json','preset_key')) OR (table_name='workflow_template_tasks' AND column_name IN ('delay_days','condition_json')) OR (table_name='workflow_run_tasks' AND column_name='run_after') OR (table_name='workflow_runs' AND column_name='variables_json'))") === 6, 'six new workflow columns exist');
-$db->query("UPDATE settings SET config_lifecycle_auto_start = 1 WHERE company_id = 1");
+$db->query("UPDATE settings SET config_lifecycle_auto_start = 1, config_workflows_hire_leave = 1 WHERE company_id = 1");
 
 // ===================================================================================================================================
 section('Conditions (department / title / type / form answer)');

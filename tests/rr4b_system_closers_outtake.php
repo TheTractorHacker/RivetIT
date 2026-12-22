@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 require_once __DIR__ . '/support/redis_isolation.php';
+// CI-EMPTY-DB: needs a database with no tables (it creates its own)
 /* RR4-2b: nothing closes a ticket that has an unsigned outtake form: the portal resolve/close, the Comet auto-close and the RMM auto-close
  * (real code blocks extracted from the real files) skip it; a signed or no outtake still closes. Skipped system closes add ONE internal
  * 'Auto-close skipped' note and never a second on a re-run.

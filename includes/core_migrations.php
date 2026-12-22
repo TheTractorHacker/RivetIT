@@ -32,6 +32,8 @@ if (!function_exists('rivetitCoreMigrationRunner')) {
 
             return $runner === null ? null : $runner->pending();
         } catch (\Throwable $e) {
+            error_log('Could not check for pending RivetCore migrations: ' . $e->getMessage());
+
             return null;
         }
     }

@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /* Linux Fleet: renderer, page wiring and navigation.  php tests/linux_fleet_page.php */
 function nullable_htmlentities($v) { return htmlspecialchars((string) ($v ?? ''), ENT_QUOTES, 'UTF-8'); }

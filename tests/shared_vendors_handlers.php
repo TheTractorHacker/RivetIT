@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/support/test_bootstrap.php';   // RR4-9: the common test bootstrap (never reach the live Redis)
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * Shared central vendors: the REAL agent POST handlers (agent/post/*.php, run in a child process with the real functions.php), as a
@@ -69,7 +70,8 @@ $run = function (string $handler, array $post, array $get = []) use ($app, &$n):
     $m = preg_match('/@@RESULT@@(.*)/', $out, $mm) ? json_decode($mm[1], true) : null;
     return ['alert' => (string) ($m['alert'] ?? ''), 'raw' => $out, 'got' => $m !== null];
 };
-$refusedMsg = fn(array $r) => str_contains($r['alert'], 'not available for this department');
+// the department refusals: "not available for / does not belong to this department" (and "... this ticket's department")
+$refusedMsg = fn(array $r) => (bool) preg_match("/not available for this department|does not belong to this (ticket's )?department/", $r['alert']);
 
 // ---- helpers
 // A handler reads many $_POST keys; default every key it mentions to '' so only the ones under test need naming.
@@ -283,9 +285,9 @@ foreach ([['40', '1', 'unshared central vendor from dept A'], ['30', '2', 'share
 $q("DELETE FROM tickets"); $q("INSERT INTO tickets SET ticket_id = 500, ticket_prefix = 'T', ticket_number = 1, ticket_subject = 'S', ticket_details = 'd', ticket_priority = 'Low', ticket_status = 1, ticket_client_id = 1, ticket_vendor_id = 30");
 $tk = $page('agent/ticket.php', ['ticket_id' => '500']);
 $ok(str_contains($tk, 'T1') && !str_contains($tk, 'ACCT-30') && !str_contains($tk, 'CODE-30') && !str_contains($tk, 'SLA-30') && !str_contains($tk, 'NOTES-30'), 'ticket page with a shared central vendor: no account number / code / SLA / notes rendered');
-$ad = $page('agent/asset_details.php', ['client_id' => '1', 'asset_id' => '100']);
+$ad = $modal('relationships/relationships.php', ['type' => 'asset', 'id' => '100']);   // the asset page opens the relationships card in this pop-up
 $sel_html = preg_match('/<select[^>]*name="vendor_id"[^>]*>(.*?)<\/select>/s', $ad, $mm) ? $mm[1] : '';
-$ok($sel_html !== '' && $vendorIds($sel_html) === [10, 30] && !str_contains($sel_html, 'Central private') && !str_contains($sel_html, 'B own'), 'relationships card (asset page, restricted tech): the vendor picker offers own + shared central only');
+$ok($sel_html !== '' && $vendorIds($sel_html) === [10, 30] && !str_contains($sel_html, 'Central private') && !str_contains($sel_html, 'B own'), 'relationships card (asset, restricted tech): the vendor picker offers own + shared central only');
 $srcAll = '';
 foreach (['agent/ticket.php', 'agent/software.php', 'agent/domains.php', 'agent/domain_details.php', 'agent/tickets.php', 'agent/ticket_kanban.php', 'agent/modals/service/service_details.php', 'agent/modals/service/service_edit.php', 'agent/asset_details.php', 'agent/software_details.php'] as $pf) {
     if (is_file("$root/$pf") && preg_match('/echo[^;]*\$vendor_(account_number|code|sla|notes)\b|<\?=\s*\$vendor_(account_number|code|sla|notes)\b/', (string) file_get_contents("$root/$pf"))) { $srcAll .= " $pf"; }

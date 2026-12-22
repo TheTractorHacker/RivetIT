@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /* Asset Trash + 30-day grace period (includes/asset_trash.php, includes/rmm_asset_lifecycle.php, cron/asset_trash.php) on a SCRATCH install with RivetCore's real RMM module.
  * Time travel is done by moving asset_archived_at / asset_trashed_at 31 days back, never by sleeping.
- *   RIVETIT_KEYFILE=/home/sysadmin/scratch-trash/keys-grp_scratch.json php -d mysqli.default_port=3399 tests/asset_trash.php */
+ *   RIVETIT_KEYFILE=<scratch keys> php tests/asset_trash.php */
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
 $_SERVER['REMOTE_ADDR'] = '127.0.0.1';
@@ -13,7 +13,9 @@ if (!isset($database) || !preg_match('/^grp_scratch/', (string) $database)) { fw
 require_once $root . '/functions.php';
 require_once $root . '/vendor/autoload.php';
 require_once $root . '/includes/asset_trash.php';
+require_once __DIR__ . '/fixtures/grp_rmm_seed.php';
 mysqli_report(MYSQLI_REPORT_OFF);
+grpRmmSeed($mysqli, $root);
 $session_user_id = 0; $session_ip = '127.0.0.1'; $session_user_agent = 'test'; $session_name = 'Test'; $session_is_admin = false;
 
 $q = static function (string $sql) use ($mysqli): int { if (!mysqli_query($mysqli, $sql)) { fwrite(STDERR, mysqli_error($mysqli) . "\n$sql\n"); exit(4); } return (int) mysqli_insert_id($mysqli); };

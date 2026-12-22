@@ -132,7 +132,8 @@ foreach (['integration_tokens', 'integration_client_secrets', 'integration_clien
 $db->query("DELETE FROM clients");
 $db->query("DELETE FROM users WHERE user_email = '" . ServiceIdentity::EMAIL . "' OR user_id > 1");
 $db->query("UPDATE settings SET config_current_database_version = '2.6.203', config_api_rate_limit = 300, config_module_enable_training = 1 WHERE company_id = 1");
-$db->query("UPDATE users SET user_role_id = 3, user_status = 1 WHERE user_id = 1");
+$db->query("INSERT INTO users SET user_id = 1, user_name = 'Scratch Admin', user_email = 'admin@scratch.test', user_password = 'x', user_type = 1, user_role_id = 3, user_status = 1
+    ON DUPLICATE KEY UPDATE user_email = 'admin@scratch.test', user_type = 1, user_role_id = 3, user_status = 1, user_archived_at = NULL");
 // Put the schema back to its 2.6.203 shape so the REAL migration block is what creates / widens everything.
 $db->query("ALTER TABLE integration_clients MODIFY COLUMN client_scopes varchar(500) NOT NULL DEFAULT ''");
 $db->query("ALTER TABLE integration_tokens MODIFY COLUMN token_scope varchar(500) NOT NULL DEFAULT ''");

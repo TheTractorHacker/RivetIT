@@ -100,7 +100,7 @@ function http(string $method, string $url, array $headers = [], $body = null, ?s
 
 // ---------------------------------------------------------------- server
 $serverLog = sys_get_temp_dir() . '/pt23_server_' . getmypid() . '.log';
-$proc = proc_open(['php', '-d', 'upload_max_filesize=2M', '-d', 'post_max_size=3M', '-S', "127.0.0.1:$PORT", '-t', $ROOT, '/home/sysadmin/demos/router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $serverLog, 'w'], 2 => ['file', $serverLog, 'w']], $pipes, $ROOT);
+$proc = proc_open(['php', '-d', 'upload_max_filesize=2M', '-d', 'post_max_size=3M', '-S', "127.0.0.1:$PORT", '-t', $ROOT, $ROOT . '/tests/lms_router.php'], [0 => ['file', '/dev/null', 'r'], 1 => ['file', $serverLog, 'w'], 2 => ['file', $serverLog, 'w']], $pipes, $ROOT);
 register_shutdown_function(function () use ($proc, $serverLog) {
     if (is_resource($proc)) {
         proc_terminate($proc);
@@ -327,6 +327,12 @@ $update = function () use ($ROOT): string {
 $out = $update();
 ok(preg_match('/from version 2\.6\.207 to 2\.6\.2\d\d/', $out) === 1, 'Update Database applies 2.6.208 and 2.6.209', trim(substr($out, -200)));
 ok(q1($db, "SELECT config_current_database_version FROM settings WHERE company_id = 1") === LATEST_DATABASE_VERSION && version_compare(LATEST_DATABASE_VERSION, '2.6.209', '>='), 'settings version equals LATEST_DATABASE_VERSION (>= 2.6.209)');
+// The schema reset above drops and re-adds columns, so their order differs from db.sql: compare every definition line, order ignored
+$lines = static function (string $create): array {
+    $l = array_map(static fn (string $x): string => rtrim(trim($x), ','), explode("\n", trim($create)));
+    sort($l);
+    return $l;
+};
 $show = function (mysqli $c, string $t): string {
     $r = $c->query("SHOW CREATE TABLE `$t`")->fetch_row()[1];
     return preg_replace('/ AUTO_INCREMENT=\d+/', '', $r);
@@ -349,7 +355,7 @@ $P23TABLES = ['tasks', 'task_assignees', 'task_attachments', 'task_checklist_ite
 foreach ($P23TABLES as $t) {
     $a = $show($db, $t);
     $b = $freshShow($t);
-    ok($a !== '' && trim($a) === trim($b), "SHOW CREATE TABLE $t: migrated == fresh install of db.sql", $a === '' ? 'missing' : substr($b, 0, 120));
+    ok($a !== '' && $lines($a) === $lines($b), "SHOW CREATE TABLE $t: migrated == fresh install of db.sql", $a === '' ? 'missing' : substr($b, 0, 120));
 }
 $rootRun("DROP DATABASE IF EXISTS `$freshDb`;");
 ok((int) q1($db, "SELECT COUNT(*) FROM task_assignees WHERE task_id = $legacy1 AND user_id = $techId") === 1 && (int) q1($db, "SELECT COUNT(*) FROM task_assignees") === 1, 'the existing primary assignee was back-filled into task_assignees (and nothing else)');

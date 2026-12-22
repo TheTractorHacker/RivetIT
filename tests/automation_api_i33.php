@@ -4,11 +4,11 @@ require_once __DIR__ . '/support/redis_isolation.php';   // RR2-3: never reach t
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 /*
  * REST API for event rules and their run log (api/v1/automation_rules.php) against a throw-away instance on a scratch database.
- * Needs the instance running (php -S ... with a config.php that points at the scratch DB) and the same scratch-DB variables as the other tests, plus
- *   RIVETIT_TEST_BASE=http://127.0.0.1:PORT
+ * Needs a config.php that points at the scratch DB and the same scratch-DB variables as the other tests. Starts its own php -S unless
+ *   RIVETIT_TEST_BASE=http://127.0.0.1:PORT names a running instance.
  * Seeds its own users and API tokens (ids >= 3400) and removes them. Sends no mail: the queue table is only written.
  */
-if (getenv('RIVETIT_TEST_DB') !== '1' || !getenv('RIVETIT_TEST_BASE')) exit(2);
+if (getenv('RIVETIT_TEST_DB') !== '1') exit(2);
 if (!preg_match('/scratch|test/i', (string) getenv('RIVETIT_TEST_DB_NAME'))) { fwrite(STDERR, "Refusing: DB name must contain scratch/test\n"); exit(2); }
 mysqli_report(MYSQLI_REPORT_OFF);
 $mysqli = new mysqli('localhost', getenv('RIVETIT_TEST_DB_USER'), getenv('RIVETIT_TEST_DB_PASS'), getenv('RIVETIT_TEST_DB_NAME'));
@@ -16,6 +16,13 @@ if ($mysqli->connect_errno) { fwrite(STDERR, "connect failed\n"); exit(2); }
 $mysqli->query("SET SESSION sql_mode=''");
 date_default_timezone_set('UTC');
 require __DIR__ . '/../vendor/autoload.php';
+if (!getenv('RIVETIT_TEST_BASE')) {   // no instance given: serve this checkout (its config.php points at the scratch database) for the length of the test
+    $port = rivetitTestFreePort();
+    $server = proc_open([PHP_BINARY, '-S', "127.0.0.1:$port", '-t', dirname(__DIR__), __DIR__ . '/lms_router.php'], [['file', '/dev/null', 'r'], ['file', '/dev/null', 'w'], ['file', '/dev/null', 'w']], $pipes, dirname(__DIR__));
+    register_shutdown_function(static function () use ($server): void { proc_terminate($server); });
+    for ($i = 0; $i < 50 && !@fsockopen('127.0.0.1', $port); $i++) { usleep(100000); }
+    putenv("RIVETIT_TEST_BASE=http://127.0.0.1:$port");
+}
 $base = rtrim((string) getenv('RIVETIT_TEST_BASE'), '/') . '/api/v1';
 
 $fails = 0;

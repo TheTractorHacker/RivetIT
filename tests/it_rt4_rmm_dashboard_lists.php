@@ -3,6 +3,8 @@ declare(strict_types=1);
 require_once __DIR__ . '/support/test_bootstrap.php';
 /* IT-RT4-RMM-DASH (R2#60): tiles, Offline / Unhealthy / Patch-pending panels and the per-department rollup all use ONE link per asset (scratch DB; the page's own code is extracted and run). */
 require __DIR__ . '/dsF_lib.php';
+require_once dirname(__DIR__) . '/includes/rmm_display_name.php';   // used by the extracted page code
+require_once dirname(__DIR__) . '/includes/ticket_parked.php';
 $root = dirname(__DIR__);
 $mysqli = dsF_db();
 foreach (['asset_rmm_links', 'rmm_integrations', 'assets', 'clients', 'rmm_alerts', 'tickets'] as $t) { $mysqli->query("DELETE FROM $t"); }

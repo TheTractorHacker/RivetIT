@@ -48,7 +48,7 @@ $ok($pEnf !== false && $pRead !== false && $pEnf < $pRead, 'IT-DS-149: oidc/auth
 // ---------------------------------------------------------------- seed
 $tables = ['api_tokens', 'logs', 'audit_events', 'app_logs', 'ticket_replies', 'tickets', 'ticket_statuses', 'ticket_outtake_forms', 'rmm_alerts', 'credentials',
            'contacts', 'user_client_permissions', 'user_role_permissions', 'modules', 'user_settings', 'users', 'user_roles', 'clients', 'categories',
-           'portal_api_tokens', 'security_settings', 'mcp_oauth_clients', 'service_catalog_request_approvals', 'service_catalog_requests', 'service_catalog_items'];
+           'portal_api_tokens', 'security_settings', 'mcp_oauth_clients', 'service_catalog_request_approvals', 'service_catalog_requests', 'service_catalog_fields', 'service_catalog_items'];   // the install seeds items (with required fields) under the ids used here
 foreach ($tables as $t) { $q("DELETE FROM $t"); }
 $q("INSERT INTO settings (company_id, config_current_database_version) SELECT 1, '2.6.238' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM settings WHERE company_id = 1)");   // IT-RT12: own precondition: a settings row ...
 $q("UPDATE settings SET config_timezone='UTC' WHERE company_id=1");   // ... and the clock the 10-minute shifts below are written in (the schema default is America/New_York)

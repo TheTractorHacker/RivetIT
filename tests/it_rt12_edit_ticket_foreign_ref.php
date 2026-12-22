@@ -24,5 +24,11 @@ dsF_ok((string) $val("SELECT ticket_subject FROM tickets WHERE ticket_id = 1") =
 $r = $run(['vendor_id' => 0, 'location_id' => 0, 'subject' => 's5']);
 dsF_ok((int) $val("SELECT ticket_vendor_id FROM tickets WHERE ticket_id = 1") === 0 && (int) $val("SELECT ticket_location_id FROM tickets WHERE ticket_id = 1") === 0, '4: clearing them (None) still works');
 $m = (string) file_get_contents(dirname(__DIR__) . '/agent/modals/ticket/ticket_edit.php');
-dsF_ok(str_contains($m, 'value="keep">Linked location (another department)') && str_contains($m, 'value="keep">Linked vendor (another department)') && str_contains($m, 'vendor_client_id = 0') && str_contains($m, 'location_client_id = 0'), '5: the form offers a foreign current link as "keep" and lists company-wide vendors / shared locations');
+dsF_ok(str_contains($m, 'value="keep">Linked location (another department)') && str_contains($m, 'value="keep">Linked vendor (another department)') && str_contains($m, 'FROM vendors WHERE (" . vendorVisibleSql($client_id)') && str_contains($m, 'location_client_id = 0'), '5: the form offers a foreign current link as "keep" and lists shared central vendors / shared locations');
+$db->query("INSERT INTO vendors SET vendor_id = 22, vendor_name = 'central private', vendor_client_id = 0, vendor_shared = 0");
+$db->query("INSERT INTO vendors SET vendor_id = 23, vendor_name = 'central shared', vendor_client_id = 0, vendor_shared = 1");
+$r = $run(['vendor_id' => 22, 'location_id' => 0, 'subject' => 's6']);
+dsF_ok((int) $val("SELECT ticket_vendor_id FROM tickets WHERE ticket_id = 1") === 0 && (string) $val("SELECT ticket_subject FROM tickets WHERE ticket_id = 1") === 's5', '6: an unshared central vendor is refused (' . json_encode($r['flashes'] ?? []) . ')');
+$r = $run(['vendor_id' => 23, 'location_id' => 0, 'subject' => 's7']);
+dsF_ok((int) $val("SELECT ticket_vendor_id FROM tickets WHERE ticket_id = 1") === 23, '7: a shared central vendor is accepted (' . json_encode($r['flashes'] ?? []) . ')');
 dsF_done();
