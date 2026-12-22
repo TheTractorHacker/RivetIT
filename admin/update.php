@@ -1,4 +1,13 @@
 <?php
+// First, before any layout: an unfinished update (see includes/update_unfinished.php) gets its own page with "Finish the update".
+require_once "../config.php";
+require_once "../functions.php";
+require_once "../includes/check_login.php";
+$unfinished = rivetit_core_version_problem(dirname(__DIR__)) ?: rivetit_packages_unfinished(dirname(__DIR__));
+if ($unfinished !== '' && !empty($session_is_admin)) {
+    rivetit_render_update_unfinished(true, $unfinished);
+}
+
 require_once "includes/inc_all_admin.php";
 
 require_once "../includes/database_version.php";

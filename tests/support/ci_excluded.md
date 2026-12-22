@@ -2,6 +2,10 @@
 
 See ci_tests.txt for what does run. Remove a line here when its test is added there.
 
+## Run by its own CI job (`update-path` in scratch-tests.yml; needs tags, full history and real composer downloads) (1)
+
+- `tests/update_path_core.sh`
+
 ## Needs a browser (Playwright, currently loaded from a path on the developer machine) (3)
 
 - `tests/a11y_new_pages.js`
