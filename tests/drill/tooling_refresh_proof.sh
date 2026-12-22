@@ -69,9 +69,26 @@ assert_migrated "after the restore"
 systemctl start rivetit-tooling-refresh.service || true
 grep -q PROOF-DURING "$lib/deploy/lib/common.sh" && ok "and the refresh follows afterwards" || fail "no refresh afterwards: $(cat "$lib/refresh.status")"
 
+step "never an older version, a hanging git config, and a failed --enable, as real root"
+[ ! -e "$lib/rmm" ] && ok "a MariaDB server fetched no PostgreSQL scripts" || fail "rmm present"
+have="$(cat "$lib/refresh.state")"
+keep() { find "$lib" -type f ! -path "$lib/refresh-repo/*" ! -path "$lib/deploy.previous/*" ! -name '*.lock' | sort | xargs sha256sum | sha256sum; }
+before="$(keep)"
+sudo -u www-data git -C "$app" checkout -q -B old "$DRILL_SHA"
+"$lib/deploy/auto-refresh-tooling.sh" --enable --app-dir="$app" --channel=production </dev/null >"$T/old.log" 2>&1 && fail "an older version was accepted" || { grep -q 'older version' "$T/old.log" && [ "$(cat "$lib/refresh.state")" = "$have" ] && [ "$(keep)" = "$before" ] && ok "an older version is refused and nothing changes" || { cat "$T/old.log"; fail "older"; }; }
+sudo -u www-data git -C "$app" checkout -q -
+mkfifo /tmp/pipe; chmod 666 /tmp/pipe; sudo -u www-data git -C "$app" config include.path /tmp/pipe
+s=$SECONDS; "$lib/deploy/auto-refresh-tooling.sh" >"$T/hang.log" 2>&1 && fail "hang: exit 0" || true
+{ [ $((SECONDS - s)) -lt 60 ] && grep -q 'could not read which version' "$T/hang.log"; } && ok "a hanging git config is cut off ($((SECONDS - s)) s)" || { cat "$T/hang.log"; fail "hang"; }
+pgrep -u www-data -f 'rev-parse HEAD' >/dev/null && fail "a git of the web user was left running" || ok "nothing left running"
+sudo -u www-data git config --file "$app/.git/config" --unset include.path
+sed -i 's/^127.0.0.1 github.com$/127.0.0.2 github.com/' /etc/hosts
+before="$(keep)"; "$lib/deploy/auto-refresh-tooling.sh" --enable --app-dir="$app" --channel=production </dev/null >"$T/net.log" 2>&1 && fail "enable without GitHub succeeded" || { [ "$(keep)" = "$before" ] && systemctl is-active rivetit-tooling-refresh.timer >/dev/null && ok "a failed --enable leaves tools, records and the running timer" || { cat "$T/net.log"; fail "failed enable"; }; }
+sed -i 's/^127.0.0.2 github.com$/127.0.0.1 github.com/' /etc/hosts
+
 step "the PostgreSQL scripts from the real GitHub"
 cp "$T/hosts.real" /etc/hosts
-: >"$lib/refresh.done"
+: >"$lib/refresh.done"; mkdir -p "$lib/rmm"   # a server that has the scripts keeps them current
 systemctl start rivetit-tooling-refresh.service || true
 cat "$lib/refresh.status"; ls -l "$lib/rmm" 2>/dev/null || true
 grep -q '^state=ok' "$lib/refresh.status" && [ -s "$lib/rmm/MANIFEST.sha256" ] && ok "PostgreSQL scripts fetched and pinned" || { journalctl -u rivetit-tooling-refresh.service --no-pager | tail -20; fail "PostgreSQL scripts"; }
