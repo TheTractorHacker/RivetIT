@@ -7,6 +7,12 @@ continues unchanged.
 ## [Unreleased]
 
 ### Changed
+- Tickets list on phones: one card per ticket and all filters behind one Filters button that shows how many are on. Search and New ticket stay visible.
+
+### Fixed
+- The Tickets list shows the SLA badge and the Merged label again.
+
+### Changed
 - A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 - Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
