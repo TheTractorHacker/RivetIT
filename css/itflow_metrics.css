@@ -67,6 +67,7 @@
 .ifm-toolbar-left,
 .ifm-toolbar-right { display: flex; align-items: center; gap: .6rem; }
 .ifm-toolbar-label {
+  white-space: nowrap;
   font-size: .72rem;
   font-weight: 600;
   letter-spacing: .04em;
