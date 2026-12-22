@@ -1,0 +1,51 @@
+# RT-GATE-HELPER (sourced by tests/drill/*.sh): the pieces both halves of the restore drill share. GitHub runner, as root, only.
+[ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$(id -u)" -eq 0 ] || { echo "Refusing: GitHub runner, as root, only." >&2; exit 2; }
+src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+app=/var/www/rt
+tools=/usr/local/lib/rivetit/deploy           # where install.sh puts the root-owned copy of backup.sh and restore*.sh
+pw='Drill-Admin-pass-1234'                    # a throwaway server's admin password; nothing here is a real secret
+rc=0
+runlog='^(logs|app_logs|audit_events|audit_log|audit_chain_head|backup_runs|history) '
+step() { printf '\n===== %s\n' "$*"; }
+ok() { echo "OK    $*"; }
+fail() { echo "FAIL  $*"; rc=1; }
+M() { mariadb -uroot "$@"; }
+
+install_server() {  # install_server <domain> [extra install.sh flags]: the real installer, unattended
+  local domain="$1"; shift
+  "$src/deploy/install.sh" --domain="$domain" --app-dir="$app" --skip-tls --skip-firewall --no-build-host --non-interactive \
+    --admin-name="Drill Admin" --admin-email=admin@example.test --admin-password="$pw" --locale=en_US --timezone=UTC --currency=USD \
+    --company-name=Drill --country="United States" "$@"
+}
+
+dbname() { php -r 'require $argv[1]; echo $database;' "$app/config.php" 2>/dev/null; }
+
+snapshot() {  # snapshot <prefix>: per-table checksums, objects, upload file hashes, and the secrets read the way the app reads them
+  local db; db="$(dbname)"
+  M -N "$db" -e "SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' ORDER BY 1" |
+    while read -r t; do M -N "$db" -e "CHECKSUM TABLE \`$t\`" | awk '{sub(/^[^.]*\./,"",$1); print $1, $2}'; done > "$1.tables"
+  M -N "$db" -e "SELECT table_name, table_type FROM information_schema.tables WHERE table_schema=DATABASE() ORDER BY 1; SELECT trigger_name FROM information_schema.triggers WHERE trigger_schema=DATABASE() ORDER BY 1; SELECT routine_name FROM information_schema.routines WHERE routine_schema=DATABASE() ORDER BY 1" > "$1.objects"
+  ( cd "$app/uploads" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum ) > "$1.files"
+  ( cd "$app/scripts" && DRILL_PW="$pw" php -r 'require "../config.php"; require "../functions.php";
+    $r = mysqli_fetch_row(mysqli_query($mysqli, "SELECT config_smtp_password FROM settings WHERE company_id = 1")); echo "setting=", decryptSetting((string) $r[0]), "\n";
+    $u = mysqli_fetch_row(mysqli_query($mysqli, "SELECT user_specific_encryption_ciphertext FROM users WHERE user_email = \"admin@example.test\""));
+    $c = mysqli_fetch_row(mysqli_query($mysqli, "SELECT credential_password FROM credentials WHERE credential_name = \"Drill credential\""));
+    echo "credential=", $c ? decryptCredentialEntryWithKey((string) $c[0], decryptUserSpecificKey((string) $u[0], getenv("DRILL_PW"))) : "(none)", "\n";' ) > "$1.secret" 2>&1 || true
+}
+
+compare() {  # compare <before prefix> <after prefix> <label>
+  local part
+  for part in objects files secret; do
+    if diff "$1.$part" "$2.$part" >/dev/null; then ok "$3: $part identical ($(wc -l < "$1.$part") lines)"; else fail "$3: $part differ"; diff "$1.$part" "$2.$part" | head -20; fi
+  done
+  if diff <(grep -vE "$runlog" "$1.tables") <(grep -vE "$runlog" "$2.tables") >/tmp/tables.diff; then ok "$3: all $(wc -l < "$1.tables") tables match (run logs excepted)"
+  else fail "$3: tables differ"; head -30 /tmp/tables.diff; fi
+}
+
+signin() {  # signin <domain> <label>: through nginx and php-fpm, as a browser would
+  local j tok where; j=$(mktemp)
+  local c=(curl -sk --resolve "$1:443:127.0.0.1" -c "$j" -b "$j")
+  tok="$("${c[@]}" "https://$1/login.php" | grep -o 'name="csrf_token" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//')"
+  where="$("${c[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' --data-urlencode email=admin@example.test --data-urlencode "password=$pw" --data-urlencode "csrf_token=$tok" --data login= "https://$1/login.php")"
+  case "$where" in "302 "*agent*) ok "$2: sign-in with the original password";; *) fail "$2: sign-in: $where";; esac
+}

@@ -19,26 +19,42 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  full-restore:
+  old-server:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: shivammathur/setup-php@eb7c497e18156a6bbabfef1d3a82760b9eda3962 # v2
+      - name: install.sh, data, both kinds of backup
+        run: sudo env GITHUB_ACTIONS=true tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
+      - name: Carry what was kept off the server to the new one
+        run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          php-version: '8.5'
-          extensions: mysqli, openssl, mbstring, gd, curl, zip, intl
-          tools: composer:v2
-      - name: Install MariaDB and tools
+          name: drill-offline
+          path: offline.tar
+          retention-days: 1
+
+  new-server:
+    needs: old-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [script-archive, script-zip, one-command]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drill-offline
+      - name: Restore onto this empty machine
         run: |
-          sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-server rsync
-          sudo systemctl start mariadb
-      - name: Install dependencies
-        run: composer install --no-interaction --prefer-dist --no-dev --no-scripts
-      - name: Back up, lose the server, restore
-        run: sudo env "PATH=$PATH" GITHUB_ACTIONS=true tests/drill/full_restore.sh
+          sudo tar -C /root -xf offline.tar
+          sudo env GITHUB_ACTIONS=true tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
 
   restore-safety-tests:
     runs-on: ubuntu-latest
