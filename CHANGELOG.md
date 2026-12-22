@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Setup:** after `config.php` was removed to run setup again, the database step could read PHP's cached copy of the old file and the restore then refused the database as not this installation's. It now reads the file it has just written.
 - **PostgreSQL device history:** `deploy/backup.sh` and `deploy/restore.sh` can use a connection that has a password again (they could not open it, so no backup was made).
 - **PostgreSQL device history, Admin > Backup:** the in-app backup now runs on a server set up by the installer (it stopped with "pg_dump could not be started"), and a failed one says why.
 - **PostgreSQL device history:** restoring the zip from the command line brings it back; the setup page asks before leaving it out; refreshing the root-owned tools brings its scripts, and the update and backup pages say when they are missing.
