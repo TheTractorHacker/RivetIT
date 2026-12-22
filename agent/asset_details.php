@@ -379,80 +379,68 @@ if (isset($_GET['asset_id'])) {
         </ol>
         </div>
         <?php
-        ob_start();   // the header's record actions (New, Link, Manage)
+        ob_start();   // the header's one "More" menu: New, Link, Manage
         ?>
                 <?php if (lookupUserPermission('module_support') >= 1) { // New ticket/credential/document/file and Link: Tickets/assets/docs (P4) ?>
-                <div class="btn-group asset-actions">
-                    <div class="dropdown me-2">
-                        <button type="button" class="btn btn-primary btn-sm" data-bs-toggle="dropdown" data-boundary="window"><i class="fas fa-plus me-2"></i>New</button>
-                        <div class="dropdown-menu dropdown-menu-end dropdown-menu-right">
-                            <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/ticket/ticket_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
+                    <h6 class="dropdown-header">New</h6>
+                    <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/ticket/ticket_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
                                 <i class="fa fa-fw fa-life-ring me-2"></i>New Ticket
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/recurring_ticket/recurring_ticket_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
                                 <i class="fa fa-fw fa-recycle me-2"></i>New Recurring Ticket
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php if (itflow_modal_allowed('credential/credential_add.php')) { // needs Credentials (includes/modal_permissions.php) ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/credential/credential_add.php?<?= $client_url ?>asset_id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-key me-2"></i>New Credential
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php } ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/document/document_add.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>" data-modal-size="lg">
                                 <i class="fa fa-fw fa-file-alt me-2"></i>New Document
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#" data-modal-url="modals/file/file_upload.php?<?= $client_url ?>&asset_id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-upload me-2"></i>Upload file(s)
                             </a>
-                        </div>
-                    </div>
-
-                    <div class="dropdown">
-                        <button type="button" class="btn btn-outline-primary btn-sm" data-bs-toggle="dropdown" data-boundary="window"><i class="fas fa-link me-2"></i>Link</button>
-                        <div class="dropdown-menu dropdown-menu-end dropdown-menu-right">
-                            <a class="dropdown-item text-dark ajax-modal" href="#"
+                    <div class="dropdown-divider"></div>
+                    <h6 class="dropdown-header">Link</h6>
+                    <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_software.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-cube me-2"></i>License
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php if (itflow_modal_allowed('asset/asset_link_credential.php')) { // needs Credentials ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_credential.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-key me-2"></i>Credential
                             </a>
-                            <div class="dropdown-divider"></div>
                             <?php } ?>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_service.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-stream me-2"></i>Service
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_document.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-folder me-2"></i>Document
                             </a>
-                            <div class="dropdown-divider"></div>
                             <a class="dropdown-item text-dark ajax-modal" href="#"
                                 data-modal-url="modals/asset/asset_link_file.php?id=<?= $asset_id ?>">
                                 <i class="fa fa-fw fa-paperclip me-2"></i>File
                             </a>
-                        </div>
-                    </div>
-                </div>
                 <?php } ?>
                 <?php
                 // Archive / Unarchive, Delete, Retire device, Revoke device (includes/rmm_asset_lifecycle.php; the post handler decides again).
+                $hdr_record_pills = '';
                 if (itflow_can_assets(2)) {
                     require_once dirname(__DIR__) . '/includes/rmm_asset_lifecycle.php';
-                    echo rivetAssetLcControl($mysqli, $asset_id, ['edit' => itflow_can_assets(2), 'delete' => itflow_can_assets(3)],
-                        rivetRmmEnabled($mysqli) ? rivetRmmModule($mysqli) : null, (int) $session_user_id, $rmm_agent_ui === null);
+                    $lc_parts = null;
+                    rivetAssetLcControl($mysqli, $asset_id, ['edit' => itflow_can_assets(2), 'delete' => itflow_can_assets(3)],
+                        rivetRmmEnabled($mysqli) ? rivetRmmModule($mysqli) : null, (int) $session_user_id, $rmm_agent_ui === null, 'btn-sm', '', $lc_parts);
+                    $hdr_record_pills = $lc_parts['pills'] ?? '';
+                    if (($lc_parts['menu'] ?? '') !== '') {
+                        echo '<div class="dropdown-divider"></div><h6 class="dropdown-header">Manage</h6>' . $lc_parts['menu'];
+                    }
                 }
                 ?>
         <?php
-        $hdr_record_actions = ob_get_clean();
+        $hdr_record_menu = trim(ob_get_clean());
         ob_start();   // vendor RMM and Intune status lines, printed inside the header card
         $intune_link = null;
         $intune_pol = [];
@@ -490,7 +478,8 @@ if (isset($_GET['asset_id'])) {
                         </div>
                         <?php endif; ?>
                     </div>
-                    <div class="d-flex align-items-center" style="gap:6px">
+                    <div class="d-flex align-items-center flex-wrap" style="gap:6px" role="group" aria-label="Device actions">
+                        <?php if ($asset_anydesk_uri) { ?><a href="<?= $asset_anydesk_uri ?>" class="btn btn-outline-primary btn-sm order-last"><i class="fa fa-fw fa-desktop me-1" aria-hidden="true"></i>AnyDesk <?= $asset_anydesk_id ?></a><?php } ?>
                         <?php if (lookupUserPermission('module_rmm_remote_connect') >= 1 && !empty($rmm_link['tactical_agent_id'])): ?>
                         <div class="btn-group">
                             <button class="btn btn-success btn-sm" data-rmm-action="connect" data-link-id="<?= intval($rmm_link['id']) ?>" data-rmm-type="<?= htmlspecialchars($rmm_type, ENT_QUOTES) ?>">
@@ -676,18 +665,17 @@ if (isset($_GET['asset_id'])) {
             #asset-details-content [style*="font-size:13px"] { font-size: 14px !important; }
         </style>
 
-        <div class="row" id="asset-details-content">
+        <?php $asset_details_first = $rmm_agent_ui === null && !$rmm_link;   // a device with tabs leads with them, anything else with its details ?>
+        <div class="asset-grid <?= $asset_details_first ? 'asset-grid-plain' : 'asset-grid-device' ?>" id="asset-details-content">
 
             <?php
             ob_start();   // the Details column
             require __DIR__ . '/includes/asset/details_column.php';
             $asset_side_html = ob_get_clean();
-            // A managed device leads with its tabs (details after them, to the right on a wide screen); anything else leads with its details.
-            $asset_details_first = $rmm_agent_ui === null && !$rmm_link;
             if ($asset_details_first) { echo $asset_side_html; }
             ?>
 
-            <div class="asset-main col-12 col-lg-8 col-xxl-9">
+            <div class="asset-main asset-top">
 
 
                 <?php
@@ -1085,6 +1073,9 @@ if (isset($_GET['asset_id'])) {
                     </div>
                 </div>
                 <?php endif; ?>
+            </div>
+            <?php if (!$asset_details_first) { echo $asset_side_html; } ?>
+            <div class="asset-main asset-records">
 
                 <div class="card card-dark">
                     <div class="card-header py-2">
@@ -1143,7 +1134,7 @@ if (isset($_GET['asset_id'])) {
                     <form id="bulkActions" action="post.php" method="post">
                         <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                         <div class="table-responsive">
-                            <table class="table table-striped table-borderless table-hover table-sm stack-cards">
+                            <table class="table table-striped table-borderless table-hover table-sm stack-cards iface-table">
                                 <thead class="<?php if ($interface_count == 0) { echo "d-none"; } ?>">
                                     <tr>
                                         <td class="bg-light checkbox-column">
@@ -1852,7 +1843,6 @@ if (isset($_GET['asset_id'])) {
 
             </div>
 
-        <?php if (!$asset_details_first) { echo $asset_side_html; } ?>
         </div><!-- /#asset-details-content -->
 
         <?php

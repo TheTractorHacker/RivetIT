@@ -85,7 +85,7 @@ if ($intune_link && $intune_link['intune_last_sync_at']) { $asset_technical[] = 
 
 $asset_assignment_history = (new \ITFlow\Assets\AssetAssignmentService($mysqli))->history($asset_id);
 ?>
-<div class="asset-side col-12 col-lg-4 col-xxl-3">
+<div class="asset-side">
     <div class="card card-dark">
         <div class="card-header py-2"><h2 class="card-title h5 mb-0">Details</h2></div>
         <div class="card-body">
@@ -100,6 +100,7 @@ $asset_assignment_history = (new \ITFlow\Assets\AssetAssignmentService($mysqli))
                 <?php } ?>
             </dl>
             <?php } ?>
+            <?php if ($rmm_agent_ui !== null) { ?><div class="mb-2"><?= rivetRmmUiTagsRow($rmm_agent_ui) ?></div><?php } ?>
             <div class="d-flex flex-wrap align-items-center" style="gap:.35rem">
                 <?= $asset_tags_display ?>
                 <a href="#" class="btn btn-xs btn-outline-secondary ajax-modal" data-modal-url="modals/asset/asset_edit.php?id=<?= $asset_id ?>" data-modal-tab="pills-notes" title="Manage tags"><i class="fa fa-fw fa-tag me-1"></i>+ Tag</a>

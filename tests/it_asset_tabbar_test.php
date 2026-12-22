@@ -29,5 +29,17 @@ preg_match('/\^rmm-\(([a-z|]+)\)\$/', file_get_contents('js/rmm_panel.js'), $re)
 $missing = array_diff($m[1], explode('|', $re[1] ?? ''));
 $check(count($m[1]) >= 13 && $missing === [], 'every agent tab opens from the address: ' . implode(',', $missing));
 
+$css = file_get_contents('plugins/fontawesome-free/css/all.min.css');
+$used = [];
+foreach (['agent/includes/asset/header.php', 'agent/includes/asset/details_column.php', 'agent/asset_details.php', 'includes/rmm_ui_render.php'] as $f) {
+    preg_match_all('/(?<![\w-])fa-([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])/', file_get_contents($f), $names);
+    $used = array_merge($used, $names[1]);
+}
+$tabs = substr($src, strpos($src, 'function rivetRmmUiTabs('));
+preg_match_all("/\['[a-z]+', '([a-z-]+)', '[A-Z][^']*'/", $tabs . file_get_contents('agent/asset_details.php'), $icons);
+$used = array_unique(array_merge($used, $icons[1]));
+$unknown = array_filter($used, static fn ($n) => !preg_match('/\.fa-' . preg_quote($n, '/') . '(?![\w-])/', $css));
+$check(count($used) > 40 && $unknown === [], 'every Font Awesome name used exists: ' . implode(', ', $unknown));
+
 echo $fail === 0 ? "ALL PASS\n" : "$fail FAILED\n";
 exit($fail === 0 ? 0 : 1);

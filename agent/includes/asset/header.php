@@ -14,7 +14,7 @@ $hdr_fact = static function (string $label, string $icon, string $html): string 
 $hdr_facts = '';
 $hdr_facts .= $hdr_fact('Assigned to', 'fa-user', $contact_name ? $contact_name_display : '<span class="text-muted">nobody</span>');
 if ($hdr_signed_in !== '') {
-    $hdr_facts .= $hdr_fact('Signed in', 'fa-right-to-bracket', nullable_htmlentities($hdr_signed_in));
+    $hdr_facts .= $hdr_fact('Signed in', 'fa-sign-in-alt', nullable_htmlentities($hdr_signed_in));
 }
 if (lookupUserPermission('module_client') >= 1 && $client_id > 0) {
     $hdr_facts .= $hdr_fact('Department', 'fa-sitemap', '<a href="client_overview.php?client_id=' . $client_id . '">' . $client_name . '</a>');
@@ -35,12 +35,13 @@ $hdr_star = $asset_favorite ? '<i class="fas fa-fw text-warning fa-star" title="
 $hdr_icon = '<i class="fa fa-fw text-secondary fa-' . $device_icon . ' me-2" aria-hidden="true"></i>';
 $hdr_desc = $asset_description ? '<div class="text-secondary small asset-desc">' . $asset_description . '</div>' : '';
 
-$hdr_actions = '';
-if ($asset_anydesk_uri) {
-    $hdr_actions .= '<a href="' . $asset_anydesk_uri . '" class="btn btn-outline-primary btn-sm"><i class="fa fa-fw fa-desktop me-1" aria-hidden="true"></i>AnyDesk ' . $asset_anydesk_id . '</a>';
-}
-$hdr_actions .= $hdr_record_actions;
-$hdr_actions .= '<button type="button" class="btn btn-outline-secondary btn-sm ajax-modal" data-modal-url="modals/asset/asset_edit.php?id=' . $asset_id . '"><i class="fas fa-fw fa-edit me-1" aria-hidden="true"></i>Edit</button>';
+// Record actions, beside the name: Edit and one "More" menu. Remote and power actions are a separate group (the agent strip or the RMM line).
+$hdr_record = '<div class="d-flex align-items-center flex-wrap asset-record-actions" role="group" aria-label="Asset actions">' . $hdr_record_pills
+    . '<button type="button" class="btn btn-outline-secondary btn-sm ajax-modal" data-modal-url="modals/asset/asset_edit.php?id=' . $asset_id . '"><i class="fas fa-fw fa-edit me-1" aria-hidden="true"></i>Edit</button>'
+    . ($hdr_record_menu !== '' ? '<div class="dropdown"><button type="button" class="btn btn-outline-secondary btn-sm dropdown-toggle" data-bs-toggle="dropdown" data-boundary="window" data-bs-boundary="window">More</button>'
+        . '<div class="dropdown-menu dropdown-menu-end asset-record-menu">' . $hdr_record_menu . '</div></div>' : '')
+    . '</div>';
+$hdr_anydesk = $asset_anydesk_uri ? '<a href="' . $asset_anydesk_uri . '" class="btn btn-outline-primary btn-sm"><i class="fa fa-fw fa-desktop me-1" aria-hidden="true"></i>AnyDesk ' . $asset_anydesk_id . '</a>' : '';
 
 if ($rmm_agent_ui !== null) {
     $hdr_plain_name = trim(html_entity_decode((string) $asset_name, ENT_QUOTES));
@@ -49,7 +50,8 @@ if ($rmm_agent_ui !== null) {
         'before_title' => $hdr_icon,
         'after_title'  => ($hdr_other_name ? '<span class="text-muted small ms-1" title="Asset name">' . $asset_name . '</span> ' : '') . $hdr_star . $hdr_status,
         'facts'        => $hdr_desc . '<div class="asset-factline">' . $hdr_facts . '</div>',
-        'actions'      => $hdr_actions,
+        'record'       => $hdr_record,
+        'device'       => $hdr_anydesk,
         'foot'         => $hdr_management,
     ]) . '</div>';
 
@@ -69,15 +71,16 @@ $hdr_edge = !$rmm_link ? 'off' : ($rmm_link['rmm_status'] === 'online' ? 'ok' : 
 <section class="card card-dark mb-2 asset-header rmm-strip rmm-strip-<?= $hdr_edge ?>" aria-label="Asset summary">
     <div class="card-body py-2 px-3">
         <div class="d-flex align-items-start flex-wrap rmm-strip-row" style="gap:.5rem">
-            <div class="me-auto min-w-0">
+            <div class="me-auto min-w-0 asset-titleblock">
                 <h1 class="h5 mb-0 d-inline"><?= $hdr_icon ?><?= $hdr_custom !== '' ? nullable_htmlentities($hdr_custom) : $asset_name ?></h1><?= $hdr_edit_name ?>
                 <?php if ($hdr_custom !== '') { ?><span class="text-muted small ms-1" title="Asset name"><?= $asset_name ?></span><?php } ?>
                 <?= $hdr_star ?><?= $hdr_status ?>
                 <?= $hdr_desc ?>
                 <div class="asset-factline"><?= $hdr_facts ?></div>
             </div>
-            <div class="d-flex align-items-center flex-wrap rmm-actions" role="group" aria-label="Asset actions" style="gap:6px"><?= $hdr_actions ?></div>
+            <?= $hdr_record ?>
         </div>
+        <?php if (!$rmm_link && $hdr_anydesk !== '') { ?><div class="rmm-actions mt-2"><?= $hdr_anydesk ?></div><?php } ?>
         <?php if ($hdr_management !== '') { ?><div class="asset-devstrip"><?= $hdr_management ?></div><?php } ?>
     </div>
 </section>
