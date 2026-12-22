@@ -13,8 +13,8 @@ function rivetit_render_update_unfinished(bool $admin, string $why): void
         http_response_code($admin ? 200 : 503);
         header('Cache-Control: no-store');
     }
-    // What the last attempt said (flash_alert() stores it already escaped for HTML where it needs to be).
-    $last = (string) ($_SESSION['alert_message'] ?? '');
+    // What the last attempt said. Always shown as plain text: it can carry composer or git output, so this page escapes it itself.
+    $last = html_entity_decode(strip_tags((string) ($_SESSION['alert_message'] ?? '')), ENT_QUOTES | ENT_HTML5, 'UTF-8');
     unset($_SESSION['alert_message'], $_SESSION['alert_type']);
 
     echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -25,7 +25,7 @@ function rivetit_render_update_unfinished(bool $admin, string $why): void
         echo '<h1 class="h2">The update is not finished</h1>'
             . '<p>The new code is in place, but its PHP packages were not all installed. Your data has not been changed.</p>'
             . '<p class="text-muted">' . $h($why) . '</p>'
-            . ($last !== '' ? '<div class="alert alert-warning">' . $last . '</div>' : '')
+            . ($last !== '' ? '<div class="alert alert-warning">' . $h($last) . '</div>' : '')
             . '<p>Check that this server can reach <strong>github.com</strong>, then press the button. It can take a few minutes. '
             . 'When it has finished, run Update Database if this page offers it.</p>'
             . '<a class="btn btn-primary" href="/admin/post.php?update&amp;no_backup=1&amp;csrf_token=' . $h(urlencode((string) ($_SESSION['csrf_token'] ?? ''))) . '">Finish the update</a>'
