@@ -7,6 +7,8 @@ if (!isset($_GET['ticket_id'])) {
 }
 
 // If client_id is in URI then show client Side Bar and client header
+$page_extra_css = ['/css/itflow_ticket.css'];   // this page's own rules (includes/header.php)
+
 if (isset($_GET['client_id'])) {
     require_once "includes/inc_all_client.php";
     $client_url = "client_id=$client_id&";
@@ -788,7 +790,7 @@ if (isset($_GET['ticket_id'])) {
                             return "in {$m}m {$s}s";
                         };
                     ?>
-                    <div class="mb-2 border-top pt-2">
+                    <div class="mb-2 border-top pt-2 tk-sla">
                         <div class="mb-1"><i class="fas fa-fw fa-stopwatch text-secondary me-1"></i><small class="text-uppercase fw-bold" style="letter-spacing:.4px;">SLA</small>
                             <?php if ($sla_source_label) { ?><small class="text-muted ms-1">(<?= $sla_source_label ?>)</small><?php } ?>
                         </div>
@@ -889,6 +891,19 @@ if (isset($_GET['ticket_id'])) {
         </div>
 
 
+        <?php /* Narrow screens: the contact, the asset and the rest of the sidebar are far below the conversation, so they are named here. */ ?>
+        <?php if ($contact_id || $asset_id) { ?>
+        <div class="tk-quickline d-md-none mb-2">
+            <?php if ($contact_id) { ?>
+                <span class="tk-quick"><i class="fas fa-fw fa-user text-secondary me-1" aria-hidden="true"></i><?= $contact_name ?></span>
+                <?php if (!empty($contact_phone)) { ?><a class="tk-quick tk-quick-btn" href="tel:<?= $contact_phone ?>"><i class="fas fa-phone me-1" aria-hidden="true"></i>Call</a><?php } elseif (!empty($contact_mobile)) { ?><a class="tk-quick tk-quick-btn" href="tel:<?= $contact_mobile ?>"><i class="fas fa-phone me-1" aria-hidden="true"></i>Call</a><?php } ?>
+                <?php if (!empty($contact_email)) { ?><a class="tk-quick tk-quick-btn" href="mailto:<?= $contact_email ?>"><i class="fas fa-envelope me-1" aria-hidden="true"></i>Email</a><?php } ?>
+            <?php } ?>
+            <?php if ($asset_id) { ?><a class="tk-quick" href="#ticket-asset"><i class="fas fa-fw fa-desktop me-1" aria-hidden="true"></i><?= $asset_name ?></a><?php } ?>
+            <a class="tk-quick" href="#ticket-side">Time, tasks and details</a>
+        </div>
+        <?php } ?>
+
         <div class="row">
 
             <div class="col-md-9">
@@ -899,6 +914,7 @@ if (isset($_GET['ticket_id'])) {
                 <!-- Only show ticket reply modal if status is not closed -->
                 <?php if (lookupUserPermission("module_support") >= 2 && empty($ticket_resolved_at) && empty($ticket_closed_at)) { ?>
 
+                        <button type="button" class="btn btn-primary w-100 mb-3 d-md-none d-print-none" id="ticketReplyToggle" aria-expanded="false" aria-controls="ticketReplyForm"><i class="fas fa-reply me-1" aria-hidden="true"></i><span>Reply or add a note</span></button>
                         <form action="post.php" method="post" autocomplete="off" id="ticketReplyForm">
                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                             <input type="hidden" name="ticket_id" id="ticket_id" value="<?php echo $ticket_id; ?>">
@@ -1013,6 +1029,27 @@ if (isset($_GET['ticket_id'])) {
 
                         </form>
 
+                    <script nonce="<?= htmlspecialchars($csp_nonce ?? '') ?>">
+                    // Phone: the composer is folded so the conversation starts on the first screen. It opens by itself when a draft is waiting.
+                    (function () {
+                        var form = document.getElementById('ticketReplyForm'), btn = document.getElementById('ticketReplyToggle');
+                        if (!form || !btn) { return; }
+                        var draft = false;
+                        try { draft = !!localStorage.getItem('ticket_draft_<?= $ticket_id ?>'); } catch (e) {}
+                        function set(open) {
+                            form.classList.toggle('tk-collapsed', !open);
+                            btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+                            btn.querySelector('span').textContent = open ? 'Hide reply' : 'Reply or add a note';
+                        }
+                        set(draft || window.location.hash === '#reply');
+                        btn.addEventListener('click', function () {
+                            var open = form.classList.contains('tk-collapsed');
+                            set(open);
+                            var editor = open && window.tinymce && window.tinymce.get('ticket-reply-editor');
+                            if (editor) { editor.focus(); }
+                        });
+                    })();
+                    </script>
                     <!-- End IF for reply modal -->
                 <?php } ?>
 
@@ -1219,6 +1256,7 @@ if (isset($_GET['ticket_id'])) {
                 <!-- Asset card: moved below the thread - reference info a technician
                      checks occasionally, not the primary reason they opened this ticket. -->
                 <?php if ($asset_id) { ?>
+                <span id="ticket-asset"></span>
                     <div class="card mt-3">
                         <div class="card-header px-3 py-2">
                             <h5 class="card-title mt-1"><i class="fas fa-fw fa-desktop me-2"></i>Assets</h5>
@@ -1316,7 +1354,7 @@ if (isset($_GET['ticket_id'])) {
 
             </div>
 
-            <div class="col-md-3 ticket-sidebar">
+            <div class="col-md-3 ticket-sidebar" id="ticket-side">
 
                 <!-- Sidebar is a flex column - each card below carries an explicit
                      `order` so it's tiered by how often it's actually used, independent
@@ -2624,7 +2662,7 @@ if (_tasksList) new Sortable(_tasksList, {
 
     // Save every 3 seconds if content changed
     var lastSaved = '';
-    setInterval(function() {
+    var autosave = setInterval(function() {
         var ed = tinymce.get('ticket-reply-editor');
         if (!ed) return;
         var content = ed.getContent();
@@ -2637,8 +2675,10 @@ if (_tasksList) new Sortable(_tasksList, {
         }
     }, 3000);
 
-    // Clear on submit
-    $('form').on('submit', function() {
+    // Clear on submit, and stop saving: a tick during the page change used to store the sent text again as an "unsaved draft".
+    $('form').on('submit', function(e) {
+        if (e.isDefaultPrevented()) return;
+        if (this.id === 'ticketReplyForm') clearInterval(autosave);
         localStorage.removeItem(draftKey);
     });
 })();

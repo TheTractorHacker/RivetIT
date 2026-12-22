@@ -572,3 +572,4 @@ tests/shared_vendors_handlers.php
 tests/it_ticket_reply_view_test.php
 tests/it_ticket_list_row_test.php
 tests/it_asset_tabbar_test.php
+tests/it_ticket_phone_test.php
