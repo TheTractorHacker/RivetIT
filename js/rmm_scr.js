@@ -116,4 +116,130 @@
         f.addEventListener('change', go);
         go();
     });
+    // ---- schedule form: the "When" choices, the plain sentence and the next three runs (all in the company time zone).
+    // This only informs the person. The server builds the cron expression from the posted fields (time of day, weekdays, day of month); nothing made here is posted.
+    (function () {
+        var form = document.getElementById('sch-form');
+        if (!form) { return; }
+        var tz = form.getAttribute('data-sch-tz') || 'UTC';
+        var DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+        var ORDER = [1, 2, 3, 4, 5, 6, 0];
+        var fmt;
+        try { fmt = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', weekday: 'short', timeZoneName: 'short' }); } catch (e) { return; }
+        function parts(ms) {
+            var o = {};
+            fmt.formatToParts(new Date(ms)).forEach(function (p) { o[p.type] = p.value; });
+            return o;
+        }
+        function offsetMs(ms) {
+            var o = parts(ms);
+            return Date.UTC(+o.year, +o.month - 1, +o.day, (+o.hour) % 24, +o.minute, +o.second) - Math.floor(ms / 1000) * 1000;
+        }
+        function wallToEpoch(y, m, d, h, mi) {
+            var guess = Date.UTC(y, m - 1, d, h, mi);
+            var e = guess - offsetMs(guess);
+            return guess - offsetMs(e);
+        }
+        function pad(n) { return (n < 10 ? '0' : '') + n; }
+        function radio() { var r = form.querySelector('input[name=when]:checked'); return r ? r.value : 'daily'; }
+        function val(id) { var e = document.getElementById(id); return e ? e.value : ''; }
+        function checkedDays() {
+            var out = [];
+            form.querySelectorAll('input[name="days[]"]:checked').forEach(function (c) { out.push(parseInt(c.value, 10)); });
+            return out;
+        }
+        function daysWords(days) {
+            var d = days.slice().sort(function (a, b) { return a - b; });
+            if (d.join() === '1,2,3,4,5') { return 'Monday to Friday'; }
+            if (d.join() === '0,6') { return 'Saturday and Sunday'; }
+            var names = ORDER.filter(function (x) { return d.indexOf(x) !== -1; }).map(function (x) { return DAYS[x]; });
+            return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : (names[0] || '');
+        }
+        function intervalWords(n, unit) { return 'every ' + (n === 1 ? unit : n + ' ' + unit + 's'); }
+        function targetPhrase() {
+            var typeSel = form.querySelector('[data-rmm-scope-type]');
+            if (!typeSel) { return 'the chosen computers'; }
+            var type = typeSel.value;
+            if (type === 'all') { return 'all devices'; }
+            var holder = form.querySelector('[data-rmm-scope-for="' + type + '"]');
+            var inner = holder ? holder.querySelector('select') : null;
+            var name = inner && inner.options[inner.selectedIndex] ? inner.options[inner.selectedIndex].text.replace(/\s*\(\d+ devices?\)$/, '') : '';
+            var lead = { group: 'the group ', tag: 'the devices tagged ', client: 'the department ', site: 'the site ', device: 'the computer ', policy: 'the devices of the policy ' }[type] || '';
+            return lead + name;
+        }
+        function waitWords(hours) {
+            var s = Math.round(hours * 3600);
+            if (s >= 3600 && s % 3600 === 0) { var h = s / 3600; return h + ' hour' + (h === 1 ? '' : 's'); }
+            var m = Math.max(1, Math.round(s / 60));
+            return m + ' minute' + (m === 1 ? '' : 's');
+        }
+        function nextRuns(mode, at, days, dom) {
+            var m = /^(\d{1,2}):(\d{2})/.exec(at);
+            if (!m) { return []; }
+            var h = parseInt(m[1], 10), mi = parseInt(m[2], 10), now = Date.now(), t = parts(now), out = [];
+            for (var i = 0; i < 400 && out.length < 3; i++) {
+                var dt = new Date(Date.UTC(+t.year, +t.month - 1, +t.day + i));
+                var Y = dt.getUTCFullYear(), M = dt.getUTCMonth() + 1, D = dt.getUTCDate();
+                if (mode === 'weekdays' && days.indexOf(dt.getUTCDay()) === -1) { continue; }
+                if (mode === 'monthly' && D !== dom) { continue; }
+                var e = wallToEpoch(Y, M, D, h, mi);
+                if (e > now) { out.push(e); }
+            }
+            return out;
+        }
+        function show(e) {
+            var o = parts(e);
+            return o.weekday + ' ' + o.year + '-' + o.month + '-' + o.day + ' ' + pad((+o.hour) % 24) + ':' + o.minute + ' ' + o.timeZoneName;
+        }
+        function refresh() {
+            var mode = radio();
+            form.querySelectorAll('[data-sch-panel]').forEach(function (el) {
+                el.classList.toggle('d-none', el.getAttribute('data-sch-panel').split(',').indexOf(mode) === -1);
+            });
+            var at = val('sch_at'), when = '', next = [];
+            if (mode === 'daily' || mode === 'weekdays' || mode === 'monthly') {
+                if (!/^\d{1,2}:\d{2}/.test(at)) { at = ''; }
+                if (at) {
+                    var days = checkedDays(), dom = parseInt(val('sch_dom'), 10) || 1;
+                    if (mode === 'daily') { when = 'every day at ' + at; }
+                    else if (mode === 'weekdays') { when = days.length ? 'every ' + daysWords(days) + ' at ' + at : ''; }
+                    else { when = 'on day ' + dom + ' of every month at ' + at; }
+                    if (when) { next = nextRuns(mode, at, days, dom).map(show); }
+                }
+            } else if (mode === 'interval') {
+                var n = parseInt(val('sch_iv'), 10), unit = val('sch_ivu');
+                when = n >= 1 ? intervalWords(n, unit) : '';
+            } else {
+                var c = val('sch_cron').trim();
+                when = c ? 'on the cron timetable ' + c + ' (UTC)' : '';
+            }
+            var exp = parseFloat(val('sch_exp'));
+            var sentence = when ? 'Runs ' + when + ' on ' + targetPhrase() + '.' + (exp > 0 ? ' Computers that are off get it when they start, up to ' + waitWords(exp) + ' later.' : '') : 'Fill in the time to see when it runs.';
+            var se = document.getElementById('sch-sentence'), ne = document.getElementById('sch-next'), nl = document.getElementById('sch-next-label');
+            if (se) { se.textContent = sentence; }
+            if (ne) { ne.textContent = next.join('; '); }
+            if (nl) { nl.textContent = next.length ? 'Next runs: ' : ''; }
+        }
+        function autoWait() {
+            var exp = document.getElementById('sch_exp');
+            if (!exp) { return; }
+            var mode = radio(), daily = mode === 'daily' || mode === 'weekdays';
+            if (daily && exp.value === '') { exp.value = '23'; exp.setAttribute('data-sch-auto', '1'); }
+            else if (!daily && exp.getAttribute('data-sch-auto') === '1') { exp.value = ''; exp.removeAttribute('data-sch-auto'); }
+        }
+        form.addEventListener('change', function (e) {
+            if (e.target.name === 'when') { autoWait(); }
+            refresh();
+        });
+        form.addEventListener('input', function (e) {
+            if (e.target.id === 'sch_exp') { e.target.removeAttribute('data-sch-auto'); }
+            if (e.target.id === 'sch_cron') {
+                var cr = document.getElementById('sch_when_cron');
+                if (cr && !cr.checked && e.target.value.trim() !== '') { cr.checked = true; }
+            }
+            refresh();
+        });
+        if (window.jQuery) { window.jQuery(form).on('change', 'select', refresh); }   // select2 announces its changes through jQuery
+        refresh();
+    })();
 })();
