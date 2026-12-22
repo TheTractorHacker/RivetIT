@@ -7,6 +7,7 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- Locations: bulk actions no longer carry the fields of the "Use" button for a seen public IP.
 - Security connections: "Save changes" saves the Wazuh connection instead of removing it.
 - API reports follow the same department access as the pages.
 - **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
