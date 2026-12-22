@@ -491,6 +491,7 @@ if(isset($_POST['export_locations_csv'])){
 
     if ($_POST['client_id']) {
         $client_id = intval($_POST['client_id']);
+        enforceClientAccess($client_id);   // before the name goes into the file name
         $client_query = "AND location_client_id = $client_id";
         $client_name = getFieldById('clients', $client_id, 'client_name');
         $file_name_prepend = "$client_name-";

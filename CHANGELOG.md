@@ -7,6 +7,8 @@ continues unchanged.
 ## [Unreleased]
 
 ### Fixed
+- A ticket that does not exist or that you may not see shows a "not found" page instead of a server error; exporting one department's software works again.
+- CSV templates and exports follow department access, and a location lists only your own departments.
 - Locations: bulk actions no longer carry the fields of the "Use" button for a seen public IP.
 - Security connections: "Save changes" saves the Wazuh connection instead of removing it.
 - API reports follow the same department access as the pages.
@@ -20,14 +22,13 @@ continues unchanged.
 - API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 
 - Wazuh: the status shows what the last sync could not read and what is hidden; a server that looks rebuilt is held with a warning until an administrator accepts it; hidden and waiting links can be decided under Security connections. Wazuh 5.0.0 or newer is required.
+- Adding a task on a ticket comes back to the task list; the By department report counts only departments; icon-only row buttons have a name for screen readers.
 - Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
 - A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
 - Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.
 - E-mail addresses wrap only after "@" or "."; section tabs are one scrolling line on phones; the alert list's row actions are one line on laptop screens.
-<<<<<<< HEAD
-=======
+
 - API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
->>>>>>> fix/locations-nested-form
 - Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
 - Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.
 - Reply drafts are kept per person on a shared computer, and are removed at sign-out unless a sent reply is still unconfirmed. Drafts saved before this change are not offered again.

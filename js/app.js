@@ -1582,6 +1582,34 @@ document.addEventListener('change', function (e) {
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
 }());
 
+// A form marked data-keep-place reloads its page (adding a task on a ticket): come back to that form, not to the top.
+(function () {
+    document.addEventListener('submit', function (e) {
+        var key = e.target.getAttribute && e.target.getAttribute('data-keep-place');
+        if (!key || e.defaultPrevented) { return; }
+        try { window.sessionStorage.setItem('keep_place', key); } catch (err) { /* blocked storage */ }
+    });
+    window.addEventListener('load', function () {
+        var key = null;
+        try { key = window.sessionStorage.getItem('keep_place'); window.sessionStorage.removeItem('keep_place'); } catch (err) { return; }
+        var form = key && document.querySelector('form[data-keep-place="' + key + '"]');
+        // a moment later: the editor and a restored draft have taken their height by then
+        if (form) { window.setTimeout(function () { form.scrollIntoView({ block: 'center' }); }, 400); }
+    });
+}());
+
+// A button that is only an icon gets its name from its tooltip; a row's "..." menu is "Actions".
+(function () {
+    function run() {
+        Array.prototype.forEach.call(document.querySelectorAll('main button.btn, main a.btn'), function (b) {
+            if (b.hasAttribute('aria-label') || b.textContent.trim() !== '' || !b.querySelector('i')) { return; }
+            var name = b.getAttribute('title') || b.getAttribute('data-bs-title') || (b.querySelector('.fa-ellipsis-h, .fa-ellipsis-v') ? 'Actions' : '');
+            if (name) { b.setAttribute('aria-label', name); }
+        });
+    }
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
+}());
+
 // Whole words in table cells where there is room (css/itflow_design.edition.css, .words-whole): a table takes the class only if it still fits
 // its box with it, with normal or else tighter cell padding, so no table gets a horizontal scroll bar it did not have before. All tables are
 // changed first and measured together, so the page is laid out a fixed number of times however many tables it has.
