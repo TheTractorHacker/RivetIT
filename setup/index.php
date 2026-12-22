@@ -125,6 +125,13 @@ if (isset($_POST['add_database'])) {
         exit("<b>Database connection failed - please check and try again</b> <br> <br>" . mysqli_connect_error());
     }
 
+    // db.sql replaces same-named tables: only into an empty database, or one this setup already started on.
+    require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+    if (!rivetDatabaseIsOwnOrEmpty($conn, $installation_id)) {
+        die("The database holds data that is not this installation's, so setup will not write into it. Use an empty database.");
+    }
+    rivetDatabaseSetMark($conn, RIVET_DATABASE_SETUP_MARK);
+
     $new_config = "<?php\n\n";
     $new_config .= "\$dbhost = " . var_export($host, true) . ";\n";
     $new_config .= "\$dbusername = " . var_export($username, true) . ";\n";
@@ -179,6 +186,8 @@ if (isset($_POST['add_database'])) {
                 $templine = '';
             }
         }
+
+        rivetDatabaseSetMark($mysqli, rivetDatabaseMark($installation_id, (string) $database));
 
         $_SESSION['alert_message'] = "Database successfully added, now lets add a user." . (($key_file_result['status'] ?? '') === 'failed' ? " Note: " . $key_file_result['message'] : '');
         header("Location: ?user");
@@ -339,9 +348,16 @@ if (isset($_POST['restore'])) {
         die("Nothing was restored: the backup passphrase is missing or wrong (it does not open this backup's manifest). Enter the passphrase that was set when the backup was taken. Only if it is lost, tick \"Restore without the settings key\" on the restore page.");
     }
 
-    if (in_array(strtolower((string) ($database ?? '')), ['mysql', 'sys', 'information_schema', 'performance_schema'], true)) {
+    // Before anything is dropped: the database must be this installation's own, or empty, or named by the operator.
+    require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+    if (rivetDatabaseIsSystem((string) ($database ?? ''))) {
         deleteDir($tempDir);
         die('Nothing was restored: config.php names a database of the server itself, which is never a restore target.');
+    }
+    if (!rivetDatabaseIsOwnOrEmpty($mysqli, (string) ($installation_id ?? ''))
+        && (string) ($_POST['confirm_database'] ?? '') !== (string) ($database ?? '')) {
+        deleteDir($tempDir);
+        die("Nothing was restored: the database holds data and is not marked as this installation's own, and a restore deletes all of it. If it really is this installation's database, type its name in the \"Database name\" field of the restore page.");
     }
 
     // ---------- 4) Restore SQL (via PHP, no CLI) ----------
@@ -395,6 +411,9 @@ if (isset($_POST['restore'])) {
             }
         }
         mysqli_query($mysqli, "SET FOREIGN_KEY_CHECKS = 1");
+        if (!empty($installation_id)) {
+            rivetDatabaseSetMark($mysqli, rivetDatabaseMark((string) $installation_id, (string) $database));
+        }
 
         try {
             importSqlFile($mysqli, $sqlPath, $restoreCtx);
@@ -1473,6 +1492,12 @@ if (isset($_POST['add_telemetry'])) {
                                                autocomplete="off" spellcheck="false" placeholder="the old config.php's $config_settings_enc_key value">
                                         <p class="text-muted mt-1 mb-0"><small>Backups always encrypt the key inside the manifest. Only an old-format or hand-made
                                         backup needs this. It is checked against the fingerprint stored in the backup before it is used.</small></p>
+                                    </div>
+                                    <div class="form-group mt-3">
+                                        <label>Database name <span class="text-muted">(only if the restore asks for it)</span></label>
+                                        <input type="text" class="form-control" name="confirm_database" autocomplete="off" spellcheck="false">
+                                        <p class="text-muted mt-1 mb-0"><small>A restore deletes everything in the database. Type its name when the database holds data that
+                                        is not marked as this installation's own.</small></p>
                                     </div>
                                     <p class="text-muted mt-2 mb-0"><small>Large restores may take several minutes. Do not close this page.</small></p>
                                     <hr>

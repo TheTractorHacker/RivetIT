@@ -358,6 +358,11 @@ required safety backup, `--admin-user`/`--passphrase-file` master-key recovery, 
 support the browser wizard doesn't have. Neither accepts a `deploy/backup.sh` archive — that's handled by
 `restore.sh` below instead.
 
+**Which database a restore may overwrite.** `restore.sh`, `restore_admin_zip.sh` and the setup wizard's restore check the database
+`config.php` names before they change anything: it must be empty or marked as this installation's own (setup, updates and restores record
+that mark as a database comment). Otherwise they ask you to type its name, or take `--confirm-database=<name>`. The server's own
+databases are never accepted. Setup writes only into an empty database. A server without database comments (MySQL) asks each time.
+
 ## restore.sh
 
 The counterpart `backup.sh` didn't have until now: decrypts a `backup-*.tar.gz.enc` archive and restores

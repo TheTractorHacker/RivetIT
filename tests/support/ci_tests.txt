@@ -176,6 +176,7 @@ tests/it_api_direct_call_test.php
 tests/it_ds_b_api.php
 tests/it_restore_new_server.sh
 tests/it_restore_uploads_guard.php
+tests/it_restore_database_check.sh
 tests/it_sql_restore.php
 tests/it_rmm_release_rows_test.php
 tests/it_rt10_backup_views.php
