@@ -346,6 +346,45 @@ function rivetSecStatusPill(string $status): string
     };
 }
 
+/** Core's mark of a ClamAV detection, in words; '' for anything else. */
+function rivetSecMarkWords(string $mark): string
+{
+    return match ($mark) {
+        'confirmed' => 'Confirmed: the agent proved it with a second scan of that file.',
+        'unverified' => 'Unverified: the agent has not proven that this file holds it.',
+        'unlisted' => 'Not listed: the computer has detections the scan could not list.',
+        default => '',
+    };
+}
+
+function rivetSecMarkPill(string $mark): string
+{
+    $label = ['confirmed' => 'Confirmed', 'unverified' => 'Unverified', 'unlisted' => 'Not listed'][$mark] ?? '';
+
+    return $label === '' ? '' : ' <span title="' . rmmH(rivetSecMarkWords($mark)) . '">' . rivetRmmUiPill($mark === 'confirmed' ? 'ok' : 'warn', $label) . '</span>';
+}
+
+/**
+ * How many of the open ClamAV detections on this list are not proven, in words above it.
+ *
+ * @param list<array<string,mixed>> $rows finding rows
+ */
+function rivetSecUnprovenNote(array $rows): string
+{
+    $open = array_values(array_filter($rows, static fn (array $x): bool => ($x['provider'] ?? '') === 'clamav' && ($x['kind'] ?? '') !== RIVET_SEC_RESULT_LOST
+        && in_array((string) ($x['status'] ?? ''), ['open', 'acknowledged'], true)));
+    $unproven = 0;
+    foreach (array_slice($open, 0, 200) as $x) {
+        $unproven += rivetSecClamavFacts($x)['mark'] === 'confirmed' ? 0 : 1;
+    }
+    if ($unproven === 0) {
+        return '';
+    }
+
+    return '<div class="alert alert-warning py-2" role="status">' . (count($open) > 200 ? 'At least ' : '') . $unproven . ' of ' . count($open) . ' open ClamAV detection' . (count($open) === 1 ? '' : 's')
+        . ($unproven === 1 ? ' is' : ' are') . ' not confirmed. A scan by an up-to-date agent confirms what is really there.</div>';
+}
+
 /**
  * Host name and asset page for device ids that Core already returned for this user (so no scope decision is made here).
  *

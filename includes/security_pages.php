@@ -311,7 +311,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
     $context = rivetSecFindingContext($ctx['mysqli'], $rows, $devices, array_keys($clients), lookupUserPermission('module_support') >= 1, lookupUserPermission('module_client') >= 1);
     $cols = [
         'severity' => ['label' => 'Severity', 'sort' => static fn (array $x): int => $rank[(string) $x['severity']] ?? 9, 'cell' => static fn (array $x): string => rivetSecSevPill((string) $x['severity'])],
-        'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH((string) $x['title']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
+        'title' => ['label' => 'Finding', 'sort' => 'title', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH((string) $x['title']) . rivetSecMarkPill(rivetSecClamavFacts($x)['mark']) . rivetSecRefLink((string) ($x['ref_url'] ?? $x['ref'] ?? '')) . '<div class="small text-muted">' . rmmH((string) ($x['kind'] ?? '')) . '</div>'],
         'device' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $x): string => rivetSecDeviceLink($devices, (int) ($x['device_id'] ?? 0))],
     ] + rivetSecDeptCol($clients) + [
         'provider' => ['label' => 'Tool', 'sort' => 'provider', 'cell' => static fn (array $x): string => rmmH(rivetSecProvLabel((string) $x['provider']))],
@@ -319,7 +319,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
         'last_seen' => ['label' => 'Last seen', 'sort' => 'last_seen', 'cell' => static fn (array $x): string => rmmxWhen($x['last_seen'] ?? null)],
     ];
     if ($manage) {
-        $cols['actions'] = ['label' => '', 'class' => 'text-end', 'cell' => static function (array $x) use ($ctx, $return, $caps, $context, &$confirmUsed): string {
+        $cols['actions'] = ['label' => '', 'class' => 'text-end', 'cell' => static function (array $x) use ($ctx, $return, &$confirmUsed): string {
             $status = (string) $x['status'];
             $btn = static fn (string $to, string $label, string $cls): string => rivetRmmAutoActionForm('security', 'set_finding_status', ['client_id' => (int) $x['client_id'], 'finding_id' => (int) $x['id'], 'status' => $to], $ctx['csrf'], $return, $label, 'btn btn-sm ' . $cls);
             $acts = [];
@@ -333,7 +333,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
                 $acts[] = $btn('open', 'Reopen', 'btn-outline-secondary');
             }
             $dev = (int) ($x['device_id'] ?? 0);
-            if (rivetSecCanQuarantine($x, $caps[$dev] ?? [], rivetSecPathProven($dev, (string) $x['title'], $context['external'][(int) $x['id']] ?? ''))) {
+            if (($status === 'open' || $status === 'acknowledged') && ($x['kind'] ?? '') !== RIVET_SEC_RESULT_LOST && rivetSecClamavFacts($x)['block'] === null) {
                 $acts[] = rivetRmmAutoActionForm('security', 'finding_quarantine', ['client_id' => (int) $x['client_id'], 'finding_id' => (int) $x['id']], $ctx['csrf'], $return, 'Quarantine', 'btn btn-sm btn-outline-danger', 'Move the file this finding names into quarantine on the computer? You can restore it later.');
                 $confirmUsed = true;
             }
@@ -341,6 +341,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             return rivetSecActionMenu($acts);
         }];
     }
+    $o .= rivetSecUnprovenNote($rows);
     $html = rivetSecList([
         'base' => $page, 'keep' => ['client_id' => $vm['client_id']], 'rows' => $rows, 'cols' => $cols, 'sort' => ['severity', 'ASC'], 'per' => 15, 'search_hint' => 'Search findings, computers, departments',
         'search' => static fn (array $x): string => rivetSecSearchText($x, $clients, ['title', 'kind', '_host', 'external_id']),
@@ -351,7 +352,7 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             'computer' => ['label' => 'Computer', 'get' => '_host', 'label_of' => static fn (string $v): string => $v],
         ],
         'extra_chips' => rivetSecDeptChips($clients, $vm['client_id']),
-        'detail' => static function (array $x) use ($devices, $context, $caps): string {
+        'detail' => static function (array $x) use ($devices, $context): string {
             $dev = (int) ($x['device_id'] ?? 0);
             $asset = $dev > 0 ? (int) ($devices[$dev]['asset_id'] ?? 0) : 0;
             $owner = $context['owners'][$asset] ?? '';
@@ -359,8 +360,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
             foreach ($context['tickets'][$asset . ':' . (int) $x['client_id']] ?? [] as $t) {
                 $tickets .= '<div><a href="/agent/ticket.php?ticket_id=' . (int) $t['ticket_id'] . '">' . rmmH($t['ticket_prefix'] . $t['ticket_number']) . '</a> ' . rmmH((string) $t['ticket_subject']) . '</div>';
             }
-            $verified = ($x['provider'] ?? '') !== 'clamav' || rivetSecPathProven($dev, (string) $x['title'], $context['external'][(int) $x['id']] ?? '');
-            $next = rivetSecNextStep((string) $x['provider'], (string) ($x['kind'] ?? ''), rivetSecCanQuarantine($x, $caps[$dev] ?? [], $verified), $verified);
+            $facts = rivetSecClamavFacts($x);
+            $next = rivetSecNextStep((string) $x['provider'], (string) ($x['kind'] ?? ''), $facts['block']);
             $make = '';
             if (lookupUserPermission('module_support') >= 2) {
                 $q = ['client_id' => (int) $x['client_id'], 'subject' => mb_substr((string) $x['title'], 0, 150),
@@ -377,6 +378,8 @@ function rivetSecFindingsPage(array $vm, array $ctx, array $clients, bool $threa
                 'Used by' => rmmH($owner),
                 'First seen' => !empty($x['first_seen']) ? rmmxWhen($x['first_seen']) : '',
                 'Last seen' => !empty($x['last_seen']) ? rmmxWhen($x['last_seen']) : '',
+                'How sure' => rmmH(rivetSecMarkWords($facts['mark'])),
+                'Quarantine' => rmmH($facts['outcome']),
                 'What to do next' => rmmH($next),
                 'Open tickets for this computer' => $tickets,
                 'In the tool' => $ref !== '' ? $ref . ' Open' : '',
@@ -681,10 +684,14 @@ function rivetSecScansPage(array $ctx, array $clients, int $clientId, array $get
         // Core's summary is only the state word unless files were counted: show the reason for a failure, and nothing where there is nothing to add
         $summary = (string) ($x['summary'] ?? '');
         $x['summary'] = ($why[(string) ($x['id'] ?? '')] ?? '') !== '' ? $why[(string) $x['id']] : (($x['scanned_files'] ?? null) !== null ? $summary : '');
+        if (($x['result'] ?? '') === 'apply_failed') {   // the computer answered, but what it found was lost: never shown as a success
+            $x['state'] = 'apply_failed';
+            $x['summary'] = 'Result could not be saved - scan again';
+        }
 
         return $x;
     }, $f['items']);
-    $pill = static fn (string $st): string => match ($st) { 'succeeded' => rivetRmmUiPill('ok', 'Succeeded'), 'failed', 'timed_out', 'refused' => rivetRmmUiPill('crit', ucfirst(str_replace('_', ' ', $st))), '' => rivetRmmUiPill('off', 'Unknown'), default => rivetRmmUiPill('warn', ucfirst(str_replace('_', ' ', $st))) };
+    $pill = static fn (string $st): string => match ($st) { 'succeeded' => rivetRmmUiPill('ok', 'Succeeded'), 'apply_failed' => rivetRmmUiPill('crit', 'Result not saved'), 'failed', 'timed_out', 'refused' => rivetRmmUiPill('crit', ucfirst(str_replace('_', ' ', $st))), '' => rivetRmmUiPill('off', 'Unknown'), default => rivetRmmUiPill('warn', ucfirst(str_replace('_', ' ', $st))) };
     $cols = [
         'requested' => ['label' => 'Requested', 'sort' => 'requested_at', 'cell' => static fn (array $x): string => rmmxWhen($x['requested_at'] ?? null)],
         'device' => ['label' => 'Computer', 'sort' => '_host', 'cell' => static fn (array $x): string => rivetSecDeviceLink($names, (int) $x['device_id'])],
