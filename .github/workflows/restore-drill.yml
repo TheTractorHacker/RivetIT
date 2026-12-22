@@ -68,6 +68,46 @@ jobs:
           sudo tar -C /root -xf offline.tar
           sudo env GITHUB_ACTIONS=true tests/drill/restore_on_new_server.sh /root/offline ${{ matrix.how }}
 
+  # The device history in PostgreSQL: a real server, a new empty one, every restore path.
+  postgres-old-server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: install.sh, PostgreSQL store with history, both kinds of backup
+        run: sudo env GITHUB_ACTIONS=true tests/drill/postgres.sh old "$RUNNER_TEMP/offline"
+      - name: Carry what was kept off the server to the new one
+        run: sudo tar -C "$RUNNER_TEMP" -cf offline.tar offline && sudo chown "$(id -u)" offline.tar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: drill-postgres
+          path: offline.tar
+          retention-days: 1
+
+  postgres-new-server:
+    needs: postgres-old-server
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        how: [archive, zip, wizard]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: drill-postgres
+      - name: Restore (${{ matrix.how }})
+        run: |
+          sudo tar -C /root -xf offline.tar
+          sudo env GITHUB_ACTIONS=true tests/drill/postgres.sh ${{ matrix.how }} /root/offline
+
   # What works TODAY with the released code on both servers (backups cannot move to a server with another database user).
   released-old-server:
     runs-on: ubuntu-latest
