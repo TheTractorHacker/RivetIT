@@ -1967,7 +1967,7 @@ if (isset($_GET['ticket_id'])) {
 
                         <!-- Add task -->
                         <?php if (empty($ticket_resolved_at) && lookupUserPermission("module_support") >= 2) { ?>
-                        <form action="post.php" method="post" autocomplete="off" class="px-3 py-2<?= $task_count ? ' border-top' : '' ?>">
+                        <form action="post.php" method="post" autocomplete="off" data-keep-place="ticket-task-<?= $ticket_id ?>" class="px-3 py-2<?= $task_count ? ' border-top' : '' ?>">
                             <input type="hidden" name="csrf_token" value="<?= $_SESSION['csrf_token'] ?>">
                             <input type="hidden" name="ticket_id" value="<?= $ticket_id ?>">
                             <div class="input-group input-group-sm">
