@@ -67,7 +67,7 @@ lose_server() { M -e "DROP DATABASE drill; DROP USER 'drill'@'localhost'"; rm -r
 step "Install the original server"
 install_app 127.0.0.1:8765
 step "Add data, an upload, an encrypted setting and a backup passphrase"
-M drill -e "INSERT INTO clients SET client_id = 4242, client_name = 'Drill Client é☃', client_created_at = NOW();
+M drill --init-command="SET SESSION sql_mode=''" -e "INSERT INTO clients SET client_id = 4242, client_name = 'Drill Client é☃', client_created_at = NOW();
   INSERT INTO contacts SET contact_name = 'Drill Contact', contact_email = 'c@example.test', contact_client_id = 4242, contact_created_at = NOW();
   INSERT INTO tickets SET ticket_prefix = 'T', ticket_number = 7001, ticket_subject = 'Quote \\' \\\\ ; -- drill', ticket_details = 'line one\nline two;\n/*!drill*/', ticket_status = 1, ticket_client_id = 4242, ticket_created_by = 1, ticket_created_at = NOW()"
 mkdir -p "$app/uploads/tickets/drill"; head -c 200000 /dev/urandom > "$app/uploads/tickets/drill/blob.bin"; echo 'hello drill' > "$app/uploads/tickets/drill/note.txt"; chown -R www-data:www-data "$app/uploads"

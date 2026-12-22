@@ -64,6 +64,7 @@ jobs:
           docker pull -q mariadb:11
       # The tests run as an ordinary user (their private MariaDB uses socket authentication for it); their root-only checks run inside docker.
       - name: Run the test
+        shell: bash   # pipefail: the test's exit code, not tee's
         run: |
           if [ "${{ matrix.test }}" = it_rt_delta10_dump_preflight ]; then
             d=$(mktemp -d /tmp/d10.XXXXXX); mariadb-install-db --no-defaults --datadir=$d/data --auth-root-authentication-method=normal >/dev/null
@@ -72,4 +73,6 @@ jobs:
             mariadb --no-defaults -S $d/s.sock -uroot -e "CREATE DATABASE d10_scratch; CREATE USER 'd10'@'localhost' IDENTIFIED BY 'd10-scratch'; GRANT ALL ON d10_scratch.* TO 'd10'@'localhost'"
             export DSC_SOCK=$d/s.sock DSC_DB=d10_scratch DSC_USER=d10 DSC_PASS=d10-scratch RIVETIT_KEYFILE=$d/keys.json
           fi
-          bash tests/support/run_tests.sh --fail-on-skip tests/${{ matrix.test }}.sh
+          # run the file directly so a failure shows every line, not just the runner's tail; a SKIP line still fails the job
+          bash tests/${{ matrix.test }}.sh 2>&1 | tee /tmp/test.log
+          ! grep -qE "^[[:space:]]*SKIP" /tmp/test.log
