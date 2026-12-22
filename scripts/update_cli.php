@@ -178,6 +178,13 @@ if (isset($options['update_db'])) {
     $row = mysqli_fetch_assoc($result);
     $new_db_version = $row['config_current_database_version'];
 
+    // An installation set up before databases were marked as its own gets the mark now, so a restore over it asks nothing. Only after an
+    // update that really finished.
+    if ($core_migrations['ok'] && $new_db_version === $latest_db_version) {
+        require_once __DIR__ . '/../deploy/lib/restore_guard.php';
+        rivetDatabaseAdopt($mysqli, (string) ($installation_id ?? ''));
+    }
+
     if ($old_db_version !== $latest_db_version) {
         echo "Database updated from version $old_db_version to $new_db_version.\n";
         echo "The latest database version is $latest_db_version.\n";

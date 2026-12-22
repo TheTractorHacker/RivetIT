@@ -137,6 +137,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/restore_guard.sh
+source "${SCRIPT_DIR}/lib/restore_guard.sh"
 
 LOG_FILE="/var/log/itflow-restore-admin-zip.log"
 
@@ -150,6 +152,7 @@ CONFIRM_RESTORE=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
 STRICT_SAFETY_BACKUP=0
 UNATTENDED=0
+CONFIRM_DATABASE=""
 
 # Populated later by read_app_config() / extract_zip() / import_database().
 DB_HOST=""
@@ -245,6 +248,8 @@ Other options:
                               target. Default: a private temporary server is started for it (or the one named
                               by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
                               but fails in the server is refused before anything is dropped.
+  --confirm-database=<name>   Needed when the target database holds data and is not marked as this
+                              installation's own (without it you are asked to type the name).
   --help                       Show this help and exit.
 
 Steps performed, in order: verify --admin-user (if given) against --app-dir's
@@ -281,6 +286,7 @@ parse_args() {
             --confirm-restore)         CONFIRM_RESTORE=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
+            --confirm-database=*)     CONFIRM_DATABASE="${arg#*=}" ;;
             --unattended)               UNATTENDED=1 ;;
             --allow-unsigned)           ALLOW_UNSIGNED=1 ;;
             --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
@@ -721,6 +727,9 @@ main() {
 
     read_app_config "${APP_DIR}"
     rivetit_refuse_system_database "${DB_NAME}"
+    info "Database that will be replaced: '${DB_NAME}' on host '${DB_HOST}'."
+    restore_defaults_file
+    restore_require_own_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${CONFIRM_DATABASE}" "${UNATTENDED}" "${APP_DIR}"
 
     if [[ -n "${ADMIN_USER}" ]]; then
         resolve_admin_password
@@ -741,7 +750,9 @@ main() {
     rivetit_require_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}"
     run_pre_restore_backup
     rivetit_publish_quarantine "${RIVETIT_WORK_DIR}"
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     import_database
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
     if [[ -n "${KEY_FILE_RESTORE}" ]]; then

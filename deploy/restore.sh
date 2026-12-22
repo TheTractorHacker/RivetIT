@@ -63,6 +63,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=./lib/common.sh
 source "${SCRIPT_DIR}/lib/common.sh"
+# shellcheck source=./lib/restore_guard.sh
+source "${SCRIPT_DIR}/lib/restore_guard.sh"
 
 LOG_FILE="/var/log/itflow-restore.log"
 
@@ -74,6 +76,7 @@ CONFIRM_RESTORE=0; ALLOW_UNAUTH=0
 NO_PRE_RESTORE_BACKUP_CONFIRMED=0
 STRICT_SAFETY_BACKUP=0
 UNATTENDED=0
+CONFIRM_DATABASE=""
 
 # Populated later by read_app_config() / decrypt_and_extract() / read_manifest().
 DB_HOST=""
@@ -128,6 +131,8 @@ Options:
                               by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
                               but fails in the server is refused before anything is dropped.
   --unattended                 Cron-friendly: log file only, no terminal echo.
+  --confirm-database=<name>   Needed when the target database holds data and is not marked as this
+                              installation's own (without it you are asked to type the name).
   --help                       Show this help and exit.
 
 Steps performed, in order: pre-restore safety backup (or confirmed skip) ->
@@ -159,6 +164,7 @@ parse_args() {
             --allow-unauthenticated)   ALLOW_UNAUTH=1 ;;
             --no-pre-restore-backup-confirmed) NO_PRE_RESTORE_BACKUP_CONFIRMED=1 ;;
             --strict-safety-backup)    STRICT_SAFETY_BACKUP=1 ;;
+            --confirm-database=*)     CONFIRM_DATABASE="${arg#*=}" ;;
             --unattended)               UNATTENDED=1 ;;
             --skip-test-import)         RESTORE_SKIP_TEST_IMPORT=1 ;;
             --help|-h)
@@ -396,6 +402,9 @@ main() {
 
     read_app_config "${APP_DIR}"
     rivetit_refuse_system_database "${DB_NAME}"
+    info "Database that will be replaced: '${DB_NAME}' on host '${DB_HOST}'."
+    restore_defaults_file
+    restore_require_own_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${CONFIRM_DATABASE}" "${UNATTENDED}" "${APP_DIR}"
     # The key file backup.sh writes next to the archive is used automatically unless one was named.
     if [[ -z "${SETTINGS_KEY_FILE}" && -L "${BACKUP_FILE%.tar.gz.enc}.settings-key" ]]; then
         warn "Ignoring ${BACKUP_FILE%.tar.gz.enc}.settings-key: it is a symlink (the backup directory is writable by the web user). Pass the real file with --settings-key-file."
@@ -417,7 +426,9 @@ main() {
     rivetit_require_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}"
     run_pre_restore_backup
     rivetit_publish_quarantine "${RIVETIT_WORK_DIR}"
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     import_database
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
     if [[ -n "${KEY_FILE_RESTORE}" ]]; then
