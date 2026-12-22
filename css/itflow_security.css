@@ -36,8 +36,8 @@
 .secx-bar { display: flex; height: .9rem; border-radius: 999px; overflow: hidden; background: var(--bs-border-color, #dadfe5); }
 .secx-bar > span { display: block; min-width: 2px; }
 .secx-bar-empty { opacity: .5; }
-.secx-s-critical { background: #c2272d; } .secx-s-high { background: #e5686d; } .secx-s-medium { background: #e8a33d; } .secx-s-low { background: #4aa3d9; } .secx-s-info { background: #9aa5b1; }
-:root[data-bs-theme="dark"] .secx-s-critical { background: #d6393f; } :root[data-bs-theme="dark"] .secx-s-high { background: #c9545a; }
+.secx-s-critical { background: #c2272d; } .secx-s-high { background: #e8690f; } .secx-s-medium { background: #e8a33d; } .secx-s-low { background: #4aa3d9; } .secx-s-info { background: #9aa5b1; }
+:root[data-bs-theme="dark"] .secx-s-critical { background: #d6393f; } :root[data-bs-theme="dark"] .secx-s-high { background: #d9610c; }
 .secx-legend { list-style: none; margin: .9rem 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .4rem .9rem; }
 .secx-legend a { display: flex; align-items: center; gap: .45rem; color: inherit !important; text-decoration: none !important; font-size: .875rem; }
 .secx-legend a:hover { text-decoration: underline !important; }
@@ -209,3 +209,13 @@ main .card .table.secx-list > tbody > tr > td.secx-wrap.font-monospace, main .ca
   .rmmx-head > .rmmx-head-actions:has(> .secx-about:only-child) { grid-column: 2; grid-row: 1; width: auto; }
   .rmmx-head-actions > .secx-about:only-child .secx-about-pop { right: 0; left: auto; }
 }
+
+/* High is orange, as in the severity bar: Critical keeps the red. */
+.rmmx-pill.rmmx-pill-sev-high.text-bg-warning { background: #ffe3cd !important; color: #8a3b00 !important; border-color: #f2b07c; }
+:root[data-bs-theme="dark"] .rmmx-pill.rmmx-pill-sev-high.text-bg-warning { background: #4a2408 !important; color: #ffb27a !important; border-color: #8a4a1c; }
+/* Small pickers: the text ends before the arrow. */
+.secx-dept .form-select, .secx-table .form-select, .secx-filter .form-select { padding-right: 2.25rem; text-overflow: ellipsis; }
+.secx-dept .form-select { min-width: 13rem; max-width: 20rem; }
+.secx-table .form-select.w-auto { min-width: 10.5rem; }
+/* Dark theme: the department box takes the card's background, not the page's bluish one. */
+[data-bs-theme="dark"] .secx-dept .form-select, [data-bs-theme="dark"] .secx-dept-fixed { background-color: var(--bs-card-bg, var(--bs-body-bg)); }

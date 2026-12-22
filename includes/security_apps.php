@@ -59,38 +59,85 @@ function rivetSecAppsData(array $ctx, int $clientId): array
     return $out;
 }
 
+/** Names that differ only in case or outer spaces are one app (the database compares them that way too). */
+function rivetSecAppsKey(string $name): string
+{
+    return mb_strtolower(trim($name));
+}
+
 /**
- * The computers behind the rows Core returned, limited to the departments this user sees.
+ * The computers behind the rows Core returned: the one rule for both the number shown and the list behind it (live computers only).
  *
  * @param list<array<string,mixed>> $items
- * @return array<string,array<int,array{device_id:int,client_id:int,hostname:string,asset_id:int,version:string}>> "source|key" => device id => computer
+ * @param list<int>|null $clientIds the departments the user sees; null = no department limit (includes computers without a department)
+ * @return array{by:array<string,array<int,array{device_id:int,client_id:int,hostname:string,asset_id:int,version:string}>>,cut:array<string,bool>} by: "source|name" => device id => computer
  */
-function rivetSecAppsComputers(\mysqli $mysqli, array $items, array $clientIds): array
+function rivetSecAppsComputers(\mysqli $mysqli, array $items, ?array $clientIds, int $max = 20000): array
 {
-    $ids = implode(',', array_map('intval', $clientIds));
-    $out = [];
-    if ($ids === '') {
+    $out = ['by' => [], 'cut' => []];
+    if ($clientIds === []) {
         return $out;
     }
+    $scope = $clientIds === null ? '' : ' AND d.client_id IN (' . implode(',', array_map('intval', $clientIds)) . ')';
     foreach (['updates' => ['rmm_patch_available', 'update_id', "p.status = 'available'", 'p.current_version'], 'vulns' => ['rmm_vuln_finding', 'software_name', "p.status = 'open'", 'p.installed_version']] as $source => [$table, $col, $where, $version]) {
         $keys = [];
         foreach ($items as $i) {
             if ($i['source'] === $source) {
-                $keys[] = "'" . mysqli_real_escape_string($mysqli, $i['key']) . "'";
+                $keys[] = "'" . mysqli_real_escape_string($mysqli, rivetSecAppsKey($i['key'])) . "'";
             }
         }
         if ($keys === []) {
             continue;
         }
-        $r = mysqli_query($mysqli, "SELECT p.$col AS k, $version AS v, d.device_id, d.client_id, d.hostname, d.asset_id FROM $table p JOIN endpoint_agent_devices d ON d.device_id = p.device_id
-            WHERE $where AND p.$col IN (" . implode(',', $keys) . ") AND d.client_id IN ($ids) AND d.revoked_at IS NULL AND d.retired_at IS NULL ORDER BY d.hostname LIMIT 20000");
+        $r = mysqli_query($mysqli, "SELECT p.$col AS k, $version AS v, d.device_id, d.client_id, d.hostname, d.asset_id, d.last_checkin_at FROM $table p JOIN endpoint_agent_devices d ON d.device_id = p.device_id
+            WHERE $where AND LOWER(TRIM(p.$col)) IN (" . implode(',', $keys) . ")$scope AND d.revoked_at IS NULL AND d.retired_at IS NULL ORDER BY d.hostname LIMIT " . ($max + 1));
+        $n = 0;
         while ($r && ($x = mysqli_fetch_assoc($r))) {
-            $out[$source . '|' . $x['k']][(int) $x['device_id']] = ['device_id' => (int) $x['device_id'], 'client_id' => (int) $x['client_id'], 'hostname' => (string) $x['hostname'],
-                'asset_id' => (int) $x['asset_id'], 'version' => (string) $x['v']];
+            if (++$n > $max) {
+                $out['cut'][$source] = true;
+                break;
+            }
+            $out['by'][$source . '|' . rivetSecAppsKey((string) $x['k'])][(int) $x['device_id']] = ['device_id' => (int) $x['device_id'], 'client_id' => (int) $x['client_id'], 'hostname' => (string) $x['hostname'],
+                'asset_id' => (int) $x['asset_id'], 'version' => (string) $x['v'], 'seen' => (string) $x['last_checkin_at']];
         }
     }
 
     return $out;
+}
+
+/**
+ * Core's rows joined to their computers. Rows that name the same app are one row; the count is the listed computers, so the two never disagree. A row with no live
+ * computer is dropped. When the computer list was cut off the count is a lower bound (`atleast`), and a row the cut left empty keeps Core's number.
+ *
+ * @param list<array<string,mixed>> $items
+ * @param array{by:array<string,array<int,array<string,mixed>>>,cut:array<string,bool>} $computers
+ * @return list<array<string,mixed>>
+ */
+function rivetSecAppsRows(array $items, array $computers): array
+{
+    $rows = [];
+    foreach ($items as $i) {
+        $k = $i['source'] . '|' . rivetSecAppsKey($i['key']);
+        if (isset($rows[$k])) {
+            $rows[$k]['rank'] = max($rows[$k]['rank'], $i['rank']);
+            $rows[$k]['exploited'] = $rows[$k]['exploited'] || $i['exploited'];
+            continue;
+        }
+        $cut = !empty($computers['cut'][$i['source']]);
+        $list = $computers['by'][$k] ?? [];
+        if ($list === [] && !$cut) {
+            continue;
+        }
+        $i['name'] = trim($i['name']);
+        $i['atleast'] = $cut && $list !== [];
+        $i['computers'] = $list === [] ? (int) $i['computers'] : count($list);
+        $i['_computers'] = $list;
+        $rows[$k] = $i;
+    }
+    $rows = array_values($rows);
+    usort($rows, static fn (array $a, array $b): int => [$b['exploited'], $b['rank'], $b['computers'], $a['name']] <=> [$a['exploited'], $a['rank'], $a['computers'], $b['name']]);
+
+    return $rows;
 }
 
 function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
@@ -114,20 +161,38 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
     foreach ($data['notes'] as $n) {
         $o .= '<div class="alert alert-info py-2" role="status">' . rmmH($n) . (!empty($GLOBALS['session_is_admin']) ? ' <a href="/admin/settings_endpoint_agent.php">Endpoint agent settings</a>' : '') . '</div>';
     }
-    $computers = rivetSecAppsComputers($ctx['mysqli'], $data['items'], $clientId > 0 ? [$clientId] : array_keys($clients));
+    // Core's department scope for this user: null means no limit, which includes computers without a department
+    $visible = rivetRmmModule($ctx['mysqli'])->authorizer()->visibleClientIds($ctx['uid']);
+    $computers = rivetSecAppsComputers($ctx['mysqli'], $data['items'], $clientId > 0 ? [$clientId] : ($visible === null ? null : array_keys($clients)));
     $all = [];
     $rows = [];
-    foreach ($data['items'] as $i) {
-        $i['_computers'] = $computers[$i['source'] . '|' . $i['key']] ?? [];
+    foreach (rivetSecAppsRows($data['items'], $computers) as $i) {
         $i['_hosts'] = implode(' ', array_column($i['_computers'], 'hostname'));
         $i['_severity'] = RIVET_SEC_APP_SEVERITY[$i['rank']] ?? 'info';
         $all += $i['_computers'];
         $rows[] = $i;
     }
+    $atleast = $computers['cut'] !== [] ? 'at least ' : '';
     if ($rows !== []) {
         $crit = count(array_filter($rows, static fn (array $x): bool => $x['rank'] === 4));
-        $o .= '<p class="secx-headline">' . count($rows) . (count($rows) === 1 ? ' item needs' : ' items need') . ' updating on ' . count($all) . (count($all) === 1 ? ' computer' : ' computers')
+        $o .= '<p class="secx-headline">' . count($rows) . (count($rows) === 1 ? ' item needs' : ' items need') . ' updating on ' . $atleast . count($all) . (count($all) === 1 ? ' computer' : ' computers')
             . ($crit > 0 ? ', <span class="text-danger">' . $crit . ' critical</span>' : '') . '.</p>';
+    }
+    // Approve on the row, for people who may: the same post as Patch approvals, for the departments this page shows
+    $approve = null;
+    if (in_array('updates', array_column($rows, 'source'), true) && rivetRmmPatPerm($ctx['mysqli'], $ctx['uid'])['manage']) {
+        $GLOBALS['rmm_auto_scripts'] = true;   // the confirm dialog
+        $return = $page . ($clientId > 0 ? '?client_id=' . $clientId : '');
+        $scopeWord = $clientId > 0 ? 'in ' . ($clients[$clientId] ?? 'this department') : 'in every department you can see';
+        $approve = static function (array $x) use ($ctx, $return, $scopeWord, $clientId): string {
+            if ($x['source'] !== 'updates') {
+                return '';
+            }
+
+            return '<form method="post" action="/agent/post/' . RIVET_RMM_PAT_HANDLER . '.php" class="d-inline" data-rmm-once="1">' . rivetRmmAutoHidden($ctx['csrf'], $return)
+                . '<input type="hidden" name="update_ids[]" value="' . rmmH($x['key']) . '">' . ($clientId > 0 ? '<input type="hidden" name="client_id" value="' . $clientId . '">' : '')
+                . '<button type="submit" name="action" value="approve" class="btn btn-sm btn-outline-success" data-rmm-confirm="' . rmmH('Approve "' . $x['name'] . '" on every device ' . $scopeWord . ' that lists it? Nothing is installed by approving; installation follows each device\'s patch policy.') . '" data-rmm-confirm-label="Approve">Approve</button></form>';
+        };
     }
     $o .= rivetSecList([
         'base' => $page, 'keep' => ['client_id' => $clientId], 'rows' => $rows, 'sort' => ['severity', 'DESC'], 'per' => 25, 'search_hint' => 'Search apps, updates, computers',
@@ -136,9 +201,9 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
             'name' => ['label' => 'App or update', 'sort' => 'name', 'class' => 'secx-wrap', 'cell' => static fn (array $x): string => rmmH($x['name'])
                 . ($x['exploited'] ? ' <span class="badge text-bg-danger">Exploited now</span>' : '')
                 . '<div class="small text-muted">' . rmmH(implode(' · ', array_filter([$x['ref'], $x['reboot'] ? 'Needs a restart' : '']))) . '</div>'],
-            'computers' => ['label' => 'Computers', 'sort' => 'computers', 'cell' => static fn (array $x): string => '<strong>' . (int) $x['computers'] . '</strong>'],
+            'computers' => ['label' => 'Computers', 'sort' => 'computers', 'cell' => static fn (array $x): string => ($x['atleast'] ? '<span class="small text-muted">at least</span> ' : '') . '<strong>' . (int) $x['computers'] . '</strong>'],
             'source' => ['label' => 'Source', 'sort' => 'source', 'cell' => static fn (array $x): string => rmmH(RIVET_SEC_APP_SOURCES[$x['source']])],
-        ],
+        ] + ($approve === null ? [] : ['actions' => ['label' => '', 'class' => 'text-end', 'cell' => $approve]]),
         'search' => static fn (array $x): string => $x['name'] . ' ' . $x['ref'] . ' ' . $x['_hosts'],
         'filters' => [
             'severity' => ['label' => 'Severity', 'options' => array_combine(RIVET_SEC_SEVERITIES, array_map('ucfirst', RIVET_SEC_SEVERITIES)), 'get' => '_severity'],
@@ -146,17 +211,25 @@ function rivetSecAppsPage(array $ctx, array $clients, int $clientId): string
         ],
         'extra_chips' => rivetSecDeptChips($clients, $clientId),
         'detail' => static function (array $x) use ($clients): string {
+            $dept = static fn (int $c): string => $c === 0 ? 'No department' : (string) ($clients[$c] ?? 'Archived department');
+            $list = $x['_computers'];
+            uasort($list, static fn (array $a, array $b): int => strnatcasecmp($dept($a['client_id']), $dept($b['client_id'])) ?: strnatcasecmp($a['hostname'], $b['hostname']));
             $li = '';
-            foreach (array_slice($x['_computers'], 0, 100, true) as $d) {
-                $link = rivetSecDeviceLink([$d['device_id'] => $d], $d['device_id']);
-                $li .= '<li>' . $link . '<span class="small text-muted">' . rmmH(implode(' · ', array_filter([(string) ($clients[$d['client_id']] ?? ''), $d['version'] !== '' ? 'has ' . $d['version'] : '']))) . '</span></li>';
+            foreach (array_slice($list, 0, 100, true) as $d) {
+                $url = $d['asset_id'] > 0 ? '/agent/asset_details.php?asset_id=' . $d['asset_id'] : '/agent/rmm_agent_device.php?device_id=' . $d['device_id'];
+                $seen = $d['seen'] !== '' ? rmmxWhen(str_replace(' ', 'T', substr($d['seen'], 0, 19)) . 'Z') : 'never';
+                $li .= '<li><a href="' . rmmH($url) . '">' . rmmH($d['hostname'] !== '' ? $d['hostname'] : 'Device ' . $d['device_id']) . '</a><span class="small text-muted">'
+                    . rmmH(implode(' · ', array_filter([$dept($d['client_id']), $d['version'] !== '' ? 'has ' . $d['version'] : '']))) . '</span><span class="small text-muted">Last seen ' . $seen . '</span></li>';
             }
             $more = count($x['_computers']) - 100;
 
-            return $li === '' ? '<p class="text-muted mb-0">No computer to show.</p>' : '<ul class="secx-hosts">' . $li . '</ul>' . ($more > 0 ? '<p class="small text-muted mb-0">And ' . $more . ' more.</p>' : '');
+            return $li === '' ? '<p class="text-muted mb-0">The computer list was cut off before this row.</p>' : '<ul class="secx-hosts">' . $li . '</ul>' . ($more > 0 ? '<p class="small text-muted mb-0">And ' . $more . ' more.</p>' : '');
         },
         'empty' => ['check-circle', 'Nothing reported', 'No computer has reported a missing update or a vulnerable application. A computer that has not been scanned yet is not counted, so this does not mean every computer is up to date.'],
     ]);
 
-    return $o . ($data['capped'] ? '<p class="small text-muted">Only the first 500 system updates are shown.</p>' : '');
+    $vulnCut = count(array_filter($data['items'], static fn (array $x): bool => $x['source'] === 'vulns')) >= 100;
+
+    return $o . ($approve !== null ? rivetRmmAutoConfirmModal() : '') . ($data['capped'] ? '<p class="small text-muted">Only the first 500 system updates are shown.</p>' : '')
+        . ($vulnCut ? '<p class="small text-muted">Only the 100 vulnerable applications on the most computers are listed.</p>' : '');
 }
