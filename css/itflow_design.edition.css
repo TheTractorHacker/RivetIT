@@ -436,3 +436,8 @@ p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .
 .ticket-thread-reply { content-visibility: auto; contain-intrinsic-size: auto 170px; }
 .ticket-thread-reply:focus-within, .ticket-thread-reply:has(.dropdown-menu.show) { content-visibility: visible; }
 @media print { .ticket-thread-reply { content-visibility: visible; } }
+
+/* Assets: a department, location or name breaks between words, never inside one. (The shared stylesheet allows breaking anywhere inside main, with !important.) */
+@media (min-width: 768px) {
+    main .card .table.assets-table > tbody > tr > td, main .card .table.assets-table > tbody > tr > td :is(div, span, a, button) { overflow-wrap: normal !important; word-break: normal; }
+}

@@ -196,7 +196,7 @@ const RIVET_SEC_CLAMAV_STATES = ['healthy' => 'Healthy', 'problem' => 'Installed
  * What each computer's agent says it can do for ClamAV.
  *
  * @param list<int> $deviceIds
- * @return array<int,array{status:bool,scan:bool}> devices that announced nothing are absent
+ * @return array<int,array{status:bool,scan:bool,quarantine:bool}> devices that announced nothing are absent
  */
 function rivetSecClamavCapabilities(\mysqli $mysqli, array $deviceIds): array
 {
@@ -206,7 +206,7 @@ function rivetSecClamavCapabilities(\mysqli $mysqli, array $deviceIds): array
             $r = mysqli_query($mysqli, 'SELECT device_id, capabilities_json FROM rmm_device_state WHERE device_id IN (' . implode(',', $chunk) . ')');
             while ($r && ($row = mysqli_fetch_assoc($r))) {
                 $c = (string) $row['capabilities_json'];
-                $out[(int) $row['device_id']] = ['status' => str_contains($c, '"clamav:status"'), 'scan' => str_contains($c, '"clamav:scan"')];
+                $out[(int) $row['device_id']] = ['status' => str_contains($c, '"clamav:status"'), 'scan' => str_contains($c, '"clamav:scan"'), 'quarantine' => str_contains($c, '"clamav:quarantine"')];
             }
         }
     } catch (\Throwable) {
@@ -330,4 +330,118 @@ function rivetSecOneRowPerConnection(array $providers, array $global, array $own
     }
 
     return array_merge(array_values($merged), $out);
+}
+
+/** Severity in words a person can act on. */
+function rivetSecSeverityWords(string $severity): string
+{
+    return match ($severity) { 'critical' => 'Critical: deal with it today', 'high' => 'High: deal with it soon', 'medium' => 'Medium: plan a fix', 'low' => 'Low: fix when convenient', default => 'For information' };
+}
+
+/** The kinds that are a detection (a file or activity found), not a weakness. */
+const RIVET_SEC_DETECTION_KINDS = ['threat', 'malware', 'virus', 'detection', 'intrusion'];
+
+/**
+ * Whether Quarantine can work for a finding, as the server will judge it: a ClamAV finding still open, whose stored path Core can prove, on a computer whose
+ * agent announced quarantine. The same answer decides the button and the advice.
+ *
+ * @param array<string,mixed> $x a finding row
+ * @param array{quarantine?:bool} $caps of its computer
+ */
+function rivetSecCanQuarantine(array $x, array $caps, bool $verified): bool
+{
+    return ($x['provider'] ?? '') === 'clamav' && (int) ($x['device_id'] ?? 0) > 0 && in_array((string) ($x['status'] ?? ''), ['open', 'acknowledged'], true) && $verified && !empty($caps['quarantine']);
+}
+
+/** True when Core can prove the file path of a ClamAV finding (its id is the hash of computer, path and threat). */
+function rivetSecPathProven(int $deviceId, string $title, string $externalId): bool
+{
+    if ($deviceId <= 0 || !str_starts_with($externalId, 'ca:')) {
+        return false;
+    }
+    for ($i = strpos($title, ' in '); $i !== false; $i = strpos($title, ' in ', $i + 1)) {
+        if (hash_equals($externalId, 'ca:' . sha1($deviceId . '|' . substr($title, $i + 4) . '|' . substr($title, 0, $i)))) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/** The next step for a finding. */
+function rivetSecNextStep(string $provider, string $kind, bool $canQuarantine = false, bool $verified = true): string
+{
+    if (in_array($kind, RIVET_SEC_DETECTION_KINDS, true)) {
+        if ($provider !== 'clamav') {
+            return 'Check the computer for the activity named here, then acknowledge or resolve it.';
+        }
+        if ($canQuarantine) {
+            return 'Quarantine the file from Actions if it is still there, then scan the computer again.';
+        }
+        if (!$verified) {
+            return 'Scan the computer again to confirm first. Then look at the file on the computer and remove it by hand if it is not wanted.';
+        }
+
+        return 'Scan the computer again, look at the file on the computer and remove it by hand if it is not wanted. Update the agent when a version with quarantine is out.';
+    }
+    if (str_contains($kind, 'vulnerab')) {
+        return 'Update or remove the affected program; the finding clears at a later check.';
+    }
+    if (str_contains($kind, 'config') || str_contains($kind, 'sca') || str_contains($kind, 'compliance')) {
+        return 'Change the setting on the computer; the finding clears at a later check.';
+    }
+    if (str_contains($kind, 'file') || str_contains($kind, 'integrity')) {
+        return 'Confirm the change was expected. If it was, acknowledge it; if not, treat the computer as suspect.';
+    }
+
+    return 'Open it in the tool for the details, then acknowledge, resolve or ignore it.';
+}
+
+/**
+ * What the finding details need from the app's own tables, for all rows at once (one query each, never one per row). Owners need the right to see contacts and
+ * a contact of a department the person may see; tickets need the right to see tickets.
+ *
+ * @param list<array<string,mixed>> $rows finding rows
+ * @param array<int,array{asset_id:int}> $devices device id => device
+ * @param list<int> $visible department ids
+ * @return array{owners:array<int,string>,tickets:array<string,list<array<string,mixed>>>,external:array<int,string>} tickets are keyed "asset:department"
+ */
+function rivetSecFindingContext(\mysqli $mysqli, array $rows, array $devices, array $visible, bool $maySeeTickets, bool $maySeeContacts): array
+{
+    $out = ['owners' => [], 'tickets' => [], 'external' => []];
+    $assets = [];
+    $findings = [];
+    foreach ($rows as $x) {
+        $a = (int) ($devices[(int) ($x['device_id'] ?? 0)]['asset_id'] ?? 0);
+        if ($a > 0) {
+            $assets[$a] = $a;
+        }
+        if (($x['provider'] ?? '') === 'clamav') {
+            $findings[] = (int) $x['id'];
+        }
+    }
+    $in = implode(',', $assets);
+    $depts = implode(',', array_map('intval', $visible));
+    if ($findings !== []) {
+        $r = mysqli_query($mysqli, 'SELECT id, external_id FROM security_finding WHERE id IN (' . implode(',', $findings) . ')');
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $out['external'][(int) $row['id']] = (string) $row['external_id'];
+        }
+    }
+    if ($in !== '' && $maySeeContacts && $depts !== '') {
+        $r = mysqli_query($mysqli, "SELECT asset_id, contact_name FROM assets JOIN contacts ON contact_id = asset_contact_id WHERE asset_id IN ($in) AND contact_client_id IN ($depts)");
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $out['owners'][(int) $row['asset_id']] = (string) $row['contact_name'];
+        }
+    }
+    if ($in !== '' && $maySeeTickets) {
+        $r = mysqli_query($mysqli, "SELECT * FROM (SELECT ticket_id, ticket_prefix, ticket_number, ticket_subject, ticket_asset_id, ticket_client_id,
+                ROW_NUMBER() OVER (PARTITION BY ticket_asset_id, ticket_client_id ORDER BY ticket_id DESC) AS n
+            FROM tickets WHERE ticket_asset_id IN ($in) AND ticket_closed_at IS NULL AND ticket_resolved_at IS NULL) t WHERE n <= 3 ORDER BY ticket_id DESC");
+        while ($r && ($row = mysqli_fetch_assoc($r))) {
+            $out['tickets'][(int) $row['ticket_asset_id'] . ':' . (int) $row['ticket_client_id']][] = $row;
+        }
+    }
+
+    return $out;
 }

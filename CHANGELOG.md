@@ -6,8 +6,8 @@ continues unchanged.
 
 ## [Unreleased]
 
-
 ### Changed
+- A finding's details say what was found, who uses the computer, what to do next and which tickets are open for it, with a button to make one.
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 - Live ticket pages use far fewer PHP processes: a hidden tab holds none, one person may hold four streams, a page without a stream asks every 30 seconds, and the Server page warns when PHP has run out of processes.
 - Security and Configuration on phones: each list row is a card. No status tiles on Configuration tabs; New profile opens on request and asks for a department; filters read "Any ..."; row details no longer repeat the row.
@@ -46,6 +46,8 @@ continues unchanged.
 - **Add device / Build installer: a clear empty state for "Install with the agent".** When the catalog has no app for the department and OS, the block now shows a muted card with an icon, "No catalog apps for this department and OS yet" and a link to the software catalog, instead of one bare line (same for "software deployment is switched off"). App tick-boxes use the same size and spacing as the Mesh and Managed-by-another-RMM boxes above them. Both the full page and the installer pop-up.
 
 ### Fixed
+- Finding details show ticket numbers and owner names only to people who may see them, and advise quarantine only where it can work.
+- The configuration change view is readable in light mode; words no longer break mid-way in Security and Assets tables; Link agents waits for a tested connection; filters and the connections table fit a phone.
 - Ticket page: one attachment query instead of one per reply, and much less HTML on a long ticket.
 - Ticket page: a live page that cannot have a stream asks every 30 seconds and tries a stream again after a few minutes.
 - A ticket whose vendor is no longer shared with its department can be saved again without changing the vendor.
