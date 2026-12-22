@@ -1544,6 +1544,10 @@ document.addEventListener('change', function (e) {
             });
         });
     }
-    function run() { Array.prototype.forEach.call(document.querySelectorAll('table.stack-cards'), label); }
+    function run() {
+        // A page can put a whole rendered view in .rv-stack, to get the cards without touching the view's markup.
+        Array.prototype.forEach.call(document.querySelectorAll('.rv-stack table.table'), function (t) { t.classList.add('stack-cards'); });
+        Array.prototype.forEach.call(document.querySelectorAll('table.stack-cards'), label);
+    }
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
 }());
