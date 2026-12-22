@@ -81,6 +81,19 @@ die() {
 # (Only the MariaDB client is exercised by the tests; the MySQL flag set follows its documentation.)
 MYSQL_SANDBOX_ARGS=()
 RIVETIT_PINNED_SQL_MODE='STRICT_TRANS_TABLES,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION'
+# rivetit_server_options: the socket and CA settings of the server's global option files, for the client option files the deploy tools write
+# (those are given with --defaults-file, which reads nothing else). No personal option file is read.
+rivetit_server_options() {
+    local word
+    for word in $(HOME=/nonexistent MYSQL_TEST_LOGIN_FILE=/dev/null mysql --print-defaults 2>/dev/null); do
+        case "${word}" in
+            --socket=?*) printf 'socket=%s\n' "${word#*=}" ;;
+            --ssl-ca=?*) printf 'ssl-ca=%s\n' "${word#*=}" ;;
+            --ssl_ca=?*) printf 'ssl-ca=%s\n' "${word#*=}" ;;
+        esac
+    done
+}
+
 # The restore tools give the target account to the client with --defaults-file (not --defaults-extra-file): with the latter a ~/.my.cnf of the
 # invoking user overrides the account, and another account would be checked and used.
 mysql_require_sandbox() {
@@ -727,7 +740,7 @@ sql_dump_preflight() {
     fi
 
     _PREFLIGHT_PKT="$(_restore_target_packet "${defaults_file}")"   # IT-RT8: the test import has the target's packet limit
-    local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-extra-file"
+    local scratch_defaults="${RIVETIT_RESTORE_SCRATCH_DEFAULTS:-}" scratch_opt="--defaults-file"
     if [[ -z "${scratch_defaults}" ]]; then
         if [[ "${RESTORE_SKIP_TEST_IMPORT:-0}" == "1" || "${RIVETIT_RESTORE_SKIP_TEST_IMPORT:-0}" == "1" ]]; then
             warn "The test import was skipped on request (--skip-test-import): the dump was only checked by the statement allowlist; the real import is sandboxed (--sandbox --binary-mode --local-infile=0)."
@@ -1004,10 +1017,18 @@ rivetit_extract_deploy_from_commit() {
     [[ -d "${objdir}" && ! -L "${repo}/.git" && ! -L "${objdir}" ]] || { error "${repo}/.git/objects is not a plain directory."; return 1; }
     if [[ -e "${objdir}/info/alternates" || -L "${objdir}/info/alternates" ]]; then error "${objdir}/info/alternates exists; refusing a repository that borrows objects from elsewhere."; return 1; fi
     tmp="$(mktemp -d)" || return 1; chmod 700 "${tmp}"
+    # On a standard install .git belongs to the web user, and git will not read another account's repository as root ("dubious ownership";
+    # safe.directory does not help here). The sending side then runs as that account; what arrives is verified against the commit id.
+    local owner; local -a upload=()
+    owner="$(stat -c %U -- "${repo}/.git")"
+    if [[ "${EUID}" -eq 0 && "${owner}" != "root" ]]; then
+        [[ "${owner}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || { error "${repo}/.git belongs to an account with an unusable name ('${owner}')."; rm -rf "${tmp}"; return 1; }
+        upload=("--upload-pack=runuser -u ${owner} -- git-upload-pack")
+    fi
     local -a G=(env -i "PATH=${PATH}" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C "GIT_DIR=${tmp}/g" git)
     if ! "${G[@]}" init -q --bare --template= "${tmp}/g" >/dev/null 2>&1; then rm -rf "${tmp}"; error "Could not create a scratch git repository."; return 1; fi
     if ! "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
-            fetch -q --no-tags --no-recurse-submodules "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
+            fetch -q --no-tags --no-recurse-submodules "${upload[@]}" "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
         rm -rf "${tmp}"; error "Commit ${sha} could not be fetched with verification from ${repo} (missing, or an object does not match its name)."; return 1
     fi
     if ! "${G[@]}" fsck --strict --connectivity-only "${sha}" >"${tmp}/fsck.log" 2>&1; then

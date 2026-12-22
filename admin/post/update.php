@@ -220,6 +220,11 @@ if (isset($_GET['update_db'])) {
     require_once __DIR__ . '/../../includes/core_migrations.php';
     $core_migrations = rivetitRunCoreMigrations($mysqli);
 
+    // The same mark the command-line update sets (scripts/update_cli.php): the restore tools then know this database as their own.
+    require_once __DIR__ . '/../../deploy/lib/restore_guard.php';
+    $version_row = mysqli_fetch_row(mysqli_query($mysqli, 'SELECT config_current_database_version FROM settings LIMIT 1'));
+    rivetDatabaseAdoptAfterUpdate($mysqli, (string) ($installation_id ?? ''), $core_migrations['ok'], (string) ($version_row[0] ?? ''), LATEST_DATABASE_VERSION);
+
     if ($update_lock !== null) {
         $update_lock->release();
     }
