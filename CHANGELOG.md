@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Setup:** after `config.php` was removed to run setup again, the database step could read PHP's cached copy of the old file and the restore then refused the database as not this installation's. It now reads the file it has just written.
 - **PostgreSQL device history:** `deploy/backup.sh` and `deploy/restore.sh` can use a connection that has a password again (they could not open it, so no backup was made).
 - **PostgreSQL device history, Admin > Backup:** the in-app backup now runs on a server set up by the installer (it stopped with "pg_dump could not be started"), and a failed one says why.
 - **Restore:** before it replaces anything, a restore checks that the database in `config.php` is empty or belongs to this installation; otherwise it asks for the database name (`--confirm-database=<name>`, or the "Database name" field in setup). Setup only writes into an empty database. Updating marks your existing database.
@@ -12,6 +13,7 @@ continues unchanged.
 
 ### Fixed
 - Updated the bundled HTTP and date libraries (symfony/http-foundation 7.4.27, nesbot/carbon 3.16.1); CI now checks the locked PHP packages for published advisories.
+- Security findings: "Create ticket" fills in the finding and computer name exactly as written.
 - Old device metric samples are removed again on installs where metric collection is switched off, on Docker, and on servers upgraded from before the collector had its own schedule. Each hour is summarized before it is deleted, the work is done in small batches, and the first cleanup of a large table takes many runs (`scripts/metrics_cleanup.php` does it in one go). It stops with a message when disk space is too short. Late samples from an offline device with the built-in agent are added to the summaries; repeated history from connected RMMs for hours already cleaned up is ignored. The database file does not shrink by itself. Settings > Integrations > RMM shows the size, oldest sample and last cleanup.
 - Backup alert tickets and the RMM asset page show device names and error messages exactly as written.
 - Missing off-site backups are easier to see: the notice on Admin > Backup is now a warning, and Server tasks shows an "Off-site copy" line. Both stay quiet when backups are marked as made outside RivetIT.
