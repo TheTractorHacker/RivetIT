@@ -135,4 +135,18 @@ rm -f "$W/jar"; T="$(token restore)"
 wiz() { "${C[@]}" -F setup_csrf="$T" -F restore=1 -F backup_zip=@"$W/z/b.zip" "$@" "http://127.0.0.1:$PORT/setup/index.php"; }
 page="$(wiz)"; [[ "$page" == *"not this application"*keep* && "$(state)" == "$before" ]] && ok "the wizard restore stops before anything is dropped" || bad "wizard: $(echo "$page" | head -c 300)"
 page="$(wiz -F confirm_database=own_scratch)"; [[ "$page" != *"Nothing was restored: the database"* && -n "$page$T" ]] && ok "the wizard restore goes on when the name is typed" || bad "wizard named: $(echo "$page" | head -c 300)"
+
+# The database step on a server whose PHP still holds an earlier config.php (opcache, as PHP-FPM keeps one; here kept longer than the default 2 s
+# so the test does not depend on timing): setup must read the file it has just written, or the database is marked for the install that file named.
+kill "$WPID" 2>/dev/null; wait "$WPID" 2>/dev/null; fresh; mv -f "$W/keys.json" "$W/keys.old" 2>/dev/null; : > "$W/jar"
+cp "$W/app/config.php" "$W/web/config.php"; printf '$mysqli = mysqli_connect($dbhost, $dbusername, $dbpassword, $database); $config_https_only = FALSE; $config_base_url = "x.test"; $repo_branch = "beta";\n' >> "$W/web/config.php"
+( cd "$W/web" && exec php -d opcache.enable=1 -d opcache.enable_cli=1 -d opcache.validate_timestamps=1 -d opcache.revalidate_freq=600 -d mysqli.default_socket="$SOCK" -S 127.0.0.1:$PORT -t "$W/web" >"$W/php2.log" 2>&1 ) & WPID=$!
+for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/setup/index.php" && break; sleep 0.2; done
+sleep 3   # PHP does not keep a file changed in the last 2 seconds
+"${C[@]}" -o /dev/null "http://127.0.0.1:$PORT/setup/index.php?restore"   # PHP now holds the earlier config.php
+mv "$W/web/config.php" "$W/config.earlier"; : > "$W/jar"; T="$(token database)"
+"${C[@]}" -o "$W/step.html" --data-urlencode setup_csrf="$T" -d add_database=1 -d use_existing_keyfile=1 -d host=localhost -d database=own_scratch -d username=own -d password=pw "http://127.0.0.1:$PORT/setup/index.php"
+new_id="$(sed -n "s/^\$installation_id = '\(.*\)';\$/\1/p" "$W/web/config.php")"
+want="$(php -r 'require $argv[1]; echo rivetDatabaseMark($argv[2], "own_scratch");' "$ROOT/deploy/lib/restore_guard.php" "$new_id")"
+[[ -n "$new_id" && "$new_id" != "$ID" && "$(mark)" == "$want" ]] && ok "the wizard's database step marks the database for the config.php it wrote, not a kept older one" || bad "stale config.php: id=${new_id:0:6} mark=$(mark) want=$want $(head -c 200 "$W/step.html")"
 exit $fail
