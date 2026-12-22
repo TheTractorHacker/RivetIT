@@ -34,18 +34,22 @@ ID=abcdefghijklmnop
 mark() { $R -e "SELECT schema_comment FROM information_schema.schemata WHERE schema_name='own_scratch'"; }
 state() { $R -e "SELECT CONCAT_WS(' ', (SELECT GROUP_CONCAT(table_name ORDER BY table_name) FROM information_schema.tables WHERE table_schema='own_scratch'), (SELECT v FROM own_scratch.keep))"; }
 fresh() { $R -e "DROP DATABASE own_scratch; CREATE DATABASE own_scratch"; }
+# "foreign": another application's data. "app": this application's schema. "shared": both.
 foreign() { fresh; $R -e "CREATE TABLE own_scratch.keep (v int); INSERT INTO own_scratch.keep VALUES (7)"; }
+app() { fresh; $R own_scratch < "$ROOT/db.sql"; }
+shared() { app; $R -e "CREATE TABLE own_scratch.keep (v int); INSERT INTO own_scratch.keep VALUES (7); CREATE TABLE own_scratch.wp_posts (id int)"; }
 
 printf '[client]\nhost=localhost\nuser=own\npassword=pw\n' > "$W/cli.cnf"; chmod 600 "$W/cli.cnf"
 gate() {   # gate DB ID CONFIRMED UNATTENDED
-    PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_require_own_database "$2" "$3" "$4" "$5" "$6"; echo ALLOWED' \
+    PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_require_own_database "$2" "$3" "$4" "$5" "$6" "$1"; echo ALLOWED' \
         _ "$ROOT" "$W/cli.cnf" "$@" 2>&1 </dev/null
 }
 fresh; out="$(gate own_scratch $ID '' 0)"; [[ "$out" == *ALLOWED* ]] && ok "an empty database needs no question" || bad "empty: $out"
 foreign; out="$(gate own_scratch $ID '' 1)"; [[ "$out" != *ALLOWED* && "$out" == *"Nothing was changed"* && "$out" == *"--confirm-database=own_scratch"* ]] && ok "other data: refused, the option is named" || bad "other: $out"
 out="$(gate own_scratch $ID own_scratcH 1)"; [[ "$out" != *ALLOWED* ]] && ok "a wrong name is refused" || bad "wrong name: $out"
 out="$(gate own_scratch $ID own_scratch 1)"; [[ "$out" == *ALLOWED* ]] && ok "the right name is accepted" || bad "named: $out"
-PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_mark_database "$2" own_scratch "$3"' _ "$ROOT" "$W/cli.cnf" $ID
+app
+PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_mark_database "$2" own_scratch "$3" "$1"' _ "$ROOT" "$W/cli.cnf" $ID
 out="$(gate own_scratch $ID '' 1)"; [[ "$out" == *ALLOWED* ]] && ok "own mark: no question" || bad "own: $out"
 out="$(gate own_scratch zzzzzzzzzzzzzzzz '' 1)"; [[ "$out" != *ALLOWED* ]] && ok "another installation's mark is refused" || bad "other mark: $out"
 for d in mysql MySQL sys information_schema performance_schema; do
@@ -67,21 +71,27 @@ mkdir -p "$W/copy"; cp -r "$ROOT/deploy" "$W/copy/deploy"; sed -i '/^main "\$@"$
 for pair in "restore.sh $W/b.tar.gz.enc Decrypt" "restore_admin_zip.sh $W/b.zip Extracting"; do
     read -r s b next <<< "$pair"
     foreign; before="$(state)"; out="$(script "$s" "$b")"; rc=$?
-    [[ $rc -ne 0 && "$out" == *"is not marked as this installation's own"* && "$out" != *"$next"* && "$(state)" == "$before" ]] && ok "$s: a database with other data stops it before anything" || bad "$s foreign: $(echo "$out" | tail -4)"
-    out="$(script "$s" "$b" --confirm-database=own_scratch)"; [[ "$out" != *"is not marked"* && "$out" == *"$next"* ]] && ok "$s: --confirm-database goes on" || bad "$s named: $(echo "$out" | tail -4)"
-    fresh; out="$(script "$s" "$b")"; [[ "$out" != *"is not marked"* && "$out" == *"$next"* ]] && ok "$s: an empty database goes on" || bad "$s empty: $(echo "$out" | tail -4)"
+    [[ $rc -ne 0 && "$out" == *"on host 'localhost'"* && "$out" == *"may be shared"* && "$out" != *"$next"* && "$(state)" == "$before" ]] && ok "$s: a database with other data stops it before anything" || bad "$s foreign: $(echo "$out" | tail -4)"
+    out="$(script "$s" "$b" --confirm-database=own_scratch)"; [[ "$out" != *"Nothing was changed. If it really"* && "$out" == *"$next"* ]] && ok "$s: --confirm-database goes on" || bad "$s named: $(echo "$out" | tail -4)"
+    fresh; out="$(script "$s" "$b")"; [[ "$out" != *"Nothing was changed. If it really"* && "$out" == *"$next"* ]] && ok "$s: an empty database goes on" || bad "$s empty: $(echo "$out" | tail -4)"
 done
 
-# PHP: same mark as bash, adoption only of an unmarked database
-foreign
-out="$(php -d mysqli.default_socket="$SOCK" -r '
-    require $argv[1]; $db = new mysqli("localhost", "own", "pw", "own_scratch");
-    echo (int) rivetDatabaseIsOwnOrEmpty($db, $argv[2]); rivetDatabaseAdopt($db, $argv[2]); echo (int) rivetDatabaseIsOwnOrEmpty($db, $argv[2]);
-    rivetDatabaseAdopt($db, "zzzzzzzzzzzzzzzz"); echo (int) rivetDatabaseIsOwnOrEmpty($db, $argv[2]), (int) rivetDatabaseIsOwnOrEmpty($db, "zzzzzzzzzzzzzzzz");
-' -- "$ROOT/deploy/lib/restore_guard.php" $ID 2>&1)"
-[[ "$out" == 0110 ]] && ok "PHP: an unmarked database is adopted once, another mark is never taken over" || bad "php: $out"
+# a shared database: the unknown tables are named, a mark does not help, and it is never marked
+shared; out="$(gate own_scratch $ID '' 1)"; [[ "$out" != *ALLOWED* && "$out" == *"not this application's"*keep*wp_posts* ]] && ok "a shared database: refused, the unknown tables are named" || bad "shared: $out"
+PATH="$W/bin:$PATH" bash -c 'source "$1/deploy/lib/common.sh"; source "$1/deploy/lib/restore_guard.sh"; restore_mark_database "$2" own_scratch "$3" "$1"' _ "$ROOT" "$W/cli.cnf" $ID
+[[ -z "$(mark)" ]] && ok "a shared database is not marked by a restore" || bad "shared marked: $(mark)"
+$R -e "ALTER DATABASE own_scratch COMMENT = 'x'"
+
+# PHP: same mark as bash; adoption only of an unmarked database that holds this application's tables and nothing else
+adopt() { php -d mysqli.default_socket="$SOCK" -r 'require $argv[1]; $db = new mysqli("localhost", "own", "pw", "own_scratch"); rivetDatabaseAdopt($db, $argv[2]);' -- "$ROOT/deploy/lib/restore_guard.php" "${1:-$ID}" 2>&1; mark; }
+foreign; [[ -z "$(adopt)" ]] && ok "another application's database is not adopted" || bad "foreign adopted: $(adopt)"
+foreign; $R -e "CREATE TABLE own_scratch.users (user_id int); CREATE TABLE own_scratch.tickets (ticket_id int)"; [[ -z "$(adopt)" ]] && ok "nor one that only has some of the names" || bad "partial adopted"
+shared; $R -e "INSERT INTO own_scratch.settings SET company_id=1, config_current_database_version='1.0.0'" 2>/dev/null; [[ -z "$(adopt)" ]] && ok "a shared database is not adopted" || bad "shared adopted"
+app; [[ -z "$(adopt)" ]] && ok "a schema without its version row is not adopted" || bad "no version row adopted"
+$R -e "INSERT INTO own_scratch.settings SET company_id=1, config_current_database_version='1.0.0'" || bad "settings row"
+m="$(adopt)"; [[ "$m" == rivetit:* ]] && ok "this application's database is adopted" || bad "adopt: $m"
+[[ "$(adopt zzzzzzzzzzzzzzzz)" == "$m" ]] && ok "an existing mark is never taken over" || bad "mark taken over"
 out="$(gate own_scratch $ID '' 1)"; [[ "$out" == *ALLOWED* ]] && ok "the PHP and shell marks are the same" || bad "parity: $(mark) $out"
-grep -q 'rivetDatabaseAdopt(' "$ROOT/scripts/update_cli.php" && ok "the update marks the existing database" || bad "update_cli does not mark"
 
 # setup_cli.php and the wizard, from a copy of the tree without config.php
 ( cd "$ROOT" && tar -cf - --exclude=./vendor --exclude=./plugins --exclude=./.git --exclude=./uploads --exclude=./config.php --exclude=./backups . ) | tar -xf - -C "$W/web"
@@ -94,20 +104,34 @@ out="$( cd "$W/web/scripts" && php -d mysqli.default_socket="$SOCK" setup_cli.ph
     --locale=en_US --timezone=UTC --currency=USD --company-name=C --country=US --user-name=N --user-email=n@x.test --user-password='a long test passphrase 1' 2>&1 )"; rc=$?
 [[ $rc -ne 0 && "$out" == *"will not write into it"* && ! -e "$W/web/config.php" && "$(state)" == "$before" ]] && ok "setup_cli.php does not write into a database with other data" || bad "setup_cli: rc=$rc $(echo "$out" | grep -m3 -i "error\|warn" )"
 
+cp "$W/app/config.php" "$W/web/config.php"; printf '$mysqli = mysqli_connect($dbhost, $dbusername, $dbpassword, $database); $config_https_only = FALSE; $config_base_url = "x.test"; $repo_branch = "beta";\n' >> "$W/web/config.php"
+upd() { ( cd "$W/web/scripts" && RIVETIT_KEYFILE="$W/keys.json" php -d mysqli.default_socket="$SOCK" update_cli.php --update_db 2>&1 ); }
+seed() { app; $R -e "INSERT INTO own_scratch.settings SET company_id=1, config_current_database_version='$1'"; }
+latest="$(sed -n 's/^-- RIVETIT_SCHEMA_VERSION: //p' "$ROOT/db.sql")"; newest="$(grep -o "LATEST_DATABASE_VERSION', '[0-9.]*" "$ROOT/includes/database_version.php" | grep -o "[0-9.]*$")"
+# an old version number on a current schema: a step adds what is already there and the update stops
+seed 2.6.0; out="$(upd)"; rc=$?
+[[ $rc -ne 0 && -z "$(mark)" ]] && ok "an update that fails halfway leaves no mark" || bad "failed update: rc=$rc mark=$(mark) $(echo "$out" | tail -3)"
+seed "${latest:-$newest}"; out="$(upd)"; rc=$?
+[[ $rc -eq 0 && "$(mark)" == rivetit:* ]] && ok "a successful update marks the existing database" || bad "update: rc=$rc $(echo "$out" | tail -5)"
+out="$(gate own_scratch $ID '' 1)"; [[ "$out" == *ALLOWED* ]] && ok "installed and updated: no table counts as foreign" || bad "false unknown: $out"
+rm -f "$W/web/config.php"
+
 PORT=$(( 20000 + RANDOM % 20000 ))
 ( cd "$W/web" && exec php -d mysqli.default_socket="$SOCK" -S 127.0.0.1:$PORT -t "$W/web" >"$W/php.log" 2>&1 ) & WPID=$!
 for _ in $(seq 1 50); do curl -s -o /dev/null "http://127.0.0.1:$PORT/setup/index.php" && break; sleep 0.2; done
 C=(curl -s -m 60 -b "$W/jar" -c "$W/jar")
 token() { "${C[@]}" "http://127.0.0.1:$PORT/setup/index.php?$1" | grep -o 'name="setup_csrf" value="[^"]*"' | head -1 | sed 's/.*value="//; s/"$//'; }
 T="$(token database)"
+foreign; before="$(state)"
 page="$("${C[@]}" --data-urlencode setup_csrf="$T" -d add_database=1 -d host=localhost -d database=own_scratch -d username=own -d password=pw "http://127.0.0.1:$PORT/setup/index.php")"
 [[ "$page" == *"will not write into it"* && ! -e "$W/web/config.php" && "$(state)" == "$before" ]] && ok "the wizard's database step does not write into a database with other data" || bad "add_database: $(echo "$page" | head -c 300)"
 # the wizard's restore, on an installation whose config.php names a database with other data
+foreign; before="$(state)"
 cp "$W/app/config.php" "$W/web/config.php"; printf '$mysqli = mysqli_connect($dbhost, $dbusername, $dbpassword, $database); $config_https_only = FALSE; $config_base_url = "x.test"; $repo_branch = "beta";\n' >> "$W/web/config.php"
 mkdir -p "$W/z"; echo 'CREATE TABLE `keep` (`v` int);' > "$W/z/db.sql"
 php -r '$z = new ZipArchive(); $z->open($argv[1], ZipArchive::CREATE); $z->addFromString("a.txt", "x"); $z->close(); $z = new ZipArchive(); $z->open($argv[2], ZipArchive::CREATE); $z->addFile($argv[3], "db.sql"); $z->addFile($argv[1], "uploads.zip"); $z->close();' -- "$W/z/uploads.zip" "$W/z/b.zip" "$W/z/db.sql"
 rm -f "$W/jar"; T="$(token restore)"
 wiz() { "${C[@]}" -F setup_csrf="$T" -F restore=1 -F backup_zip=@"$W/z/b.zip" "$@" "http://127.0.0.1:$PORT/setup/index.php"; }
-page="$(wiz)"; [[ "$page" == *"is not marked as this installation"* && "$(state)" == "$before" ]] && ok "the wizard restore stops before anything is dropped" || bad "wizard: $(echo "$page" | head -c 300)"
-page="$(wiz -F confirm_database=own_scratch)"; [[ "$page" != *"is not marked as this installation"* && -n "$page$T" ]] && ok "the wizard restore goes on when the name is typed" || bad "wizard named: $(echo "$page" | head -c 300)"
+page="$(wiz)"; [[ "$page" == *"not this application"*keep* && "$(state)" == "$before" ]] && ok "the wizard restore stops before anything is dropped" || bad "wizard: $(echo "$page" | head -c 300)"
+page="$(wiz -F confirm_database=own_scratch)"; [[ "$page" != *"Nothing was restored: the database"* && -n "$page$T" ]] && ok "the wizard restore goes on when the name is typed" || bad "wizard named: $(echo "$page" | head -c 300)"
 exit $fail

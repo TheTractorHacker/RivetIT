@@ -727,8 +727,9 @@ main() {
 
     read_app_config "${APP_DIR}"
     rivetit_refuse_system_database "${DB_NAME}"
+    info "Database that will be replaced: '${DB_NAME}' on host '${DB_HOST}'."
     restore_defaults_file
-    restore_require_own_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${CONFIRM_DATABASE}" "${UNATTENDED}"
+    restore_require_own_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${CONFIRM_DATABASE}" "${UNATTENDED}" "${APP_DIR}"
 
     if [[ -n "${ADMIN_USER}" ]]; then
         resolve_admin_password
@@ -749,8 +750,9 @@ main() {
     rivetit_require_app_grants "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}"
     run_pre_restore_backup
     rivetit_publish_quarantine "${RIVETIT_WORK_DIR}"
-    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}"
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     import_database
+    restore_mark_database "${RESTORE_DEFAULTS_FILE}" "${DB_NAME}" "${INSTALLATION_ID}" "${APP_DIR}"
     restore_uploads
     apply_settings_enc_key "${APP_DIR}/config.php" "${MANIFEST_SETTINGS_ENC_KEY}"
     if [[ -n "${KEY_FILE_RESTORE}" ]]; then

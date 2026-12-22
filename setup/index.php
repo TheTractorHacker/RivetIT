@@ -357,6 +357,10 @@ if (isset($_POST['restore'])) {
     if (!rivetDatabaseIsOwnOrEmpty($mysqli, (string) ($installation_id ?? ''))
         && (string) ($_POST['confirm_database'] ?? '') !== (string) ($database ?? '')) {
         deleteDir($tempDir);
+        $others = rivetDatabaseUnknownTables($mysqli);
+        if ($others) {
+            die("Nothing was restored: the database also holds tables that are not this application's, such as: " . htmlspecialchars(implode(', ', array_slice($others, 0, 3)), ENT_QUOTES, 'UTF-8') . ". A restore deletes everything in the database. To go on anyway, type its name in the \"Database name\" field of the restore page.");
+        }
         die("Nothing was restored: the database holds data and is not marked as this installation's own, and a restore deletes all of it. If it really is this installation's database, type its name in the \"Database name\" field of the restore page.");
     }
 
