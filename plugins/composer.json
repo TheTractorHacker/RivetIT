@@ -1,7 +1,8 @@
 {
     "require": {
         "webklex/php-imap": "^6.2",
-        "symfony/http-foundation": "^7.4.23",
+        "symfony/http-foundation": "^7.4.27",
+        "nesbot/carbon": "^3.15.2",
         "illuminate/support": "^12.28",
         "symfony/translation": "^7.4",
         "symfony/clock": "^7.4"
