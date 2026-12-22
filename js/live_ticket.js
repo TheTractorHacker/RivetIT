@@ -117,7 +117,7 @@
     /* A live stream holds a PHP process on the server for as long as it is open, so only a tab somebody can see has one. A hidden tab closes it and asks
        once when it comes back; if the server has no stream free for this person, the page asks every 30 seconds instead. */
     var url = 'sse_ticket_stream.php?ticket_id=' + encodeURIComponent(ticketId);
-    var es = null, timer = null, seen = null, wantPolling = false;
+    var es = null, timer = null, again = null, seen = null, wantPolling = false;
 
     function poll() {
         fetch(url + '&poll=1', { credentials: 'same-origin', headers: { 'X-Rivet-Background': '1' } })
@@ -136,12 +136,17 @@
     function stop() {
         if (es) { es.close(); es = null; }
         if (timer) { clearInterval(timer); timer = null; }
+        if (again) { clearTimeout(again); again = null; }
     }
 
     function connect() {
         stop();
         if (document.hidden) { return; }
-        if (wantPolling) { timer = setInterval(poll, 30000); return; }
+        if (wantPolling) {
+            timer = setInterval(poll, 30000);
+            again = setTimeout(function () { wantPolling = false; poll(); connect(); }, 180000);
+            return;
+        }
         es = new EventSource(url);
 
         es.onmessage = function (event) {
@@ -163,9 +168,10 @@
                 if (seen && data.chat_id > seen.chat_id) { seen.chat_id = Number(data.chat_id); }
             }
         };
-        es.onerror = function () {
-            // A stream that simply ends reconnects by itself; one that was refused is closed for good: fall back to asking.
-            if (es && es.readyState === EventSource.CLOSED) {
+        es.onerror = function (event) {
+            // A stream that simply ends reconnects by itself. One that was refused is closed for good, and one that says it cannot work (the server sends
+            // "event: error", for example without Redis) would only reconnect to hear it again: both fall back to asking, and try a stream again later.
+            if (es && (es.readyState === EventSource.CLOSED || (event && event.data !== undefined))) {
                 wantPolling = true;
                 connect();
             }

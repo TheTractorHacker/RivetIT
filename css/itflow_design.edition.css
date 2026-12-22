@@ -430,3 +430,9 @@ p.small > .badge, p.small > span > .badge, .small > span > .badge { font-size: .
     .card .table.tk-table .tkt-pill-badge.tk-dot, .card .table.tk-table .tkt-pill-badge.tk-person { max-width: 7.25rem; overflow: hidden; text-overflow: ellipsis; }
     .card .table.stack-cards > :not(caption) > * > * { padding-left: .35rem; padding-right: .35rem; }
 }
+
+/* Ticket page: replies off screen are not laid out until they come near (a 200-reply ticket opens faster). An open or focused card is drawn in full, so its
+   menu is not clipped; printing draws everything. */
+.ticket-thread-reply { content-visibility: auto; contain-intrinsic-size: auto 170px; }
+.ticket-thread-reply:focus-within, .ticket-thread-reply:has(.dropdown-menu.show) { content-visibility: visible; }
+@media print { .ticket-thread-reply { content-visibility: visible; } }
