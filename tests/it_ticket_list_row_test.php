@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/support/test_bootstrap.php';   // the common test bootstrap (never reach the live Redis)
 
 /* The Tickets list (agent/ticket_list.php) reuses $row for each ticket's last reply and task count. The cells drawn after those queries must
  * read the ticket's own row, or the SLA badge, the "Merged" label and the category colour silently disappear. No database. */
