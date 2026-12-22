@@ -49,14 +49,14 @@ $type_badge = ['onboarding' => 'text-bg-success', 'offboarding' => 'text-bg-dang
         <form class="row g-2 mb-3" autocomplete="off">
             <div class="col-md-5"><input type="search" class="form-control" name="q" value="<?= nullable_htmlentities($q) ?>" placeholder="Search person, department or workflow" autofocus></div>
             <div class="col-md-3">
-                <select class="form-select" name="status" onchange="this.form.submit()">
+                <select class="form-select auto-submit-select" name="status">
                     <?php foreach (['active' => 'Active (in progress)', 'all' => 'All statuses', 'completed' => 'Completed', 'completed_with_exceptions' => 'Completed with exceptions', 'cancelled' => 'Cancelled'] as $k => $l) { ?>
                         <option value="<?= $k ?>" <?= $status === $k ? 'selected' : '' ?>><?= $l ?></option>
                     <?php } ?>
                 </select>
             </div>
             <div class="col-md-2">
-                <select class="form-select" name="type" onchange="this.form.submit()">
+                <select class="form-select auto-submit-select" name="type">
                     <option value="">All types</option>
                     <?php foreach (['onboarding' => 'Onboarding', 'offboarding' => 'Offboarding', 'role_change' => 'Role change', 'transfer' => 'Transfer'] as $k => $l) { ?>
                         <option value="<?= $k ?>" <?= $type === $k ? 'selected' : '' ?>><?= $l ?></option>

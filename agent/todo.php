@@ -353,7 +353,7 @@ $tabs = ['list' => ['List', 'fa-list'], 'board' => ['Board', 'fa-columns'], 'sch
                 if (e.clientY > r.top + r.height / 2) { pos++; }
             });
             var f = document.createElement('form'); f.method = 'post'; f.action = 'post.php';
-            [['csrf_token', <?= json_encode($csrf) ?>], ['view', <?= json_encode($view) ?>], ['todo_action', board.dataset.action], ['todo_id', dragId], ['to', col.dataset.to], ['pos', pos]].forEach(function (p) {
+            [['csrf_token', <?= jsonForScript($csrf) ?>], ['view', <?= jsonForScript($view) ?>], ['todo_action', board.dataset.action], ['todo_id', dragId], ['to', col.dataset.to], ['pos', pos]].forEach(function (p) {
                 var i = document.createElement('input'); i.type = 'hidden'; i.name = p[0]; i.value = p[1]; f.appendChild(i);
             });
             document.body.appendChild(f); f.submit();
