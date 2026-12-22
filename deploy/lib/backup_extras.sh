@@ -71,7 +71,10 @@ backup_postgres_dump() {
     # Everything in env_lines came from app code running as the web user: common.sh's rivetit_pg_with_env treats it as VALUES only (strict
     # allow-list, root creates the pgpass file itself) and the dump script is the root-owned copy, never the one under vendor/ (IT-DS-28).
     local pgscript
-    pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || return 2
+    pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || {
+        error "No backup was made: the RMM data store is PostgreSQL and the root-owned backup script for it is not installed. As root, run: ${SCRIPT_DIR}/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>"
+        return 2
+    }
     info "Dumping the RMM PostgreSQL store..."
     rivetit_pg_with_env "${env_lines}" "${pgscript}" > "${out}"
     local rc=$?

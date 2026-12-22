@@ -1037,6 +1037,9 @@ rivetit_extract_deploy_from_commit() {
     resolved="$("${G[@]}" rev-parse --verify --quiet "${sha}^{commit}" 2>/dev/null || true)"
     if [[ "${resolved}" != "${sha}" ]]; then rm -rf "${tmp}"; error "Commit ${sha} did not verify (git resolved '${resolved}')."; return 1; fi
     "${G[@]}" log -1 --format='Trusting commit %H%n  author: %an  date: %ad%n  subject: %s' "${sha}" 2>/dev/null || true
+    # composer.lock of the named commit (not the web folder's): it says which RivetCore commit belongs to this release
+    install -d -m 0700 "${out}"
+    "${G[@]}" show "${sha}:composer.lock" > "${out}/composer.lock" 2>/dev/null || rm -f "${out}/composer.lock"
     if ! "${G[@]}" archive --format=tar -o "${tmp}/deploy.tar" "${sha}" deploy 2>/dev/null; then rm -rf "${tmp}"; error "Commit ${sha} has no deploy/ directory."; return 1; fi
     names="$(tar -tf "${tmp}/deploy.tar" 2>/dev/null)" || { rm -rf "${tmp}"; error "The archive could not be listed."; return 1; }
     local longnames; longnames="$(tar -tvf "${tmp}/deploy.tar" 2>/dev/null)" || true   # captured, not piped into grep -q: SIGPIPE would trip pipefail
@@ -1944,6 +1947,39 @@ rivetit_refuse_system_database() {
     case "${1,,}" in
         mysql|sys|information_schema|performance_schema) die "'$1' is a database of the server itself, never a restore target. Check \$database in config.php. Nothing was changed." ;;
     esac
+}
+
+# rivetit_require_postgres_restore: what restoring the RMM PostgreSQL store needs, checked BEFORE anything is changed.
+rivetit_require_postgres_restore() {
+    ( rivetit_rmm_script rmm-postgres-restore.sh ) >/dev/null 2>&1 \
+        || die "This backup holds the RMM PostgreSQL store, and the root-owned restore script for it is not installed. Nothing was changed. As root, run: ${SCRIPT_DIR}/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release> (the commit id from the RivetCore release page), then run the restore again."
+    command_exists pg_restore || die "This backup holds the RMM PostgreSQL store, and pg_restore is not installed (apt-get install postgresql-client). Nothing was changed."
+}
+
+# rivetit_restore_postgres DUMP: after the control database (which holds the connection) is imported and the settings key is in place.
+rivetit_restore_postgres() {
+    local dump_file="$1"
+    announce "This backup includes an RMM PostgreSQL dump ($(basename "${dump_file}")). Restoring it into the RMM PostgreSQL store."
+    local env_lines
+    if ! env_lines="$(as_app_user "${APP_DIR}" php "${SCRIPT_DIR}/lib/pg_dump_env.php" "${APP_DIR}")"; then
+        die "Could not read the RMM PostgreSQL connection from the restored control database (pg_dump_env.php failed); see its stderr above. The control database was restored; PostgreSQL was not."
+    fi
+    if [[ -z "${env_lines}" ]]; then
+        die "The manifest says this backup includes a PostgreSQL dump, but the restored control database's data store setting is not 'postgres'. Investigate before trusting this restore (the setting may have changed between the backup and this archive, or the restore target is wrong)."
+    fi
+    # Root runs the root-owned copy of the restore script with values from the web user's helper, validated (no eval, no path from the app).
+    local pgscript
+    pgscript="$(rivetit_rmm_script rmm-postgres-restore.sh)" || die "No trusted rmm-postgres-restore.sh; the control database was restored, PostgreSQL was not."
+    info "Restoring into the RMM PostgreSQL store (RMM_PG_RESTORE_CLEAN=1: the target schema is dropped first, same as the control database import replacing its tables)..."
+    ( export RMM_PG_RESTORE_CLEAN=1; rivetit_pg_with_env "${env_lines}" "${pgscript}" < "${dump_file}" )
+    local rc=$?
+    [[ ${rc} -eq 0 ]] || die "rmm-postgres-restore.sh failed (exit ${rc}, see above). The control database has already been imported; PostgreSQL may now be partially restored. Fix the cause and run the restore again, or restore PostgreSQL by hand from ${dump_file}."
+    success "RMM PostgreSQL store restored."
+
+    info "Reconciling the control database against the restored PostgreSQL store (read-only)..."
+    if ! as_app_user "${APP_DIR}" php "${APP_DIR}/vendor/rivet/rivet-core/scripts/rmm-store-verify.php" --bootstrap="${APP_DIR}/includes/rmm_store_cli_bootstrap.php"; then
+        warn "rmm-store-verify.php reported findings (see above) or could not run - review them before trusting the RMM history (orphan rows, ledger drift and a hot store older/newer than the control database are all explained in docs/rmm/POSTGRES.md section 8.6). This does NOT fail the restore: both databases are already restored."
+    fi
 }
 
 # rivetit_prepare_dump DUMP WORKDIR: MariaDB and MySQL write DEFINER=`user`@`host` into views, triggers, routines and events; on a new server that

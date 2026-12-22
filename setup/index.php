@@ -296,6 +296,7 @@ if (isset($_POST['restore'])) {
     $tempFilesize = (int) @filesize($tempZip);
     $diskBudget = new SetupDiskBudget(sys_get_temp_dir(), min(6 * 1024 * 1024 * 1024, 64 * $tempFilesize + 64 * 1024 * 1024));
     register_shutdown_function(static function () use ($diskBudget): void { $diskBudget->release(); });
+    $hasPostgresStore = $zip->locateName('rmm-postgres.dump') !== false;
     $extractWhy = setupExtractOuterZip($zip, $tempDir, $tempFilesize, $diskBudget);
     if ($extractWhy !== null) {
         $zip->close();
@@ -346,6 +347,12 @@ if (isset($_POST['restore'])) {
         && !setupManifestOpens("$tempDir/backup-manifest.json.enc", trim((string) ($_POST['backup_passphrase'] ?? '')))) {
         deleteDir($tempDir);
         die("Nothing was restored: the backup passphrase is missing or wrong (it does not open this backup's manifest). Enter the passphrase that was set when the backup was taken. Only if it is lost, tick \"Restore without the settings key\" on the restore page.");
+    }
+
+    // The browser cannot load the PostgreSQL store of the device history: leaving it out is an explicit choice, never silent.
+    if ($hasPostgresStore && empty($_POST['restore_without_rmm_history'])) {
+        deleteDir($tempDir);
+        die("Nothing was restored: this backup holds the device history in PostgreSQL, which this page cannot restore. Restore it with deploy/restore_admin_zip.sh, or tick \"Restore without the device history\" on the restore page.");
     }
 
     // Before anything is dropped: the database must be this installation's own, or empty, or named by the operator.
@@ -1489,6 +1496,11 @@ if (isset($_POST['add_telemetry'])) {
                                             <label class="form-check-label" for="restore_without_settings_key">Restore without the settings key (the passphrase is lost). Saved SMTP/IMAP
                                             passwords, RMM/webhook secrets and the credential vault will <strong>not</strong> be readable afterwards.</label>
                                         </div>
+                                    </div>
+                                    <div class="form-check mt-2">
+                                        <input type="checkbox" class="form-check-input" name="restore_without_rmm_history" id="restore_without_rmm_history" value="1">
+                                        <label class="form-check-label" for="restore_without_rmm_history">Restore without the device history (only asked for when the backup holds a PostgreSQL store).
+                                        That history will <strong>not</strong> be restored.</label>
                                     </div>
                                     <div class="form-group mt-3">
                                         <label>Original settings key <span class="text-muted">(only for a backup whose manifest has no key)</span></label>
