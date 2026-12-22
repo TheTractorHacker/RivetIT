@@ -1,0 +1,34 @@
+/* Departments list (agent/clients.php). Loaded only there. Fits a small laptop; one card per department on a phone. */
+@media (min-width: 992px) and (max-width: 1399.98px) {
+  .dept-table > :not(caption) > * > * { padding-left: .35rem; padding-right: .35rem; }
+  .dept-table .d-contact .text-nowrap { white-space: normal !important; }
+  .dept-table .d-contact a[href^="mailto:"] { overflow-wrap: anywhere !important; }
+  .dept-table .d-health > div { min-width: 6rem !important; }
+  .dept-table .d-contact { min-width: 13rem; }
+  .dept-table .d-contact > div:has(a[href^="mailto:"]) { display: flex; align-items: center; }
+}
+
+@media (max-width: 991.98px) {
+  .dept-table, .dept-table > tbody { display: block; width: 100%; min-width: 0; }
+  .card .table.dept-table > tbody > tr { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .4rem .5rem; padding: .7rem .5rem; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+  .card .table.dept-table > tbody > tr > td { display: block; width: auto; min-width: 0; padding: 0; border: 0; background: transparent !important; box-shadow: none; text-align: left !important; }
+  .dept-table td.checkbox-column { order: 0; flex: 0 0 auto; }
+  .dept-table td.d-name { order: 1; flex: 1 1 0; }
+  .dept-table td.d-rec { order: 2; flex: 0 0 auto; }
+  .dept-table td.d-act { order: 3; flex: 0 0 auto; }
+  .dept-table td.d-health { order: 4; flex: 1 1 100%; }
+  .dept-table td.d-contact { order: 5; flex: 1 1 100%; }
+  .dept-table td.d-contact .text-nowrap { white-space: normal !important; }
+  .dept-table td.d-contact a { overflow-wrap: anywhere !important; }
+  .dept-table td.d-contact .mb-2 { margin-bottom: 0 !important; }
+  .dept-table td.d-loc { order: 6; flex: 1 1 100%; color: var(--tblr-secondary-color, #667085); font-size: .875rem; }
+  .dept-table td.d-none-phone { display: none !important; }
+
+  /* The column headings go; "select all" stays. */
+  .dept-table > thead:not(.d-none) { display: block; }
+  .dept-table > thead > tr { display: flex; align-items: center; padding: .45rem .5rem; border-bottom: 1px solid var(--tblr-border-color, #dadfe5); }
+  .dept-table > thead > tr > th { display: none; }
+  .card .table.dept-table > thead > tr > td.checkbox-column { display: flex; align-items: center; gap: .5rem; width: auto !important; white-space: nowrap; border: 0; padding: 0; background: transparent !important; }
+  .card .table.dept-table > thead > tr > td.checkbox-column .form-check { margin: 0; }
+  .dept-table > thead > tr > td.checkbox-column::after { content: "Select all"; font-size: .875rem; }
+}
