@@ -10,6 +10,7 @@ continues unchanged.
 
 ### Fixed
 - Missing off-site backups are easier to see: the notice on Admin > Backup is now a warning, and Server tasks shows an "Off-site copy" line. Both stay quiet when backups are marked as made outside RivetIT.
+- Docker quick start: the image builds again (it tried to install OPcache, which PHP 8.5 already includes), and the README says that a new install needs HTTPS to sign in.
 - Administration > Debug loads quickly on large installs: table row counts are now the database's estimates, the columns are read in one query, the certificate check gives up after 3 seconds, and the page no longer blocks your other tabs while it loads.
 - Updating could leave an older RivetCore in place while the rest of RivetIT was new. The update now installs it again, including on a server already left that way, and Update Database stops with a message if RivetCore does not match the release. Updating needs a connection to github.com; if the packages cannot be installed, the site says so and Administration > Update has a "Finish the update" button. Docker installs now install changed packages when the container starts.
 - An update that is stopped half way no longer leaves the site, or the command-line updater, answering with server errors. Later updates prepare the new PHP packages beside the running ones and switch only when they are complete (this needs room for a second copy of `vendor/`). If packages are incomplete, pages say the update is not finished and `php scripts/update_cli.php --update` finishes it.
