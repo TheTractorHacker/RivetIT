@@ -6,6 +6,11 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- API reports follow the same department access as the pages.
+- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
+- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
+
 ### Changed
 - Employee portal: the top bar fits any width (what does not fit is under More, the account menu always shows). Home starts with How can we help, then what waits for you, your tickets and devices; empty sections are one line. Tables in articles keep addresses and codes whole and scroll in their own box.
 - Admin > Backup: a failed off-site copy is shown as a warning beside the last backup run, with a short reason; the raw error is under "Technical details".
