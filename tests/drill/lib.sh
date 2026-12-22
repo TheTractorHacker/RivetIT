@@ -1,6 +1,7 @@
 # RT-GATE-HELPER (sourced by tests/drill/*.sh): the pieces both halves of the restore drill share. GitHub runner, as root, only.
 [ "${GITHUB_ACTIONS:-}" = "true" ] && [ "$(id -u)" -eq 0 ] || { echo "Refusing: GitHub runner, as root, only." >&2; exit 2; }
-src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# DRILL_SRC=<checkout>: the code installed on this server (the released one, or beta) instead of the code under test
+src="${DRILL_SRC:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 app=/var/www/rt
 tools=/usr/local/lib/rivetit/deploy           # where install.sh puts the root-owned copy of backup.sh and restore*.sh
 pw='Drill-Admin-pass-1234'                    # a throwaway server's admin password; nothing here is a real secret

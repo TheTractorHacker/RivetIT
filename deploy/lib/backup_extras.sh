@@ -72,7 +72,7 @@ backup_postgres_dump() {
     # allow-list, root creates the pgpass file itself) and the dump script is the root-owned copy, never the one under vendor/ (IT-DS-28).
     local pgscript
     pgscript="$(rivetit_rmm_script rmm-postgres-backup.sh)" || {
-        error "No backup was made: the RMM data store is PostgreSQL and the root-owned backup script for it is not installed. As root, run: ${SCRIPT_DIR}/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>"
+        error "No backup was made by this script (deploy/backup.sh: root timers and the pre-update backup of update.sh; backups made by the app are not affected): the RMM data store is PostgreSQL and the root-owned script for it is not installed. As root, run: ${SCRIPT_DIR}/install-trusted-tooling.sh --rmm-from-ref=<RivetCore commit of this release>"
         return 2
     }
     info "Dumping the RMM PostgreSQL store..."

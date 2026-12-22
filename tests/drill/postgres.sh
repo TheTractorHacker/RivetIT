@@ -10,7 +10,7 @@ P() { PGPASSWORD="$pgpass" psql -h 127.0.0.1 -U rmm -d rmmdrill -At -v ON_ERROR_
 
 pg_server() {   # what an administrator prepares: a server, a role, an empty database, the PHP driver
   apt-get update -qq >/dev/null; apt-get install -y -qq postgresql postgresql-client php8.5-pgsql >/dev/null
-  systemctl start postgresql; systemctl restart "$(phpfpm)"
+  systemctl start postgresql; systemctl restart php8.5-fpm
   sudo -u postgres psql -qc "CREATE ROLE rmm LOGIN PASSWORD '$pgpass'"; sudo -u postgres createdb -O rmm rmmdrill
 }
 history_picture() {   # <file>: rows per table, and one device's history
@@ -38,6 +38,9 @@ if [ "$how" = old ]; then
   ( cd "$app/scripts" && DRILL_ZIP="$(cat "$off/zip-passphrase")" php -r 'require "../config.php"; require "../functions.php";
     $e = mysqli_real_escape_string($mysqli, encryptSetting(getenv("DRILL_ZIP"))); mysqli_query($mysqli, "UPDATE settings SET config_backup_passphrase = \"$e\" WHERE company_id = 1");' )
 
+  if [ -n "${DRILL_SRC:-}" ]; then   # a released or beta server: its administrator has installed the scripts
+    install_rmm_scripts
+  else
   step "Without its root-owned scripts a backup must fail, and say so where an administrator looks"
   if "$tools/backup.sh" --app-dir="$app" --passphrase-file="$off/passphrase" --no-offsite >/tmp/nobackup.log 2>&1; then fail "a backup was made without the PostgreSQL script"; else ok "the backup failed"; fi
   run="$(M -N "$(dbname)" -e 'SELECT run_ok, run_error FROM backup_runs ORDER BY run_id DESC LIMIT 1')"; echo "NOTE  recorded run: $(echo "$run" | cut -c1-260)"
@@ -47,6 +50,8 @@ if [ "$how" = old ]; then
   step "update.sh --refresh-tooling brings the PostgreSQL scripts"
   "$tools/update.sh" --app-dir="$app" --refresh-tooling --trust-commit="$(sudo -u www-data git -C "$app" rev-parse HEAD)"
   ls /usr/local/lib/rivetit/rmm/rmm-postgres-backup.sh /usr/local/lib/rivetit/rmm/rmm-postgres-restore.sh >/dev/null && ok "both scripts are installed" || fail "scripts missing after the refresh"
+  fi
+  echo "NOTE  the old server runs $(sudo -u www-data git -C "$app" log -1 --oneline 2>/dev/null | cut -c1-80)"
   signin old.example.test "original server"
   snapshot "$off/before"; history_picture "$pgtables"
   step "Both kinds of backup"

@@ -113,7 +113,7 @@ refresh_rmm_scripts() {
         return 0
     fi
     [[ -z "${env_out}" ]] || RMM_REFRESH_FAILED=1
-    warn "The RMM PostgreSQL scripts were NOT brought up to date. While the data store is PostgreSQL, backups fail without them. Run as root:"
+    warn "The RMM PostgreSQL scripts were NOT brought up to date. Without them, deploy/backup.sh (the pre-update backup and any root timer) and restores run as root fail; backups made by the app are not affected. Run as root:"
     warn "  ${RIVETIT_TRUSTED_DIR}/deploy/install-trusted-tooling.sh --dest=${RIVETIT_TRUSTED_DIR} --app-dir=${APP_DIR} --rmm-from-ref=${ref:-<RivetCore commit of this release>}"
 }
 
@@ -525,7 +525,7 @@ main() {
         [[ -n "${TRUST_COMMIT}" ]] || die "--refresh-tooling needs --trust-commit=<40-character commit id>."
         refresh_trusted_copy || die "Could not refresh ${RIVETIT_TRUSTED_DIR}/deploy from ${TRUST_COMMIT}; nothing was changed."
         success "Refreshed ${RIVETIT_TRUSTED_DIR}/deploy from commit ${TRUST_COMMIT}."
-        [[ "${RMM_REFRESH_FAILED}" -eq 0 ]] || die "The RMM PostgreSQL scripts are still missing (see above); backups fail until the printed command has run."
+        [[ "${RMM_REFRESH_FAILED}" -eq 0 ]] || die "The RMM PostgreSQL scripts are still missing (see above); the pre-update backup, root timers and restores run as root fail until the printed command has run."
         exit 0
     fi
     validate_args
