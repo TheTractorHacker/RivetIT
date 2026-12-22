@@ -13,6 +13,10 @@ continues unchanged.
 - Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
 
 ### Changed
+- Search on phones: the magnifier opens a search field with the cursor in it, and results are cards.
+- A ticket reply survives the page's own forms (adding a task, changing status or time): no "leave site?" question, and the text is back by itself. Really leaving the page still asks.
+- Security findings fit their card again with long file paths; "If this server is lost" is a formatted page with a copy button on each block of commands.
+- E-mail addresses wrap only after "@" or "."; section tabs are one scrolling line on phones; the alert list's row actions are one line on laptop screens.
 - API: the hours report shows a person their own hours unless they also have the right the web time detail page asks for. The asset type list and mappings sent by a department-limited integration client stay within its departments.
 - Tickets without a department are now included for people limited to departments in search, the sidebar count, the dashboard, the calendar and the CSAT page, as the Tickets list already did, so some of their numbers go up. The 90-day CSAT summary now follows the same department access.
 - Alerts: after Acknowledge or Resolve the row, the count tiles and the sidebar badge say so at once.

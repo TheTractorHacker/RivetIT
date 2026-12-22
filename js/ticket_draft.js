@@ -5,6 +5,9 @@
  *   ticket_sent_<id>   each submitted reply, under its own token, until a ticket page lists that token as stored. Without that sign it is
  *                      offered back as "may not have been sent".
  *
+ * Another form on the page (a task, the status, time) reloads it. The text is stored first, the browser is not asked "leave site?", and it
+ * is put back by itself when the same person is on the same ticket again within five minutes. Really leaving the page still asks.
+ *
  * Reply types: '0' Internal, '1' Public note, '2' Public + Email. Unknown is always Internal, so a note can never come back as public.
  */
 (function () {
@@ -22,6 +25,8 @@
     var form = document.getElementById('ticketReplyForm');
     var mine = null;        // the draft this tab last wrote
     var sending = false;    // the reply is on its way: the editor's text must not be saved as a draft again
+
+    var CARRY = 'ticket_carry_u' + user + '_' + id, CARRY_MS = 5 * 60000;
 
     function get(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
     function put(key, value) { try { window.localStorage.setItem(key, value); return true; } catch (e) { return false; } }
@@ -115,7 +120,26 @@
 
     var waiting = get(DRAFT);
     var draft = parse(waiting);
-    banner('draft', draft && !empty(draft.html) ? draft : null, function (restored) { if (!restored && get(DRAFT) === waiting) { drop(DRAFT); } });
+    var hasDraft = !!(draft && !empty(draft.html));
+    var carried = parseInt(get(CARRY) || '0', 10);
+    drop(CARRY);
+    function offerDraft() { banner('draft', hasDraft ? draft : null, function (restored) { if (!restored && get(DRAFT) === waiting) { drop(DRAFT); } }); }
+    if (hasDraft && carried && Date.now() - carried < CARRY_MS) {
+        var tries = 0, wait = window.setInterval(function () {
+            var ed = editor();
+            if (ed && ed.initialized) {
+                window.clearInterval(wait);
+                restore(draft);
+                ed.setDirty(true);   // unsent text: really leaving the page asks
+                save();
+            } else if (++tries > 100) {
+                window.clearInterval(wait);
+                offerDraft();   // no editor after ten seconds: offer it the usual way
+            }
+        }, 100);
+    } else {
+        offerDraft();
+    }
 
     // A folded composer (phones) opens when there is something to restore.
     if (form && ((draft && !empty(draft.html)) || sentList().length)) { form.dispatchEvent(new CustomEvent('draft-waiting')); }
@@ -128,7 +152,14 @@
     // On document, so a confirmation that stopped the submit (e.defaultPrevented) has already had its say.
     document.addEventListener('submit', function (e) {
         if (e.defaultPrevented) { return; }
-        if (e.target !== form) { save(); return; }   // another form (task, status, time): keep the reply as it is now
+        if (e.target !== form) {   // another form (task, status, time): keep the reply as it is now
+            save();
+            if (e.target.method === 'post' && !e.target.target && mine !== null && get(DRAFT) === mine) {
+                put(CARRY, String(Date.now()));
+                window.onbeforeunload = null;   // the editor's "leave site?" guard: nothing is lost
+            }
+            return;
+        }
         var ed = editor();
         var html = ed ? ed.getContent() : '';
         if (empty(html)) { return; }
