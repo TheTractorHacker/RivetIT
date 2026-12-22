@@ -155,6 +155,8 @@ if (isset($_POST['add_database'])) {
 
     if (file_put_contents("../config.php", $new_config) !== false && file_exists('../config.php')) {
 
+        // PHP may still hold an earlier config.php: what is read here must be the file just written, or the database is marked for another install.
+        setupConfigChanged(realpath("../config.php") ?: "../config.php");
         include "../config.php";
 
         // The key file (RivetCore\Crypto, docs/KEY_MANAGEMENT.md): a new install starts on it. The config.php key above becomes kid k1, so

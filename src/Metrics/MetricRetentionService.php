@@ -23,11 +23,16 @@ namespace ITFlow\Metrics;
  * finished, so an operator can see that a first prune of a large backlog needs
  * another pass rather than assuming it silently did nothing.
  *
- * NEVER PRUNE AHEAD OF THE ROLLUPS. The cutoff for raw samples is clamped to the
- * hour tier's rolled_through, and the cutoff for hour rollups to the day tier's.
- * If rollups have been failing for a week, retention stops at the point the
- * rollups reached instead of deleting samples that were never aggregated. Data
- * loss from a broken cron is not an acceptable outcome of a cleanup job.
+ * NEVER DELETE WHAT IS NOT SUMMARIZED. Raw samples are removed one whole hour at
+ * a time, in ONE transaction that locks the hour's range, summarizes it (hour and
+ * day), deletes it and records how far the cleanup is (recovery_settings,
+ * metrics_pruned_through). A sample written meanwhile waits for the commit. A
+ * sample that arrives later for a finished hour is ADDED to its summary. Hour
+ * rollups are clamped to the day tier's rolled_through, and left alone while the
+ * raw phase has failed or is unfinished.
+ *
+ * ONE AT A TIME. cron.php and metrics_collect.php both call prune(); a database
+ * lock lets only one of them work.
  *
  * TIME CONVENTION: sampled_at, period_start and rolled_through are UTC (a
  * deliberate divergence from the rest of the app, which stores local time), so
@@ -67,6 +72,17 @@ class MetricRetentionService
 
     /** Pause between delete batches, microseconds. Lets ingest interleave. */
     public int $chunkPauseMicroseconds = 10000;
+
+    /** Bytes the cleanup may need per row it still has to remove: the summaries it writes, and the binary log when that is on. */
+    private const BYTES_PER_ROW_SUMMARY = 10;
+    private const BYTES_PER_ROW_BINLOG = 40;
+    private const SPARE_BYTES = 536870912;
+
+    /** Free bytes where the database writes; tests replace it. Null answer: unknown (another server), no check. */
+    public ?\Closure $freeBytes = null;
+
+    /** For tests: called inside the hour's transaction, after the summary and before the delete. */
+    public ?\Closure $beforeDelete = null;
 
     /** Clamp cutoffs to the rollup watermarks. Turn off only for a forced purge. */
     public bool $respectRollupWatermarks = true;
@@ -152,8 +168,24 @@ class MetricRetentionService
         $this->errors = [];
         $deadline = $started + max(1, $this->timeBudgetSeconds);
 
-        $raw  = $this->pruneRawSamples($deadline);
-        $hour = $this->pruneHourRollups($deadline);
+        if (!MetricRollupService::lock($this->mysqli, 0)) {
+            $raw  = $this->emptyTierResult('raw');
+            $hour = $this->emptyTierResult('hour_rollups');
+            $raw['reason'] = $hour['reason'] = 'another cleanup or import is running';
+        } else {
+            try {
+                $raw  = $this->pruneRawSamples($deadline);
+                if ($raw['error'] !== null || !$raw['complete']) {
+                    // A day is recomputed from its hour rows while its samples are being cleaned up: none of them may go yet.
+                    $hour = $this->emptyTierResult('hour_rollups');
+                    $hour['reason'] = 'kept until the sample cleanup has finished';
+                } else {
+                    $hour = $this->pruneHourRollups($deadline);
+                }
+            } finally {
+                MetricRollupService::unlock($this->mysqli);
+            }
+        }
 
         // Stated explicitly rather than omitted, so a reader of the summary can
         // see that day rollups were considered and deliberately kept.
@@ -195,20 +227,8 @@ class MetricRetentionService
             return $result;
         }
 
-        $cutoff = $this->utcCutoff($this->rawRetentionDays);
-
-        if ($this->respectRollupWatermarks) {
-            $watermark = $this->watermark(MetricRollupService::BUCKET_HOUR);
-            if ($watermark === null) {
-                $result['reason'] = 'hour rollups have never run; raw samples kept until they do';
-                return $result;
-            }
-            if ($watermark < $cutoff) {
-                // Rollups are behind. Prune only what has actually been aggregated.
-                $cutoff = $watermark;
-            }
-        }
-
+        // Whole hours only, so that a sample is kept at most an hour longer than set.
+        $cutoff = substr($this->utcCutoff($this->rawRetentionDays), 0, 13) . ':00:00';
         $result['cutoff'] = $cutoff;
         $result['ran'] = true;
 
@@ -225,7 +245,188 @@ class MetricRetentionService
             return $result;
         }
 
-        return $this->deleteInChunks($result, 'device_metric_samples', $where, $deadline);
+        if (!$this->respectRollupWatermarks) {
+            return $this->deleteInChunks($result, 'device_metric_samples', $where, $deadline);
+        }
+
+        $short = $this->diskShortage($cutoff);
+        if ($short !== null) {
+            $result['error'] = $result['reason'] = $short;
+            $this->addError($short);
+            $result['complete'] = false;
+            return $result;
+        }
+
+        $rollup = new MetricRollupService($this->mysqli);
+        while (true) {
+            if (($deadline !== null && microtime(true) >= $deadline) || $result['chunks'] >= $this->maxChunksPerTier) {
+                $result['complete'] = false;
+                $result['reason'] = 'time budget reached; re-run to continue pruning';
+                return $result;
+            }
+            try {
+                $oldest = $this->row('SELECT MIN(`sampled_at`) FROM `device_metric_samples`')[0] ?? null;
+                if ($oldest === null || $oldest >= $cutoff) {
+                    return $result;
+                }
+                $result['deleted'] += $this->pruneHour($rollup, substr((string) $oldest, 0, 13) . ':00:00');
+                $result['chunks']++;
+            } catch (\Throwable $e) {
+                $result['error'] = 'the samples of one hour were kept: ' . $e->getMessage();
+                $this->addError($result['error']);
+                $result['complete'] = false;
+                return $result;
+            }
+            if ($this->chunkPauseMicroseconds > 0) {
+                usleep($this->chunkPauseMicroseconds);
+            }
+        }
+    }
+
+    /** One hour, all or nothing. @return int rows removed */
+    private function pruneHour(MetricRollupService $rollup, string $hourStart): int
+    {
+        $hourEnd = gmdate('Y-m-d H:i:s', strtotime($hourStart . ' UTC') + 3600);
+        $in = "`sampled_at` >= '{$hourStart}' AND `sampled_at` < '{$hourEnd}'";
+        // REPEATABLE READ, so the lock below also covers the gaps: nothing can be added to this hour until the commit.
+        $this->run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+        $this->run('START TRANSACTION');
+        try {
+            $this->row("SELECT COUNT(*) FROM `device_metric_samples` WHERE {$in} FOR UPDATE");
+            $pruned = (string) ($this->row("SELECT setting_value FROM recovery_settings WHERE setting_key = 'metrics_pruned_through' FOR UPDATE")[0] ?? '');
+            $late = $pruned !== '' && $hourStart < $pruned;
+            if (!($late ? $rollup->addLateWindow($hourStart) : $rollup->rollWindow($hourStart))) {
+                throw new \RuntimeException(implode('; ', $rollup->errors()));
+            }
+            if ($this->beforeDelete !== null) {
+                ($this->beforeDelete)($hourStart);
+            }
+            $this->run("DELETE FROM `device_metric_samples` WHERE {$in}");
+            $removed = max(0, (int) $this->mysqli->affected_rows);
+            if (!$late) {
+                $this->run("INSERT INTO recovery_settings (setting_key, setting_value) VALUES ('metrics_pruned_through', '{$hourEnd}') ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+            }
+            $this->run('COMMIT');
+
+            return $removed;
+        } catch (\Throwable $e) {
+            try {
+                $this->mysqli->query('ROLLBACK');
+            } catch (\Throwable) {
+            }
+            throw $e;
+        }
+    }
+
+    private function run(string $sql): void
+    {
+        if ($this->mysqli->query($sql) === false) {
+            throw new \RuntimeException($this->mysqli->error);
+        }
+    }
+
+    /** @return list<mixed>|null */
+    private function row(string $sql): ?array
+    {
+        $res = $this->mysqli->query($sql);
+        if ($res === false) {
+            throw new \RuntimeException($this->mysqli->error);
+        }
+        $row = $res->fetch_row();
+        $res->free();
+
+        return $row;
+    }
+
+    /** About how many samples are older than $cutoff: the optimizer's estimate from the sampled_at index, not a count. */
+    private static function estimateOlder(\mysqli $mysqli, string $cutoff): int
+    {
+        try {
+            $res = $mysqli->query("EXPLAIN SELECT `sampled_at` FROM `device_metric_samples` WHERE `sampled_at` < '" . $mysqli->real_escape_string($cutoff) . "'");
+            $row = $res ? $res->fetch_assoc() : null;
+
+            return (int) ($row['rows'] ?? 0);
+        } catch (\Throwable $e) {
+            return 0;
+        }
+    }
+
+    /** Why the cleanup must not start for lack of disk space, or null. Only a database on this server can be checked. */
+    private function diskShortage(string $cutoff): ?string
+    {
+        $rows = self::estimateOlder($this->mysqli, $cutoff);
+        if ($rows < 100000) {
+            return null;
+        }
+        if ($this->freeBytes !== null) {
+            $free = ($this->freeBytes)();
+        } else {
+            $server = $this->row('SELECT @@datadir, @@hostname');
+            $dir = (string) ($server[0] ?? '');
+            $free = ($server[1] ?? null) === gethostname() && $dir !== '' ? @disk_free_space($dir) : false;
+            $free = $free === false ? null : (float) $free;
+        }
+        if ($free === null) {
+            return null;
+        }
+        $binlog = (int) ($this->row('SELECT @@log_bin')[0] ?? 0) === 1;
+        $need = $rows * (self::BYTES_PER_ROW_SUMMARY + ($binlog ? self::BYTES_PER_ROW_BINLOG : 0)) + self::SPARE_BYTES;
+
+        return $free >= $need ? null : sprintf('not enough disk space where the database is: removing about %s old rows can need %.1f GB and %.1f GB is free. Nothing was removed.',
+            number_format($rows), $need / 1073741824, $free / 1073741824);
+    }
+
+    /**
+     * Summarize and clean up, within about $seconds. Runs whether or not the metric collector is switched on: endpoint agents write samples
+     * either way.
+     *
+     * @return array<string,mixed> the result of prune()
+     */
+    public static function maintain(\mysqli $mysqli, int $seconds): array
+    {
+        $rollup = new MetricRollupService($mysqli);
+        $rollup->hoursPerChunk = 6;
+        $rollup->timeBudgetSeconds = max(1, intdiv($seconds, 3));
+        $rolled = $rollup->run();
+
+        $retention = self::fromSettings($mysqli);
+        $retention->timeBudgetSeconds = max(1, $seconds - (int) ceil($rolled['duration_ms'] / 1000));
+        $result = $retention->prune();
+        $result['errors'] = array_merge($rolled['errors'], $result['errors']);
+        $result['ok'] = $result['ok'] && $rolled['ok'];
+
+        return $result;
+    }
+
+    /**
+     * What the settings page shows about the sample table. Row count and size are the database's estimates; the oldest row uses the index.
+     *
+     * @return array{oldest:?string,rows:int,bytes:int,last_cleanup:?string,left:int}
+     */
+    public static function status(\mysqli $mysqli): array
+    {
+        $one = static function (string $sql) use ($mysqli): ?array {
+            try {
+                $res = $mysqli->query($sql);
+
+                return $res ? $res->fetch_row() : null;
+            } catch (\Throwable $e) {
+                return null;
+            }
+        };
+        $size = $one("SELECT TABLE_ROWS, DATA_LENGTH + INDEX_LENGTH FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'device_metric_samples'");
+
+        $keep = self::fromSettings($mysqli)->rawRetentionDays();
+        $cutoff = substr(gmdate('Y-m-d H:i:s', time() - $keep * 86400), 0, 13) . ':00:00';
+        $older = $one("SELECT 1 FROM `device_metric_samples` WHERE `sampled_at` < '{$cutoff}' LIMIT 1") !== null;
+
+        return [
+            'left' => $older ? max(1, self::estimateOlder($mysqli, $cutoff)) : 0,
+            'oldest' => $one('SELECT MIN(`sampled_at`) FROM `device_metric_samples`')[0] ?? null,
+            'rows' => (int) ($size[0] ?? 0),
+            'bytes' => (int) ($size[1] ?? 0),
+            'last_cleanup' => $one("SELECT app_log_created_at FROM app_logs WHERE app_log_category = 'Cron-Metrics' AND app_log_details LIKE 'Device metrics retention:%' ORDER BY app_log_id DESC LIMIT 1")[0] ?? null,
+        ];
     }
 
     /**
