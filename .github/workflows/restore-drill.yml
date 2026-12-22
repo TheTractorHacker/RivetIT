@@ -1,10 +1,10 @@
-# Does a backup restore? Nightly, and when the backup/restore tooling changes. Runs on a throwaway runner as root:
+# Does a backup restore? Weekly, and when the backup/restore tooling changes. Runs on a throwaway runner as root:
 # tests/drill/full_restore.sh (end to end) and the restore safety tests, which need their own MariaDB servers and docker.
 name: Restore drill
 
 on:
   schedule:
-    - cron: '23 7 * * *'
+    - cron: '23 7 * * 1'
   push:
     branches: [beta, 'test/restore-drill']
     paths: ['deploy/**', 'admin/post/backup.php', 'tests/drill/**', '.github/workflows/restore-drill.yml']
