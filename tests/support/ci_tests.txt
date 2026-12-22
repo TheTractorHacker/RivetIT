@@ -45,6 +45,7 @@ tests/csp_inline_handlers.php
 tests/db_hot_query_indexes_i96.php
 tests/deploy_admin_zip_signature_ds8.sh
 tests/deploy_update_owner.sh
+tests/deploy_update_owner_includes.php
 tests/deploy_backup_ae_ds8.sh
 tests/deploy_cron_nginx_ds49_50.sh
 tests/deploy_cronmgr_helper_hardening.sh
