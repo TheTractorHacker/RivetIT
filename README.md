@@ -233,6 +233,9 @@ docker compose up -d --build
 Then visit `http://localhost:8080/` (or the `APP_PORT` you set in `.env`); it redirects to the `/setup/`
 wizard. When it asks for a database host, enter `db` and the credentials from your `.env`.
 
+A new install only allows sign-in over HTTPS. To try it on plain `http://localhost`, set
+`$config_https_only = FALSE;` in `config.php` after the wizard, and set it back to `TRUE` before anyone else can reach the server.
+
 The stack runs nginx, PHP-FPM, Redis and the cron loop in `rivetit-web` and MariaDB in `rivetit-db`. The
 app code is bind-mounted from the checkout, so `config.php`, `uploads/` and `backups/` persist on the host
 and `git pull` + `docker compose up -d --build` is the update path. The container does not terminate TLS or
