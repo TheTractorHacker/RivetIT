@@ -28,10 +28,10 @@ jobs:
       - name: install.sh, data, both kinds of backup
         run: sudo env GITHUB_ACTIONS=true tests/drill/make_backup.sh "$RUNNER_TEMP/offline"
       - name: The nightly restore drill, on this server's own newest backup
-        run: sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir="$(. tests/drill/lib.sh >/dev/null; echo "$app")" --passphrase-file="$RUNNER_TEMP/offline/passphrase"
+        run: sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=/var/www/rt --passphrase-file="$RUNNER_TEMP/offline/passphrase"
       - name: The root-owned tools refresh themselves from a commit id, on a standard install and from another account's repository
         run: |
-          app="$(. tests/drill/lib.sh >/dev/null; echo "$app")"
+          app=/var/www/rt   # as in tests/drill/lib.sh
           sha="$(sudo -u www-data git -C "$app" rev-parse HEAD)"
           sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir="$app" --refresh-tooling --trust-commit="$sha"
           sudo env RIVETIT_DISPOSABLE=1 bash tests/deploy_refresh_other_owner.sh
