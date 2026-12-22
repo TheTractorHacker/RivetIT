@@ -146,18 +146,26 @@ switch (rivetRmmAutoStr('action', 40)) {
         if ($eh !== '' && is_numeric($eh)) {
             $body['expires_s'] = (int) round((float) $eh * 3600);
         }
-        $kind = rivetRmmAutoStr('kind', 10);
-        $timing = ['kind' => $kind];
-        if ($kind === 'interval') {
-            $unit = ['minute' => 60, 'hour' => 3600, 'day' => 86400][rivetRmmAutoStr('interval_unit', 8)] ?? 60;
-            $timing['interval_s'] = $id('interval_value') * $unit;
-        } else {
-            $timing['cron'] = rivetRmmAutoStr('cron', 100);
+        // the timing is built here from the posted fields: for the simple choices (every day, chosen weekdays, monthly, an interval) the UTC cron expression is made
+        // by rivetSchedBuildCron() from the time of day in the company zone; a cron string is read only when the Advanced option "cron" is chosen
+        $tm = rivetSchedTimingFromPost($_POST, rivetCompanyTimezone());
+        $whenForm = ['when' => rivetRmmAutoStr('when', 12), 'at' => rivetRmmAutoStr('at', 8), 'days' => rivetSchedDays($_POST['days'] ?? []), 'dom' => $id('dom'), 'interval_value' => rivetRmmAutoStr('interval_value', 8),
+            'interval_unit' => rivetRmmAutoStr('interval_unit', 8), 'cron' => rivetRmmAutoStr('cron', 100), 'start_in_min' => rivetRmmAutoStr('start_in_min', 8)];
+        $keep = $paramVals;
+        foreach ($schema as $def) {
+            if (($def['type'] ?? '') === 'secret') {
+                unset($keep[(string) $def['name']]);   // a secret parameter is never kept (not even a literal one typed by mistake)
+            }
         }
-        $startIn = rivetRmmAutoStr('start_in_min', 8);
-        if ($startIn !== '' && preg_match('/^\d{1,6}$/', $startIn) === 1) {
-            $timing['start_in_s'] = (int) $startIn * 60;
+        $draft = ['name' => $body['name'], 'script_id' => $scriptId, 'script_version' => $ver, 'params' => $keep, 'target' => $body['target'], 'jitter_s' => $body['jitter_s'], 'overlap' => $body['overlap'],
+            'expires_s' => $body['expires_s'] ?? null, 'timeout_s' => $body['timeout_s'] ?? null, 'enabled' => $body['enabled'], 'when_form' => $whenForm];
+        $formUrl = $sid > 0 ? '/agent/rmm_schedules.php?schedule_id=' . $sid . '&edit=1' : '/agent/rmm_schedules.php?new=1';
+        if (!$tm['ok']) {
+            $_SESSION['rmm_scr_sched_draft'] = ['schedule_id' => $sid, 'draft' => $draft];
+            rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => $tm['error']], '', $formUrl);
         }
+        $timing = $tm['timing'];
+        $kind = (string) $timing['kind'];
         if ($sid > 0) {
             // Core re-times a schedule whenever a timing field is sent, so send the timing only when it really changed
             $cur = $api('GET', ['schedules', $sid]);
@@ -170,23 +178,91 @@ switch (rivetRmmAutoStr('action', 40)) {
         $body += $timing;
         $r = $api($sid > 0 ? 'PUT' : 'POST', $sid > 0 ? ['schedules', $sid] : ['schedules'], [], $body);
         if (!$r['ok']) {
-            // keep what was typed so the form comes back filled in; a secret parameter is never kept (not even a literal one typed by mistake)
-            $keep = $paramVals;
-            foreach ($schema as $def) {
-                if (($def['type'] ?? '') === 'secret') {
-                    unset($keep[(string) $def['name']]);
-                }
-            }
-            $_SESSION['rmm_scr_sched_draft'] = ['schedule_id' => $sid, 'draft' => ['name' => $body['name'], 'script_id' => $scriptId, 'script_version' => $ver, 'params' => $keep, 'target' => $body['target'], 'kind' => $kind,
-                'interval_s' => $timing['interval_s'] ?? null, 'cron' => $timing['cron'] ?? '', 'jitter_s' => $body['jitter_s'], 'overlap' => $body['overlap'], 'expires_s' => $body['expires_s'] ?? null,
-                'timeout_s' => $body['timeout_s'] ?? null, 'enabled' => $body['enabled']]];
-            rivetRmmAutoDone($r, '', $sid > 0 ? '/agent/rmm_schedules.php?schedule_id=' . $sid . '&edit=1' : '/agent/rmm_schedules.php?new=1');
+            // keep what was typed so the form comes back filled in
+            $_SESSION['rmm_scr_sched_draft'] = ['schedule_id' => $sid, 'draft' => $draft];
+            rivetRmmAutoDone($r, '', $formUrl);
         }
         $nid = (int) ($r['data']['schedule']['schedule_id'] ?? $sid);
         if (($r['data']['state'] ?? '') === 'pending_approval') {
             rivetRmmAutoDone($r, 'Schedule saved. It does not run until a second person approves it (it is waiting under Approvals).', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         rivetRmmAutoDone($r, 'Schedule saved.', '/agent/rmm_schedules.php?schedule_id=' . $nid);
+
+    case 'run_schedule_now':
+        // Administrators only, like the other actions on a schedule. Runs the PINNED version with the schedule's own parameters, target, execution context and
+        // timeout through the same Core calls as "Run this script" (POST runs, or {device}/jobs for one device), so approvals, client scope, limits and the audit
+        // trail stay in Core. The schedule is not touched.
+        $sid = $id('schedule_id');
+        $back = '/agent/rmm_schedules.php?schedule_id=' . $sid;
+        if (!$ctx['perm']['admin']) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Only administrators can run a schedule now.'], '', $back);
+        }
+        $cur = $api('GET', ['schedules', $sid]);
+        if (!$cur['ok']) {
+            rivetRmmAutoDone($cur, '', '/agent/rmm_schedules.php');
+        }
+        $sch = (array) $cur['data']['schedule'];
+        if (empty($sch['approved'])) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 409, 'error' => 'This schedule has not been approved yet, so it cannot run. See the approval request.'], '', $back);
+        }
+        $schema = $schemaOf((int) $sch['script_id'], (int) $sch['script_version']);
+        if ($schema === null) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 404, 'error' => 'The script or its pinned version was not found.'], '', $back);
+        }
+        $built = rivetRmmScrRunNowBody($sch, $schema, !empty($_POST['confirm']));
+        if (!$built['ok']) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 422, 'error' => $built['error']], '', $back);
+        }
+        $tgt = (array) $sch['target'];
+        $r = (string) $tgt['type'] === 'device' ? $api('POST', [(int) $tgt['id'], 'jobs'], [], $built['body']) : $api('POST', ['runs'], [], $built['body'] + ['target' => ['type' => (string) $tgt['type'], 'id' => (int) $tgt['id']]]);
+        $ranUrl = $back . '&ran=1';
+        if (!$r['ok']) {
+            rivetRmmAutoDone($r, '', $ranUrl);
+        }
+        if ($r['status'] === 202) {
+            $n = (int) ($r['data']['device_count'] ?? 1);
+            rivetRmmAutoDone($r, 'This run needs a second person to approve it before anything runs (' . $n . ' device' . ($n === 1 ? '' : 's') . '). It is waiting under Approvals.', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
+        }
+        if ((string) $tgt['type'] === 'device') {
+            rivetRmmAutoDone($r, 'Job queued. The device runs it the next time it checks in.', $ranUrl);
+        }
+        $d = (array) $r['data'];
+        $msg = (int) ($d['created'] ?? 0) . ' job' . ((int) ($d['created'] ?? 0) === 1 ? '' : 's') . ' queued for ' . (int) ($d['device_count'] ?? 0) . ' device' . ((int) ($d['device_count'] ?? 0) === 1 ? '' : 's') . '.';
+        $skipped = (int) ($d['skipped_denied'] ?? 0) + (int) ($d['skipped_error'] ?? 0);
+        if ($skipped > 0) {
+            $msg .= ' ' . $skipped . ' skipped' . (!empty($d['errors'][0]) ? ': ' . implode('; ', array_map('strval', array_slice((array) $d['errors'], 0, 3))) : '.');
+        }
+        rivetRmmAutoDone($r, $msg, $ranUrl);
+
+    case 'schedule_newest_version':
+        // The normal save of a schedule with only the version changed: Core decides about approval again, asks for the explicit confirmation of a destructive
+        // script, and checks the parameters against the new version. Name, target, timing, parameters and the rest stay as they are.
+        $sid = $id('schedule_id');
+        $back = '/agent/rmm_schedules.php?schedule_id=' . $sid;
+        if (!$ctx['perm']['admin']) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Only administrators can change a schedule.'], '', $back);
+        }
+        $cur = $api('GET', ['schedules', $sid]);
+        if (!$cur['ok']) {
+            rivetRmmAutoDone($cur, '', '/agent/rmm_schedules.php');
+        }
+        $scriptId = (int) $cur['data']['schedule']['script_id'];
+        $s = $api('GET', ['scripts', $scriptId]);
+        $newest = (int) ($s['data']['script']['current_version'] ?? 0);
+        if (!$s['ok'] || $newest <= 0) {
+            rivetRmmAutoDone($s['ok'] ? ['ok' => false, 'status' => 404, 'error' => 'The script was not found.'] : $s, '', $back);
+        }
+        if ($newest <= (int) $cur['data']['schedule']['script_version']) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 409, 'error' => 'The schedule already uses the newest version.'], '', $back);
+        }
+        $r = $api('PUT', ['schedules', $sid], [], ['library_script_id' => $scriptId, 'script_version' => $newest, 'confirm' => !empty($_POST['confirm'])]);
+        if (!$r['ok']) {
+            rivetRmmAutoDone($r, '', $back);
+        }
+        if (($r['data']['state'] ?? '') === 'pending_approval') {
+            rivetRmmAutoDone($r, 'The schedule now uses version ' . $newest . '. It does not run until a second person approves it (it is waiting under Approvals).', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
+        }
+        rivetRmmAutoDone($r, 'The schedule now uses version ' . $newest . '.', $back);
 
     case 'toggle_schedule':
         $on = ($_POST['enabled'] ?? '') === '1';
