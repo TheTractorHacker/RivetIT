@@ -1547,3 +1547,23 @@ document.addEventListener('change', function (e) {
     function run() { Array.prototype.forEach.call(document.querySelectorAll('table.stack-cards'), label); }
     if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
 }());
+
+// Whole words in table cells where there is room (css/itflow_design.edition.css, .words-whole): a table takes the class only if it still fits
+// its box with it, with normal or else tighter cell padding, so no table gets a horizontal scroll bar it did not have before.
+(function () {
+    function fit(table) {
+        table.classList.remove('words-whole', 'words-tight');
+        var box = table.parentElement;
+        if (!table.offsetParent || !box) return;
+        var fits = function () { return table.scrollWidth <= box.clientWidth + 1; };
+        table.classList.add('words-whole');
+        if (fits()) return;
+        table.classList.add('words-tight');
+        if (!fits()) table.classList.remove('words-whole', 'words-tight');
+    }
+    function run() { Array.prototype.forEach.call(document.querySelectorAll('main table.table'), fit); }
+    if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', run); } else { run(); }
+    var timer = null;
+    window.addEventListener('resize', function () { clearTimeout(timer); timer = setTimeout(run, 150); });
+    document.addEventListener('shown.bs.tab', run);
+}());

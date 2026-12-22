@@ -4,6 +4,8 @@
 $sort = "contact_name";
 $order = "ASC";
 
+$page_extra_css = ['/css/itflow_contacts.css'];   // this page's own rules (includes/header.php)
+
 // If client_id is in URI then show client Side Bar and client header
 if (isset($_GET['client_id'])) {
     require_once "includes/inc_all_client.php";
@@ -299,12 +301,12 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                 .table > tbody > tr > td:nth-child(3) { min-width: 5rem; }
             </style>
             <div class="table-responsive">
-                <table class="table border">
+                <table class="table border contacts-table">
                     <thead class="thead-light <?php if (!$num_rows[0]) { echo "d-none"; } ?>">
                     <tr>
                         <td class="bg-light checkbox-column">
                             <div class="form-check">
-                                <input class="form-check-input" id="selectAllCheckbox" type="checkbox">
+                                <input class="form-check-input" id="selectAllCheckbox" type="checkbox" aria-label="Select all contacts">
                             </div>
                         </td>
                         <th>
@@ -478,10 +480,10 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                         <tr>
                             <td class="bg-light checkbox-column">
                                 <div class="form-check">
-                                    <input class="form-check-input bulk-select" type="checkbox" name="contact_ids[]" value="<?php echo $contact_id ?>">
+                                    <input class="form-check-input bulk-select" type="checkbox" name="contact_ids[]" value="<?php echo $contact_id ?>" aria-label="Select <?= $contact_name ?>">
                                 </div>
                             </td>
-                            <td>
+                            <td class="c-name">
                                 <a class="text-dark" href="contact_details.php?client_id=<?php echo $client_id; ?>&contact_id=<?php echo $contact_id; ?>">
                                     <div class="media">
                                         <?php if ($contact_photo) { ?>
@@ -510,19 +512,19 @@ $num_rows = mysqli_fetch_row(mysqli_query($mysqli, "SELECT FOUND_ROWS()"));
                                 </a>
 
                             </td>
-                            <td><?php echo $contact_department_display; ?></td>
-                            <td class="contact-info-cell"><?php echo $contact_info_display; ?></td>
-                            <td><?php echo $location_name_display; ?></td>
-                            <td>
+                            <td class="c-group<?= trim(strip_tags((string) $contact_department_display)) === '-' ? ' c-empty' : '' ?><?= !$client_url && trim(strip_tags((string) $contact_department_display)) === trim((string) $client_name) ? ' c-same' : '' ?>"><?php echo $contact_department_display; ?></td>
+                            <td class="contact-info-cell c-info"><?php echo $contact_info_display; ?></td>
+                            <td class="c-loc<?= trim(strip_tags((string) $location_name_display)) === '-' ? ' c-empty' : '' ?>"><?php echo $location_name_display; ?></td>
+                            <td class="c-rec">
                                 <?php echo "$asset_count_display$credential_count_display$software_count_display$ticket_count_display"; ?>
                             </td>
                             <?php if (!$client_url) { ?>
-                            <td><a href="contacts.php?client_id=<?php echo $client_id; ?>"><?php echo $client_name; ?></a></td>
+                            <td class="c-dept"><a href="contacts.php?client_id=<?php echo $client_id; ?>"><?php echo $client_name; ?></a></td>
                             <?php } ?>
-                            <td>
+                            <td class="c-act">
                                 <div class="dropdown dropleft text-center">
                                     <button class="btn btn-secondary btn-sm" type="button" data-bs-toggle="dropdown" data-boundary="window">
-                                        <i class="fas fa-ellipsis-h"></i>
+                                        <i class="fas fa-ellipsis-h" aria-hidden="true"></i><span class="visually-hidden">Actions for <?= $contact_name ?></span>
                                     </button>
                                     <div class="dropdown-menu">
                                         <a class="dropdown-item" href="contact_details.php?<?= $client_url ?>contact_id=<?= $contact_id ?>">
