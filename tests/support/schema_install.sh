@@ -81,8 +81,14 @@ case "${mode}" in
         git -C "${app}" checkout -q -B "${branch}" "${old}"
         git init -q --bare "${work}/remote.git"
         git -C "${app}" push -q "${work}/remote.git" "${old}:refs/heads/${branch}"
-        git -C "${app}" remote add fork "${work}/remote.git" 2>/dev/null || git -C "${app}" remote set-url fork "${work}/remote.git"
-        git -C "${app}" fetch -q fork && git -C "${app}" branch -q --set-upstream-to="fork/${branch}" "${branch}"
+        # the editions name their update remote differently (RivetIT origin, RivetMSP fork): point both at the scratch repository
+        for r in origin fork; do
+            git -C "${app}" remote remove "${r}" 2>/dev/null || true
+            git -C "${app}" remote add "${r}" "${work}/remote.git"
+            git -C "${app}" fetch -q "${r}"
+        done
+        remote="$(git -C "${repo}" show "${old}:includes/release_channel.php" | grep -q "'fork'" && echo fork || echo origin)"
+        git -C "${app}" branch -q --set-upstream-to="${remote}/${branch}" "${branch}"
         libs
         privs="$(grants "${old}")"
         echo "== ${FROM_REF} installed with its own grants: ${privs}"
