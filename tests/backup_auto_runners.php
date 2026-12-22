@@ -53,6 +53,8 @@ $run = function (string $caller) use ($mysqli, $dir): string {
 $other = new mysqli('localhost', (string) getenv('DSC_USER'), (string) getenv('DSC_PASS'), $db, 0, $sock);
 $other->query("SELECT GET_LOCK(CONCAT('auto_backup:', MD5(DATABASE())), 0)");
 $ok($run('backup_cron') === 'busy' && \Aws\S3\S3Client::$keys === [] && $GLOBALS['notes'] === [], 'while one runner is at work the other does nothing');
+// released explicitly: close() alone frees the lock only once the server has noticed the disconnect
+$other->query("SELECT RELEASE_LOCK(CONCAT('auto_backup:', MD5(DATABASE())))");
 $other->close();
 
 $ok($run('cron') === 'built', 'the first run builds');
