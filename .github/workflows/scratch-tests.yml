@@ -5,9 +5,13 @@ name: Scratch database tests
 
 on:
   push:
-    branches: [beta, production]
+    branches: [beta]
   pull_request:
-  workflow_dispatch:
+
+# A newer push to a pull request stops the run of the older one; runs on beta are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

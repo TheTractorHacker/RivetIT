@@ -56,6 +56,8 @@ run_one() {  # $1 test, $2 log, $3 with|without config.php
   M -e "DROP DATABASE IF EXISTS $db; CREATE DATABASE $db CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci" && M "$db" < "$work/template.sql" || return 2
   redis-cli -p 6390 flushall >/dev/null 2>&1   # sign-in throttle counters must not carry from one test to the next
   rm -f config.php; [ "$3" = with ] && cp "$work/config.php" config.php
+  rm -rf backups/rmm-state                     # the RMM module's state file: one test's on/off switch must not carry into the next
+  case "$1" in *it_rt_delta11_setup_gate.php) [ -f config.php ] && sed -i '/config_enable_setup/d' config.php ;; esac   # this one needs the line absent
   case "$1" in *.php) c=(php "$1");; *.js|*.mjs) c=(node "$1");; *) c=(bash "$1");; esac
   timeout -k 10 "${RT_TIMEOUT:-120}" "${c[@]}" </dev/null >"$2" 2>&1
 }
