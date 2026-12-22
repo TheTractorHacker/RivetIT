@@ -543,7 +543,7 @@ function rivetSecOverviewPage(array $vm, array $ctx, array $clients): string
     $cname = static fn (int $id): string => rmmH($clients[$id] ?? ('Client ' . $id));
     $card = static fn (string $title, string $body, string $actions = ''): string => '<div class="card mb-3"><div class="card-header d-flex align-items-center"><h4 class="card-title mb-0 me-auto">' . rmmH($title) . '</h4>' . $actions . '</div>' . $body . '</div>';
     if ($providers !== []) {
-        $t = '<div class="table-responsive"><table class="table table-vcenter card-table secx-table"><thead><tr><th>Department</th><th>Provider</th><th>State</th><th>Checked</th><th>Message</th></tr></thead><tbody>';
+        $t = '<div class="table-responsive"><table class="table table-vcenter card-table secx-table stack-cards"><thead><tr><th>Applies to</th><th>Provider</th><th>State</th><th>Checked</th><th>Message</th></tr></thead><tbody>';
         foreach ($providers as $p) {
             $t .= '<tr><td>' . ((int) $p['client_id'] === 0 ? 'Company-wide' : $cname((int) $p['client_id'])) . '</td><td>' . rmmH(ucfirst((string) $p['provider'])) . (empty($p['enabled']) ? ' <span class="text-muted small">(disabled)</span>' : '') . '</td><td>' . ((int) $p['client_id'] === 0 && $p['provider'] === 'wazuh'
                     ? rivetRmmUiPill(($wzs = rivetSecWazuhState($ctx['mysqli'], $p, rivetSecWazuhSynced($ctx['mysqli'])))['tone'], $wzs['label'])
