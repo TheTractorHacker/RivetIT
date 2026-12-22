@@ -37,6 +37,21 @@ if [ "$how" = same-db-name ]; then
   if timed "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase"; then
     snapshot /tmp/after2; compare "$off/before" /tmp/after2 "same db name, zip"; signin new.example.test "same db name, zip"
   else fail "same db name: restore_admin_zip.sh failed"; fi
+elif [ "$how" = zip-other-name ]; then
+  # Does an in-app zip from the released code restore onto a server whose database has another name?
+  step "install.sh on the new server, database named after its own domain"
+  install_server new.example.test
+  if timed "restore_admin_zip.sh" "$tools/restore_admin_zip.sh" --app-dir="$app" --backup="$zip" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/zip-passphrase"; then
+    snapshot /tmp/after; compare "$off/before" /tmp/after "zip, other name"; signin new.example.test "zip, other name"
+  else fail "zip, other name: restore_admin_zip.sh refused or failed"; fi
+elif [ "$how" = different-db-user ]; then
+  step "install.sh with the old database name, then the old database USER by hand"
+  DRILL_DBUSER= install_server new.example.test --db-name=old_example_test
+  use_db_user legacy_app
+  M -e "GRANT CREATE VIEW, SHOW VIEW ON old_example_test.* TO 'legacy_app'@'localhost'"; echo "COMMAND: mariadb -e \"GRANT CREATE VIEW, SHOW VIEW ON old_example_test.* TO 'legacy_app'@'localhost'\""
+  if timed "restore.sh" "$tools/restore.sh" --app-dir="$app" --backup="$archive" "${kf[@]}" --confirm-restore --no-pre-restore-backup-confirmed --passphrase-file="$off/passphrase"; then
+    snapshot /tmp/after; compare "$off/before" /tmp/after "different db user"; signin new.example.test "different db user"
+  else fail "different db user: restore.sh refused or failed"; fi
 elif [ "$how" = newer-backup ]; then
   # A backup from a NEWER release restored onto older code (beta backup, production install) must be refused before anything changes.
   step "install.sh: a new server whose code is older than the backup"
