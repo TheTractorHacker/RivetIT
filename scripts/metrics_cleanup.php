@@ -27,8 +27,8 @@ while (true) {
         fwrite(STDERR, 'Stopped: ' . implode('; ', $result['errors']) . "\n");
         exit(1);
     }
-    if ($result['raw']['reason'] === 'another cleanup is running') {
-        echo "Another cleanup is running; waiting.\n";
+    if ($result['raw']['reason'] === 'another cleanup or import is running') {
+        echo "Another cleanup or import is running; waiting.\n";
         sleep(20);
         continue;
     }

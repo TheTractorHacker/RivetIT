@@ -6,7 +6,7 @@ require_once __DIR__ . '/support/test_bootstrap.php';
 require __DIR__ . '/dsF_lib.php';
 $root = dirname(__DIR__);
 require_once "$root/src/Recovery/RecoverySettings.php";
-foreach (['MetricRollupService', 'MetricRetentionService'] as $class) { require_once "$root/src/Metrics/$class.php"; }
+foreach (['MetricRegistry', 'MetricSample', 'MetricInstanceResolver', 'MetricIngestService', 'MetricRollupService', 'MetricRetentionService'] as $class) { require_once "$root/src/Metrics/$class.php"; }
 use ITFlow\Metrics\MetricRetentionService as R;
 $db = dsF_db();
 $db->query("SET time_zone = '+00:00'");
@@ -35,7 +35,7 @@ dsF_ok($total >= 250000 && $old > 0, "$total samples, $old older than 14 days");
 $other = dsF_db();
 $other->query("SELECT GET_LOCK(CONCAT('rivet_metric_prune_', DATABASE()), 0)");
 $r = R::fromSettings($db)->prune();
-dsF_ok($r['deleted_total'] === 0 && $r['raw']['reason'] === 'another cleanup is running', 'only one cleanup at a time');
+dsF_ok($r['deleted_total'] === 0 && $r['raw']['reason'] === 'another cleanup or import is running', 'only one cleanup at a time');
 $other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
 
 // an interrupted run: a few small batches only
@@ -117,6 +117,38 @@ if ((int) $res['raw']['deleted'] === 0 && $res['raw']['error'] !== null) {
 } else {
     dsF_ok($before < 100000, 'disk check is skipped for a small cleanup');
 }
+// a collector that brings the same 30 days again on every run: what is already cleaned up is dropped, so nothing grows
+\ITFlow\Metrics\MetricRegistry::syncToDatabase($db);
+$instant = static fn (int $daysAgo, int $i): DateTimeImmutable => new DateTimeImmutable('@' . (intdiv(time() - $daysAgo * 86400, 3600) * 3600 + 60 * $i));
+$history = [];
+foreach ([25, 20, 2] as $daysAgo) { for ($i = 0; $i < 12; $i++) { $history[] = \ITFlow\Metrics\MetricSample::of(5555, 'cpu.utilization', null, 40, $instant($daysAgo, $i)); } }
+$count = static fn () => (int) $one("SELECT COALESCE(SUM(sample_count),0) FROM device_metric_rollups WHERE bucket = 'hour' AND asset_id = 5555 AND period_start < '$cutHour'");
+$collector = new \ITFlow\Metrics\MetricIngestService($db);
+R::maintain($db, 60);   // the mark is set
+$firstRun = $collector->ingest($history);
+for ($run = 0; $run < 4; $run++) { $again = $collector->ingest($history); R::maintain($db, 60); }
+dsF_ok($count() === 0 && ($again['reject_reasons']['already_cleaned_up'] ?? 0) === 24 && $again['rejected'] === 24, "repeated history for cleaned hours is dropped and counted ({$again['rejected']}), summaries do not grow (" . $count() . ')');
+dsF_ok((int) $one('SELECT COUNT(*) FROM device_metric_samples WHERE asset_id = 5555') === 12, 'recent history is stored once');
+// before the first cleanup of an hour, history is stored, and summarized exactly once however often it comes
+$db->query("DELETE FROM recovery_settings WHERE setting_key = 'metrics_pruned_through'");
+$db->query('DELETE FROM device_metric_rollups WHERE asset_id = 5555');
+$collector->ingest($history); $collector->ingest($history);
+for ($run = 0; $run < 4; $run++) { R::maintain($db, 60); $collector->ingest($history); }
+dsF_ok($count() === 24, 'first import of old history, then four more runs: each sample counted once (' . $count() . ' of 24)');
+// the agent path adds
+$agent = new \ITFlow\Metrics\MetricIngestService($db);
+$agent->addToCleanedHours = true;
+$agent->ingest([\ITFlow\Metrics\MetricSample::of(5555, 'cpu.utilization', null, 80, $instant(20, 30))]);
+R::maintain($db, 60);
+dsF_ok($count() === 25, 'a late agent sample is added (' . $count() . ' of 25)');
+// the forward roll-up does not run beside a cleanup: it would write late rows over a finished hour, and they would be added again
+$other->query("SELECT GET_LOCK(CONCAT('rivet_metric_prune_', DATABASE()), 0)");
+$roll = new \ITFlow\Metrics\MetricRollupService($db);
+$roll->lockWaitSeconds = 0;
+dsF_ok($roll->run()['hour']['reason'] === 'a cleanup or import is running', 'the roll-up waits for a running cleanup');
+$other->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
+
+$db->query("INSERT INTO device_metric_samples VALUES (6666, 1, 0, UTC_TIMESTAMP() - INTERVAL 30 DAY, 1)");
 $st = R::status($db);
 dsF_ok($st['left'] > 0, "the page says how much is left ({$st['left']} rows)");
 for ($i = 0; $i < 50 && R::status($db)['left'] > 0; $i++) { R::maintain($db, 60); }

@@ -69,6 +69,25 @@ class MetricRollupService
 
     public int $daysPerChunk = self::DEFAULT_DAYS_PER_CHUNK;
 
+    /** How long run() waits for a running cleanup or import. */
+    public int $lockWaitSeconds = 10;
+
+    /**
+     * One lock for everything that writes or removes metric history: cleanup, roll-up, and imports of data that may repeat. A connection that
+     * holds it may take it again.
+     */
+    public static function lock(\mysqli $mysqli, int $waitSeconds): bool
+    {
+        $res = $mysqli->query("SELECT GET_LOCK(CONCAT('rivet_metric_prune_', DATABASE()), " . max(0, $waitSeconds) . ')');
+
+        return $res !== false && (int) $res->fetch_row()[0] === 1;
+    }
+
+    public static function unlock(\mysqli $mysqli): void
+    {
+        $mysqli->query("SELECT RELEASE_LOCK(CONCAT('rivet_metric_prune_', DATABASE()))");
+    }
+
     /** Stop the hour tier after this many seconds and go on from there next time. 0: no limit. */
     public int $timeBudgetSeconds = 0;
 
@@ -95,8 +114,19 @@ class MetricRollupService
         $started = microtime(true);
         $this->errors = [];
 
-        $hour = $this->rollHourly();
-        $day  = $this->rollDaily();
+        // Not while a cleanup or an import works: the cleanup mark read below must stay true while rows are written.
+        if (self::lock($this->mysqli, $this->lockWaitSeconds)) {
+            try {
+                $hour = $this->rollHourly();
+                $day  = $this->rollDaily();
+            } finally {
+                self::unlock($this->mysqli);
+            }
+        } else {
+            $hour = $this->emptyTierResult(self::BUCKET_HOUR);
+            $day  = $this->emptyTierResult(self::BUCKET_DAY);
+            $hour['reason'] = $day['reason'] = 'a cleanup or import is running';
+        }
 
         return [
             'hour'        => $hour,

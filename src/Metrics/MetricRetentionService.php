@@ -168,12 +168,10 @@ class MetricRetentionService
         $this->errors = [];
         $deadline = $started + max(1, $this->timeBudgetSeconds);
 
-        $lock = "CONCAT('rivet_metric_prune_', DATABASE())";
-        $got = $this->mysqli->query("SELECT GET_LOCK({$lock}, 0)");
-        if ($got === false || (int) $got->fetch_row()[0] !== 1) {
+        if (!MetricRollupService::lock($this->mysqli, 0)) {
             $raw  = $this->emptyTierResult('raw');
             $hour = $this->emptyTierResult('hour_rollups');
-            $raw['reason'] = $hour['reason'] = 'another cleanup is running';
+            $raw['reason'] = $hour['reason'] = 'another cleanup or import is running';
         } else {
             try {
                 $raw  = $this->pruneRawSamples($deadline);
@@ -185,7 +183,7 @@ class MetricRetentionService
                     $hour = $this->pruneHourRollups($deadline);
                 }
             } finally {
-                $this->mysqli->query("SELECT RELEASE_LOCK({$lock})");
+                MetricRollupService::unlock($this->mysqli);
             }
         }
 
