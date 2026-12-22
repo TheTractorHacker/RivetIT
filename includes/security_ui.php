@@ -505,7 +505,7 @@ function rivetSecOverviewCharts(array $sev, array $byProvider, array $covByProvi
         foreach (RIVET_SEC_SEVERITIES as $k) {
             $p[$k] = max(0, (int) ($x[$k] ?? 0));
         }
-        $rows .= '<div class="secx-tool"><div class="secx-tool-head"><span>' . rmmH(rivetSecProvLabel((string) $prov)) . '</span><span class="text-muted small">' . (int) ($x['total'] ?? array_sum($p)) . ' open &middot; ' . (($cd = (int) ($covByProvider[$prov] ?? 0)) . ($cd === 1 ? ' device' : ' devices')) . '</span></div>' . $bar($p, array_sum($p)) . '</div>';
+        $rows .= '<div class="secx-tool"><div class="secx-tool-head"><span>' . rmmH(rivetSecProvLabel((string) $prov)) . '</span><span class="text-muted small">' . (int) ($x['total'] ?? array_sum($p)) . ' open' . (($cd = (int) ($covByProvider[$prov] ?? 0)) > 0 ? ' &middot; ' . $cd . ($cd === 1 ? ' device' : ' devices') : '') . '</span></div>' . $bar($p, array_sum($p)) . '</div>';
     }
     if ($rows === '') {
         $rows = '<p class="text-muted mb-0">No tool has reported findings yet.</p>';
