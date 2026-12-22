@@ -32,6 +32,12 @@ final class OffsiteStatus
         return (bool) ($r && mysqli_num_rows($r) > 0);
     }
 
+    /** What to say when no in-app upload is attempted: switched off, or switched on with nowhere to send it. */
+    public static function offText(bool $enabled, string $bucket): string
+    {
+        return $enabled && $bucket === '' ? 'off-site copy is on, but no bucket is set' : 'off-site copy is off';
+    }
+
     /** Should the "only on this server" notice be shown? */
     public static function localOnly(\mysqli $db): bool
     {

@@ -21,6 +21,12 @@ final class RecoveryAlerts
     /** Reminder interval for backup problems that stay as they are (off-site copy failing, no backup ever made). */
     public const WEEKLY_HOURS = 168;
 
+    /** The repeat window as the mail footer words it. */
+    public static function windowText(int $hours): string
+    {
+        return $hours === self::WEEKLY_HOURS ? '7 days' : "$hours hours";
+    }
+
     /** One alert when the problem starts, then a weekly reminder while it continues. */
     public static function raiseWeekly(\mysqli $db, string $key, string $subject, string $body, string $event, array $payload = []): bool
     {
@@ -148,7 +154,7 @@ final class RecoveryAlerts
                 error_log('RecoveryAlerts: appNotify failed: ' . $e->getMessage());
             }
         }
-        self::email($db, $subject, $body, ('Sent by the ' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' recovery monitor. The same alert is not repeated for ') . ($repeatHours ?? self::repeatHours($db)) . ' hours.');
+        self::email($db, $subject, $body, ('Sent by the ' . (defined('APP_NAME') ? APP_NAME : 'RivetIT') . ' recovery monitor. The same alert is not repeated for ') . self::windowText($repeatHours ?? self::repeatHours($db)) . '.');
         if (!function_exists('rivetEmitEvent') && is_file(dirname(__DIR__, 2) . '/includes/event_bus.php')) {
             require_once dirname(__DIR__, 2) . '/includes/event_bus.php';   // the same lazy load queueWebhookEvent() does
         }

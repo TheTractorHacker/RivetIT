@@ -6,6 +6,13 @@ continues unchanged.
 
 ## [Unreleased]
 
+### Fixed
+- **Check your off-site backups after updating.** If automatic backups run from the main cron (`cron/cron.php`) and off-site storage (S3) was on, no off-site copies were made until this version. Open Admin > Backup after updating. The next automatic backup is copied; older backups are not uploaded for you (use the upload button beside each one if you want them off-site).
+- Backup messages: an off-site copy that is off or has no bucket is no longer logged as a failed upload.
+
+### Changed
+- A failed off-site copy notifies administrators once, weekly while it continues and once when it works again; an install more than 3 days old with no successful backup is told so; Admin > Backup says when backups are only on this server and has a setting for backups made outside RivetIT.
+
 ### Changed
 - On phones, Assets and the tables on an asset's page show one card per row. At 1280px the Tickets Created column and the asset page's interface actions stay on screen.
 

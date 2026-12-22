@@ -12,10 +12,9 @@
  * so, build one and prune old ones. No email-sending code is required or
  * reachable from here, by construction - not just "not called this run."
  *
- * Mirrors cron/cron.php's own AUTO-BACKUP block (same settings, same
- * once-per-day/once-per-week due check, same build_backup()/prune_backups()
- * calls) so behavior is identical to what that block would do if it ran -
- * this is a narrower runner, not different logic.
+ * The backup itself is rivetit_run_auto_backup() (includes/auto_backup.php),
+ * the same function cron/cron.php calls: this is a narrower runner, not
+ * different logic. (The S3 copy is an HTTPS upload, not mail.)
  */
 
 chdir(dirname(__FILE__));
@@ -74,66 +73,10 @@ if (!$config_backup_auto_enabled) {
     exit(0);
 }
 
-$backup_dir = dirname(__DIR__) . '/backups';
-$should_run = false;
-// Backup files keep the pre-RivetIT name itflow_<YmdHis>_<manual|auto>.zip on purpose: the Backup
-// page lists, prunes and serves downloads by that exact pattern (admin/post/backup.php).
-
-if ($config_backup_frequency === 'daily') {
-    // Run if no auto-backup exists from today
-    $today_pattern = $backup_dir . '/itflow_' . date('Ymd') . '*_auto.zip';
-    $should_run    = empty(glob($today_pattern));
-} elseif ($config_backup_frequency === 'weekly') {
-    // Run if no auto-backup exists from this ISO week
-    $week_prefix   = date('YW');
-    $all_auto      = glob($backup_dir . '/itflow_*_auto.zip') ?: [];
-    $has_this_week = false;
-    foreach ($all_auto as $f) {
-        $fdate = substr(basename($f), 7, 8); // YYYYMMDD portion
-        if (date('YW', mktime(0, 0, 0, substr($fdate, 4, 2), substr($fdate, 6, 2), substr($fdate, 0, 4))) === $week_prefix) {
-            $has_this_week = true;
-            break;
-        }
-    }
-    $should_run = !$has_this_week;
-}
-
-if (!$should_run) {
+// The same function cron/cron.php calls (includes/auto_backup.php): build, prune, notify, off-site copy.
+require_once dirname(__DIR__) . '/includes/auto_backup.php';
+$outcome = rivetit_run_auto_backup($mysqli, dirname(__DIR__) . '/backups', $config_backup_frequency, $config_backup_retain_count, 'backup_cron');
+if ($outcome === 'not_due') {
     echo gmdate('Y-m-d\TH:i:s\Z') . " backup_cron: an auto-backup already exists for this {$config_backup_frequency} period, skipping\n";
-    exit(0);
 }
-
-// backup.php guards against direct HTTP access - mark this as an authorized
-// include, same technique cron/cron.php's own (unscheduled, on this vhost)
-// AUTO-BACKUP block already used.
-if (!defined('FROM_POST_HANDLER')) {
-    define('FROM_POST_HANDLER', true);
-}
-require_once dirname(__DIR__) . '/admin/post/backup.php';
-
-try {
-    $result = build_backup($mysqli, 'auto', $backup_dir);
-} catch (BackupPassphraseRequired | BackupStoreFailed $e) {
-    // No usable backup passphrase: refuse loudly instead of writing a backup that cannot protect the settings key.
-    logApp('Backup', 'error', 'Auto-backup refused: ' . $e->getMessage());
-    appNotify('Backup', 'Automatic backup was NOT taken: set a backup passphrase (16+ characters) in Admin > Backup.', '/admin/backup.php');
-    fwrite(STDERR, gmdate('Y-m-d\TH:i:s\Z') . ' backup_cron: refused - ' . $e->getMessage() . "\n");
-    exit(1);
-}
-prune_backups($backup_dir, $config_backup_retain_count);
-if (empty($result['restorable'])) {
-    // IT-RT13: written, but the restore tools would refuse its db.sql (BackupStatus recorded the run as failed): never announce it as a plain success
-    logApp('Backup', 'error', "Auto-backup {$result['name']} would be refused by the restore tools: " . (string) ($result['restorable_reason'] ?? ''));
-    appNotify('Backup', "Auto-backup {$result['name']} was written, but its database dump would be refused when you restore it. See Admin > Backup.", '/admin/backup.php');
-} else {
-    logApp('Backup', 'info', "Auto-backup completed: {$result['name']}");
-    appNotify('Backup', "Auto-backup saved: {$result['name']}", '/admin/backup.php');
-}
-
-// Remote (S3-compatible) upload, if configured - see Admin > Backup > Remote Storage.
-// true: copied, null: off or not set up, false: failed (the administrator is alerted, see BackupStatus::noteOffsite()).
-$s3_uploaded = backup_upload_to_s3($result['path'], $result['name']);
-
-echo gmdate('Y-m-d\TH:i:s\Z') . " backup_cron: built {$result['name']}" . (empty($result['restorable']) ? ' (WOULD BE REFUSED BY THE RESTORE TOOLS)' : '')
-    . ($s3_uploaded === null ? ', off-site copy is off' : ($s3_uploaded ? ', uploaded to S3' : ', S3 upload FAILED: ' . $GLOBALS['backup_s3_last_reason']))
-    . "\n";
+exit($outcome === 'refused' ? 1 : 0);

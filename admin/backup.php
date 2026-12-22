@@ -36,10 +36,20 @@ function fmt_age(?int $ts): string {
 </div>
 <?php endif; ?>
 
-<?php if (\ITFlow\Recovery\OffsiteStatus::localOnly($mysqli)): ?>
+<?php
+$s3_no_bucket = !empty($config_backup_s3_enabled) && empty($config_backup_s3_bucket);
+$backup_local_only = \ITFlow\Recovery\OffsiteStatus::localOnly($mysqli);
+?>
+<?php if ($s3_no_bucket && !$backup_local_only): ?>
+<div class="alert alert-info" role="status">
+    <i class="fas fa-info-circle me-2"></i>Off-site copy is on, but no bucket is set. <a href="#remote-storage" class="alert-link">Off-site storage settings</a>.
+</div>
+<?php endif; ?>
+<?php if ($backup_local_only): ?>
 <div class="alert alert-info" role="status">
     <i class="fas fa-info-circle me-2"></i><strong>Backups are only on this server.</strong>
     No off-site copy has been made in the last <?= \ITFlow\Recovery\OffsiteStatus::RECENT_DAYS ?> days.
+    <?php if ($s3_no_bucket): ?>Off-site copy is on, but no bucket is set.<?php endif; ?>
     <a href="#remote-storage" class="alert-link">Off-site storage settings</a>.
     Backed up some other way? <a href="#external-backups" class="alert-link">Say so here</a>.
 </div>
@@ -62,7 +72,7 @@ function fmt_age(?int $ts): string {
             </div>
             <?php // Middle third matches the "Last Auto" tile's own col-4 in the
             // stat row below, so the buttons land centered directly above it. ?>
-            <div class="col-md-4 text-center mt-3 mt-md-0 text-nowrap">
+            <div class="col-md-4 text-center mt-3 mt-md-0 d-flex flex-wrap flex-md-nowrap justify-content-center align-items-center">
                 <a href="post.php?backup_download_fresh=1&csrf_token=<?= $_SESSION['csrf_token'] ?>"
                    class="btn btn-sm btn-primary me-1<?= $backup_passphrase_ready ? '' : ' disabled' ?>"<?= $backup_passphrase_ready ? '' : ' aria-disabled="true" title="Set a backup passphrase first"' ?>>
                     <i class="fas fa-download me-1"></i>Download Backup

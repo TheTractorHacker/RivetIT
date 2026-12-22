@@ -28,6 +28,7 @@ function rivetEmitEvent($event, $payload = []) { $GLOBALS['events'][] = json_enc
 function logApp($cat, $type, $details) { $GLOBALS['logs'][] = (string) $details; }
 use ITFlow\Recovery\BackupStatus;
 use ITFlow\Recovery\OffsiteStatus;
+use ITFlow\Recovery\RecoveryAlerts;
 use ITFlow\Recovery\RecoverySettings;
 
 $schema = (string) file_get_contents(__DIR__ . '/../db.sql');
@@ -67,6 +68,8 @@ $config_backup_s3_enabled = 0; $config_backup_s3_bucket = 'bucket-SECRET';
 $ok($upload('a.zip') === null, 'switched off returns null, not false');
 $config_backup_s3_enabled = 1; $config_backup_s3_bucket = '';
 $ok($upload('b.zip') === null, 'no bucket returns null');
+$ok(OffsiteStatus::offText(true, '') === 'off-site copy is on, but no bucket is set' && OffsiteStatus::offText(false, '') === 'off-site copy is off', 'on with no bucket is not called off');
+$ok(RecoveryAlerts::windowText(RecoveryAlerts::WEEKLY_HOURS) === '7 days' && RecoveryAlerts::windowText(24) === '24 hours', 'a weekly reminder is worded as 7 days');
 $ok(\Aws\S3\S3Client::$puts === 0 && $GLOBALS['notes'] === [] && !preg_grep('/FAILED/', $GLOBALS['logs']), 'nothing was sent, notified or logged as FAILED');
 $ok(OffsiteStatus::localOnly($mysqli), 'backups are only on this server');
 
