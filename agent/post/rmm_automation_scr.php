@@ -231,7 +231,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         $waits = rivetRmmScrJobExpiryS($mysqli);
         $waitNote = $waits > 0 ? ' A computer that is off gets it when it starts, for up to ' . rivetSchedWaitWords($waits) . ' from now.' : '';
         if (!$r['ok']) {
-            rivetRmmAutoDone(rivetRmmScrWithDetail($r), '', $ranUrl);
+            rivetRmmAutoDone(rivetRmmScrWithDetail($r), '', $back);   // nothing was queued: no "see the jobs" box
         }
         if ($r['status'] === 202) {
             $n = (int) ($r['data']['device_count'] ?? 1);
@@ -246,7 +246,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if ($skipped > 0) {
             $msg .= ' ' . $skipped . ' skipped' . (!empty($d['errors'][0]) ? ': ' . implode('; ', array_map('strval', array_slice((array) $d['errors'], 0, 3))) : '.');
         }
-        rivetRmmAutoDone($r, $msg . rivetRmmScrNobodySentence($d) . rivetRmmScrOtherRmmSentence($d) . ((int) ($d['created'] ?? 0) > 0 ? $waitNote : ''), $ranUrl);
+        rivetRmmAutoDone($r, $msg . rivetRmmScrNobodySentence($d) . rivetRmmScrOtherRmmSentence($d) . ((int) ($d['created'] ?? 0) > 0 ? $waitNote : ''), (int) ($d['created'] ?? 0) > 0 ? $ranUrl : $back);
 
     case 'schedule_newest_version':
         // The normal save of a schedule with only the version changed: Core decides about approval again, asks for the explicit confirmation of a destructive
