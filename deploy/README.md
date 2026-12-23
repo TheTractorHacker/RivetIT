@@ -516,6 +516,22 @@ Full flag reference, exact steps performed and in what order, and what each mast
 and cannot guarantee: `sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --help`, and the doc comments at the top of
 `restore_admin_zip.sh` and `deploy/lib/admin_auth_check.php` themselves.
 
+### Finishing a restore without the root-owned tools
+
+If `/usr/local/lib/rivetit/deploy` does not exist, do not run scripts from the web folder as root. In a root shell, download the tools into a
+root-only folder, with the commit id you read on the release page on GitHub (not from this server), install the root-owned copy and restore from it:
+
+```bash
+d=$(mktemp -d /root/rivetit.XXXXXX) && git clone -q https://github.com/TheTractorHacker/RivetIT.git "$d" && git -C "$d" checkout -q <commit id from the release page>
+bash "$d"/deploy/install-trusted-tooling.sh --web-user=www-data --app-dir=/var/www/rivetit.example.com --repoint-units
+systemctl daemon-reload
+/usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=/var/www/rivetit.example.com \
+    --backup=/path/to/the-backup.zip --passphrase-file=/root/backup.pass --confirm-restore
+rm /root/backup.pass
+```
+
+`/root/backup.pass` holds the backup passphrase, readable by root only (`chmod 600`).
+
 **Standing up a brand-new server straight from an in-app backup:** `install.sh --restore-from` accepts a
 `.zip` here too — only add `--restore-passphrase-file` if that specific backup had one set (a fresh box has
 no admin account of its own yet, so `--admin-user` mode never applies here):
