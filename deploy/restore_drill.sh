@@ -110,7 +110,7 @@ drill_fail() {   # record "this archive cannot be restored" as the drill result 
 # DEST can be given to another file at any moment.
 WORK="$(mktemp -d)"; chmod 700 "${WORK}"; register_tmpfile "${WORK}"
 OWN="${WORK}/archive.enc"
-rivetit_safe_copy "${BACKUP_FILE}" "${OWN}" || drill_fail "${NAME} could not be copied safely (see above)"
+copyerr="$(rivetit_safe_copy "${BACKUP_FILE}" "${OWN}" 2>&1)" || drill_fail "${NAME} was not copied for the drill: ${copyerr//"${OWN}"/the private copy}"
 
 # checksum file
 if [[ -f "${BACKUP_FILE}.sha256" ]]; then

@@ -1727,14 +1727,23 @@ rivetit_safe_read_file() {
 }
 
 # rivetit_safe_copy SRC DEST: root's own copy of a file that sits in a folder the web user can write. Same rules as rivetit_safe_read_file (a
-# plain file with one hard link, never opened through a link, the same file before and after), without a size limit.
+# plain file with one hard link, never opened through a link, the same file before and after). No fixed size limit: it must fit twice in the
+# free space beside DEST (the copy and what is decrypted from it), and no more than its size is read. The reason for a refusal goes to stderr.
 rivetit_safe_copy() {
-    local p="$1" out="$2" before after
+    local p="$1" out="$2" before after size free why
     [[ ! -L "${p}" ]] || { echo "'${p}' is a symlink; refusing to follow it as root." >&2; return 1; }
     before="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null)" || { echo "'${p}' does not exist." >&2; return 1; }
     [[ "${before}" == "regular file|"* || "${before}" == "regular empty file|"* ]] || { echo "'${p}' is not a regular file; refusing to open it as root." >&2; return 1; }
     [[ "${before%:*}" == *:1 ]] || { echo "'${p}' has more than one hard link; refusing it." >&2; return 1; }
-    ( umask 077; timeout 3600 dd if="${p}" of="${out}" bs=1M iflag=nofollow,nonblock,fullblock status=none ) 2>/dev/null || { rm -f -- "${out}"; echo "'${p}' could not be copied." >&2; return 1; }
+    size="${before##*:}"
+    free="$(df -P -B1 -- "$(dirname -- "${out}")" 2>/dev/null | awk 'NR==2 {print $4}' || true)"
+    if [[ "${free}" =~ ^[0-9]+$ ]] && (( size > free / 2 )); then
+        echo "not enough free space in $(dirname -- "$(dirname -- "${out}")"): the archive is ${size} bytes, the drill needs twice that and ${free} are free. Set TMPDIR to a folder on a larger disk." >&2
+        return 1
+    fi
+    if ! why="$( umask 077; LC_ALL=C timeout 3600 dd if="${p}" of="${out}" bs=1M iflag=nofollow,nonblock,fullblock,count_bytes count="$(( size + 1 ))" status=none 2>&1 )"; then
+        rm -f -- "${out}"; echo "'${p}' could not be copied: ${why:-timed out}" >&2; return 1
+    fi
     after="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null || true)"
     [[ "${after}" == "${before}" && ! -L "${p}" ]] || { rm -f -- "${out}"; echo "'${p}' changed or was replaced while being copied." >&2; return 1; }
 }
@@ -1948,6 +1957,12 @@ rivetit_uploads_link_problem() {
     echo "$1/uploads is a link. The restore and backup scripts do not work through a link: to keep uploads on another disk, mount it there with a bind mount instead (deploy/README.md, \"Uploads on another disk\")"
 }
 
+# rivetit_printable NAME: NAME as it can be shown on a terminal: with control or non-ASCII bytes, in the shell's quoted form.
+rivetit_printable() {
+    local LC_ALL=C
+    if [[ "$1" == *[![:print:]]* ]]; then printf '%q' "$1"; else printf '%s' "$1"; fi
+}
+
 # rivetit_uploads_owner_problem APP_DIR: why the old content of uploads/ could not be replaced; prints nothing when it can. A file of another
 # account does not matter (it is removed from a folder of the web user's and written again); a FOLDER of another account does, and so does
 # anything marked immutable or append-only. Looked at as the web user, before anything changes.
@@ -1958,17 +1973,17 @@ rivetit_uploads_owner_problem() {
     way='rename the uploads folder and create a new one (deploy/README.md, "When uploads cannot be replaced")'
     other="$(as_app_user "$1" find -P "${up}" -type d '!' -user "${user}" -print -quit 2>/dev/null || true)"
     if [[ -n "${other}" ]]; then
-        echo "${other} is a folder of another account, so the web server account ${user} cannot replace what is in it: ${way}"
+        echo "$(rivetit_printable "${other}") is a folder of another account, so the web server account ${user} cannot replace what is in it: ${way}"
         return 0
     fi
     other="$(as_app_user "$1" find -P "${up}" '(' -type d '(' '!' -readable -o '!' -executable ')' -o -type f '!' -readable ')' -print -quit 2>/dev/null || true)"
     if [[ -n "${other}" ]]; then
-        echo "${other} cannot be read by the web server account ${user}: give it back to that account (owner and read permission), or ${way}"
+        echo "$(rivetit_printable "${other}") cannot be read by the web server account ${user}: give it back to that account (owner and read permission), or ${way}"
         return 0
     fi
     command -v lsattr >/dev/null 2>&1 || return 0
     other="$(as_app_user "$1" lsattr -R -a "${up}" 2>/dev/null | awk '$1 ~ /^[-A-Za-z]+$/ && $1 ~ /[ia]/ { sub(/^[^ ]+ +/, ""); if ($0 !~ /\/\.\.$/) { print; exit } }' || true)"
-    [[ -z "${other}" ]] || echo "${other} is marked immutable or append-only (lsattr shows it), so it cannot be replaced: clear that mark, or ${way}"
+    [[ -z "${other}" ]] || echo "$(rivetit_printable "${other}") is marked immutable or append-only (lsattr shows it), so it cannot be replaced: clear that mark, or ${way}"
 }
 
 # rivetit_guards_now APP_DIR: the guard files (index.php, .htaccess) go in before the files are copied, and again when the copy stops.
@@ -1998,10 +2013,11 @@ rivetit_sync_uploads() {
     fi
     info "Restoring uploads into ${up}${wu:+ as ${wu}}: the old content is removed, then the backup's files are copied..."
     as_app_user "${app}" find -P "${up}/" -type d -user "${wu:-$(id -un)}" -exec chmod u+rwx {} + 2>/dev/null || true
-    # The guard files go in first, and the delete leaves the .htaccess of uploads/ and of the private folders in place: none is ever missing.
+    # The guard files go in first, and the delete leaves the .htaccess of uploads/ and at the top of each private folder in place (they cover
+    # everything below), so none of those is ever missing. Every other folder is emptied and removed: nothing is left in the way of the copy.
     rivetit_guards_now "${app}"
     as_app_user "${app}" sh -c 'cd -P -- "$1" || exit 1
-        find -P . -mindepth 1 ! -type d ! \( -type f -name .htaccess \( -path ./.htaccess -o -path "./kb/*" -o -path "./training/*" -o -path "./task_attachments/*" \) \) -delete || exit 1
+        find -P . -mindepth 1 ! -type d ! \( -type f \( -path ./.htaccess -o -path ./kb/.htaccess -o -path ./training/.htaccess -o -path ./task_attachments/.htaccess \) \) -delete || exit 1
         find -P . -mindepth 1 -depth -type d -empty -delete' sh "${up}" || removed=$?
     # D770/F660 = the 750/640 base plus the group write install.sh gives uploads/
     as_app_user "${app}" rsync -rlptD --safe-links --no-owner --no-group --chmod=D770,F660 "${stage}/uploads/" "${up}/" || copied=$?

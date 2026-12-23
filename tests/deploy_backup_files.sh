@@ -75,6 +75,14 @@ for f in l fifo h1 missing; do
     run "rivetit_safe_copy \"$T/$f\" \"$T/copy.$f\"" >/dev/null && bad "safe copy took $f" || { [[ ! -e "$T/copy.$f" ]] && ok "safe copy refuses: $f" || bad "left a copy of $f"; }
 done
 run 'rivetit_safe_copy "$T/plain" "$T/copy"' >/dev/null && [[ "$(cat "$T/copy")" == data && "$(stat -c %a "$T/copy")" == 600 ]] && ok "safe copy of a plain file, private" || bad "safe copy"
+truncate -s 1P "$T/sparse"
+o="$(run 'rivetit_safe_copy "$T/sparse" "$T/copy.sparse" || echo REFUSED')"
+[[ "$o" == *"not enough free space"*"TMPDIR"*REFUSED* && ! -e "$T/copy.sparse" ]] && ok "safe copy: a file larger than the free space is not copied" || bad "sparse: $o"
+o="$(run 'df() { printf "h\nx 1 1 6 1%% /\n"; }; rivetit_safe_copy "$T/plain" "$T/copy.full" || echo REFUSED')"
+[[ "$o" == *"not enough free space"*"6 are free"*REFUSED* ]] && ok "safe copy: a short temporary folder is named as the reason" || bad "space: $o"
+o="$(run 'timeout() { echo "dd: error writing: No space left on device" >&2; return 1; }; rivetit_safe_copy "$T/plain" "$T/copy.err" || echo REFUSED')"
+[[ "$o" == *"No space left on device"*REFUSED* ]] && ok "safe copy: a failed write gives the system's reason" || bad "dd reason: $o"
+grep -q 'was not copied for the drill: ${copyerr' "$ROOT/deploy/restore_drill.sh" && ok "the drill records that reason" || bad "drill reason"
 sed -n '/^# 2\. root/,$p' "$ROOT/deploy/restore_drill.sh" | grep -E '(sha256sum|rivetit_ae_decrypt)' | grep -q 'BACKUP_FILE}"' && bad "the drill still reads the archive by its published name" || ok "the drill checks and decrypts its own copy"
 
 echo "-- settings key"
@@ -96,6 +104,9 @@ chmod 000 "$T/r/uploads/clients/1/a.pdf"; o="$(run 'rivetit_uploads_owner_proble
 chmod 644 "$T/r/uploads/clients/1/a.pdf"; chmod 000 "$T/r/uploads/clients/1"; o="$(run 'rivetit_uploads_owner_problem "$T/r"')"
 [[ "$o" == *"clients/1 cannot be read"* ]] && ok "an unreadable folder is named" || bad "folder: $o"
 chmod 755 "$T/r/uploads/clients/1"
+odd="$T/r/uploads/clients/$(printf 'a\033]0;t\007\nb')"; echo x > "$odd"; chmod 000 "$odd"; o="$(run 'rivetit_uploads_owner_problem "$T/r"')"
+[[ "$o" == *'\E]0;t\a\nb'* && "$o" != *$'\033'* && "$o" != *$'\007'* && "$(wc -l <<< "$o")" == 1 ]] && ok "control characters in a name are shown escaped" || bad "escape: $(cat -v <<< "$o")"
+rm -f "$odd"
 
 echo "-- guard files during a restore"
 mkdir -p "$T/g/app/uploads/kb/7" "$T/g/app/uploads/clients" "$T/g/src/clients" "$T/g/src/kb/8"
@@ -108,6 +119,15 @@ u="$T/g/app/uploads"
 [[ "$o" != *MISSING* && "$o" == *"uploads/ restored"* ]] && ok "uploads/ and private folder guards are there after every step" || bad "guards: $o"
 [[ ! -e "$u/kb/7/old.pdf" && -f "$u/kb/8/new.pdf" && ! -L "$u/kb/7/.htaccess" && ! -e "$u/clients/.htaccess" ]] && ok "old files, links and other .htaccess files are still removed" || bad "cleanup: $(find "$u" | sort)"
 cmp -s "$u/.htaccess" "$ROOT/deploy/lib/uploads.htaccess" && grep -q 'Require all denied' "$u/kb/8/.htaccess" && [[ -z "$(find "$u" -name '.ht-new-*')" ]] && ok "the guards are written afresh, no temporary file left" || bad "guard content"
+
+echo "-- a folder where the backup has a file"
+w="$T/w/app/uploads"; mkdir -p "$w/kb/1/a.pdf" "$w/training/2/b.pdf/deeper" "$w/clients/c.pdf" "$T/w/src/kb/1" "$T/w/src/training/2" "$T/w/src/clients"
+for d in "$w/kb/1/a.pdf" "$w/training/2/b.pdf/deeper" "$w/clients/c.pdf"; do echo 'Require all denied' > "$d/.htaccess"; done
+for f in kb/1/a.pdf training/2/b.pdf clients/c.pdf; do echo new > "$T/w/src/$f"; done
+o="$(run "LOG_FILE=\"$T/w/restore.log\"; rivetit_sync_uploads \"$T/w/src\" \"$T/w/app\"; rivetit_write_upload_guards \"$T/w/app\" \"$T/w\"")"
+[[ -f "$w/kb/1/a.pdf" && -f "$w/training/2/b.pdf" && -f "$w/clients/c.pdf" ]] && ok "it does not stop the copy, in private folders either" || bad "collision: $o"
+grep -q 'Require all denied' "$w/kb/.htaccess" && grep -q 'Require all denied' "$w/kb/1/.htaccess" && grep -q 'Require all denied' "$w/training/.htaccess" && [[ -f "$w/.htaccess" ]] \
+    && ok "...and the guard files are in place afterwards" || bad "guards after collision"
 
 echo "-- tool installer"
 s="$(sed -n '/^if \[\[ -n "${rmm_src_dir}" \]\]; then/,/^elif rmm_verify_existing/p' "$ROOT/deploy/install-trusted-tooling.sh")"
