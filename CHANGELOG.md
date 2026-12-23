@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Web server routes notice:** it now says that nothing applies the change by itself and gives both commands, the one that shows the change and the one that applies exactly it.
 - **Scripts on computers another RMM manages:** "Run now" and scripts you start now run on them, and each schedule has "Include computers managed by another RMM" (on for new schedules). **Schedules you already have keep it off:** open Script schedules and press "Include them". Patching and software installs stay off for those computers. Run the database update. Automation rules that run a script ran on these computers before and still do. An API call that starts a run or creates a schedule without `include_other_rmm` now reaches them too.
 - **Debug page, Database Structure Comparison:** it compares with the schema of this release. It compared with `db.sql`, the old starting snapshot setup updates from, and so listed about 200 differences on a correct database.
 - **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.
