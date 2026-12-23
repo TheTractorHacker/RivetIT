@@ -25,7 +25,15 @@ mk; ln -s "$T/victim" "$T/app/uploads"; rsync -a --delete "$T/src/" "$T/app/uplo
 # 2. uploads is a symlink to a victim directory: refused, victim untouched
 mk; ln -s "$T/victim" "$T/app/uploads"
 o="$(run rivetit_sync_uploads "$T/src" "$T/app")"
-[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && grep -q "symlink or non-directory\|is a symbolic link" <<<"$o" && ok "symlinked uploads refused; victim intact and unwritten" || bad "symlink followed or no refusal: $o"
+[[ -f "$T/victim/important" && ! -e "$T/victim/a.txt" ]] && grep -q "symlink or non-directory\|is a symbolic link\|link that cannot be used" <<<"$o" && ok "symlinked uploads refused; victim intact and unwritten" || bad "symlink followed or no refusal: $o"
+# 2b. a link the administrator made (this account stands in for root) to a folder of the web user: both the check and the restore accept it
+mk; mkdir "$T/data"; echo stale > "$T/data/stale.txt"; ln -s "$T/data" "$T/app/uploads"
+o="$(RIVETIT_TRUST_LINK_UID="$(id -u)" run rivetit_sync_uploads "$T/src" "$T/app")"
+[[ -L "$T/app/uploads" && -f "$T/data/a.txt" && ! -e "$T/data/stale.txt" ]] && ok "a usable linked uploads folder is restored into" || bad "usable link: $o"
+# 2c. the same link to a folder that holds the app is refused
+mk; ln -s "$T" "$T/app/uploads"; o="$(RIVETIT_TRUST_LINK_UID="$(id -u)" run rivetit_sync_uploads "$T/src" "$T/app")"
+[[ -f "$T/victim/important" && ! -e "$T/a.txt" ]] && grep -q "link that cannot be used" <<<"$o" && ok "a link to a folder holding the app is refused" || bad "app folder: $o"
+rm -rf "$T/data"
 # 3. uploads swapped for a symlink AFTER the check (race): the restore still goes to the directory that was checked and opened
 mk; mkdir "$T/app/uploads"
 swap_run() { ( export RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TEST_AS_ROOT=1 RIVETIT_TRUST_UID="$(id -u)" RIVETIT_TRUST_STOP="$T" RIVETIT_WEB_USER_FILE="$T/web-user"
