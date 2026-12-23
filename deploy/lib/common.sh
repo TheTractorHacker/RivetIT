@@ -1911,7 +1911,7 @@ rivetit_uploads_link_problem() {
         && "$(readlink -f -- "${app}")/" != "${real%/}/"* ]]; then
         return 0
     fi
-    echo "uploads is a link that cannot be used: the link must belong to root (chown -h root:root on it) and lead to a folder of the web server account that does not hold the app"
+    echo "uploads is a link that cannot be used: the link must belong to root and lead to a folder of the web server account that does not hold the app. Look where it points first (readlink -f on the link); only if that is the folder you meant, run chown -h root:root on the link"
 }
 
 rivetit_sync_uploads() {
@@ -2090,6 +2090,26 @@ rivetit_prepare_upload_tool() {
     probe="${dest}"; [[ -d "${probe}" ]] || probe="$1"
     ( as_app_user "$1" php "${RIVETIT_UPLOAD_TOOL_DIR}/upload_guard.php" columns-query > /dev/null && as_app_user "$1" test -w "${probe}" ) \
         || die "The web user cannot write the upload guard files into ${dest} (it must be able to write there and to read a temporary folder under ${TMPDIR:-/tmp}). Nothing was changed."
+    rivetit_keep_old_htaccess "$1"
+}
+
+# rivetit_keep_old_htaccess APP_DIR: an uploads/.htaccess that differs from the shipped one is replaced by a command-line restore, so a copy is
+# kept beside the restore log first (root only, never inside the web folder). Called before anything is changed.
+RIVETIT_KEPT_HTACCESS=""
+rivetit_keep_old_htaccess() {
+    local file="$1/uploads/.htaccess" dir
+    [[ -f "${file}" && ! -L "${file}" ]] || return 0
+    ! cmp -s -- "${file}" "${_COMMON_LIB_DIR}/uploads.htaccess" || return 0
+    dir="${LOG_FILE%.log}-kept/$(date -u +%Y%m%dT%H%M%SZ)-$$"
+    ( umask 077; mkdir -p -- "${dir}" && as_app_user "$1" head -c 1048576 -- "${file}" > "${dir}/uploads.htaccess" ) \
+        || die "Cannot keep a copy of the customised ${file} in ${dir}. Nothing was changed."
+    RIVETIT_KEPT_HTACCESS="${dir}/uploads.htaccess"
+}
+
+rivetit_report_kept_htaccess() {   # APP_DIR
+    [[ -n "${RIVETIT_KEPT_HTACCESS}" ]] || return 0
+    ! cmp -s -- "${RIVETIT_KEPT_HTACCESS}" "$1/uploads/.htaccess" || return 0
+    warn "Your customised $1/uploads/.htaccess was replaced by the shipped one. The previous file is kept at ${RIVETIT_KEPT_HTACCESS}: compare the two and put your changes back."
 }
 
 rivetit_report_skipped_uploads() {
