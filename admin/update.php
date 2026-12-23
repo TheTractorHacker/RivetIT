@@ -345,6 +345,19 @@ $changelog_link = APP_CHANGELOG_URL !== ''
         </div>
     <?php } ?>
 
+    <?php $git_lock = releaseIndexLock(dirname(__DIR__));
+    if ($git_lock !== null) { ?>
+        <div class="alert alert-warning mb-3" role="alert">
+            <strong>An update cannot run yet: git's lock file is there.</strong>
+            <?php if ($git_lock['removable']) { ?>
+                <div class="small mt-1">A git command was stopped about <?= (int) intdiv($git_lock['age'], 60) ?> minutes ago and left its empty lock file behind. No git process is running, so removing that one file is safe. Nothing else changes.</div>
+                <a class="btn btn-sm btn-warning mt-2 confirm-link" href="post.php?remove_git_lock&amp;csrf_token=<?= $csrf_url ?>">Remove the leftover lock file</a>
+            <?php } else { ?>
+                <div class="small mt-1">It is not offered for removal because <?= $h($git_lock['why']) ?>. Look at this page again in a few minutes.</div>
+            <?php } ?>
+        </div>
+    <?php } ?>
+
     <?php if ($fetch_failed) { ?>
         <div class="alert alert-danger mb-3" role="alert">
             <div class="d-flex align-items-start gap-2">

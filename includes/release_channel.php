@@ -57,7 +57,8 @@ function releaseChannelFromBranch(string $branch): string
  */
 function releaseGitCmd(?string $dir = null): string
 {
-    return 'env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 git'
+    // GIT_OPTIONAL_LOCKS=0: a command that only looks (status, diff) never takes index.lock, so a page view cannot get in an update's way
+    return 'env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 git'
         . ' -c core.sshCommand=ssh -c credential.helper= -c protocol.ext.allow=never'
         . ' -c core.hooksPath=/dev/null -c core.fsmonitor=false' . releaseGitSafeDirectoryArg($dir);
 }
@@ -329,6 +330,14 @@ function releaseChannelEnsureBranch(string $dir, string $channel): array
  */
 function releaseApplyUpdate(string $dir, string $channel, bool $force, callable $postUpdate): array
 {
+    // One update of this checkout at a time, from the page or the command line. The lock ends with the process that holds it.
+    $lock = @fopen(rtrim($dir, '/') . '/.git/rivetit-update.lock', 'c');
+    if ($lock !== false && !flock($lock, LOCK_EX | LOCK_NB)) {
+        fclose($lock);
+
+        return ['ok' => false, 'switched' => false, 'refused' => true, 'git_message' => '', 'post' => ['ok' => true, 'message' => 'not run'],
+            'message' => 'Another update is already running. Wait for it to finish, then look at this page again.'];
+    }
     $post = ['ok' => false, 'message' => 'not run'];
     $res = [];
     try {
@@ -344,6 +353,80 @@ function releaseApplyUpdate(string $dir, string $channel, bool $force, callable 
     $res['post'] = $post;
 
     return $res;
+}
+
+/**
+ * What went wrong, out of git's output: the fatal:/error: lines with what follows them. The first lines of a pull are only the download report,
+ * which used to be all that was shown.
+ *
+ * @param list<string> $out
+ */
+function releaseGitErrorText(array $out): string
+{
+    $lines = array_values(array_filter(array_map('trim', $out), static fn (string $l): bool => $l !== ''));
+    foreach ($lines as $i => $line) {
+        if (preg_match('/^(fatal|error):/', $line) === 1) {
+            return implode(' ', array_slice($lines, $i, 4));
+        }
+    }
+
+    return implode(' ', array_slice($lines, -3));
+}
+
+/** A lock git left behind is this old at least before it is offered for removal. */
+const RELEASE_LOCK_MIN_AGE_S = 300;
+
+/** Is a git process alive on this server? null when that cannot be seen. */
+function releaseGitRunning(string $proc = '/proc'): ?bool
+{
+    $seen = false;
+    foreach (glob($proc . '/[0-9]*/comm') ?: [] as $f) {
+        $name = @file_get_contents($f);
+        if ($name === false) {
+            continue;
+        }
+        $seen = true;
+        if (preg_match('/^git(-[a-z-]+)?$/', trim($name)) === 1) {
+            return true;
+        }
+    }
+
+    return $seen ? false : null;
+}
+
+/**
+ * The checkout's .git/index.lock, when there is one. 'removable' only when it is a plain empty file, older than RELEASE_LOCK_MIN_AGE_S, and no
+ * git process is running.
+ *
+ * @return array{path:string,age:int,removable:bool,why:string}|null
+ */
+function releaseIndexLock(string $dir, string $proc = '/proc'): ?array
+{
+    $path = rtrim($dir, '/') . '/.git/index.lock';
+    clearstatcache(true, $path);
+    $st = @lstat($path);
+    if ($st === false) {
+        return null;
+    }
+    $age = max(0, time() - $st['mtime']);
+    $why = '';
+    if (is_link($path) || !is_file($path) || $st['size'] !== 0) {
+        $why = 'it is not the empty file a stopped git leaves behind';
+    } elseif ($age < RELEASE_LOCK_MIN_AGE_S) {
+        $why = 'it is only a moment old, so something may still be working';
+    } elseif (releaseGitRunning($proc) !== false) {
+        $why = 'a git process is running, or this server does not show whether one is';
+    }
+
+    return ['path' => $path, 'age' => $age, 'removable' => $why === '', 'why' => $why];
+}
+
+/** Removes exactly that file, after the same checks again. True when it is gone. */
+function releaseRemoveIndexLock(string $dir, string $proc = '/proc'): bool
+{
+    $lock = releaseIndexLock($dir, $proc);
+
+    return $lock !== null && $lock['removable'] && releaseGitRepoGuard($dir) === null && @unlink($lock['path']);
 }
 
 /** The git half of releaseApplyUpdate(). @return array{ok:bool, switched:bool, message:string, git_message:string, post:array} */
@@ -387,7 +470,7 @@ function releaseApplyUpdateGit(string $dir, string $channel, bool $force): array
     }
     $res['git_message'] = trim(implode("\n", $out));
     if ($code !== 0) {
-        $res['message'] = trim(implode(' ', array_slice(array_filter(array_map('trim', $out)), 0, 2)));
+        $res['message'] = releaseGitErrorText($out);
         return $res;
     }
     $res['ok'] = true;

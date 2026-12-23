@@ -577,6 +577,7 @@ tests/secauthz_modals.php
 tests/secauthz_recurring.php
 tests/security_backup.php
 tests/security_key_retire.php
+tests/update_git_lock.php
 tests/db_engine_mariadb.php
 tests/web_routes_notice.php
 tests/backup_write_check.php

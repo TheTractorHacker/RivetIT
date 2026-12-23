@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Update App and git:** a failed update now says why (it showed only git's download report). Pages that only look no longer take git's lock, two updates cannot run at once, a closed tab does not stop an update half way, and a lock file a stopped git left behind can be removed with a button on the Update page, after checks.
 - **RivetIT needs MariaDB 10.6 or newer:** on MySQL, setup, `deploy/install.sh`, the Update page, `deploy/update.sh` and `update_cli.php` now refuse with the reason before anything changes, instead of stopping part way through the database update. If you run on MySQL, stay on your version and see docs/DEPLOYMENT.md, "RivetIT needs MariaDB". The update to this release itself is run by the old updater, which fetches the files before the database step is refused; the message says how to go back.
 - **Web server routes notice:** it now says that nothing applies the change by itself and gives both commands, the one that shows the change and the one that applies exactly it.
 - **A backup that cannot be written now fails.** With a full disk the database dump could be cut off and the backup was still recorded as made; it could not be restored. The free space is checked first, the finished zip is read back before it counts, and older backups are only removed after a good one.
