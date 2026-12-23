@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "a3985b01a8307d67d8c6d0485e94280d",
+    "content-hash": "7e38661a677b502315ff3baace9ea623",
     "packages": [
         {
             "name": "aws/aws-crt-php",
@@ -1935,16 +1935,16 @@
         },
         {
             "name": "rivet/rivet-core",
-            "version": "v1.0.0-rc.91",
+            "version": "dev-feat/scripts-other-rmm",
             "source": {
                 "type": "git",
                 "url": "https://github.com/TheTractorHacker/rivet-core",
-                "reference": "69e20175e9ff80192eb131148d09d743a825f486"
+                "reference": "72a9c8dba6fe361ade71034c1a41580b6e315192"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/TheTractorHacker/rivet-core/zipball/69e20175e9ff80192eb131148d09d743a825f486",
-                "reference": "69e20175e9ff80192eb131148d09d743a825f486",
+                "url": "https://api.github.com/repos/TheTractorHacker/rivet-core/zipball/72a9c8dba6fe361ade71034c1a41580b6e315192",
+                "reference": "72a9c8dba6fe361ade71034c1a41580b6e315192",
                 "shasum": ""
             },
             "require": {
@@ -1994,7 +1994,7 @@
                 "issues": "https://github.com/TheTractorHacker/rivet-core/issues",
                 "source": "https://github.com/TheTractorHacker/rivet-core"
             },
-            "time": "2026-12-22T09:36:44+00:00"
+            "time": "2026-12-23T14:20:12+00:00"
         },
         {
             "name": "symfony/deprecation-contracts",
@@ -2705,10 +2705,17 @@
         }
     ],
     "packages-dev": [],
-    "aliases": [],
+    "aliases": [
+        {
+            "package": "rivet/rivet-core",
+            "version": "dev-feat/scripts-other-rmm",
+            "alias": "1.0.0-rc.91",
+            "alias_normalized": "1.0.0.0-RC91"
+        }
+    ],
     "minimum-stability": "stable",
     "stability-flags": {
-        "rivet/rivet-core": 5
+        "rivet/rivet-core": 20
     },
     "prefer-stable": false,
     "prefer-lowest": false,

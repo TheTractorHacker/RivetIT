@@ -222,7 +222,7 @@ if ($st['state'] === 'never' && $clockNotice !== null && $clockNotice['reject'] 
         <input class="form-check-input" type="checkbox" role="switch" id="ea-automation-disabled"<?= !empty($dev['device_automation_disabled']) ? ' checked' : '' ?>>
         <label class="form-check-label" for="ea-automation-disabled">Another tool already manages this device</label>
     </div>
-    <div class="form-text">Turns off this device's scheduled scripts and scheduled patch installs - for a device a different RMM or patch agent already handles, so the two never fight. Monitoring, inventory, patch scanning/compliance and running a script on this device right now are unaffected; so is manually installing a patch.</div>
+    <div class="form-text">Turns off scheduled patch installs, software deployment and other automatic changes on this device, so the two tools never fight. Scripts you run or schedule still run (each schedule has its own "Include computers managed by another RMM"). Monitoring, inventory and patch scanning are unaffected.</div>
 </div></div>
 <?php } ?>
 <?php if ($authz->allowed($uid, RmmAbility::DEVICE_MANAGE, $client_id)) { $rmm_move_scripts = true; ?>

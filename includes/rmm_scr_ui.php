@@ -775,7 +775,7 @@ function rivetRmmScrEditor(?array $script, string $csrf, array $ctx, ?array $dra
 }
 
 /** The "Run this script" panel on the script page. @param list<array<string,mixed>> $versions */
-function rivetRmmScrRunPanel(array $script, array $versions, array $scope, string $csrf): string
+function rivetRmmScrRunPanel(array $script, array $versions, array $scope, string $csrf, int $otherRmm = 0): string
 {
     $id = (int) $script['script_id'];
     $self = '/agent/rmm_script_library.php?script_id=' . $id;
@@ -795,7 +795,7 @@ function rivetRmmScrRunPanel(array $script, array $versions, array $scope, strin
         . '<div class="row g-3"><div class="col-md-4"><label class="form-label" for="scr_run_version">Version</label><select class="form-select select2" id="scr_run_version" name="script_version">' . $vOpts . '</select></div>'
         . '<div class="col-md-4"><label class="form-label" for="scr_run_timeout">Timeout, seconds</label><input class="form-control" type="number" min="1" id="scr_run_timeout" name="timeout_s" value="' . (int) $script['timeout_s'] . '"></div>'
         . rivetRmmExecContextField('scr_run', rivetRmmExecOfferedHere(), '', '', 'execution_context', 'Run as', 'col-md-4', 'The version\'s default')
-        . '<div class="col-md-12">' . rivetRmmAutoScopePicker('tgt', RIVET_RMM_SCR_TARGETS, 'device', 0, $scope, 'Run on') . '<div class="form-text">A device only receives the script when it can run it: ' . rmmH(rivetRmmScrLanguage((string) $script['language'])) . ' runs on ' . rmmH(rivetRmmScrPlatformWords((string) $script['language'])) . ' devices.</div></div>'
+        . '<div class="col-md-12">' . rivetRmmAutoScopePicker('tgt', RIVET_RMM_SCR_TARGETS, 'device', 0, $scope, 'Run on') . '<div class="form-text">' . ($otherRmm > 0 ? 'Computers managed by another RMM are included (' . $otherRmm . ' of your computers are marked so). ' : '') . 'A device only receives the script when it can run it: ' . rmmH(rivetRmmScrLanguage((string) $script['language'])) . ' runs on ' . rmmH(rivetRmmScrPlatformWords((string) $script['language'])) . ' devices.</div></div>'
         . '<div class="col-12"><h6 class="mb-2">Parameters</h6>' . $params . '</div>';
     if ($destr) {
         // the explicit confirmation is the extra checkbox of the in-page dialog (data-rmm-confirm-check); js/rmm_scr.js puts it into this field when the person confirms
@@ -903,7 +903,7 @@ function rivetRmmScrScriptPage(array $vm, array $ctx): string
     ]));
     if ($perm['run_saved'] && !$retired) {
         $scope = rivetRmmAutoScopeData($ctx['mysqli'], $ctx['uid']);
-        $o .= rivetRmmUiCard('Run this script', 'play', rivetRmmScrRunPanel($s, $vm['versions'], $scope, $csrf), 'primary', '', false, 'scr-run');
+        $o .= rivetRmmUiCard('Run this script', 'play', rivetRmmScrRunPanel($s, $vm['versions'], $scope, $csrf, rivetRmmScrOtherRmmTotal($ctx)), 'primary', '', false, 'scr-run');
     }
     if ($perm['run_script'] && !$retired) {
         $o .= rivetRmmUiCard('Edit script', 'edit', rivetRmmScrEditor($s, $csrf, $ctx, $vm['draft']), '', '', false, 'scr-edit');
@@ -1205,7 +1205,7 @@ function rivetRmmScrSchedulesPage(array $vm, array $ctx): string
         }
         $rows .= '<tr><td class="ps-3"><a href="' . $self . '?schedule_id=' . $id . '">' . rmmH($s['name']) . '</a></td>'
             . '<td><a href="/agent/rmm_script_library.php?script_id=' . (int) $s['script_id'] . '">' . rmmH($s['script_name'] !== '' ? $s['script_name'] : 'script #' . $s['script_id']) . '</a> v' . (int) $s['script_version'] . $newer . ($s['script_retired'] ? '<div>' . rivetRmmUiPill('off', 'Script retired') . '</div>' : '') . '</td>'
-            . '<td>' . rmmH($s['target_label']) . '</td><td>' . rmmH(rivetRmmScrCadence($s)) . '</td><td>' . rivetRmmScrNextRunCell($s) . '</td>'
+            . '<td>' . rmmH($s['target_label']) . rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self, true) . '</td><td>' . rmmH(rivetRmmScrCadence($s)) . '</td><td>' . rivetRmmScrNextRunCell($s) . '</td>'
             . '<td>' . rivetRmmScrSchedulePill($s) . (!$s['approved'] && $s['approval_id'] ? '<div class="small"><a href="/agent/rmm_approvals.php?state=pending_approval#approval-' . (int) $s['approval_id'] . '">See the approval request</a></div>' : '') . '</td>'
             . '<td>' . $last . '</td><td class="text-end pe-3 rmm-table-actions">' . $acts . '</td></tr>';
     }
@@ -1428,6 +1428,8 @@ function rivetRmmScrScheduleForm(?array $s, array $choices, array $scope, string
         . '<div class="col-md-6"><label class="form-label" for="sch_exp">Computers that are off wait up to, hours</label><input class="form-control" type="number" min="0.02" max="168" step="any" id="sch_exp" name="expires_h" value="' . ($expH !== null ? rmmH((string) $expH) : '') . '" placeholder="automatic"' . ($new && $expH === 23.0 ? ' data-sch-auto="1"' : '') . '>'
         . '<div class="form-text">A computer that was off gets the run when it starts, until this time has passed since the run was due. For a daily schedule 23 hours is right: 24 would run into the next day\'s run, which is then skipped.</div></div>'
         . '</div></details></div>'
+        . '<div class="col-12"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_orm" name="include_other_rmm" value="1"' . (($s['include_other_rmm'] ?? $new) ? ' checked' : '') . '><label class="form-check-label" for="sch_orm">Include computers managed by another RMM</label></div>'
+        . '<div class="form-text">Computers marked "Another tool already manages this device" run this schedule too. Their patching and software installs stay off.' . (!empty($opts['other_rmm_total']) ? ' ' . (int) $opts['other_rmm_total'] . ' of your computers are marked so.' : '') . '</div></div>'
         . '<div class="col-md-6"><div class="form-check"><input class="form-check-input" type="checkbox" id="sch_en" name="enabled" value="1"' . (($s['enabled'] ?? true) ? ' checked' : '') . '><label class="form-check-label" for="sch_en">Enabled (untick to save it paused)</label></div></div>'
         . $confirms
         . '<div class="col-12"><div class="alert alert-info small py-2 mb-0" role="note"><i class="fas fa-user-check me-1" aria-hidden="true"></i>A schedule whose script needs approval, or whose target is larger than the approval limit, is saved but does not run until a second person approves it.</div></div>'
@@ -1491,12 +1493,68 @@ function rivetRmmScrRunNowForm(array $s, ?array $script, array $scope, array $gr
     $note = 'This runs the script now, once. The schedule itself does not change: it still runs at its normal times. A computer that is off gets the job when it starts' . ($expiryS > 0 ? ', for up to ' . rivetSchedWaitWords($expiryS) . ' from now' : ', until the job expires') . '.'
         . (!$s['enabled'] ? ' This schedule is paused; running it now does not resume it.' : '')
         . ($destructive ? ' This script is marked destructive: it changes or removes things on the computers.' : '');
+    // Run now includes the computers another RMM manages, whatever the schedule's own setting is
+    if (isset($s['device_count'])) {
+        $extra = (int) ($s['skipped_other_rmm'] ?? 0);
+        $managed = (int) ($s['other_rmm_count'] ?? 0) + $extra;
+        $facts[] = ['Computers', rivetRmmScrComputers((int) $s['device_count'] + $extra) . ($managed > 0 ? ', ' . $managed . ' of them managed by another RMM' : '')];
+    }
     $sentence = 'Run the script "' . $name . '", version ' . (int) $s['script_version'] . ', now on ' . $label . '.';
 
     return '<form method="post" action="/agent/post/' . RIVET_RMM_SCR_HANDLER . '.php" class="d-inline" data-rmm-once="1">' . rivetRmmAutoHidden($csrf, '/agent/rmm_schedules.php?schedule_id=' . $id . '&ran=1')
         . '<input type="hidden" name="action" value="run_schedule_now"><input type="hidden" name="schedule_id" value="' . $id . '">' . ($destructive ? '<input type="hidden" name="confirm" value="">' : '')
         . '<button type="submit" class="btn btn-sm btn-primary" data-scr-go="1" data-rmm-confirm="' . rmmH($sentence) . '" data-rmm-confirm-facts="' . rmmH((string) json_encode($facts, JSON_UNESCAPED_UNICODE)) . '" data-rmm-confirm-note="' . rmmH($note) . '"'
         . ' data-rmm-confirm-label="Run now"' . ($destructive ? ' data-rmm-confirm-check="I confirm this destructive script may run now."' : '') . '><i class="fas fa-play me-1" aria-hidden="true"></i>Run now</button></form>';
+}
+
+/** Linked computers another RMM manages that the person may see: said on the pages where a target is still to be chosen. */
+function rivetRmmScrOtherRmmTotal(array $ctx): int
+{
+    $visible = rivetRmmModule($ctx['mysqli'])->authorizer()->visibleClientIds($ctx['uid']);
+    $scope = $visible === null ? '' : ($visible === [] ? ' AND 1 = 0' : ' AND client_id IN (' . implode(',', array_map('intval', $visible)) . ')');
+    $r = mysqli_query($ctx['mysqli'], "SELECT COUNT(*) FROM endpoint_agent_devices WHERE device_automation_disabled = 1 AND revoked_at IS NULL AND retired_at IS NULL AND link_state = 'linked'" . $scope);
+
+    return $r ? (int) (mysqli_fetch_row($r)[0] ?? 0) : 0;
+}
+
+/** After a run or a save: how many of the computers reached another RMM manages, or are left out. '' when none. */
+function rivetRmmScrOtherRmmSentence(array $data): string
+{
+    $with = (int) ($data['other_rmm_count'] ?? 0);
+    $without = (int) ($data['skipped_other_rmm'] ?? 0);
+
+    return ($with > 0 ? ' Includes ' . rivetRmmScrComputers($with) . ' managed by another RMM.' : '') . ($without > 0 ? ' Skips ' . rivetRmmScrComputers($without) . ' managed by another RMM.' : '');
+}
+
+/** "3 computers" / "1 computer". */
+function rivetRmmScrComputers(int $n): string
+{
+    return $n . ' computer' . ($n === 1 ? '' : 's');
+}
+
+/**
+ * The note and button on a schedule that leaves out computers another RMM manages (setting include_other_rmm off; RivetCore counts only computers
+ * the person may see). '' when nothing is left out. The button is for administrators, like editing.
+ *
+ * @param array<string,mixed> $s the schedule row
+ */
+function rivetRmmScrOtherRmmNote(array $s, string $csrf, bool $admin, string $return, bool $short = false): string
+{
+    $skipped = (int) ($s['skipped_other_rmm'] ?? 0);
+    if ($skipped < 1) {
+        $included = (int) ($s['other_rmm_count'] ?? 0);
+
+        return $included > 0 && !$short ? '<div class="alert alert-info small" role="status">Includes ' . rmmH(rivetRmmScrComputers($included)) . ' managed by another RMM.</div>' : '';
+    }
+    $text = 'Skips ' . rivetRmmScrComputers($skipped) . ' managed by another RMM';
+    $button = '';
+    if ($admin) {
+        $button = rivetRmmAutoActionForm(RIVET_RMM_SCR_HANDLER, 'include_other_rmm', ['schedule_id' => (int) $s['schedule_id']], $csrf, $return, 'Include them', 'btn btn-sm btn-outline-primary',
+            'Include ' . rivetRmmScrComputers($skipped) . ' managed by another RMM in the schedule "' . $s['name'] . '"? The script then runs on them at its normal times.');
+    }
+
+    return $short ? '<div class="small text-warning-emphasis">' . rmmH($text) . '</div>' . $button
+        : '<div class="alert alert-warning d-flex flex-wrap align-items-center gap-2" role="status"><i class="fas fa-exclamation-circle" aria-hidden="true"></i><span class="me-auto">' . rmmH($text) . '.</span>' . $button . '</div>';
 }
 
 /** "Use the newest version": a normal save of the schedule with the newest version of its script (so approval rules apply again). */
@@ -1527,7 +1585,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
             return rivetRmmAutoHeader('New schedule', 'clock', $back) . '<div class="alert alert-warning" role="alert">There is no library script to schedule yet. <a href="/agent/rmm_script_library.php">Publish one first.</a></div>';
         }
         $o = rivetRmmAutoHeader($vm['new'] ? 'New schedule' : 'Edit schedule', 'clock', $back, 'Times are shown in the company time zone; a cron expression is always written in UTC.');
-        $o .= rivetRmmUiCard('Schedule', 'edit', rivetRmmScrScheduleForm($vm['schedule'], $vm['scripts'], $vm['scope'], $csrf, $vm['draft'], ['group_counts' => $vm['group_counts'], 'prefill' => $vm['prefill']]));
+        $o .= rivetRmmUiCard('Schedule', 'edit', rivetRmmScrScheduleForm($vm['schedule'], $vm['scripts'], $vm['scope'], $csrf, $vm['draft'], ['group_counts' => $vm['group_counts'], 'prefill' => $vm['prefill'], 'other_rmm_total' => rivetRmmScrOtherRmmTotal($ctx)]));
         if (count($vm['scripts']) >= 40) {
             $o .= '<p class="small text-muted">Only the first 40 scripts are offered here.</p>';
         }
@@ -1556,6 +1614,7 @@ function rivetRmmScrScheduleDetailPage(array $vm, array $ctx): string
             . '<a href="/agent/rmm_script_library.php?script_id=' . (int) $s['script_id'] . '#scr-runs">See the jobs under Recent runs of the script</a>'
             . ($s['target']['type'] === 'device' ? ', or on the Jobs tab of the device' : '') . '. Each computer reports when it has run it.</div>';
     }
+    $o .= rivetRmmScrOtherRmmNote($s, $csrf, !empty($perm['admin']), $self . '?schedule_id=' . $id);
     $cur = (int) ($vm['script']['current_version'] ?? 0);
     $params = (array) $s['params'];
     $pv = [];

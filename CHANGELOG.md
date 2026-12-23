@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Scripts on computers another RMM manages:** "Run now" and scripts you start now run on them, and each schedule has "Include computers managed by another RMM" (on for new schedules). **Schedules you already have keep it off:** open Script schedules and press "Include them". Patching and software installs stay off for those computers. Run the database update.
 - **Debug page, Database Structure Comparison:** it compares with the schema of this release. It compared with `db.sql`, the old starting snapshot setup updates from, and so listed about 200 differences on a correct database.
 - **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.
 - **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and docs/KEY_MANAGEMENT.md says what to keep until it can be repaired. If you have ever retired a key, look at that page after updating.

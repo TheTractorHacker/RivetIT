@@ -121,7 +121,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if ($skipped > 0) {
             $msg .= ' ' . $skipped . ' skipped' . (!empty($d['errors'][0]) ? ': ' . implode('; ', array_map('strval', array_slice((array) $d['errors'], 0, 3))) : '.');
         }
-        rivetRmmAutoDone($r, $msg, $ret);
+        rivetRmmAutoDone($r, $msg . rivetRmmScrOtherRmmSentence($d), $ret);
 
     case 'save_schedule':
         $sid = $id('schedule_id');
@@ -134,7 +134,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         $sc = rivetRmmAutoReadScope('tgt', RIVET_RMM_SCR_TARGETS);
         $paramVals = rivetRmmScrReadParams($schema);
         $body = ['name' => rivetRmmAutoStr('name', 200), 'library_script_id' => $scriptId, 'params' => (object) $paramVals, 'target' => ['type' => $sc['type'], 'id' => $sc['id']],
-            'overlap' => rivetRmmAutoStr('overlap', 8), 'jitter_s' => max(0, ($id('jitter_min')) * 60), 'enabled' => !empty($_POST['enabled']), 'confirm' => !empty($_POST['confirm'])] + rivetRmmExecReadPost();
+            'overlap' => rivetRmmAutoStr('overlap', 8), 'jitter_s' => max(0, ($id('jitter_min')) * 60), 'enabled' => !empty($_POST['enabled']), 'include_other_rmm' => !empty($_POST['include_other_rmm']), 'confirm' => !empty($_POST['confirm'])] + rivetRmmExecReadPost();
         if ($ver > 0) {
             $body['script_version'] = $ver;
         }
@@ -158,7 +158,7 @@ switch (rivetRmmAutoStr('action', 40)) {
             }
         }
         $draft = ['name' => $body['name'], 'script_id' => $scriptId, 'script_version' => $ver, 'params' => $keep, 'target' => $body['target'], 'jitter_s' => $body['jitter_s'], 'overlap' => $body['overlap'],
-            'expires_s' => $body['expires_s'] ?? null, 'timeout_s' => $body['timeout_s'] ?? null, 'enabled' => $body['enabled'], 'when_form' => $whenForm];
+            'expires_s' => $body['expires_s'] ?? null, 'timeout_s' => $body['timeout_s'] ?? null, 'enabled' => $body['enabled'], 'include_other_rmm' => $body['include_other_rmm'], 'when_form' => $whenForm];
         $formUrl = $sid > 0 ? '/agent/rmm_schedules.php?schedule_id=' . $sid . '&edit=1' : '/agent/rmm_schedules.php?new=1';
         if (!$tm['ok']) {
             $_SESSION['rmm_scr_sched_draft'] = ['schedule_id' => $sid, 'draft' => $draft];
@@ -186,7 +186,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if (($r['data']['state'] ?? '') === 'pending_approval') {
             rivetRmmAutoDone($r, 'Schedule saved. It does not run until a second person approves it (it is waiting under Approvals).', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
-        rivetRmmAutoDone($r, 'Schedule saved.', '/agent/rmm_schedules.php?schedule_id=' . $nid);
+        rivetRmmAutoDone($r, 'Schedule saved.' . rivetRmmScrOtherRmmSentence((array) $r['data']), '/agent/rmm_schedules.php?schedule_id=' . $nid);
 
     case 'run_schedule_now':
         // Administrators only, like the other actions on a schedule. Runs the PINNED version with the schedule's own parameters, target, execution context and
@@ -234,7 +234,7 @@ switch (rivetRmmAutoStr('action', 40)) {
         if ($skipped > 0) {
             $msg .= ' ' . $skipped . ' skipped' . (!empty($d['errors'][0]) ? ': ' . implode('; ', array_map('strval', array_slice((array) $d['errors'], 0, 3))) : '.');
         }
-        rivetRmmAutoDone($r, $msg . $waitNote, $ranUrl);
+        rivetRmmAutoDone($r, $msg . rivetRmmScrOtherRmmSentence($d) . $waitNote, $ranUrl);
 
     case 'schedule_newest_version':
         // The normal save of a schedule with only the version changed: Core decides about approval again, asks for the explicit confirmation of a destructive
@@ -265,6 +265,22 @@ switch (rivetRmmAutoStr('action', 40)) {
             rivetRmmAutoDone($r, 'The schedule now uses version ' . $newest . '. It does not run until a second person approves it (it is waiting under Approvals).', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
         }
         rivetRmmAutoDone($r, 'The schedule now uses version ' . $newest . '.', $back);
+
+    case 'include_other_rmm':
+        // "Include them": only this setting of the schedule changes; Core decides about approval again
+        $sid = $id('schedule_id');
+        $back = $ret;
+        if (!$ctx['perm']['admin']) {
+            rivetRmmAutoDone(['ok' => false, 'status' => 403, 'error' => 'Only administrators can change a schedule.'], '', $back);
+        }
+        $r = $api('PATCH', ['schedules', $sid], [], ['include_other_rmm' => true]);
+        if (!$r['ok']) {
+            rivetRmmAutoDone($r, '', $back);
+        }
+        if (($r['data']['state'] ?? '') === 'pending_approval') {
+            rivetRmmAutoDone($r, 'Saved. The schedule does not run until a second person approves it (it is waiting under Approvals).', $approvalsUrl((int) ($r['data']['approval_id'] ?? 0)));
+        }
+        rivetRmmAutoDone($r, 'The schedule now includes computers managed by another RMM.', $back);
 
     case 'toggle_schedule':
         $on = ($_POST['enabled'] ?? '') === '1';

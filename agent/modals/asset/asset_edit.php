@@ -280,7 +280,7 @@ ob_start();
                         <input class="form-check-input" type="checkbox" role="switch" id="asset-edit-automation-disabled" data-device-id="<?= (int) $rmm_automation_device_id ?>"<?= $rmm_automation_disabled ? ' checked' : '' ?>>
                         <label class="form-check-label" for="asset-edit-automation-disabled">Another tool already manages this device (RMM)</label>
                     </div>
-                    <div class="form-text" id="asset-edit-automation-help">Turns off this device's scheduled scripts and scheduled patch installs, so a different RMM or patch agent already on it and RivetCore's own automation never fight. Monitoring, inventory, patch scanning/compliance and running a script or installing a patch right now are unaffected. Saves immediately.</div>
+                    <div class="form-text" id="asset-edit-automation-help">Turns off scheduled patch installs, software deployment and other automatic changes on this device. Scripts you run or schedule still run (each schedule has its own setting). Saves immediately.</div>
                 </div>
                 <?php } ?>
 
