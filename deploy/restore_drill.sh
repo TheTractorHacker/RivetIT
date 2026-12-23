@@ -106,23 +106,31 @@ drill_fail() {   # record "this archive cannot be restored" as the drill result 
     exit 1
 }
 
-# 2. checksum file
+# 2. root's own copy of the archive, in a private directory (shredded by the shared EXIT trap). Everything below reads that copy: the name in
+# DEST can be given to another file at any moment.
+WORK="$(mktemp -d)"; chmod 700 "${WORK}"; register_tmpfile "${WORK}"
+OWN="${WORK}/archive.enc"
+rivetit_safe_copy "${BACKUP_FILE}" "${OWN}" || drill_fail "${NAME} could not be copied safely (see above)"
+
+# checksum file
 if [[ -f "${BACKUP_FILE}.sha256" ]]; then
     want="$(rivetit_safe_read_file "${BACKUP_FILE}.sha256" 4096 | awk '{print $1}')" || drill_fail "${NAME}.sha256 is not a plain regular file (a symlink, FIFO or device was planted there)"
-    got="$(sha256sum "${BACKUP_FILE}" | awk '{print $1}')"
+    got="$(sha256sum "${OWN}" | awk '{print $1}')"
     [[ "${want}" == "${got}" ]] || drill_fail "${NAME} does not match its .sha256 checksum file (the archive is damaged or was altered)"
     success "Checksum matches ${NAME}.sha256"
 else
     warn "No ${NAME}.sha256 checksum file (archives from before the checksum step have none)."
 fi
 
-# 3. decrypt + unpack into a private directory (shredded by the shared EXIT trap)
-WORK="$(mktemp -d)"; chmod 700 "${WORK}"; register_tmpfile "${WORK}"
+# 3. decrypt + unpack
 COMBINED="${WORK}/combined.tar.gz"
 # IT-DS-8: the archive's HMAC is verified before anything is decrypted (old-format archives only with --allow-unauthenticated).
-if ! aeerr="$(rivetit_ae_decrypt "${BACKUP_FILE}" "${PASSPHRASE_FILE}" "${WORK}" "${ALLOW_UNAUTH}" 2>&1)" || ! tar -tzf "${COMBINED}" >/dev/null 2>&1; then
+if ! aeerr="$(rivetit_ae_decrypt "${OWN}" "${PASSPHRASE_FILE}" "${WORK}" "${ALLOW_UNAUTH}" 2>&1)" || ! tar -tzf "${COMBINED}" >/dev/null 2>&1; then
+    aeerr="${aeerr//"${OWN}"/${NAME}}"
     drill_fail "${NAME} could not be authenticated, decrypted and unpacked: ${aeerr:-damaged archive}"
 fi
+aeerr="${aeerr//"${OWN}"/${NAME}}"
+rm -f -- "${OWN}"
 [[ -z "${aeerr}" ]] || warn "${aeerr}"
 ( rivetit_check_archive "${COMBINED}" ) || drill_fail "${NAME} did not pass the restore input checks (see above)"
 UNPACKED="${WORK}/unpacked"; mkdir -p "${UNPACKED}"

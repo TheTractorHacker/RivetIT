@@ -597,15 +597,17 @@ GRANT ${dplist} ON ${q}.* TO '${du}'@'${dh}';
     printf '%s' "${_PREFLIGHT_CTL_DIR}/acct.cnf"
 }
 
-# rivetit_safety_backup_verdict <backup.sh exit status> [strict 0|1]: IT-RT15. What a restore tool does with the exit status of its pre-restore safety backup.
+# (7 = uploads/ is not in the safety backup: accepted, with "warn", only when the caller says its restore leaves uploads/ alone and not strict.)
+# rivetit_safety_backup_verdict <backup.sh exit status> [strict 0|1] [uploads untouched 0|1]: IT-RT15. What a restore tool does with the exit status of its pre-restore safety backup.
 # Prints "ok" (0), "warn" (the archive was written but backup.sh has a complaint: 3 off-site copy failed, 4 no table snapshot, 5 the restore tools would refuse the
 # archive's dump, 6 the dump check did not complete) or "fail" (nothing usable was written). A refused dump check must NOT stop a restore: the safety archive still
 # holds the data, and the restore may be exactly what repairs the problem. With strict=1 (the operator's explicit --strict-safety-backup) 3-6 fail as before.
 rivetit_safety_backup_verdict() {
-    local rc="$1" strict="${2:-0}"
+    local rc="$1" strict="${2:-0}" untouched="${3:-0}"
     case "${rc}" in
         0) printf 'ok' ;;
         3|4|5|6) if [[ "${strict}" == "1" ]]; then printf 'fail'; else printf 'warn'; fi ;;
+        7) if [[ "${untouched}" == "1" && "${strict}" != "1" ]]; then printf 'warn'; else printf 'fail'; fi ;;
         *) printf 'fail' ;;
     esac
 }
@@ -1724,6 +1726,53 @@ rivetit_safe_read_file() {
     cat -- "${out}"; rm -f "${out}"
 }
 
+# rivetit_safe_copy SRC DEST: root's own copy of a file that sits in a folder the web user can write. Same rules as rivetit_safe_read_file (a
+# plain file with one hard link, never opened through a link, the same file before and after), without a size limit.
+rivetit_safe_copy() {
+    local p="$1" out="$2" before after
+    [[ ! -L "${p}" ]] || { echo "'${p}' is a symlink; refusing to follow it as root." >&2; return 1; }
+    before="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null)" || { echo "'${p}' does not exist." >&2; return 1; }
+    [[ "${before}" == "regular file|"* || "${before}" == "regular empty file|"* ]] || { echo "'${p}' is not a regular file; refusing to open it as root." >&2; return 1; }
+    [[ "${before%:*}" == *:1 ]] || { echo "'${p}' has more than one hard link; refusing it." >&2; return 1; }
+    ( umask 077; timeout 3600 dd if="${p}" of="${out}" bs=1M iflag=nofollow,nonblock,fullblock status=none ) 2>/dev/null || { rm -f -- "${out}"; echo "'${p}' could not be copied." >&2; return 1; }
+    after="$(stat -c '%F|%d:%i:%h:%s' -- "${p}" 2>/dev/null || true)"
+    [[ "${after}" == "${before}" && ! -L "${p}" ]] || { rm -f -- "${out}"; echo "'${p}' changed or was replaced while being copied." >&2; return 1; }
+}
+
+# rivetit_in_dir APP DIR CMD...: run CMD inside DIR, making the folders that are missing. Below APP (which the web user writes) every step
+# refuses a link and checks that it entered the folder it looked at, so nothing is created or removed anywhere else. CMD works by plain names.
+# Returns 1 when DIR cannot be used that way.
+rivetit_in_dir() {
+    local app="${1%/}" dir="$2"; shift 2
+    while [[ "${dir}" == */ && "${dir}" != "/" ]]; do dir="${dir%/}"; done
+    (
+        if [[ -n "${app}" && "${dir}" == "${app}"/* ]]; then
+            cd -P -- "${app}" || exit 1
+            rest="${dir#"${app}"/}"
+        else
+            mkdir -p -- "$(dirname -- "${dir}")" && cd -P -- "$(dirname -- "${dir}")" || exit 1
+            rest="$(basename -- "${dir}")"
+        fi
+        IFS=/ read -r -a parts <<< "${rest}"
+        for part in "${parts[@]}"; do
+            [[ -n "${part}" ]] || continue
+            [[ "${part}" != ".." ]] || exit 1
+            [[ -e "./${part}" || -L "./${part}" ]] || mkdir -- "./${part}" 2>/dev/null || true
+            pin="$(stat -c '%F|%d:%i' -- "./${part}" 2>/dev/null)"
+            [[ "${pin}" == "directory|"* ]] || exit 1
+            cd -P -- "./${part}" || exit 1
+            [[ "$(stat -c '%F|%d:%i' -- .)" == "${pin}" ]] || exit 1
+        done
+        "$@"
+    )
+}
+
+# rivetit_by_name CMD...: for rivetit_in_dir: CMD sees the folder it is in as DEST (DEST_SHOWN keeps the path for messages).
+rivetit_by_name() {
+    local DEST_SHOWN="${DEST}" DEST=.
+    "$@"
+}
+
 # rivetit_stage_root (IT-DS-twin-R11 follow-up): the directory root stages backups in. It lives in a root-owned place the web user cannot write
 # (<tooling root>/stage when the tooling root is root-protected, else /var/lib/rivetit/stage; created root:root 0711 when missing) and is checked
 # with rivetit_path_trusted on every use. Staging inside the web-writable backups/ directory let the web user rename or replace the (root-owned)
@@ -1912,6 +1961,11 @@ rivetit_uploads_owner_problem() {
         echo "${other} is a folder of another account, so the web server account ${user} cannot replace what is in it: ${way}"
         return 0
     fi
+    other="$(as_app_user "$1" find -P "${up}" '(' -type d '(' '!' -readable -o '!' -executable ')' -o -type f '!' -readable ')' -print -quit 2>/dev/null || true)"
+    if [[ -n "${other}" ]]; then
+        echo "${other} cannot be read by the web server account ${user}: give it back to that account (owner and read permission), or ${way}"
+        return 0
+    fi
     command -v lsattr >/dev/null 2>&1 || return 0
     other="$(as_app_user "$1" lsattr -R -a "${up}" 2>/dev/null | awk '$1 ~ /^[-A-Za-z]+$/ && $1 ~ /[ia]/ { sub(/^[^ ]+ +/, ""); if ($0 !~ /\/\.\.$/) { print; exit } }' || true)"
     [[ -z "${other}" ]] || echo "${other} is marked immutable or append-only (lsattr shows it), so it cannot be replaced: clear that mark, or ${way}"
@@ -1944,9 +1998,11 @@ rivetit_sync_uploads() {
     fi
     info "Restoring uploads into ${up}${wu:+ as ${wu}}: the old content is removed, then the backup's files are copied..."
     as_app_user "${app}" find -P "${up}/" -type d -user "${wu:-$(id -un)}" -exec chmod u+rwx {} + 2>/dev/null || true
-    as_app_user "${app}" find -P "${up}/" -mindepth 1 -delete || removed=$?
-    # the guard files before any file
+    # The guard files go in first, and the delete leaves the .htaccess of uploads/ and of the private folders in place: none is ever missing.
     rivetit_guards_now "${app}"
+    as_app_user "${app}" sh -c 'cd -P -- "$1" || exit 1
+        find -P . -mindepth 1 ! -type d ! \( -type f -name .htaccess \( -path ./.htaccess -o -path "./kb/*" -o -path "./training/*" -o -path "./task_attachments/*" \) \) -delete || exit 1
+        find -P . -mindepth 1 -depth -type d -empty -delete' sh "${up}" || removed=$?
     # D770/F660 = the 750/640 base plus the group write install.sh gives uploads/
     as_app_user "${app}" rsync -rlptD --safe-links --no-owner --no-group --chmod=D770,F660 "${stage}/uploads/" "${up}/" || copied=$?
     # back to root before anything is cleaned up
@@ -2112,7 +2168,7 @@ rivetit_prepare_upload_tool() {
 RIVETIT_KEPT_HTACCESS=""
 rivetit_keep_old_htaccess() {
     local file="$1/uploads/.htaccess" dir
-    [[ -f "${file}" && ! -L "${file}" ]] || return 0
+    [[ -f "${file}" && ! -L "${file}" && -n "${LOG_FILE:-}" ]] || return 0
     dir="${LOG_FILE%.log}-kept/$(date -u +%Y%m%dT%H%M%SZ)-$$"
     ( umask 077; mkdir -p -- "${dir}" && as_app_user "$1" timeout 10 head -c 1048576 -- "${file}" > "${dir}/uploads.htaccess" ) \
         || die "Cannot keep a copy of ${file} in ${dir}. Nothing was changed."
@@ -2171,7 +2227,8 @@ rivetit_write_upload_guards() {
 # --config-only or is this instance's original one, so a plain sed
 # substitution is safe here without needing config.php's own PHP parser.
 apply_settings_enc_key() {
-    local config_file="$1" key="$2"
+    local config_file="$1" key="$2" app
+    local -a writer=()
     if [[ -z "${key}" ]]; then
         return 0
     fi
@@ -2179,7 +2236,13 @@ apply_settings_enc_key() {
     # (IT-DS-twin-RR4) root rewrites this file in a directory the web user owns: never through a symlink or an aliased hard link.
     [[ ! -L "${config_file}" && -f "${config_file}" ]] || die "Refusing to rewrite ${config_file}: it is a symlink or not a regular file (root will not follow it)."
     [[ "$(stat -c '%h' -- "${config_file}")" == "1" ]] || die "Refusing to rewrite ${config_file}: it has more than one hard link."
-    if ! grep -q '^\$config_settings_enc_key = ' "${config_file}"; then
+    # Where the web user can write the folder (a standard install), it does the reading and the rewrite: names there can change at any moment.
+    app="$(dirname -- "${config_file}")"
+    if as_app_user "${app}" test -w "${app}"; then
+        writer=(as_app_user "${app}")
+        "${writer[@]}" test -r "${config_file}" || die "The web server account cannot read ${config_file}. Give it back to that account, then run the restore again."
+    fi
+    if ! "${writer[@]}" grep -q '^\$config_settings_enc_key = ' "${config_file}"; then
         warn "${config_file} has no \$config_settings_enc_key line to replace; leaving it untouched. This instance's config.php may predate that setting — investigate before trusting restored SMTP/IMAP/RMM/webhook secrets."
         return 0
     fi
@@ -2191,7 +2254,10 @@ apply_settings_enc_key() {
     fi
 
     info "Applying the backup's settings-encryption key to ${config_file}..."
-    sed -i "s/^\\\$config_settings_enc_key = '.*';\$/\\\$config_settings_enc_key = '${key}';/" "${config_file}"
+    # the script and the key go over stdin, never on a command line
+    printf '%s\n' "s/^\\\$config_settings_enc_key = '.*';\$/\\\$config_settings_enc_key = '${key}';/" | "${writer[@]}" sed -i -f - -- "${config_file}" \
+        || die "Could not write the settings-encryption key into ${config_file}."
+    printf '%s\n' "${key}" | "${writer[@]}" grep -qF -f - -- "${config_file}" || die "The settings-encryption key is not in ${config_file} after the rewrite."
     success "config_settings_enc_key restored from the backup's manifest — SMTP/IMAP passwords, RMM/webhook secrets, and the wrapped vault master key should now decrypt normally."
 }
 
