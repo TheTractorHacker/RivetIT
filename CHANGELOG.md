@@ -6,6 +6,7 @@ continues unchanged.
 
 ## [Unreleased]
 - **RivetIT needs MariaDB 10.6 or newer:** on MySQL, setup, `deploy/install.sh`, the Update page, `deploy/update.sh` and `update_cli.php` now refuse with the reason before anything changes, instead of stopping part way through the database update. If you run on MySQL, stay on your version and see docs/DEPLOYMENT.md, "RivetIT needs MariaDB". The update to this release itself is run by the old updater, which fetches the files before the database step is refused; the message says how to go back.
+- **Debug page, Database Structure Comparison:** it compares with the schema of this release. It compared with `db.sql`, the old starting snapshot setup updates from, and so listed about 200 differences on a correct database.
 - **Stored values that cannot be read** (their key is missing): the license key, the Comet webhook secret and the login key secret fields now say so, and saving the form with the field empty keeps the stored value. Before, saving overwrote it.
 - **Encryption keys:** the Security page and a nightly alert now say when a stored secret names a key that is not in the key file, and docs/KEY_MANAGEMENT.md says what to keep until it can be repaired. If you have ever retired a key, look at that page after updating.
 - **Encryption keys:** new server tool `deploy/keys.sh` creates, adds, activates and retires keys without running application code as root. It keeps a copy of the previous file, puts it back if the app can no longer open a stored secret, and prints no key.
