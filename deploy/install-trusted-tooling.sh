@@ -184,9 +184,9 @@ mv "${DEST}/deploy.new" "${DEST}/deploy"; rm -rf "${DEST}/deploy.old"
 fi_sources=0
 for f in "${RIVETIT_TOOL_SOURCES[@]}"; do
     from="$(dirname "${SRC}")/${f}"
-    if [[ -f "${from}" && ! -L "${from}" ]]; then install -d -m 0755 "${DEST}/src/Ops"; install -m 0644 -- "${from}" "${DEST}/${f}"; else fi_sources=1; fi
+    if [[ -f "${from}" && ! -L "${from}" ]]; then install -d -m 0755 "${DEST}/src/Ops"; install -m 0644 -- "${from}" "${DEST}/${f}"; else rm -f -- "${DEST:?}/${f}"; fi_sources=1; fi
 done
-[[ "${fi_sources}" -eq 0 || -f "${DEST}/src/Ops/WebRoutesConverter.php" || "${SRC}" == "${DEST}/deploy" ]] || echo "NOTE: ${f%/*} is not next to this copy of deploy/: apply-web-routes.sh cannot run until the tools are refreshed."
+[[ "${fi_sources}" -eq 0 || "${SRC}" == "${DEST}/deploy" ]] || echo "NOTE: ${f%/*} is not next to this copy of deploy/: apply-web-routes.sh cannot run until the tools are refreshed."
 fi
 # Root-only staging area for backups (IT-DS-twin-R11 follow-up): the web user cannot write it. 0711: traversable, names are random.
 install -d -m 0711 "${DEST}/stage"

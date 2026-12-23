@@ -658,7 +658,7 @@ installs the shared routes file, runs `nginx -t`, reloads only if it passes and 
 otherwise. Nothing from the app tree runs as root (the PHP analysis is dropped to the unprivileged user, and
 root validates its output strictly), and a human confirms the diff (`y/N`, or `--yes-diff-sha <hash>` from a
 `--dry-run`). Idempotent; `--dry-run` shows a diff, `--check` exits 2 when out of date. `update.sh` only
-checks (dry run, from a root-owned copy) and prints the command; `--install-root-copy` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
+checks (dry run, from a root-owned copy) and prints the command; `install-trusted-tooling.sh` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
 
 ```bash
 sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)

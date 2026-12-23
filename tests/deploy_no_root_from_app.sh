@@ -15,4 +15,15 @@ for f in deploy/*.sh; do
     if [[ -n "$g" && ( -z "$s" || "$g" -lt "$s" ) && "$(sed -n '/^# root-location-check/,/^fi$/p' "$f")" == "$ref" ]]; then :; else echo "FAIL  $f: no identical folder check before it sources anything"; fail=1; fi
 done
 [[ $fail -ne 0 ]] || echo "PASS  every script checks its folder first"
+# the routes tool has one root-owned copy, the one the tool installer makes; the old second way of making one is gone
+T="$(mktemp -d)"; trap 'rm -rf "${T:?}"' EXIT
+out="$(bash deploy/apply-web-routes.sh --root-copy-dir "$T/r" --install-root-copy 2>&1)"; rc=$?
+out2="$(bash deploy/apply-web-routes.sh --install-root-copy --yes 2>&1)"; rc2=$?
+if [[ $rc -ne 0 && $rc2 -ne 0 && ! -e "$T/r" && "$out2" == *"was removed; nothing was changed"*"Running the server tools as root"* ]]; then echo "PASS  --install-root-copy changes nothing and points to the docs"; else echo "FAIL  --install-root-copy: rc=$rc/$rc2 $out2"; fail=1; fi
+# a copy the old option made is replaced by the tool installer, file for file
+files=(deploy/apply-web-routes.sh deploy/lib/web_routes_tool.php deploy/templates/rivetit-locations.conf src/Ops/NginxConf.php src/Ops/WebRoutes.php src/Ops/WebRoutesConverter.php)
+for f in "${files[@]}"; do mkdir -p "$T/d/$(dirname "$f")"; echo OLD > "$T/d/$f"; done
+RIVETIT_TRUST_TEST_NONROOT=1 RIVETIT_TRUSTED_DIR="$T/d" bash deploy/install-trusted-tooling.sh --src="$PWD/deploy" --dest="$T/d" >"$T/log" 2>&1
+same=1; for f in "${files[@]}"; do cmp -s "$f" "$T/d/$f" || { same=0; echo "  still old: $f"; }; done
+if [[ $same -eq 1 ]]; then echo "PASS  the installer replaces every file of an old copy"; else echo "FAIL  an old copy survives the installer"; tail -n 5 "$T/log"; fail=1; fi
 exit $fail

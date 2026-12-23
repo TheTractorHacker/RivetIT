@@ -558,10 +558,11 @@ apply_web_routes() {
         return 0
     fi
     cmd="sudo ${RIVETIT_TRUSTED_DIR}/deploy/apply-web-routes.sh --domain ${domain} --dry-run"
-    # A root-owned copy (apply-web-routes.sh --install-root-copy) or a root-owned checkout may be run; a web-writable one may not.
+    # The root-owned copy of the tools or a root-owned checkout may be run; a web-writable one may not. lib/common.sh: only a full
+    # install counts, not the few files an older release could copy there by themselves.
     for cand in /usr/local/lib/rivetit "${APP_DIR}"; do
         untrusted=""
-        for f in deploy/apply-web-routes.sh deploy/lib/web_routes_tool.php src/Ops/NginxConf.php src/Ops/WebRoutes.php src/Ops/WebRoutesConverter.php deploy/templates/rivetit-locations.conf; do
+        for f in deploy/apply-web-routes.sh deploy/lib/common.sh deploy/lib/web_routes_tool.php src/Ops/NginxConf.php src/Ops/WebRoutes.php src/Ops/WebRoutesConverter.php deploy/templates/rivetit-locations.conf; do
             if ! why="$(rivetit_path_trusted "${cand}/${f}")"; then untrusted="${why}"; break; fi
         done
         if [[ -z "${untrusted}" ]]; then script="${cand}/deploy/apply-web-routes.sh"; break; fi
@@ -569,7 +570,7 @@ apply_web_routes() {
     if [[ "$(id -u)" -ne 0 || -z "${script}" ]]; then
         warn "Web server routes were NOT applied by this update (on purpose: ${untrusted:-not running as root}). A release may add routes; review and apply them with:"
         warn "    ${cmd}"
-        warn "  (then the --yes-diff-sha command it prints). To make this automatic-to-review, install a root-owned copy once, from a fresh download made by root: <clone>/deploy/apply-web-routes.sh --install-root-copy"
+        warn "  (then the --yes-diff-sha command it prints). To have updates check this by themselves, install the root-owned copy of the tools: docs/DEPLOYMENT.md, Running the server tools as root."
         return 0
     fi
     announce "Checking the web server routes with the root-owned tool (dry run, nothing is changed)."
