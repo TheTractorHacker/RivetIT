@@ -334,7 +334,14 @@ $changelog_link = APP_CHANGELOG_URL !== ''
     <?php if ($route_hint !== null) { ?>
         <div class="alert alert-warning mb-3">
             <strong>Web server routes need attention.</strong> <?= $h($route_hint) ?>
-            <div class="small mt-1">It backs up the nginx files it changes and reloads nginx only if the test passes. <a href="/admin/server_tasks.php" class="alert-link">Server status</a> has the details.</div>
+            <?php if ($route_check->command() === '') {
+                require_once __DIR__ . '/../includes/update_checks.php';
+                $route_web_user = function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'www-data'; ?>
+                <div class="small mt-1">Install the server tools first, in a root shell (umask 022), then delete the downloaded folder:</div>
+                <pre class="small mb-0"><?= $h(trustedToolingCommands($route_web_user, (string) realpath(__DIR__ . '/..'))) ?></pre>
+            <?php } else { ?>
+                <div class="small mt-1">It backs up the nginx files it changes and reloads nginx only if the test passes. <a href="/admin/server_tasks.php" class="alert-link">Server status</a> has the details.</div>
+            <?php } ?>
         </div>
     <?php } ?>
 

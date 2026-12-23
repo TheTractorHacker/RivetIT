@@ -62,7 +62,8 @@ fi
 #                               box is critically low on disk space.
 #   --strict-safety-backup       Stop (as before) when the safety backup was written but backup.sh
 #                               reports a problem with it (exit 3-6, e.g. 5 = its database dump
-#                               would be refused). Default: warn loudly and go on.
+#                               would be refused; 7 = uploads/ not in it, which is otherwise accepted
+#                               only when --backup holds no uploads/). Default: warn loudly and go on.
 #   --unattended                 Cron-friendly: output goes to
 #                               /var/log/itflow-restore.log only. Without
 #                               this flag, output goes to both the terminal
@@ -148,7 +149,7 @@ Options:
                               current state before overwriting it.
   --strict-safety-backup      Stop the restore when the safety backup was written but backup.sh
                               reports a problem with it (exit 3-6, e.g. 5 = its database dump would
-                              be refused). Default: warn loudly and go on (the archive is kept).
+                              be refused, or 7 = uploads/ not in it). Default: warn loudly and go on (the archive is kept).
   --skip-test-import           Do not test-import the dump on an isolated database server before touching the
                               target. Default: a private temporary server is started for it (or the one named
                               by RIVETIT_RESTORE_SCRATCH_DEFAULTS), so a dump that passes the statement check
@@ -263,11 +264,15 @@ run_pre_restore_backup() {
     fi
 
     announce "Taking a safety backup of ${APP_DIR}'s CURRENT state via deploy/backup.sh before overwriting anything."
-    local brc=0 verdict
+    local brc=0 verdict untouched=0
+    # a backup without uploads/ means this restore replaces the database only
+    [[ -z "${EXTRACT_DIR:-}" || -e "${EXTRACT_DIR}/uploads" || -L "${EXTRACT_DIR}/uploads" ]] || untouched=1
     "${SCRIPT_DIR}/backup.sh" --app-dir="${APP_DIR}" --passphrase-file="${PASSPHRASE_FILE}" --no-retention || brc=$?
-    verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}")"
+    verdict="$(rivetit_safety_backup_verdict "${brc}" "${STRICT_SAFETY_BACKUP}" "${untouched}")"
     if [[ "${verdict}" == "fail" ]]; then
         die "Pre-restore safety backup failed (deploy/backup.sh exited ${brc}; see its output above). Aborting the restore entirely; ${APP_DIR} was NOT touched. Fix the backup failure, or re-run with --no-pre-restore-backup-confirmed if you accept the risk, and try again."
+    elif [[ "${verdict}" == "warn" && "${brc}" -eq 7 ]]; then
+        warn "The pre-restore safety backup holds the database only: uploads/ is not in it (see above). This restore does not change uploads/, so it goes on."
     elif [[ "${verdict}" == "warn" ]]; then
         # IT-RT15: the archive was written; its dump is probably not restorable by these tools (5/6), but the restore may be the very thing that replaces that database. Go on, loudly.
         warn "The pre-restore safety backup was written but deploy/backup.sh exited ${brc} (5 = the restore tools would refuse its database dump, 6 = that check did not complete, 4 = no table snapshot, 3 = off-site copy failed). Continuing with the restore; treat that safety archive as possibly NOT restorable. Re-run with --strict-safety-backup to stop in this case."
