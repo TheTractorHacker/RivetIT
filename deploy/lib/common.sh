@@ -1027,7 +1027,7 @@ rivetit_extract_deploy_from_commit() {
     fi
     local -a G=(env -i "PATH=${PATH}" HOME=/nonexistent GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 LC_ALL=C "GIT_DIR=${tmp}/g" git)
     if ! "${G[@]}" init -q --bare --template= "${tmp}/g" >/dev/null 2>&1; then rm -rf "${tmp}"; error "Could not create a scratch git repository."; return 1; fi
-    if ! "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
+    if ! rivetit_unlocked "${G[@]}" -c transfer.fsckObjects=true -c fetch.fsckObjects=true -c protocol.file.allow=always -c protocol.version=2 \
             fetch -q --no-tags --no-recurse-submodules "${upload[@]}" "file://${repo}" "${sha}" >"${tmp}/fetch.log" 2>&1; then
         rm -rf "${tmp}"; error "Commit ${sha} could not be fetched with verification from ${repo} (missing, or an object does not match its name)."; return 1
     fi
@@ -1063,7 +1063,7 @@ rivetit_tools_lock() {
     exec {RIVETIT_TOOLS_LOCK_FD}<"${d}/tools.lock" || return 0
     flock -s -w 900 "${RIVETIT_TOOLS_LOCK_FD}" || die "The root-owned tools are being refreshed; try again in a minute."
     # update_cli.php and composer run through sudo: they must not inherit the lock either
-    sudo() { ( exec {RIVETIT_TOOLS_LOCK_FD}<&-; exec sudo "$@" ); }
+    sudo() { rivetit_unlocked command sudo "$@"; }
 }
 
 # rivetit_report_refusal CALLER MESSAGE [ARGS...]: a refusal must never be silent (a backup that quietly stops already happened once).
@@ -1318,12 +1318,7 @@ as_app_user() {
         fi
         rm -f "${errf}"
         command -v runuser >/dev/null 2>&1 || die "runuser (util-linux) is required to run application code as ${owner} instead of root."
-        if [[ -n "${RIVETIT_TOOLS_LOCK_FD:-}" ]]; then
-            # the application's code must not inherit the lock: it could keep it, and block every backup and refresh
-            ( exec {RIVETIT_TOOLS_LOCK_FD}<&-; exec runuser -u "${owner}" -- "$@" )
-        else
-            runuser -u "${owner}" -- "$@"
-        fi
+        rivetit_unlocked runuser -u "${owner}" -- "$@"
         return
     fi
     "$@"
@@ -2253,45 +2248,25 @@ _cleanup_tmpfiles() {
 # It has to be set inside the child: the account switch sets the umask anew.
 RIVETIT_UMASK=(sh -c 'umask 022; exec "$@"' sh)
 
+# The parts of .git that hold code or settings: update.sh checks them for a privileged owner, and the installer's report says the same.
+RIVETIT_GIT_CODE_PARTS=(.git/objects .git/refs .git/HEAD)
+
 # rivetit_group_write_shared OWNER: reads NUL-separated paths that have the group write bit; prints the first one where that bit lets
-# someone other than OWNER (or root) write, and nothing when none does. It counts when the group has another member (listed, or through
-# their primary group), when the entry carries a POSIX ACL (the group bits then show only the mask), or when any of that can't be checked.
+# someone other than OWNER (or root) write (lib/group_write_shared.py says when), and nothing when none does.
 rivetit_group_write_shared() {
-    local owner="$1" p
-    if command -v python3 >/dev/null 2>&1; then
-        python3 -I -c '
-import errno, grp, os, pwd, sys
-owner = sys.argv[1]
-paths = [p for p in sys.stdin.buffer.read().split(b"\0") if p]
-primary, cache = {}, {}
-for u in pwd.getpwall():
-    primary.setdefault(u.pw_gid, set()).add(u.pw_name)
-def others(gid):
-    if gid not in cache:
-        try:
-            cache[gid] = bool((set(grp.getgrgid(gid).gr_mem) | primary.get(gid, set())) - {owner, "root"})
-        except KeyError:
-            cache[gid] = True
-    return cache[gid]
-def acl(p):
-    try:
-        return any(n.startswith("system.posix_acl_") for n in os.listxattr(p, follow_symlinks=False))
-    except OSError:
-        return True
-for p in paths:
-    try:
-        shared = others(os.lstat(p).st_gid) or acl(p)
-    except OSError:
-        shared = True
-    if shared:
-        sys.stdout.buffer.write(p)
-        break
-' "${owner}" && return 0
-        echo "(group membership could not be checked)"
-        return 0
-    fi
-    IFS= read -r -d '' p && printf '%s' "${p}"
-    return 0
+    local lib; lib="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/group_write_shared.py"
+    python3 -I "${lib}" "$1" || echo "(group membership could not be checked)"
+}
+
+# rivetit_unlocked CMD...: every switch to another account goes through this. The command gets no handle on the tools' locks: a process
+# it leaves behind could otherwise hold one and block every later backup, restore and update.
+rivetit_unlocked() {
+    ( for _f in /proc/"${BASHPID}"/fd/*; do
+          case "$(readlink -- "${_f}" 2>/dev/null)" in
+              */tools.lock|*/refresh.lock) _n="${_f##*/}"; exec {_n}<&- ;;
+          esac
+      done
+      "$@" )
 }
 
 # ignore_git_filemode APP_DIR [OWNER]: install.sh's set_file_permissions rewrites every file to 640/750, which git sees as

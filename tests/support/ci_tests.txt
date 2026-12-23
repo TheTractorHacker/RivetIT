@@ -48,6 +48,7 @@ tests/deploy_admin_zip_signature_ds8.sh
 tests/deploy_git_perms.sh
 tests/deploy_auto_refresh.sh
 tests/deploy_group_write.sh
+tests/deploy_lock_handles.sh
 tests/deploy_update_owner.sh
 tests/deploy_uploads_swap.sh
 tests/deploy_update_owner_includes.php

@@ -334,7 +334,7 @@ require_owner_code_protected() {
     hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
     [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. It must belong to root or '${owner}' and not be writable by group or others."
     local -a dirs=()
-    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD; do
+    for d in includes src scripts admin agent custom vendor plugins deploy "${RIVETIT_GIT_CODE_PARTS[@]}"; do
         [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}")
     done
     local -a top=( -maxdepth 1 '(' -path "${app}" -o -name '*.php' -o -name 'composer.*' ')' )
@@ -571,7 +571,7 @@ apply_web_routes() {
         return 0
     fi
     announce "Checking the web server routes with the root-owned tool (dry run, nothing is changed)."
-    out="$("${script}" --domain "${domain}" --dry-run 2>&1)" || rc=$?
+    out="$(rivetit_unlocked "${script}" --domain "${domain}" --dry-run 2>&1)" || rc=$?
     printf '%s\n' "${out}"
     if [[ "${rc}" -ne 0 ]]; then
         warn "Web server routes could not be checked (exit ${rc}). The update itself is complete. Look at the message above, then run: ${cmd}"
