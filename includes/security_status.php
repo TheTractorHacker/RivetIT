@@ -257,7 +257,10 @@ function rivetSecJobReason(array $job): string
             foreach (['error', 'detail', 'message', 'reason'] as $k) {
                 $v = is_array($json[$k] ?? null) ? ($json[$k]['message'] ?? $json[$k]['detail'] ?? null) : ($json[$k] ?? null);
                 if (is_string($v) && trim($v) !== '') {
-                    return mb_substr(rivetSecReasonWords(trim($v)), 0, 300);
+                    // ClamAV agents send a code and a sentence ({"error": "restore_incomplete", "message": "..."}): the sentence says what to do
+                    $said = is_string($json['message'] ?? null) ? trim($json['message']) : '';
+
+                    return preg_match('/^[a-z0-9]+(_[a-z0-9]+)+$/D', trim($v)) === 1 && $said !== '' ? mb_substr($said, 0, 300) : mb_substr(trim($v), 0, 160);
                 }
             }
 
@@ -271,17 +274,6 @@ function rivetSecJobReason(array $job): string
     }
 
     return !isset($job['exit_code']) ? 'No reason was reported.' : 'Ended with exit code ' . (int) $job['exit_code'] . '.';
-}
-
-/** A ClamAV reason code Core has words for (for example `restore_incomplete`) as Core's sentence; any other text as it is. */
-function rivetSecReasonWords(string $text): string
-{
-    if (preg_match('/^[a-z0-9]+(_[a-z0-9]+)+$/D', $text) !== 1 || !class_exists(\RivetCore\Security\ClamAv\FindingOutcome::class)) {
-        return $text;
-    }
-    $words = \RivetCore\Security\ClamAv\FindingOutcome::reasonText($text);
-
-    return str_contains($words, '"' . $text . '"') && str_starts_with($words, 'the device reported') ? $text : ucfirst($words);
 }
 
 /** The reasons for the listed jobs (their ids come from Core's history, which has already checked access). @param list<string> $jobIds @return array<string,string> */

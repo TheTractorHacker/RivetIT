@@ -7,17 +7,40 @@ namespace ITFlow\Core\Adapter\Database;
 use RivetCore\Database\DatabaseException;
 use RivetCore\Database\DatabaseInterface;
 use RivetCore\Database\ExecutionResult;
+use RivetCore\Database\TransactionAwareInterface;
 
 /**
  * RivetIT's DatabaseInterface implementation over the application's existing mysqli connection.
  * Reuses the connection from includes/db.php; never opens a second one. Keep behaviour identical to RivetMSP's adapter.
+ *
+ * TransactionAwareInterface: Core's audit writer and its RMM module hold separate adapters on one connection, and RivetIT also opens
+ * transactions directly on mysqli. Without the true answer Core cannot tell that the database ended a transaction, and its own probe
+ * (a nested transaction()) would commit the caller's work.
  */
-final class MysqliDatabaseAdapter implements DatabaseInterface
+final class MysqliDatabaseAdapter implements DatabaseInterface, TransactionAwareInterface
 {
-    private int $depth = 0;
+    /** @var \WeakMap<\mysqli,true>|null connections with a transaction opened by transaction(), shared by every adapter */
+    private static ?\WeakMap $open = null;
 
     public function __construct(private \mysqli $mysqli)
     {
+    }
+
+    public function inTransaction(): ?bool
+    {
+        if (isset(self::$open[$this->mysqli])) {
+            return true;
+        }
+        // accepted outside a transaction, refused with error 1568 inside one (also one opened directly on mysqli)
+        try {
+            if ($this->mysqli->query('SET TRANSACTION READ WRITE') !== false) {
+                return false;
+            }
+        } catch (\mysqli_sql_exception $e) {
+            return (int) $e->getCode() === 1568 ? true : null;
+        }
+
+        return $this->mysqli->errno === 1568 ? true : null;
     }
 
     /** The connection this adapter runs on, for edition code that must write on the same one (same transaction). */
@@ -49,13 +72,14 @@ final class MysqliDatabaseAdapter implements DatabaseInterface
 
     public function transaction(callable $callback): mixed
     {
-        if ($this->depth > 0) {
-            // Nested call joins the outer transaction; no savepoints.
+        if ($this->inTransaction() === true) {
+            // Nested call joins the outer transaction; no savepoints. A BEGIN here would commit what the caller has written.
             return $callback();
         }
 
+        self::$open ??= new \WeakMap();
         $this->guard(fn () => $this->mysqli->begin_transaction());
-        $this->depth = 1;
+        self::$open[$this->mysqli] = true;
         try {
             $value = $callback();
             $this->guard(fn () => $this->mysqli->commit());
@@ -69,7 +93,7 @@ final class MysqliDatabaseAdapter implements DatabaseInterface
             }
             throw $e;
         } finally {
-            $this->depth = 0;
+            unset(self::$open[$this->mysqli]);
         }
     }
 
