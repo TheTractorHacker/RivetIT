@@ -70,10 +70,15 @@ foreach (['include.path' => '/tmp/x', 'credential.helper' => '!sh -c id', 'alias
 
 // 5. ownership / permission / symlink
 $r = $mk('perm');
-chmod("$r/.git/config", 0664);
-$g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'group-writable .git/config refused');
+chmod("$r/.git/config", 0666);
+$g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'world-writable .git/config refused');
 chmod("$r/.git/config", 0644); chmod("$r/.git", 0775);
-$g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'group-writable .git refused');
+// group write counts only when someone else gets it, so what is expected here depends on this account's group
+$g = releaseGitRepoGuard($r);
+$ok(($g !== null) === releaseGroupWriteShared("$r/.git", filegroup("$r/.git"), fileowner("$r/.git")), 'group-writable .git: refused exactly when another account is in the group');
+$ok(releaseGroupWriteShared("$r/.git", 2147480000, fileowner("$r/.git")) === true, 'a group that cannot be looked up counts');
+chmod("$r/.git", 0777);
+$g = releaseGitRepoGuard($r); $ok($g !== null && str_contains($g, 'writable by group or others'), 'world-writable .git refused');
 // no waiver exists any more: the old environment override is ignored, and the refusal names the exact fix
 putenv('RIVETIT_GIT_ALLOW_SHARED_REPO=1');
 $g = releaseGitRepoGuard($r);
