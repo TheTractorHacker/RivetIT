@@ -96,7 +96,7 @@ print_help() {
 RivetIT — restore an encrypted deploy/backup.sh archive
 
 Usage:
-  sudo deploy/restore.sh --app-dir=<path> --backup=<path> \
+  sudo /usr/local/lib/rivetit/deploy/restore.sh --app-dir=<path> --backup=<path> \
       --passphrase-file=<path> --confirm-restore [options]
 
 Required:

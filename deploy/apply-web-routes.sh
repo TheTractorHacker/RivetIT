@@ -4,8 +4,8 @@ set -euo pipefail
 # RivetIT - apply-web-routes.sh: keep the web server's routes (nginx) in step with the app, with ONE command, so nobody
 # ever hand-edits nginx again.
 #
-#   sudo deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run     # read the diff
-#   sudo deploy/apply-web-routes.sh --domain rivetit.example.com --yes-diff-sha <hash printed by the dry run>
+#   sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run     # read the diff
+#   sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --yes-diff-sha <hash printed by the dry run>
 #
 # TRUST MODEL (read this once). This script runs as root, but the app tree it lives in is owned by the web user on most
 # installs, so NOTHING from the app tree is ever executed as root:
@@ -18,7 +18,7 @@ set -euo pipefail
 #   - root then shows you the diff and asks you to confirm it, takes the backup, writes, runs nginx -t, reloads, and rolls
 #     everything back on any failure. This script sources and executes no other file from the app tree.
 # The one thing that must be trustworthy is this script itself. On a box where the app tree is web-writable, install a
-# root-owned copy once and run that:   sudo deploy/apply-web-routes.sh --install-root-copy   (see docs/WEB_ROUTES.md).
+# root-owned copy and run that (docs/DEPLOYMENT.md, "Running the server tools as root"; see also docs/WEB_ROUTES.md).
 #
 # What it does, in order:
 #   1. finds the nginx vhost(s) for the domain (or the ones you name);
@@ -228,10 +228,10 @@ check_self_trust() {
     if [[ "${ALLOW_UNTRUSTED}" -eq 1 ]]; then warn "Running this script although it is not root-protected (${why}), as you asked."; return 0; fi
     if [[ -t 0 && -t 1 ]]; then
         warn "This copy of the script is not root-protected (${why}), so whoever can write there can change what runs as root."
-        warn "Prefer a root-owned copy:  sudo ${SCRIPT_PATH} --install-root-copy   then run ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh"
+        warn "Prefer the root-owned copy: ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh (to make it: docs/DEPLOYMENT.md, Running the server tools as root)."
         return 0
     fi
-    die "Refusing to run unattended from a copy that is not root-protected (${why}). Run: sudo ${SCRIPT_PATH} --install-root-copy, then run ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh. (Or pass --allow-untrusted-script if you have reviewed this file.)"
+    die "Refusing to run unattended from a copy that is not root-protected (${why}). Run ${TRUSTED_COPY_DIR}/deploy/apply-web-routes.sh instead (to make it: docs/DEPLOYMENT.md, Running the server tools as root). (Or pass --allow-untrusted-script if you have reviewed this file.)"
 }
 
 # ---------------------------------------------------------------------------

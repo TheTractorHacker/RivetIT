@@ -50,7 +50,7 @@ RIVETIT_TRUSTED_DIR="${RIVETIT_TRUSTED_DIR:-/usr/local/lib/rivetit}"
 # working tree. (Test hook: RIVETIT_TRUST_TEST_NONROOT=1 with RIVETIT_TEST_AS_ROOT=1 makes a non-root test take the root branch.)
 if [[ "${EUID}" -eq 0 || ( "${RIVETIT_TRUST_TEST_NONROOT:-}" == "1" && "${RIVETIT_TEST_AS_ROOT:-}" == "1" ) ]]; then
     if [[ "$(readlink -f -- "${SCRIPT_DIR}")" != "$(readlink -f -- "${RIVETIT_TRUSTED_DIR}")/deploy" ]]; then
-        _msg="update.sh must be run from the root-owned copy of the deploy tooling, not from ${SCRIPT_DIR}: root would execute files the web user can rewrite. Run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh $*  -- If that copy does not exist yet, install it from a clone you own and have reviewed: sudo <your clone>/deploy/install-trusted-tooling.sh --web-user=www-data --repoint-units (see deploy/README.md)."
+        _msg="update.sh must be run from the root-owned copy of the deploy tooling, not from ${SCRIPT_DIR}: root would execute files the web user can rewrite. Run: sudo ${RIVETIT_TRUSTED_DIR}/deploy/update.sh $*  -- If that copy does not exist yet, install it from a fresh download made by root: docs/DEPLOYMENT.md, Running the server tools as root."
         command -v logger >/dev/null 2>&1 && logger -t rivetit-deploy -p auth.err -- "update: ${_msg}" 2>/dev/null || true
         echo "[FAIL] ${_msg}" >&2
         exit 1
@@ -170,7 +170,7 @@ print_help() {
 RivetIT — safe update wrapper
 
 Usage:
-  sudo deploy/update.sh --app-dir=<path> [options]
+  sudo /usr/local/lib/rivetit/deploy/update.sh --app-dir=<path> [options]
 
 Required:
   --app-dir=<path>            Webroot of the instance to update.
@@ -323,18 +323,17 @@ determine_owner() {
 # owner, be writable by no one else and hold no link (composer's own links in vendor/bin apart). Folders the app writes to (uploads, backups,
 # the audit anchor in config/) are not code. The usual install (everything owned by the unprivileged web user) is not affected.
 require_owner_code_protected() {
-    local app="$1" owner="$2" hit="" odd="" d
+    local app="$1" owner="$2" hit="" d
     if [[ "$(id -u -- "${owner}")" != "0" ]] && ! rivetit_user_sudo_capable "${owner}" >/dev/null; then return 0; fi
     local -a foreign=( '!' -user root '!' -user "${owner}" )
     local -a linked=( -type l '!' -path '*/vendor/bin/*' )
     local -a bad=( '(' '(' "${foreign[@]}" ')' -o '(' '!' -type l -perm -002 ')' -o '(' "${linked[@]}" ')' ')' -print -quit )
     local -a grouped=( '!' -type l -perm -020 -print0 )   # group write counts only when someone else gets it
-    local -a alien=( '(' '(' "${foreign[@]}" ')' -o '(' "${linked[@]}" ')' ')' -print -quit )   # what no permission change can put right
     local parent; parent="$(dirname -- "${app}")"
     hit="$(find "${parent}" -maxdepth 0 '(' '(' "${foreign[@]}" ')' -o '(' -perm /022 '!' -perm -1000 ')' ')' -print)" || die "Refusing to update: could not check ${parent}."
     [[ -z "${hit}" ]] || die "Refusing to update: it would run as '${owner}', which has administrator rights, while the folder ${parent} belongs to another account or is writable by group or others, so the app folder could be swapped. It must belong to root or '${owner}' and not be writable by group or others."
     local -a dirs=()
-    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD; do
+    for d in includes src scripts admin agent custom vendor plugins deploy .git/objects .git/refs .git/HEAD .git/hooks .git/info; do
         [[ ! -e "${app}/${d}" && ! -L "${app}/${d}" ]] || dirs+=("${app}/${d}")
     done
     local -a top=( -maxdepth 1 '(' -path "${app}" -o -name '*.php' -o -name 'composer.*' ')' )
@@ -357,23 +356,7 @@ require_owner_code_protected() {
             || die "Refusing to update: could not check the code in ${app}."
     fi
     [[ -n "${hit}" ]] || return 0
-    local why="Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link)."
-    odd="$(_owner_scan alien)" || die "Refusing to update: could not check the code in ${app}."
-    if [[ -n "${odd}" ]]; then
-        die "${why} $(printf '%q' "${odd}") is a link or belongs to another account. Do not adjust it. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
-    fi
-    # What another account could write inside .git is not repaired in place: it may hold planted settings.
-    local -a code=() gitdirs=()
-    for d in "${dirs[@]}"; do if [[ "${d}" == "${app}/.git/"* ]]; then gitdirs+=("${d}"); else code+=("${d}"); fi; done
-    if [[ ${#gitdirs[@]} -gt 0 && -n "$(find "${gitdirs[@]}" '!' -type l -perm -002 -print -quit)$(find "${gitdirs[@]}" '!' -type l -perm -020 -print0 | rivetit_group_write_shared "${owner}")" ]]; then
-        die "${why} Do not run git there or change its permissions. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
-    fi
-    # Only permissions are wrong (a manual git pull with umask 002): a command that touches nothing but the mode, never through a link.
-    local fix="'!' -type l -perm /022 -exec chmod go-w '{}' +" pre=""
-    [[ ${#code[@]} -eq 0 ]] || pre="sudo find $(printf '%q ' "${code[@]}")-xdev ${fix} && "   # never a find without a folder
-    fix="${pre}sudo find $(printf '%q' "${app}") -xdev -maxdepth 1 '(' -path $(printf '%q' "${app}") -o -name '*.php' -o -name 'composer.*' ')' ${fix}"
-    [[ ! -d "${app}/config" ]] || fix+=" && sudo find $(printf '%q' "${app}/config") -xdev -name '*.php' '!' -type l -perm /022 -exec chmod go-w '{}' +"
-    die "${why} Only permissions are wrong in the code; this puts them right: ${fix}"
+    die "Refusing to update: it would run as '${owner}', which has administrator rights, while $(printf '%q' "${hit}") can be changed by another account (or is a link). Do not run git there or change owners or permissions. See 'When an update refuses the .git folder' in docs/DEPLOYMENT.md."
 }
 
 # IT-DS-twin-R12 / RR2: every git the owner runs here is pinned against the checkout's own config (the web user may share write access to
@@ -387,7 +370,7 @@ GIT_SAFE_ENV=(GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTE
               GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null GIT_CONFIG_KEY_1=core.fsmonitor GIT_CONFIG_VALUE_1=false
               GIT_CONFIG_KEY_2=protocol.ext.allow GIT_CONFIG_VALUE_2=never GIT_CONFIG_KEY_3=core.sshCommand GIT_CONFIG_VALUE_3=ssh
               GIT_CONFIG_KEY_4=credential.helper GIT_CONFIG_VALUE_4=)
-GIT_FORBIDDEN_KEYS_RE='^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$'
+GIT_FORBIDDEN_KEYS_RE='^(diff\.external|include\.path|includeif\..+|core\.(worktree|sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$'
 
 # git_repo_guard APP_DIR OWNER: die unless the checkout's .git is the owner's and protected (IT-DS-twin-RR2). There is no waiver.
 # Reads the config as a plain file: no git runs.

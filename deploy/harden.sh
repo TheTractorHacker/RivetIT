@@ -12,12 +12,12 @@ set -euo pipefail
 # new instance, but it is also meant to be run BY ITSELF, directly, by a
 # company that already has RivetIT running from a manual/older
 # setup and just wants to retrofit this hardening onto it:
-#   sudo deploy/harden.sh                 # box-wide hardening only
-#   sudo deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
+#   sudo /usr/local/lib/rivetit/deploy/harden.sh                 # box-wide hardening only
+#   sudo /usr/local/lib/rivetit/deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
 #       --ssl-cert /etc/ssl/certs/rivetit.example.com.crt \
 #       --ssl-cert-key /etc/ssl/private/rivetit.example.com.key
 #                                          # also (re)render that vhost hardened
-#   sudo deploy/harden.sh --dry-run       # preview every action, change nothing
+#   sudo /usr/local/lib/rivetit/deploy/harden.sh --dry-run       # preview every action, change nothing
 #
 # This script does NOT install nginx, php-fpm, or mariadb-server themselves -
 # it hardens infrastructure that's assumed to already be there (that's
@@ -65,7 +65,7 @@ command -v announce  >/dev/null 2>&1 || announce()  { printf '[!] ACTION: %s\n' 
 # from Preflight below.
 if ! command -v require_root >/dev/null 2>&1; then
     require_root() {
-        [[ "$(id -u)" -eq 0 ]] || die "Must be run as root (sudo deploy/harden.sh ...) - every step here touches system-owned paths (/etc/php, /etc/mysql, /etc/nginx, /etc/fail2ban, ufw, apt)."
+        [[ "$(id -u)" -eq 0 ]] || die "Must be run as root (sudo /usr/local/lib/rivetit/deploy/harden.sh ...) - every step here touches system-owned paths (/etc/php, /etc/mysql, /etc/nginx, /etc/fail2ban, ufw, apt)."
     }
 fi
 if ! command -v detect_os >/dev/null 2>&1; then

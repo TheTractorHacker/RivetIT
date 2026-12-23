@@ -210,7 +210,7 @@ Deployment options:
                             Docker and gives ONE account (rivetit-build) docker group
                             membership, which is root-equivalent for that account.
                             Needs a working https site (not --skip-tls). Can be added
-                            later: sudo deploy/setup-build-host.sh
+                            later: sudo /usr/local/lib/rivetit/deploy/setup-build-host.sh
   --no-build-host            Do not install it and do not ask. Without either flag an
                             interactive run asks [y/N]; an unattended run defaults to
                             no. Environment: RIVETIT_WITH_BUILD_HOST=1 or 0.

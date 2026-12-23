@@ -184,7 +184,7 @@ print_help() {
 RivetIT — restore an admin-panel backup zip (admin/post/backup.php)
 
 Usage:
-  sudo deploy/restore_admin_zip.sh --app-dir=<path> --backup=<path> \
+  sudo /usr/local/lib/rivetit/deploy/restore_admin_zip.sh --app-dir=<path> --backup=<path> \
       --confirm-restore [options]
 
 Required:

@@ -980,7 +980,7 @@ rivetit_bootstrap_root() {
     # the web user(s): the account this script configures and, by default, www-data
     for w in "${web_user}" www-data; do [[ -n "${w}" ]] && id -u -- "${w}" >/dev/null 2>&1 && webuids+=("$(id -u -- "${w}")"); done
     if ! why="$(rivetit_bootstrap_clone_reason "${src}" "${webuids[@]:-}")"; then
-        local msg="Refusing to run as root from ${src}: ${why}. The deploy scripts run as root, so they may only come from a clone owned by root, or by the account that ran sudo, that nobody else (and not the web user) can write. Fix: clone the repository as your own user into a private directory (git clone ... ~/RivetIT) and run it with sudo from there; if the tree is an installed web root, use the root-owned copy instead: sudo ${dest}/deploy/${bn} (install it with: sudo deploy/install-trusted-tooling.sh --web-user=www-data after reviewing the tree)."
+        local msg="Refusing to run as root from ${src}: ${why}. The deploy scripts run as root, so they may only come from a clone owned by root, or by the account that ran sudo, that nobody else (and not the web user) can write. Fix: clone the repository as your own user into a private directory (git clone ... ~/RivetIT) and run it with sudo from there; if the tree is an installed web root, use the root-owned copy instead: sudo ${dest}/deploy/${bn} (install it from a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root): deploy/install-trusted-tooling.sh --web-user=www-data)."
         rivetit_report_refusal "${caller}" "${msg}" "$@"
         die "${msg}"
     fi
@@ -1108,7 +1108,7 @@ require_trusted_tooling() {
                 warn "Running although the tooling is not root-protected (${why}); RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set."
                 return 0
             fi
-            local msg="Refusing to run as root from a tree the web user can modify (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units && sudo systemctl daemon-reload, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}")."
+            local msg="Refusing to run as root from a tree the web user can modify (${why}). From a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root), run deploy/install-trusted-tooling.sh --repoint-units, then systemctl daemon-reload, then use /usr/local/lib/rivetit/deploy/$(basename "${caller:-backup.sh}")."
             if [[ "${RIVETIT_TOOLING_BOOTSTRAP:-}" == "1" ]]; then
                 warn "${msg} (continuing: this script installs the root-owned copy.)"
                 rivetit_report_refusal "${caller}" "WARNING ${msg}" "$@"
@@ -1276,7 +1276,7 @@ rivetit_web_user() {
         u="$(timeout 5 head -c 64 -- "${f}" 2>/dev/null | head -n 1 | tr -d '[:space:]')"
         [[ -n "${u}" ]] && break
     done
-    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user, ${trusted}/web-user and /etc/rivetit/web-user). Run: sudo deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
+    [[ "${u}" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "No root-owned web-user record (looked at ${root}/web-user, ${trusted}/web-user and /etc/rivetit/web-user). From a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root), run deploy/install-trusted-tooling.sh --web-user=NAME (NAME = the account PHP-FPM runs as, e.g. www-data). Refusing to run application code as root."
     [[ "${u}" != "root" ]] || die "The web user resolved to root; refusing to run application code as root."
     id -u -- "${u}" >/dev/null 2>&1 || die "The web user '${u}' does not exist; refusing to run application code as root."
     [[ "$(id -u -- "${u}")" != "0" ]] || die "The web user '${u}' has uid 0; refusing to run application code as root."
@@ -1350,14 +1350,14 @@ rivetit_rmm_script() {
             if [[ "${have}" == "${want}" ]]; then printf '%s' "${dir}/${name}"; return 0; fi
             why="sha256 ${have:-unreadable} does not match the pinned ${want}"
             rivetit_report_refusal "${0:-unknown}" "Refusing to run ${name} as root: ${why}"
-            die "Refusing to run ${name} as root: ${why}. The copy in ${dir} was modified after install; reinstall with sudo deploy/install-trusted-tooling.sh --rmm-from-ref=<commit>."
+            die "Refusing to run ${name} as root: ${why}. The copy in ${dir} was modified after install; reinstall from a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root): deploy/install-trusted-tooling.sh --rmm-from-ref=<commit>."
         fi
     fi
     if [[ "${RIVETIT_ALLOW_UNTRUSTED_TOOLING:-}" == "1" && -f "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}" ]]; then
         warn "No root-owned copy of ${name} (${why}); using the application's copy because RIVETIT_ALLOW_UNTRUSTED_TOOLING=1 was set." >&2
         printf '%s' "${APP_DIR}/vendor/rivet/rivet-core/scripts/${name}"; return 0
     fi
-    die "Refusing to run ${name} as root from the application tree (${why}). Run: sudo deploy/install-trusted-tooling.sh --repoint-units (it installs a root-owned copy in ${dir})."
+    die "Refusing to run ${name} as root from the application tree (${why}). From a fresh download by root (docs/DEPLOYMENT.md, Running the server tools as root), run deploy/install-trusted-tooling.sh --repoint-units (it installs a root-owned copy in ${dir})."
 }
 
 # rivetit_pg_with_env ENV_LINES CMD...: runs CMD with the RMM PostgreSQL connection that pg_dump_env.php (run as the web user) described.

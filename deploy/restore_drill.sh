@@ -15,7 +15,7 @@ set -euo pipefail
 # It never touches the live database, never starts the application against the scratch copy, and runs no sync or cron code.
 #
 # Usage:
-#   sudo deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [--backup=<file>] [--dest=<dir>] [--php=<bin>]
+#   sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [--backup=<file>] [--dest=<dir>] [--php=<bin>]
 # Exit code: that of cron/restore_drill.php (0 pass/warn, 1 fail/error, 2 not configured).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -30,7 +30,7 @@ print_help() {
     cat <<'HELP'
 RivetIT - restore drill for deploy/backup.sh archives (run as root)
 
-  sudo deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [options]
+  sudo /usr/local/lib/rivetit/deploy/restore_drill.sh --app-dir=<path> --passphrase-file=<path> [options]
 
 Required:
   --app-dir=<path>           Webroot of the instance (contains config.php, cron/restore_drill.php).

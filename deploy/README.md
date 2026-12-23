@@ -218,9 +218,9 @@ side by side with the first. The shared `ufw`/`fail2ban` state and the shared ng
 ## harden.sh
 
 ```
-sudo deploy/harden.sh                    # box-wide hardening only
-sudo deploy/harden.sh --dry-run          # preview every action, change nothing
-sudo deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
+sudo /usr/local/lib/rivetit/deploy/harden.sh                    # box-wide hardening only
+sudo /usr/local/lib/rivetit/deploy/harden.sh --dry-run          # preview every action, change nothing
+sudo /usr/local/lib/rivetit/deploy/harden.sh --domain rivetit.example.com --app-root /var/www/rivetit.example.com \
     --ssl-cert /etc/ssl/certs/rivetit.example.com.crt \
     --ssl-cert-key /etc/ssl/private/rivetit.example.com.key
                                           # also (re)render that vhost hardened
@@ -262,7 +262,7 @@ you'll only actually pick up the two extra steps `install.sh` doesn't do itself:
 
 ```bash
 sudo deploy/install.sh --domain=rivetit.example.com ...
-sudo deploy/harden.sh
+sudo /usr/local/lib/rivetit/deploy/harden.sh
 ```
 
 `harden.sh` is also the right tool, entirely on its own, for a company that already has
@@ -543,8 +543,10 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > backup, a FAILED backup run in Administration > Backup). The systemd backup and restore-drill units installed by older versions
 > still point into the web folder, so **the nightly backup stops until you do this once on the server**:
 >
+`"$d"` is the fresh download from [Running the server tools as root](../docs/DEPLOYMENT.md#running-the-server-tools-as-root).
+
 > ```bash
-> sudo deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
+> bash "$d"/deploy/install-trusted-tooling.sh --repoint-units   # copies deploy/ to /usr/local/lib/rivetit/deploy (root:root) and repoints the units
 > sudo systemctl daemon-reload
 > ```
 >
@@ -554,7 +556,7 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > backups and restores from `/usr/local/lib/rivetit/deploy/`.
 
 > **HOST STEP (web user and git protection, IT-DS-twin-RR1/RR2).** Root tooling no longer guesses the web account: run
-> `sudo deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
+> `bash "$d"/deploy/install-trusted-tooling.sh --repoint-units --web-user=www-data` (the account PHP-FPM runs as) once. It records the name in the
 > root-owned `/usr/local/lib/rivetit/web-user` and **refuses a sudo-capable account** (member of sudo/admin/wheel, or `ALL` in sudoers);
 > without the record, backup, restore and the drill refuse to run application code. Separately, **Update App and `update.sh` refuse to run
 > git unless `.git` and `.git/config` are owned by the update user and not group/other-writable**, and name no command-running key
@@ -568,7 +570,7 @@ sudo /usr/local/lib/rivetit/deploy/update.sh
 > Manager (no nginx, TLS, firewall or database work); it is idempotent and refuses to run from a web-writable tree:
 >
 > ```bash
-> sudo deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
+> bash "$d"/deploy/install-trusted-tooling.sh        # refresh the root-owned copy of deploy/ first (from a clone you own and reviewed; update.sh only refreshes it with `--trust-commit`)
 > sudo /usr/local/lib/rivetit/deploy/install-cron-manager.sh --domain=<site> --app-dir=<path>
 > ```
 > 
@@ -611,7 +613,7 @@ template and imports `db.sql`, so it starts in the finished state.
    still open, so the defect is not actually closed; after it lands, the authenticated endpoints are the
    only way to the bytes. The block is already in `templates/rivetit-locations.conf`, so instances
    built by `install.sh` from this version have it; an existing hand-maintained vhost (or a shared
-   `snippets/` include) gets it with `sudo deploy/apply-web-routes.sh --domain <domain>` (see
+   `snippets/` include) gets it with `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>` (see
    [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md)); by hand it is:
 
    ```nginx
@@ -643,8 +645,8 @@ root validates its output strictly), and a human confirms the diff (`y/N`, or `-
 checks (dry run, from a root-owned copy) and prints the command; `--install-root-copy` sets that copy up. Full guide: [`docs/WEB_ROUTES.md`](../docs/WEB_ROUTES.md).
 
 ```bash
-sudo deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)
-sudo deploy/apply-web-routes.sh --domain rivetit.example.com             # shows the diff, asks y/N
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com --dry-run   # look first (prints DIFF-SHA)
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain rivetit.example.com             # shows the diff, asks y/N
 ```
 
 ## Security model

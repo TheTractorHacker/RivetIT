@@ -92,7 +92,7 @@ function releaseGitCmdIn(string $dir): string
  * Config keys in a checkout's own .git/config that make git run a command (or pull one in from another file). Matched against the
  * lower-cased `section.[subsection.]key` names `git config --list` prints.
  */
-const RELEASE_GIT_FORBIDDEN_KEYS = '/^(include\.path|includeif\..+|core\.(sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)'
+const RELEASE_GIT_FORBIDDEN_KEYS = '/^(diff\.external|include\.path|includeif\..+|core\.(worktree|sshcommand|gitproxy|fsmonitor|hookspath|pager|editor|askpass|alternaterefscommand|attributesfile|excludesfile)'
     . '|filter\..+\.(smudge|clean|process)|remote\..+\.(uploadpack|receivepack|vcs|proxy)|credential(\..+)?\.(helper|username)|diff\..+\.(textconv|command)'
     . '|merge\..+\.driver|gpg(\..+)?\.program|url\..+\.(pushinsteadof|insteadof)|protocol\..+|sequence\.editor|ssh\.variant|alias\..+)$/';
 

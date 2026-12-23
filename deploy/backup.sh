@@ -78,7 +78,7 @@ print_help() {
 RivetIT — single-instance encrypted backup
 
 Usage:
-  sudo deploy/backup.sh --app-dir=<path> --passphrase-file=<path> [options]
+  sudo /usr/local/lib/rivetit/deploy/backup.sh --app-dir=<path> --passphrase-file=<path> [options]
 
 Required:
   --app-dir=<path>           Webroot of the instance to back up (must

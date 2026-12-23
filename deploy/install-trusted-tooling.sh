@@ -11,8 +11,9 @@
 #   requires into the app tree; the ones that DO load app code (admin_auth_check.php, restore_drill's cron/restore_drill.php) are run
 #   as the web user instead, never as root. The copy is taken at install time: install or re-run it only from a tree you trust.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
-#   sudo deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
+# ("$d" = a fresh download made by root: docs/DEPLOYMENT.md, "Running the server tools as root")
+#   bash "$d"/deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--web-user=NAME] [--app-dir=<app>] [--repoint-units]
+#   bash "$d"/deploy/install-trusted-tooling.sh --web-user-only --web-user=NAME     (only write <dest>/web-user)
 # The helper library this script sources is its own (next to it), never the one in the tree being copied. install.sh and
 # full-restore-deploy.sh run it for you, from a reviewed clone, and then continue from the root-owned copy.
 # The vendor RMM scripts are PINNED (IT-DS-28 residual a). The web user can rewrite vendor/, so a copy taken from it proves nothing. The
@@ -32,8 +33,18 @@
 # Re-running with none of these keeps an already-installed, still-verifying rmm/ copy unchanged (update.sh does that); after a rivet-core
 # upgrade re-run with --rmm-from-ref=<commit> (or new pins) to refresh it.
 #
-#   sudo deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
+#   bash "$d"/deploy/install-trusted-tooling.sh [--dest=/usr/local/lib/rivetit] [--rmm-from-ref=<commit> | --rmm-trusted-dir=DIR | --rmm-sha256-backup=HEX --rmm-sha256-restore=HEX]
 set -euo pipefail
+# Run by hand this starts as root: not from a folder another account owns or anyone can write (an installed app folder belongs to the web user).
+if [ "$(id -u)" -eq 0 ]; then
+    for _p in "$(dirname -- "${BASH_SOURCE[0]}")" "${BASH_SOURCE[0]}"; do
+        _o="$(stat -c %u -- "${_p}")"
+        if [ "${_o}" != 0 ] && [ "${_o}" != "${SUDO_UID:-0}" ] || [ -n "$(find -H "${_p}" -maxdepth 0 -perm -002)" ]; then
+            echo "Refusing to run as root from ${_p}: it belongs to another account or anyone can write it. Use the root-owned copy (/usr/local/lib/rivetit/deploy) or a fresh download: docs/DEPLOYMENT.md, \"Running the server tools as root\"." >&2
+            exit 1
+        fi
+    done
+fi
 DEST="/usr/local/lib/rivetit"
 REPOINT=0
 UNITS_ONLY=0

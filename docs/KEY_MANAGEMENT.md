@@ -23,7 +23,7 @@ the column; binding each column is a follow-up that needs them to.
 ## Upgrade an existing install (the manual step)
 
 1. Deploy the release and run the database update (`php scripts/update_cli.php --update_db`). This widens the encrypted columns and adds the vault columns; it does not change any value. **Dump the database first.**
-2. Create the key file (as root): `sudo php scripts/keys_cli.php generate` then `sudo chown root:www-data /etc/rivetit/keys.json && sudo chmod 0640 /etc/rivetit/keys.json`. The legacy key becomes `k1`; nothing is lost. From now on new writes are v3 and settings are moved lazily as they are read.
+2. Create the key file (as root; this runs application code as root, so do it only if you trust the current state of the app folder. A safer tool is being prepared): `sudo php scripts/keys_cli.php generate` then `sudo chown root:www-data /etc/rivetit/keys.json && sudo chmod 0640 /etc/rivetit/keys.json`. The legacy key becomes `k1`; nothing is lost. From now on new writes are v3 and settings are moved lazily as they are read.
 3. **Back the key file up offline now**, apart from the database dump and the backup passphrase. Without it, v3 secrets in a restored dump do not open.
 4. Move everything at once (optional, it is also lazy): `php scripts/rewrap_cli.php --dry-run`, then `php scripts/rewrap_cli.php` (repeats until a pass changes nothing; resumable; one audit row per column). `php scripts/keys_cli.php status --inventory` shows the result.
 

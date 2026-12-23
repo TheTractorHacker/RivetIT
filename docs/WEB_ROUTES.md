@@ -10,7 +10,7 @@ why the kiosk fleet-link rule was still missing there.
 Now there is **one shared routes file** and **one command** that keeps every server on it.
 
 ```bash
-sudo /var/www/<app>/deploy/apply-web-routes.sh --domain <your domain>
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <your domain>
 ```
 
 It shows you the exact diff it would make and asks `y/N` before touching anything (add `--dry-run` to only look).
@@ -73,16 +73,20 @@ or installed templates from there, a compromised web user could get root. So:
    `--yes-diff-sha`.
 5. **The script file itself** is the one piece of code that runs as root. If a non-root account can write it (or
    its parent directories), an interactive run warns, and an unattended run refuses unless you pass
-   `--allow-untrusted-script` after reviewing it. `sudo deploy/apply-web-routes.sh --check-trust <path>` tells you
+   `--allow-untrusted-script` after reviewing it. `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --check-trust <path>` tells you
    whether a path is root-owned with no group/world write bit anywhere up the tree.
 
-### Root-owned copy (recommended where the app tree is web-writable)
+### Root-owned copy (the normal way)
+
+`install-trusted-tooling.sh` puts this script in the root-owned copy with the rest of `deploy/`
+([Running the server tools as root](DEPLOYMENT.md#running-the-server-tools-as-root)). Run that one:
 
 ```bash
-sudo deploy/apply-web-routes.sh --install-root-copy --dry-run            # lists the six files with their sha256
-sudo deploy/apply-web-routes.sh --install-root-copy --yes-diff-sha <hash>
-sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>  # run THAT copy from now on
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain>
 ```
+
+`--install-root-copy` (from a fresh download made by root, never from the app folder) writes only the files this
+script needs, after showing their sha256 (`--dry-run`, then `--yes-diff-sha <hash>`).
 
 It copies the script, the tool, the registry/converter classes and the routes template to `/usr/local/lib/rivetit/`
 (root-owned, `755`/`644`; it refuses symlinked sources). Trade-off: that copy is **only as fresh as the last
@@ -131,8 +135,8 @@ Options: `--dry-run` (unified diff and `DIFF-SHA`, changes nothing), `--yes-diff
 ### Several sites sharing one routes file (the beta box)
 
 ```bash
-sudo deploy/apply-web-routes.sh --all --dry-run            # prints the diff and DIFF-SHA
-sudo deploy/apply-web-routes.sh --all --yes-diff-sha <hash>
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --all --dry-run            # prints the diff and DIFF-SHA
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --all --yes-diff-sha <hash>
 ```
 
 Each vhost keeps its own `set $rivetit_php` line, so sites on different PHP versions work from one file;
@@ -146,7 +150,7 @@ while the others convert; give it its socket and run again.
 Every run prints its backup folder. To undo a run, files and all, then test and reload:
 
 ```bash
-sudo deploy/apply-web-routes.sh --rollback /var/backups/rivetit/nginx-20261014-101500
+sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --rollback /var/backups/rivetit/nginx-20261014-101500
 ```
 
 (or copy the files back from `<backup>/files/` by hand; `MANIFEST` lists what was changed and which files
@@ -252,7 +256,7 @@ firewall) does not return a plain 404 for an unknown address. Routes with no pro
 "none" in the table: the internal training-media location, the login rate limit, the API front controllers, ...)
 are those a harmless request cannot tell from the fallback; the `--check` file comparison still covers them.
 
-For monitoring, `sudo deploy/apply-web-routes.sh --domain <domain> --check` exits non-zero when out of date.
+For monitoring, `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <domain> --check` exits non-zero when out of date.
 
 ## Troubleshooting
 
@@ -269,7 +273,7 @@ For monitoring, `sudo deploy/apply-web-routes.sh --domain <domain> --check` exit
   answer for the domain, or a proxy in front rewrites the answers).
 * **The PHP socket warning**: the path in `set $rivetit_php` does not exist on this machine. Check
   `ls /run/php/` and pass `--php-sock`.
-* **A PHP upgrade moved the socket**: `sudo deploy/apply-web-routes.sh --domain <d> --php-sock /run/php/php8.5-fpm.sock`.
+* **A PHP upgrade moved the socket**: `sudo /usr/local/lib/rivetit/deploy/apply-web-routes.sh --domain <d> --php-sock /run/php/php8.5-fpm.sock`.
 
 ## Behaviour notes (what moved when the rules became shared)
 

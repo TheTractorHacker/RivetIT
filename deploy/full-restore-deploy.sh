@@ -64,7 +64,7 @@ following decisions wasn't already given on the command line:
                           (--skip-tls).
   4. Extra hardening     — also run deploy/harden.sh once install.sh
                           finishes (this script's own --harden / --skip-harden
-                          flags, not install.sh's). See 'sudo deploy/harden.sh
+                          flags, not install.sh's). See 'sudo /usr/local/lib/rivetit/deploy/harden.sh
                           --help' for exactly what that adds on top of what
                           install.sh already applies inline.
 
@@ -305,7 +305,7 @@ if [[ "${NON_INTERACTIVE}" -eq 0 ]]; then
     if [[ "${RUN_HARDEN}" -eq 1 ]]; then
         info "Extra hardening: deploy/harden.sh will run once install.sh finishes"
     else
-        info "Extra hardening: skipped (run 'sudo deploy/harden.sh' yourself later if you change your mind)"
+        info "Extra hardening: skipped (run 'sudo /usr/local/lib/rivetit/deploy/harden.sh' yourself later if you change your mind)"
     fi
     announce "Running: deploy/install.sh ${FINAL_ARGS[*]}"
 fi
