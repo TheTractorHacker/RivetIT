@@ -71,9 +71,10 @@ case "${mode}" in
         libs
         install_app "$(grants HEAD)"
         update_db || fail "the database update did not finish"
-        if [[ "${mode}" == write ]]; then snapshot > "${here}/expected_schema.txt"; echo "wrote ${here}/expected_schema.txt"; exit 0; fi
+        if [[ "${mode}" == write ]]; then snapshot > "${here}/expected_schema.txt"; echo "wrote ${here}/expected_schema.txt"; php "${here}/schema_reference.php" write "${db}"; exit 0; fi
         diff -u "${here}/expected_schema.txt" <(snapshot) || fail "the installed schema differs from expected_schema.txt (if the change is intended: tests/.../schema_install.sh write)"
         echo "OK: fresh install matches expected_schema.txt"
+        php "${here}/schema_reference.php" check "${db}" || fail "the column list differs"
         ;;
     upgrade|upgrade-current)
         [[ -n "${FROM_REF}" ]] || fail "set FROM_REF to the current release tag"
