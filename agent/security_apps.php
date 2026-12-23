@@ -22,6 +22,27 @@ if ($ctx === null) {
     return;
 }
 $sel = rivetSecClient($ctx, $_GET);
-echo rivetSecAppsPage($ctx, $sel['clients'], $sel['id']);
+$review = $_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['review']) && is_string($_POST['review']) ? $_POST['review'] : '';
+if (($review === 'approve' || $review === 'decline') && isset($_POST['csrf_token']) && validateCSRFToken($_POST['csrf_token'])) {
+    require_once dirname(__DIR__) . '/includes/security_apps_bulk.php';
+    $clientId = rivetSecClient($ctx, $_POST)['id'];
+    $filter = [];
+    foreach (['q', 'severity', 'source'] as $k) {
+        $filter[$k] = isset($_POST['f_' . $k]) && is_string($_POST['f_' . $k]) ? mb_substr($_POST['f_' . $k], 0, 100) : '';
+    }
+    $keep = array_filter(['client_id' => $clientId ?: ''] + $filter, static fn ($v): bool => $v !== '');
+    $return = '/agent/security_apps.php' . ($keep === [] ? '' : '?' . http_build_query($keep, '', '&', PHP_QUERY_RFC3986));
+    if (rivetSecAppsBadDept($_POST, $clientId)) {
+        echo rivetSecAlert('That department is not available to you. Nothing was changed.');
+    } elseif (!rivetRmmPatPerm($mysqli, (int) $session_user_id)['manage']) {
+        echo rivetSecAlert('You may not approve or decline updates.');
+    } else {
+        $ids = array_values(array_filter(is_array($_POST['ids'] ?? null) ? $_POST['ids'] : [], 'is_string'));
+        $chosen = rivetSecAppsChosen(rivetSecAppsBuild($ctx, $sel['clients'], $clientId)['rows'], $ids, !empty($_POST['all']), $filter);
+        echo rivetSecAppsReview($ctx, $sel['clients'], $clientId, $review === 'approve', $chosen, $return);
+    }
+} else {
+    echo rivetSecAppsPage($ctx, $sel['clients'], $sel['id']);
+}
 
 require_once "../includes/footer.php";
