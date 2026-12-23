@@ -87,8 +87,8 @@ if not tried:
 
 ring['keys'][kid] = entry
 info = os.stat(now)
-kept = '%s.before-repair-%s' % (now, time.strftime('%Y%m%d-%H%M%S'))
-with os.fdopen(os.open(kept, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as f:
+bfd, kept = tempfile.mkstemp(prefix=os.path.basename(now) + '.before-repair-' + time.strftime('%Y%m%d-%H%M%S-'), dir=os.path.dirname(now))
+with os.fdopen(bfd, 'wb') as f:
     f.write(data)
 fd, tmp = tempfile.mkstemp(dir=os.path.dirname(now))
 with os.fdopen(fd, 'w') as f:
