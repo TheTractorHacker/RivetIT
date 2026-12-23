@@ -5,6 +5,7 @@ and is built on ITFlow; entries from before the rename keep the names used at th
 continues unchanged.
 
 ## [Unreleased]
+- **Restore:** a wrong backup passphrase is now reported as wrong every time, and the restore stops before anything changes.
 - **Root tools:** commands started as the web user no longer inherit the locks of the tools, and a failed `--enable` never puts the old tools back while a backup or restore is running. Group write also counts when another account gets the group through a second group of the same id, a running service or a service configuration.
 - **Updates from the command line:** git, composer and the database update now write files without group write access (on Ubuntu, `sudo -u www-data` left files group-writable). Group write access on the app's files and `.git` folder now counts only when another account actually gets it. The "Git guard" message of the tool installer names what it found and no longer advises a fresh installation for the app's own group-writable files.
 - **Automatic tool refresh:** `--enable` now reports failure when its second step cannot run, and a copy of the tools changed by hand no longer keeps the old version record.

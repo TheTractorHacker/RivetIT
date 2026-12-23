@@ -1575,6 +1575,7 @@ if (!function_exists('applyManifestSettingsEncKey')) {
         // An encrypted manifest always wins: a plaintext one sitting next to it can only be a tampering attempt (or a stale
         // leftover), so it is never read. (IT-WEB-4)
         if (is_file($enc)) {
+            $wrongPassphrase = "This backup's manifest (backup-manifest.json.enc) could not be decrypted with the passphrase entered - it's either wrong, or the file is corrupt. Settings-encryption-key recovery was skipped; SMTP/IMAP passwords, RMM/webhook secrets and the credential vault may not decrypt correctly.";
             if ($passphrase === null || $passphrase === '') {
                 return ['status' => 'passphrase_needed', 'message' => "This backup's manifest is encrypted (a backup passphrase was set in Admin > Backup when it was taken) - enter that passphrase to recover its settings-encryption key, or SMTP/IMAP passwords, RMM/webhook secrets and the credential vault will not decrypt after this restore."];
             }
@@ -1593,7 +1594,7 @@ if (!function_exists('applyManifestSettingsEncKey')) {
             @unlink($passFile);
             if ($exitCode !== 0 || !is_file($decryptedTmp) || filesize($decryptedTmp) === 0) {
                 @unlink($decryptedTmp);
-                return ['status' => 'decrypt_failed', 'message' => "This backup's manifest (backup-manifest.json.enc) could not be decrypted with the passphrase entered - it's either wrong, or the file is corrupt. Settings-encryption-key recovery was skipped; SMTP/IMAP passwords, RMM/webhook secrets and the credential vault may not decrypt correctly."];
+                return ['status' => 'decrypt_failed', 'message' => $wrongPassphrase];
             }
             $manifestFile = $decryptedTmp;
         } elseif (is_file($plain)) {
@@ -1604,6 +1605,10 @@ if (!function_exists('applyManifestSettingsEncKey')) {
 
         $data = json_decode((string) file_get_contents($manifestFile), true);
         if ($decryptedTmp !== null) { @unlink($decryptedTmp); }
+        // The encryption carries no check value: about one wrong passphrase in 256 "decrypts" to garbage without openssl noticing.
+        if ($decryptedTmp !== null && !is_array($data)) {
+            return ['status' => 'decrypt_failed', 'message' => $wrongPassphrase];
+        }
 
         $key = is_array($data) ? (string) ($data['settings_enc_key'] ?? '') : '';
         // A plaintext manifest never carries a key since 26.10.30, so a key in one is forged: ignore it and use only the key the
