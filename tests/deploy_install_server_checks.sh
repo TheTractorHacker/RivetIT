@@ -12,7 +12,7 @@ bad() { echo "FAIL $1: ${2:-}"; fail=1; }
 has() { if grep -qF -- "$3" <<<"$2"; then ok "$1"; else bad "$1" "$2"; fi; }
 is() { if [[ "$2" == "$3" ]]; then ok "$1"; else bad "$1" "got '$2', expected '$3'"; fi; }
 
-[[ "${EUID}" -ne 0 ]] || { echo "SKIP: run as an ordinary user (the made-up system folder is not honoured for root)"; exit 0; }
+[[ "${EUID}" -ne 0 ]] || { echo "SKIP: run as an ordinary user (the made-up system folder is not honoured for root)"; exit 77; }
 
 mkdir "${d}/bin"
 cat > "${d}/bin/dpkg-query" <<'STUB'
