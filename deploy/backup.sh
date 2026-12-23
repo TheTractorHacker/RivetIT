@@ -17,6 +17,16 @@ set -euo pipefail
 # argument parsing below for exactly what it needs. It is also called
 # directly by deploy/update.sh as the mandatory pre-update backup step.
 #
+# Exit codes (the systemd unit and cron treat any non-zero as a failed run):
+#   0  complete backup
+#   1  no usable backup was made
+#   3  archive made, the off-site copy failed
+#   4  archive made, no table snapshot
+#   5  archive made, but the restore tools would refuse its database dump
+#   6  archive made, the check of its database dump did not complete
+#   7  archive made, uploads/ is not in it (uploads/ is a link); deploy/update.sh goes on with a warning
+# When more than one applies: 5 or 6 first, then 3 or 4, then 7.
+#
 # Usage:
 #   backup.sh --app-dir=<path> --passphrase-file=<path> [options]
 #   backup.sh --help
@@ -240,6 +250,8 @@ cleanup_old_backups() {
     while IFS= read -r -d '' f; do
         # a marker counts only as a plain file (never through a symlink)
         if [[ -f "${f}.unrestorable" && ! -L "${f}.unrestorable" ]]; then continue; fi
+        # an archive without uploads/ is never the one that is kept in place of a complete one
+        if [[ -f "${f}.nouploads" && ! -L "${f}.nouploads" ]]; then continue; fi
         k="$(basename -- "${f}")"
         if [[ "${k}" == *-[0-9]*T[0-9]*Z.tar.gz.enc ]]; then k="${k%-[0-9]*T[0-9]*Z.tar.gz.enc}"; else k="-"; fi
         if [[ -z "${keep[${k}]:-}" || "${f}" -nt "${keep[${k}]}" ]]; then keep["${k}"]="${f}"; fi
@@ -273,6 +285,9 @@ cleanup_old_backups() {
     while IFS= read -r -d '' f; do
         if [[ ! -e "${f%.unrestorable}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
     done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.unrestorable' -print0)
+    while IFS= read -r -d '' f; do
+        if [[ ! -e "${f%.nouploads}" ]]; then rm -f -- "${f}" 2>/dev/null || warn "retention: could not remove ${f##*/}"; fi
+    done < <(find "${DEST}" -maxdepth 1 -type f -name 'backup-*.enc.nouploads' -print0)
     # The settings-key files that belong to those archives age out with them.
     # (never the one that belongs to a kept archive: the key is what makes that archive's settings recoverable)
     while IFS= read -r -d '' f; do
@@ -472,6 +487,11 @@ EOF
         ( rivetit_publish "${staged_marker}" "${encrypted}.unrestorable" ) || warn "Could not publish the .unrestorable marker next to ${encrypted##*/} (something is in the way); the archive itself is fine."
     fi
 
+    if [[ -n "${BACKUP_UPLOADS_ERROR}" ]]; then
+        printf 'uploads/ is not in this archive\n' > "${stage}/marker.nouploads"
+        ( rivetit_publish "${stage}/marker.nouploads" "${encrypted}.nouploads" ) || warn "Could not publish the .nouploads marker next to ${encrypted##*/}."
+    fi
+
     write_settings_key_file "${staged_key}"
     if [[ -f "${staged_key}" ]]; then
         rivetit_publish "${staged_key}" "${keyfile}"
@@ -492,6 +512,9 @@ EOF
 
     if [[ "${SKIP_RETENTION}" -eq 1 ]]; then
         info "Retention skipped (--no-retention)."
+    elif [[ -n "${BACKUP_UPLOADS_ERROR}" ]]; then
+        # older archives may be the only ones that hold the files
+        warn "Retention skipped: this backup has no uploads/, so older backups are kept."
     else
         cleanup_old_backups || warn "Retention clean-up failed; the backup itself is complete."
     fi

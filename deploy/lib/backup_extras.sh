@@ -178,8 +178,12 @@ backup_post_steps() {
             if BACKUP_OFFSITE_RESULT="$(offsite_push "${encrypted}" "${encrypted}.sha256")"; then
                 success "Off-site: ${BACKUP_OFFSITE_RESULT}"
                 local days="${OFFSITE_RETENTION_OVERRIDE:-${OFFSITE_RETENTION_DAYS:-${RETENTION_DAYS}}}" removed
-                removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
-                info "Off-site retention (${days} days): ${removed:-nothing to remove}"
+                if [[ -n "${BACKUP_UPLOADS_ERROR:-}" ]]; then
+                    warn "Off-site retention skipped: this backup has no uploads/, so older copies are kept."
+                else
+                    removed="$(offsite_apply_retention "${days}" | tr '\n' ' ')"
+                    info "Off-site retention (${days} days): ${removed:-nothing to remove}"
+                fi
             else
                 error "Off-site copy FAILED: ${BACKUP_OFFSITE_RESULT}. The local archive is intact."
                 rc=3
@@ -202,6 +206,8 @@ backup_post_steps() {
         # let a refused dump through just because another problem happened too
         if [[ "${BACKUP_DUMP_CHECK_KIND}" == "incomplete" ]]; then rc=6; else rc=5; fi
     fi
+    # 7: only the files are missing. Any other verdict comes first, so update.sh never goes on past one of those because of this.
+    if [[ -n "${BACKUP_UPLOADS_ERROR}" && "${rc}" -eq 0 ]]; then rc=7; fi
     backup_report_status 1
     return "${rc}"
 }
